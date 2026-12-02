@@ -117,4 +117,5 @@ def single_operands(instr: DecodedInstr) -> list[int]:
         if size == 1:
             out.append(at)
         at += size
+
     return out

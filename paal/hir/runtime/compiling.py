@@ -126,26 +126,33 @@ def plan_calls(
     """Call plans for `code` from `profile`: used both for top-level functions and for spliced bodies."""
 
     keep: list[object] = []
+
     feedback = SiteReadout(profile, decoded)  # (the profile, in the planners' terms)
     known, kept = plan_known_calls(decoded, plan_call_callees(feedback, feedback.resolved), set())
     keep += kept
+
     # (a builtin of a kind the graph has no instruction for is not planned as one: it is then a C callable's call)
     builtins, kept = plan_builtin_calls(decoded, feedback)
     keep += kept
     super_attrs, kept = plan_super_attrs(decoded, feedback, code)
     keep += kept
+
     builtins.update(plan_object_inits(decoded, super_attrs, set(known) | set(builtins)))
     builtin = {offset: plan for offset, plan in builtins.items() if plan.kind in BUILTIN_KINDS}
+
     taken = set(known) | set(builtin)
     dunder: dict[int, tuple[type, int, types.FunctionType]] = {}
     entries, kept = plan_dunder_calls(decoded, feedback, taken)
+
     by_address = {id(o): o for o in kept}
     for offset, entry in entries.items():
         cls, func = by_address.get(entry.type_addr), by_address.get(entry.func_addr)
         if isinstance(cls, type) and type(func) is types.FunctionType:
             dunder[offset] = (cls, entry.version, func)
             keep += [cls, func]
+
     c = plan_c_calls(decoded, feedback, taken | set(dunder))
+
     # Records made in place: a NamedTuple (docs/86) - each site's check of the class's `__new__` goes through a
     # cell of the runtime's, kept with the plans - and a dataclass, or a class whose `__init__` only stores its
     # fields (docs/87), which needs none: what its plan holds to is the class's version and the function's code.
@@ -157,9 +164,11 @@ def plan_calls(
         cells = GlobalCacheCells.pooled(tuples, alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
         records.update((offset, (ctors[offset], cells.addr(offset))) for offset in tuples)
         keep.append(cells)
+
     records.update((offset, (ctor, 0)) for offset, ctor in ctors.items() if ctor.kind == 'dataclass')
     if records:
         keep += kept
+
     return CallPlans(
         known=new_dict_from(known),
         c=new_dict_from(c),
@@ -189,6 +198,7 @@ def plan_sites(
         decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError:
         return None
+
     calls, keep = plan_calls(code, profile, decoded)
 
     # The dicts the code runs with, where the runtime found exactly one pair and can watch them (docs/55) - for
@@ -264,6 +274,7 @@ def made_from(
     if dicts is None and site_plans is not None and site_plans.watch_dicts is not None:
         # (the pair it was compiled for, found again by address: a module's namespace and the ordinary builtins)
         dicts = dicts_by_address(*site_plans.watch_dicts)
+
     callees: ta.Mapping[types.CodeType, ProfileStore] = md.get('callee_profiles', {})
     callee_big_map: ta.Mapping[types.CodeType, ta.Sequence[int]] = md.get('callee_big_ints', {})
     # (one picture a callee, for every compile made from these inputs: its recording may still be going on)
@@ -272,12 +283,14 @@ def made_from(
     def profiles(callee: types.CodeType) -> Profile | None:
         if callee not in callees:
             return None
+
         if callee not in pictures:
             pictures[callee] = RecordedProfile(
                 callees[callee],
                 resolve_code=resolve_code,
                 big_ints=frozenset(callee_big_map.get(callee, ())),
             )
+
         return pictures[callee]
 
     probes = () if md.get('settled') else tier.probes()
@@ -286,18 +299,22 @@ def made_from(
         # (code made to count some of its sites' executions - docs/81)
         probes = (*probes, the(Executions))
         only[Executions.name] = frozenset(counted)
+
     if (reprofile := md.get('reprofile_sites')):
         by_probe: dict[str, set[int]] = {}
         for off, pname in reprofile:
             by_probe.setdefault(pname, set()).add(off)
+
         if Receivers.name in by_probe:
             if the(Receivers) not in probes:
                 probes = (*probes, the(Receivers))
             only[Receivers.name] = frozenset(by_probe[Receivers.name])
+
         if OperandTypes.name in by_probe:
             if the(OperandTypes) not in probes:
                 probes = (*probes, the(OperandTypes))
             only[OperandTypes.name] = frozenset(by_probe[OperandTypes.name])
+
     return Inputs(
         tier=tier,
         profile=(
@@ -331,6 +348,7 @@ def build_graph(
         decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError as e:
         raise HirUnsupportedError(e.reason, e.detail) from None
+
     dicts, site_plans = made.dicts, made.site_plans
     graph = lift(
         code, decoded,
@@ -354,10 +372,13 @@ def build_graph(
         # debugger is asked after)
         runnable=generic.supported,
         calls_python=generic.runs_a_call)
+
     verify(graph)
+
     for p in default_passes() if passes is None else passes:
         if p.run(graph):
             verify(graph)
+
     return graph
 
 
@@ -381,6 +402,7 @@ def generate(
     tier, site_plans = made.tier, made.site_plans
     graph = build_graph(code, made, passes=passes, direct_entries=direct_entries)
     helpers = SymbolTable(_rt.get_helper_addrs())
+
     if direct_entries and target is None:
         # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
         # compiled code directly and is the runtime's function for everything else (native code only: the stub is
@@ -392,6 +414,7 @@ def generate(
         helpers[CALL_VEC] = entries.vec
         helpers[FOR_ITER_STUB] = entries.for_iter
         helpers[SEND_STUB] = entries.send
+
     lowerer = Lowerer(
         graph,
         code,
@@ -410,6 +433,7 @@ def generate(
         fast=not tier.speculates,
         miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
     )
+
     try:
         ir = lowerer.lower()
     except UnsupportedError as e:
@@ -420,6 +444,7 @@ def generate(
         raise
     finally:
         lowerer.dispose()
+
     # reference counts inline on the paths that are not cold, calls behind them (docs/66);
     # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
     # bloating QBE compile time on large cold functions (e.g. sympy).
@@ -433,6 +458,7 @@ def generate(
     fl_machine: bytes | None = None
     fl_keep: ta.Any = ()
     coro_start = None
+
     if (
             direct_entries and
             tier.speculates and
@@ -457,6 +483,7 @@ def generate(
             coro_start=coro_start,
             miss_store=made.miss_store,
         )
+
         try:
             fl_ir = fl_lowerer.lower()
         except UnsupportedError:
@@ -466,11 +493,13 @@ def generate(
             fl_words = fl_lowerer.words.detach()
             fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
             fl_lowerer.dispose()
+
         if fl_ir is not None:
             fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
             fl_machine = assemble(fl_mir, tgt.arch)
             fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
             fl_keep = new_list_from(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
         len(ops) - generic, generic,
@@ -489,6 +518,7 @@ def _dispose_graph(graph: Graph) -> None:
         block.phis.clear()
         block.ops.clear()
         block.term = None
+
     graph.blocks.clear()
 
 
@@ -504,6 +534,7 @@ def compile_code(
 
     tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
     gen = generate(code, made, force=force, direct_entries=direct_entries, with_text=False)
+
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
     # that nothing took a frame object while Python ran (the answer is the lifter's `observed`), and everything
@@ -520,8 +551,10 @@ def compile_code(
             if isinstance(op, (GuardNoFrameObject, Release)):
                 # (a Release's way out is the same question, asked after a finalizer ran)
                 frame_guards.add(check.not_none(op.state).instr.offset)
+
             elif isinstance(op, Generic):
                 site_leaves.add(op.instr.offset)
+
             elif op.state is not None:
                 site_leaves.add(op.state.instr.offset)
                 if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
@@ -531,12 +564,14 @@ def compile_code(
                             (isinstance(op, IntBinary) and op.op in _bitop_ops)
                     ):
                         bitop_int_sites.add(op.state.instr.offset)
+
                 elif (
                         isinstance(op, (LoadField, GuardUnshadowed)) and
                         op.valid_offset > 0 and
                         not op.managed_dict
                 ):
                     inline_attr_sites.add(op.state.instr.offset)
+
     fl_off: int | None = None
     if gen.frameless_machine is not None:
         fl_off = -(-len(gen.machine) // 16) * 16
@@ -546,6 +581,7 @@ def compile_code(
     else:
         mem = _rt.CodeMemory(len(gen.machine))
         mem.write(0, gen.machine)
+
     mem.make_executable()
     code_bytes = len(gen.machine)
     typed_n = gen.typed
@@ -564,12 +600,15 @@ def compile_code(
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
     arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
+
     reprof: list[int] = []
     for instr in gen.graph.decoded.instrs:
         if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
             continue
+
         if recv_probe.watches(instr) is not None:
             reprof.append(instr.offset << 1)
+
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
                  (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
@@ -577,6 +616,7 @@ def compile_code(
                 op_probe.watches(instr) is not None
         ):
             reprof.append((instr.offset << 1) | 1)
+
     pins = new_list_from(gen.graph.pins)
     _dispose_graph(gen.graph)
     del gen
@@ -602,6 +642,7 @@ def compile_code(
     md['bitop_int_sites'] = new_list_from(sorted(bitop_int_sites))
     md['managed_dict_sites'] = new_list_from(sorted(made.managed_dict))
     md['inline_attr_sites'] = new_list_from(sorted(inline_attr_sites))
+
     # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
     # made to count their executions, which it counts (docs/81)
     md['spliced_sites'] = spliced_sites

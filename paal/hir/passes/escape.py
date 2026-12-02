@@ -252,6 +252,7 @@ def _state_has_ctor_inst(state: FrameState, v: Value) -> bool:
         if cf.ctor_inst is v:
             return True
         cf = cf.parent
+
     return False
 
 
@@ -279,10 +280,12 @@ def _extract_index(op: Op, bt: BuildTuple) -> int | None:
     n = len(bt.args)
     if isinstance(op, (TupleItem, LoadTupleItem)) and op.args[0] is bt:
         return op.index if 0 <= op.index < n else None
+
     if isinstance(op, Item) and op.args[0] is bt and isinstance(op.args[1], ConstInt):
         k = op.args[1].value
         if -n <= k < n:
             return k + n if k < 0 else k
+
     return None
 
 
@@ -292,23 +295,28 @@ def _build_use_blocks(order: list[Block]) -> dict[Value, set[Block]]:
         for phi in b.phis:
             for v in phi.incoming:
                 use_blocks.setdefault(v, set()).add(b)
+
         for op in b.ops:
             for v in op.operands():
                 use_blocks.setdefault(v, set()).add(b)
+
         if b.term is not None:
             for v in b.term.operands():
                 use_blocks.setdefault(v, set()).add(b)
+
     return use_blocks
 
 
 def _is_single_kill(op: Op, v: Value) -> bool:
     if isinstance(op, Close):
         return op.args[0] is v
+
     if isinstance(op, Release) and not op.observed:
         return (
             len(op.args) == 1 and op.args[0] is v and
             (op.state is None or not any(sv is v for sv in op.state.values()))
         )
+
     return False
 
 
@@ -332,6 +340,7 @@ def _has_deeper_handler(depth: int, instrs: ta.Iterable[ta.Any]) -> bool:
         h = instr.handler
         if h is not None and h.level > depth:
             return True
+
     return False
 
 
@@ -343,59 +352,79 @@ class EscapeAnalysis(Pass):
     def run(self, graph: Graph) -> bool:
         if graph.observed:
             return False
+
         order = graph.reachable()
+
         changed = self._virtualize_records(graph)
         if changed:
             order = graph.reachable()
+
         if self._virtualize_tuples(graph, order):
             changed = True
             if self._virtualize_records(graph):
                 order = graph.reachable()
+
         if self._virtualize_alloc_instances(graph, order):
             changed = True
             order = graph.reachable()
+
         if self._virtualize_phi_tuples(graph, order):
             changed = True
+
         iter_changed = False
         if self._virtualize_seq_iters(graph, order):
             changed = True
             iter_changed = True
+
         if self._virtualize_list_slice_iters(graph, order):
             changed = True
             iter_changed = True
             order = graph.reachable()
+
         if self._simplify_dup_loop_phis(graph, order):
             changed = True
+
         if self._virtualize_enum_iters(graph, order):
             changed = True
             iter_changed = True
+
         if self._virtualize_dict_iters(graph, order):
             changed = True
             iter_changed = True
+
         if self._virtualize_range_iters(graph, order):
             changed = True
             iter_changed = True
+
         if self._virtualize_reversed_iters(graph, order):
             changed = True
             iter_changed = True
+
         if self._virtualize_tuple_iters(graph, order):
             changed = True
             iter_changed = True
+
         if iter_changed and self._virtualize_records(graph):
             order = graph.reachable()
+
         if self._elide_empty_list_extend(order):
             changed = True
+
         if self._elide_tuple_rebuild(graph, order):
             changed = True
+
         if self._fuse_map_ctor(graph, order):
             changed = True
+
         if self._fuse_list_reverse_prefix(graph, order):
             changed = True
+
         return changed
 
     @staticmethod
     def _virtualize_records(graph: Graph) -> bool:
         changed = False
+
         # Iterate to fixpoint (bounded) so chains of temporary records (e.g. `d = normal.scale(...); self - d.scale(2)`)
         # scalar-replace from producer to consumer in one pass.
         for _ in range(6):
@@ -413,11 +442,15 @@ class EscapeAnalysis(Pass):
                             round_changed = True
                             changed = True
                             break
+
                     i += 1
+
                 if round_changed:
                     break
+
             if not round_changed:
                 break
+
         return changed
 
     @staticmethod
@@ -432,6 +465,7 @@ class EscapeAnalysis(Pass):
                 not isinstance(cr.args[1], Null)
         ):
             return False
+
         cls = cr.args[0].obj
         init_fn = ctor.init_fn
         init_ver = _rt.code_version(init_fn.__code__)
@@ -477,6 +511,7 @@ class EscapeAnalysis(Pass):
                     return False
             else:
                 return False
+
         elif len(phi_uses) > 1:
             return False
 
@@ -491,8 +526,10 @@ class EscapeAnalysis(Pass):
                         dup_aliases.add(op)
                         targets.add(op)
                         added = True
+
             if not added:
                 break
+
         if dup_aliases and any(v in dup_aliases for b in order for p in b.phis for v in p.incoming):
             return False
 
@@ -522,12 +559,15 @@ class EscapeAnalysis(Pass):
             if isinstance(a, (BoxFloat, BoxInt, BoxBool)):
                 field_vals.append(a.args[0])
                 unwrapped_boxes.append(a)
+
             elif isinstance(a, Const):
                 field_vals.append(a)
+
             elif a.rep is Rep.REF and not isinstance(a, _VIRTUAL_OPS):
                 field_vals.append(a)
                 if a in stolen_set:
                     continue
+
                 # Check if `a` is an owned REF temp killed once right after `cr` in `b_def` via `Close(a)`
                 # (or via non-observed `Release(a, ...)` for a pure no-`__del__` `CallRecord`, enabling nested
                 # `VirtualRecord` chains like `Seg(Pt(...), Pt(...))`).
@@ -542,6 +582,7 @@ class EscapeAnalysis(Pass):
                     if isinstance(mid_m, Close) and mid_m.args[0] is a:
                         k_close = m
                         break
+
                     if (
                             a_nofin_record and isinstance(mid_m, Release) and not mid_m.observed and
                             mid_m.args[0] is a and
@@ -549,35 +590,44 @@ class EscapeAnalysis(Pass):
                     ):
                         k_close = m
                         break
+
                 can_steal = False
                 if k_close > i_def:
                     close_op = b_def.ops[k_close]
                     bad_use = False
                     if any(v is a for b in order for p in b.phis for v in p.incoming):
                         bad_use = True
+
                     if not bad_use:
                         for b in order:
                             for j, op in enumerate(b.ops):
                                 if op is close_op:
                                     continue
+
                                 if isinstance(op, Close) and op.args[0] is a:
                                     bad_use = True
                                     break
+
                                 if isinstance(op, Release) and op.args[0] is a:
                                     bad_use = True
                                     break
+
                                 if b is b_def and j > k_close and any(v is a for v in op.operands()):
                                     bad_use = True
                                     break
+
                                 if b in reach_from_def and b is not b_def and any(v is a for v in op.operands()):
                                     bad_use = True
                                     break
+
                             if bad_use:
                                 break
+
                             if b.term is not None and any(v is a for v in b.term.operands()):
                                 if b is b_def or b in reach_from_def or isinstance(b.term, Return):
                                     bad_use = True
                                     break
+
                     if not bad_use:
                         can_steal = True
                         owned_mask |= 1 << k_f
@@ -590,13 +640,16 @@ class EscapeAnalysis(Pass):
                                     ra is a for ra in mid_m.args[1:]
                             ):
                                 stolen_release_strip.setdefault((b_def, m), []).append(a)
+
                 if not can_steal:
                     has_borrowed_ref_fields = True
+
             else:
                 return False
 
         # Scan all uses of `targets` across reachable blocks (excluding redirected `p_cold`).
         skip_cold = join_info[2] if join_info is not None else None
+
         # Pre-locate unique `StoreLocal`/`SwapLocal` on `primary_targets` so post-store `LoadLocal(local_idx)` reads
         # of a never-reassigned local (e.g. after a spliced call's `resumed` block) can be aliased to `targets` too.
         allowed_st_blocks = {b_def, join_info[0]} if join_info is not None else {b_def}
@@ -604,10 +657,12 @@ class EscapeAnalysis(Pass):
         for b in order:
             if b is skip_cold or b not in allowed_st_blocks:
                 continue
+
             for j, op in enumerate(b.ops):
                 if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in primary_targets:
                     if pre_st is None and not (b is b_def and j <= i_def):
                         pre_st = (b, j, op.index, op)
+
         # Collect natural loops so loop-local `SwapLocal` records can stop post-store analysis at their loop header.
         loop_info_for_def: tuple[Block, set[Block]] | None = None
         if pre_st is not None and isinstance(pre_st[3], SwapLocal):
@@ -620,6 +675,7 @@ class EscapeAnalysis(Pass):
                     if at is a:
                         return True
                     at = idom_r.get(at)
+
                 return False
 
             best_loop: tuple[Block, set[Block]] | None = None
@@ -634,11 +690,14 @@ class EscapeAnalysis(Pass):
                                 continue
                             lbody.add(at)
                             lw.extend(p for p in at.preds if p in idx_r)
+
                         if b_def in lbody and pre_st[0] in lbody and pre_st[0] is not s:
                             if best_loop is None or len(lbody) < len(best_loop[1]):
                                 best_loop = (s, lbody)
+
             if best_loop is not None:
                 lhdr, lbody = best_loop
+
                 # Require virtual-iter `ForIter` or non-clobbering header, plus pure non-leaving post-loop exits
                 # so the dead loop-local variable can never be observed after the loop finishes.
                 hdr_ok = (
@@ -663,6 +722,7 @@ class EscapeAnalysis(Pass):
                         exits.add(eb)
                         if eb.term is not None:
                             ew.extend(eb.term.successors())
+
                     exits_ok = all(
                         all(not o.LEAVES and is_non_clobbering(o) for o in eb.ops) and
                         isinstance(eb.term, (Jump, Branch, Return)) and
@@ -682,17 +742,22 @@ class EscapeAnalysis(Pass):
                 for b in order:
                     if b is skip_cold:
                         continue
+
                     for op in b.ops:
                         if op is ps_op:
                             continue
+
                         if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
                             other_write = True
                             break
+
                         if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
                             other_write = True
                             break
+
                     if other_write:
                         break
+
                 if not other_write:
                     # Collect post-store blocks reachable from ps_blk (stopping at loop header if loop-local).
                     ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
@@ -703,14 +768,17 @@ class EscapeAnalysis(Pass):
                         nb = pw.pop()
                         if nb is ps_stop:
                             continue
+
                         if nb is b_def or nb is ps_blk:
                             loops_back = True
                             break
+
                         if nb in ps_post:
                             continue
                         ps_post.add(nb)
                         if nb.term is not None:
                             pw.extend(nb.term.successors())
+
                     if not loops_back:
                         has_ll = any(
                             isinstance(op, LoadLocal) and op.index == ps_idx
@@ -736,27 +804,33 @@ class EscapeAnalysis(Pass):
                                     else:
                                         redir_ok = False
                                         break
+
                             if redir_ok:
                                 for pb in ps_post:
                                     if pb in resumed_blks:
                                         continue
+
                                     for op in pb.ops:
                                         if isinstance(op, LoadLocal) and op.index == ps_idx:
                                             local_load_aliases.add(op)
                                             targets.add(op)
+
                                 # Also absorb any `Dup` of those `LoadLocal` aliases!
                                 while True:
                                     added2 = False
                                     for pb in ps_post:
                                         if pb in resumed_blks:
                                             continue
+
                                         for op in pb.ops:
                                             if isinstance(op, Dup) and op not in dup_aliases and op.args[0] in targets:
                                                 dup_aliases.add(op)
                                                 targets.add(op)
                                                 added2 = True
+
                                     if not added2:
                                         break
+
                                 if any(
                                         v in local_load_aliases or v in dup_aliases
                                         for b in order for p in b.phis for v in p.incoming
@@ -779,6 +853,7 @@ class EscapeAnalysis(Pass):
         for b in order:
             if b is skip_cold or b in extra_skip_cold:
                 continue
+
             for j, op in enumerate(b.ops):
                 if op is cr or op in dup_aliases or op in local_load_aliases:
                     continue
@@ -789,16 +864,21 @@ class EscapeAnalysis(Pass):
                             real_kills.add((b, j))
                         else:
                             alias_kills.add((b, j))
+
                         continue
+
                     if isinstance(op, Release) and not op.observed:
                         if op.args[0] in targets:
                             if op.state is not None and any(sv in targets for sv in op.state.values()):
                                 return False
+
                             if op.args[0] in primary_targets:
                                 real_kills.add((b, j))
                             else:
                                 alias_kills.add((b, j))
+
                             continue
+
                         if any(a in targets for a in op.args[1:]):
                             if op.state is not None and any(_state_has_ctor_inst(op.state, t) for t in targets):
                                 return False
@@ -806,6 +886,7 @@ class EscapeAnalysis(Pass):
                             if op.state is not None and any(v in targets for v in op.state.values()):
                                 state_ops.add((b, j))
                             continue
+
                     if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in primary_targets:
                         if store_local is not None or b not in allowed_st_blocks or (b is b_def and j <= i_def):
                             return False
@@ -818,49 +899,61 @@ class EscapeAnalysis(Pass):
                                 for sb in order:
                                     if sb is skip_cold:
                                         continue
+
                                     for sj, sop in enumerate(sb.ops):
                                         if sop is op:
                                             continue
+
                                         if any(v is op for v in sop.operands()):
                                             if swap_kill is None and _is_single_kill(sop, op):
                                                 swap_kill = (sb, sj)
                                             else:
                                                 bad_swap = True
                                                 break
+
                                     if bad_swap or (sb.term is not None and any(v is op for v in sb.term.operands())):
                                         bad_swap = True
                                         break
+
                             if bad_swap:
                                 return False
+
                         store_local = (b, j, op.index, op, swap_kill)
                         continue
+
                     if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls:
                         guard_types[(b, j)] = op
                         continue
+
                     if (
                             isinstance(op, GuardUnshadowed) and op.args[0] in targets and
                             op.cls is cls and op.attr and op.attr not in ctor.field_names
                     ):
                         delete_ops.add((b, j))
                         continue
+
                     if isinstance(op, GuardNoDict) and op.args[0] in targets:
                         delete_ops.add((b, j))
                         continue
+
                     if isinstance(op, IsNone) and op.args[0] in targets:
                         const_bools[(b, j)] = False
                         continue
+
                     if (
                             isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
                             isinstance(op.args[1], Const) and type(op.args[1].obj) is type
                     ):
                         const_bools[(b, j)] = issubclass(cls, op.args[1].obj)
                         continue
+
                     if (
                             isinstance(op, LoadField) and op.args[0] in targets and
                             op.landing is None and not op.keys_version and op.offset in offset_to_arg
                     ):
                         field_loads.append((b, j, op, offset_to_arg[op.offset]))
                         continue
+
                     if (
                             not owned_mask and
                             ((isinstance(op, VirtualRecord) and op.args[0] not in targets) or
@@ -868,6 +961,7 @@ class EscapeAnalysis(Pass):
                     ):
                         outer_vrs.append(op)
                         continue
+
                     return False
 
                 if op.state is not None and any(v in targets for v in op.state.values()):
@@ -896,9 +990,11 @@ class EscapeAnalysis(Pass):
                 return False
             if swap_kill_loc is not None:
                 delete_ops.add(swap_kill_loc)
+
             for b in order:
                 if b is skip_cold or b in extra_skip_cold:
                     continue
+
                 for op in b.ops:
                     if op is st_op or op in local_load_aliases:
                         continue
@@ -908,6 +1004,7 @@ class EscapeAnalysis(Pass):
                         return False
                     if op.state is not None and any(e.local == local_idx for e in op.state.stack):
                         return False
+
                 if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
                     if any(e.local == local_idx for e in b.term.state.stack):
                         return False
@@ -934,9 +1031,11 @@ class EscapeAnalysis(Pass):
                         op in local_load_aliases or \
                         any(fb is blk and fj == idx for fb, fj, _, _ in field_loads):
                     return True
+
                 if loop_stop is not None and isinstance(op, BackEdge):
                     loop_back_edges.append(op)
                     return True
+
                 if op.state is not None and not _is_cold_state_op(op):
                     return False
                 if isinstance(op, Generic) or (isinstance(op, Release) and op.observed):
@@ -946,14 +1045,18 @@ class EscapeAnalysis(Pass):
             for j in range(i_st + 1, len(b_st.ops)):
                 if not _check_post_op(b_st, j, b_st.ops[j]):
                     return False
+
             if b_st.term is not None and not isinstance(b_st.term, (Jump, Branch, Return, Leave)):
                 return False
+
             for pb in post_blocks:
                 if pb in extra_skip_cold:
                     continue
+
                 for j, op in enumerate(pb.ops):
                     if not _check_post_op(pb, j, op):
                         return False
+
                 if pb.term is not None and not isinstance(pb.term, (Jump, Branch, Return, Leave)):
                     return False
 
@@ -975,6 +1078,7 @@ class EscapeAnalysis(Pass):
                             v in ovr_set for op in ob.ops for v in op.operands()
                     ) or (ob.term is not None and any(v in ovr_set for v in ob.term.operands())):
                         all_use_blks.add(ob)
+
             if store_local is not None:
                 all_use_blks.add(store_local[0])
             ref_fields = [
@@ -991,6 +1095,7 @@ class EscapeAnalysis(Pass):
                 i_kill = max(use_idxs)
                 if (b_def, i_kill) not in real_kills:
                     return False
+
                 for m in range(i_def + 1, i_kill):
                     mid = b_def.ops[m]
                     for fv, kind in zip(ref_fields, ref_kinds):
@@ -1001,6 +1106,7 @@ class EscapeAnalysis(Pass):
             else:
                 if not all_use_blks:
                     return False
+
                 # Collect acyclic blocks reachable from `b_def` (excluding `skip_cold`/`extra_skip_cold` and
                 # kill-only dead `Resumed` blocks, which can never be entered when no hot op clobbers).
                 non_kill_use_blks = (
@@ -1027,14 +1133,18 @@ class EscapeAnalysis(Pass):
                         return False
                     if nb in span_blks or nb in dead_resumed_blks or nb is skip_cold or nb in extra_skip_cold:
                         continue
+
                     if nb.ops and isinstance(nb.ops[0], Resumed) and nb not in non_kill_use_blks:
                         dead_resumed_blks.add(nb)
                         continue
+
                     span_blks.add(nb)
                     if nb not in real_kill_blks and nb.term is not None:
                         bw.extend(nb.term.successors())
+
                 if not (all_use_blks <= (span_blks | dead_resumed_blks | {b_def})):
                     return False
+
                 # Every checked block in `b_def` + `span_blks` must keep all borrowed REF fields live & unclobbered.
                 # Require every op in `b_def` after `i_def` and in `span_blks` (up to a terminal kill if no later
                 # block uses `cr`) to be non-clobbering whenever `dead_resumed_blks` is non-empty or `kind != 'ssa'`.
@@ -1044,6 +1154,7 @@ class EscapeAnalysis(Pass):
                     for fv, kind in zip(ref_fields, ref_kinds):
                         if op_kills_src(mid, fv, kind):
                             return False
+
                     if need_pure and not is_non_clobbering(mid):
                         return False
                     return True
@@ -1051,8 +1162,10 @@ class EscapeAnalysis(Pass):
                 for m in range(i_def + 1, len(b_def.ops)):
                     if not _check_borrowed_op(b_def.ops[m]):
                         return False
+
                 if b_def.term is not None and not isinstance(b_def.term, (Jump, Branch, Return, Leave)):
                     return False
+
                 for sb in span_blks:
                     sb_kills = [j for kb, j in real_kills if kb is sb]
                     sb_has_succ_use = False
@@ -1067,12 +1180,15 @@ class EscapeAnalysis(Pass):
                             if sn in all_use_blks:
                                 sb_has_succ_use = True
                                 break
+
                             if sn.term is not None:
                                 sw.extend(sn.term.successors())
+
                     limit = max(sb_kills) if (sb_kills and store_local is None and not sb_has_succ_use) else len(sb.ops)
                     for m in range(limit):
                         if not _check_borrowed_op(sb.ops[m]):
                             return False
+
                     if sb.term is not None and not isinstance(sb.term, (Jump, Branch, Return, Leave)):
                         return False
 
@@ -1089,6 +1205,7 @@ class EscapeAnalysis(Pass):
                 if b_def.ops[m] is bf:
                     bf_idx = m
                     break
+
             if bf_idx < 0:
                 continue
             if any(b_def.ops[m].LEAVES for m in range(bf_idx + 1, i_def)):
@@ -1098,23 +1215,29 @@ class EscapeAnalysis(Pass):
             for b in order:
                 if b is skip_cold:
                     continue
+
                 if any(v is bf for phi in b.phis for v in phi.incoming):
                     bf_other_uses = True
                     break
+
                 for j, op in enumerate(b.ops):
                     if op is bf or op is cr:
                         continue
+
                     if any(v is bf for v in op.operands()):
                         if b is b_def and j > i_def and _is_single_kill(op, bf) and bf_kill_idx < 0:
                             bf_kill_idx = j
                         else:
                             bf_other_uses = True
                             break
+
                 if bf_other_uses:
                     break
+
                 if b.term is not None and any(v is bf for v in b.term.operands()):
                     bf_other_uses = True
                     break
+
             if not bf_other_uses:
                 box_delete.add((b_def, bf_idx))
                 if bf_kill_idx >= 0:
@@ -1139,20 +1262,27 @@ class EscapeAnalysis(Pass):
                         continue
                     if any(v is lf for phi in b.phis for v in phi.incoming):
                         needs_box = True
+
                     for op in b.ops:
                         if op is lf:
                             continue
+
                         if any(a is lf for a in op.args):
                             if fv.rep is Rep.FLOAT and isinstance(op, (UnboxFloat, UnboxNumber)) and op.args[0] is lf:
                                 unboxes.append(op)
+
                             elif fv.rep is Rep.INT and isinstance(op, UnboxInt) and op.args[0] is lf:
                                 unboxes.append(op)
+
                             elif fv.rep is Rep.BOOL and isinstance(op, BoolOf) and op.args[0] is lf:
                                 unboxes.append(op)
+
                             elif _is_single_kill(op, lf):
                                 lf_kills.append(op)
+
                             else:
                                 needs_box = True
+
                         elif op.state is not None and any(v is lf for v in op.state.values()):
                             if (
                                     isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
@@ -1161,6 +1291,7 @@ class EscapeAnalysis(Pass):
                                     any(lv is lf for _, lv in op.state.live)
                             ):
                                 exact_state_use = True
+
                     if b.term is not None and any(v is lf for v in b.term.operands()):
                         if isinstance(b.term, Leave) and b.term.state is not None:
                             if (
@@ -1171,9 +1302,11 @@ class EscapeAnalysis(Pass):
                                 exact_state_use = True
                         else:
                             needs_box = True
+
                 for u in unboxes:
                     val_repl[u] = fv
                     lf_delete_ops.add(u)
+
                 if not needs_box and not exact_state_use:
                     lf_plans[lf] = ('unbox_direct', fv, unboxes, lf_kills)
                     lf_delete_ops.add(lf)
@@ -1182,10 +1315,12 @@ class EscapeAnalysis(Pass):
                     lf_state_unbox[lf] = fv
                 else:
                     lf_plans[lf] = ('box', fv, unboxes, [])
+
             elif isinstance(fv, Const):
                 lf_plans[lf] = ('const', fv, [], [])
                 val_repl[lf] = fv
                 lf_delete_ops.add(lf)
+
             else:
                 lf_plans[lf] = ('dup', fv, [], [])
 
@@ -1198,7 +1333,9 @@ class EscapeAnalysis(Pass):
             for q in b_join.phis:
                 if q is not join_phi:
                     val_repl[q] = q.incoming[hot_idx]
+
             b_join.phis = []
+
         for rb, jb, h_idx in post_resumed_redirects:
             cb_r = rb.ops[1]
             rb.ops = rb.ops[:1]
@@ -1248,14 +1385,18 @@ class EscapeAnalysis(Pass):
                 if op is cr:
                     new_ops.extend((g_cls, g_fn, vr))
                     continue
+
                 if op in dup_aliases or op in local_load_aliases or (b, j) in alias_kills or (b, j) in delete_ops or \
                         (b, j) in box_delete or (b, j) in stolen_closes:
                     continue
+
                 if (b, j) in real_kills:
                     if store_local is None and stolen_list:
                         for sv in stolen_list:
                             new_ops.append(ta.cast(Op, graph.add(Close(args=[sv]))))
+
                     continue
+
                 if store_local is not None and op is store_local[3]:
                     continue
                 if op in lf_delete_ops:
@@ -1264,6 +1405,7 @@ class EscapeAnalysis(Pass):
                     op.args = [a for a in op.args if a not in targets]
                 if (strip_vs := stolen_release_strip.get((b, j))) is not None:
                     op.args = [a for a in op.args if a not in strip_vs]
+
                 if (gt := guard_types.get((b, j))) is not None:
                     if gt.version != ctor.version:
                         gcv = ta.cast(Op, graph.add(
@@ -1271,31 +1413,41 @@ class EscapeAnalysis(Pass):
                         if in_post:
                             post_ops.add(gcv)
                         new_ops.append(gcv)
+
                     continue
+
                 if (cb_val := const_bools.get((b, j))) is not None:
                     cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
                     val_repl[op] = cb
                     new_ops.append(cb)
                     continue
+
                 if isinstance(op, LoadField) and op in lf_plans:
                     kind_p, fv_p, _, _ = lf_plans[op]
                     if kind_p == 'box':
                         if fv_p.rep is Rep.FLOAT:
                             rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+
                         elif fv_p.rep is Rep.INT:
                             rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+
                         else:
                             rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+
                         val_repl[op] = rep_op
                         new_ops.append(rep_op)
+
                     elif kind_p == 'dup':
                         rep_op = ta.cast(Op, graph.add(Dup(args=[fv_p])))
                         val_repl[op] = rep_op
                         new_ops.append(rep_op)
+
                     continue
+
                 if in_post:
                     post_ops.add(op)
                 new_ops.append(op)
+
             if store_local is not None and stolen_list and (
                     b is b_st_blk or b in post_blocks
             ):
@@ -1306,6 +1458,7 @@ class EscapeAnalysis(Pass):
                 if need_close_stolen:
                     for sv in stolen_list:
                         new_ops.append(ta.cast(Op, graph.add(Close(args=[sv]))))
+
             b.ops = new_ops
 
         if store_local is not None and loop_info_for_def is not None:
@@ -1328,6 +1481,7 @@ class EscapeAnalysis(Pass):
                 for op in rb.ops:
                     if op.state is not None:
                         op.state = _replace_virtual_record_state(op.state, targets, vr, add_pend)
+
                 if isinstance(rb.term, Leave) and rb.term.state is not None:
                     rb.term.state = _replace_virtual_record_state(rb.term.state, targets, vr, add_pend)
 
@@ -1335,12 +1489,15 @@ class EscapeAnalysis(Pass):
         for b in order:
             if b is skip_cold or b in extra_skip_cold:
                 continue
+
             for phi in b.phis:
                 if val_repl:
                     phi.incoming = [val_repl.get(v, v) for v in phi.incoming]
+
             for op in b.ops:
                 if val_repl:
                     op.args = [val_repl.get(a, a) for a in op.args]
+
                 if op.state is not None:
                     st = op.state
                     if val_repl:
@@ -1350,17 +1507,21 @@ class EscapeAnalysis(Pass):
                     if op is not g_cls and op is not g_fn:
                         st = _replace_virtual_record_state(st, targets, vr, add_pend if op in post_ops else None)
                     op.state = st
+
             term = b.term
             if term is not None:
                 if val_repl:
                     term.replace_operands(val_repl)
+
                 if isinstance(term, (Leave, Raise, ForIter, Yield, Send)) and term.state is not None:
                     st = term.state
                     if lf_state_unbox:
                         st = _replace_state_unboxed(st, lf_state_unbox)
+
                     if isinstance(term, Leave):
                         in_post_t = (b is b_st_blk and st_idx >= 0) or (b in post_blocks)
                         st = _replace_virtual_record_state(st, targets, vr, add_pend if in_post_t else None)
+
                     term.state = st
 
         return True
@@ -1390,6 +1551,7 @@ class EscapeAnalysis(Pass):
                 not isinstance(cr.args[1], Null)
         ):
             return False
+
         cls = cr.args[0].obj
         init_fn = ctor.init_fn
         init_ver = _rt.code_version(init_fn.__code__)
@@ -1405,11 +1567,14 @@ class EscapeAnalysis(Pass):
         for a in cr.args[2:]:
             if isinstance(a, (BoxFloat, BoxInt, BoxBool)):
                 init_fields.append(a.args[0])
+
             elif isinstance(a, Const):
                 init_fields.append(a)
+
             elif isinstance(a, LoadLocal):
                 init_fields.append(a)
                 borrowed_locals.add(a.index)
+
             else:
                 return False
 
@@ -1424,6 +1589,7 @@ class EscapeAnalysis(Pass):
         for b in order:
             if any(v in targets for phi in b.phis for v in phi.incoming):
                 return False
+
             if b is not b_def:
                 if any(v in targets for op in b.ops for v in op.operands()):
                     return False
@@ -1432,6 +1598,7 @@ class EscapeAnalysis(Pass):
             else:
                 if b.term is not None and any(v in targets for v in b.term.operands()):
                     return False
+
                 for op in b.ops[:i_def]:
                     if any(v in targets for v in op.operands()):
                         return False
@@ -1458,19 +1625,23 @@ class EscapeAnalysis(Pass):
                 if any(v in targets for v in op.operands()):
                     return False
                 continue
+
             if op in dup_aliases:
                 continue
+
             if borrowed_locals and (
                     (isinstance(op, (StoreLocal, SwapLocal)) and op.index in borrowed_locals) or
                     isinstance(op, Generic) or
                     (isinstance(op, Release) and op.observed)
             ):
                 return False
+
             uses_arg = any(a in targets for a in op.args)
             if uses_arg:
                 if _is_single_kill(op, cr):
                     i_kill = j
                     continue
+
                 if (
                         isinstance(op, StoreLocal) and op.args[0] is cr and
                         store_local_info is None and isinstance(b_def.term, Return) and
@@ -1478,37 +1649,46 @@ class EscapeAnalysis(Pass):
                 ):
                     store_local_info = (j, op.index)
                     continue
+
                 if (
                         isinstance(op, (Close, Release)) and not getattr(op, 'observed', False) and
                         op.args[0] in dup_aliases
                 ):
                     if op.state is not None and any(v in targets for v in op.state.values()):
                         return False
+
                     if isinstance(op, Close) or len(op.args) == 1:
                         alias_kills.add(j)
                         continue
+
                     return False
+
                 if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls:
                     guard_types[j] = op
                     continue
+
                 if (
                         isinstance(op, GuardUnshadowed) and op.args[0] in targets and
                         op.cls is cls and op.attr and op.attr not in ctor.field_names
                 ):
                     delete_idxs.add(j)
                     continue
+
                 if isinstance(op, GuardNoDict) and op.args[0] in targets:
                     delete_idxs.add(j)
                     continue
+
                 if isinstance(op, IsNone) and op.args[0] in targets:
                     const_bools[j] = False
                     continue
+
                 if (
                         isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
                         isinstance(op.args[1], Const) and type(op.args[1].obj) is type
                 ):
                     const_bools[j] = issubclass(cls, op.args[1].obj)
                     continue
+
                 if (
                         isinstance(op, LoadField) and op.args[0] in targets and
                         op.landing is None and not op.keys_version and not op.cold_attr and
@@ -1517,6 +1697,7 @@ class EscapeAnalysis(Pass):
                     arg_idx = offset_to_arg[op.offset]
                     field_loads.append((j, op, cur_fields[arg_idx]))
                     continue
+
                 if (
                         isinstance(op, StoreField) and op.args[0] in targets and
                         not op.fresh and op.offset in offset_to_arg
@@ -1524,10 +1705,13 @@ class EscapeAnalysis(Pass):
                     val = op.args[1]
                     if isinstance(val, (BoxFloat, BoxInt, BoxBool)):
                         new_fv: Value = val.args[0]
+
                     elif isinstance(val, Const):
                         new_fv = val
+
                     else:
                         return False
+
                     if op.keeps:
                         # Validate returned old value `op` is ONLY released/closed/dropped.
                         ok_old = True
@@ -1535,23 +1719,29 @@ class EscapeAnalysis(Pass):
                             if any(v is op for phi in ob.phis for v in phi.incoming):
                                 ok_old = False
                                 break
+
                             for mop in ob.ops:
                                 if mop is op:
                                     continue
+
                                 if any(a is op for a in mop.args):
                                     if isinstance(mop, Close) and mop.args[0] is op:
                                         sf_old_kills.add(mop)
+
                                     elif isinstance(mop, Release) and not mop.observed:
                                         if mop.state is not None and any(v is op for v in mop.state.values()):
                                             ok_old = False
                                             break
+
                                         if mop.args[0] is op:
                                             sf_old_kills.add(mop)
                                         else:
                                             sf_old_strips.append((mop, op))
+
                                     else:
                                         ok_old = False
                                         break
+
                                 if mop.state is not None:
                                     if (
                                             any(e.value is op for e in mop.state.stack) or
@@ -1562,17 +1752,21 @@ class EscapeAnalysis(Pass):
                                     ):
                                         ok_old = False
                                         break
+
                             if not ok_old or (ob.term is not None and any(v is op for v in ob.term.operands())):
                                 ok_old = False
                                 break
+
                         if not ok_old:
                             return False
                         sf_old_vals.add(op)
+
                     arg_idx = offset_to_arg[op.offset]
                     cur_fields[arg_idx] = new_fv
                     field_stores.append((j, op, arg_idx, new_fv))
                     has_store = True
                     continue
+
                 return False
 
             if op.state is not None and any(v in targets for v in op.state.values()):
@@ -1581,9 +1775,11 @@ class EscapeAnalysis(Pass):
 
         if (i_kill < 0 and store_local_info is None) or not has_store:
             return False
+
         if store_local_info is not None:
             st_j, st_lidx = store_local_info
             st_op_m = b_def.ops[st_j]
+
             # Verify `st_lidx` is untouched anywhere else and every op after `st_j` in `b_def` is cold/non-clobbering.
             for ob in order:
                 for mop in ob.ops:
@@ -1595,16 +1791,20 @@ class EscapeAnalysis(Pass):
                         return False
                     if mop.state is not None and any(e.local == st_lidx for e in mop.state.stack):
                         return False
+
                 if isinstance(ob.term, (Leave, Raise, ForIter, Yield, Send)) and ob.term.state is not None:
                     if any(e.local == st_lidx for e in ob.term.state.stack):
                         return False
+
             for j_p in range(st_j + 1, len(b_def.ops)):
                 mop = b_def.ops[j_p]
                 if mop.state is not None and not _is_cold_state_op(mop):
                     if not (isinstance(mop, StoreField) and mop.args[0] in targets):
                         return False
+
                 if isinstance(mop, Generic) or (isinstance(mop, Release) and mop.observed):
                     return False
+
         span_end = i_kill if i_kill >= 0 else len(b_def.ops)
 
         # Plan folding for every `LoadField` using the exact SSA field value `fv` active at that load.
@@ -1621,20 +1821,27 @@ class EscapeAnalysis(Pass):
                 for ob in order:
                     if any(v is lf for phi in ob.phis for v in phi.incoming):
                         needs_box = True
+
                     for mop in ob.ops:
                         if mop is lf:
                             continue
+
                         if any(a is lf for a in mop.args):
                             if fv.rep is Rep.FLOAT and isinstance(mop, (UnboxFloat, UnboxNumber)) and mop.args[0] is lf:
                                 unboxes.append(mop)
+
                             elif fv.rep is Rep.INT and isinstance(mop, UnboxInt) and mop.args[0] is lf:
                                 unboxes.append(mop)
+
                             elif fv.rep is Rep.BOOL and isinstance(mop, BoolOf) and mop.args[0] is lf:
                                 unboxes.append(mop)
+
                             elif _is_single_kill(mop, lf):
                                 lf_kills.append(mop)
+
                             else:
                                 needs_box = True
+
                         elif mop.state is not None and any(v is lf for v in mop.state.values()):
                             if (
                                     isinstance(mop, Generic) or (isinstance(mop, Release) and mop.observed) or
@@ -1643,6 +1850,7 @@ class EscapeAnalysis(Pass):
                                     any(lv is lf for _, lv in mop.state.live)
                             ):
                                 exact_state = True
+
                     if ob.term is not None and any(v is lf for v in ob.term.operands()):
                         if isinstance(ob.term, Leave) and ob.term.state is not None:
                             if (
@@ -1653,9 +1861,11 @@ class EscapeAnalysis(Pass):
                                 exact_state = True
                         else:
                             needs_box = True
+
                 for u in unboxes:
                     val_repl[u] = fv
                     lf_delete_ops.add(u)
+
                 if not needs_box and not exact_state:
                     lf_plans[lf] = ('unbox_direct', fv)
                     lf_delete_ops.add(lf)
@@ -1663,10 +1873,12 @@ class EscapeAnalysis(Pass):
                     lf_state_unbox[lf] = fv
                 else:
                     lf_plans[lf] = ('box', fv)
+
             elif isinstance(fv, Const):
                 lf_plans[lf] = ('const', fv)
                 val_repl[lf] = fv
                 lf_delete_ops.add(lf)
+
             else:
                 lf_plans[lf] = ('dup', fv)
 
@@ -1708,11 +1920,13 @@ class EscapeAnalysis(Pass):
             if j == i_def:
                 new_ops.extend((g_cls, g_fn, cur_vr))
                 continue
+
             if (
                     j in (i_kill, st_j_del) or j in alias_kills or j in delete_idxs or
                     op in dup_aliases or op in lf_delete_ops or op in sf_old_kills
             ):
                 continue
+
             if j in store_by_idx:
                 sf, arg_idx, new_fv = store_by_idx[j]
                 if sf.owned and not isinstance(sf.args[1], Const):
@@ -1726,49 +1940,63 @@ class EscapeAnalysis(Pass):
                 )))
                 new_ops.append(cur_vr)
                 continue
+
             if (gt := guard_types.get(j)) is not None:
                 if gt.version != ctor.version:
                     gcv = ta.cast(Op, graph.add(
                         GuardClassVersion(args=[cr.args[0]], version=gt.version, state=gt.state)))
                     op_vr[gcv] = (cur_vr, in_post_st)
                     new_ops.append(gcv)
+
                 continue
+
             if (cb_val := const_bools.get(j)) is not None:
                 cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
                 val_repl[op] = cb
                 new_ops.append(cb)
                 continue
+
             if isinstance(op, LoadField) and op in lf_plans:
                 kind_p, fv_p = lf_plans[op]
                 if kind_p == 'box':
                     if fv_p.rep is Rep.FLOAT:
                         rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+
                     elif fv_p.rep is Rep.INT:
                         rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+
                     else:
                         rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+
                     val_repl[op] = rep_op
                     new_ops.append(rep_op)
+
                 elif kind_p == 'dup':
                     rep_op = ta.cast(Op, graph.add(Dup(args=[fv_p])))
                     val_repl[op] = rep_op
                     new_ops.append(rep_op)
+
                 continue
+
             if i_def < j < span_end:
                 op_vr[op] = (cur_vr, in_post_st)
             new_ops.append(op)
+
         b_def.ops = new_ops
 
         # Remove sf_old_kills from any other block and rewrite values/FrameStates across the graph.
         for ob in order:
             if ob is not b_def and sf_old_kills:
                 ob.ops = [mop for mop in ob.ops if mop not in sf_old_kills]
+
             for phi in ob.phis:
                 if val_repl:
                     phi.incoming = [val_repl.get(v, v) for v in phi.incoming]
+
             for mop in ob.ops:
                 if val_repl:
                     mop.args = [val_repl.get(a, a) for a in mop.args]
+
                 if mop.state is not None:
                     st = mop.state
                     if sf_old_vals and any(v in sf_old_vals for v in st.drops):
@@ -1776,21 +2004,27 @@ class EscapeAnalysis(Pass):
                             st.instr, st.stack, st.pending, st.live,
                             tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
                         )
+
                     if val_repl:
                         st = st.replaced(val_repl)
                     if lf_state_unbox:
                         st = _replace_state_unboxed(st, lf_state_unbox)
+
                     if mop in op_vr:
                         vr_m, is_post_m = op_vr[mop]
                         ap_m = (st_lidx_pend, vr_m) if (is_post_m and st_lidx_pend >= 0) else None
                         st = _replace_virtual_record_state(st, targets, vr_m, ap_m)
+
                     mop.state = st
+
             if ob.term is not None:
                 if val_repl:
                     ob.term.replace_operands(val_repl)
+
                 if isinstance(ob.term, (Leave, Raise, ForIter, Yield, Send)) and ob.term.state is not None:
                     if lf_state_unbox:
                         ob.term.state = _replace_state_unboxed(ob.term.state, lf_state_unbox)
+
         return True
 
     @staticmethod
@@ -1808,6 +2042,7 @@ class EscapeAnalysis(Pass):
                 if not isinstance(ai, AllocInstance):
                     i += 1
                     continue
+
                 cls = ai.cls
                 dup_aliases: set[Op] = set()
                 targets: set[Value] = {ai}
@@ -1815,12 +2050,14 @@ class EscapeAnalysis(Pass):
                     if isinstance(op, Dup) and op.args[0] in targets:
                         dup_aliases.add(op)
                         targets.add(op)
+
                 # Ensure zero uses outside `b_def`, no Phis, no terminators.
                 bad = False
                 for ob in order:
                     if any(v in targets for phi in ob.phis for v in phi.incoming):
                         bad = True
                         break
+
                     if ob is not b_def:
                         if any(v in targets for op in ob.ops for v in op.operands()) or (
                                 ob.term is not None and any(v in targets for v in ob.term.operands())
@@ -1831,6 +2068,7 @@ class EscapeAnalysis(Pass):
                         if ob.term is not None and any(v in targets for v in ob.term.operands()):
                             bad = True
                             break
+
                 if bad:
                     i += 1
                     continue
@@ -1852,7 +2090,9 @@ class EscapeAnalysis(Pass):
                         if any(v in targets for v in op.operands()):
                             bad = True
                             break
+
                         continue
+
                     if op in dup_aliases:
                         continue
                     uses_arg = any(a in targets for a in op.args)
@@ -1860,32 +2100,40 @@ class EscapeAnalysis(Pass):
                         if _is_single_kill(op, ai):
                             i_kill = j
                             continue
+
                         if isinstance(op, (Close, Release)) and not getattr(op, 'observed', False) and \
                                 op.args[0] in dup_aliases:
                             if op.state is not None and any(v in targets for v in op.state.values()):
                                 bad = True
                                 break
+
                             if isinstance(op, Close) or len(op.args) == 1:
                                 alias_kills.add(j)
                                 continue
+
                             bad = True
                             break
+
                         if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls and \
                                 op.version == ai.version:
                             delete_idxs.add(j)
                             continue
+
                         if isinstance(op, GuardNoDict) and op.args[0] in targets:
                             delete_idxs.add(j)
                             continue
+
                         if isinstance(op, IsNone) and op.args[0] in targets:
                             const_bools[j] = False
                             continue
+
                         if (
                                 isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
                                 isinstance(op.args[1], Const) and type(op.args[1].obj) is type
                         ):
                             const_bools[j] = issubclass(cls, op.args[1].obj)
                             continue
+
                         if (
                                 isinstance(op, StoreField) and op.args[0] in targets and
                                 (not ai.version or op.version == ai.version)
@@ -1893,34 +2141,43 @@ class EscapeAnalysis(Pass):
                             val = op.args[1]
                             if isinstance(val, (BoxFloat, BoxInt, BoxBool)):
                                 fv: Value = val.args[0]
+
                             elif isinstance(val, Const):
                                 fv = val
+
                             else:
                                 bad = True
                                 break
+
                             if op.keeps:
                                 ok_old = True
                                 for ob in order:
                                     if any(v is op for phi in ob.phis for v in phi.incoming):
                                         ok_old = False
                                         break
+
                                     for mop in ob.ops:
                                         if mop is op:
                                             continue
+
                                         if any(a is op for a in mop.args):
                                             if isinstance(mop, Close) and mop.args[0] is op:
                                                 sf_old_kills.add(mop)
+
                                             elif isinstance(mop, Release) and not mop.observed:
                                                 if mop.state is not None and any(v is op for v in mop.state.values()):
                                                     ok_old = False
                                                     break
+
                                                 if mop.args[0] is op:
                                                     sf_old_kills.add(mop)
                                                 else:
                                                     sf_old_strips.append((mop, op))
+
                                             else:
                                                 ok_old = False
                                                 break
+
                                         if mop.state is not None and (
                                                 any(e.value is op for e in mop.state.stack) or
                                                 any(v is op for _, v in mop.state.pending) or
@@ -1930,16 +2187,21 @@ class EscapeAnalysis(Pass):
                                         ):
                                             ok_old = False
                                             break
+
                                     if not ok_old or (ob.term is not None and any(v is op for v in ob.term.operands())):
                                         ok_old = False
                                         break
+
                                 if not ok_old:
                                     bad = True
                                     break
+
                                 sf_old_vals.add(op)
+
                             cur_fields[op.offset] = fv
                             field_stores.append((j, op))
                             continue
+
                         if (
                                 isinstance(op, LoadField) and op.args[0] in targets and
                                 op.landing is None and not op.keys_version and not op.cold_attr and
@@ -1947,12 +2209,15 @@ class EscapeAnalysis(Pass):
                         ):
                             field_loads.append((j, op, cur_fields[op.offset]))
                             continue
+
                         bad = True
                         break
+
                     # Any kept op referencing `targets` in `FrameState` disqualifies (no materialization).
                     if op.state is not None and any(v in targets for v in op.state.values()):
                         bad = True
                         break
+
                 if bad or i_kill < 0:
                     i += 1
                     continue
@@ -1971,21 +2236,28 @@ class EscapeAnalysis(Pass):
                         for ob in order:
                             if any(v is lf for phi in ob.phis for v in phi.incoming):
                                 needs_box = True
+
                             for mop in ob.ops:
                                 if mop is lf:
                                     continue
+
                                 if any(a is lf for a in mop.args):
                                     if fv.rep is Rep.FLOAT and isinstance(mop, (UnboxFloat, UnboxNumber)) and \
                                             mop.args[0] is lf:
                                         unboxes.append(mop)
+
                                     elif fv.rep is Rep.INT and isinstance(mop, UnboxInt) and mop.args[0] is lf:
                                         unboxes.append(mop)
+
                                     elif fv.rep is Rep.BOOL and isinstance(mop, BoolOf) and mop.args[0] is lf:
                                         unboxes.append(mop)
+
                                     elif _is_single_kill(mop, lf):
                                         lf_kills.append(mop)
+
                                     else:
                                         needs_box = True
+
                                 elif mop.state is not None and any(v is lf for v in mop.state.values()):
                                     if (
                                             isinstance(mop, Generic) or (isinstance(mop, Release) and mop.observed) or
@@ -1994,6 +2266,7 @@ class EscapeAnalysis(Pass):
                                             any(lv is lf for _, lv in mop.state.live)
                                     ):
                                         exact_state = True
+
                             if ob.term is not None and any(v is lf for v in ob.term.operands()):
                                 if isinstance(ob.term, Leave) and ob.term.state is not None:
                                     if (
@@ -2004,9 +2277,11 @@ class EscapeAnalysis(Pass):
                                         exact_state = True
                                 else:
                                     needs_box = True
+
                         for u in unboxes:
                             val_repl[u] = fv
                             lf_delete_ops.add(u)
+
                         if not needs_box and not exact_state:
                             lf_plans[lf] = ('unbox_direct', fv)
                             lf_delete_ops.add(lf)
@@ -2030,39 +2305,51 @@ class EscapeAnalysis(Pass):
                             op in dup_aliases or op in lf_delete_ops or op in sf_old_kills
                     ):
                         continue
+
                     if j in store_idxs:
                         sf = store_idxs[j]
                         if sf.owned and not isinstance(sf.args[1], Const):
                             new_ops.append(ta.cast(Op, graph.add(Close(args=[sf.args[1]]))))
                         continue
+
                     if (cb_val := const_bools.get(j)) is not None:
                         cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
                         val_repl[op] = cb
                         new_ops.append(cb)
                         continue
+
                     if isinstance(op, LoadField) and op in lf_plans:
                         kind_p, fv_p = lf_plans[op]
                         if kind_p == 'box':
                             if fv_p.rep is Rep.FLOAT:
                                 rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+
                             elif fv_p.rep is Rep.INT:
                                 rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+
                             else:
                                 rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+
                             val_repl[op] = rep_op
                             new_ops.append(rep_op)
+
                         continue
+
                     new_ops.append(op)
+
                 b_def.ops = new_ops
                 for ob in order:
                     if ob is not b_def and sf_old_kills:
                         ob.ops = [mop for mop in ob.ops if mop not in sf_old_kills]
+
                     for phi in ob.phis:
                         if val_repl:
                             phi.incoming = [val_repl.get(v, v) for v in phi.incoming]
+
                     for mop in ob.ops:
                         if val_repl:
                             mop.args = [val_repl.get(a, a) for a in mop.args]
+
                         if mop.state is not None:
                             st = mop.state
                             if sf_old_vals and any(v in sf_old_vals for v in st.drops):
@@ -2070,19 +2357,24 @@ class EscapeAnalysis(Pass):
                                     st.instr, st.stack, st.pending, st.live,
                                     tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
                                 )
+
                             if val_repl:
                                 st = st.replaced(val_repl)
                             if lf_state_unbox:
                                 st = _replace_state_unboxed(st, lf_state_unbox)
                             mop.state = st
+
                     if ob.term is not None:
                         if val_repl:
                             ob.term.replace_operands(val_repl)
+
                         if isinstance(ob.term, (Leave, Raise, ForIter, Yield, Send)) and ob.term.state is not None:
                             if lf_state_unbox:
                                 ob.term.state = _replace_state_unboxed(ob.term.state, lf_state_unbox)
+
                 changed = True
                 continue
+
         return changed
 
     @staticmethod
@@ -2108,9 +2400,11 @@ class EscapeAnalysis(Pass):
                     if any(v is op for phi in b.phis for v in phi.incoming):
                         i += 1
                         continue
+
                     if b.term is not None and any(v is op for v in b.term.operands()):
                         i += 1
                         continue
+
                     store_idx = -1
                     kill_idx = -1
                     add_op: IntBinary | None = None
@@ -2136,28 +2430,35 @@ class EscapeAnalysis(Pass):
                                 else:
                                     bad = True
                                     break
+
                             elif store_idx >= 0 and kill_idx < 0 and _is_single_kill(mid, op):
                                 kill_idx = j
+
                             else:
                                 bad = True
                                 break
+
                         elif mid.state is not None and any(v is op for v in mid.state.values()):
                             if store_idx >= 0 or not is_non_clobbering(mid):
                                 bad = True
                                 break
+
                             # Only allow `mid` to be the `k + 1` IntBinary or a pure GuardType(lst, list).
                             if not (isinstance(mid, IntBinary) or (isinstance(mid, GuardType) and mid.args[0] is lst)):
                                 bad = True
                                 break
+
                         elif store_idx < 0 and not is_non_clobbering(mid):
                             bad = True
                             break
+
                     if not bad and store_idx > i and kill_idx > store_idx and add_op is not None:
                         # Check `add_op` has no other uses anywhere (only StoreListSlice).
                         for m in range(i + 1, store_idx):
                             if b.ops[m] is add_op:
                                 add_idx = m
                                 break
+
                         add_only = (
                             add_idx > i and use_blocks.get(add_op) == {b} and
                             not any(v is add_op for phi in b.phis for v in phi.incoming) and
@@ -2174,9 +2475,11 @@ class EscapeAnalysis(Pass):
                             for m in range(i + 1, kill_idx):
                                 if m in (add_idx, store_idx):
                                     continue
+
                                 if (mst := b.ops[m].state) is not None and any(v is op for v in mst.values()):
                                     ok_mid = False
                                     break
+
                             if ok_mid:
                                 rev = ta.cast(Op, graph.add(ListReversePrefix(args=[lst, k_val], state=op.state)))
                                 drop_idxs = {i, add_idx, store_idx, kill_idx}
@@ -2189,7 +2492,9 @@ class EscapeAnalysis(Pass):
                                 changed = True
                                 i += 1
                                 continue
+
                 i += 1
+
         return changed
 
     @staticmethod
@@ -2207,7 +2512,9 @@ class EscapeAnalysis(Pass):
                         changed = True
                         use_blocks.pop(op, None)
                         continue
+
                 i += 1
+
         return changed
 
     @staticmethod
@@ -2222,6 +2529,7 @@ class EscapeAnalysis(Pass):
         for j in range(i_def + 1, len(b.ops)):
             if any(v is bt for v in b.ops[j].operands()):
                 i_kill = j
+
         if i_kill < 0 or not _is_single_kill(b.ops[i_kill], bt):
             return False
 
@@ -2241,6 +2549,7 @@ class EscapeAnalysis(Pass):
                 return False
             if isinstance(mid, (LoadField, DeleteField, DictItem)) and mid.landing is not None:
                 return False
+
             for a, kind in zip(bt.args, arg_kinds):
                 if op_kills_src(mid, a, kind):
                     return False
@@ -2250,34 +2559,42 @@ class EscapeAnalysis(Pass):
                 if isinstance(mid, GuardType) and mid.cls is tuple and mid.args[0] is bt:
                     deleted_indices.add(j)
                     continue
+
                 if isinstance(mid, GuardTupleLen) and mid.size == n and mid.args[0] is bt:
                     deleted_indices.add(j)
                     continue
+
                 if isinstance(mid, (Length, Truth, IsNone)) and mid.args[0] is bt:
                     pass
+
                 elif (
                         isinstance(mid, TupleEqual) and n == 2 and
                         ((mid.args[0] is bt and mid.args[1] is not bt) or
                          (mid.args[1] is bt and mid.args[0] is not bt))
                 ):
                     pass
+
                 elif (k := _extract_index(mid, bt)) is not None:
                     extracts.setdefault(k, []).append(j)
+
                 else:
                     return False
 
             if mid.state is not None:
                 if _state_has_ctor_inst(mid.state, bt):
                     return False
+
                 if any(v is bt for v in mid.state.values()):
                     if isinstance(mid, LoadTupleItem) and mid.args[0] is bt:
                         # Replaced with non-leaving Dup/move below (its state disappears).
                         continue
+
                     if isinstance(mid, Item) and mid.args[0] is bt:
                         continue
                     if isinstance(mid, Length) and mid.args[0] is bt:
                         continue
                     last_leaving_idx = j
+
                 elif any(bt.owned):
                     # Conservatively require any leaving op in the span to carry `bt` in its state.
                     return False
@@ -2314,16 +2631,19 @@ class EscapeAnalysis(Pass):
                 new_span.append(ci)
                 repl[mid] = ci
                 continue
+
             if isinstance(mid, Truth) and mid.args[0] is bt:
                 cb = ta.cast(Op, graph.add(ConstBool(value=bool(n))))
                 new_span.append(cb)
                 repl[mid] = cb
                 continue
+
             if isinstance(mid, IsNone) and mid.args[0] is bt:
                 cb = ta.cast(Op, graph.add(ConstBool(value=False)))
                 new_span.append(cb)
                 repl[mid] = cb
                 continue
+
             if isinstance(mid, TupleEqual) and n == 2 and (mid.args[0] is bt or mid.args[1] is bt):
                 other = mid.args[1] if mid.args[0] is bt else mid.args[0]
                 tstate = (
@@ -2338,6 +2658,7 @@ class EscapeAnalysis(Pass):
                 new_span.append(t2)
                 repl[mid] = t2
                 continue
+
             if (k := _extract_index(mid, bt)) is not None:
                 if k in movable:
                     repl[mid] = bt.args[k]
@@ -2346,7 +2667,9 @@ class EscapeAnalysis(Pass):
                     dup = ta.cast(Op, graph.add(Dup(args=[elem], type=elem.type)))
                     new_span.append(dup)
                     repl[mid] = dup
+
                 continue
+
             if mid.state is not None and any(v is bt for v in mid.state.values()):
                 mid.state = _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
             new_span.append(mid)
@@ -2356,6 +2679,7 @@ class EscapeAnalysis(Pass):
             if isinstance(kill, Close):
                 for a in unmoved_stolen:
                     new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+
             elif isinstance(kill, Release):
                 for m in range(len(unmoved_stolen)):
                     new_span.append(ta.cast(Op, graph.add(
@@ -2383,9 +2707,11 @@ class EscapeAnalysis(Pass):
                 continue
             if not all(isinstance(p.term, Jump) and p.term.target is b for p in b.preds):
                 continue
+
             for phi in list(b.phis):
                 if EscapeAnalysis._try_virtualize_phi_tuple(graph, b, phi, use_blocks):
                     changed = True
+
         return changed
 
     @staticmethod
@@ -2407,6 +2733,7 @@ class EscapeAnalysis(Pass):
             if isinstance(inc, BuildTuple) and inc in pred.ops and ub is not None and b in ub and ub <= {pred, b}:
                 hot_idx = idx
                 break
+
         if hot_idx < 0:
             return False
         cold_idx = 1 - hot_idx
@@ -2433,22 +2760,28 @@ class EscapeAnalysis(Pass):
         for mid in p_hot.ops[i_bt + 1:]:
             if any(a is bt for a in mid.args):
                 return False
+
             if isinstance(mid, Release) and not mid.observed:
                 if any(k not in ('ssa', 'const') for k in arg_kinds):
                     return False
+
                 for a, kind in zip(bt.args, arg_kinds):
                     if op_kills_src(mid, a, kind):
                         return False
+
                 if mid.state is not None and any(v is bt for v in mid.state.values()):
                     if mid.state.callee is not None or any(v is bt for v in mid.state.drops):
                         return False
                     hot_releases_with_bt.append(mid)
+
             elif is_non_clobbering(mid):
                 if mid.state is not None and any(v is bt for v in mid.state.values()):
                     return False
+
                 for a, kind in zip(bt.args, arg_kinds):
                     if op_kills_src(mid, a, kind):
                         return False
+
             else:
                 return False
 
@@ -2458,6 +2791,7 @@ class EscapeAnalysis(Pass):
         for j, op in enumerate(b.ops):
             if any(v is phi for v in op.operands()):
                 i_kill = j
+
         if i_kill < 0 or not _is_single_kill(b.ops[i_kill], phi):
             return False
 
@@ -2471,19 +2805,25 @@ class EscapeAnalysis(Pass):
                 return False
             if not any(v is phi for v in op.operands()):
                 continue
+
             if isinstance(op, GuardType) and op.cls is tuple and op.args[0] is phi and gt_op is None:
                 gt_op = op
                 sink_indices.add(j)
+
             elif isinstance(op, GuardTupleLen) and op.size == n and op.args[0] is phi and gtl_op is None:
                 gtl_op = op
                 sink_indices.add(j)
+
             elif isinstance(op, TupleItem) and op.args[0] is phi and 0 <= op.index < n:
                 ti_ops.append(op)
                 sink_indices.add(j)
+
             else:
                 return False
+
         if gt_op is None or gtl_op is None or len({ti.index for ti in ti_ops}) != n:
             return False
+
         # Require `gt_op` and `gtl_op` states to only reference values defined in `p_cold` (dominated) or `phi`.
         # The standard post-call unpack state has `stack = [StackEntry(phi, owned=True)]` (plus any earlier slots
         # dominating `b`, hence dominating `p_cold`). Verify nothing defined inside `b` is in their states!
@@ -2491,9 +2831,11 @@ class EscapeAnalysis(Pass):
         gt_state, gtl_state = gt_op.state, gtl_op.state
         if gt_state is None or gtl_state is None:
             return False
+
         for st_check in (gt_state, gtl_state):
             if any(v in b_defs and v is not phi for v in st_check.values()):
                 return False
+
         kill_op = b.ops[i_kill]
         if isinstance(kill_op, Release) and kill_op.state is not None:
             if any(v in b_defs and v is not phi for v in kill_op.state.values()):
@@ -2517,6 +2859,7 @@ class EscapeAnalysis(Pass):
         stolen = [a for a, own in zip(bt.args, bt.owned) if own]
         if any(own and k not in movable for k, own in enumerate(bt.owned)):
             return False
+
         if hot_releases_with_bt:
             vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
             p_hot.ops[i_bt] = vt
@@ -2552,8 +2895,10 @@ class EscapeAnalysis(Pass):
             cti = ta.cast(Op, graph.add(TupleItem(args=[v_other], index=ti.index, type=ti.type)))
             p_cold.ops.append(cti)
             cold_vals[ti] = cti
+
         if isinstance(kill_op, Close):
             p_cold.ops.append(ta.cast(Op, graph.add(Close(args=[v_other]))))
+
         elif isinstance(kill_op, Release):
             p_cold.ops.append(ta.cast(Op, graph.add(Release(
                 args=[v_other],
@@ -2594,6 +2939,7 @@ class EscapeAnalysis(Pass):
         for def_block, gi in cands:
             if EscapeAnalysis._try_virtualize_seq_iter(graph, order, def_block, gi):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -2627,13 +2973,16 @@ class EscapeAnalysis(Pass):
                 if op is steal_next:
                     # Will be deleted when we steal `seq`; skip its `state.stack` check.
                     continue
+
                 if any(a is gi for a in op.args):
                     if isinstance(op, Release) and not op.observed:
                         if op.state is not None and any(v is gi for v in op.state.values()):
                             return False
                         arg_kill_ops.append(op)
+
                     elif isinstance(op, Close) and seq_immortal:
                         arg_kill_ops.append(op)
+
                     else:
                         return False
 
@@ -2652,6 +3001,7 @@ class EscapeAnalysis(Pass):
                     ent = st.stack[d]
                     if not ent.owned or ent.local is not None or ent.dup:
                         return False
+
                     if st.callee is not None:
                         base = len(st.stack) - st.callee.chain()[0].window
                         if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -2661,16 +3011,20 @@ class EscapeAnalysis(Pass):
                             pops = op.instr.opinfo.pops(op.instr.oparg)
                             if d >= len(st.stack) - pops:
                                 return False
+
                             if (
                                     op.instr.opinfo.name in _DEEP_STACK_GENERICS and
                                     d >= len(st.stack) - op.instr.oparg - 2
                             ):
                                 return False
+
                         if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                             if op.landing.level > d:
                                 return False
+
                         if _has_deeper_handler(d, _op_instrs(op)):
                             return False
+
                     state_holders.append(op)
 
             term = b.term
@@ -2680,6 +3034,7 @@ class EscapeAnalysis(Pass):
                 continue
             if isinstance(term, (Return, Yield, Send)):
                 return False
+
             if isinstance(term, (ForIter, Leave, Raise)):
                 st = term.state
                 if any(v is gi for v in st.drops):
@@ -2695,6 +3050,7 @@ class EscapeAnalysis(Pass):
                 ent = st.stack[d]
                 if not ent.owned or ent.local is not None or ent.dup:
                     return False
+
                 if st.callee is not None:
                     base = len(st.stack) - st.callee.chain()[0].window
                     if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -2707,6 +3063,7 @@ class EscapeAnalysis(Pass):
                         return False
                     if isinstance(term, ForIter) and d == len(st.stack) - 1:
                         has_for_iter = True
+
                 state_holders.append(term)
             else:
                 return False
@@ -2769,6 +3126,7 @@ class EscapeAnalysis(Pass):
                 if at is a:
                     return True
                 at = idom.get(at)
+
             return False
 
         changed = False
@@ -2778,13 +3136,16 @@ class EscapeAnalysis(Pass):
             sl = vsi.args[0]
             if not isinstance(sl, ListSlice):
                 continue
+
             try:
                 i_sl = def_block.ops.index(sl)
                 i_vsi = def_block.ops.index(vsi)
             except ValueError:
                 continue
+
             if i_sl >= i_vsi:
                 continue
+
             if any(
                 not is_non_clobbering(mid) or isinstance(mid, list_mut_ops)
                 for mid in def_block.ops[i_sl + 1:i_vsi]
@@ -2798,12 +3159,15 @@ class EscapeAnalysis(Pass):
                 if any(v is sl for phi in b.phis for v in phi.incoming):
                     sl_bad = True
                     break
+
                 for op in b.ops:
                     if op is sl or op is vsi:
                         continue
+
                     if op.state is not None and any(v is sl for v in op.state.values()):
                         sl_bad = True
                         break
+
                     if any(a is sl for a in op.args):
                         if (
                                 isinstance(op, Close) or
@@ -2813,11 +3177,14 @@ class EscapeAnalysis(Pass):
                         else:
                             sl_bad = True
                             break
+
                 if sl_bad:
                     break
+
                 if b.term is not None and any(v is sl for v in b.term.operands()):
                     sl_bad = True
                     break
+
             if sl_bad:
                 continue
 
@@ -2846,6 +3213,7 @@ class EscapeAnalysis(Pass):
                             continue
                         body.add(at)
                         work.extend(p for p in at.preds if p in index)
+
             if def_block in body or not all(doms(header, b) for b in body):
                 continue
 
@@ -2869,24 +3237,30 @@ class EscapeAnalysis(Pass):
                         for ob in order:
                             if ob is b:
                                 continue
+
                             for op in ob.ops:
                                 if any(v is res_v for v in op.operands()):
                                     bad_res = True
                                     break
+
                             if bad_res or (ob.term is not None and any(v is res_v for v in ob.term.operands())):
                                 bad_res = True
                                 break
+
                             for phi in ob.phis:
                                 for pi, pv in enumerate(phi.incoming):
                                     if pv is res_v and not (ob is jb and pi == c_i):
                                         bad_res = True
                                         break
+
                         if not bad_res:
                             resumed_redirs.append((b, jb, c_i))
                             resumed_set.add(b)
                             continue
+
                     loop_ok = False
                     break
+
             if not loop_ok:
                 continue
 
@@ -2896,9 +3270,11 @@ class EscapeAnalysis(Pass):
             for b in body:
                 if b in resumed_set:
                     continue
+
                 for op in b.ops:
                     if isinstance(op, BackEdge):
                         back_edges.append(op)
+
                     elif isinstance(op, Release) and not op.observed and op.state is not None and \
                             op.state.callee is None:
                         if not op.quiet:
@@ -2906,15 +3282,19 @@ class EscapeAnalysis(Pass):
                             if isinstance(op.args[0], (AllocInstance, CallRecord)):
                                 loop_ok = False
                                 break
+
                             quiet_rels.append(op)
+
                     elif not is_non_clobbering(op) or isinstance(op, list_mut_ops):
                         loop_ok = False
                         break
+
                 if not loop_ok:
                     break
                 term = b.term
                 if isinstance(term, (Jump, Branch, Return, Leave)):
                     pass
+
                 elif isinstance(term, ForIter):
                     if b is not header:
                         it_ok = (
@@ -2927,9 +3307,11 @@ class EscapeAnalysis(Pass):
                         if not it_ok:
                             loop_ok = False
                             break
+
                 else:
                     loop_ok = False
                     break
+
             if not loop_ok:
                 continue
 
@@ -2937,12 +3319,14 @@ class EscapeAnalysis(Pass):
             for b in order:
                 if b in body:
                     continue
+
                 if any(v is vsi for op in b.ops for v in op.operands()) or (
                         b.term is not None and any(v is vsi for v in b.term.operands())
                 ):
                     if not (isinstance(b.term, Leave) and not b.ops):
                         loop_ok = False
                         break
+
             if not loop_ok:
                 continue
 
@@ -2967,6 +3351,7 @@ class EscapeAnalysis(Pass):
                 rb.ops = rb.ops[:1]
                 rb.term = Leave(state=check.not_none(cb.state))
                 by_jb.setdefault(jb, []).append(rb)
+
             for jb, rbs in by_jb.items():
                 keep_i = [pi for pi, p in enumerate(jb.preds) if p not in rbs]
                 jb.preds = [jb.preds[pi] for pi in keep_i]
@@ -2977,10 +3362,12 @@ class EscapeAnalysis(Pass):
                 else:
                     for q in jb.phis:
                         q.incoming = [q.incoming[pi] for pi in keep_i]
+
             if val_repl:
                 graph.replace(val_repl)
             changed = True
             break
+
         return changed
 
     @staticmethod
@@ -3004,6 +3391,7 @@ class EscapeAnalysis(Pass):
                 if at is a:
                     return True
                 at = idom.get(at)
+
             return False
 
         def same_obj(v: Value, target: Phi, seen: set[Value]) -> bool:
@@ -3011,9 +3399,11 @@ class EscapeAnalysis(Pass):
                 return True
             if isinstance(v, Dup):
                 return same_obj(v.args[0], target, seen)
+
             if isinstance(v, Phi) and v not in seen:
                 seen.add(v)
                 return bool(v.incoming) and all(same_obj(inc, target, seen) for inc in v.incoming)
+
             return False
 
         # Collect values used in an owned position anywhere in the graph.
@@ -3022,41 +3412,53 @@ class EscapeAnalysis(Pass):
             for op in b.ops:
                 if isinstance(op, (Close, Release, StoreLocal, SwapLocal)):
                     owned_vals.update(op.args)
+
                 elif isinstance(op, StoreField) and op.owned:
                     owned_vals.add(op.args[1])
+
                 elif isinstance(op, (BuildTuple, BuildList)):
                     for a, own in zip(op.args, op.owned):
                         if own:
                             owned_vals.add(a)
+
                 elif isinstance(op, ListAppend) and op.owned:
                     owned_vals.add(op.args[1])
+
                 elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
                     owned_vals.add(op.args[0])
+
                 elif isinstance(op, VirtualTupleIter):
                     owned_vals.update(op.args)
+
                 if op.state is not None:
                     for e in op.state.stack:
                         if e.owned and not e.dup:
                             owned_vals.add(e.value)
+
                     owned_vals.update(op.state.drops)
                     for _, pv in op.state.pending:
                         owned_vals.add(pv)
                     for _, lv in op.state.live:
                         owned_vals.add(lv)
+
                     if op.state.callee is not None:
                         for cf in op.state.callee.chain():
                             for e in cf.stack:
                                 if e.owned and not e.dup:
                                     owned_vals.add(e.value)
+
                             if cf.ctor_inst is not None:
                                 owned_vals.add(cf.ctor_inst)
+
             term = b.term
             if isinstance(term, Return) and term.owned:
                 owned_vals.add(term.value)
+
             elif isinstance(term, (ForIter, Leave, Raise, Yield, Send)) and term.state is not None:
                 for e in term.state.stack:
                     if e.owned and not e.dup:
                         owned_vals.add(e.value)
+
                 owned_vals.update(term.state.drops)
                 for _, pv in term.state.pending:
                     owned_vals.add(pv)
@@ -3071,14 +3473,18 @@ class EscapeAnalysis(Pass):
                 if phi.rep is not Rep.REF or phi in owned_vals:
                     kept_phis.append(phi)
                     continue
+
                 inits = [inc for inc in phi.incoming if not same_obj(inc, phi, set())]
                 if len(inits) == 1 and inits[0] in where and doms(where[inits[0]], b):
                     # Verify `inits[0]` is stored into a local or otherwise kept alive (not killed before loop).
                     repl[phi] = inits[0]
                     changed = True
                     continue
+
                 kept_phis.append(phi)
+
             b.phis = kept_phis
+
         if repl:
             graph.replace(repl)
         return changed
@@ -3108,6 +3514,7 @@ class EscapeAnalysis(Pass):
         for def_block, call_op in cands:
             if EscapeAnalysis._try_virtualize_enum_iter(graph, order, def_block, call_op):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -3128,6 +3535,7 @@ class EscapeAnalysis(Pass):
                 isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
+
         if seq.rep is not Rep.REF:
             return False
 
@@ -3137,9 +3545,11 @@ class EscapeAnalysis(Pass):
         if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
             skip_ops.add(def_block.ops[k])
             k += 1
+
         if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
             skip_ops.add(def_block.ops[k])
             k += 1
+
         if k < len(def_block.ops):
             maybe_gt = def_block.ops[k]
             if isinstance(maybe_gt, GuardType) and maybe_gt.cls is enumerate and maybe_gt.args[0] is call_op:
@@ -3158,13 +3568,16 @@ class EscapeAnalysis(Pass):
             for op in b.ops:
                 if op is call_op or op in skip_ops:
                     continue
+
                 if any(a is call_op for a in op.args):
                     if isinstance(op, Release) and not op.observed:
                         if op.state is not None and any(v is call_op for v in op.state.values()):
                             return False
                         arg_kill_ops.append(op)
+
                     elif isinstance(op, Close) and seq_immortal:
                         arg_kill_ops.append(op)
+
                     else:
                         return False
 
@@ -3183,6 +3596,7 @@ class EscapeAnalysis(Pass):
                     ent = st.stack[d]
                     if not ent.owned or ent.local is not None or ent.dup:
                         return False
+
                     if st.callee is not None:
                         base = len(st.stack) - st.callee.chain()[0].window
                         if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3192,16 +3606,20 @@ class EscapeAnalysis(Pass):
                             pops = op.instr.opinfo.pops(op.instr.oparg)
                             if d >= len(st.stack) - pops:
                                 return False
+
                             if (
                                     op.instr.opinfo.name in _DEEP_STACK_GENERICS and
                                     d >= len(st.stack) - op.instr.oparg - 2
                             ):
                                 return False
+
                         if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                             if op.landing.level > d:
                                 return False
+
                         if _has_deeper_handler(d, _op_instrs(op)):
                             return False
+
                     state_holders.append(op)
 
             term = b.term
@@ -3209,6 +3627,7 @@ class EscapeAnalysis(Pass):
                 continue
             if isinstance(term, (Return, Yield, Send)):
                 return False
+
             if isinstance(term, (ForIter, Leave, Raise)):
                 st = term.state
                 if any(v is call_op for v in st.drops):
@@ -3224,6 +3643,7 @@ class EscapeAnalysis(Pass):
                 ent = st.stack[d]
                 if not ent.owned or ent.local is not None or ent.dup:
                     return False
+
                 if st.callee is not None:
                     base = len(st.stack) - st.callee.chain()[0].window
                     if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3236,6 +3656,7 @@ class EscapeAnalysis(Pass):
                         return False
                     if isinstance(term, ForIter) and d == len(st.stack) - 1:
                         for_iters.append(term)
+
                 state_holders.append(term)
             else:
                 return False
@@ -3263,6 +3684,7 @@ class EscapeAnalysis(Pass):
             for j in range(1, len(body.ops)):
                 if any(v is pair_op for v in body.ops[j].operands()):
                     i_close = j
+
             if i_close < 0 or not _is_single_kill(body.ops[i_close], pair_op):
                 return False
 
@@ -3275,24 +3697,30 @@ class EscapeAnalysis(Pass):
                 mid = body.ops[j]
                 if not is_non_clobbering(mid):
                     return False
+
                 if any(a is pair_op for a in mid.args):
                     if isinstance(mid, GuardType) and mid.cls is tuple and mid.args[0] is pair_op and gt_op is None:
                         gt_op = mid
                         to_del.add(mid)
                         continue
+
                     if isinstance(mid, GuardTupleLen) and mid.size == 2 and mid.args[0] is pair_op and gtl_op is None:
                         gtl_op = mid
                         to_del.add(mid)
                         continue
+
                     if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 0 and ti0 is None:
                         ti0 = mid
                         to_del.add(mid)
                         continue
+
                     if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 1 and ti1 is None:
                         ti1 = mid
                         to_del.add(mid)
                         continue
+
                     return False
+
                 if mid.state is not None and any(v is pair_op for v in mid.state.values()):
                     return False
 
@@ -3305,12 +3733,14 @@ class EscapeAnalysis(Pass):
         insert_ops: list[Op] = []
         if cls is None:
             insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
+
         if seq_ent.owned:
             seq_own: Value = seq
         else:
             dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
             seq_own = dup_op
             insert_ops.append(dup_op)
+
         vei = ta.cast(Op, graph.add(VirtualEnumIter(kind=cls, args=[seq_own])))
         insert_ops.append(vei)
 
@@ -3334,9 +3764,11 @@ class EscapeAnalysis(Pass):
             for op in body.ops[1:]:
                 if op not in to_del:
                     new_body_ops.append(op)
+
             body.ops = new_body_ops
             repl_items[ti0] = ebox
             repl_items[ti1] = pair_op
+
         graph.replace(repl_items)
         return True
 
@@ -3366,6 +3798,7 @@ class EscapeAnalysis(Pass):
         for def_block, call_op, mode, view_cls in view_cands:
             if EscapeAnalysis._try_virtualize_dict_view_iter(graph, order, def_block, call_op, mode, view_cls):
                 changed = True
+
         key_cands: list[tuple[Block, GetIter]] = [
             (b, op)
             for b in order
@@ -3375,6 +3808,7 @@ class EscapeAnalysis(Pass):
         for def_block, gi in key_cands:
             if EscapeAnalysis._try_virtualize_dict_iter(graph, order, def_block, gi):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -3391,9 +3825,11 @@ class EscapeAnalysis(Pass):
             for phi in b.phis:
                 if any(v is it_op for v in phi.incoming):
                     return None
+
             for op in b.ops:
                 if op is it_op or op in skip_ops:
                     continue
+
                 if any(a is it_op for a in op.args):
                     if isinstance(op, Release) and not op.observed:
                         if op.state is not None and any(v is it_op for v in op.state.values()):
@@ -3401,6 +3837,7 @@ class EscapeAnalysis(Pass):
                         arg_kill_ops.append(op)
                     else:
                         return None
+
                 st = op.state
                 if st is not None and any(v is it_op for v in st.values()):
                     if any(v is it_op for v in st.drops):
@@ -3416,6 +3853,7 @@ class EscapeAnalysis(Pass):
                     ent = st.stack[d]
                     if not ent.owned or ent.local is not None or ent.dup:
                         return None
+
                     if st.callee is not None:
                         base = len(st.stack) - st.callee.chain()[0].window
                         if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3425,16 +3863,20 @@ class EscapeAnalysis(Pass):
                             pops = op.instr.opinfo.pops(op.instr.oparg)
                             if d >= len(st.stack) - pops:
                                 return None
+
                             if (
                                     op.instr.opinfo.name in _DEEP_STACK_GENERICS and
                                     d >= len(st.stack) - op.instr.oparg - 2
                             ):
                                 return None
+
                         if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                             if op.landing.level > d:
                                 return None
+
                         if _has_deeper_handler(d, _op_instrs(op)):
                             return None
+
                     state_holders.append(op)
 
             term = b.term
@@ -3442,6 +3884,7 @@ class EscapeAnalysis(Pass):
                 continue
             if isinstance(term, (Return, Yield, Send)):
                 return None
+
             if isinstance(term, (ForIter, Leave, Raise)):
                 st = term.state
                 if any(v is it_op for v in st.drops):
@@ -3457,6 +3900,7 @@ class EscapeAnalysis(Pass):
                 ent = st.stack[d]
                 if not ent.owned or ent.local is not None or ent.dup:
                     return None
+
                 if st.callee is not None:
                     base = len(st.stack) - st.callee.chain()[0].window
                     if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3469,6 +3913,7 @@ class EscapeAnalysis(Pass):
                         return None
                     if isinstance(term, ForIter) and d == len(st.stack) - 1:
                         for_iters.append(term)
+
                 state_holders.append(term)
             else:
                 return None
@@ -3483,6 +3928,7 @@ class EscapeAnalysis(Pass):
             i_def = def_block.ops.index(gi)
         except ValueError:
             return False
+
         d_val = gi.args[0]
         if d_val.rep is not Rep.REF or isinstance(d_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
@@ -3503,6 +3949,7 @@ class EscapeAnalysis(Pass):
             d_own = dup_op
             insert_ops.append(dup_op)
             end_del = i_def + 1
+
         vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=0, args=[d_own])))
         insert_ops.append(vdi)
         def_block.ops[i_def:end_del] = insert_ops
@@ -3512,6 +3959,7 @@ class EscapeAnalysis(Pass):
         for holder in state_holders:
             if holder.state is not None:
                 holder.state = holder.state.replaced(repl_state)
+
         return True
 
     @staticmethod
@@ -3527,6 +3975,7 @@ class EscapeAnalysis(Pass):
             i_call = def_block.ops.index(call_op)
         except ValueError:
             return False
+
         d_val = call_op.args[1]
         if d_val.rep is not Rep.REF or isinstance(d_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
@@ -3538,6 +3987,7 @@ class EscapeAnalysis(Pass):
             if isinstance(maybe_gt, GuardType) and maybe_gt.cls is view_cls and maybe_gt.args[0] is call_op:
                 del_ops.add(maybe_gt)
                 k += 1
+
         if k >= len(def_block.ops):
             return False
         gi = def_block.ops[k]
@@ -3553,11 +4003,13 @@ class EscapeAnalysis(Pass):
             for phi in b.phis:
                 if any(v is call_op for v in phi.incoming):
                     return False
+
             for op in b.ops:
                 if op in del_ops:
                     continue
                 if any(v is call_op for v in op.operands()):
                     return False
+
             if b.term is not None and any(v is call_op for v in b.term.operands()):
                 return False
 
@@ -3584,6 +4036,7 @@ class EscapeAnalysis(Pass):
                 for j in range(1, len(body.ops)):
                     if any(v is pair_op for v in body.ops[j].operands()):
                         i_close = j
+
                 if i_close < 0 or not _is_single_kill(body.ops[i_close], pair_op):
                     return False
                 gt_op: GuardType | None = None
@@ -3595,11 +4048,13 @@ class EscapeAnalysis(Pass):
                     mid = body.ops[j]
                     if not is_non_clobbering(mid):
                         return False
+
                     if any(a is pair_op for a in mid.args):
                         if isinstance(mid, GuardType) and mid.cls is tuple and mid.args[0] is pair_op and gt_op is None:
                             gt_op = mid
                             to_del.add(mid)
                             continue
+
                         if (
                                 isinstance(mid, GuardTupleLen) and mid.size == 2 and
                                 mid.args[0] is pair_op and gtl_op is None
@@ -3607,17 +4062,22 @@ class EscapeAnalysis(Pass):
                             gtl_op = mid
                             to_del.add(mid)
                             continue
+
                         if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 0 and ti0 is None:
                             ti0 = mid
                             to_del.add(mid)
                             continue
+
                         if isinstance(mid, TupleItem) and mid.args[0] is pair_op and mid.index == 1 and ti1 is None:
                             ti1 = mid
                             to_del.add(mid)
                             continue
+
                         return False
+
                     if mid.state is not None and any(v is pair_op for v in mid.state.values()):
                         return False
+
                 if ti0 is None or ti1 is None:
                     return False
                 body_plans.append((body, pair_op, to_del, ti0, ti1))
@@ -3630,8 +4090,10 @@ class EscapeAnalysis(Pass):
             if op is call_op:
                 new_def_ops.append(d_own)
                 new_def_ops.append(vdi)
+
             elif op not in del_ops:
                 new_def_ops.append(op)
+
         def_block.ops = new_def_ops
 
         for kop in arg_kill_ops:
@@ -3650,10 +4112,13 @@ class EscapeAnalysis(Pass):
                 for op in body.ops[1:]:
                     if op not in to_del:
                         new_body_ops.append(op)
+
                 body.ops = new_body_ops
                 repl_items[ti0] = pair_op
                 repl_items[ti1] = dval
+
             graph.replace(repl_items)
+
         return True
 
     @staticmethod
@@ -3682,6 +4147,7 @@ class EscapeAnalysis(Pass):
         for def_block, call_op in cands:
             if EscapeAnalysis._try_virtualize_range_iter(graph, order, def_block, call_op):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -3700,6 +4166,7 @@ class EscapeAnalysis(Pass):
         arg_ents = st_call.stack[-nargs:]
         if fn_ent.owned or null_ent.owned:
             return False
+
         for ent, arg_v in zip(arg_ents, call_op.args[2:]):
             if (
                     ent.value is not arg_v or ent.local is not None or ent.dup or
@@ -3715,10 +4182,12 @@ class EscapeAnalysis(Pass):
             k += 1
         if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
             k += 1
+
         if k < len(def_block.ops):
             maybe_gt = def_block.ops[k]
             if isinstance(maybe_gt, GuardType) and maybe_gt.cls is range and maybe_gt.args[0] is call_op:
                 k += 1
+
         if k >= len(def_block.ops):
             return False
         gi = def_block.ops[k]
@@ -3745,10 +4214,12 @@ class EscapeAnalysis(Pass):
                     continue
                 if any(v is call_op for v in op.operands()):
                     return False
+
                 if any(a is gi for a in op.args):
                     if _is_single_kill(op, gi):
                         kill_locs.append((b, op))
                         continue
+
                     return False
 
                 st = op.state
@@ -3766,6 +4237,7 @@ class EscapeAnalysis(Pass):
                     ent = st.stack[d]
                     if not ent.owned or ent.local is not None or ent.dup:
                         return False
+
                     if st.callee is not None:
                         base = len(st.stack) - st.callee.chain()[0].window
                         if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3775,16 +4247,20 @@ class EscapeAnalysis(Pass):
                             pops = op.instr.opinfo.pops(op.instr.oparg)
                             if d >= len(st.stack) - pops:
                                 return False
+
                             if (
                                     op.instr.opinfo.name in _DEEP_STACK_GENERICS and
                                     d >= len(st.stack) - op.instr.oparg - 2
                             ):
                                 return False
+
                         if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                             if op.landing.level > d:
                                 return False
+
                         if _has_deeper_handler(d, _op_instrs(op)):
                             return False
+
                     state_holders.append(op)
 
             term = b.term
@@ -3796,6 +4272,7 @@ class EscapeAnalysis(Pass):
                 continue
             if isinstance(term, (Return, Yield, Send)):
                 return False
+
             if isinstance(term, (ForIter, Leave, Raise)):
                 st = term.state
                 if any(v is gi for v in st.drops):
@@ -3811,6 +4288,7 @@ class EscapeAnalysis(Pass):
                 ent = st.stack[d]
                 if not ent.owned or ent.local is not None or ent.dup:
                     return False
+
                 if st.callee is not None:
                     base = len(st.stack) - st.callee.chain()[0].window
                     if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -3823,6 +4301,7 @@ class EscapeAnalysis(Pass):
                         return False
                     if isinstance(term, ForIter) and d == len(st.stack) - 1:
                         for_iters.append(term)
+
                 state_holders.append(term)
             else:
                 return False
@@ -3849,6 +4328,7 @@ class EscapeAnalysis(Pass):
                 ci = ta.cast(Op, graph.add(ConstInt(value=v.obj)))
                 insert_ops.append(ci)
                 return ci
+
             u = ta.cast(Op, graph.add(UnboxInt(args=[v], state=st_call)))
             insert_ops.append(u)
             return u
@@ -3865,12 +4345,14 @@ class EscapeAnalysis(Pass):
             c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
             insert_ops.append(c1)
             step_v = c1
+
         elif nargs == 2:
             start_v = _unbox_arg(raw_args[0])
             stop_v = _unbox_arg(raw_args[1])
             c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
             insert_ops.append(c1)
             step_v = c1
+
         else:
             start_v = _unbox_arg(raw_args[0])
             stop_v = _unbox_arg(raw_args[1])
@@ -3906,6 +4388,7 @@ class EscapeAnalysis(Pass):
             rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
             body.ops[0:1] = [ridx, rbox]
             repl_items[item_op] = rbox
+
         graph.replace(repl_items)
         return True
 
@@ -3933,6 +4416,7 @@ class EscapeAnalysis(Pass):
         for def_block, call_op in cands:
             if EscapeAnalysis._try_virtualize_reversed_iter(graph, order, def_block, call_op):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -3954,6 +4438,7 @@ class EscapeAnalysis(Pass):
                 isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
+
         if seq.type is not None and seq.type not in (list, tuple):
             return False
 
@@ -3962,9 +4447,11 @@ class EscapeAnalysis(Pass):
         if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
             skip_ops.add(def_block.ops[k])
             k += 1
+
         if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):
             skip_ops.add(def_block.ops[k])
             k += 1
+
         iter_val: Value = call_op
         if k < len(def_block.ops):
             nxt = def_block.ops[k]
@@ -3974,12 +4461,14 @@ class EscapeAnalysis(Pass):
                     nxt.args[0] is call_op
             ):
                 skip_ops.add(nxt)
+
             elif (
                     isinstance(nxt, Leaf) and nxt.instr.opinfo.name == 'GET_ITER' and
                     len(nxt.args) == 1 and nxt.args[0] is call_op
             ):
                 skip_ops.add(nxt)
                 iter_val = nxt
+
         replaced_ops = skip_ops | {call_op}
 
         seq_immortal = isinstance(seq, Const) and _is_immortal(seq.obj)
@@ -3997,13 +4486,16 @@ class EscapeAnalysis(Pass):
                     continue
                 if iter_val is not call_op and any(v is call_op for v in op.operands()):
                     return False
+
                 if any(a is iter_val for a in op.args):
                     if isinstance(op, Release) and not op.observed:
                         if op.state is not None and any(v is iter_val for v in op.state.values()):
                             return False
                         arg_kill_ops.append(op)
+
                     elif isinstance(op, Close) and seq_immortal:
                         arg_kill_ops.append(op)
+
                     else:
                         return False
 
@@ -4022,6 +4514,7 @@ class EscapeAnalysis(Pass):
                     ent = st.stack[d]
                     if not ent.owned or ent.local is not None or ent.dup:
                         return False
+
                     if st.callee is not None:
                         base = len(st.stack) - st.callee.chain()[0].window
                         if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -4031,16 +4524,20 @@ class EscapeAnalysis(Pass):
                             pops = op.instr.opinfo.pops(op.instr.oparg)
                             if d >= len(st.stack) - pops:
                                 return False
+
                             if (
                                     op.instr.opinfo.name in _DEEP_STACK_GENERICS and
                                     d >= len(st.stack) - op.instr.oparg - 2
                             ):
                                 return False
+
                         if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                             if op.landing.level > d:
                                 return False
+
                         if _has_deeper_handler(d, _op_instrs(op)):
                             return False
+
                     state_holders.append(op)
 
             term = b.term
@@ -4052,6 +4549,7 @@ class EscapeAnalysis(Pass):
                 continue
             if isinstance(term, (Return, Yield, Send)):
                 return False
+
             if isinstance(term, (ForIter, Leave, Raise)):
                 st = term.state
                 if any(v is iter_val for v in st.drops):
@@ -4067,6 +4565,7 @@ class EscapeAnalysis(Pass):
                 ent = st.stack[d]
                 if not ent.owned or ent.local is not None or ent.dup:
                     return False
+
                 if st.callee is not None:
                     base = len(st.stack) - st.callee.chain()[0].window
                     if d >= base or _has_deeper_handler(d, [st.instr]):
@@ -4079,6 +4578,7 @@ class EscapeAnalysis(Pass):
                         return False
                     if isinstance(term, ForIter) and d == len(st.stack) - 1:
                         has_for_iter = True
+
                 state_holders.append(term)
             else:
                 return False
@@ -4090,12 +4590,14 @@ class EscapeAnalysis(Pass):
         insert_ops: list[Op] = []
         if cls is None:
             insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
+
         if seq_ent.owned:
             seq_own: Value = seq
         else:
             dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
             seq_own = dup_op
             insert_ops.append(dup_op)
+
         vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=cls, reverse=True, args=[seq_own])))
         insert_ops.append(vsi)
 
@@ -4109,6 +4611,7 @@ class EscapeAnalysis(Pass):
         for holder in state_holders:
             if holder.state is not None:
                 holder.state = holder.state.replaced(repl_state)
+
         return True
 
     @staticmethod
@@ -4135,6 +4638,7 @@ class EscapeAnalysis(Pass):
         for def_block, vsi in cands:
             if EscapeAnalysis._try_virtualize_tuple_iter(graph, order, def_block, vsi):
                 changed = True
+
         return changed
 
     @staticmethod
@@ -4148,13 +4652,16 @@ class EscapeAnalysis(Pass):
             i_vsi = def_block.ops.index(vsi)
         except ValueError:
             return False
+
         bt = vsi.args[0]
         if not isinstance(bt, BuildTuple):
             return False
+
         try:
             i_bt = def_block.ops.index(bt)
         except ValueError:
             return False
+
         if i_bt >= i_vsi:
             return False
 
@@ -4168,6 +4675,7 @@ class EscapeAnalysis(Pass):
                 return False
             if any(v is bt for v in mid.operands()):
                 return False
+
             for a, kind in zip(bt.args, arg_kinds):
                 if op_kills_src(mid, a, kind):
                     return False
@@ -4180,6 +4688,7 @@ class EscapeAnalysis(Pass):
             for phi in b.phis:
                 if any(v is bt or v is vsi for v in phi.incoming):
                     return False
+
             for op in b.ops:
                 if op is bt or op is vsi:
                     continue
@@ -4187,20 +4696,26 @@ class EscapeAnalysis(Pass):
                     return False
                 if op.state is not None and any(v is bt for v in op.state.values()):
                     return False
+
                 if any(a is bt for a in op.args):
                     if isinstance(op, Close) and op.args[0] is bt:
                         bt_kills.append((b, op))
+
                     elif isinstance(op, Release) and not op.observed:
                         bt_kills.append((b, op))
+
                     else:
                         return False
+
                 if op.state is not None and any(v is vsi for v in op.state.values()):
                     vsi_holders.append(op)
+
             term = b.term
             if term is None:
                 continue
             if any(v is bt for v in term.operands()):
                 return False
+
             if any(v is vsi for v in term.operands()):
                 if isinstance(term, (ForIter, Leave, Raise)):
                     vsi_holders.append(term)
@@ -4227,15 +4742,18 @@ class EscapeAnalysis(Pass):
         kills_by_block: dict[Block, set[Op]] = {}
         for kb, kop in bt_kills:
             kills_by_block.setdefault(kb, set()).add(kop)
+
         for kb, kset in kills_by_block.items():
             new_ops: list[Op] = []
             for op in kb.ops:
                 if op not in kset:
                     new_ops.append(op)
                     continue
+
                 if isinstance(op, Close):
                     for e in elems:
                         new_ops.append(ta.cast(Op, graph.add(Close(args=[e]))))
+
                 elif isinstance(op, Release):
                     if op.args[0] is bt:
                         tail: list[Value] = []
@@ -4244,6 +4762,7 @@ class EscapeAnalysis(Pass):
                                 tail.extend(elems)
                             else:
                                 tail.append(a)
+
                         for m in range(len(elems)):
                             new_ops.append(ta.cast(Op, graph.add(
                                 Release(args=[*elems[m:], *tail], at=op.at, state=op.state),
@@ -4255,14 +4774,17 @@ class EscapeAnalysis(Pass):
                                 new_args.extend(elems)
                             else:
                                 new_args.append(a)
+
                         op.args = new_args
                         new_ops.append(op)
+
             kb.ops = new_ops
 
         repl_state: dict[Value, Value] = {vsi: vti}
         for holder in vsi_holders:
             if holder.state is not None:
                 holder.state = holder.state.replaced(repl_state)
+
         return True
 
     @staticmethod
@@ -4282,7 +4804,9 @@ class EscapeAnalysis(Pass):
                         changed = True
                         use_blocks.pop(op, None)
                         continue
+
                 i += 1
+
         return changed
 
     @staticmethod
@@ -4330,7 +4854,9 @@ class EscapeAnalysis(Pass):
                     if EscapeAnalysis._try_elide_tuple_rebuild(graph, b, i, op, use_blocks):
                         changed = True
                         continue
+
                 i += 1
+
         return changed
 
     @staticmethod
@@ -4346,10 +4872,13 @@ class EscapeAnalysis(Pass):
         for k, a in enumerate(bt.args):
             if not isinstance(a, TupleItem) or a.index != k:
                 return False
+
             if src is None:
                 src = a.args[0]
+
             elif a.args[0] is not src:
                 return False
+
         if src is None or use_blocks.get(src) != {b}:
             return False
         if any(v is src for phi in b.phis for v in phi.incoming):
@@ -4365,10 +4894,13 @@ class EscapeAnalysis(Pass):
             prev = b.ops[j]
             if isinstance(prev, GuardType) and prev.cls is tuple and prev.args[0] is src:
                 has_type = True
+
             elif isinstance(prev, GuardTupleLen) and prev.size == n and prev.args[0] is src:
                 has_len = True
+
             if isinstance(prev, Close) and prev.args[0] is src:
                 i_kill = j
+
         if not (has_type and has_len) or i_kill < 0:
             return False
 
@@ -4385,6 +4917,7 @@ class EscapeAnalysis(Pass):
                 if mid.state is None or mid.state.callee is not None:
                     return False
                 releases.append(mid)
+
             elif mid.LEAVES or not is_non_clobbering(mid):
                 return False
 
@@ -4432,7 +4965,9 @@ class EscapeAnalysis(Pass):
                         changed = True
                         use_blocks.pop(op, None)
                         continue
+
                 i += 1
+
         return changed
 
     @staticmethod
@@ -4455,8 +4990,10 @@ class EscapeAnalysis(Pass):
                 ctor_op.state is None or ctor_op.state.callee is not None
         ):
             return False
+
         if map_op.instr.handler != ctor_op.instr.handler:
             return False
+
         # Ensure `map_op` has no uses after `ctor_op` (or anywhere else in `b.ops`).
         for j, other in enumerate(b.ops):
             if j in (i_map, k) or (k == i_map + 2 and j == i_map + 1):
@@ -4477,8 +5014,10 @@ class EscapeAnalysis(Pass):
                 seq_e.value is not map_op.args[3]
         ):
             return False
+
         if null0_e.owned or map_e.owned or null1_e.owned:
             return False
+
         for ent in (ctor_e, fn_e, seq_e):
             if (
                     ent.local is not None or ent.dup or ent.value.rep is not Rep.REF or

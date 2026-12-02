@@ -92,6 +92,7 @@ def fix_phis(f: Fn) -> None:
                     p.blk[n0] = bp
                     p.arg[n0] = p.arg[n]
                     n0 += 1
+
             check(n0 > 0)
             del p.blk[n0:]
             del p.arg[n0:]
@@ -110,6 +111,7 @@ def iter_blks(f: Fn) -> ta.Iterator[Blk]:
 def fill_preds(f: Fn) -> None:
     for b in iter_blks(f):
         b.pred = []
+
     for b in iter_blks(f):
         if b.s1 is not None:
             b.s1.pred.append(b)
@@ -137,22 +139,26 @@ def _porec(b: Blk | None, f: Fn) -> None:
         s2 = b.s2
         if s1 is not None and s2 is not None and s1.loop > s2.loop:
             s1, s2 = s2, s1
+
         if s1 is not None and s1.id == -1:
             stack.append((b, s2))
             s1.id = 0
             b = s1
             continue
+
         while True:
             if s2 is not None and s2.id == -1:
                 stack.append((b, None))
                 s2.id = 0
                 b = s2
                 break
+
             b.id = nblk
             nblk += 1
             if not stack:
                 f.nblk = nblk
                 return
+
             b, s2 = stack.pop()
 
 
@@ -174,6 +180,7 @@ def fill_rpo(f: Fn) -> None:
             pb.id = f.nblk - pb.id - 1
             f.rpo[pb.id] = pb
             prev = pb
+
         pb = pb.link
 
 
@@ -199,6 +206,7 @@ def _inter(b1: Blk, b2: Blk) -> Blk:
         id2 = b2.id
         while b1.id > id2:
             b1 = b1.idom or nn(b1.idom)
+
     return b1
 
 
@@ -207,6 +215,7 @@ def fill_dom(fn: Fn) -> None:
         b.idom = None
         b.dom = None
         b.dlink = None
+
     rpo = fn.rpo
     start = fn.start
     while True:
@@ -217,11 +226,14 @@ def fill_dom(fn: Fn) -> None:
             for p in b.pred:
                 if p.idom is not None or p is start:
                     d = p if d is None else _inter(d, p)
+
             if d is not b.idom:
                 ch += 1
                 b.idom = d
+
         if not ch:
             break
+
     for b in iter_blks(fn):
         if (d := b.idom) is not None:
             check(d is not b)
@@ -270,6 +282,7 @@ def dom_spans(fn: Fn) -> tuple[list[int], list[int]] | None:
             return None
         parent[x] = p
         size[p] += size[x]
+
     first = [0] * n
     free = [1] * n  # per block, the next number to give out among the blocks it dominates
     for x in range(1, n):
@@ -277,6 +290,7 @@ def dom_spans(fn: Fn) -> tuple[list[int], list[int]] | None:
         f = first[x] = free[p]
         free[p] = f + size[x]
         free[x] = f + 1
+
     return first, [f + sz - 1 for f, sz in zip(first, size)]
 
 
@@ -284,6 +298,7 @@ def _addfron(a: Blk, b: Blk) -> None:
     for f in a.fron:
         if f is b:
             return
+
     a.fron.append(b)
 
 
@@ -292,12 +307,14 @@ def fill_fron(fn: Fn) -> None:
 
     for b in iter_blks(fn):
         b.fron = []
+
     for b in iter_blks(fn):
         if b.s1 is not None:
             a = b
             while not sdom(a, b.s1):
                 _addfron(a, b.s1)
                 a = nn(a.idom)
+
         if b.s2 is not None:
             a = b
             while not sdom(a, b.s2):
@@ -328,6 +345,7 @@ def _loopmark(hd: Blk, b: Blk, f: ta.Callable[[Blk, Blk], None]) -> None:
 def loopiter(fn: Fn, f: ta.Callable[[Blk, Blk], None]) -> None:
     for b in iter_blks(fn):
         b.visit = -1
+
     for n in range(fn.nblk):
         b = fn.rpo[n]
         for p in b.pred:
@@ -351,6 +369,7 @@ def fill_depth(fn: Fn) -> None:
         while d.depth == -1:
             depth += 1
             d = nn(d.idom)
+
         depth += d.depth
         b.depth = depth
         d = nn(b.idom)
@@ -371,9 +390,11 @@ def lca(b1: Blk | None, b2: Blk | None) -> Blk:
         b1 = b1.idom or nn(b1.idom)
     while b2.depth > b1.depth:
         b2 = b2.idom or nn(b2.idom)
+
     while b1 is not b2:
         b1 = b1.idom or nn(b1.idom)
         b2 = b2.idom or nn(b2.idom)
+
     return b1
 
 
@@ -394,6 +415,7 @@ def _uffind(b: Blk, uf: list[Blk | None]) -> Blk:
         b1 = _uffind(b1, uf)
         uf[b.id] = b1
         return b1
+
     return b
 
 
@@ -410,20 +432,25 @@ def simpl_jmp(fn: Fn) -> None:
         if b.jmp.type == J.ret0:
             b.jmp.type = J.jmp
             b.s1 = ret
+
         if b.nins == 0 and b.jmp.type == J.jmp:
             b.s1 = _uffind(nn(b.s1), uf)
             if b.s1 is not b:
                 uf[b.id] = b.s1
+
     last: Blk | None = None
     for b in iter_blks(fn):
         if b.s1 is not None:
             b.s1 = _uffind(b.s1, uf)
         if b.s2 is not None:
             b.s2 = _uffind(b.s2, uf)
+
         if b.s1 is not None and b.s1 is b.s2:
             b.jmp.type = J.jmp
             b.s2 = None
+
         last = b
+
     nn(last).link = ret
 
     # Merge single-predecessor unconditional-jump chains (a -> b) of matching hot/cold polarity (or into the sole
@@ -434,10 +461,12 @@ def simpl_jmp(fn: Fn) -> None:
             pred_cnt[b.s1.id] = pred_cnt.get(b.s1.id, 0) + 1
         if b.s2 is not None:
             pred_cnt[b.s2.id] = pred_cnt.get(b.s2.id, 0) + 1
+
     absorbed: set[int] = set()
     for a in iter_blks(fn):
         if a.id in absorbed:
             continue
+
         while a.jmp.type == J.jmp and a.s1 is not None:
             b = a.s1
             if (
@@ -448,6 +477,7 @@ def simpl_jmp(fn: Fn) -> None:
                     or (b is not ret and a.name.endswith('.cold') != b.name.endswith('.cold'))
             ):
                 break
+
             if b.ins:
                 a.ins.extend(b.ins)
             if b.comments:
@@ -499,6 +529,7 @@ def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
     if s1.id > s2.id:
         s1, s2 = s2, s1
         swapped = True
+
     if s1 is s2:
         return None
 
@@ -561,6 +592,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 cpy = Ins(O.copy, p.cls, p.to, [phiarg(p, bb), R])
                 add_ins(bb.ins, cpy)
                 p = p.link
+
             b.phi = None
 
     jmp = [_Jmp() for _ in range(fn.nblk)]
@@ -597,12 +629,14 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                         check(n != -1)
                         p.blk[n] = b
                         p = p.link
+
                 j.s1.id = -1
                 j.type = jj.type
                 j.arg = jj.arg
                 j.s1 = jj.s1
                 j.s2 = jj.s2
                 done = False
+
             elif (
                     j.type == J.jnz and
                     j.s1 is not None and
@@ -618,6 +652,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 j.s1 = jj.s1
                 j.s2 = jj.s2
                 done = False
+
         if done:
             break
 

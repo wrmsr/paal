@@ -122,6 +122,7 @@ def _build_live_helpers(
     cached = _LIVE_HELPERS_CACHE.get(key)
     if cached is not None:
         return cached
+
     with _LIVE_HELPERS_LOCK:
         cached = _LIVE_HELPERS_CACHE.get(key)
         if cached is not None:
@@ -133,6 +134,7 @@ def _build_live_helpers(
             helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=store, target=tgt, read_only=read_only)
         else:
             helpers = SymbolTable(_rt.get_helper_addrs())
+
         if direct_entries:
             entries = entry_stubs(helpers, tgt)
             helpers[CALL_KNOWN] = entries.known
@@ -141,44 +143,58 @@ def _build_live_helpers(
             helpers[CALL_VEC] = entries.vec
             helpers[FOR_ITER_STUB] = entries.for_iter
             helpers[SEND_STUB] = entries.send
+
         _LIVE_HELPERS_CACHE[key] = helpers
         return helpers
 
 
 def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
     k = slot.kind
+
     if k == 'deopt_sentinel':
         return DEOPT_SENTINEL | slot.tag_or
+
     if k == 'oom_message':
         return ctypes.addressof(_mirlowering._OOM_MESSAGE) | slot.tag_or  # noqa: SLF001
+
     if k == 'abc_counter':
         addr = _rt.abc_counter_addr()
         if not addr:
             raise LoadError('abc_counter_addr is 0')
         return addr | slot.tag_or
+
     if k == 'small_int':
         return _OBJ.small_int_addr(slot.arg) | slot.tag_or
+
     if k == 'bool_false':
         return id(False) | slot.tag_or
+
     if k == 'bool_true':
         return id(True) | slot.tag_or
+
     if k == 'none':
         return id(None) | slot.tag_or
+
     if k.startswith('obj_layout:'):
         fname = k.split(':', 1)[1]
         return int(getattr(object_layout(), fname)) | slot.tag_or
+
     if k.startswith('entry_layout:'):
         fname = k.split(':', 1)[1]
         return int(getattr(entry_layout(), fname)) | slot.tag_or
+
     if k.startswith('long_layout:'):
         fname = k.split(':', 1)[1]
         return int(_LONG[fname]) | slot.tag_or
+
     if k.startswith('float_layout:'):
         fname = k.split(':', 1)[1]
         return int(_FLOAT[fname]) | slot.tag_or
+
     if k.startswith('ll_layout:'):
         fname = k.split(':', 1)[1]
         return (int(_LL[fname]) + slot.arg) | slot.tag_or
+
     if k.startswith('mod_const:'):
         _, mod_name, attr_name = k.split(':', 2)
         mod = sys.modules.get(mod_name)
@@ -186,10 +202,12 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
             import importlib  # noqa: PLC0415
 
             mod = importlib.import_module(mod_name)
+
         val = getattr(mod, attr_name, None)
         if type(val) is not int:
             raise LoadError(f'mod_const {mod_name}.{attr_name} is not int')
         return (val + slot.arg) | slot.tag_or
+
     raise LoadError(f'unknown RuntimeAddrSlot kind {k!r}')
 
 
@@ -209,6 +227,7 @@ def patch_arm64_raw(
         kind = Arm64RelocationKind(rspec.kind)
         reloc = Relocation(offset=rspec.offset, kind=kind, target='__pt', addend=rspec.addend)
         linker.apply(buf, reloc, symbol_addr=pt_sym_addr, field_addr=base_addr + rspec.offset)
+
     return bytes(buf)
 
 
@@ -265,6 +284,7 @@ def _alloc_runtime_parts(
                 extra_pins.append(exp)
                 if (word & ~3) != id(exp):
                     raise LoadError(f'body_cell {idx}: watched global {bspec.name!r} mismatch')
+
             elif not word:
                 raise LoadError(f'body_cell {idx}: ReadGlobal {bspec.name!r} could not be watched')
 
@@ -280,6 +300,7 @@ def _alloc_runtime_parts(
                     raise LoadError(f'dep_global {dg.name!r}: non-dict')
                 if not deps.watch_global(gdict, bdict, sys.intern(dg.name), exp):
                     raise LoadError(f'dep_global {dg.name!r} watch failed')
+
             for dt in dep_types:
                 cls = resolve_ref(dt.cls_ref, ctx)
                 if not issubclass(type(cls), type):
@@ -288,6 +309,7 @@ def _alloc_runtime_parts(
                 ver = _rt.type_version(tcls)
                 if not ver or not deps.watch_type(tcls, ver):
                     raise LoadError(f'dep_type {tcls} watch failed')
+
             for df in dep_funcs:
                 fn = resolve_ref(df.func_ref, ctx)
                 if type(fn) is not types.FunctionType:
@@ -297,8 +319,10 @@ def _alloc_runtime_parts(
                     fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
                     if not fver:
                         raise LoadError(f'dep_func {fn.__qualname__}: version is 0')
+
                 if not deps.watch_func(fn, fn.__code__, fn.__defaults__, fn.__kwdefaults__, fver):
                     raise LoadError(f'dep_func {fn.__qualname__} watch failed')
+
             if not deps.is_valid():
                 raise LoadError('DepSet invalidated during registration')
         except Exception:
@@ -433,6 +457,7 @@ def materialize_artifact(
                     extra_pins=extra_pins,
                 )
                 struct.pack_into('<Q', fl_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+
             fl_off = -(-normal_total // 16) * 16
             fl_total = fl_part.pt_offset + len(fl_pt_buf)
             total_size = fl_off + fl_total
@@ -454,6 +479,7 @@ def materialize_artifact(
             text_data = patch_arm64_text(artifact, base_addr=mem.addr)
         else:
             text_data = artifact.text_bytes
+
         if len(text_data) != artifact.pt_offset:
             raise LoadError(f'text_data size mismatch: {len(text_data)} != {artifact.pt_offset}')
         mem.write(0, text_data + bytes(pt_buf))
@@ -467,9 +493,11 @@ def materialize_artifact(
                 )
             else:
                 fl_text = fl_part.text_bytes
+
             if len(fl_text) != fl_part.pt_offset:
                 raise LoadError(f'frameless text_data size mismatch: {len(fl_text)} != {fl_part.pt_offset}')
             mem.write(fl_off, fl_text + bytes(fl_pt_buf))
+
         mem.make_executable()
 
         # Re-check DepSet validity right before publishing so a concurrent mutation during load cannot slip through.
@@ -560,6 +588,7 @@ def _resolve_patch_slot(
             addr = helpers[slot.name]
         except KeyError as e:
             raise LoadError(f'missing helper {slot.name!r}') from e
+
         return addr + slot.addend
 
     if isinstance(slot, RuntimeAddrSlot):
@@ -629,14 +658,17 @@ def _resolve_patch_slot(
         meth, _, self_addr, cls_addr = extracted
         if slot.field == 'meth':
             return meth
+
         if slot.field == 'self':
             if self_addr is None:
                 raise LoadError('CTargetSlot self is None')
             return self_addr
+
         if slot.field == 'cls':
             if not cls_addr:
                 raise LoadError('CTargetSlot cls is 0')
             return cls_addr
+
         raise LoadError(f'unknown CTargetSlot field {slot.field!r}')
 
     if isinstance(slot, GetSetSlot):
@@ -680,10 +712,12 @@ def _resolve_patch_slot(
             return ctor.stores_addr
         if f == 'cell':
             return ctor.cell_addr
+
         if f == 'tuple_cell':
             if tcells is None:
                 raise LoadError('RecordFieldSlot tuple_cell missing')
             return tcells.addr(0)
+
         if f == 'new_fn':
             return ctor.new_fn_addr
         if f == 'new_code':

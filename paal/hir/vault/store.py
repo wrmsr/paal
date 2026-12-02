@@ -38,6 +38,7 @@ class DiskCacheStore:
             fsync: bool = False,
     ) -> None:
         super().__init__()
+
         self._root = os.path.abspath(root)
         self._epoch = epoch if epoch is not None else current_epoch()
         self._compress = compress
@@ -81,12 +82,14 @@ class DiskCacheStore:
                 f.flush()
                 if self._fsync:
                     os.fsync(f.fileno())
+
             os.replace(tmp, dest)
         except BaseException:
             try:
                 os.unlink(tmp)
             except OSError:
                 pass
+
             raise
 
     def load_variants(self, key_hex: str) -> tuple[CachedArtifact, ...]:
@@ -98,10 +101,12 @@ class DiskCacheStore:
                 raw = f.read()
         except OSError:
             return ()
+
         try:
             variants = decode_variants(raw)
         except ArtifactFormatError:
             return ()
+
         return tuple(v for v in variants if v.epoch == self._epoch)
 
     def save_artifact(self, artifact: CachedArtifact) -> str:
@@ -117,6 +122,7 @@ class DiskCacheStore:
             if len(merged) >= self._max_variants:
                 break
             merged.append(prev)
+
         blob = encode_variants(merged, compress=self._compress)
         dest = self.code_path(key_hex)
         self._atomic_write(dest, blob)
@@ -145,13 +151,16 @@ class DiskCacheStore:
         out: list[str] = []
         if not os.path.isdir(self._code_dir):
             return out
+
         for sub in sorted(os.listdir(self._code_dir)):
             spath = os.path.join(self._code_dir, sub)
             if not os.path.isdir(spath):
                 continue
+
             for fn in sorted(os.listdir(spath)):
                 if fn.endswith('.pcc'):
                     out.append(fn[:-4])
+
         return out
 
     def disk_usage(self) -> dict[str, int]:
@@ -161,6 +170,7 @@ class DiskCacheStore:
         for kind, root in (('code', self._code_dir), ('prof', self._prof_dir)):
             if not os.path.isdir(root):
                 continue
+
             for dp, _, fns in os.walk(root):
                 for fn in fns:
                     if fn.endswith(('.pcc', '.pprof')):
@@ -168,12 +178,14 @@ class DiskCacheStore:
                             sz = os.path.getsize(os.path.join(dp, fn))
                         except OSError:
                             continue
+
                         if kind == 'code':
                             code_files += 1
                             code_bytes += sz
                         else:
                             prof_files += 1
                             prof_bytes += sz
+
         return {
             'code_files': code_files,
             'code_bytes': code_bytes,
@@ -217,14 +229,17 @@ class DiskCacheStore:
             )
             if not is_epoch_dir:
                 continue
+
             for dp, _, fns in os.walk(entry.path):
                 for fn in fns:
                     try:
                         removed_bytes += os.path.getsize(os.path.join(dp, fn))
                     except OSError:
                         pass
+
             shutil.rmtree(entry.path, ignore_errors=True)
             removed_dirs += 1
+
         return {'removed_epochs': removed_dirs, 'removed_bytes': removed_bytes}
 
     def enforce_max_bytes(self, max_bytes: int) -> dict[str, int]:
@@ -240,6 +255,7 @@ class DiskCacheStore:
         for root in (self._code_dir, self._prof_dir):
             if not os.path.isdir(root):
                 continue
+
             for dp, _, fns in os.walk(root):
                 for fn in fns:
                     if not fn.endswith(('.pcc', '.pprof')):
@@ -249,8 +265,10 @@ class DiskCacheStore:
                         st = os.stat(path)
                     except OSError:
                         continue
+
                     entries.append((st.st_mtime, st.st_size, path))
                     total += st.st_size
+
         if total <= max_bytes:
             return {'removed_files': 0, 'removed_bytes': 0, 'remaining_bytes': total}
         entries.sort(key=lambda t: t[0])
@@ -259,11 +277,14 @@ class DiskCacheStore:
         for _mtime, sz, path in entries:
             if total <= max_bytes:
                 break
+
             try:
                 os.unlink(path)
             except OSError:
                 continue
+
             total -= sz
             removed_files += 1
             removed_bytes += sz
+
         return {'removed_files': removed_files, 'removed_bytes': removed_bytes, 'remaining_bytes': total}

@@ -64,6 +64,7 @@ def place_compares(fn: Fn) -> int:
         for n in range(p, len(b.ins)):
             b.ins[n].iid = n
         moved += 1
+
     return moved
 
 
@@ -81,6 +82,7 @@ class _Ifconvert:
                     return False
                 if i.op != O.nop:
                     n += 1
+
         return n <= _MAX_INS
 
     def _okjoin(self, b: Blk) -> bool:
@@ -91,6 +93,7 @@ class _Ifconvert:
                 return False
             n += 1
             p = p.link
+
         return n <= _MAX_PHIS
 
     def _okgraph(self, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> bool:
@@ -114,11 +117,13 @@ class _Ifconvert:
         if joinb.phi is not None:
             sel = Ins(O.sel0, KW, R, [ifb.jmp.arg, R])
             add_ins(ins, sel)
+
         p = joinb.phi
         while p is not None:
             sel = Ins(O.sel1, p.cls, p.to, [phiarg(p, thenb), phiarg(p, elseb)])
             add_ins(ins, sel)
             p = p.link
+
         idup(ifb, ins)
         ifb.jmp.type = J.jmp
         ifb.jmp.arg = R
@@ -148,6 +153,7 @@ class _Ifconvert:
         if self._ctx.debug['K']:
             sys.stderr.write('\n> After if-conversion:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+
         return changed
 
 

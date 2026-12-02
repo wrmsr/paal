@@ -72,6 +72,7 @@ def reraise(e: Emitter, instr: DecodedInstr, state: FrameState) -> None:
         index = b.sar(b.load(e.stack_slot(base), ty=Ty.L), _OBJ.stackref_int_shift)
         ip = b.add(b.bytecode, b.mul(index, _OBJ.codeunit_size))
         b.store(ip, b.add(e.frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+
     exc = b.sr_as_obj_steal(b.load(e.stack_slot(base + instr.oparg), ty=Ty.L))
     b.call(e.helper('PyErr_SetRaisedException'), [(Ty.L, exc)], ty=None)  # (which takes it)
     after = base + instr.opinfo.pushes(instr.oparg)

@@ -410,7 +410,13 @@ _DC_FIELDS: tuple[tuple[str, ...], ...] = tuple(
 )
 _DC_ARITIES: tuple[int, ...] = tuple(len(fs) for fs in _DC_FIELDS)
 _N_DC = len(_DC_CLASSES)
-_PRIMITIVE_TYPES = frozenset({type(None), bool, int, str, bytes})
+_PRIMITIVE_TYPES = frozenset({
+    type(None),
+    bool,
+    int,
+    str,
+    bytes,
+})
 
 
 def _to_tree(obj: object) -> ta.Any:
@@ -429,6 +435,7 @@ def _from_tree(node: object) -> ta.Any:
     tp = type(node)
     if tp in _PRIMITIVE_TYPES:
         return node
+
     if tp is tuple:
         t = ta.cast('tuple[ta.Any, ...]', node)
         if not t or type(t[0]) is not int:
@@ -442,6 +449,7 @@ def _from_tree(node: object) -> ta.Any:
         if len(t) - 1 != _DC_ARITIES[idx]:
             raise ArtifactFormatError(f'bad arity for {_DC_CLASSES[idx].__name__}')
         return _DC_CLASSES[idx](*(_from_tree(x) for x in t[1:]))
+
     raise ArtifactFormatError(f'unexpected serialized type: {tp}')
 
 
@@ -453,6 +461,7 @@ def _pack_blob(ver: int, obj: object, *, compress: bool) -> bytes:
         if len(z) < len(payload):
             payload = z
             flags |= _FLAG_ZLIB
+
     crc = zlib.crc32(payload) & 0xFFFF_FFFF
     return _MAGIC + struct.pack('<BBI', ver, flags, crc) + payload
 
@@ -466,16 +475,19 @@ def _unpack_blob(data: bytes, expected_ver: int) -> ta.Any:
     payload = data[14:]
     if (zlib.crc32(payload) & 0xFFFF_FFFF) != crc:
         raise ArtifactFormatError('CRC32 mismatch')
+
     if flags & _FLAG_ZLIB:
         try:
             payload = zlib.decompress(payload)
         except zlib.error as e:
             raise ArtifactFormatError(f'zlib error: {e}') from e
+
     try:
         # Local CRC32-verified primitive-tree blob; `_from_tree` strictly enforces closed primitive & dataclass types.
         tree = marshal.loads(payload)  # noqa: S302
     except Exception as e:  # noqa: BLE001
         raise ArtifactFormatError(f'marshal error: {e}') from e
+
     return _from_tree(tree)
 
 

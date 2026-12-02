@@ -77,6 +77,7 @@ def _build_builtin_ml_maps() -> tuple[dict[int, object], dict[int, int]]:
             if ml:
                 ml_to_obj.setdefault(ml, val)
                 obj_to_ml[id(val)] = ml
+
     return ml_to_obj, obj_to_ml
 
 
@@ -106,6 +107,7 @@ def _encode_word(
     def try_sym(obj: object | None) -> ObjRef | None:
         if obj is None:
             return None
+
         try:
             return sym.symbolize(obj)
         except SymbolizeError:
@@ -121,6 +123,7 @@ def _encode_word(
             tp = _rt.noted_type(word & ~_ITSELF)
             ref = try_sym(tp)
             return ('type_itself', ref) if ref is not None else ('raw', 0)
+
         tp = _rt.noted_type(word)
         ref = try_sym(tp)
         return ('type', ref) if ref is not None else ('raw', 0)
@@ -131,38 +134,46 @@ def _encode_word(
                 obj = _rt.noted_type(word & ~_BOUND)
                 ref = try_sym(obj)
                 return ('obj_bound', ref) if ref is not None else ('raw', 0)
+
             obj = _rt.noted_type(word)
             ref = try_sym(obj)
             return ('obj', ref) if ref is not None else ('raw', 0)
+
         if word_idx == 2:
             # arg0_cls
             tp = _rt.noted_type(word)
             ref = try_sym(tp)
             return ('type', ref) if ref is not None else ('raw', 0)
+
         if word_idx == 1:
             # Function pointer or instance callable pointer
             obj = _rt.noted_type(word)
             ref = try_sym(obj)
             return ('obj', ref) if ref is not None else ('raw', 0)
+
         # word_idx == 0
         what, addr = word & _KIND, word & ~_KIND
         if what == _BOUND:
             cobj = resolve_code(addr) if resolve_code is not None else None
             ref = try_sym(cobj)
             return ('code_bound', ref) if ref is not None else ('raw', 0)
+
         if what == _BUILTIN:
             bobj = _BUILTIN_ML_TO_OBJ.get(addr)
             ref = try_sym(bobj)
             return ('builtin_ml', ref) if ref is not None else ('raw', 0)
+
         if what == _INSTANCE:
             tp = _rt.noted_type(addr)
             ref = try_sym(tp)
             return ('type_instance', ref) if ref is not None else ('raw', 0)
+
         # Plain function code or class
         cobj = resolve_code(addr) if resolve_code is not None else None
         if cobj is not None:
             ref = try_sym(cobj)
             return ('code', ref) if ref is not None else ('raw', 0)
+
         tp = _rt.noted_type(addr)
         ref = try_sym(tp)
         return ('type', ref) if ref is not None else ('raw', 0)
@@ -178,49 +189,65 @@ def _decode_word(
 ) -> int:
     if tag == 'raw':
         return int(payload)
+
     try:
         obj = resolve_ref(payload, ctx)
     except ResolveError:
         return 0
+
     keep.append(obj)
     if tag == 'type':
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
             return id(obj)
+
         return 0
+
     if tag == 'type_itself':
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
             return id(obj) | _ITSELF
+
         return 0
+
     if tag == 'type_instance':
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
             return id(obj) | _INSTANCE
+
         return 0
+
     if tag == 'obj':
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
         return id(obj)
+
     if tag == 'obj_bound':
         if issubclass(type(obj), type):
             _rt.note_type(ta.cast(type, obj))
         return id(obj) | _BOUND
+
     if tag == 'code':
         if type(obj) is types.CodeType:
             _rt.code_state_addr(obj)
             return id(obj)
+
         return 0
+
     if tag == 'code_bound':
         if type(obj) is types.CodeType:
             _rt.code_state_addr(obj)
             return id(obj) | _BOUND
+
         return 0
+
     if tag == 'builtin_ml':
         if type(obj) is types.BuiltinFunctionType:
             ml = _read_word(id(obj) + _OBJ.cfunction_ml_offset)
             return (ml | _BUILTIN) if ml else 0
+
         return 0
+
     return 0
 
 
@@ -261,6 +288,7 @@ def serialize_profile(
         if len(z) < len(payload):
             payload = z
             flags |= _FLAG_ZLIB
+
     crc = zlib.crc32(payload) & 0xFFFF_FFFF
     return _PROF_MAGIC + struct.pack('<BBI', 1, flags, crc) + payload
 
@@ -283,11 +311,13 @@ def deserialize_profile(
     payload = data[14:]
     if (zlib.crc32(payload) & 0xFFFF_FFFF) != crc:
         return None
+
     if flags & _FLAG_ZLIB:
         try:
             payload = zlib.decompress(payload)
         except zlib.error:
             return None
+
     try:
         # Local CRC32-verified primitive-tree blob; `_from_tree` strictly enforces closed primitive & dataclass types.
         epoch, digest, entries = _from_tree(marshal.loads(payload))  # noqa: S302

@@ -36,12 +36,14 @@ def liveon(v: BSet, b: Blk, s: Blk) -> None:
         if rtype(p.to) == RTMP:
             v.clr(p.to.val)
         p = p.link
+
     p = s.phi
     while p is not None:
         for a in range(p.narg):
             if p.blk[a] is b and rtype(p.arg[a]) == RTMP:
                 v.set(p.arg[a].val)
                 b.gen.set(p.arg[a].val)
+
         p = p.link
 
 
@@ -92,6 +94,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
             while ph is not None:
                 if rtype(ph.to) == RTMP:
                     pd.set(ph.to.val)
+
                 for a in range(ph.narg):
                     pa = ph.arg[a]
                     if rtype(pa) == RTMP:
@@ -101,7 +104,9 @@ def fill_live(ctx: Context, f: Fn) -> None:
                             edge = phiarg[(pb.id, bid)] = BSet(ntmp)
                         edge.set(pa.val)
                         pb.gen.set(pa.val)
+
                 ph = ph.link
+
             phidef[bid] = pd
 
         ur = 0
@@ -113,6 +118,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
         ja = b.jmp.arg
         if ja.type == RCALL:
             ur |= retregs(ja, None)
+
         elif ja.type == RTMP and ja.val != 0:
             v = ja.val
             if v >= TMP0:
@@ -121,6 +127,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
             else:
                 ur |= 1 << v
                 gr |= 1 << v
+
         ins = b.ins
         for idx in range(len(ins) - 1, -1, -1):
             i = ins[idx]
@@ -130,6 +137,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                 ur &= ~m
                 kr |= m
                 ur |= argregs(a1, None)
+
             to = i.to
             if to.type != RTMP:
                 check(False)
@@ -143,6 +151,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                     ur &= ~(1 << v)
                     kr |= 1 << v
                     gr |= 1 << v
+
             for r in (a0, a1):
                 ty = r.type
                 if ty == RTMP:
@@ -150,9 +159,11 @@ def fill_live(ctx: Context, f: Fn) -> None:
                     if v >= TMP0:
                         us.add(v)
                         gs.add(v)
+
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
+
                 elif ty == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                     ma = mem[r.val]
                     for r2 in (ma.base, ma.index):
@@ -161,9 +172,11 @@ def fill_live(ctx: Context, f: Fn) -> None:
                             if v >= TMP0:
                                 us.add(v)
                                 gs.add(v)
+
                             elif v != 0:
                                 ur |= 1 << v
                                 gr |= 1 << v
+
         use_r[bid] = ur
         kill_r[bid] = kr
         b.gen.r |= gr
@@ -186,6 +199,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
             if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
                     (s2 is None or seen2[bid] == stamp[s2.id]):
                 continue
+
             out = b.out
             outs = out.s
             outr = out.r
@@ -208,6 +222,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                         outs |= pa1.s
             else:
                 seen1[bid] = 0
+
             if s2 is not None:
                 seen2[bid] = stamp[s2.id]
                 sin = s2.in_
@@ -224,6 +239,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                     if pa2 is not None:
                         outr |= pa2.r
                         outs |= pa2.s
+
             if first or outr != out.r or len(outs) != before:
                 out.r = outr
                 in_ = b.in_
@@ -233,6 +249,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                 us = use_s[bid]
                 if us:
                     ns |= us
+
                 if first or nr != in_.r or len(ns) != len(in_.s):  # (`in` only grows: the same size is the same set)
                     in_.r = nr
                     in_.s = ns
@@ -245,6 +262,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
     for t in range(TMP0):
         if kbase(tmp[t].cls) != 0:
             freg |= 1 << t
+
     fset = {t for t in range(TMP0, ntmp) if kbase(tmp[t].cls) != 0}
     m2 = [0, 0]
     for n in range(nblk):
@@ -261,15 +279,18 @@ def fill_live(ctx: Context, f: Fn) -> None:
         if ja.type == RCALL:
             check(lr.bit_count() + len(outs) == t_.nrglob and lr == rglob)
             lr |= retregs(ja, nlv)
+
         elif ja.type == RTMP and ja.val != 0:
             v = ja.val
             if v >= TMP0:
                 if v not in outs:
                     nlv[1 if kbase(tmp[v].cls) else 0] += 1
                     over[v] = True
+
             elif not (lr >> v) & 1:
                 nlv[1 if kbase(tmp[v].cls) else 0] += 1
                 lr |= 1 << v
+
         nl0, nl1 = nlv
         ins = b.ins
         for idx in range(len(ins) - 1, -1, -1):
@@ -277,6 +298,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
             a0, a1 = i.arg
             if i.op == call and a1.type == RCALL:
                 lr &= MASK64 ^ retregs(a1, m2)
+
                 # caller-save registers are used by the callee, in that sense, right in the middle of the call, they
                 # are live:
                 nlv[0] += nrsave[0] - m2[0]
@@ -288,6 +310,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                 lr |= argregs(a1, m2)
                 nlv[0] += m2[0] - nrsave[0]
                 nlv[1] += m2[1] - nrsave[1]
+
             v = i.to.val
             if v != 0:  # not req(i.to, R)
                 if v >= TMP0:
@@ -301,6 +324,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                     if (lr >> v) & 1:
                         nlv[1 if kbase(tmp[v].cls) else 0] -= 1
                     lr &= ~(1 << v)
+
             for r in (a0, a1):
                 ty = r.type
                 if ty == RTMP:
@@ -309,12 +333,15 @@ def fill_live(ctx: Context, f: Fn) -> None:
                         live = over.get(v)
                         if live is None:
                             live = v in outs
+
                         if not live:
                             nlv[1 if kbase(tmp[v].cls) else 0] += 1
                             over[v] = True
+
                     elif v != 0 and not (lr >> v) & 1:
                         nlv[1 if kbase(tmp[v].cls) else 0] += 1
                         lr |= 1 << v
+
                 elif ty == RMEM:
                     ma = mem[r.val]
                     for r2 in (ma.base, ma.index):
@@ -324,16 +351,20 @@ def fill_live(ctx: Context, f: Fn) -> None:
                                 live = over.get(v)
                                 if live is None:
                                     live = v in outs
+
                                 if not live:
                                     nlv[1 if kbase(tmp[v].cls) else 0] += 1
                                     over[v] = True
+
                             elif v != 0 and not (lr >> v) & 1:
                                 nlv[1 if kbase(tmp[v].cls) else 0] += 1
                                 lr |= 1 << v
+
             if nlv[0] > nl0:
                 nl0 = nlv[0]
             if nlv[1] > nl1:
                 nl1 = nlv[1]
+
         b.nlive[0] = nl0
         b.nlive[1] = nl1
 

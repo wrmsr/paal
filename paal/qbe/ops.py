@@ -480,6 +480,7 @@ def _build_optab() -> list[Op]:
             eqval=int(fb[8]),
             pinned=fb[9],
         ))
+
     return tab
 
 

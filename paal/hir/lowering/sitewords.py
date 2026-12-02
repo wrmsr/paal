@@ -44,6 +44,7 @@ class SiteWords:
             self._blocks.append(block)
             self._next = ctypes.addressof(ctypes.c_char.from_buffer(block))
             self._free = size
+
         addr = self._next
         self._next += count * _WORD
         self._free -= count
@@ -51,6 +52,7 @@ class SiteWords:
         if initial:
             for at in range(count):
                 ctypes.c_uint64.from_address(addr + at * _WORD).value = initial
+
         return addr
 
     def detach(self) -> bytearray | list[bytearray] | None:

@@ -180,6 +180,7 @@ def _returns_only_none(decoded: DecodedCode, code: types.CodeType) -> bool:
             prev = block.instrs[i - 1]
             if prev.opinfo.name != 'LOAD_CONST' or consts[prev.oparg] is not None:
                 return False
+
     return True
 
 
@@ -256,6 +257,7 @@ class Inliner:
         if isinstance(callee, (Const, Null, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or \
                 callee.rep is not Rep.REF:
             return False
+
         cal = self._lf.profile.read(Callees, instr.offset)
         if cal is None:
             return False
@@ -286,6 +288,7 @@ class Inliner:
             self._lf.pin(fn)
             if self._lf.call_splice_function(instr, fn, nparams, window, kwnames=kwnames):
                 return True
+
         elif cal.kind == 'bound' and isinstance(recv, Null):
             m_ver = _rt.type_version(types.MethodType)
             if m_ver:
@@ -299,10 +302,16 @@ class Inliner:
                 self._lf.emit_at(Close(args=[im_func]))
                 im_self = self._lf.emit_at(LoadField(args=[callee], offset=_METHOD_SELF, valid_offset=0, state=gstate))
                 if self._lf.call_splice_function(
-                        instr, fn, nargs + 1, window, kwnames=kwnames,
-                        bound_self_val=im_self, extra_drop=im_self,
+                        instr,
+                        fn,
+                        nargs + 1,
+                        window,
+                        kwnames=kwnames,
+                        bound_self_val=im_self,
+                        extra_drop=im_self,
                 ):
                     return True
+
         del start.ops[ops_mark:]
         del self._lf.graph.pins[pins_mark:]
         del self._lf.graph.blocks[blocks_mark:]
@@ -335,6 +344,7 @@ class Inliner:
         st = self._lf.state
         if not isinstance(recv, Null) and may_be_null(recv, st):
             return False
+
         if not any(
                 self.plain(fn.__code__) or (
                     (fn.__code__.co_flags & 0x0D) == 0x01 and fn.__code__.co_kwonlyargcount == 0
@@ -342,6 +352,7 @@ class Inliner:
                 for fn in fns
         ):
             return False
+
         nparams = nargs if isinstance(recv, Null) else nargs + 1
 
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
@@ -381,6 +392,7 @@ class Inliner:
             st.stack[-n_in] = Entry(callee.args[0], owned=True)
             st.stack[-n_in + 1] = Entry(callee.args[1], owned=callee.obj_owned)
             return False  # (falls through to CallRules.call -> CALL_FOUND with [func, self, args...])
+
         if not isinstance(callee, Const):
             if (
                     isinstance(recv, Null) and
@@ -388,7 +400,9 @@ class Inliner:
                     self._splice_local_code(instr, callee, local_info[0], local_info[1], nargs, nargs + 2)
             ):
                 return True
+
             return self._splice_profiled_call(instr, callee, recv, nargs, nargs + 2)
+
         obj = callee.obj
         if type(obj) is types.FunctionType:
             # (callable, self or nothing, the arguments: with a self - a method read off its receiver - it is the first)
@@ -401,6 +415,7 @@ class Inliner:
             if nparams < code.co_argcount or code.co_kwonlyargcount > 0:
                 return self._call_bound(instr, obj, nparams, nargs + 2)
             return False
+
         if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
             fn = obj.__func__
             if self._lf.call_splice_function(instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__):
@@ -409,6 +424,7 @@ class Inliner:
             if nargs + 1 < code.co_argcount or code.co_kwonlyargcount > 0:
                 return self._call_bound(instr, fn, nargs + 1, nargs + 2, bound_self=obj.__self__)
             return False
+
         if isinstance(obj, type) and isinstance(recv, Null) and not self._lf.calls.has_record(instr.offset):
             return self._call_ctor(instr, callee, obj, nargs, nargs + 2)
         return False
@@ -438,6 +454,7 @@ class Inliner:
                 self._lf.call_splice_function(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj) or
                 self._call_bound(instr, obj, nparams, nargs + 3, kwnames=kwnames_v.obj)
             )
+
         if type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType and isinstance(recv, Null):
             fn = obj.__func__
             return (
@@ -446,6 +463,7 @@ class Inliner:
                 ) or
                 self._call_bound(instr, fn, nargs + 1, nargs + 3, kwnames=kwnames_v.obj, bound_self=obj.__self__)
             )
+
         if isinstance(obj, type) and isinstance(recv, Null):
             return self._call_ctor(instr, callee, obj, nargs, nargs + 3, kwnames=kwnames_v.obj)
         return False
@@ -478,20 +496,25 @@ class Inliner:
                 if type(obj) is types.FunctionType:
                     if self._lf.call_splice_function(instr, obj, len(explicit), 4, explicit_args=explicit):
                         return True
+
                     if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
                             instr, obj, len(explicit), 4, explicit_args=explicit):
                         return True
+
                 elif type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
                     fn = obj.__func__
                     if self._lf.call_splice_function(
                             instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
                         return True
+
                     if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
                             instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
                         return True
+
                 elif isinstance(obj, type):
                     if self._call_ctor(instr, func_v, obj, len(explicit), 4, explicit_args=explicit):
                         return True
+
             if (
                     isinstance(func_v, VirtualBoundMethod) and
                     len(explicit) <= 8 and
@@ -526,6 +549,7 @@ class Inliner:
                     self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
                 self._lf.ran_python(then)
                 return True
+
             if (
                     len(explicit) <= 8 and
                     all(a.rep not in NUMBERS for a in explicit) and
@@ -557,8 +581,10 @@ class Inliner:
                     self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
                 self._lf.ran_python(then)
                 return True
+
         if self._lf.observed:
             return False
+
         if isinstance(func_v, VirtualBoundMethod):
             if (
                     not isinstance(recv_v, Null) or
@@ -566,6 +592,7 @@ class Inliner:
                     isinstance(kw_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
             ):
                 return False
+
             self._lf.call_out(skip_top=4)
             window = st.stack[len(st.stack) - 4:]
             then = self._lf.after(instr)
@@ -588,6 +615,7 @@ class Inliner:
                 self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
             self._lf.ran_python(then)
             return True
+
         self._lf.call_out()
         window = st.stack[len(st.stack) - 4:]
         then = self._lf.after(instr)
@@ -661,6 +689,7 @@ class Inliner:
         filled = [False] * total_params
         for i in range(npos):
             filled[i] = True
+
         for k_obj in kwnames:
             k_name = ta.cast(str, k_obj)
             idx = -1
@@ -668,6 +697,7 @@ class Inliner:
                 if param_names[cand] == k_name:
                     idx = cand
                     break
+
             if idx < 0 or filled[idx]:
                 return False
             filled[idx] = True
@@ -680,6 +710,7 @@ class Inliner:
                 if i < first_default:
                     return False
                 pos_defaults.append((i, defaults[i - first_default]))
+
         kw_defaults: list[tuple[int, str, object]] = []
         for i in range(argcount, total_params):
             if not filled[i]:
@@ -689,6 +720,7 @@ class Inliner:
                         not _rt.global_watch_available() or not _is_immortal(pname)
                 ):
                     return False
+
                 kw_defaults.append((i, pname, func_kwdefaults[pname]))
 
         # Emit all guards BEFORE call_out or AllocInstance so any miss leaves cleanly at `instr`.
@@ -700,6 +732,7 @@ class Inliner:
             if ctor_meta_ver:
                 self._lf.guard_type(callee_v, type(ctor_cls), ctor_meta_ver, guard_state)
             self._lf.pin(ctor_cls)
+
         self._lf.emit_at(GuardFunction(
             func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
             state=guard_state, own=_rt.entry_mode() == 'vectorcall',
@@ -710,6 +743,7 @@ class Inliner:
             self._lf.pin(func_defaults)
         if func_kwdefaults is not None:
             self._lf.pin(func_kwdefaults)
+
         if kw_defaults:
             kw_dict = check.not_none(func_kwdefaults)
             for _, pname, kw_val in kw_defaults:
@@ -727,9 +761,11 @@ class Inliner:
         has_prefix = inst is not None or bound_self is not _NO_BOUND_SELF
         if inst is not None:
             arg_vals.append(inst)
+
         elif bound_self is not _NO_BOUND_SELF:
             self._lf.pin(bound_self)
             arg_vals.append(self._lf.emit_at(Const(obj=bound_self, type=fixed_type(bound_self))))
+
         if explicit_args is not None:
             for a in explicit_args:
                 arg_vals.append(self._lf.emit_at(BoxBool(args=[a])) if a.rep is Rep.BOOL else a)
@@ -744,9 +780,11 @@ class Inliner:
             bound_vals[i] = arg_vals[i]
         for j, slot in enumerate(kw_slots):
             bound_vals[slot] = arg_vals[npos + j]
+
         for i, default in pos_defaults:
             self._lf.pin(default)
             bound_vals[i] = self._lf.emit_at(Const(obj=default, type=fixed_type(default)))
+
         for i, _, kw_val in kw_defaults:
             self._lf.pin(kw_val)
             bound_vals[i] = self._lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
@@ -793,6 +831,7 @@ class Inliner:
         depth = self._lf.inline.depth + 1 if self._lf.inline is not None else 1
         if depth > _MAX_INLINE_DEPTH or not self.plain(code):
             return False
+
         if (
                 code.co_argcount != nparams or
                 code.co_kwonlyargcount != 0 or
@@ -800,10 +839,12 @@ class Inliner:
                 len(code.co_freevars) != (len(cells) if cells is not None else 0)
         ):
             return False
+
         try:
             decoded = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return False
+
         order = self._body_of(decoded, handlers=False, max_instrs=_MAX_INLINE_INSTRS)
         if order is None:
             return False
@@ -828,6 +869,7 @@ class Inliner:
                 if entry.local is not None:
                     caller.stack[at] = entry = self._lf.boxed(entry)
                 arg_vals.append(entry.value)
+
             call_state = self._lf.frame_state(instr)
             ctx = Inline(
                 call_state,
@@ -847,6 +889,7 @@ class Inliner:
                 dict(caller.types),
             )
             profile = self._lf.profiles(code) if self._lf.profiles is not None else None
+
             self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
             self._lf.profile = profile if profile is not None else EmptyProfile()
             self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
@@ -855,11 +898,14 @@ class Inliner:
             self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
             self._lf.decoded = decoded
             self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
+
             if not exits or any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
                 raise NotInlinedError('local closure body not pure')
+
             lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
             if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
                 raise NotInlinedError('local closure body too large')
+
         except (NotInlinedError, HirUnsupportedError):
             self._lf.cur = start
             self._lf.null_done = None
@@ -874,12 +920,14 @@ class Inliner:
             ) = outer
             self._lf.big_ints = outer_big_ints
             return False
+
         (
             _, self._lf.code, self._lf.profile, self._lf.inline,
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         ) = outer
         self._lf.big_ints = outer_big_ints
         self._lf.graph.pins.append(code)
+
         ends: list[tuple[Block, State]] = []
         added_deferred: list[list[Value]] = []
         for way in exits:
@@ -892,6 +940,7 @@ class Inliner:
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
             after.stack.append(way.result)
+
             leftovers = [
                 *way.held.deferred,
                 *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
@@ -904,11 +953,14 @@ class Inliner:
                 del outer_inline.deferred[mark_def:]
             else:
                 self._lf.release_at(instr, owned_ops)
+
             ends.append((self._lf.cur, self._lf.state))
+
         if len(ends) == 1:
             self._lf.cur, self._lf.state = ends[0]
             if outer_inline is not None:
                 outer_inline.deferred.extend(added_deferred[0])
+
         else:
             self._lf.cur = self._lf.graph.new_block('after local call')
             self._lf.cur.loop = start.loop
@@ -926,7 +978,9 @@ class Inliner:
                         phi.incoming.extend(incoming)
                         self._lf.cur.phis.append(phi)
                         outer_inline.deferred.append(phi)
+
             self._lf.state = self._lf.meet(self._lf.cur, ends)
+
         return True
 
     def try_fuse_any_all_genexpr(
@@ -1023,8 +1077,10 @@ class Inliner:
             kt = self._lf.known_type(src_val)
             if kt in (list, tuple):
                 seq_cls = kt
+
             elif isinstance(it_val, GetIter) and it_val.kind in (list, tuple):
                 seq_cls = it_val.kind
+
             else:
                 return False
 
@@ -1033,6 +1089,7 @@ class Inliner:
             decoded = decode(gen_code, refuse_instrumented=True)
         except UnsupportedError:
             return False
+
         by_lbl = {b.label: b for b in decoded.blocks}
         ent = by_lbl[decoded.entry_label]
         ent_names = [i.opinfo.name for i in ent.instrs]
@@ -1047,10 +1104,12 @@ class Inliner:
                 prep.instrs[-1].oparg != 0
         ):
             return False
+
         # Allow optional COPY_FREE_VARS / RESUME between POP_TOP and LOAD_FAST 0.
         for mid in prep.instrs[1:-1]:
             if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
                 return False
+
         for_lbl = prep.successors[0]
         for_blk = by_lbl[for_lbl]
         if (
@@ -1059,6 +1118,7 @@ class Inliner:
                 len(for_blk.successors) != 2
         ):
             return False
+
         ex_lbl, body_lbl = for_blk.successors
         ex_blk = by_lbl[ex_lbl]
         if not ex_blk.instrs or ex_blk.instrs[-1].opinfo.name != 'RETURN_VALUE':
@@ -1087,8 +1147,10 @@ class Inliner:
                 yield_cont_lbls.add(cont_lbl)
                 post_b.append(blk_b)
                 continue
+
             if ctrl_b not in ('next', 'jump', 'branch'):
                 return False
+
             if si < len(blk_b.successors):
                 dfs_b.append((blk_b, si + 1))
                 nxt_lbl = blk_b.successors[si]
@@ -1097,10 +1159,12 @@ class Inliner:
                     dfs_b.append((by_lbl[nxt_lbl], 0))
             else:
                 post_b.append(blk_b)
+
         post_b.reverse()
         body_order = post_b
         if sum(len(b.instrs) for b in body_order) > _MAX_INLINE_INSTRS:
             return False
+
         for b_chk in body_order:
             for i_chk in b_chk.instrs:
                 if i_chk.handler is not None:
@@ -1124,6 +1188,7 @@ class Inliner:
             self._lf.state = caller
             try:
                 call0_state = self._lf.frame_state(call0_ins)
+
                 # Preheader bounds
                 if is_range:
                     r_call = ta.cast(Call, src_val)
@@ -1133,11 +1198,13 @@ class Inliner:
                         stop_v: Value = self._lf.int_of(Entry(rargs[0]), call0_state)
                         step_const = 1
                         step_v: Value = self._lf.emit_at(ConstInt(value=1))
+
                     elif len(rargs) == 2:
                         start_v = self._lf.int_of(Entry(rargs[0]), call0_state)
                         stop_v = self._lf.int_of(Entry(rargs[1]), call0_state)
                         step_const = 1
                         step_v = self._lf.emit_at(ConstInt(value=1))
+
                     else:
                         if not (isinstance(rargs[2], Const) and type(rargs[2].obj) is int and rargs[2].obj != 0):
                             raise NotInlinedError('non-constant range step')
@@ -1244,9 +1311,11 @@ class Inliner:
                     ctrl_bb = bb.instrs[-1].opinfo.control
                     if ctrl_bb == 'yield':
                         continue
+
                     for s_lbl in bb.successors:
                         if s_lbl != for_lbl:
                             b_preds[s_lbl] = b_preds.get(s_lbl, 0) + 1
+
                 b_states: dict[str, State] = {body_lbl: inner_init}
                 b_ctxs: dict[str, Inline] = {body_lbl: ctx}
                 b_joins: dict[str, _BodyJoin] = {}
@@ -1264,23 +1333,28 @@ class Inliner:
                     for v_d in ctx_r.deferred:
                         if not isinstance(v_d, (Const, Null, BoxBool)):
                             self._lf.emit_at(Close(args=[v_d]))
+
                     ctx_r.deferred.clear()
                     for li in sorted(ctx_r.owned_locals):
                         lv = st_r.locals[li]
                         if isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, (Const, Null, BoxBool)):
                             self._lf.emit_at(Close(args=[lv]))
+
                     ctx_r.owned_locals.clear()
 
                 def _bool_of_entry(en: Entry) -> Value:
                     v = en.value
                     if v.rep is Rep.BOOL:
                         return v
+
                     if v.rep is Rep.INT:
                         z = self._lf.emit_at(ConstInt(value=0))
                         return self._lf.emit_at(IntCompare(cond='ne', args=[v, z]))
+
                     if v.rep is Rep.FLOAT:
                         z_f = self._lf.emit_at(ConstFloat(obj=0.0))
                         return self._lf.emit_at(FloatCompare(cond='ne', args=[v, z_f]))
+
                     if isinstance(v, Const) and type(v.obj) in (bool, int, float, str, type(None)):
                         return self._lf.emit_at(ConstBool(value=bool(v.obj)))
                     kt_y = self._lf.known_type(v)
@@ -1306,12 +1380,14 @@ class Inliner:
                         _release_body_locals(skip_b, st_e, ctx_e)
                         latch_in.append((skip_b, acc_phi))
                         return skip_b
+
                     dst_h = b_hir[dst_lbl]
                     if b_preds.get(dst_lbl, 0) <= 1:
                         dst_h.preds.append(src_b)
                         b_states[dst_lbl] = st_e
                         b_ctxs[dst_lbl] = ctx_e
                         return dst_h
+
                     if from_branch:
                         edge_b = self._lf.graph.new_block('gx_edge')
                         edge_b.loop = True
@@ -1321,6 +1397,7 @@ class Inliner:
                         jn.arrivals.append(_BodyArrival(edge_b, st_e, ctx_e))
                         dst_h.preds.append(edge_b)
                         return edge_b
+
                     jn = b_joins.setdefault(dst_lbl, _BodyJoin())
                     jn.arrivals.append(_BodyArrival(src_b, st_e, ctx_e))
                     dst_h.preds.append(src_b)
@@ -1332,6 +1409,7 @@ class Inliner:
                         jn = b_joins[bb.label]
                         if not jn.arrivals:
                             continue
+
                         if len(jn.arrivals) == 1:
                             a0 = jn.arrivals[0]
                             st_cur, ctx_cur = a0.state, a0.ctx
@@ -1347,6 +1425,7 @@ class Inliner:
                             ctx_cur.deferred = [v for a in jn.arrivals for v in a.ctx.deferred]
                             if ctx_cur.deferred:
                                 raise NotInlinedError('genexpr deferred across diamond')
+
                             for si_k in range(len(st_cur.stack)):
                                 reps_s = {a.state.stack[si_k].value.rep for a in jn.arrivals}
                                 if len(reps_s) != 1 or any(a.state.stack[si_k].owned for a in jn.arrivals):
@@ -1355,6 +1434,7 @@ class Inliner:
                                 phi_s.incoming.extend(a.state.stack[si_k].value for a in jn.arrivals)
                                 hb.phis.append(phi_s)
                                 st_cur.stack[si_k] = Entry(phi_s)
+
                             for li_k in range(len(st_cur.locals)):
                                 vals_l = [a.state.locals[li_k] for a in jn.arrivals]
                                 if all(v is vals_l[0] for v in vals_l):
@@ -1369,8 +1449,10 @@ class Inliner:
                                 phi_l.incoming.extend(v_l)
                                 hb.phis.append(phi_l)
                                 st_cur.locals[li_k] = phi_l
+
                     elif bb.label in b_states:
                         st_cur, ctx_cur = b_states[bb.label], b_ctxs[bb.label]
+
                     else:
                         continue
 
@@ -1378,6 +1460,7 @@ class Inliner:
                     for ins_b in bb.instrs[:-1]:
                         if not self._body_instr(ins_b):
                             raise NotInlinedError('genexpr body instr left')
+
                     last_b = bb.instrs[-1]
                     ctrl_b = last_b.opinfo.control
                     if ctrl_b == 'next':
@@ -1385,9 +1468,11 @@ class Inliner:
                             raise NotInlinedError('genexpr body last left')
                         hb_now = self._lf.cur
                         hb_now.term = Jump(target=_send_edge(hb_now, bb.successors[0], self._lf.state, ctx_cur))
+
                     elif ctrl_b == 'jump':
                         hb_now = self._lf.cur
                         hb_now.term = Jump(target=_send_edge(hb_now, bb.successors[0], self._lf.state, ctx_cur))
+
                     elif ctrl_b == 'branch':
                         taken_l, fall_l = bb.successors
                         bname = last_b.opinfo.name
@@ -1395,6 +1480,7 @@ class Inliner:
                                 'POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE', 'POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE',
                         ):
                             raise NotInlinedError('genexpr unsupported branch')
+
                         top_b = self._lf.state.stack.pop()
                         if bname in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
                             cond_b = (
@@ -1409,6 +1495,7 @@ class Inliner:
                             if top_b.owned:
                                 self._lf.emit_at(Close(args=[top_b.value]))
                             t_lbl, f_lbl = (taken_l, fall_l) if bname == 'POP_JUMP_IF_NONE' else (fall_l, taken_l)
+
                         hb_now = self._lf.cur
                         ctx_f = Inline(
                             call0_state, 0, 1, func=None, local_cells=cells, in_loop=True, resumed=None, window=4,
@@ -1417,6 +1504,7 @@ class Inliner:
                         t_blk = _send_edge(hb_now, t_lbl, self._lf.state.copy(), ctx_cur, from_branch=True)
                         f_blk = _send_edge(hb_now, f_lbl, self._lf.state.copy(), ctx_f, from_branch=True)
                         hb_now.term = Branch(cond=cond_b, then=t_blk, orelse=f_blk)
+
                     elif ctrl_b == 'yield':
                         if ctx_cur.ran_python or ctx_cur.done or ctx_cur.callouts > 0:
                             raise NotInlinedError('genexpr body not pure')
@@ -1435,6 +1523,7 @@ class Inliner:
                                 self._lf.release_number(y_entry)
                                 acc_next = self._lf.emit_at(
                                     FloatBinary(op='add', args=[check.not_none(acc_phi), yv]))
+
                             _release_body_locals(hb_now, self._lf.state, ctx_cur)
                             latch_in.append((hb_now, acc_next))
                         else:
@@ -1444,6 +1533,7 @@ class Inliner:
                                     not isinstance(y_entry.value, (Const, Null, BoxBool))
                             ):
                                 self._lf.emit_at(Close(args=[y_entry.value]))
+
                             _release_body_locals(hb_now, self._lf.state, ctx_cur)
                             short_b = self._lf.graph.new_block('gx_short')
                             short_b.loop = start_blk.loop
@@ -1457,6 +1547,7 @@ class Inliner:
                             else:
                                 hb_now.term = Branch(cond=bcond, then=cont_b, orelse=short_b)
                                 short_in.append((short_b, False))
+
                             latch_in.append((cont_b, None))
 
                 if not latch_in:
@@ -1468,6 +1559,7 @@ class Inliner:
                 latch.preds = [b_l for b_l, _ in latch_in]
                 for b_l, _ in latch_in:
                     b_l.term = Jump(target=latch)
+
                 if reducer is sum:
                     acc_phi_s = check.not_none(acc_phi)
                     if len(latch_in) == 1:
@@ -1477,7 +1569,9 @@ class Inliner:
                         acc_lphi.incoming.extend(check.not_none(v_a) for _, v_a in latch_in)
                         latch.phis.append(acc_lphi)
                         acc_latch = acc_lphi
+
                     acc_phi_s.incoming.append(acc_latch)
+
                 self._lf.cur, self._lf.inline = latch, None
                 idx_next = self._lf.emit_at(IntBinary(op='add', args=[idx_phi, step_v], state=call0_state))
                 self._lf.emit_at(BackEdge(instr=call0_ins, state=call0_state, deopt_on_pending=True))
@@ -1489,12 +1583,15 @@ class Inliner:
                 if branch_targets is not None:
                     done_blk = exhausted_blk
                     res_val: Value = self._lf.emit_at(ConstBool(value=(reducer is all)), block=done_blk)
+
                 elif reducer is sum:
                     done_blk = exhausted_blk
                     res_val = check.not_none(acc_phi)
+
                 elif not short_in:
                     done_blk = exhausted_blk
                     res_val = self._lf.emit_at(ConstBool(value=(reducer is all)), block=done_blk)
+
                 else:
                     done_blk = self._lf.graph.new_block('genexpr join')
                     done_blk.loop = start_blk.loop
@@ -1508,6 +1605,7 @@ class Inliner:
                         sb.term = Jump(target=done_blk)
                         done_blk.preds.append(sb)
                         res_phi.incoming.append(sv)
+
                     done_blk.phis.append(res_phi)
                     res_val = res_phi
             except _RetryFloatError:
@@ -1560,6 +1658,7 @@ class Inliner:
                 )
                 ex_target = self._lf._edge(self._lf.cur, ex_lbl_t, after_ex, two_way=False)  # noqa: SLF001
                 self._lf.cur.term = Jump(target=ex_target)
+
                 # Short-circuit path(s): pop `[fn, iter]`, push dummy `Const(None)` for `POP_TOP`, release, jump.
                 if short_in:
                     if len(short_in) == 1:
@@ -1570,6 +1669,7 @@ class Inliner:
                         short_blk.preds = [sb for sb, _ in short_in]
                         for sb, _ in short_in:
                             sb.term = Jump(target=short_blk)
+
                     after_sh = caller.copy()
                     ops_sh = after_sh.stack[len(after_sh.stack) - window:]
                     del after_sh.stack[len(after_sh.stack) - window:]
@@ -1582,7 +1682,9 @@ class Inliner:
                     )
                     sh_target = self._lf._edge(self._lf.cur, short_lbl_t, after_sh, two_way=False)  # noqa: SLF001
                     self._lf.cur.term = Jump(target=sh_target)
+
                 return True
+
             after = caller.copy()
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
@@ -1620,6 +1722,7 @@ class Inliner:
         if list_sub:
             if kwnames or nargs != 0 or not _rt.plan_list_subclass_alloc(cls):
                 return False
+
         ver = _rt.type_version(cls)
         if not ver:
             return False
@@ -1630,6 +1733,7 @@ class Inliner:
             meta_ver = _rt.type_version(type(cls))
             if not meta_ver:
                 return False
+
         st = self._lf.state
         if list_sub:
             state = self._lf.frame_state(instr)
@@ -1642,11 +1746,13 @@ class Inliner:
             st.stack.append(Entry(inst, owned=True))
             st.types[inst] = TypeFact(cls, ver)
             return True
+
         init: object = None
         for k in cls.__mro__:
             if '__init__' in k.__dict__:
                 init = k.__dict__['__init__']
                 break
+
         if init is object.__init__ and not kwnames and nargs == 0:
             state = self._lf.frame_state(instr)
             self._lf.emit_at(GuardClassVersion(args=[callee], version=ver, state=state))
@@ -1658,8 +1764,10 @@ class Inliner:
             st.stack.append(Entry(inst, owned=True))
             st.types[inst] = TypeFact(cls, ver)
             return True
+
         if (self._lf.inline is not None and self._lf.inline.resumed is None) or type(init) is not types.FunctionType:
             return False
+
         if self.plain(init.__code__):
             start = self._lf.cur
             ops_mark = len(start.ops)
@@ -1678,10 +1786,12 @@ class Inliner:
                     kwnames=kwnames, explicit_args=explicit_args, bound_self_val=inst, ctor_inst=inst,
             ):
                 return True
+
             del start.ops[ops_mark:]
             del self._lf.graph.pins[pins_mark:]
             del self._lf.graph.blocks[blocks_mark:]
             st.types = saved_types
+
         if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
             return False
         return self._call_bound(
@@ -1697,6 +1807,7 @@ class Inliner:
                 tp is types.MethodType and type(ta.cast(types.MethodType, fn).__func__) is types.FunctionType
         ):
             return True
+
         if kw:
             return False
         return (
@@ -1719,10 +1830,12 @@ class Inliner:
         n_in = nargs + (3 if kw else 2)
         if len(st.stack) < n_in:
             return False
+
         if kw:
             kwnames_v = self._lf.settle(1)
             if not isinstance(kwnames_v, Const) or type(kwnames_v.obj) is not tuple:
                 return False
+
         self._lf.settle(n_in - 1)
         callee = self._lf.settle(n_in)
         if not isinstance(callee, Phi) or not 2 <= len(callee.incoming) <= 6:
@@ -1734,6 +1847,7 @@ class Inliner:
             fn_obj = ta.cast(Const, c).obj
             if not any(fn_obj is u for u in unique_fns):
                 unique_fns.append(fn_obj)
+
         if len(unique_fns) < 2 or not any(self._is_dispatchable_callable(fn, kw=kw) for fn in unique_fns):
             return False
         poly_info = st.poly_types.get(callee)
@@ -1754,6 +1868,7 @@ class Inliner:
                     matches = [(owner_v, tf) for obj_m, owner_v, tf in poly_info if obj_m is target]
                     if len(matches) == 1:
                         arm_st.types[matches[0][0]] = matches[0][1]
+
                 if kw:
                     return self.call_kw(instr) or self._lf.calls.call_kw(instr)
                 return self._lf.calls.builtin(instr) or self.call(instr) or self._lf.calls.call(instr)
@@ -1849,6 +1964,7 @@ class Inliner:
                     join_blk,
                     [(b, s, check.not_none(c)) for b, s, c in ends],
                 )
+
             return True
         except (NotInlinedError, HirUnsupportedError):
             return rollback()
@@ -1903,6 +2019,7 @@ class Inliner:
                 if unbs[0]:
                     ctx.maybe_unbound.add(index)
                 continue
+
             if not any(unbs) and not any(owns) and all(isinstance(lv, Value) for lv in lvs):
                 reps = {ta.cast(Value, lv).rep for lv in lvs}
                 if len(reps) == 1 and next(iter(reps)) is not Rep.REF:
@@ -1911,16 +2028,20 @@ class Inliner:
                     block.phis.append(phi)
                     st.locals.append(phi)
                     continue
+
             phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=Rep.REF)))
             incoming: list[Value] = []
             for blk, s, c in ends:
                 cur = s.locals[index]
                 if cur is UNBOUND:
                     incoming.append(self._lf.emit_at(Null(), block=blk))
+
                 elif index in c.owned_locals:
                     incoming.append(ta.cast(Value, cur))
+
                 else:
                     incoming.append(self._lf.owned(Entry(ta.cast(Value, cur), owned=False), block=blk, state=s))
+
             phi.incoming = incoming
             block.phis.append(phi)
             st.locals.append(phi)
@@ -1934,13 +2055,16 @@ class Inliner:
             if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
                 st.stack.append(dc.replace(head))
                 continue
+
             if isinstance(head.value, Const) and all(
                     isinstance(e.value, Const) and e.value.obj is head.value.obj and e.local is None for e in entries):
                 st.stack.append(Entry(self._lf.emit_at(Const(obj=head.value.obj, type=head.value.type), block=block)))
                 continue
+
             if isinstance(head.value, Null) and all(isinstance(e.value, Null) and e.local is None for e in entries):
                 st.stack.append(Entry(self._lf.emit_at(Null(), block=block)))
                 continue
+
             reps = {e.value.rep for e in entries}
             phi = ta.cast(Phi, self._lf.graph.add(Phi(rep=Rep.REF)))
             if len(reps) == 1 and head.value.rep is not Rep.REF and all(e.local is None for e in entries):
@@ -1950,6 +2074,7 @@ class Inliner:
             else:
                 phi.incoming = [self._lf.owned(e, block=blk, state=s) for (blk, s, _), e in zip(ends, entries)]
                 st.stack.append(Entry(phi, owned=True))
+
             kinds = {v.type for v in phi.incoming}
             if len(kinds) == 1:
                 phi.type = next(iter(kinds))
@@ -1958,6 +2083,7 @@ class Inliner:
         for blk, _, _ in ends:
             blk.term = Jump(target=block)
             block.preds.append(blk)
+
         return st, ctx
 
     def splice(
@@ -2033,11 +2159,13 @@ class Inliner:
         is_await_coro = False
         if depth > _MAX_INLINE_DEPTH or not version:
             return False
+
         if not self.plain(code):
             if await_end is not None and self._is_plain_coro(code) and ctor_inst is None and not discard_result:
                 is_await_coro = True
             else:
                 return False
+
         argcount = code.co_argcount
         posonly = code.co_posonlyargcount
         kwonly = code.co_kwonlyargcount
@@ -2061,6 +2189,7 @@ class Inliner:
         filled = [False] * (argcount + kwonly)
         for i in range(min(npos, argcount)):
             filled[i] = True
+
         for k_obj in kwnames:
             k_name = ta.cast(str, k_obj)
             idx = -1
@@ -2068,6 +2197,7 @@ class Inliner:
                 if param_names[cand] == k_name:
                     idx = cand
                     break
+
             if idx < 0 or filled[idx]:
                 return False  # (unknown/posonly/duplicate kwarg or non-empty **kwargs: runtime handles)
             filled[idx] = True
@@ -2080,6 +2210,7 @@ class Inliner:
                 if i < first_default:
                     return False
                 pos_defaults.append((i, defaults[i - first_default]))
+
         kw_defaults: list[tuple[int, str, object]] = []
         for i in range(argcount, argcount + kwonly):
             if not filled[i]:
@@ -2089,12 +2220,14 @@ class Inliner:
                         not _rt.global_watch_available() or not _is_immortal(pname)
                 ):
                     return False
+
                 kw_defaults.append((i, pname, func_kwdefaults[pname]))
 
         try:
             decoded = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return False
+
         if is_await_coro:
             if any(i.opinfo.name == 'YIELD_VALUE' for i in decoded.instrs):
                 return False
@@ -2106,6 +2239,7 @@ class Inliner:
                     len(entry_c.successors) != 1
             ):
                 return False
+
             body_lbl = entry_c.successors[0]
             body_blk = by_lbl_c[body_lbl]
             if not body_blk.instrs or body_blk.instrs[0].opinfo.name != 'POP_TOP' or len(body_blk.instrs) < 2:
@@ -2117,6 +2251,7 @@ class Inliner:
                 entry_label=body_lbl,
                 blocks=tuple(trimmed if b.label == body_lbl else b for b in decoded.blocks if b.label != entry_c.label),
             )
+
         if ctor_inst is not None and not _returns_only_none(decoded, code):
             return False
         max_instrs = _MAX_INLINE_INSTRS_WRAPPER if (kwonly or has_varargs or has_varkw) else _MAX_INLINE_INSTRS
@@ -2147,9 +2282,11 @@ class Inliner:
             has_bound = bound_self_val is not None or bound_self is not _NO_BOUND_SELF
             if bound_self_val is not None:
                 arg_vals.append(bound_self_val)
+
             elif bound_self is not _NO_BOUND_SELF:
                 self._lf.graph.pins.append(bound_self)
                 arg_vals.append(self._lf.emit_at(Const(obj=bound_self, type=fixed_type(bound_self))))
+
             if explicit_args is not None:
                 arg_vals.extend(explicit_args)
             else:
@@ -2160,10 +2297,13 @@ class Inliner:
                     if entry.local is not None:
                         caller.stack[at] = entry = self._lf.boxed(entry)
                     arg_vals.append(entry.value)
+
                 if swap_pair and len(arg_vals) == 2:
                     arg_vals[0], arg_vals[1] = arg_vals[1], arg_vals[0]
+
                 elif rotate_setitem and len(arg_vals) == 3:
                     arg_vals[0], arg_vals[1], arg_vals[2] = arg_vals[1], arg_vals[2], arg_vals[0]
+
             call_state = self._lf.frame_state(instr)
             if ctor_inst is not None:
                 call_state = dc.replace(call_state, drops=(*call_state.drops, ctor_inst))
@@ -2173,6 +2313,7 @@ class Inliner:
                 self._lf.guard_type(guard_self[0], guard_self[1], guard_self[2], call_state)
             if guard_other is not None and len(arg_vals) >= 2 and arg_vals[1].rep is Rep.REF:
                 self._lf.guard_type(arg_vals[1], guard_other[0], guard_other[1], call_state)
+
             if guard_prop is not None:
                 p_obj, p_ver, fget_off, fget_valid, p_getter = guard_prop
                 held = self._lf.emit_at(Const(obj=p_obj))
@@ -2183,6 +2324,7 @@ class Inliner:
                     args=[fget_val], obj=p_getter, state=dc.replace(call_state, drops=(*call_state.drops, fget_val))))
                 self._lf.emit_at(Close(args=[fget_val]))
                 self._lf.graph.pins.append(p_obj)
+
             self._lf.emit_at(GuardFunction(
                 func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
                 state=call_state,
@@ -2198,9 +2340,11 @@ class Inliner:
                 params[i] = arg_vals[i]
             for j, slot in enumerate(kw_slots):
                 params[slot] = arg_vals[npos + j]
+
             for i, default in pos_defaults:
                 params[i] = self._lf.emit_at(Const(obj=default, type=fixed_type(default)))
                 self._lf.graph.pins.append(default)
+
             if kw_defaults:
                 kw_dict = check.not_none(func_kwdefaults)
                 for i, pname, kw_val in kw_defaults:
@@ -2209,6 +2353,7 @@ class Inliner:
                         own=False, state=call_state))
                     params[i] = self._lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
                     self._lf.graph.pins.append(kw_val)
+
             if has_varargs:
                 extra = arg_vals[argcount:npos]
                 # Never nest a VirtualTuple/VirtualEmptyDict inside another VirtualTuple.
@@ -2218,6 +2363,7 @@ class Inliner:
                     for v in extra
                 ]
                 params.append(self._lf.emit_at(VirtualTuple(args=clean_extra)))
+
             if has_varkw:
                 params.append(self._lf.emit_at(VirtualEmptyDict()))
 
@@ -2241,6 +2387,7 @@ class Inliner:
                     for made in (resumed, first):
                         made.preds = [start]
                         made.loop = start.loop
+
                     start.term = Branch(cond=self._lf.emit_at(ConstBool(value=True)), then=first, orelse=resumed)
                     self._lf.cur = first
                     ctx.resumed = resumed
@@ -2266,6 +2413,7 @@ class Inliner:
                     parent_frame=parent_frame,
                     ctor_inst=ctor_inst,
                 )
+
             inner = State(
                 [],
                 params + [UNBOUND] * (len(code.co_varnames) - total_params),
@@ -2279,6 +2427,7 @@ class Inliner:
                 callee_calls = NO_CALL_PLANS
             else:
                 callee_calls, callee_kept = self._get_callee_plans(code, profile, decoded)
+
             self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
             self._lf.profile = profile if profile is not None else EmptyProfile()
             self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
@@ -2289,6 +2438,7 @@ class Inliner:
             cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
+
             if forbid_not_implemented:
                 if any(w.held.ran_python for w in exits) or any(
                         isinstance(b.term, Leave) and b.term.state is not None and
@@ -2296,6 +2446,7 @@ class Inliner:
                         for b in self._lf.graph.blocks[blocks_mark:]
                 ):
                     raise NotInlinedError('dunder binop ran python / done leave')
+
                 for way in exits:
                     val = way.result.value
                     if val.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
@@ -2307,8 +2458,10 @@ class Inliner:
                         tf = way.state.types.get(val)
                         if tf is not None:
                             vtype = tf.cls
+
                     if vtype is None or vtype is type(NotImplemented):
                         raise NotInlinedError('dunder binop may return NotImplemented')
+
             if profile is None and self._lf.profiles is not None and any(
                     isinstance(b.term, Leave) and
                     b.term.state is not None and
@@ -2320,9 +2473,11 @@ class Inliner:
                 # profiles): do not splice a body containing speculative Leave traps that would storm and
                 # permanently despecialize the call site before re-tiering.
                 raise NotInlinedError('unprofiled callee has unlifted leave')
+
             lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
             if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
                 raise NotInlinedError('body too large after folding')
+
             if outer_inline is None:
                 max_uncond, max_mono, max_cond, max_loop, max_varargs = self._lf.inlining_limits()
                 if is_await_coro and any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
@@ -2351,6 +2506,7 @@ class Inliner:
                         )
                         if max_co > limit:
                             raise NotInlinedError('unconditional call-outs')
+
                     elif max_co > max_cond:
                         raise NotInlinedError('too many call-outs')
         except (NotInlinedError, HirUnsupportedError):
@@ -2367,6 +2523,7 @@ class Inliner:
             ) = outer
             self._lf.big_ints = outer_big_ints
             return False
+
         (
             _, self._lf.code, self._lf.profile, self._lf.inline,
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
@@ -2378,6 +2535,7 @@ class Inliner:
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
             start.term = Jump(target=check.not_none(start.term).successors()[0])
             resumed_at = None
+
         if resumed_at is not None:
             self._lf.graph.spliced.add(instr.offset)  # (a leave counted at this instruction is a way out of the body)
 
@@ -2395,21 +2553,26 @@ class Inliner:
             else:
                 after.types.update(way.state.types)
                 after.poly_types.update(way.state.poly_types)
+
             self._lf.cur, self._lf.state = way.block, after
             operands = after.stack[len(after.stack) - window:]
             del after.stack[len(after.stack) - window:]
             if discard_result:
                 extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
+
             elif ctor_inst is not None:
                 after.stack.append(Entry(ctor_inst, owned=True))
                 extra_ret = [way.result.value] if way.result.owned and way.result.value.rep is Rep.REF else []
+
             elif is_await_coro:
                 after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
                 after.stack.append(way.result)
                 extra_ret = []
+
             else:
                 after.stack.append(way.result)
                 extra_ret = []
+
             leftovers = [
                 *way.held.deferred,
                 *(ta.cast(Value, way.state.locals[i]) for i in sorted(way.held.owned_locals)),
@@ -2424,7 +2587,9 @@ class Inliner:
                 del outer_inline.deferred[mark_def:]
             else:
                 self._lf.release_at(instr, owned_ops, then=await_end if is_await_coro else None)
+
             ends.append((self._lf.cur, self._lf.state))
+
         if resumed_at is not None:
             # ... and the way the interpreter finished the callee: its result, where the call's would be - Python
             # has run, as in any call
@@ -2438,8 +2603,10 @@ class Inliner:
             if is_await_coro:
                 after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
                 after.stack.append(Entry(result, owned=True))
+
             elif not discard_result:
                 after.stack.append(Entry(result, owned=True))
+
             res_drops = [result] if discard_result else []
             then = check.not_none(await_end) if is_await_coro else self._lf.after(instr)
             self._lf.release_at(
@@ -2447,6 +2614,7 @@ class Inliner:
             if instr.opinfo.name in ('CALL', 'CALL_KW', 'CALL_FUNCTION_EX', 'BINARY_OP'):
                 self._lf.emit_at(CheckBreaker(instr=instr, state=self._lf.frame_state(then)))
             self._lf.ran_python_at(then)
+
             # Where every other way out of the body leaves a machine number, this one's object is taken for one too
             # - a guard, with the interpreter going on past the call where it is not - so that the ways meet as
             # numbers: the body's own result is not made an object for the sake of the way seldom taken.
@@ -2460,13 +2628,18 @@ class Inliner:
                     number: Value
                     if rep is Rep.INT:
                         number = self._lf.int_of(top, state)
+
                     elif rep is Rep.FLOAT:
                         number = self._lf.float_of(top, float, state)
+
                     else:
                         number = self._lf.emit_at(BoolOf(args=[top.value], state=state))
+
                     st.stack[-1] = Entry(number)
                     self._lf.release_number(top)
+
             ends.append((self._lf.cur, self._lf.state))
+
         if len(ends) == 1:
             self._lf.cur, self._lf.state = ends[0]
             if outer_inline is not None:
@@ -2494,6 +2667,7 @@ class Inliner:
                         phi.incoming.extend(incoming)
                         self._lf.cur.phis.append(phi)
                         outer_inline.deferred.append(phi)
+
                 outer_inline.done = outer_inline.done or any(w.held.done for w in exits)
                 outer_inline.ran_python = outer_inline.ran_python or any(w.held.ran_python for w in exits)
                 max_exit_co = max(w.held.callouts for w in exits)
@@ -2502,7 +2676,9 @@ class Inliner:
                     cfg_loop_callouts, max_exit_co if outer_inline.in_loop else 0)
                 outer_inline.monomorphized = (
                     outer_inline.monomorphized or cfg_mono or any(w.held.monomorphized for w in exits))
+
             self._lf.state = self._lf.meet(self._lf.cur, ends)
+
         if is_await_coro:
             self._lf.await_done = True
         return True
@@ -2516,6 +2692,7 @@ class Inliner:
         for b in self._lf.graph.blocks[block.number:]:
             if any(there(op.state) for op in b.ops) or (isinstance(b.term, (Leave, ForIter)) and there(b.term.state)):
                 return True
+
         return False
 
     def _body_instr(self, instr: DecodedInstr) -> bool:
@@ -2529,6 +2706,7 @@ class Inliner:
         if ctx is None:
             self._lf.lift_instr(instr)
             return True
+
         cur, mark = self._lf.cur, len(self._lf.cur.ops)
         before = self._lf.state.copy()
         held = (
@@ -2560,6 +2738,7 @@ class Inliner:
             ) = held
             cur.term = Leave(state=self._lf.frame_state(instr))
             return False
+
         return True
 
     def _body_of(
@@ -2590,6 +2769,7 @@ class Inliner:
                     stack.append((nxt, 0))
             else:
                 post.append(block)
+
         post.reverse()
         live_count = 0
         total_count = 0
@@ -2598,15 +2778,18 @@ class Inliner:
             total_count += n
             if total_count > max_instrs * 3:
                 return None
+
             if not self._only_raises(by_label, block):
                 live_count += n
                 if live_count > max_instrs:
                     return None
+
             control = block.instrs[-1].opinfo.control
             if control not in ('next', 'jump', 'branch', 'return', 'for_iter', 'raise', 'reraise'):
                 return None
             if not handlers and any(i.handler is not None for i in block.instrs):
                 return None
+
         return post
 
     def _only_raises(
@@ -2640,17 +2823,22 @@ class Inliner:
             if rep is Rep.INT and isinstance(cur, Const) and type(cur.obj) is int and \
                     -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT:
                 twin = self._lf.emit_at(ConstInt(value=cur.obj), block=blk)
+
             elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
                 twin = self._lf.emit_at(ConstFloat(obj=cur.obj), block=blk)
+
             else:
                 unbox = UnboxInt if rep is Rep.INT else UnboxFloat
                 twin = self._lf.emit_at(unbox(args=[cur], state=self._lf.frame_state_at(first, st)), block=blk)
+
             twins[cur] = twin
+
         if index in ctx.owned_locals:
             if any(e.value is cur and not e.owned for e in st.stack):
                 raise NotInlinedError('borrowed numeric local on stack')
             self._lf.emit_at(Close(args=[cur]), block=blk)
             ctx.owned_locals.discard(index)
+
         return twin
 
     def _scan_body_loops(
@@ -2663,6 +2851,7 @@ class Inliner:
         for b in order:
             for s in b.successors:
                 preds.setdefault(s, []).append(b.label)
+
         members: dict[str, set[str]] = {}
         for b in order:
             for s in b.successors:
@@ -2676,6 +2865,7 @@ class Inliner:
                         continue
                     loop_body.add(lbl)
                     work.extend(preds.get(lbl, ()))
+
         in_loop = {lbl for m in members.values() for lbl in m}
         stores: dict[str, dict[int, Rep | None]] = {}
         for header, loop_body in members.items():
@@ -2691,12 +2881,16 @@ class Inliner:
                         note(_STORES[name](instr.oparg), self._lf.number_fed(instr))
                         if name == 'STORE_FAST_STORE_FAST':
                             note(instr.oparg & 15, None)
+
                     elif name in _SLOT_WRITERS:
                         note(instr.oparg, None)
+
                     elif name in _LOCAL_WRITERS:
                         for index in range(len(self._lf.code.co_varnames)):
                             note(index, None)
+
             stores[header] = found
+
         return members, in_loop, stores
 
     def _splice_cfg(
@@ -2720,6 +2914,7 @@ class Inliner:
         for b in order:
             for s in b.successors:
                 preds[s] = preds.get(s, 0) + 1
+
         entry_looped = entry_label in loop_members or preds.get(entry_label, 0) > 0
         if entry_looped:
             preds[entry_label] = preds.get(entry_label, 0) + 1
@@ -2732,6 +2927,7 @@ class Inliner:
             else:
                 hb = self._lf.graph.new_block(f'spliced {b.label}')
                 hb.loop = start.loop or (b.label in in_loop_blocks)
+
             body_blocks[b.label] = hb
 
         entry_states: dict[str, tuple[State, Inline]] = {}
@@ -2764,7 +2960,9 @@ class Inliner:
                         if phi.rep is Rep.REF:
                             owned_v = self._lf.owned(arrival.state.stack[at], block=arrival.block, state=arrival.state)
                             arrival.state.stack[at] = Entry(owned_v, owned=True)
+
                         phi.incoming.append(arrival.state.stack[at].value)
+
                 for j, dphi in enumerate(join.deferred_phis):
                     if dphi is not None:
                         val = (
@@ -2773,19 +2971,24 @@ class Inliner:
                             else self._lf.emit_at(Null(), block=arrival.block)
                         )
                         dphi.incoming.append(val)
+
                 for index, local_phi in join.local_phis.items():
                     cur = arrival.state.locals[index]
                     if local_phi.rep is not Rep.REF:
                         rep = check.not_none(local_phi.rep)
                         local_phi.incoming.append(self._body_number_of(index, rep, arrival, first_instr))
+
                     elif cur is UNBOUND:
                         local_phi.incoming.append(self._lf.emit_at(Null(), block=arrival.block))
+
                     elif index in arrival.ctx.owned_locals:
                         local_phi.incoming.append(ta.cast(Value, cur))
+
                     else:
                         owned_l = self._lf.owned(
                             Entry(ta.cast(Value, cur), owned=False), block=arrival.block, state=arrival.state)
                         local_phi.incoming.append(owned_l)
+
                 for index, want in enumerate(join.entry_locals):
                     if index not in join.local_phis:
                         cur = arrival.state.locals[index]
@@ -2803,6 +3006,7 @@ class Inliner:
                 entry_states[label] = (state.copy(), copy_ctx(ctx))
                 target.preds = [source]
                 return target
+
             join = joins.setdefault(label, _BodyJoin())
             if two_way:
                 edge = self._lf.graph.new_block('edge')
@@ -2811,6 +3015,7 @@ class Inliner:
                 edge.term = Jump(target=target)
             else:
                 edge = source
+
             arrival = _BodyArrival(edge, state.copy(), copy_ctx(ctx))
             join.arrivals.append(arrival)
             if join.opened:
@@ -2866,6 +3071,7 @@ class Inliner:
                     join.stack_phis.append(None)
                     st.stack.append(dc.replace(head))
                     continue
+
                 reps = {e.value.rep for e in entries}
                 plain = (
                     not looping and len(reps) == 1 and head.value.rep is not Rep.REF and
@@ -2904,12 +3110,14 @@ class Inliner:
                     if unbound_flags[0]:
                         ctx.maybe_unbound.add(index)
                     continue
+
                 all_bound = not any(unbound_flags)
                 reps = {v.rep for v in vals if isinstance(v, Value)}
                 predicted = stores.get(index) if looping else None
                 if predicted is not None and any(
                         a.state.number(a.state.locals[index]) not in (None, predicted) for a in join.arrivals):
                     predicted = None
+
                 if predicted is not None and any(
                         isinstance(a.state.locals[index], Value) and
                         index in a.ctx.owned_locals and
@@ -2917,13 +3125,16 @@ class Inliner:
                         for a in join.arrivals
                 ):
                     predicted = None
+
                 if not looping and all_bound and len(reps) == 1 and next(iter(reps)) is not Rep.REF and \
                         not any(owned_flags):
                     phi = join.local_phis[index] = phi_of(check.not_none(next(iter(reps))))
                     st.locals.append(phi)
+
                 elif predicted is not None and all_bound:
                     phi = join.local_phis[index] = phi_of(predicted)
                     st.locals.append(phi)
+
                 else:
                     phi = join.local_phis[index] = phi_of(Rep.REF)
                     st.locals.append(phi)
@@ -2935,11 +3146,13 @@ class Inliner:
             join.opened = True
             for arrival in join.arrivals:
                 body_feed(block.label, join, arrival)
+
             if not looping:
                 for phi in target.phis:
                     types_ = {v.type for v in phi.incoming}
                     if len(types_) == 1:
                         phi.type = next(iter(types_))
+
             return st, ctx
 
         init_ctx = check.not_none(self._lf.inline)
@@ -2951,10 +3164,13 @@ class Inliner:
         for block in order:
             if block.label in joins:
                 st, ctx = body_open(block)
+
             elif block.label in entry_states:
                 st, ctx = entry_states.pop(block.label)
+
             else:
                 continue  # (unreachable: every predecessor left via Leave or _only_raises)
+
             self._lf.cur = body_blocks[block.label]
             self._lf.state = st
             self._lf.inline = ctx
@@ -2971,6 +3187,7 @@ class Inliner:
                 if not self._body_instr(instr):
                     left_early = True
                     break
+
             if left_early:
                 continue
 
@@ -2990,13 +3207,18 @@ class Inliner:
                 entry = st.stack.pop()
                 if isinstance(entry.value, (VirtualTuple, VirtualEmptyDict)):
                     result = self._lf.boxed(entry)
+
                 elif entry.value.rep is not Rep.REF or entry.local is not None:
                     result = Entry(entry.value)
+
                 elif entry.owned:
                     result = entry
+
                 else:
                     result = Entry(self._lf.owned(entry), owned=True)
+
                 exits.append(_Exit(self._lf.cur, st, ctx, result))
+
             elif control == 'next':
                 if not self._body_instr(last):
                     continue
@@ -3007,12 +3229,15 @@ class Inliner:
                     any_mono = True
                 self._lf.cur.term = Jump(
                     target=body_edge(self._lf.cur, block.successors[0], self._lf.state, ctx, two_way=False))
+
             elif control == 'jump':
                 if last.opinfo.name == 'JUMP_BACKWARD':
                     self._lf.emit_at(BackEdge(instr=last, state=self._lf.frame_state(last, next_instr=last)))
                     ctx.done = True
                     ctx.ran_python = True
+
                 self._lf.cur.term = Jump(target=body_edge(self._lf.cur, block.successors[0], st, ctx, two_way=False))
+
             elif control == 'for_iter':
                 if not resumable:
                     raise NotInlinedError('FOR_ITER')
@@ -3026,8 +3251,10 @@ class Inliner:
                     it_v = st.stack[-1].value
                     if it_v.type is not None and it_v.type in _ITER_LOOP_KINDS:
                         kind = _ITER_LOOP_KINDS[it_v.type]
+
                     elif isinstance(it_v, Phi) and it_v.incoming and (in_t := it_v.incoming[0].type) is not None:
                         kind = _ITER_LOOP_KINDS.get(in_t)
+
                 exhausted_label, body_label = block.successors
                 body_state = st.copy()
                 body_edge_blk = self._lf.graph.new_block('for body')
@@ -3050,6 +3277,7 @@ class Inliner:
                     body_at=by_label[body_label].instrs[0],
                     kind=kind,
                 )
+
             elif control == 'branch':
                 taken, fall = block.successors
                 name = last.opinfo.name
@@ -3061,33 +3289,44 @@ class Inliner:
                     st.stack.pop()
                     if top.value.rep is Rep.BOOL:
                         cond = top.value
+
                     elif isinstance(top.value, Const) and type(top.value.obj) is bool:
                         cond = self._lf.emit_at(ConstBool(value=top.value.obj))
+
                     else:
                         cond = self._lf.emit_at(IsTrue(args=[top.value]))
+
                     if name == 'POP_JUMP_IF_FALSE':
                         ways = (fall, taken)
+
                 elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and \
                         top.local is None:
                     st.stack.pop()
                     if isinstance(top.value, Const):
                         cond = self._lf.emit_at(ConstBool(value=top.value.obj is None))
+
                     elif isinstance(top.value, (VirtualTuple, VirtualEmptyDict)):
                         cond = self._lf.emit_at(ConstBool(value=False))
+
                     else:
                         cond = self._lf.emit_at(IsNone(args=[top.value]))
+
                     if top.owned:
                         if self._lf.type_of(top) in NO_FINALIZER:
                             self._lf.emit_at(Close(args=[top.value]))
                         else:
                             given_up = top.value
+
                     if name == 'POP_JUMP_IF_NOT_NONE':
                         ways = (fall, taken)
+
                 elif resumable:
                     self._lf.cur.term = Leave(state=self._lf.frame_state(last))
                     continue
+
                 else:
                     raise NotInlinedError(name)
+
                 source = self._lf.cur
                 if isinstance(cond, ConstBool):
                     way_i = 0 if cond.value else 1
@@ -3112,10 +3351,13 @@ class Inliner:
                                     target=body_edge(self._lf.cur, label, self._lf.state, edge_ctx, two_way=False))
                             finally:
                                 self._lf.cur, self._lf.state, self._lf.inline = saved
+
                             targets.append(edge)
                         else:
                             targets.append(body_edge(source, label, st, ctx, two_way=True))
+
                     source.term = Branch(cond=cond, then=targets[0], orelse=targets[1])
+
             else:
                 if not resumable:
                     raise NotInlinedError(last.opinfo.name)

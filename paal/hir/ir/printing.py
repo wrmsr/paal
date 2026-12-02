@@ -40,7 +40,9 @@ def _state(state: FrameState | None) -> str:
         for frame in c.chain():
             inner = ' '.join(('' if e.owned else '&') + _value(e.value) for e in frame.stack)
             parts.append(f' in {frame.func.__name__}@{frame.instr.offset}[{inner}]')
+
         callee = ''.join(parts)
+
     return f'  @{state.instr.offset}[{stack}]' + (f' pending{pending}' if pending else '') + (
         f' live{live}' if live else '') + (f' drops {drops}' if drops else '') + callee
 
@@ -48,27 +50,37 @@ def _state(state: FrameState | None) -> str:
 def _term(term: Term | None) -> str:
     if term is None:
         return '<no terminator>'
+
     if isinstance(term, Jump):
         return f'jump {term.target.name}'
+
     if isinstance(term, Branch):
         return f'branch {_value(term.cond)} {term.then.name} {term.orelse.name}'
+
     if isinstance(term, Return):
         return f'return {"" if term.owned else "&"}{_value(term.value)}'
+
     if isinstance(term, Leave):
         return f'leave{_state(term.state)}'
+
     if isinstance(term, ForIter):
         kind = f' {term.kind}' if term.kind is not None else ''
         return f'for_iter{kind} exhausted {term.exhausted.name} body {term.body.name}{_state(term.state)}'
+
     if isinstance(term, Yield):
         return f'yield{_state(term.state)}'
+
     if isinstance(term, Raise):
         return f'raise{_state(term.state)}'
+
     if isinstance(term, Send):
         return f'send finished {term.finished.name} yielded {term.yielded.name}{_state(term.state)}'
+
     if isinstance(term, Dispatch):
         resumes = ' '.join(f'@{r.offset}:{r.block.name}' for r in term.resumes)
         handlers = ' '.join(f'@{r.offset}:{r.block.name}' for r in term.handlers)
         return f'dispatch start {term.start.name} {resumes}' + (f' handlers {handlers}' if handlers else '')
+
     raise TypeError(term)
 
 
@@ -77,6 +89,7 @@ def format_block(block: Block) -> ta.Iterator[str]:
     yield f'{block.name}:' + (f'  <- {preds}' if preds else '') + (f'  ; {block.note}' if block.note else '')
     for phi in block.phis:
         yield f'    {phi.name}:{phi.rep.value if phi.rep else "-"} = phi {" ".join(_value(v) for v in phi.incoming)}'
+
     for op in block.ops:
         head = f'{op.name}:{op.rep.value} = ' if op.rep is not None else ''
         attrs = op.attrs()
@@ -84,6 +97,7 @@ def format_block(block: Block) -> ta.Iterator[str]:
         text = ' '.join(s for s in (op.mnemonic, attrs, args) if s)
         ty = f'  <{class_name(op.type)}>' if op.type is not None else ''
         yield f'    {head}{text}{ty}{_state(op.state)}'
+
     yield f'    {_term(block.term)}'
 
 

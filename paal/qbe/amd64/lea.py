@@ -52,6 +52,7 @@ def lea_adds(fn: Fn) -> int:
         from .targ import amd64_op  # noqa: PLC0415  (deferred: targ imports the emitters, which import this)
 
         _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
+
     lflag = _LFLAG
     add = O.add
     sub = O.sub
@@ -71,6 +72,7 @@ def lea_adds(fn: Fn) -> int:
             op = i.op
             if OFLAG <= op <= OFLAG1 or is_xsel(op):
                 read = True
+
             elif op == xcmp:
                 if kbase(i.cls) == 0 and is_reg(i.arg[1]) and i.arg[0].type == RCON:
                     c = con[i.arg[0].val]
@@ -78,7 +80,9 @@ def lea_adds(fn: Fn) -> int:
                         i.op = O.xtest
                         i.arg = [i.arg[1], i.arg[1]]
                         n += 1
+
                 read = False
+
             elif op == and_:
                 # `andq $imm, %reg` with 0 <= imm <= 0x7fffffff is bit- and flag-identical to `andl $imm, %reg32`
                 # (zero-extends upper 32 bits, drops REX.W on both `mov` and `and`).
@@ -90,7 +94,9 @@ def lea_adds(fn: Fn) -> int:
                         if c.type == CBITS and 0 <= c.bits <= 0x7FFFFFFF:
                             i.cls = KW
                             n += 1
+
                 read = False
+
             elif op == shl:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
                     a0, a1 = i.arg
@@ -102,7 +108,9 @@ def lea_adds(fn: Fn) -> int:
                             i.op = O.addr
                             i.arg = [MEM(len(mem) - 1), R]
                             n += 1
+
                 read = False
+
             elif op == add:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
                     a0, a1 = i.arg
@@ -113,7 +121,9 @@ def lea_adds(fn: Fn) -> int:
                         i.op = O.addr
                         i.arg = [MEM(len(mem) - 1), R]
                         n += 1
+
                 read = False
+
             elif op == sub:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
                     a0, a1 = i.arg
@@ -124,7 +134,9 @@ def lea_adds(fn: Fn) -> int:
                             i.op = O.addr
                             i.arg = [MEM(len(mem) - 1), R]
                             n += 1
+
                 read = False
+
             elif op == copy:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to) and i.arg[0].type == RCON:
                     c = con[i.arg[0].val]
@@ -134,9 +146,12 @@ def lea_adds(fn: Fn) -> int:
                         i.arg = [i.to, i.to]
                         n += 1
                         read = False
+
             elif not lflag[op]:
                 read = False
+
         b = b.link
+
     return n
 
 
@@ -146,11 +161,13 @@ def _sum(a0: Ref, a1: Ref, to: int, con: list[Con]) -> Addr | None:
         a0, a1 = a1, a0
     if not (a0.type == RTMP and is_reg(a0)) or a0.val == to:
         return None
+
     if a1.type == RCON:
         c = con[a1.val]
         if c.type != CBITS or not -(1 << 31) <= c.bits < (1 << 31):
             return None
         return Addr(Con(type=CBITS, bits=c.bits), a0, R, 1)
+
     if a1.type == RTMP and is_reg(a1) and a1.val != to:
         return Addr(Con(), a0, a1, 1)
     return None

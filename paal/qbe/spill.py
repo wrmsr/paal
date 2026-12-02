@@ -63,6 +63,7 @@ def _tmpuse(r: Ref, use: int, loop: int, fn: Fn) -> None:
         m = fn.mem[r.val]
         _tmpuse(m.base, 1, loop, fn)
         _tmpuse(m.index, 1, loop, fn)
+
     elif rtype(r) == RTMP and r.val >= TMP0:
         t = fn.tmp[r.val]
         t.nuse += use
@@ -85,11 +86,13 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                     sys.stderr.write(f'{b.nlive[1]: 3d}) ')
                     dumpts(b.gen, fn.tmp, sys.stderr)
                     break
+
     for tn in range(fn.ntmp):
         t = fn.tmp[tn]
         t.cost = 0xFFFFFFFF if tn < TMP0 else 0
         t.nuse = 0
         t.ndef = 0
+
     tmp = fn.tmp
     mem = fn.mem
     for b in iter_blks(fn):
@@ -108,9 +111,12 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                     tu.nuse += 1
                     tc = tu.cost + n
                     tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
                 elif pa.type == RMEM:
                     _tmpuse(pa, 1, n, fn)
+
             p = p.link
+
         n = 1 if b.name.endswith('.cold') else min(b.loop * 16, 0x10000000)
         for i in b.ins:
             to = i.to
@@ -119,8 +125,10 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                 tu.ndef += 1
                 tc = tu.cost + n
                 tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
             elif to.type == RMEM:
                 _tmpuse(to, 0, n, fn)
+
             for r in i.arg:
                 rt = r.type
                 if rt == RTMP:
@@ -129,6 +137,7 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                         tu.nuse += 1
                         tc = tu.cost + n
                         tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
                 elif rt == RMEM:
                     m = mem[r.val]
                     mb, mi = m.base, m.index
@@ -137,28 +146,35 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                         tu.nuse += 1
                         tc = tu.cost + n
                         tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
                     elif mb.type == RMEM:
                         _tmpuse(mb, 1, n, fn)
+
                     if mi.type == RTMP and mi.val >= TMP0:
                         tu = tmp[mi.val]
                         tu.nuse += 1
                         tc = tu.cost + n
                         tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
                     elif mi.type == RMEM:
                         _tmpuse(mi, 1, n, fn)
+
         ja = b.jmp.arg
         if ja.type == RTMP and ja.val >= TMP0:
             tu = tmp[ja.val]
             tu.nuse += 1
             tc = tu.cost + n
             tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
         elif ja.type == RMEM:
             _tmpuse(ja, 1, n, fn)
+
     if ctx.debug['S']:
         sys.stderr.write('\n> Spill costs:\n')
         for n in range(TMP0, fn.ntmp):
             # the C prints the uint cost with %d, so it shows up reinterpreted as signed
             sys.stderr.write(f'\t{fn.tmp[n].name:<10} {wrap32(fn.tmp[n].cost)}\n')
+
         sys.stderr.write('\n')
 
 
@@ -201,9 +217,11 @@ class _Spill:
                     self._slot4 += 1
                 else:
                     self._slot4 = self._slot8
+
             s += self._locs
             self._tmp[t].slot = s
             self._slotted.add(t)
+
         return SLOT(s)
 
     def _limit(self, b: BSet, k: int, f: BSet | None) -> None:
@@ -232,8 +250,10 @@ class _Spill:
             else:
                 fst = f
                 tarr.sort(key=lambda t: (not fst.has(t), -tmp[t].cost))
+
         for i in range(min(k, nt)):
             b.set(tarr[i])
+
         for i in range(max(min(k, nt), 0), nt):
             t = tarr[i]
             if tmp[t].slot == -1:  # (the others have theirs: most of what a block boundary evicts was evicted before)
@@ -252,6 +272,7 @@ class _Spill:
             if b1.r.bit_count() + len(b1.s) > t_.ngpr - k1:
                 self._limit(b1, t_.ngpr - k1, f)
             return
+
         b2 = BSet(len(self._tmp))
         b2.copy(b1)
         b1.inter(self._mask[0])
@@ -271,6 +292,7 @@ class _Spill:
             if len(self._told) >= 32:
                 self._told.clear()
             told = self._told[r] = set()
+
         new = u.s - told
         if new:
             tmp = self._tmp
@@ -280,7 +302,9 @@ class _Spill:
                     p = phicls(t, tmp)
                 else:
                     p = t
+
                 tmp[p].hint.m |= r
+
             told |= new
 
     def _reloads(self, u: BSet, v: BSet) -> None:
@@ -300,6 +324,7 @@ class _Spill:
 
     def _dopm(self, b: Blk, idx: int, v: BSet) -> int:
         u = BSet(len(self._tmp))
+
         # consecutive copies from registers need to be handled as one large instruction
         #
         # fixme: there is an assumption that calls are always followed by copy instructions here, this might not be
@@ -313,9 +338,11 @@ class _Spill:
             if not req(ins.to, R) and v.has(t):
                 v.clr(t)
                 self._store(ins.to, self._tmp[t].slot)
+
             v.set(ins.arg[0].val)
             if not (i != 0 and self._regcpy(b.ins[i - 1])):
                 break
+
         u.copy(v)
         t_ = self._ctx.T
         if i != 0 and b.ins[i - 1].op == O.call:
@@ -325,6 +352,7 @@ class _Spill:
                 self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
             finally:
                 self._call_position = -1
+
             r = 0
             for rs in t_.rsave:
                 r |= 1 << rs
@@ -332,6 +360,7 @@ class _Spill:
         else:
             self._limit2(v, 0, 0, None)
             r = v.t[0]
+
         self._sethint(v, r)
         self._reloads(u, v)
         for ip in range(i1 - 1, i - 1, -1):
@@ -374,6 +403,7 @@ class _Spill:
         for t in range(min(TMP0, ntmp)):
             if t_.fpr0 <= t < t_.fpr0 + t_.nfpr:
                 freg |= 1 << t
+
         # (kbase is 0 or 1 - or -1, of a temporary with no class, which indexes the second mask too)
         fset = {t for t in range(TMP0, ntmp) if kbase(tmp[t].cls) != 0}
         self._freg = freg
@@ -398,6 +428,7 @@ class _Spill:
                 hd = s1
             if s2 is not None and s2.id <= b.id and (hd is None or s2.id >= hd.id):
                 hd = s2
+
             if hd is not None:
                 # back-edge
                 v.zero()
@@ -416,7 +447,9 @@ class _Spill:
                         u.union(w)
                     else:
                         self._limit(u, n, None)
+
                     v.union(u)
+
             elif s1 is not None:
                 # avoid reloading temporaries in the middle of loops; at a hot/cold branch protect the hot
                 # successor's register set rather than intersecting with the cold pad
@@ -433,11 +466,14 @@ class _Spill:
                             w.copy(u)
                     else:
                         w.inter(u)
+
                 self._limit2(v, 0, 0, w)
+
             else:
                 v.copy(b.out)
                 if rtype(b.jmp.arg) == RCALL:
                     v.t[0] |= nn(t_.retregs)(b.jmp.arg, None)
+
             if rtype(b.jmp.arg) == RTMP:
                 t = b.jmp.arg.val
                 check(kbase(self._tmp[t].cls) == 0)
@@ -445,11 +481,13 @@ class _Spill:
                 self._limit2(v, 0, 0, None)
                 if not v.has(t):
                     b.jmp.arg = self._slot(t)
+
             # (live out of the block and not in a register: in a slot - which most of them have by now)
             need = b.out.s - v.s - self._slotted
             if need:
                 for t in sorted(need):
                     self._slot(t)
+
             b.out.copy(v)
 
             # 2. process the block instructions
@@ -468,12 +506,14 @@ class _Spill:
                 if i.op == copy and a0.type == RTMP and 0 < a0.val < TMP0:  # _regcpy(i)
                     idx = self._dopm(b, idx, v)
                     continue
+
                 w.zero()
                 lvarg = [False, False]
                 to = i.to
                 tv = to.val
                 if to.type != RTMP:  # check(rtype(i.to) == RTMP), of a result that is not R
                     check(False)
+
                 if tv != 0:  # not req(i.to, R)
                     if v.has(tv):
                         v.clr(tv)
@@ -482,10 +522,12 @@ class _Spill:
                         check(tv >= TMP0, 'dead reg')
                         v.set(tv)
                         w.set(tv)
+
                 j = memargs(i.op)
                 for n in range(2):
                     if arg[n].type == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                         j -= 1
+
                 for n in range(2):
                     a = arg[n]
                     rt = a.type
@@ -496,11 +538,13 @@ class _Spill:
                             w.set(m.base.val)
                             if m.base.val >= TMP0:
                                 self._next_use[m.base.val] = idx
+
                         if m.index.type == RTMP and m.index.val != 0:
                             v.set(m.index.val)
                             w.set(m.index.val)
                             if m.index.val >= TMP0:
                                 self._next_use[m.index.val] = idx
+
                     elif rt == RTMP and a.val != 0:
                         t = a.val
                         if t >= TMP0:
@@ -510,6 +554,7 @@ class _Spill:
                         if j <= 0:
                             w.set(t)
                         j -= 1
+
                 u.copy(v)
                 self._limit2(v, 0, 0, w)
                 for n in range(2):
@@ -521,16 +566,19 @@ class _Spill:
                             if not lvarg[n]:
                                 u.clr(t)
                             arg[n] = self._slot(t)
+
                 self._reloads(u, v)
                 if tv != 0:
                     self._store(to, self._tmp[tv].slot)
                     if tv >= TMP0:
                         # in case i.to was a dead temporary
                         v.clr(tv)
+
                 emiti(ctx, i, copy=False)
                 r = v.r  # Tmp0 is NBit
                 if r:
                     self._sethint(v, r)
+
             if b is fn.start:
                 check(v.t[0] == (t_.rglob | fn.reg))
             else:
@@ -543,10 +591,13 @@ class _Spill:
                 if v.has(t):
                     v.clr(t)
                     self._store(p.to, self._tmp[t].slot)
+
                 elif b.in_.has(t):
                     # only if the phi is live
                     p.to = self._slot(p.to.val)
+
                 p = p.link
+
             b.in_.copy(v)
             b.ins = self._ctx.get_ins()
 
@@ -559,6 +610,7 @@ class _Spill:
             for b in iter_blks(fn):
                 sys.stderr.write(f'\t{b.name:<10} ({b.loop: 5d}) ')
                 dumpts(b.out, fn.tmp, sys.stderr)
+
             sys.stderr.write('\n> After spilling:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
 
@@ -593,6 +645,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 blocked.add(s)
             else:
                 slot_to_tmp[s] = tid
+
     if not slot_to_tmp:
         return {}
 
@@ -610,6 +663,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 else:
                     cold_def[b.id].add(s)
                     blocked.add(s)
+
             for u in range(p.narg):
                 src = p.arg[u]
                 pb = p.blk[u]
@@ -618,23 +672,31 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                     if s >= first_slot and not pb.out.has(src.val):
                         if not pb.name.endswith('.cold') and not cold:
                             blocked.add(s)
+
                         elif cold:
                             cold_use[b.id].add(s)
+
                         else:
                             cold_use[pb.id].add(s)
+
             p = p.link
+
         for succ in (b.s1, b.s2):
             if succ is None:
                 continue
+
             for tid in succ.in_.s:
                 s = fn.tmp[tid].slot
                 if s >= first_slot and not b.out.has(tid):
                     if not cold and not succ.name.endswith('.cold'):
                         blocked.add(s)
+
                     elif succ.name.endswith('.cold'):
                         cold_use[succ.id].add(s)
+
                     else:
                         cold_use[b.id].add(s)
+
         u_set: set[int] = set()
         d_set: set[int] = set()
         for ins in b.ins:
@@ -643,15 +705,19 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 if r.type == RSLOT and (s := rsval(r)) >= first_slot:
                     if is_store(ins.op) and idx_a == 1:
                         continue
+
                     if not cold:
                         blocked.add(s)
+
                     elif s not in d_set:
                         u_set.add(s)
+
                 elif r.type == RMEM:
                     m = fn.mem[r.val]
                     for ma in (m.base, m.index):
                         if ma.type == RSLOT and (s := rsval(ma)) >= first_slot:
                             blocked.add(s)
+
             if is_st:
                 sr = ins.to if ins.op == O.copy else ins.arg[1]
                 if sr.type == RSLOT and (s := rsval(sr)) >= first_slot:
@@ -660,13 +726,17 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                     else:
                         d_set.add(s)
                         blocked.add(s)
+
             if ins.op == O.addr and ins.arg[0].type == RSLOT and (s := rsval(ins.arg[0])) >= first_slot:
                 blocked.add(s)
+
         if b.jmp.arg.type == RSLOT and (s := rsval(b.jmp.arg)) >= first_slot:
             if not cold:
                 blocked.add(s)
+
             elif s not in d_set:
                 u_set.add(s)
+
         if cold:
             cold_use[b.id] |= u_set
             cold_def[b.id] |= d_set
@@ -685,6 +755,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
             for sc in (b.s1, b.s2):
                 if sc is not None and sc.name.endswith('.cold'):
                     out |= live_in[sc.id]
+
             new_in = cold_use[b.id] | (out - cold_def[b.id])
             if new_in != live_in[b.id]:
                 live_in[b.id] = new_in
@@ -694,6 +765,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
     for b in rpo:
         if b.name.endswith('.cold'):
             continue
+
         for sc in (b.s1, b.s2):
             if sc is not None and sc.name.endswith('.cold'):
                 if sc is b.s2 and b.s1 is b.s2:
@@ -713,7 +785,9 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 if not b.out.has(tid):
                     ok = False
                     break
+
                 edges.append((b.id, sc.id))
+
         if ok and edges:
             sunk_slots.add(s)
             for e in edges:
@@ -732,4 +806,5 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 or (ins.op == O.copy and ins.to.type == RSLOT and rsval(ins.to) in sunk_slots)
             )
         ]
+
     return edge_spills

@@ -36,6 +36,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
     for t in fn.tmp:
         if t.slot >= first_slot:
             sizes[t.slot] = max(sizes.get(t.slot, 0), 1 + kwide(t.cls))
+
     if not sizes:
         return False
     slots = sorted(sizes)
@@ -57,11 +58,13 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         nonlocal unsupported
         if r.type == RMEM:
             m = fn.mem[r.val]
+
             # Taking a spill location's address would defeat memory liveness. The spiller normally emits only
             # direct SLOT operands; leave unfamiliar nested addressing to the original layout.
             for a in (m.base, m.index):
                 if a.type == RMEM or (a.type == RSLOT and rsval(a) >= first_slot):
                     unsupported = True
+
         elif r.type == RSLOT:
             s = rsval(r)
             if s >= first_slot:
@@ -69,6 +72,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                 if n == -1:
                     unsupported = True
                 return n
+
         return -1
 
     def access(r: Ref, width: int, write: bool = False) -> tuple[int, int, int]:
@@ -106,6 +110,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                     a1_t != RSLOT and a1_t != RMEM
             ):
                 continue
+
             width = 2 if i.op in (O.storel, O.stored) else 1 if is_store(i.op) else 1 + kwide(i.cls)
             reads, kills, all_wr = access(to, width, True) if to_t in (RSLOT, RMEM) else (0, 0, 0)
             for arg, r in enumerate((a0, a1)):
@@ -121,6 +126,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                 all_wr |= wr
                 if i.op == O.swap:
                     reads |= wr  # swap reads both of the locations it writes
+
             touched = reads | all_wr
             if touched:
                 ops_list.append((reads, kills, all_wr))
@@ -129,15 +135,19 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                     bit = m & -m
                     w_arr[bit.bit_length() - 1] += w_blk
                     m ^= bit
+
             u |= reads & ~k
             k |= kills
+
         ja = b.jmp.arg
         jreads = access(ja, 1)[0] if (ja.type == RSLOT or ja.type == RMEM) else 0
         if jreads:
             blk_jmp_reads[bid] = jreads
             w_arr[jreads.bit_length() - 1] += w_blk
+
         use[bid] = u | (jreads & ~k)
         kill[bid] = k
+
     if unsupported:
         return False
 
@@ -156,6 +166,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             changed |= live != incoming[bid]
             incoming[bid] = live
             outgoing[bid] = out
+
         if not changed:
             break
 
@@ -174,7 +185,9 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
                     w = bit.bit_length() - 1
                     interf[w] |= live_w ^ bit
                     m ^= bit
+
             live = (live & ~kills) | reads
+
     if fn.start is not None:
         entry_live = incoming[fn.start.id]
         m = entry_live
@@ -183,6 +196,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             n = bit.bit_length() - 1
             interf[n] |= entry_live ^ bit
             m ^= bit
+
     for n in range(nslot):
         m = interf[n]
         if m:
@@ -208,6 +222,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             bit = nb & -nb
             busy |= placed_mask[bit.bit_length() - 1]
             nb ^= bit
+
         width = widths[n]
         mask = (1 << width) - 1
         free = ~busy
@@ -243,15 +258,19 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             s = rsval(r)
             if s in locations:
                 return SLOT(locations[s])
+
         return r
 
     for b in blocks:
         for i in b.ins:
             i.to = rewrite(i.to)
             i.arg = [rewrite(r) for r in i.arg]
+
         b.jmp.arg = rewrite(b.jmp.arg)
+
     for t in fn.tmp:
         if t.slot >= first_slot:
             t.slot = locations.get(t.slot, -1)
+
     fn.slot = first_slot + size
     return True

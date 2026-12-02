@@ -100,6 +100,7 @@ class Callees(Probe[Callee]):
         arg0_cls = look.type(arg0_word) if arg0_word > 1 else None
         if word == 0:
             return Callee('never', arg0_cls=arg0_cls)
+
         if word == SEVERAL:
             if len(words) >= 3 + MAX_POLY_CALLEES:
                 poly_entries: list[tuple[str, ta.Any]] = []
@@ -107,19 +108,25 @@ class Callees(Probe[Callee]):
                 for pw in words[3:3 + MAX_POLY_CALLEES]:
                     if pw == 0:
                         break
+
                     if pw == SEVERAL:
                         overflow = True
                         break
+
                     tag = 'bound' if (pw & _BOUND) else 'function'
                     fn_p = look.func(pw & ~_KIND)
                     if fn_p is None:
                         overflow = True
                         break
+
                     if not any(t == tag and f is fn_p for t, f in poly_entries):
                         poly_entries.append((tag, fn_p))
+
                 if not overflow and 2 <= len(poly_entries) <= MAX_POLY_CALLEES:
                     return Callee('poly', funcs=tuple(poly_entries), arg0_cls=arg0_cls)
+
             return Callee('several', arg0_cls=arg0_cls)
+
         what, addr = word & _KIND, word & ~_KIND
         if what == _BOUND:
             code = look.code(addr)
@@ -129,20 +136,24 @@ class Callees(Probe[Callee]):
             if fn is not None and fn.__code__ is not code:
                 fn = None
             return Callee('bound', code=code, func=fn, arg0_cls=arg0_cls)
+
         if what == _BUILTIN:
             return Callee('builtin', addr=addr, arg0_cls=arg0_cls)
+
         if what == _INSTANCE:
             tp = look.type(addr)
             return (
                 Callee('instance', cls=tp, addr=func_word if func_word > 1 else 0, arg0_cls=arg0_cls)
                 if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls)
             )
+
         code = look.code(addr)
         if code is not None:
             fn = look.func(func_word) if func_word > 1 else None
             if fn is not None and fn.__code__ is not code:
                 fn = None
             return Callee('function', code=code, func=fn, arg0_cls=arg0_cls)
+
         tp = look.type(addr)
         return (
             Callee('class', cls=tp, arg0_cls=arg0_cls)

@@ -87,6 +87,7 @@ def _uses_object_class(cls: type) -> bool:
             return False
         if '__class__' in d:
             return d['__class__'] is _OBJECT_CLASS_DESCR
+
     return False
 
 
@@ -121,6 +122,7 @@ class AttributeRules:
             st.stack[-1] = Entry(lf.emit(Const(obj=method, type=type(method))))
             st.stack.append(owner)
             return True
+
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
         if isinstance(owner.value, (VirtualTuple, VirtualEmptyDict)):
@@ -136,7 +138,9 @@ class AttributeRules:
                 if lf.inline is not None and lf.profile.receiver(instr.offset) is None:
                     lf.inline.monomorphized = True
                 return True
+
             return False
+
         itself = lf.profile.receiver(instr.offset)
         if itself is not None:
             return self._off_class(instr, owner, name, itself, known=False)
@@ -151,10 +155,12 @@ class AttributeRules:
                 if owner.owned:
                     lf.release(instr, [v])
                 return True
+
             poly = lf.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly)
             return False
+
         if not self._off_instance(instr, owner, name, cls):
             return False
         if lf.inline is not None and known is not None and (not seen or seen[0] is None):
@@ -202,6 +208,7 @@ class AttributeRules:
             return False
         if use_paired_null and null is not None:
             lf.skip(null)
+
         if method_form or use_paired_null:
             fn_val = lf.state.stack[-2].value
             if (
@@ -213,6 +220,7 @@ class AttributeRules:
                     for c, cls, ver in zip(fn_val.incoming, classes, versions)
                     if isinstance(c, Const)
                 )
+
         return True
 
     # a module
@@ -240,6 +248,7 @@ class AttributeRules:
         else:
             read = lf.emit(ReadGlobal(global_name=name, globals=names, builtins=names, own=False, state=state))
             value = Entry(read, owned=True)
+
         lf.pin(module)
         st.stack[-1] = value  # (the module was a constant: nothing of it to give up)
         if instr.oparg & 1:
@@ -262,6 +271,7 @@ class AttributeRules:
         if not known:
             lf.emit(GuardIs(args=[owner], obj=cls, state=state))
             lf.pin(cls)
+
         lf.emit(GuardClassVersion(args=[owner], version=version, state=state))
         if meta_version:
             # (a metaclass other than `type`: it has nothing of the name while it is as it was)
@@ -284,13 +294,16 @@ class AttributeRules:
                 st.stack[-1] = Entry(func)
                 if null is not None:
                     lf.skip(null)
+
                 if member.bound:
                     st.stack.append(owner)  # (a classmethod's function, and the class)
                 else:
                     st.stack.append(Entry(lf.emit(Null())))
                     if owner.owned:
                         lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+
                 return True
+
             if method_form:
                 return False
 
@@ -304,6 +317,7 @@ class AttributeRules:
             held = lf.emit(Const(obj=attr.value))
             lf.emit(GuardType(args=[held], cls=type(attr.value), version=attr.value_version, state=state))
             lf.pin(type(attr.value))
+
         st.stack[-1] = Entry(lf.emit(Const(obj=attr.value, type=fixed_type(attr.value))))
         if owner.owned:
             lf.release(instr, [owner.value])
@@ -333,6 +347,7 @@ class AttributeRules:
             lf.emit(GuardType(args=[held], cls=type(field.default), version=field.default_version, state=state))
             lf.pin(field.default)
             lf.pin(type(field.default))
+
         if field.tuple_index >= 0:
             return lf.emit(LoadTupleItem(args=[owner], index=field.tuple_index, state=state))
         if field.fallback:
@@ -343,6 +358,7 @@ class AttributeRules:
         attr = name if use_md else ''
         if attr:
             lf.pin(attr)
+
         # an instance value with nothing of the name on the class, read under `except AttributeError: pass` - a
         # value made on first use and kept: its absence is the handler's body, entered with no exception made
         landing = lf.landing(instr, state) if not field.has_default and field.valid_offset else None
@@ -406,6 +422,7 @@ class AttributeRules:
                         managed_dict=use_md,
                         state=state,
                     ))
+
                 lf.pin(method.member)
                 st.stack[-1] = Entry(lf.emit(Const(obj=method.member, type=fixed_type(method.member))))
                 if method.bound_cls is not None:
@@ -415,9 +432,11 @@ class AttributeRules:
                         lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
                 else:
                     st.stack.append(owner)
+
                 if null is not None and skip_paired_null:
                     lf.skip(null)
                 return True
+
             lazy = plan_method_behind_dict(cls, name)
             if lazy is not None:
                 # (a type whose instances get a dict on first use - `io.StringIO`: the type's method, while the
@@ -448,8 +467,10 @@ class AttributeRules:
                 if method_form:
                     lf.state.stack.append(Entry(lf.emit(Null())))
                 return True
+
             if prop.prop_obj is not None:
                 return False
+
             # ... or, a body that is not spliced, the getter called - with the owner, which its stack entry is, and
             # no detour through the descriptor (docs/82: CPython's LOAD_ATTR_PROPERTY). A getter of one parameter
             # and nothing to bind, whose code has a state to be entered through.
@@ -470,11 +491,13 @@ class AttributeRules:
             st.stack[-1] = Entry(result, owned=True)
             for kept in (cls, prop.getter, code):
                 lf.pin(kept)
+
             if lf.inline is not None:
                 if owner_entry.owned and owner_entry.value.rep is Rep.REF:
                     lf.release(instr, [owner_entry.value])
             else:
                 lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+
             lf.ran_python(then)
             return True
 
@@ -502,6 +525,7 @@ class AttributeRules:
                     cur = object.__getattribute__(owner.value.obj, name)
                 except AttributeError:
                     cur = None
+
                 if cur is not None and (
                         is_definition(cur) or
                         (not method_form and (nxt := lf.next_in_block(instr)) is not None and
@@ -517,6 +541,7 @@ class AttributeRules:
                     if method_form:
                         st.stack.append(Entry(lf.emit(Null())))
                     return True
+
             if use_cold:
                 st.clear_types()
             st.stack[-1] = Entry(value, owned=True)
@@ -525,6 +550,7 @@ class AttributeRules:
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
+
         getset = plan_getset(cls, name)
         if getset is not None and not method_form:
             lf.guard_type(owner.value, cls, getset.version, state)
@@ -538,6 +564,7 @@ class AttributeRules:
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
+
         shared = plan_class_value(cls, name)
         if shared is not None:
             # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
@@ -547,6 +574,7 @@ class AttributeRules:
                 held = lf.emit(Const(obj=shared.value))
                 lf.emit(GuardType(args=[held], cls=type(shared.value), version=shared.value_version, state=state))
                 lf.pin(type(shared.value))
+
             if shared.keys_version and lf.use_managed_dict(instr, cls):
                 # Materialized `__dict__` (`valid == 0`) may hold an instance value shadowing the class default:
                 # probe the managed dict via `ll_load_managed_dict` with `shared.value` as fallback (0 deopts!).
@@ -576,12 +604,15 @@ class AttributeRules:
                         managed_dict=False,
                         state=state,
                     ))
+
                 st.stack[-1] = Entry(lf.emit(Const(obj=shared.value, type=fixed_type(shared.value))))
+
             if method_form:
                 st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [owner.value])
             return True
+
         if not method_form and null is None:
             method = plan_method(cls, name)
             if method is not None and type(method.member) is types.FunctionType:
@@ -599,17 +630,20 @@ class AttributeRules:
                         managed_dict=use_md,
                         state=state,
                     ))
+
                 lf.pin(method.member)
                 if method.bound_cls is not None:
                     lf.pin(method.bound_cls)
                     recv: Value = lf.emit(Const(obj=method.bound_cls, type=fixed_type(method.bound_cls)))
                 else:
                     recv = owner.value
+
                 bm = lf.emit(MakeBoundMethod(args=[recv], func=method.member))
                 st.stack[-1] = Entry(bm, owned=True)
                 if owner.owned:
                     lf.release(instr, [owner.value])
                 return True
+
         return False
 
     # an instance's own value, read through its dict
@@ -633,6 +667,7 @@ class AttributeRules:
         if const is None or subscr is None or const.opinfo.name != 'LOAD_CONST' or \
                 subscr.opinfo.name != 'BINARY_OP' or subscr.oparg != _SUBSCR:
             return False
+
         name = lf.code.co_consts[const.oparg]
         owner = st.stack[-1]
         if type(name) is not str or owner.value.rep is not Rep.REF or owner.local is not None:
@@ -694,6 +729,7 @@ class AttributeRules:
             if poly is not None:
                 return self._polymorphic_special(instr, owner, name, poly)
             return False
+
         if not self._load_special_for(instr, owner, name, cls):
             return False
         if lf.inline is not None and known is not None and (not seen or seen[0] is None):
@@ -712,15 +748,18 @@ class AttributeRules:
         st.stack[-1] = Entry(lf.emit(Const(obj=plan.member, type=fixed_type(plan.member))))
         if plan.receiver == 'self':
             st.stack.append(owner)
+
         elif plan.receiver == 'class':
             lf.pin(cls)
             st.stack.append(Entry(lf.emit(Const(obj=cls, type=fixed_type(cls)))))
             if owner.owned:
                 lf.release(instr, [owner.value])
+
         else:
             st.stack.append(Entry(lf.emit(Null())))
             if owner.owned:
                 lf.release(instr, [owner.value])
+
         return True
 
     def _polymorphic_special(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
@@ -757,6 +796,7 @@ class AttributeRules:
                 for c, cls, ver in zip(fn_val.incoming, classes, versions)
                 if isinstance(c, Const)
             )
+
         return True
 
     # `super()`
@@ -782,6 +822,7 @@ class AttributeRules:
         if (instr.oparg & 2) and explicit_owner is None:
             # Explicit 2-arg `super(a, b)` where `a` is not a known constant class: guard `a` only if profiled? Skip.
             return False
+
         fact = st.types.get(me.value)
         seen = lf.profile.operand_types(instr.offset)
         of = fact.cls if fact is not None else seen[2] if seen and len(seen) == 3 else None
@@ -790,6 +831,7 @@ class AttributeRules:
             if poly is not None:
                 return self._polymorphic_super(instr, poly, explicit_owner)
             return False
+
         return self._load_super_for(instr, of, explicit_owner)
 
     def _load_super_for(
@@ -858,6 +900,7 @@ class AttributeRules:
                 for c, cls_i, ver_i in zip(fn_val.incoming, classes, versions)
                 if isinstance(c, Const)
             )
+
         return True
 
     # stores and deletes
@@ -872,6 +915,7 @@ class AttributeRules:
             # (a body that cannot say where it has got to changes nothing that can be seen: its way out is the
             # call made again)
             return False
+
         owner = st.stack[-1]
         if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
@@ -883,6 +927,7 @@ class AttributeRules:
             if poly is not None:
                 return self._polymorphic_store(instr, owner, poly)
             return False
+
         return self._store_for(instr, cls)
 
     def _store_for(self, instr: DecodedInstr, cls: type) -> bool:
@@ -900,14 +945,18 @@ class AttributeRules:
                         guard_self=(owner.value, cls, setter.version)):
                     lf.pin(cls)
                     return True
+
             return False
+
         if body is not None:
             return self._store_in_body(instr, body, cls, plan)
+
         if not lf.observed:
             value, owner = st.stack[-2], st.stack[-1]
             if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                     value.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-2] = value = lf.as_object(value)
+
             if not plan.slot:
                 lf.pin(name)
             steal = value.owned and value.value is not owner.value
@@ -932,6 +981,7 @@ class AttributeRules:
                 to_rel.append(owner.value)
             lf.release(instr, to_rel)
             return True
+
         lf.call_out()  # (what the store replaces is given up inside it: a finalizer may run)
         value, owner = st.stack[-2], st.stack[-1]
         if not plan.slot:
@@ -964,14 +1014,17 @@ class AttributeRules:
         name = lf.code.co_names[instr.oparg]
         if not all(plan_store(c, name) is not None for c in classes):
             return False
+
         if lf.inline is None and not lf.observed:
             value = st.stack[-2]
             if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                     value.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-2] = lf.as_object(value)
+
         elif lf.inline is None and lf.observed:
             lf.call_out()
             owner = st.stack[-1]
+
         owner_v = owner.value
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
         last_i = len(classes) - 1
@@ -986,6 +1039,7 @@ class AttributeRules:
                 return self._store_for(instr, c)
 
             arms.append((make_cond if i < last_i else None, run_arm, f'store {cls.__name__}'))
+
         return lf.split_polymorphic(arms, join_note='store join')
 
     def _store_in_body(self, instr: DecodedInstr, body: Inline, cls: type, plan: StorePlan) -> bool:
@@ -1001,10 +1055,12 @@ class AttributeRules:
         value, owner = st.stack[-2], st.stack[-1]
         if value.local is not None:
             return False
+
         if value.value.rep is not Rep.REF or isinstance(value.value, (VirtualTuple, VirtualEmptyDict)):
             # (a machine number or virtual *args/**kwargs is given its object here: made by a call that runs
             # nothing, and the body's own to give up once it is stored)
             st.stack[-2] = value = lf.as_object(value)
+
         state = lf.frame_state(instr)  # (before the store: where a guard of it misses, nothing is stored)
         name = lf.code.co_names[instr.oparg]
         if not plan.slot:
@@ -1028,11 +1084,13 @@ class AttributeRules:
         rel_in: list[Value | None] = [owner.value] if owner.owned else []
         if value.owned and not steal:
             rel_in.append(value.value)
+
         if body.in_loop:
             lf.release(instr, [was, *rel_in])
         else:
             body.deferred.append(was)
             lf.release(instr, rel_in)
+
         return True
 
     def delete(self, instr: DecodedInstr) -> bool:
@@ -1059,6 +1117,7 @@ class AttributeRules:
         then = lf.after(instr)
         state = lf.frame_state(instr, next_instr=then)
         lf.guard_type(owner.value, cls, plan.version, state)
+
         # under `except AttributeError: pass` - a cache cleared whether or not it was filled - the absent value is
         # the handler's body, with no exception made
         lf.emit(DeleteField(

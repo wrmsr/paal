@@ -130,12 +130,14 @@ def decode_stub_bundle(raw: bytes) -> CachedStubBundle:
     payload = raw[16:]
     if len(payload) != plen or (zlib.crc32(payload) & 0xFFFF_FFFF) != crc:
         raise LoadError('corrupt stub bundle CRC')
+
     try:
         body = zlib.decompress(payload)
         mlen = struct.unpack('<I', body[:4])[0]
         meta = json.loads(body[4:4 + mlen].decode('utf-8'))
     except Exception as e:  # noqa: BLE001
         raise LoadError(f'corrupt stub bundle payload: {e}') from e
+
     pos = 4 + mlen
     parts: list[CachedStubPart] = []
     for pd in meta['parts']:
@@ -151,6 +153,7 @@ def decode_stub_bundle(raw: bytes) -> CachedStubBundle:
             patch_slots=tuple(_decode_slot(s) for s in pd['slots']),
             arm64_relocs=tuple(Arm64RelocSpec(int(r[0]), str(r[1]), int(r[2])) for r in pd['relocs']),
         ))
+
     return CachedStubBundle(
         epoch=str(meta['epoch']),
         arch=str(meta['arch']),
@@ -208,6 +211,7 @@ def build_relocatable_stubs(
             patch_slots=slots,
             arm64_relocs=relocs,
         ))
+
     return CachedStubBundle(
         epoch=epoch or current_epoch(),
         arch=target.arch,
@@ -253,11 +257,15 @@ def materialize_stub_bundle(
                     base = helpers[s.name]
                 except KeyError:
                     raise LoadError(f'missing stub helper {s.name!r}') from None
+
                 pt_words.append((base + s.addend) & 0xFFFF_FFFF_FFFF_FFFF)
+
             elif isinstance(s, RuntimeAddrSlot):
                 pt_words.append(_resolve_runtime_addr(s) & 0xFFFF_FFFF_FFFF_FFFF)
+
             else:
                 raise LoadError(f'unsupported stub slot {s!r}')
+
         text = p.text
         if target.arch == 'arm64' and p.arm64_relocs:
             text = patch_arm64_raw(
@@ -266,10 +274,12 @@ def materialize_stub_bundle(
                 pt_offset=p.pt_offset,
                 arm64_relocs=p.arm64_relocs,
             )
+
         mem.write(start, text)
         if pt_words:
             pt_bytes = struct.pack(f'<{len(pt_words)}Q', *pt_words)
             mem.write(start + p.pt_offset, pt_bytes)
+
     mem.make_executable()
     return _entries.Stubs(mem, *(mem.addr + s for s in starts))
 
@@ -290,6 +300,7 @@ def ensure_cached_entry_stubs(
     tgt = target or get_native_target()
     if disable_hook:
         _rt.set_thread_disabled(True)
+
     try:
         with _entries._STUBS_LOCK:  # noqa: SLF001
             if _entries._STUBS:  # noqa: SLF001
@@ -324,9 +335,11 @@ def ensure_cached_entry_stubs(
                     with open(tmp, 'wb') as f:
                         f.write(encode_stub_bundle(bundle))
                         f.flush()
+
                     os.replace(tmp, path)
                 except OSError:
                     pass
+
             return st, False
     finally:
         if disable_hook:
@@ -369,12 +382,14 @@ def _decode_ll_stub(raw: bytes) -> tuple[str, str, CachedStubPart]:
     payload = raw[16:]
     if len(payload) != plen or (zlib.crc32(payload) & 0xFFFF_FFFF) != crc:
         raise LoadError('corrupt ll stub CRC')
+
     try:
         body = zlib.decompress(payload)
         mlen = struct.unpack('<I', body[:4])[0]
         meta = json.loads(body[4:4 + mlen].decode('utf-8'))
     except Exception as e:  # noqa: BLE001
         raise LoadError(f'corrupt ll stub payload: {e}') from e
+
     tlen = int(meta['text_len'])
     text = body[4 + mlen:4 + mlen + tlen]
     if len(text) != tlen:
@@ -397,20 +412,26 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
                 base = helpers[s.name]
             except (KeyError, AttributeError) as e:
                 raise LoadError(f'missing ll stub helper {s.name!r}') from e
+
             pt_words.append((base + s.addend) & 0xFFFF_FFFF_FFFF_FFFF)
+
         elif isinstance(s, RuntimeAddrSlot):
             pt_words.append(_resolve_runtime_addr(s) & 0xFFFF_FFFF_FFFF_FFFF)
+
         elif isinstance(s, FloatBitsSlot):
             from paal.llpy.compiler import _pin_float  # noqa: PLC0415
 
             fval = struct.unpack('<d', s.bits.to_bytes(8, 'little'))[0]
             pt_words.append(_pin_float(fval) & 0xFFFF_FFFF_FFFF_FFFF)
+
         elif isinstance(s, CStrSlot):
             from paal.llpy.compiler import _pin_cstr  # noqa: PLC0415
 
             pt_words.append(_pin_cstr(s.text) & 0xFFFF_FFFF_FFFF_FFFF)
+
         else:
             raise LoadError(f'unsupported ll stub slot {s!r}')
+
     total = part.pt_offset + 8 * len(pt_words)
     mem = _rt.CodeMemory(total)
     text = part.text
@@ -456,6 +477,7 @@ def _build_ll_stub_part(
                         gval & 0xFFFF_FFFF_FFFF_FFFF,
                         RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=0),
                     )
+
                 elif not gname.endswith('_HASH'):
                     addr_map.setdefault(gval | 1, RuntimeAddrSlot(f'mod_const:{mod_name}:{gname}', tag_or=1))
 
@@ -515,11 +537,13 @@ def ensure_cached_ll_stub(
                 ev = threading.Event()
                 reg._in_flight[key] = (tid, ev)  # noqa: SLF001
                 break
+
             owner_tid, ev = inflight
             if owner_tid == tid:
                 if hit is not None:
                     return hit.addr
                 raise RuntimeError(f'cyclic cached paal.llpy stub dependency on {name!r}')
+
         ev.wait()
 
     try:
@@ -549,6 +573,7 @@ def ensure_cached_ll_stub(
                 if sub_name is None:
                     sub_name = f'_ll_{sub_fn.__name__}'
                     reg.register(sub_name, sub_fn)
+
             addr = ensure_cached_ll_stub(store, sub_name, helpers, target=tgt, read_only=read_only)
             if addr is None:
                 addr = reg.resolve_addr(sub_name, helpers, arch=arch)
@@ -566,9 +591,11 @@ def ensure_cached_ll_stub(
                     with open(tmp, 'wb') as wf:
                         wf.write(_encode_ll_stub(store.epoch, arch, part))
                         wf.flush()
+
                     os.replace(tmp, path)
                 except OSError:
                     pass
+
             if hit is not None:
                 return hit.addr
             stub = _materialize_ll_part(part, helpers, arch)
@@ -578,11 +605,14 @@ def ensure_cached_ll_stub(
         except (UncacheableError, LoadError):
             if hit is not None:
                 return hit.addr
+
             # Release our in-flight entry before delegating to `reg.resolve_addr` on the same thread!
             with reg._lock:  # noqa: SLF001
                 reg._in_flight.pop(key, None)  # noqa: SLF001
                 ev.set()
+
             return reg.resolve_addr(name, helpers, arch=arch)
+
     finally:
         with reg._lock:  # noqa: SLF001
             if reg._in_flight.get(key) == (tid, ev):  # noqa: SLF001
@@ -602,6 +632,7 @@ class CachingSymbolTable(SymbolTable):
             read_only: bool = False,
     ) -> None:
         super().__init__(initial)
+
         self._store = store
         self._target = target or get_native_target()
         self._read_only = read_only
@@ -618,5 +649,6 @@ class CachingSymbolTable(SymbolTable):
                 addr = ctypes.cast(sym, ctypes.c_void_p).value
                 if addr is None:
                     raise KeyError(name) from None
+
         self[name] = addr
         return addr

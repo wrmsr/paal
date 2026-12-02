@@ -318,17 +318,20 @@ def _strip_dup(v: Value) -> Value:
 def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardType):
         return ('type', _strip_dup(op.args[0]), id(op.cls), op.version)
+
     if isinstance(op, GuardUnshadowed):
         return (
             'unshadowed', _strip_dup(op.args[0]), id(op.cls), op.keys_version, op.valid_offset,
             op.attr if op.managed_dict else '',
         )
+
     if isinstance(op, GuardClassVersion):
         return ('clsver', _strip_dup(op.args[0]), op.version)
     if isinstance(op, GuardNoDict):
         return ('nodict', _strip_dup(op.args[0]), op.offset)
     if isinstance(op, GuardGlobal):
         return ('global', id(op.globals), id(op.builtins), op.global_name, id(op.obj))
+
     if isinstance(op, GuardFunction):
         return (
             'func', id(op.func), op.version, id(op.code),
@@ -336,6 +339,7 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
             id(op.kwdefaults) if op.kwdefaults is not None else 0,
             op.own,
         )
+
     if isinstance(op, GuardCell):
         return ('cell', id(op.cell), id(op.obj))
     if isinstance(op, GuardFieldIs):
@@ -449,6 +453,7 @@ class EliminateGuards(Pass):
                 for nn_v in u_nn:
                     seen_nonnull.discard(nn_v)
                 continue
+
             added_is: list[tuple[Value, int]] = []
             added_imm: list[Value] = []
             added_unbox: list[tuple[type, Value]] = []
@@ -460,23 +465,29 @@ class EliminateGuards(Pass):
                     if arg in seen_nonnull or isinstance(arg, _DEFINITELY_NON_NULL):
                         changed = True
                         continue
+
                     seen_nonnull.add(arg)
                     added_nn.append(arg)
+
                 elif isinstance(op, GuardIs):
                     k = (_strip_dup(op.args[0]), id(op.obj))
                     if k in seen_is:
                         changed = True
                         continue
+
                     seen_is.add(k)
                     added_is.append(k)
+
                 elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
                     arg = _strip_dup(op.args[0])
                     if arg.type is op.cls or op.args[0].type is op.cls or seen_imm_cls.get(arg) is op.cls:
                         changed = True
                         continue
+
                     if arg not in seen_imm_cls:
                         seen_imm_cls[arg] = op.cls
                         added_imm.append(arg)
+
                 elif isinstance(op, IsTypeVersion):
                     arg = _strip_dup(op.args[0])
                     known_cls = arg.type if arg.type in IMMUTABLE_TYPES else seen_imm_cls.get(arg)
@@ -486,16 +497,19 @@ class EliminateGuards(Pass):
                         repl[op] = folded
                         changed = True
                         continue
+
                 elif isinstance(op, UnboxIntIndex) and op.cls is int:
                     arg = _strip_dup(op.args[0])
                     if arg not in seen_imm_cls:
                         seen_imm_cls[arg] = int
                         added_imm.append(arg)
+
                 elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
                     arg = _strip_dup(op.args[0])
                     if isinstance(op, UnboxInt) and arg not in seen_imm_cls:
                         seen_imm_cls[arg] = int
                         added_imm.append(arg)
+
                     if not getattr(op, 'maybe_null', False):
                         uk = (type(op), arg)
                         prev = seen_unbox.get(uk)
@@ -503,21 +517,26 @@ class EliminateGuards(Pass):
                             repl[op] = prev
                             changed = True
                             continue
+
                         seen_unbox[uk] = op
                         added_unbox.append(uk)
+
                 elif isinstance(op, (DictItem, DictGet, DictPop, StoreDictItem, SetAdd, SetDiscard)):
                     if op.key_type is None:
                         karg = _strip_dup(op.args[1])
                         kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
                         if kt in (str, int):
                             op.key_type = kt
+
                 elif isinstance(op, Contains) and op.kind is dict:
                     if op.key_type is None:
                         karg = _strip_dup(op.args[0])
                         kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
                         if kt in (str, int):
                             op.key_type = kt
+
                 kept.append(op)
+
             b.ops = kept
             if added_is or added_imm or added_unbox or added_nn:
                 stack.append((b, (added_is, added_imm, added_unbox, added_nn)))
@@ -539,8 +558,10 @@ class EliminateGuards(Pass):
             preds = [p for p in b.preds if p in in_graph]
             if not preds:
                 facts: set[_GuardKey] = set()
+
             elif any(p not in out_facts for p in preds):
                 facts = set()
+
             else:
                 facts = set(out_facts[preds[0]])
                 for p in preds[1:]:
@@ -551,6 +572,7 @@ class EliminateGuards(Pass):
             for fk in facts:
                 if fk[0] == 'type':
                     known_types[fk[1]] = (fk[2], fk[3])
+
                 elif fk[0] == 'fresh_unshadowed':
                     fresh_unshadowed[fk[1]] = (fk[2], fk[3])
 
@@ -561,19 +583,23 @@ class EliminateGuards(Pass):
                     if fu is not None and fu[0] == id(op.cls) and op.attr and op.attr not in fu[1]:
                         changed = True
                         continue
+
                 elif isinstance(op, GuardNoDict):
                     if _strip_dup(op.args[0]) in fresh_unshadowed:
                         changed = True
                         continue
+
                 key = _mutable_guard_key(op)
                 if key is not None:
                     if key in facts:
                         changed = True
                         continue
+
                     facts.add(key)
                     if key[0] == 'type':
                         known_types[key[1]] = (key[2], key[3])
                     kept.append(op)
+
                 elif isinstance(op, IsTypeVersion):
                     kt = known_types.get(_strip_dup(op.args[0]))
                     if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
@@ -582,12 +608,15 @@ class EliminateGuards(Pass):
                         repl[op] = folded
                         changed = True
                         continue
+
                     kept.append(op)
+
                 else:
                     if not is_non_clobbering(op):
                         facts.clear()
                         known_types.clear()
                         fresh_unshadowed.clear()
+
                     elif isinstance(op, StoreField):
                         # A field store at `op.offset` may overwrite a guarded field value (or cell) at that offset.
                         off = op.offset
@@ -605,6 +634,7 @@ class EliminateGuards(Pass):
                                 new_fields = old_fu[1] | {op.attr}
                                 fresh_unshadowed[owner_v] = (old_fu[0], new_fields)
                                 facts.add(('fresh_unshadowed', owner_v, old_fu[0], new_fields))
+
                     if isinstance(op, AllocInstance) and op.version:
                         tk: _GuardKey = ('type', op, id(op.cls), op.version)
                         facts.add(tk)
@@ -612,6 +642,7 @@ class EliminateGuards(Pass):
                         fuk: _GuardKey = ('fresh_unshadowed', op, id(op.cls), frozenset())
                         facts.add(fuk)
                         fresh_unshadowed[op] = (id(op.cls), frozenset())
+
                     elif isinstance(op, CallRecord) and op.pure and op.ctor.version:
                         tk = ('type', op, op.ctor.type_addr, op.ctor.version)
                         facts.add(tk)
@@ -621,7 +652,9 @@ class EliminateGuards(Pass):
                             fuk = ('fresh_unshadowed', op, op.ctor.type_addr, fset)
                             facts.add(fuk)
                             fresh_unshadowed[op] = (op.ctor.type_addr, fset)
+
                     kept.append(op)
+
             b.ops = kept
             out_facts[b] = facts if isinstance(b.term, _NON_CLOBBERING_TERMS) else set()
 
@@ -657,19 +690,23 @@ class EliminateGuards(Pass):
             for op in b.ops:
                 if isinstance(op, AllocInstance) and op.version:
                     cur[op] = set()
+
                 elif isinstance(op, StoreField) and op.keeps and not op.fresh:
                     owner, val = op.args[0], op.args[1]
                     if isinstance(val, AllocInstance) and val in cur:
                         cur.pop(val, None)
+
                     if (
                             isinstance(owner, AllocInstance) and owner in cur and
                             op.version == owner.version and op.offset not in cur[owner]
                     ):
                         cur[owner].add(op.offset)
                         fresh_ops.append((b, op))
+
                 else:
                     if not _is_non_clobbering(op):
                         cur.clear()
+
                     elif cur:
                         for a in op.args:
                             if isinstance(a, AllocInstance) and a in cur and not isinstance(op, _NON_ESCAPING_USES):
@@ -686,6 +723,7 @@ class EliminateGuards(Pass):
             sf.fresh = True
             sf.rep = None
             by_block.setdefault(b, set()).add(sf)
+
         for b, sfs in by_block.items():
             new_ops: list[Op] = []
             for op in b.ops:
@@ -694,6 +732,7 @@ class EliminateGuards(Pass):
                     null_v = ta.cast(Op, graph.add(Null()))
                     new_ops.append(null_v)
                     repl[op] = null_v
+
             b.ops = new_ops
 
         graph.replace(repl)
@@ -706,8 +745,12 @@ class EliminateGuards(Pass):
                         continue
                     if any(isinstance(a, Null) for a in op.args[1:]):
                         op.args = [op.args[0], *(a for a in op.args[1:] if not isinstance(a, Null))]
+
                 elif isinstance(op, Close) and isinstance(op.args[0], Null):
                     continue
+
                 pruned.append(op)
+
             b.ops = pruned
+
         return True

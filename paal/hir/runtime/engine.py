@@ -145,6 +145,7 @@ class HirEngine:
         self.direct_entries = True
         self.compiled = 0  # compiles made from a profile (observability: tests, benches)
         self.by_tier: dict[str, int] = {}  # tier's name -> compiles
+
         # compiles made from the interpreter's hints ('taken'); those made again from nothing because the code of
         # one had left ('wrong'), or because one could not be made at all ('failed')
         self.hints: dict[str, int] = {}
@@ -195,6 +196,7 @@ class HirEngine:
                             frozenset(prev.get('frame_guards', ())) - frozenset(prev.get('site_leaves', ()))
                     ):
                         obs_now = True
+
                 if delta_first > 0:
                     store_now = prev.get('profile')
                     int_bin_now = frozenset(prev.get('int_binary_sites', ()))
@@ -208,6 +210,7 @@ class HirEngine:
                         )
                         if ovf:
                             big_ints_now |= ovf
+
                             # A 59-bit overflow in `hir_first` signals wide-int bitset/64-bit math in this function:
                             # pre-seed bitwise/shift bytecode offsets so the first OPTIMIZING compile doesn't storm.
                             from ...bytecode.decoding import decode as _decode_bc  # noqa: PLC0415
@@ -219,6 +222,7 @@ class HirEngine:
                             )
                             if bit_offs and (ovf & bit_offs or len(bit_offs) <= 32):
                                 big_ints_now |= bit_offs
+
                 if prev.get('hints') and self._left(code, prev):
                     # Code made from the interpreter's hints has left for the interpreter: a hint was wrong. What an
                     # execution did after it left was not recorded, so what was recorded leans the hint's way - not
@@ -236,6 +240,7 @@ class HirEngine:
                         reprofiles=int(prev.get('reprofiles', 0)),
                     )
                     self.hints['wrong'] = self.hints.get('wrong', 0) + 1
+
                 elif tier.then is not None and not prev.get('settled'):
                     plan = Plan(
                         TIERS[tier.then],
@@ -249,6 +254,7 @@ class HirEngine:
                         dep_invalidations=int(prev.get('dep_invalidations', 0)),
                         reprofiles=int(prev.get('reprofiles', 0)),
                     )
+
             elif plan is None and tier.then is not None and not prev.get('settled'):
                 plan = Plan(
                     TIERS[tier.then],
@@ -262,9 +268,11 @@ class HirEngine:
                     dep_invalidations=int(prev.get('dep_invalidations', 0)),
                     reprofiles=int(prev.get('reprofiles', 0)),
                 )
+
         if plan is None:
             runtime.engine_compiled_nothing()
             return
+
         self._compile(runtime, code, dicts, prev, plan)
 
     @staticmethod
@@ -313,14 +321,21 @@ class HirEngine:
                     now_big = frozenset(callee_md.get('big_int_sites', ()))
                     if now_big - frozenset(prev_c_big.get(callee_code, ())):
                         return Plan(
-                            tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                            managed_dict=managed_dict, storms=storms, retiers=retiers,
-                            counted=(), quiet=quiet - frozenset(prev.get('spliced_sites', ())),
+                            tier,
+                            observed=observed,
+                            despecialize=despecialize,
+                            big_ints=big_ints,
+                            managed_dict=managed_dict,
+                            storms=storms,
+                            retiers=retiers,
+                            counted=(),
+                            quiet=quiet - frozenset(prev.get('spliced_sites', ())),
                             use_deps=bool(prev.get('use_deps', True)),
                             dep_invalidations=int(prev.get('dep_invalidations', 0)),
                             reprofiles=reprofiles,
                             instant_reprofiles=instant_reprofiles,
                         )
+
         counted: tuple[int, ...] = ()
         reprofile: tuple[tuple[int, str], ...] = ()
         reprofile_snap: tuple[tuple[int, str, tuple[int, ...] | None], ...] = ()
@@ -333,11 +348,13 @@ class HirEngine:
                         rp_now.operand_types(off) in ((int, int), (int,)) or store.read(pname, off) == old
                 ):
                     big_ints |= {off}
+
                 elif store.read(pname, off) == old:
                     if pname == Receivers.name and off in inline_attr_sites and off not in managed_dict:
                         managed_dict |= {off}
                     else:
                         despecialize |= {off}
+
         # Code made to count (docs/81): each counted site's ways out, held against how often it ran. More than
         # one in KEEP_ONE_IN, and the splice is given up - the site is a call from now on. Fewer, of enough
         # executions to say, and it is kept for good: its ways out are not counted any more.
@@ -352,13 +369,17 @@ class HirEngine:
                         managed_dict |= {site}
                     else:
                         despecialize |= {site}
+
                 elif ran >= COUNTED_ENOUGH:
                     decided.add(site)
                     quiet |= {site}
+
                 elif ran == 0 and out == 0:
                     counted = (*counted, site)
+
                 else:
                     decided.add(site)
+
         delta_deopts = state['deopts'] - prev.get('deopts_at_compile', 0)
         delta_calls = state.get('native_calls', 0) - prev.get('native_calls_at_compile', 0)
         early_storm = delta_deopts >= 24 and delta_calls >= 24 and delta_deopts * 4 >= delta_calls * 3
@@ -383,16 +404,28 @@ class HirEngine:
             if regular_storm and deps is not None and not deps.is_valid():
                 inv = prev.get('dep_invalidations', 0) + 1
                 return Plan(
-                    tier, observed=observed, despecialize=despecialize, big_ints=big_ints,
-                    managed_dict=managed_dict, storms=storms, retiers=retiers,
-                    counted=counted, quiet=quiet, use_deps=inv <= 2, dep_invalidations=inv, reprofiles=reprofiles,
-                    instant_reprofiles=instant_reprofiles)
+                    tier,
+                    observed=observed,
+                    despecialize=despecialize,
+                    big_ints=big_ints,
+                    managed_dict=managed_dict,
+                    storms=storms,
+                    retiers=retiers,
+                    counted=counted,
+                    quiet=quiet,
+                    use_deps=inv <= 2,
+                    dep_invalidations=inv,
+                    reprofiles=reprofiles,
+                    instant_reprofiles=instant_reprofiles,
+                )
+
             if regular_storm and counts is None:
                 # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
                 # them says nothing without the count of what did not take them: the function is made again
                 # to count those sites, for a while, and the rest is decided when that is read (above).
                 counted = tuple(sorted(sites & frozenset(prev.get('spliced_sites', ()))))
                 sites -= frozenset(counted)
+
             # Compact-range (>59-bit) int overflow on IntBinary/UnboxInt when profile only saw ints: promote directly
             # to `big_ints` (`IntBitop`/`IntArithObj`) in one compile without spending a reprofiling round. If the
             # storm was actually an int->float transition, the promoted `IntArithObj` is already in `big_ints`, so
@@ -406,6 +439,7 @@ class HirEngine:
                 )
                 if direct_big:
                     promoted_big = True
+
                     # A >59-bit overflow at any bitop/shift site (or alongside bitop sites in the same function)
                     # signals wide-integer bitset/64-bit arithmetic: promote all bitop sites in the function together
                     # in one compile instead of cascading 1 site per storm round (e.g. _rotate_right, reuse_slots).
@@ -416,6 +450,7 @@ class HirEngine:
                             if off not in big_ints and rp_check.operand_types(off) in ((int, int), (int,))
                         )
                         direct_big |= extra_big
+
                     big_ints |= direct_big
                     sites -= direct_big
                     if not regular_storm or (not sites and not frame and not counted):
@@ -434,6 +469,7 @@ class HirEngine:
                             reprofiles=reprofiles,
                             instant_reprofiles=instant_reprofiles,
                         )
+
             if not regular_storm:
                 return None
             reprof_map: dict[int, str] = {}
@@ -443,8 +479,10 @@ class HirEngine:
                     pname = OperandTypes.name if (entry & 1) else Receivers.name
                 else:
                     off, pname = entry
+
                 if off not in despecialize:
                     reprof_map[off] = pname
+
             reprof_candidates = (
                 sites & frozenset(reprof_map)
                 if counts is None and not counted and not reprofiling and isinstance(store, ProfileStore)
@@ -460,6 +498,7 @@ class HirEngine:
             ):
                 for off in reprof_candidates:
                     store.merge_miss(miss_store, reprof_map[off], off)
+
             # If an inline_attr_site had cold-path miss recording armed and recorded ZERO type misses, the storm was
             # caused by `valid == 0` (materialized managed dict) rather than a new receiver type: promote directly to
             # `managed_dict` in one compile instead of spending a wasted probe-reprofile round!
@@ -493,6 +532,7 @@ class HirEngine:
                         reprofiles=reprofiles,
                         instant_reprofiles=instant_reprofiles,
                     )
+
             already_updated = (
                 frozenset(
                     off for off in reprof_candidates
@@ -510,6 +550,7 @@ class HirEngine:
                 if promote_md:
                     managed_dict |= promote_md
                     give_up -= promote_md
+
                 if give_up or frame:
                     storms += 1
                     if storms > MAX_STORMS:
@@ -517,6 +558,7 @@ class HirEngine:
                     despecialize |= give_up
                     if frame:
                         observed = True
+
                 return Plan(
                     tier,
                     observed=observed,
@@ -532,6 +574,7 @@ class HirEngine:
                     reprofiles=reprofiles,
                     instant_reprofiles=instant_reprofiles + 1,
                 )
+
             can_reprofile = reprof_candidates if reprofiles < MAX_REPROFILES else frozenset()
             if can_reprofile and isinstance(store, ProfileStore):
                 give_up = sites - can_reprofile
@@ -539,6 +582,7 @@ class HirEngine:
                 if promote_md:
                     managed_dict |= promote_md
                     give_up -= promote_md
+
                 if give_up or frame:
                     storms += 1
                     if storms > MAX_STORMS:
@@ -546,6 +590,7 @@ class HirEngine:
                     despecialize |= give_up
                     if frame:
                         observed = True
+
                 reprof_receivers = any(reprof_map[off] == Receivers.name for off in can_reprofile)
                 reprof_ops = any(reprof_map[off] == OperandTypes.name for off in can_reprofile)
                 reprofile = tuple(sorted(
@@ -575,10 +620,12 @@ class HirEngine:
                     instant_reprofiles=instant_reprofiles,
                     reprofile_snap=reprofile_snap,
                 )
+
             promote_md_direct = sites & inline_attr_sites - managed_dict
             if promote_md_direct:
                 managed_dict |= promote_md_direct
                 sites -= promote_md_direct
+
             if (
                     sites or frame or
                     not (counted or decided or reprofiling or promote_md_direct or direct_md or promoted_big)
@@ -588,6 +635,7 @@ class HirEngine:
                     # nothing more a compile from a profile can do: the first tier, with nothing asked of the
                     # frame either (what it kept leaving at may have been just that)
                     return Plan(ENTRY, settled=True, observed=True, storms=storms)
+
                 # An instruction named is lifted as itself from now on. And where the guard after a call is
                 # what left - or nothing was named at all - the wager every call is followed by is taken back:
                 # that nothing looked at the frame meanwhile (the lifter's `observed`). A frame an exception
@@ -595,25 +643,45 @@ class HirEngine:
                 despecialize |= sites
                 if frame or not (sites or promote_md_direct or direct_md or promoted_big):
                     observed = True
+
         elif counts is not None or reprofiling:
             pass  # (the count's or re-profile's time is up with no storm: read above, and re-optimized)
+
         elif not prev.get('held_back') or retiers >= MAX_RETIERS:
             return None
+
         else:
             retiers += 1  # (compiled again: its callees may have profiles by now)
             return Plan(
-                tier, observed=observed, despecialize=despecialize, big_ints=big_ints, managed_dict=managed_dict,
-                storms=storms, retiers=retiers,
-                counted=counted, quiet=quiet, use_deps=bool(prev.get('use_deps', True)),
-                dep_invalidations=int(prev.get('dep_invalidations', 0)), reprofiles=reprofiles,
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                use_deps=bool(prev.get('use_deps', True)),
+                dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                reprofiles=reprofiles,
                 instant_reprofiles=instant_reprofiles,
                 keep_deopt_base=True,
             )
+
         return Plan(
-            tier, observed=observed, despecialize=despecialize, big_ints=big_ints, managed_dict=managed_dict,
-            storms=storms, retiers=retiers,
-            counted=counted, quiet=quiet, use_deps=bool(prev.get('use_deps', True)),
-            dep_invalidations=int(prev.get('dep_invalidations', 0)), reprofiles=reprofiles,
+            tier,
+            observed=observed,
+            despecialize=despecialize,
+            big_ints=big_ints,
+            managed_dict=managed_dict,
+            storms=storms,
+            retiers=retiers,
+            counted=counted,
+            quiet=quiet,
+            use_deps=bool(prev.get('use_deps', True)),
+            dep_invalidations=int(prev.get('dep_invalidations', 0)),
+            reprofiles=reprofiles,
             instant_reprofiles=instant_reprofiles)
 
     @staticmethod
@@ -629,6 +697,7 @@ class HirEngine:
         for site in counted:
             words = store.read(Executions.name, site)
             out[site] = (words[0] if words else 0) - base.get(site, 0)
+
         return out
 
     ##
@@ -653,20 +722,24 @@ class HirEngine:
             # the sites whose executions this compile counts, whatever else its tier records (docs/81)
             probes = (*probes, the(Executions))
             only[Executions.name] = frozenset(plan.counted)
+
         if plan.reprofile:
             by_probe: dict[str, set[int]] = {}
             for off, pname in plan.reprofile:
                 by_probe.setdefault(pname, set()).add(off)
+
             if Receivers.name in by_probe:
                 recv = the(Receivers)
                 if recv not in probes:
                     probes = (*probes, recv)
                 only[Receivers.name] = frozenset(by_probe[Receivers.name])
+
             if OperandTypes.name in by_probe:
                 op_p = the(OperandTypes)
                 if op_p not in probes:
                     probes = (*probes, op_p)
                 only[OperandTypes.name] = frozenset(by_probe[OperandTypes.name])
+
         recording = Recording(probes, store, only) if probes else None
 
         # What the tier takes for granted, it is given; a tier that speculates on nothing is given nothing.
@@ -687,6 +760,7 @@ class HirEngine:
                     if callee is not code:
                         waited_for.add(callee)
                     return None
+
                 callees[callee] = theirs
                 c_big = frozenset(md.get('big_int_sites', ())) if md is not None else frozenset()
                 if c_big:
@@ -727,6 +801,7 @@ class HirEngine:
                     raw = store.read_bytes(pname, off)
                     if raw is not None:
                         pre_snaps[(off << 1) | kind_bit] = raw
+
         try:
             while True:
                 if tier.speculates:
@@ -737,6 +812,7 @@ class HirEngine:
                         global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
                         despecialize=made.despecialize,
                     ))
+
                 try:
                     compiled = compile_code(
                         code,
@@ -762,7 +838,8 @@ class HirEngine:
                             'hints': (
                                 new_dict_from(profile.snapshot)
                                 if isinstance(profile, InterpreterHints) and profile.snapshot else None
-                            )},
+                            )
+                        },
                         direct_entries=self.direct_entries and tier.speculates,
                     )
                     break
@@ -787,6 +864,7 @@ class HirEngine:
             del self.errors[:-MAX_ERRORS_KEPT]
             self._cannot(runtime, code, dicts, prev, plan, hinted, 'internal_error', self.errors[-1].traceback)
             return
+
         md = ta.cast('dict[str, ta.Any]', compiled.metadata)
         if callees:
             md['callee_profiles'] = new_dict_from(callees)
@@ -804,8 +882,10 @@ class HirEngine:
                 )
                 if skey in pre_snaps:
                     snaps_out[skey] = pre_snaps[skey]
+
             if snaps_out:
                 md['compile_snaps'] = new_dict_from(snaps_out)
+
         landed = _rt.get_code_state(code)
         if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
             md['deopts_at_compile'] = prev['deopts_at_compile']
@@ -815,6 +895,7 @@ class HirEngine:
             md['deopts_at_compile'] = landed['deopts']
             md['deopt_sites_at_compile'] = new_dict_from(landed['deopt_sites'])
             md['native_calls_at_compile'] = landed['native_calls']
+
         # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
         # the count gains from here)
         counted_sites = md.get('counted_sites', ())
@@ -826,24 +907,31 @@ class HirEngine:
         if tier.speculates:
             self.compiled += 1
         runtime.engine_compiled(code, md, optimizing=tier.speculates)
+
         # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
         if md.get('counted_sites'):
             again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
+
         elif md.get('reprofile_sites'):
             again = REPROFILE_FOR  # (code re-profiling Receivers sites in-tier before upgrading to PIC)
+
         elif md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for:
             # Fallback timer only when held_back has no tracked waited_for callees; otherwise `_waiting` wakes
             # this caller event-drivenly the instant any waited callee finishes optimizing (avoiding redundant
             # timer-driven recompiles and immediately unlocking direct/frameless/generator fast entries).
             again = RETIER_AFTER
+
         else:
             if plan.settled or tier.then is None:
                 again = 0
+
             elif md.get('has_loop') and tier.promote_after > 2:
                 # Looped functions already gather many profile samples per single call: promote sooner.
                 again = 2
+
             else:
                 again = tier.promote_after
+
         # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
         # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
         # compile - a direct call is not counted - nor for code made to run with its events watched.
@@ -856,11 +944,13 @@ class HirEngine:
             md['deopts_at_compile'] = attached['deopts']
             md['deopt_sites_at_compile'] = new_dict_from(attached['deopt_sites'])
             md['native_calls_at_compile'] = attached['native_calls']
+
         if self.direct_entries and tier.speculates and not again and not watched:
             if has_direct_entry(code):
                 _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
             if (fl_off := md.get('frameless_offset')) is not None:
                 _rt.set_frameless_entry(code, compiled.mem.addr + fl_off)
+
         if tier.speculates:
             wake_self = False
             gained_big = bool(
@@ -873,25 +963,32 @@ class HirEngine:
                         if splicers is None:
                             splicers = weakref.WeakSet()
                             self._splicers[spliced_callee] = splicers
+
                         splicers.add(code)
+
                 if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
                     for callee in waited_for:
                         callee_md = runtime.get_compiled_metadata(callee)
                         if callee_md is not None and callee_md.get('kind') == tier.kind:
                             wake_self = True
                             break
+
                         waiters = self._waiting.get(callee)
                         if waiters is None:
                             waiters = weakref.WeakSet()
                             self._waiting[callee] = waiters
+
                         waiters.add(code)
+
                 to_wake = list(self._waiting.pop(code, ()))
                 if gained_big:
                     for caller in self._splicers.get(code, ()):
                         if caller not in to_wake:
                             to_wake.append(caller)
+
             if wake_self:
                 _rt.request_tier_up(code)
+
             for caller in to_wake:
                 if caller is not code:
                     _rt.request_tier_up(caller)
@@ -917,13 +1014,16 @@ class HirEngine:
             self.hints['failed'] = self.hints.get('failed', 0) + 1
             self._compile(runtime, code, dicts, prev, dc.replace(plan, hinted=False))
             return
+
         was = BY_KIND.get(str(prev.get('kind'))) if prev is not None else None
         if plan.tier.speculates and was is not None and was.speculates:
             # optimized code that could not be made again: back to the first tier, for good
             self._compile(
                 runtime, code, dicts, prev, Plan(ENTRY, settled=True, observed=plan.observed, storms=plan.storms))
             return
+
         failure = CompileFailure(reason=reason, detail=detail, instructions=format_instructions(code))
+
         # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
         # nothing attached the function is the interpreter's from here on.
         runtime.engine_failed(code, failure, keep_code=was is not None)

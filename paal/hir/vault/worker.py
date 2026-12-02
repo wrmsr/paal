@@ -49,10 +49,12 @@ def _make_qbe_target(arch: str) -> ta.Any:
         from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
         return amd64_targ.t_amd64_sysv()
+
     if arch == 'arm64':
         from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
         return arm64_targ.t_arm64()
+
     raise ValueError(f'unsupported_arch:{arch}')
 
 
@@ -122,6 +124,7 @@ def assemble_il_text_relocatable(
             if r.target != _PT_SYM:
                 raise ValueError(f'arm64_unexpected_reloc_target:{r.target!r}')
             relocs.append((r.offset, r.kind.value, r.addend))
+
         pad = bytes(pt_off - len(text_sec.data))
         return bytes(text_sec.data) + pad, pt_off, tuple(relocs)
 
@@ -133,6 +136,7 @@ class RelocWorkerClient:
 
     def __init__(self, *, preload_cache_dir: str | None = None) -> None:
         super().__init__()
+
         self._preload_cache_dir = preload_cache_dir
         self._proc: subprocess.Popen[bytes] | None = None
         self.starts = 0
@@ -183,6 +187,7 @@ class RelocWorkerClient:
             self.fallbacks += 1
             self.close()
             return None
+
         if reply[0] == 'error':
             raise RuntimeError(f'reloc worker error: {reply[1]}')
         self.calls += 1
@@ -193,6 +198,7 @@ class RelocWorkerClient:
         proc, self._proc = self._proc, None
         if proc is None:
             return
+
         try:
             if proc.stdin is not None:
                 proc.stdin.close()
@@ -207,6 +213,7 @@ class RelocWorkerPool:
 
     def __init__(self, *, preload_cache_dir: str | None = None) -> None:
         super().__init__()
+
         self._preload_cache_dir = preload_cache_dir
         self._local = threading.local()
         self._lock = threading.Lock()
@@ -219,12 +226,14 @@ class RelocWorkerPool:
             self._local.client = cli
             with self._lock:
                 self._clients.append(cli)
+
         return cli
 
     def close_all(self) -> None:
         with self._lock:
             clients = list(self._clients)
             self._clients.clear()
+
         for cli in clients:
             cli.close()
 
@@ -244,6 +253,7 @@ def _cleanup_all_pools() -> None:
     with _POOLS_LOCK:
         pools = list(_ACTIVE_POOLS)
         _ACTIVE_POOLS.clear()
+
     for p in pools:
         p.close_all()
 
@@ -281,6 +291,7 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                 req = _read_msg(stdin)
             except EOFError:
                 break
+
             try:
                 il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
                 text_bytes, pt_off, relocs = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)

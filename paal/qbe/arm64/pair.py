@@ -86,10 +86,12 @@ def _resolve_addr(
         return FP, slot_fn(ref), True
     if rt == RTMP and is_reg(ref) and R0 <= ref.val <= SP:
         return ref.val, 0, False
+
     if rt == RMEM:
         m = fn.mem[ref.val]
         if is_reg(m.base) and R0 <= m.base.val <= SP and m.offset.type == CBITS:
             return m.base.val, m.offset.bits, False
+
     return None
 
 
@@ -124,12 +126,14 @@ def _classify(
         if base != IP1 and (off & 7) == 0 and -512 <= off <= 512:
             return _Access(False, cls, i.to.val, base, off, is_slot)
         return None
+
     if op == O.copy and cls in (KL, KD) and not req(i.to, i.arg[0]):
         if _is_data_reg(i.to, cls) and i.arg[0].type == RSLOT:
             off = slot_fn(i.arg[0])
             if (off & 7) == 0 and -512 <= off <= 512:
                 return _Access(False, cls, i.to.val, FP, off, True)
             return None
+
         if i.to.type == RSLOT:
             off = slot_fn(i.to)
             if (off & 7) != 0 or not -512 <= off <= 512:
@@ -138,21 +142,27 @@ def _classify(
                 return _Access(True, cls, i.arg[0].val, FP, off, True)
             if cls == KL and _is_zero_con(i.arg[0], fn):
                 return _Access(True, KL, XZR_REG, FP, off, True)
+
         return None
+
     if op in (O.storel, O.stored):
         scls = KL if op == O.storel else KD
         if _is_data_reg(i.arg[0], scls):
             reg = i.arg[0].val
+
         elif scls == KL and _is_zero_con(i.arg[0], fn):
             reg = XZR_REG
+
         else:
             return None
+
         addr = _resolve_addr(i.arg[1], fn, slot_fn)
         if addr is None:
             return None
         base, off, is_slot = addr
         if base != IP1 and (off & 7) == 0 and -512 <= off <= 512:
             return _Access(True, scls, reg, base, off, is_slot)
+
     return None
 
 
@@ -167,12 +177,14 @@ def _slot_span(
         return False, slot_fn(i.arg[0]), loadsz(i)
     if is_store(op) and i.arg[1].type == RSLOT:
         return True, slot_fn(i.arg[1]), storesz(i)
+
     if op == O.copy:
         sz = 8 if kwide(i.cls) else 4
         if i.to.type == RSLOT and i.arg[0].type != RSLOT and i.arg[0].type != RMEM:
             return True, slot_fn(i.to), sz
         if i.arg[0].type == RSLOT and is_reg(i.to):
             return False, slot_fn(i.arg[0]), sz
+
     return None
 
 
@@ -184,11 +196,13 @@ def _is_pure_reg_op(i: Ins, fn: Fn) -> bool:
         return False
     if op == O.addr:
         return True
+
     for a in i.arg:
         if a.type in (RSLOT, RMEM):
             return False
         if a.type == RCON and fn.con[a.val].type != CBITS:
             return False
+
     return True
 
 
@@ -199,19 +213,24 @@ def _ins_rw(i: Ins, fn: Fn) -> tuple[set[int], set[int]]:
     writes: set[int] = set()
     if is_reg(i.to):
         writes.add(i.to.val)
+
     elif i.to.type == RSLOT:
         reads.add(FP)
+
     for a in i.arg:
         if is_reg(a):
             reads.add(a.val)
+
         elif a.type == RSLOT:
             reads.add(FP)
+
         elif a.type == RMEM:
             m = fn.mem[a.val]
             if is_reg(m.base):
                 reads.add(m.base.val)
             if is_reg(m.index):
                 reads.add(m.index.val)
+
     if i.op in (O.rem, O.urem):
         writes.add(IP1)
     return reads, writes
@@ -224,17 +243,22 @@ def _make_pair(c1: _Access, c2: _Access) -> MemPair | None:
     if diff == 8:
         lo = c1.off
         r1, r2 = c1.reg, c2.reg
+
     elif diff == -8:
         lo = c2.off
         r1, r2 = c2.reg, c1.reg
+
     else:
         return None
+
     if not -512 <= lo <= 504 or (lo & 7) != 0:
         return None
+
     if not c1.is_store:
         # ARM64 ldp is UNPREDICTABLE when Rt == Rt2; c1 overwriting base invalidates c2's address.
         if c1.reg == c2.reg or c1.reg == c1.base:
             return None
+
     return MemPair(c1.is_store, c1.cls, r1, r2, c1.base, lo)
 
 
@@ -259,6 +283,7 @@ def pair_block(
         if not isinstance(item, Ins):
             k += 1
             continue
+
         c1 = _classify(item, fn, slot_fn)
         if c1 is None:
             k += 1
@@ -283,6 +308,7 @@ def pair_block(
                 wj = work[j]
                 if not isinstance(wj, Ins):
                     break
+
                 if j > k + 1:
                     c2 = _classify(wj, fn, slot_fn)
                     if c2 is not None and (mp := _make_pair(c1, c2)) is not None:
@@ -291,16 +317,19 @@ def pair_block(
                         changed = True
                         paired = True
                         break
+
                 # Can c1 sink past wj?
                 _, writes = _ins_rw(wj, fn)
                 if c1.base in writes or (c1.reg != XZR_REG and c1.reg in writes):
                     break
                 if _is_pure_reg_op(wj, fn):
                     continue
+
                 if c1.is_slot and (span := _slot_span(wj, slot_fn)) is not None:
                     _, off_m, sz_m = span
                     if off_m + sz_m <= c1.off or c1.off + 8 <= off_m:
                         continue
+
                 break
         else:
             # Hoisting load c2 from work[j] up past work[k+1..j-1] to pair with c1 at work[k].
@@ -311,6 +340,7 @@ def pair_block(
                 wj = work[j]
                 if not isinstance(wj, Ins):
                     break
+
                 if j > k + 1:
                     c2 = _classify(wj, fn, slot_fn)
                     if c2 is not None and (mp := _make_pair(c1, c2)) is not None:
@@ -324,35 +354,43 @@ def pair_block(
                                         if not (off_m + sz_m <= c2.off or c2.off + 8 <= off_m):
                                             slot_ok = False
                                             break
+
                             if slot_ok:
                                 work[k] = mp
                                 del work[j]
                                 changed = True
                                 paired = True
                                 break
+
                 # Can a future load c2 hoist past wj?
                 reads, writes = _ins_rw(wj, fn)
                 if c1.base in writes:
                     break
+
                 if _is_pure_reg_op(wj, fn):
                     mid_reads |= reads
                     mid_writes |= writes
                     continue
+
                 if (span := _slot_span(wj, slot_fn)) is not None:
                     is_wr, off_m, sz_m = span
                     if is_wr:
                         if not c1.is_slot:
                             break
                         mid_slot_writes.append((off_m, sz_m))
+
                     mid_reads |= reads
                     mid_writes |= writes
                     continue
+
                 if is_load(wj.op):
                     mid_reads |= reads
                     mid_writes |= writes
                     continue
+
                 break
 
         if not paired or not c1.is_store:
             k += 1
+
     return work if changed else None

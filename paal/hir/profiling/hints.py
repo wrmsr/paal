@@ -90,6 +90,7 @@ def _forms(code: types.CodeType) -> dict[int, str]:
     for copy in _rt.get_bytecode_copies(code):
         if len(copy) != len(canonical):
             continue
+
         for off in range(0, len(canonical), 2):
             op = copy[off]
             if op == canonical[off]:
@@ -99,6 +100,7 @@ def _forms(code: types.CodeType) -> dict[int, str]:
             if not form.startswith(names[canonical[off]] + '_'):
                 continue
             seen[off] = form if seen.get(off, form) == form else None
+
     return {off: form for off, form in seen.items() if form is not None}
 
 
@@ -112,9 +114,11 @@ def take(code: types.CodeType) -> Snapshot:
         decoded = decode(code, refuse_instrumented=True)
     except UnsupportedError:
         return {}
+
     forms = _forms(code)
     out: dict[int, tuple[type | None, ...]] = {}
     iters: list[int] = []
+
     # Track whether the instruction right before each GET_ITER is a CALL whose callee could already return an
     # iterator (`reversed(...)` -> range_iterator, `iter(...)` -> list/tuple/range_iterator), in which case
     # `FOR_ITER_{RANGE,LIST,TUPLE}` does NOT mean `GET_ITER` received a `range`/`list`/`tuple`.
@@ -124,9 +128,11 @@ def take(code: types.CodeType) -> Snapshot:
     for idx, instr in enumerate(instrs):
         name = instr.opinfo.name
         form = forms.get(instr.offset)
+
         if name == 'GET_ITER':
             iters.append(instr.offset)
             from_iter = False
+
             if idx > 0 and instrs[idx - 1].opinfo.name == 'CALL':
                 # Scan backwards a short window for a `LOAD_GLOBAL` of `reversed`/`iter` feeding this CALL.
                 for j in range(idx - 2, max(-1, idx - 12), -1):
@@ -136,15 +142,21 @@ def take(code: types.CodeType) -> Snapshot:
                         if 0 <= ni < len(names) and names[ni] in ('reversed', 'iter'):
                             from_iter = True
                             break
+
                     elif jn in ('GET_ITER', 'FOR_ITER', 'STORE_FAST'):
                         break
+
             iter_from_iter_call[instr.offset] = from_iter
+
         if form is None:
             continue
+
         if form in _OPERANDS:
             out[instr.offset] = _OPERANDS[form]
+
         elif form in _LOOPS and iters and not iter_from_iter_call.get(iters[-1]):
             out[iters[-1]] = _LOOPS[form]  # (the nearest GET_ITER before it: as the lifter pairs them)
+
     return out
 
 

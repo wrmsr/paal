@@ -29,14 +29,18 @@ def _protected_blocks(graph: Graph, order: ta.Sequence[Block]) -> set[Block]:
             if op.state is not None and op.state.callee is not None:
                 for cf in op.state.callee.chain():
                     kept.add(cf.resumed)
+
             if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                 kept.add(op.landing.entry)
+
         term = b.term
         if isinstance(term, Dispatch):
             kept.update(term.successors())
+
         elif isinstance(term, (Leave, ForIter)) and term.state is not None and term.state.callee is not None:
             for cf in term.state.callee.chain():
                 kept.add(cf.resumed)
+
     return kept
 
 
@@ -50,6 +54,7 @@ def _prune_preds(order: ta.Sequence[Block]) -> bool:
             for phi in b.phis:
                 phi.incoming = [phi.incoming[i] for i in keep]
             changed = True
+
     return changed
 
 
@@ -65,6 +70,7 @@ class SimplifyCfg(Pass):
             if not step:
                 break
             changed = True
+
         return changed
 
     @staticmethod
@@ -78,6 +84,7 @@ class SimplifyCfg(Pass):
             term = b.term
             if term is None or isinstance(term, Dispatch):
                 continue
+
             for succ in list(term.successors()):
                 if (
                         succ in protected or
@@ -87,6 +94,7 @@ class SimplifyCfg(Pass):
                         succ.term.target is succ
                 ):
                     continue
+
                 dest = succ.term.target
                 if dest.phis or b in dest.preds:
                     continue
@@ -117,6 +125,7 @@ class SimplifyCfg(Pass):
                     b.term is None
             ):
                 continue
+
             succs = b.term.successors()
             if any(a in s.preds for s in succs):
                 continue
@@ -124,10 +133,12 @@ class SimplifyCfg(Pass):
             a.term = b.term
             if not a.note and b.note:
                 a.note = b.note
+
             for s in succs:
                 for i, p in enumerate(s.preds):
                     if p is b:
                         s.preds[i] = a
+
             merged.add(b)
             changed = True
 

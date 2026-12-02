@@ -303,12 +303,15 @@ class Linkage:
             out.append('thread ')
         if self.common:
             out.append('common ')
+
         if self.section is not None:
             out.append(f'section {_quoted(self.section)} ')
             if self.section_flags is not None:
                 out.append(f'{_quoted(self.section_flags)} ')
+
         elif self.section_flags is not None:
             raise RenderError('section flags without a section')
+
         return ''.join(out)
 
 
@@ -403,6 +406,7 @@ class TypeDef(Record):
             if not self.variants:
                 raise RenderError('a union needs a variant')
             return head + '{ ' + ' '.join(body(v) for v in self.variants) + ' }'
+
         if len(self.variants) != 1:
             raise RenderError('a type that is not a union has one variant')
         return head + body(self.variants[0])
@@ -573,4 +577,5 @@ def render(records: ta.Iterable[Record]) -> str:
         lines.append('\t' + s if inside and not isinstance(r, Label) else s)
         if isinstance(r, _OPENS):
             inside = True
+
     return ''.join(s + '\n' for s in lines)

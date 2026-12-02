@@ -82,14 +82,18 @@ class Receivers(Probe[Receiver]):
                 return Receiver(MAX_RECEIVERS + 1)
             if w not in raw:
                 raw.append(w)
+
         if not raw:
             return Receiver(0)
+
         if len(raw) == 1:
             first = raw[0]
             if first & _ITSELF:
                 cls = look.type(first & ~_ITSELF)
                 return Receiver(1, type(cls) if cls is not None else None, itself=cls)
+
             return Receiver(1, look.type(first))
+
         if any(w & _ITSELF for w in raw):
             return Receiver(MAX_RECEIVERS + 1)  # (multiple classes, or a class and an instance: nothing to plan on)
         resolved = tuple(look.type(w) for w in raw)

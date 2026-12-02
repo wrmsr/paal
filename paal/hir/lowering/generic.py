@@ -221,12 +221,15 @@ def lower_generic(e: Emitter, op: Generic) -> MirValue | None:
     if shape is not None:
         _SHAPE_RULES[type(shape)](at, shape)
         return None
+
     if oi.name == 'LOAD_ATTR':
         if instr.oparg & 1:
             _load_method(at)
         else:
             _load_attr(at)
+
         return None
+
     env = _walk(at)
     if oi.control == 'branch':
         return env[oi.branch_flag]
@@ -256,7 +259,9 @@ def _walk(at: _At) -> dict[str, MirValue]:
                 raise TypeError(f'{oi.name}: two inputs named {name!r}')
             env[name] = at.load(base + off)
             input_slots[name] = base + off
+
         off += size
+
     output_slots: dict[str, int] = {}
     off = 0
     for slot in oi.outputs:
@@ -271,6 +276,7 @@ def _walk(at: _At) -> dict[str, MirValue]:
             # as the interpreter stores its result first - or nothing
             made = next((env[o] for o, i in output_slots.items() if i == index and o in env), None)
             at.store(made if made is not None else b.sr_null(), index)
+
         _step(at, step, env)
 
     if oi.terminator:
@@ -279,6 +285,7 @@ def _walk(at: _At) -> dict[str, MirValue]:
         for name, index in output_slots.items():
             at.store(env[name], index)
         e.set_sp(at.depth - n_in + oi.pushes(instr.oparg))
+
     return env
 
 
@@ -299,10 +306,13 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
 
     if isinstance(step, LoadLocal):
         env[step.out] = b.load(e.local_slot(_oparg(step.index, instr.oparg)), ty=Ty.L)
+
     elif isinstance(step, Null):
         env[step.out] = b.sr_null()
+
     elif isinstance(step, StoreLocal):
         b.store(env[step.ref], e.local_slot(_oparg(step.index, instr.oparg)), ty=Ty.L)
+
     elif isinstance(step, CheckLocalBound):
         index = _oparg(step.index, instr.oparg)
         unbound, bound = e.cont(cold=True), e.cont()
@@ -312,16 +322,19 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
         b.call(e.helper('paal_unbound_local'), [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.W, MirConst(index))], ty=None)
         b.jmp(at.raised())
         b.block(bound)
+
     elif type(step) in _SR_OPS:
         ref = env[check.not_none(getattr(step, 'ref', None) or getattr(step, 'obj', None))]
         res = getattr(b, _SR_OPS[type(step)])(ref)
         if res is not None:
             env[getattr(step, 'out')] = res  # noqa: B009
+
     elif isinstance(step, (LeafCall, LeafCallTable)):
         if isinstance(step, LeafCall):
             fn: MirValue = e.helper(step.sym)
         else:
             fn = b.load(e.fn(e.address(step.table) + _oparg(step.index, instr.oparg) * 8), ty=Ty.L)
+
         args = [operand(a) for a in step.args]
         if step.may_error:
             at.may_fail()
@@ -330,6 +343,7 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
             env[step.out] = res
         if step.may_error:
             at.must(check.not_none(res))
+
     elif isinstance(step, LeafCallInt):
         # (a C int: negative is the error; 0 or 1 goes on to a BoolFromInt. What it took is given up by a later
         # step, where it did not fail)
@@ -342,13 +356,16 @@ def _step(at: _At, step: Intrinsic, env: dict[str, MirValue]) -> None:
             ok = e.cont()
             b.jnz(b.cmp('csltw', code, 0, ty=Ty.W), at.raised(), ok)
             b.block(ok)
+
     elif isinstance(step, Identity):
         env[step.out] = b.cmp('ceql', env[step.left], env[step.right], ty=Ty.W)
+
     elif isinstance(step, BoolFromInt):
         flag = b.cmp('cnew', env[step.flag], 0, ty=Ty.W)
         if step.invert is not None and _oparg(step.invert, instr.oparg) & 1:
             flag = b.cmp('ceqw', flag, 0, ty=Ty.W)
         env[step.out] = e.bool_ref(flag)
+
     else:
         raise TypeError(step)
 
@@ -453,6 +470,7 @@ def _compare(at: _At, shape: CompareOp) -> None:
         e.set_sp(base + 1)
         b.jmp(done)
         b.block(general, cold=True)
+
     at.may_fail()
     res_o = check.not_none(b.call(
         e.helper('PyObject_RichCompare'), [(Ty.L, left), (Ty.L, right), (Ty.W, MirConst(oparg >> 5))], ty=Ty.L))
@@ -471,6 +489,7 @@ def _compare(at: _At, shape: CompareOp) -> None:
         res = e.bool_ref(b.cmp('cnew', truth, 0, ty=Ty.W))
     else:
         res = b.sr_steal(res_o)
+
     at.store(res, base)
     e.set_sp(base + 1)
     if done is not None:
@@ -520,6 +539,7 @@ def _unpack(at: _At, shape: UnpackSequence) -> None:
         e.set_sp(base + oparg)
         b.jmp(done)
         b.block(generic, cold=True)
+
     seq_o = b.sr_as_obj_steal(seq_ref)
     at.may_fail(base)  # (taken: the window is not the frame's yet)
     res = check.not_none(b.call(

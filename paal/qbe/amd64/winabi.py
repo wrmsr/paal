@@ -172,9 +172,11 @@ def amd64_winabi_retregs(r: Ref, p: list[int] | None) -> int:
         b |= 1 << RAX
     else:
         b |= 1 << XMM0
+
     if p is not None:
         p[0] = num_int_returns
         p[1] = num_float_returns
+
     return b
 
 
@@ -202,6 +204,7 @@ def amd64_winabi_argregs(r: Ref, p: list[int] | None) -> int:
         # they're not contiguous.
         p[0] = popcnt(int_passed)
         p[1] = popcnt(float_passed)
+
     return b
 
 
@@ -273,6 +276,7 @@ def _assign_register_or_stack(
         reg_usage.regs_passed[int(is_float)][reg_usage.num_regs_passed] = True
         reg_usage.num_regs_passed += 1
         arg.style = _APS_COPY_AND_POINTER_IN_REGISTER if by_copy else _APS_REGISTER
+
     reg_usage.num_named_args_passed += 1
 
 
@@ -298,6 +302,7 @@ def _find_end_of_func_parameters(start_block: Blk) -> int:
     for i in range(start_block.nins):
         if not is_par(start_block.ins[i].op):
             return i
+
     return start_block.nins
 
 
@@ -326,6 +331,7 @@ class _Amd64WinabiAbi:
                 arg.cls = instr.cls
                 arg.align = 3
                 arg.size = 8
+
             elif instr.op in (O.argc, O.parc):
                 typ_index = instr.arg[0].val
                 type_ = self._ctx.typ[typ_index]
@@ -336,14 +342,17 @@ class _Amd64WinabiAbi:
                     arg.cls = KW
                 arg.align = 3
                 arg.size = type_.size
+
             elif instr.op == O.arge:
                 env = instr.arg[0]
                 arg.style = _APS_ENV_TAG
                 reg_usage.has_env = True
+
             elif instr.op == O.pare:
                 env = instr.to
                 arg.style = _APS_ENV_TAG
                 reg_usage.has_env = True
+
             elif instr.op == O.argv:
                 reg_usage.is_varargs_call = True
                 arg.style = _APS_VARARGS_TAG
@@ -374,6 +383,7 @@ class _Amd64WinabiAbi:
             if not is_arg(ins[past].op):
                 break
             past -= 1
+
         earliest = past + 1
 
         call_instr = ins[call_idx]
@@ -393,6 +403,7 @@ class _Amd64WinabiAbi:
             if is_struct_return:
                 _assign_register_or_stack(reg_usage, ret_arg_class, is_float=False, by_copy=True)
             ret_arg_class.size = ret_type.size
+
         env = self._classify_arguments(reg_usage, ins, earliest, call_idx, arg_classes)
 
         # We now know which arguments are on the stack and which are in registers, so we can allocate the correct amount
@@ -405,8 +416,10 @@ class _Amd64WinabiAbi:
                 if arg.align > 4:
                     err(self._ctx, 'win abi cannot pass alignments > 16')
                 stack_usage += arg.size
+
             elif arg.style == _APS_COPY_AND_POINTER_ON_STACK:
                 stack_usage += 8
+
         stack_usage = _align_up(stack_usage, 16)
 
         # Note that here we're logically 'after' the call (due to emitting instructions in reverse order), so we're
@@ -432,10 +445,12 @@ class _Amd64WinabiAbi:
                 emit(self._ctx, O.storel, 0, R, copy, call_instr.to)
                 emit(self._ctx, O.copy, KL, copy, TMP(RAX), R)
                 reg_usage.rax_returned = True
+
             elif _is_integer_type(call_instr.cls):
                 # Only a basic type returned from the call, integer.
                 emit(self._ctx, O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
                 reg_usage.rax_returned = True
+
             else:
                 # Basic type, floating point.
                 emit(self._ctx, O.copy, call_instr.cls, call_instr.to, TMP(XMM0), R)
@@ -476,6 +491,7 @@ class _Amd64WinabiAbi:
                     emit(self._ctx, O.load, arg.cls, into, instr.arg[1], R)
                 else:
                     emit(self._ctx, O.copy, instr.cls, into, instr.arg[0], R)
+
             elif arg.style == _APS_INLINE_ON_STACK:
                 slot = new_tmp(self._ctx, 'abi.off', KL, func)
                 if instr.op == O.argc:
@@ -487,8 +503,10 @@ class _Amd64WinabiAbi:
                 else:
                     # Stash the value into the stack slot.
                     emit(self._ctx, O.storel, 0, R, instr.arg[0], slot)
+
                 emit(self._ctx, O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
                 slot_offset += arg.size
+
             elif arg.style in (_APS_COPY_AND_POINTER_IN_REGISTER, _APS_COPY_AND_POINTER_ON_STACK):
                 # Alloca a space to copy into, and blit the value from the instr to the copied location.
                 copy_ref = new_tmp(self._ctx, 'abi.copy', KL, func)
@@ -507,9 +525,11 @@ class _Amd64WinabiAbi:
                     emit(self._ctx, O.storel, 0, R, copy_ref, slot)
                     emit(self._ctx, O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
                     slot_offset += 8
+
             elif arg.style in (_APS_ENV_TAG, _APS_VARARGS_TAG):
                 # Nothing to do here, see right before the call for reg dupe.
                 pass
+
             else:
                 die('unreachable')
 
@@ -546,6 +566,7 @@ class _Amd64WinabiAbi:
                 emit(self._ctx, O.blit0, 0, R, ret_arg, func.retr)
             else:
                 emit(self._ctx, O.load, KL, TMP(RAX), ret_arg, R)
+
             reg_usage.rax_returned = True
         else:
             k = jmp_type - J.retw
@@ -555,6 +576,7 @@ class _Amd64WinabiAbi:
             else:
                 emit(self._ctx, O.copy, k, TMP(XMM0), ret_arg, R)
                 reg_usage.xmm0_returned = True
+
         block.jmp.arg = CALL(_register_usage_to_call_arg_value(reg_usage))
 
     def _lower_vastart(
@@ -606,14 +628,18 @@ class _Amd64WinabiAbi:
                 instr = block.ins[idx]
                 if instr.op == O.call:
                     idx = self._lower_call(func, block, block.ins, idx, pextra_alloc)
+
                 elif instr.op == O.vastart:
                     self._lower_vastart(func, param_reg_usage, instr.arg[0])
                     idx -= 1
+
                 elif instr.op == O.vaarg:
                     self._lower_vaarg(func, instr)
                     idx -= 1
+
                 elif is_arg(instr.op):
                     die('unreachable')
+
                 else:
                     emiti(self._ctx, instr)
                     idx -= 1
@@ -648,6 +674,7 @@ class _Amd64WinabiAbi:
                 emit(self._ctx, O.copy, KL, ret_ref, TMP(RCX), R)
                 func.retr = ret_ref
                 reg_counter += 1
+
         env = self._classify_arguments(reg_usage, start_block.ins, 0, end_of_params, arg_classes)
         func.reg = amd64_winabi_argregs(CALL(_register_usage_to_call_arg_value(reg_usage)), None)
 
@@ -659,6 +686,7 @@ class _Amd64WinabiAbi:
             if arg.style == _APS_REGISTER:
                 from_ = _register_for_arg(arg.cls, reg_counter)
                 reg_counter += 1
+
                 # If it's a struct at the IL level, we need to copy the register into an alloca so we have something
                 # to point at (same for InlineOnStack).
                 if instr.op == O.parc:
@@ -668,6 +696,7 @@ class _Amd64WinabiAbi:
                     emit(self._ctx, O.alloc8, KL, instr.to, get_con(arg.size, func), R)
                 else:
                     emit(self._ctx, O.copy, instr.cls, instr.to, from_, R)
+
             elif arg.style == _APS_INLINE_ON_STACK:
                 if instr.op == O.parc:
                     arg.ref = new_tmp(self._ctx, 'abi', KL, func)
@@ -676,17 +705,22 @@ class _Amd64WinabiAbi:
                     emit(self._ctx, O.alloc8, KL, instr.to, get_con(arg.size, func), R)
                 else:
                     emit(self._ctx, O.copy, KL, instr.to, SLOT(-slot_offset), R)
+
                 slot_offset += 2
+
             elif arg.style == _APS_COPY_AND_POINTER_ON_STACK:
                 emit(self._ctx, O.load, KL, instr.to, SLOT(-slot_offset), R)
                 slot_offset += 2
+
             elif arg.style == _APS_COPY_AND_POINTER_IN_REGISTER:
                 # Because this has to be a copy (that we own), it is sufficient to just copy the register to the target.
                 from_ = _register_for_arg(KL, reg_counter)
                 reg_counter += 1
                 emit(self._ctx, O.copy, KL, instr.to, from_, R)
+
             elif arg.style == _APS_ENV_TAG:
                 pass
+
             else:
                 die('unreachable')
 
@@ -718,6 +752,7 @@ class _Amd64WinabiAbi:
         while b is not None:
             self._lower_args_for_block(func, b, param_reg_usage, extra_alloc)
             b = b.link
+
         self._lower_args_for_block(func, nn(func.start), param_reg_usage, extra_alloc)
 
         if self._ctx.debug['A']:

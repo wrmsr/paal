@@ -196,12 +196,14 @@ def is_frameless_op_allowed(
         return False
     if isinstance(op, LoadStack):
         return _is_viter_load_stack(block, op)
+
     if isinstance(op, Compare):
         return (
             op.identity_side in (0, 1) and op.as_bool and op.op in (2, 3) and
             op.rep is Rep.BOOL and not op.observed and
             op.state is not None and op.state.callee is None
         )
+
     if isinstance(op, CallBuiltin):
         return op.sure and not op.observed and op.kind in _FRAMELESS_BUILTINS
     if isinstance(op, CallC) and not op.pure:
@@ -210,6 +212,7 @@ def is_frameless_op_allowed(
         return False
     if isinstance(op, StoreField) and not (op.fresh or op.keeps):
         return False
+
     if isinstance(op, CallKnown):
         total = op.instr.oparg + (1 if op.has_self else 0)
         if op.await_coro:
@@ -218,16 +221,19 @@ def is_frameless_op_allowed(
             if self_code_addr and op.code_addr != self_code_addr and _rt.state_frameless_status(op.state_addr) != 1:
                 return False
             return True
+
         if not (op.exact and not op.is_generator and op.self_known and 0 <= total <= FRAMELESS_MAX_ARGS):
             return False
         if self_code_addr and op.code_addr != self_code_addr and _rt.state_frameless_status(op.state_addr) != 1:
             return False
+
     if isinstance(op, CallBound):
         nparams = len(op.args) - 1
         if op.ctor or not (0 <= nparams <= FRAMELESS_MAX_ARGS):
             return False
         if self_state_addr and op.state_addr != self_state_addr and _rt.state_frameless_status(op.state_addr) != 1:
             return False
+
     return True
 
 
@@ -257,6 +263,7 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
         if isinstance(term, Dispatch):
             if term.resumes:
                 return False
+
         elif isinstance(term, ForIter):
             if (
                     term.state.callee is not None or
@@ -267,6 +274,7 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
                     )
             ):
                 return False
+
         elif not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
             return False
 
@@ -279,9 +287,12 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
                     states.append(op.state)
                     bailed_raise = True
                     break
+
                 return False
+
             if op.state is not None:
                 states.append(op.state)
+
         if not bailed_raise and isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
             states.append(term.state)
 
@@ -290,6 +301,7 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
                 for cf in st.callee.chain():
                     if cf.ctor_inst is not None or cf.push_null or cf.discard_result:
                         return False
+
     return True
 
 
@@ -311,6 +323,7 @@ def reachable_from(start: Block) -> list[Block]:
                 stack.append((nxt, 0))
         else:
             post.append(blk)
+
     post.reverse()
     return post
 
@@ -332,6 +345,7 @@ def is_reachable_const_none(val: Value, reachable_set: set[Block], phi_owner: di
         seen_edge = True
         if not (isinstance(inc, Const) and inc.obj is None):
             return False
+
     return seen_edge
 
 
@@ -361,6 +375,7 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
     root_term = graph.entry.term
     if not isinstance(root_term, Dispatch):
         return None
+
     coro_start: Block | None = None
     for rp in root_term.resumes:
         if rp.offset == 2:
@@ -368,33 +383,41 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
             break
     if coro_start is None or len(coro_start.ops) < 2:
         return None
+
     op0, op1 = coro_start.ops[0], coro_start.ops[1]
     if not (isinstance(op0, LoadStack) and op0.depth == 0 and isinstance(op1, Release) and op1.args == [op0]):
         return None
+
     order = reachable_from(coro_start)
     if len(order) > FRAMELESS_MAX_BLOCKS:
         return None
+
     rset = set(order)
     phi_owner: dict[Phi, Block] = {phi: blk for blk in order for phi in blk.phis}
     self_code_addr = id(code)
     self_state_addr = _rt.code_state_addr(code)
+
     for blk in order:
         term = blk.term
         if not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
             return None
+
         start_i = 2 if blk is coro_start else 0
         for op in blk.ops[start_i:]:
             if isinstance(op, _IMPURE_CORO_OPS):
                 return None
+
             if isinstance(op, Release) and not op.quiet:
                 if not all(is_reachable_const_none(a, rset, phi_owner) for a in op.args):
                     return None
+
             if isinstance(op, CallKnown) and not op.await_coro:
                 return None
             if not is_frameless_op_allowed(op, self_code_addr=self_code_addr, self_state_addr=self_state_addr):
                 return None
             if (st := op.state) is not None and st.callee is not None:
                 return None
+
     return coro_start
 
 
@@ -456,15 +479,20 @@ class FramelessHelper:
                             if st.callee is not None:
                                 for cf in st.callee.chain():
                                     max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
+
                         bailed_raise = True
                         break
+
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     written.add(op.index)
+
                 elif isinstance(op, CopyFreeVars):
                     for idx in range(op.base, op.base + op.count):
                         written.add(idx)
+
                 elif isinstance(op, LoadStack):
                     stack_depths.add(lo.nlp + op.depth)
+
                 if (st := op.state) is not None:
                     for idx, _ in st.pending:
                         written.add(idx)
@@ -472,11 +500,13 @@ class FramelessHelper:
                     if st.callee is not None:
                         for cf in st.callee.chain():
                             max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
+
             term = blk.term
             if isinstance(term, ForIter) and term.state.callee is None and term.state.stack and isinstance(
                     term.state.stack[-1].value, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
             ):
                 stack_depths.add(lo.nlp + term.instr.stack_depth)
+
             if not bailed_raise and isinstance(term, (Leave, Raise, ForIter)) and (st := term.state) is not None:
                 for idx, _ in st.pending:
                     written.add(idx)
@@ -588,10 +618,12 @@ class FramelessHelper:
     def _pack_value(self, v: Value, temps: list[MirValue]) -> MirValue:
         lo = self._lo
         b = lo.b
+
         if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             ref = lo.materialize_virtual(v)
             temps.append(ref)
             return ref
+
         if isinstance(v, VirtualSeqIter):
             raw_seq = lo.val(v.args[0])
             idx = b.load(lo._viter_idx[v], ty=Ty.L)  # noqa: SLF001
@@ -605,12 +637,14 @@ class FramelessHelper:
             else:
                 helper = 'paal_make_rev_iter_steal' if v.reverse else 'paal_make_seq_iter_steal'
                 it = check.not_none(b.call(lo.helper(helper), [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx)], ty=Ty.L))
+
             ok = lo.cont(cold=True)
             b.jnz_nonnull(it, ok, lo.oom())
             b.block(ok, cold=True)
             ref = b.sr_steal(it)
             temps.append(ref)
             return ref
+
         if isinstance(v, VirtualEnumIter):
             raw_seq = lo.val(v.args[0])
             idx = b.load(lo._viter_idx[v], ty=Ty.L)  # noqa: SLF001
@@ -622,6 +656,7 @@ class FramelessHelper:
             ref = b.sr_steal(it)
             temps.append(ref)
             return ref
+
         if isinstance(v, VirtualDictIter):
             raw_d = lo.val(v.args[0])
             pos = b.load(lo._vdict_pos[v], ty=Ty.L)  # noqa: SLF001
@@ -639,6 +674,7 @@ class FramelessHelper:
             ref = b.sr_steal(it)
             temps.append(ref)
             return ref
+
         if isinstance(v, VirtualTupleIter):
             idx = b.load(lo._viter_idx[v], ty=Ty.L)  # noqa: SLF001
             if v.args:
@@ -648,6 +684,7 @@ class FramelessHelper:
                 sc_arg: MirValue = scratch
             else:
                 sc_arg = MirConst(0)
+
             tup = check.not_none(b.call(
                 lo.helper('ll_make_tuple_steal'),
                 [(Ty.L, sc_arg), (Ty.L, MirConst(len(v.args))), (Ty.L, b.tid)],
@@ -664,6 +701,7 @@ class FramelessHelper:
             ref = b.sr_steal(it)
             temps.append(ref)
             return ref
+
         if isinstance(v, VirtualRangeIter):
             cur = b.load(lo._vrange_cur[v], ty=Ty.L)  # noqa: SLF001
             rem = b.load(lo._vrange_rem[v], ty=Ty.L)  # noqa: SLF001
@@ -680,10 +718,12 @@ class FramelessHelper:
             ref = b.sr_steal(it)
             temps.append(ref)
             return ref
+
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             ref = b.sr_steal(lo.box(lo.val(v), v.rep))
             temps.append(ref)
             return ref
+
         if v.rep is Rep.BOOL:
             return lo.bool_ref(lo.val(v))
         if isinstance(v, Null):
@@ -705,16 +745,20 @@ class FramelessHelper:
         buf = self.deopt_buf
         temps: list[MirValue] = []
         at = 0
+
         for v in cf.locals:
             if v is None:
                 b.store(b.sr_null(), b.add(buf, 8 * at), ty=Ty.L)
             else:
                 b.store(self._pack_value(v, temps), b.add(buf, 8 * at), ty=Ty.L)
+
             at += 1
+
         stk = cf.stack[:len(cf.stack) - pop_stack] if pop_stack else cf.stack
         for entry in stk:
             b.store(self._pack_value(entry.value, temps), b.add(buf, 8 * at), ty=Ty.L)
             at += 1
+
         shape = len(cf.locals) | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
         b.call(
             lo.helper('paal_hir_frameless_push_deopt'),
@@ -752,13 +796,16 @@ class FramelessHelper:
                 b.store(objects[idx], b.add(buf, 8 * idx), ty=Ty.L)
             else:
                 b.store(self.load_local(idx), b.add(buf, 8 * idx), ty=Ty.L)
+
         stk = state.stack[:len(state.stack) - pop_stack] if pop_stack else state.stack
         for depth, entry in enumerate(stk):
             if entry.local is not None:
                 ref: MirValue = b.sr_borrow(objects[entry.local])
             else:
                 ref = self._pack_value(entry.value, temps)
+
             b.store(ref, b.add(buf, 8 * (lo.nlp + depth)), ty=Ty.L)
+
         shape = lo.nlp | (len(stk) << 16) | (offset << 32) | ((1 << 63) if is_leaf else 0)
         b.call(
             lo.helper('paal_hir_frameless_push_deopt'),
@@ -805,6 +852,7 @@ class FramelessHelper:
                     b.sr_xclose(lo.val(v.args[0]))
                     if v.obj_owned:
                         b.sr_xclose(lo.val(v.args[1]))
+
                 elif (
                         entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
                         v.owned_mask and id(v) not in seen_vr
@@ -813,17 +861,20 @@ class FramelessHelper:
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+
                 elif (
                         entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
                         not isinstance(v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord))
                 ):
                     b.sr_xclose(lo.val(v))
+
             for _, v in state.pending:
                 if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
                     seen_vr.add(id(v))
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+
             for v in state.drops:
                 b.sr_xclose(lo.val(v))
             if pending_drop is not None:
@@ -855,9 +906,11 @@ class FramelessHelper:
                     pending_drop=b.sr_null(),
                     pop_stack=0,
                 )
+
             elif state.callee is not None:
                 chain = state.callee.chain()
                 outermost = chain[0]
+
                 # Push innermost -> outermost callee, then self (paal_hir_frameless_finish pops outermost first).
                 for rev_i, cf in enumerate(reversed(chain)):
                     cf_leaf = is_leaf and rev_i == 0
@@ -871,6 +924,7 @@ class FramelessHelper:
                         cf_next = cf.next_offset
                         cf_drop = b.sr_null()
                         cf_pop = 0
+
                     self._pack_and_push_callee(
                         cf,
                         cf_off,
@@ -879,6 +933,7 @@ class FramelessHelper:
                         pending_drop=cf_drop,
                         pop_stack=cf_pop,
                     )
+
                 self._pack_and_push_self(
                     state,
                     state.instr.offset,
@@ -887,6 +942,7 @@ class FramelessHelper:
                     pending_drop=b.sr_null(),
                     pop_stack=outermost.window,
                 )
+
             else:
                 self_off = offset if offset is not None else state.instr.resume_offset
                 self._pack_and_push_self(
@@ -914,6 +970,7 @@ class FramelessHelper:
                 for k, a in enumerate(v.args[1:]):
                     if (v.owned_mask & (1 << k)) and id(a) not in drop_ids:
                         b.sr_xclose(lo.val(a))
+
         for entry in stack_to_close:
             v = entry.value
             if isinstance(v, VirtualBoundMethod):
@@ -921,6 +978,7 @@ class FramelessHelper:
                     b.sr_xclose(lo.val(v.args[0]))
                 if v.obj_owned and id(v.args[1]) not in drop_ids:
                     b.sr_xclose(lo.val(v.args[1]))
+
             elif (
                     entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
                     v.owned_mask and id(v) not in seen_vr_n
@@ -929,6 +987,7 @@ class FramelessHelper:
                 for k, a in enumerate(v.args[1:]):
                     if (v.owned_mask & (1 << k)) and id(a) not in drop_ids:
                         b.sr_xclose(lo.val(a))
+
             elif (
                     entry.owned and not entry.dup and
                     isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)) and id(v) not in seen_viter
@@ -936,11 +995,13 @@ class FramelessHelper:
                 seen_viter.add(id(v))
                 if id(v.args[0]) not in drop_ids:
                     b.sr_xclose(lo.val(v.args[0]))
+
             elif entry.owned and not entry.dup and isinstance(v, VirtualTupleIter) and id(v) not in seen_viter:
                 seen_viter.add(id(v))
                 for a in v.args:
                     if id(a) not in drop_ids:
                         b.sr_xclose(lo.val(a))
+
             elif (
                     entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
                     id(v) not in drop_ids and

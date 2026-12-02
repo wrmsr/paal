@@ -175,6 +175,7 @@ class _Rega:
             s = self._tmp[t].slot
             check(s != -1, 'should have spilled')
             return SLOT(s)
+
         return TMP(r)
 
     def _radd(self, m: _RMap, t: int, r: int) -> None:
@@ -201,6 +202,7 @@ class _Rega:
             if not (rmask >> t) & 1:
                 check(False)
             return TMP(t)
+
         r_cur = m.tr.get(t)
         if r_cur is not None:
             return TMP(r_cur)
@@ -209,6 +211,7 @@ class _Rega:
         # (a register, where it is one: `visit` and a hint's `r` are -1 or a register, of this class)
         if r == -1 or (rmask >> r) & 1:
             r = self._hint(t)
+
         # The registers something else takes at some point of this temporary's life (the spiller's record: every
         # caller-save register, for one that lives across a call; an argument register while a call's arguments
         # are set up). QBE looked at these only when the hinted register was busy. But a hint is where the value
@@ -224,6 +227,7 @@ class _Rega:
             else:
                 r0 = self._fpr0
                 r1 = self._fpr1
+
             regs = avoid | rmask
             for rr in range(r0, r1):
                 if not (regs >> rr) & 1:
@@ -233,11 +237,13 @@ class _Rega:
                 if r == -1 or (rmask >> r) & 1:
                     if try_:
                         return R
+
                     for r in range(r0, r1):
                         if not (rmask >> r) & 1:
                             break
                     else:
                         return die('no more regs')
+
         self._radd(m, t, r)
         self._sethint(t, r)
         tmp[t].visit = r
@@ -265,6 +271,7 @@ class _Rega:
         for t, r in m.tr.items():
             if t >= TMP0:
                 sys.stderr.write(f' ({self._tmp[t].name}, R{r})')
+
         sys.stderr.write('\n')
 
     def _pmadd(self, src: Ref, dst: Ref, k: int) -> None:
@@ -277,6 +284,7 @@ class _Rega:
         if req(self._pm[i].src, self._pm[i].dst):
             status[i] = _MOVED
             return -1
+
         check(kbase(self._pm[i].cls) == kbase(k[0]))
         k[0] |= self._pm[i].cls  # (Kw|Kl) == Kl and (Ks|Kd) == Kd
         for j in range(len(self._pm)):  # noqa: B007
@@ -284,6 +292,7 @@ class _Rega:
                 break
         else:
             j = len(self._pm)
+
         s = _MOVED if j == len(self._pm) else status[j]
         if s == _MOVING:
             # On 3-address RISC targets (arm64/rv64), O.swap expands to 3 movs via ip0, so a k-cycle (k >= 3)
@@ -297,7 +306,9 @@ class _Rega:
                         if req(self._pm[nxt].dst, self._pm[u].src):
                             u = nxt
                             break
+
                     cyc.append(u)
+
                 if len(cyc) >= 3:
                     bank = self._gpr_mask if kbase(k[0]) == 0 else self._fpr_mask
                     avail = (self._regu | self._rsave_mask) & bank & ~live_regs
@@ -312,25 +323,33 @@ class _Rega:
                         for u in cyc:
                             status[u] = _MOVED
                         return -(j + 2)
+
             c = j  # start of cycle
             emit(self._ctx, O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
+
         elif s == _TO_MOVE:
             status[i] = _MOVING
             c = self._pmrec(status, j, k, live_regs)
             if c <= -2:
                 # Cycle already emitted via a scratch register; unwind silently until its entry node.
                 return -1 if c == -(i + 2) else c
+
             if c == i:
                 c = -1  # end of cycle
+
             elif c != -1:
                 emit(self._ctx, O.swap, k[0], R, self._pm[i].src, self._pm[i].dst)
+
             else:
                 emit(self._ctx, O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
+
         elif s == _MOVED:
             c = -1
             emit(self._ctx, O.copy, self._pm[i].cls, self._pm[i].dst, self._pm[i].src, R)
+
         else:
             c = die('unreachable')
+
         status[i] = _MOVED
         return c
 
@@ -341,6 +360,7 @@ class _Rega:
                 used |= 1 << pm.src.val
             if pm.dst.type == RTMP and 0 < pm.dst.val < TMP0:
                 used |= 1 << pm.dst.val
+
         status = [_TO_MOVE] * len(self._pm)
         for i in range(len(self._pm)):
             if status[i] == _TO_MOVE:
@@ -357,6 +377,7 @@ class _Rega:
             m.rmask |= 1 << r
             self._ralloc(m, t)
             m.rmask &= ~(1 << r)
+
         t = r if to_r else to.val
         self._radd(m, t, r)
 
@@ -376,6 +397,7 @@ class _Rega:
             self._move(ins.arg[0].val, ins.to, m)
             if not (i != 0 and self._regcpy(b.ins[i - 1])):
                 break
+
         check(m0_n <= len(m.tr))
         if i != 0 and b.ins[i - 1].op == O.call:
             def_ = nn(t_.retregs)(b.ins[i - 1].arg[1], None) | t_.rglob
@@ -390,8 +412,10 @@ class _Rega:
             r = m0_tr.get(t, -1)
             if r != -1:
                 self._pmadd(TMP(r1), TMP(r), tmp[t].cls)
+
             elif s != -1:
                 self._pmadd(TMP(r1), SLOT(s), tmp[t].cls)
+
         for ip in range(i, i1):
             ins = b.ins[ip]
             if not req(ins.to, R):
@@ -399,6 +423,7 @@ class _Rega:
             r = ins.arg[0].val
             if r not in m.tr:
                 self._radd(m, r, r)
+
         self._pmgen(m.rmask | m0_rmask)
         return i
 
@@ -411,6 +436,7 @@ class _Rega:
             rs[p] = r
         else:
             rs.append(r)
+
         i = p
         while i > 0 and self._prio1(r.get(), rs[i - 1].get()):
             rs[i] = rs[i - 1]
@@ -437,8 +463,10 @@ class _Rega:
         if len(succs) == 2:
             if succs[0] is succs[1]:
                 del succs[1]
+
             elif (succs[1].name.endswith('.cold'), -succs[1].loop) < (succs[0].name.endswith('.cold'), -succs[0].loop):
                 succs.reverse()
+
         tmp = self._tmp
         cur_tr = cur.tr
         out = b.out
@@ -455,8 +483,11 @@ class _Rega:
                             if rtype(src) == RTMP and src.val >= TMP0 and src.val not in cur_tr and out.has(src.val):
                                 self._radd(cur, src.val, r)
                                 tmp[src.val].visit = r
+
                             break
+
                 p = p.link
+
             for t, r in m_tr.items():
                 if t >= TMP0 and t not in cur_tr and out.has(t) and not (cur.rmask >> r) & 1:
                     self._radd(cur, t, r)
@@ -489,6 +520,7 @@ class _Rega:
             self._tmp[t].hint.r = t if t < TMP0 else -1
             self._tmp[t].hint.w = self._loop
             self._tmp[t].visit = -1
+
         blk = sorted(iter_blks(fn), key=self._carve)
         done = [False] * fn.nblk
         b0 = nn(fn.start)
@@ -514,10 +546,12 @@ class _Rega:
                     rl[j] = rl[j - 1]
                     rl[j - 1] = t
                     j -= 1
+
             for r in b.out:
                 if r >= TMP0:
                     break
                 self._radd(cur, r, r)
+
             self._seed(b, cur, beg, done)
             for t in rl:
                 self._ralloctry(cur, t, True)
@@ -532,6 +566,7 @@ class _Rega:
                 if rtype(p.to) == RTMP:
                     b.in_.clr(p.to.val)
                 p = p.link
+
             self._rcopy(beg[n], cur)
             done[n] = True
 
@@ -562,14 +597,17 @@ class _Rega:
                         if x == -1:  # spilled
                             continue
                         rl2[r] = x if (not rl2[r] or rl2[r] == x) else -1
+
                     if rl2[r] == 0:
                         rl2[r] = -1
+
                 p = p.link
 
             # process non-phis temporaries
             for t, r in m_tr.items():
                 if rl2[r] or t < TMP0:  # TODO, remove this
                     continue
+
                 for pb in s.pred:
                     if ignore_cold and pb.name.endswith('.cold'):
                         continue
@@ -577,6 +615,7 @@ class _Rega:
                     if x == -1:  # spilled
                         continue
                     rl2[r] = x if (not rl2[r] or rl2[r] == x) else -1
+
                 if rl2[r] == 0:
                     rl2[r] = -1
 
@@ -588,6 +627,7 @@ class _Rega:
                     self._pmadd(TMP(x), TMP(r), self._tmp[t].cls)
                     m_tr[t] = x
                     m.rmask |= 1 << x
+
             self._ctx.curi = 0
             self._pmgen(m.rmask)
             j = -self._ctx.curi
@@ -604,6 +644,7 @@ class _Rega:
                 self._mdump(beg[n])
                 sys.stderr.write('\t           end')
                 self._mdump(end[n])
+
             sys.stderr.write('\n')
 
         # 4. emit remaining copies in new blocks
@@ -627,20 +668,25 @@ class _Rega:
                             skip = True
                         else:
                             dst = TMP(r)
+
                     if not skip:
                         u = 0
                         while p.blk[u] is not b:
                             u += 1
                             check(u < p.narg)
+
                         src = p.arg[u]
                         if rtype(src) == RTMP:
                             src = self._rref(end[b.id], src.val)
                         self._pmadd(src, dst, p.cls)
+
                     p = p.link
+
                 for t in s.in_.iter_from(TMP0):
                     src = self._rref(end[b.id], t)
                     dst = self._rref(beg[s.id], t)
                     self._pmadd(src, dst, self._tmp[t].cls)
+
                 extra = cold_spills.get((b.id, s.id)) if cold_spills else None
                 self._ctx.curi = 0
                 self._pmgen(end[b.id].rmask | beg[s.id].rmask)
@@ -653,6 +699,7 @@ class _Rega:
                         check(r != -1, 'cold-sunk spill temp not in register at hot->cold edge')
                         t_obj = self._tmp[tid]
                         edge_ins.append(Ins(O.storew + t_obj.cls, 0, R, [TMP(r), SLOT(t_obj.slot)]))
+
                 if self._ctx.curi != 0:
                     edge_ins.extend(self._ctx.get_ins())
                 b1 = new_blk(fn)
@@ -674,10 +721,13 @@ class _Rega:
                     b.s1 = b1
                 else:
                     b.s2 = b1
+
             if b.link is None:
                 b.link = blist
                 break
+
             b = b.link
+
         for b in iter_blks(fn):
             b.phi = None
         fn.reg = self._regu
@@ -716,23 +766,27 @@ class _Rega:
                 for rsv in t_.rsave:
                     if not ((rs >> rsv) & 1):
                         self._rfree(cur, rsv)
+
             elif op == copy and a0.type == RTMP and 0 < a0.val < TMP0:  # _regcpy(i)
                 ctx.curi += 1
                 idx = self._dopm(b, idx, cur)
                 self._stmov += ipos + 1 - ctx.curi
                 continue
+
             else:
                 to = i.to
                 r = to.val
                 if to.type == RTMP:
                     if op == copy and 0 < r < TMP0 and a0.type == RTMP and a0.val != 0:  # is_reg(i.to), a temp copied
                         self._sethint(a0.val, r)
+
                     if r != 0 and not (r < TMP0 and ((rglob >> r) & 1)):  # not req(i.to, R)
                         rf = self._rfree(cur, r)
                         if rf == -1:
                             check(not r < TMP0)  # not is_reg(i.to)
                             ctx.curi += 1
                             continue
+
                         i.to = TMP(rf)
                         if op == copy:
                             if (
@@ -745,6 +799,7 @@ class _Rega:
                                     and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
                             ):
                                 self._tmp[a0.val].visit = rf
+
                         elif self._two_addr and _TWO_ADDR[op]:
                             if (
                                     a0.type == RTMP
@@ -756,6 +811,7 @@ class _Rega:
                                     and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
                             ):
                                 self._tmp[a0.val].visit = rf
+
                             elif (
                                     _COMMUTES[op]
                                     and arg[1].type == RTMP
@@ -769,6 +825,7 @@ class _Rega:
                                 self._tmp[arg[1].val].visit = rf
                 else:
                     check(False)  # check(rtype(i.to) == RTMP), of a result that is not R
+
             a1 = arg[1]
             t0, t1 = a0.type, a1.type
             if t0 != RMEM and t1 != RMEM:
@@ -781,12 +838,16 @@ class _Rega:
                     else:
                         arg[0] = self._ralloc(cur, a0.val)
                         arg[1] = self._ralloc(cur, a1.val)
+
                 elif has0:
                     arg[0] = self._ralloc(cur, a0.val)
+
                 elif has1:
                     arg[1] = self._ralloc(cur, a1.val)
+
                 if op == copy and req(i.to, arg[0]):
                     ctx.curi += 1
+
                 if rf != -1 and (t := cur.w[rf]) != 0:
                     if not ((cur.rmask >> rf) & 1) and self._hint(t) == rf and (rt2 := self._rfree(cur, t)) != -1:
                         self._tmp[t].visit = -1
@@ -800,7 +861,9 @@ class _Rega:
                             arg[0] = TMP(rf)
                         if has1 and req(arg[1], rt2_ref):
                             arg[1] = TMP(rf)
+
                 continue
+
             ra: list[_RefSlot] = []
             nr = 0
             for x in range(2):
@@ -811,12 +874,15 @@ class _Rega:
                     if m.base.type == RTMP and m.base.val != 0:
                         self._insert(_RefSlot(m, 'base'), ra, nr)
                         nr += 1
+
                     if m.index.type == RTMP and m.index.val != 0:
                         self._insert(_RefSlot(m, 'index'), ra, nr)
                         nr += 1
+
                 elif rt == RTMP and a.val != 0:
                     self._insert(_RefSlot(i, x), ra, nr)
                     nr += 1
+
             for x in range(nr):
                 ra[x].set(self._ralloc(cur, ra[x].get().val))
             if op == copy and req(i.to, arg[0]):
@@ -836,6 +902,7 @@ class _Rega:
                             ra[x].set(TMP(rf))
                     # one could iterate this logic with the newly freed rt, but in this case the above loop must be
                     # changed
+
         b.ins = self._ctx.get_ins()
 
 

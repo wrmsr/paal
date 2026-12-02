@@ -247,6 +247,7 @@ class UncacheableError(Exception):
 
     def __init__(self, reason: str, detail: str = '') -> None:
         super().__init__(f'{reason}: {detail}' if detail else reason)
+
         self.reason = reason
         self.detail = detail
 
@@ -292,6 +293,7 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
         if type(fobj) is float:
             bits = int.from_bytes(struct.pack('<d', fobj), 'little')
             m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+
     abc_addr = _rt.abc_counter_addr()
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
@@ -363,6 +365,7 @@ def _read_proc_maps() -> tuple[tuple[int, int], ...]:
                 ranges.append((int(lo_s, 16), int(hi_s, 16)))
     except OSError:
         return ()
+
     return tuple(ranges)
 
 
@@ -423,6 +426,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         _LONG.get('sign_mask', 0),
         entry_layout().interp_monitors_offset + 8,
     }
+
     # Include all non-address structural offsets/flags/masks from layout tables (e.g. interp_monitors_offset 0x37ea8,
     # type_subclass_flag 0x80000000, etc.).
     for f in dc.fields(_OBJ):
@@ -431,6 +435,7 @@ def _known_process_independent_imms() -> frozenset[int]:
             if isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)
+
     ent = entry_layout()
     for fname in ent._fields:
         if not (fname.endswith('_addr') or fname in ('stackref_none', 'deopt_sentinel', 'code_extra_index')):
@@ -438,16 +443,19 @@ def _known_process_independent_imms() -> frozenset[int]:
             if isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)
+
     for d in (_TYPE, _LONG, _FLOAT, _LL):
         for k, v in d.items():
             if not k.endswith('_addr') and isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)
+
     # Virtual-form & resuming sentinel tags from `paal.hir.lowering.resuming` (pure bit constants, not addresses).
     for rname in ('_DISCARD_RESULT', '_PUSH_NULL', '_VIRT_EMPTY_DICT', '_VIRT_TUPLE1', '_VIRT_TUPLE2', '_VIRT_RECORD'):
         rv = getattr(_resuming, rname, None)
         if isinstance(rv, int):
             vals.add(rv)
+
     # Add signed-32, unsigned-32, and unsigned-64 wrapped equivalents so QBE wrap64 & paal.llpy u64 forms pass cleanly.
     extra: set[int] = set()
     for v in vals:
@@ -458,6 +466,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         extra.add(u32)
         if u32 & 0x8000_0000:
             extra.add(u32 - (1 << 32))
+
     return frozenset(vals | extra)
 
 
@@ -514,6 +523,7 @@ def _find_owner_cls(
                 return tp
             if isinstance(cand, Const):
                 return type(cand.obj)
+
     return None
 
 
@@ -554,6 +564,7 @@ def _analyze_graph(
             ref = sym.symbolize(obj, allow_value=allow_value)
         except SymbolizeError as e:
             raise UncacheableError('unsymbolizable_object', str(e)) from e
+
         oid = id(obj)
         obj_by_id[oid] = obj
         addr_map.setdefault(oid, ObjAddrSlot(ref, addend=0, tag_or=0))
@@ -573,6 +584,7 @@ def _analyze_graph(
         pins_by_id[id(p)] = p
         if issubclass(type(p), type) and p not in pins_types:
             pins_types.append(ta.cast(type, p))
+
     # Also scan Const objects in the graph (in case an object wasn't explicitly appended to graph.pins).
     for blk in order:
         for op in blk.ops:
@@ -580,10 +592,12 @@ def _analyze_graph(
                 pins_by_id.setdefault(id(op.obj), op.obj)
                 if issubclass(type(op.obj), type) and op.obj not in pins_types:
                     pins_types.append(op.obj)
+
             elif isinstance(op, (GuardType, IsTypeVersion)):
                 pins_by_id.setdefault(id(op.cls), op.cls)
                 if op.cls not in pins_types:
                     pins_types.append(op.cls)
+
             elif isinstance(op, GuardIs):
                 pins_by_id.setdefault(id(op.obj), op.obj)
                 if issubclass(type(op.obj), type) and op.obj not in pins_types:
@@ -610,22 +624,28 @@ def _analyze_graph(
         for op in blk.ops:
             if isinstance(op, GuardFunction):
                 sym.hint_function(op.func)
+
             elif isinstance(op, MakeBoundMethod):
                 sym.hint_function(op.func)
+
             elif isinstance(op, MakeGen1) and type(op.func) is types.FunctionType:
                 sym.hint_function(op.func)
+
             elif isinstance(op, (CallKnown, CallBound)) and op.args and isinstance(op.args[0], Const):
                 fn0 = op.args[0].obj
                 if type(fn0) is types.FunctionType:
                     sym.hint_function(fn0)
+
             elif isinstance(op, CallGetter):
                 gfn = pins_by_id.get(op.func_addr)
                 if type(gfn) is types.FunctionType:
                     sym.hint_function(gfn)
+
             if op.state is not None and op.state.callee is not None:
                 for cf in op.state.callee.chain():
                     if type(cf.func) is types.FunctionType:
                         sym.hint_function(cf.func)
+
         if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
             for cf in blk.term.state.callee.chain():
                 if type(cf.func) is types.FunctionType:
@@ -636,6 +656,7 @@ def _analyze_graph(
         for op in blk.ops:
             if isinstance(op, GuardGlobal):
                 sym.hint_global_lookup(op.globals, op.builtins, op.global_name, op.obj)
+
             elif isinstance(op, ReadGlobal):
                 sym.hint_dict(op.globals)
                 sym.hint_dict(op.builtins)
@@ -647,20 +668,24 @@ def _analyze_graph(
             cls_ref = sym.symbolize(tcls)
         except SymbolizeError:
             continue
+
         td = type.__dict__['__dict__'].__get__(tcls)
         for aname, aval in td.items():
             if type(aname) is str:
                 sym.add_hint(aval, TypeAttrRef(cls_ref, aname))
                 if type(aval) is types.FunctionType:
                     sym.hint_function(aval)
+
                 elif type(aval) is classmethod:
                     inner = classmethod.__dict__['__func__'].__get__(aval)
                     if type(inner) is types.FunctionType:
                         sym.hint_function(inner)
+
                 elif type(aval) is staticmethod:
                     inner = staticmethod.__dict__['__func__'].__get__(aval)
                     if type(inner) is types.FunctionType:
                         sym.hint_function(inner)
+
                 elif type(aval) is property or issubclass(type(aval), property):
                     fg = property.fget.__get__(aval)  # type: ignore[union-attr]
                     fs = property.fset.__get__(aval)  # type: ignore[union-attr]
@@ -668,6 +693,7 @@ def _analyze_graph(
                         sym.hint_function(fg)
                     if type(fs) is types.FunctionType:
                         sym.hint_function(fs)
+
                 elif type(aval) is functools.cached_property or issubclass(type(aval), functools.cached_property):
                     od = object.__getattribute__(aval, '__dict__')
                     if type(od) is dict and type(od.get('func')) is types.FunctionType:
@@ -678,22 +704,26 @@ def _analyze_graph(
         for val in own_globals.values():
             if type(val) is types.FunctionType:
                 sym.hint_function(val)
+
     for kept in site_keep:
         if type(kept) is types.CodeType and id(kept) not in sym._hints:  # noqa: SLF001
             # Try resolving callee code via its module's functions/classes (if loaded in sys.modules)
             for mod in list(sys.modules.values()):
                 if type(mod) is not types.ModuleType or type(mod.__dict__) is not dict:
                     continue
+
                 if getattr(mod, '__file__', None) == kept.co_filename:
                     for val in mod.__dict__.values():
                         if type(val) is types.FunctionType and val.__code__ is kept:
                             sym.hint_function(val)
                             break
+
                         if issubclass(type(val), type):
                             for mv in type.__dict__['__dict__'].__get__(val).values():
                                 if type(mv) is types.FunctionType and mv.__code__ is kept:
                                     sym.hint_function(mv)
                                     break
+
                                 if (
                                         type(mv) is functools.cached_property or
                                         issubclass(type(mv), functools.cached_property)
@@ -703,6 +733,7 @@ def _analyze_graph(
                                     if type(cp_fn) is types.FunctionType and cp_fn.__code__ is kept:
                                         sym.hint_function(cp_fn)
                                         break
+
                     break
 
     # Register `code` itself (+ `code_monitoring_offset` for frameless BackEdge) and `co_names` strings so
@@ -725,6 +756,7 @@ def _analyze_graph(
                 if nm not in seen_cand_names:
                     seen_cand_names.add(nm)
                     graph_candidate_names.append(nm)
+
         elif type(p) is types.FunctionType:
             for nm in p.__code__.co_names:
                 if nm not in seen_cand_names:
@@ -736,6 +768,7 @@ def _analyze_graph(
         guarded_types = dict(in_types.get(blk, {}))
         for op in blk.ops:
             _step_flow_type(op, guarded_types, pins_by_id, type_by_version)
+
             # Spliced callee frames (func + code_state_addr for resuming.py:609)
             if op.state is not None and op.state.callee is not None:
                 for cf in op.state.callee.chain():
@@ -814,9 +847,11 @@ def _analyze_graph(
                     sc, sc_instr = sci
                     if sc_instr.opinfo.name == 'LOAD_ATTR' and (sc_instr.oparg >> 1) < len(sc.co_names):
                         attr_name = sc.co_names[sc_instr.oparg >> 1]
+
                 got: tuple[int, int] | None = None
                 if attr_name:
                     got = get_unshadowed_keys_version(op.cls, attr_name)
+
                 if got is None or got[0] != op.keys_version or got[1] != op.valid_offset:
                     # Pure spliced body where op.state.instr is the outer CALL: find a matching unshadowed attr on cls.
                     for cand in _cls_candidate_attrs(op.cls, graph_candidate_names):
@@ -825,6 +860,7 @@ def _analyze_graph(
                             attr_name = cand
                             got = cand_got
                             break
+
                 if not attr_name or got is None or got[0] != op.keys_version or got[1] != op.valid_offset:
                     raise UncacheableError('guard_unshadowed_plan_mismatch', f'{op.cls}.{attr_name!r}')
                 if op.managed_dict and op.attr:
@@ -840,6 +876,7 @@ def _analyze_graph(
                     sc, sc_instr = sci
                     if sc_instr.opinfo.name == 'LOAD_ATTR' and (sc_instr.oparg >> 1) < len(sc.co_names):
                         attr_name = sc.co_names[sc_instr.oparg >> 1]
+
                 if owner_cls is None:
                     raise UncacheableError('guard_no_dict_unverified', f'off={op.offset}')
                 cands_nd = ([attr_name] if attr_name else []) + _cls_candidate_attrs(owner_cls, graph_candidate_names)
@@ -849,6 +886,7 @@ def _analyze_graph(
                     if pm is not None and pm.dict_offset == op.offset:
                         matched_nd = cand
                         break
+
                 if not matched_nd:
                     raise UncacheableError('guard_no_dict_mismatch', f'{owner_cls}.{attr_name}')
                 cls_ref = register_obj(owner_cls)
@@ -864,6 +902,7 @@ def _analyze_graph(
                 if op.has_default:
                     def_ref = register_obj(op.default, allow_value=True)
                     add_pin(def_ref)
+
                 if op.keys_version and op.cls is not None:
                     cls_ref = register_obj(op.cls, extra_offsets=(_OBJ.heaptype_cached_keys_offset,))
                     add_pin(cls_ref)
@@ -886,6 +925,7 @@ def _analyze_graph(
                     sc, sc_instr = sci
                     if sc_instr.opinfo.name == 'LOAD_ATTR' and (sc_instr.oparg >> 1) < len(sc.co_names):
                         attr_name = sc.co_names[sc_instr.oparg >> 1]
+
                 if owner_cls is None:
                     raise UncacheableError('load_tuple_item_unverified', f'idx={op.index}')
                 cands_lt = ([attr_name] if attr_name else []) + _cls_candidate_attrs(owner_cls, graph_candidate_names)
@@ -895,6 +935,7 @@ def _analyze_graph(
                     if pt is not None and pt[1] == op.index:
                         matched_lt = cand
                         break
+
                 if not matched_lt:
                     raise UncacheableError('load_tuple_item_mismatch', f'{owner_cls}.{attr_name}')
                 cls_ref = register_obj(owner_cls)
@@ -912,11 +953,13 @@ def _analyze_graph(
                 if op.attr:
                     add_pin(register_obj(op.attr))
                 sci = _state_code_and_instr(code, op)
+
                 if not op.fresh:
                     sf_cls = type_by_version.get(op.version)
                     if sf_cls is None and op.slot and op.offset == _OBJ.cell_ref_offset:
                         if _rt.type_version(_CELL_TYPE) == op.version:
                             sf_cls = _CELL_TYPE
+
                     if sf_cls is None:
                         raise UncacheableError('store_field_unknown_cls', f'ver={op.version}')
                     cls_ref = register_obj(sf_cls)
@@ -926,6 +969,7 @@ def _analyze_graph(
                         add_val(TypeCheck(cls_ref))
                         op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
                         continue
+
                     attr_name = op.attr
                     via_setattr = False
                     if not attr_name and sci is not None:
@@ -933,6 +977,7 @@ def _analyze_graph(
                         iname_op = sc_instr.opinfo.name
                         if iname_op == 'STORE_ATTR' and sc_instr.oparg < len(sc.co_names):
                             attr_name = sc.co_names[sc_instr.oparg]
+
                         elif iname_op == 'CALL':
                             for cand in sc.co_consts:
                                 if type(cand) is str:
@@ -944,6 +989,7 @@ def _analyze_graph(
                                         attr_name = cand
                                         via_setattr = True
                                         break
+
                     cands_sf = (
                         ([attr_name] if attr_name else []) +
                         _cls_candidate_attrs(sf_cls, graph_candidate_names)
@@ -957,14 +1003,17 @@ def _analyze_graph(
                             if ps_c is not None and ps_c[2] == op.offset and (ps_c[0] == 'slot') == op.slot:
                                 matched_sf, matched_via = cand, False
                                 break
+
                         ps_c = _rt.plan_field_store(sf_cls, icand, True)
                         if ps_c is not None and ps_c[2] == op.offset and (ps_c[0] == 'slot') == op.slot:
                             matched_sf, matched_via = cand, True
                             break
+
                     if not matched_sf:
                         raise UncacheableError('store_field_plan_mismatch', f'{sf_cls}.{attr_name!r} +{op.offset}')
                     add_val(StorePlanCheck(cls_ref, matched_sf, matched_via, op.slot, op.offset))
                     op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
+
                 else:
                     # Fresh store on newly allocated AllocInstance!
                     owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
@@ -977,6 +1026,7 @@ def _analyze_graph(
                         sc, sc_instr = sci
                         if sc_instr.opinfo.name == 'STORE_ATTR' and sc_instr.oparg < len(sc.co_names):
                             attr_name = sc.co_names[sc_instr.oparg]
+
                         elif sc_instr.opinfo.name == 'CALL':
                             for cand in sc.co_consts:
                                 if type(cand) is str:
@@ -984,6 +1034,7 @@ def _analyze_graph(
                                     if ps is not None and ps[2] == op.offset and (ps[0] == 'slot') == op.slot:
                                         attr_name = cand
                                         break
+
                     cands_fr = (
                         ([attr_name] if attr_name else []) +
                         _cls_candidate_attrs(owner_cls, graph_candidate_names)
@@ -996,10 +1047,12 @@ def _analyze_graph(
                         if ps_c is not None and ps_c[2] == op.offset and (ps_c[0] == 'slot') == op.slot:
                             matched_fr, matched_fr_via = cand, False
                             break
+
                         ps_c = _rt.plan_field_store(owner_cls, icand, True)
                         if ps_c is not None and ps_c[2] == op.offset and (ps_c[0] == 'slot') == op.slot:
                             matched_fr, matched_fr_via = cand, True
                             break
+
                     if not matched_fr:
                         raise UncacheableError('store_field_fresh_mismatch', f'{owner_cls}.{attr_name!r} +{op.offset}')
                     add_val(StorePlanCheck(cls_ref, matched_fr, matched_fr_via, op.slot, op.offset))
@@ -1029,6 +1082,7 @@ def _analyze_graph(
                     if pg is not None and pg[1] == op.getter_addr and pg[2] == op.closure_addr:
                         matched_cls = gs_cls
                         break
+
                 if matched_cls is None:
                     raise UncacheableError('load_getset_unknown_cls', op.attr)
                 cls_ref = register_obj(matched_cls)
@@ -1075,10 +1129,12 @@ def _analyze_graph(
                 if op.defaults is not None:
                     dref = register_obj(op.defaults)
                     add_pin(dref)
+
                 kwref: ObjRef | None = None
                 if op.kwdefaults is not None:
                     kwref = register_obj(op.kwdefaults)
                     add_pin(kwref)
+
                 add_val(FuncCheck(
                     func=fref,
                     expected_digest=code_digest(op.code),
@@ -1117,6 +1173,7 @@ def _analyze_graph(
             elif isinstance(op, (IsInstance, IsInstanceKnown)):
                 if op.abc_cached:
                     add_val(RuntimeSetupCheck('abc'))
+
                 for c in op.exact_types:
                     cls_ref = register_obj(c)
                     add_pin(cls_ref)
@@ -1174,6 +1231,7 @@ def _analyze_graph(
                         if id(bcand) == op.func_addr:
                             bobj = bcand
                             break
+
                 if bobj is None:
                     raise UncacheableError('call_builtin_unknown_target', f'{op.kind}')
                 add_pin(register_obj(bobj))
@@ -1221,6 +1279,7 @@ def _analyze_graph(
                     op_version_slots.setdefault(id(op), {})[ctor.meta_version] = (
                         RecordFieldSlot(rec_idx, 'meta_version')
                     )
+
                 op_version_slots.setdefault(id(op), {})[ctor.version] = RecordFieldSlot(rec_idx, 'version')
                 if ctor.stores_addr:
                     addr_map[ctor.stores_addr] = RecordFieldSlot(rec_idx, 'stores')
@@ -1247,12 +1306,16 @@ def _analyze_graph(
                         base = helpers[intr.table]
                         if isinstance(intr.index, Oparg):
                             idx_val = op.instr.oparg
+
                         elif isinstance(intr.index, OpargHi):
                             idx_val = op.instr.oparg >> 4
+
                         elif isinstance(intr.index, OpargLo):
                             idx_val = op.instr.oparg & 15
+
                         else:
                             raise UncacheableError('leaf_call_table_unknown_index', repr(intr.index))
+
                         addr_map.setdefault(base + idx_val * 8, HelperSlot(intr.table, addend=idx_val * 8))
 
     return _Analysis(
@@ -1288,26 +1351,33 @@ def _step_flow_type(
     op_name = type(op).__name__
     if isinstance(op, GuardType) and op.args:
         _record_val_type(cur, op.args[0], op.cls)
+
     elif isinstance(op, GuardUnshadowed) and op.args:
         _record_val_type(cur, op.args[0], op.cls)
+
     elif isinstance(op, GuardIs) and op.args:
         arg0 = op.args[0]
         t_obj = type(arg0.obj) if isinstance(arg0, Const) else type(op.obj)
         _record_val_type(cur, arg0, t_obj)
+
     elif isinstance(op, StoreField) and not op.fresh and op.args and type_by_version:
         sf_cls = type_by_version.get(op.version)
         if sf_cls is not None:
             _record_val_type(cur, op.args[0], sf_cls)
+
     elif isinstance(op, AllocInstance):
         cur[id(op)] = op.cls
+
     elif isinstance(op, (CallRecord, VirtualRecord)):
         rcls = pins_by_id.get(op.ctor.type_addr)
         if rcls is not None and issubclass(type(rcls), type):
             cur[id(op)] = ta.cast(type, rcls)
+
     elif op_name == 'LoadLocal':
         lkey = ('local', getattr(op, 'index'))
         if lkey in cur:
             cur[id(op)] = cur[lkey]
+
     elif op_name in ('StoreLocal', 'SwapLocal'):
         lkey = ('local', getattr(op, 'index'))
         if op.args:
@@ -1315,23 +1385,30 @@ def _step_flow_type(
             b0 = _strip_dup(a0)
             if id(a0) in cur:
                 cur[lkey] = cur[id(a0)]
+
             elif id(b0) in cur:
                 cur[lkey] = cur[id(b0)]
+
             elif (arg0_t := getattr(b0, 'type', None)) is not None:
                 cur[lkey] = arg0_t
+
             else:
                 cur.pop(lkey, None)
         else:
             cur.pop(lkey, None)
+
     elif op_name == 'DeleteLocal':
         cur.pop(('local', getattr(op, 'index')), None)
+
     elif op.type is not None and issubclass(type(op.type), type):
         cur[id(op)] = op.type
+
     elif op_name == 'Dup' and op.args:
         a0 = op.args[0]
         b0 = _strip_dup(a0)
         if id(a0) in cur:
             cur[id(op)] = cur[id(a0)]
+
         elif id(b0) in cur:
             cur[id(op)] = cur[id(b0)]
 
@@ -1357,6 +1434,7 @@ def _compute_flow_types(
     for b in order:
         for phi in b.phis:
             phi_def[id(phi)] = (b, phi)
+
         if b.term is not None:
             for s in b.term.successors():
                 if s in order_set:
@@ -1373,10 +1451,12 @@ def _compute_flow_types(
                 res = dict(env)
                 _record_val_type(res, cond.args[0], cond.cls)
                 return res
+
             if isinstance(cond, (IsInstance, IsInstanceKnown)) and len(cond.exact_types) == 1 and cond.args:
                 res = dict(env)
                 _record_val_type(res, cond.args[0], cond.exact_types[0])
                 return res
+
         return env
 
     def edge_transfer(
@@ -1391,8 +1471,10 @@ def _compute_flow_types(
             const_arg: Const | None = None
             if isinstance(a0, HirPhi) and isinstance(a1, Const):
                 phi_arg, const_arg = a0, a1
+
             elif isinstance(a1, HirPhi) and isinstance(a0, Const):
                 phi_arg, const_arg = a1, a0
+
             if phi_arg is not None and const_arg is not None and id(phi_arg) in phi_def:
                 join_b, _ = phi_def[id(phi_arg)]
                 target = const_arg.obj
@@ -1408,6 +1490,7 @@ def _compute_flow_types(
                         i for i in cur_set
                         if not (isinstance(inc := phi_arg.incoming[i], Const) and inc.obj is target)
                     )
+
                 pcands[id(phi_arg)] = new_set
                 # Intersect narrowed types across the surviving incoming edges of `phi_arg`!
                 surv_envs: list[dict[int, type]] = []
@@ -1415,6 +1498,7 @@ def _compute_flow_types(
                     if idx < len(join_b.preds) and join_b.preds[idx] in out_types:
                         jp = join_b.preds[idx]
                         surv_envs.append(simple_edge_env(jp, join_b, out_types[jp]))
+
                 if surv_envs:
                     if env is out_types[pred]:
                         env = dict(env)
@@ -1422,6 +1506,7 @@ def _compute_flow_types(
                     for vid, cls in first_s.items():
                         if all(se.get(vid) is cls for se in surv_envs[1:]):
                             env.setdefault(vid, cls)
+
         return env, pcands
 
     for _pass in range(5):
@@ -1431,9 +1516,11 @@ def _compute_flow_types(
             if not transfers:
                 env: dict[int, type] = {}
                 pcands: dict[int, frozenset[int]] = {}
+
             elif len(transfers) == 1:
                 env = dict(transfers[0][0])
                 pcands = dict(transfers[0][1])
+
             else:
                 first_env = transfers[0][0]
                 env = {
@@ -1448,6 +1535,7 @@ def _compute_flow_types(
                         for t in transfers[1:]:
                             merged |= t[1][pid]
                         pcands[pid] = frozenset(merged)
+
             for phi in b.phis:
                 inc_types: set[type | None] = set()
                 for idx, v in enumerate(phi.incoming):
@@ -1457,29 +1545,38 @@ def _compute_flow_types(
                     vt = getattr(bv, 'type', None)
                     if vt is None and isinstance(bv, Const):
                         vt = type(bv.obj)
+
                     if vt is None and idx < len(b.preds) and b.preds[idx] in out_types:
                         jp = b.preds[idx]
                         se = simple_edge_env(jp, b, out_types[jp])
                         vt = se.get(id(v)) or se.get(id(bv))
+
                     elif vt is None and idx < len(b.preds) and b.preds[idx] not in out_types:
                         continue
+
                     inc_types.add(vt)
+
                 if len(inc_types) == 1:
                     only_t = next(iter(inc_types))
                     if only_t is not None and issubclass(type(only_t), type):
                         env[id(phi)] = only_t
+
             if in_types.get(b) != env or in_phi_cands.get(b) != pcands:
                 in_types[b] = env
                 in_phi_cands[b] = pcands
                 changed = True
+
             cur = dict(env)
             for op in b.ops:
                 _step_flow_type(op, cur, pins_by_id, type_by_version)
+
             if out_types.get(b) != cur:
                 out_types[b] = cur
                 changed = True
+
         if not changed:
             break
+
     return in_types
 
 
@@ -1496,6 +1593,7 @@ def _record_guard_field_is_validation(
     """Validate `GuardFieldIs` (both direct emissions and `LoadField + GuardIs + Close` fusions from `refcounts.py`)."""
 
     owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+
     # 1. `MethodType.__func__` / `__self__` (fused from spliced bound-method calls!)
     if owner_cls is types.MethodType and op.valid_offset == 0 and op.offset in (_METHOD_FUNC, _METHOD_SELF):
         add_val(FieldPlanCheck(
@@ -1506,6 +1604,7 @@ def _record_guard_field_is_validation(
             0,
         ))
         return
+
     # 2. `CellType.ob_ref` (fused from `LOAD_DEREF` / `LOAD_CLASSDEREF` — e.g. `super()` `__class__` cell!)
     sci_gfi = _state_code_and_instr(code, op)
     if op.valid_offset == 0 and op.offset == _OBJ.cell_ref_offset and (
@@ -1514,6 +1613,7 @@ def _record_guard_field_is_validation(
     ):
         add_val(FieldPlanCheck(register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
         return
+
     # 3. `typing._SpecialGenericAlias.__origin__`
     sga_lay = _rt.sga_origin_layout()
     if (
@@ -1524,6 +1624,7 @@ def _record_guard_field_is_validation(
         add_val(RuntimeSetupCheck('abc'))
         add_val(FieldPlanCheck(register_obj(owner_cls), '__origin__', 'sga_origin', op.offset, op.valid_offset))
         return
+
     # 4. General field validation (covers `property.fget` and fused `LoadField + GuardIs` on instance/slot/own_value).
     _validate_field_read_common(
         op, op.offset, op.valid_offset, '', '', False, None,
@@ -1545,19 +1646,23 @@ def _cls_candidate_attrs(cls: type, graph_names: ta.Sequence[str]) -> list[str]:
 
     for nm in graph_names:
         add(nm)
+
     for base in type.__dict__['__mro__'].__get__(cls):
         td = type.__dict__['__dict__'].__get__(base)
         slots = td.get('__slots__')
         if type(slots) is str:
             add(slots)
+
         elif type(slots) in (tuple, list):
             for s in slots:
                 add(s)
+
         for k, v in td.items():
             add(k)
             if type(v) is types.FunctionType:
                 for nm in v.__code__.co_names:
                     add(nm)
+
     return out
 
 
@@ -1573,11 +1678,13 @@ def _record_load_field_validation(
         def_ref: ObjRef | None,
 ) -> None:  # noqa: C901, PLR0912
     owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+
     # Special case 1: MethodType im_func / im_self loads from inlining._splice_profiled_call
     if owner_cls is types.MethodType and op.valid_offset == 0 and op.offset in (_METHOD_FUNC, _METHOD_SELF):
         add_val(FieldPlanCheck(register_obj(types.MethodType), '__func__' if op.offset == _METHOD_FUNC else '__self__',
                                'method_field', op.offset, 0))
         return
+
     # Special case 2: CellType `ob_ref` load (`LOAD_DEREF` top-level or spliced `_load_free` on `Const(cell)`)
     sci_lf = _state_code_and_instr(code, op)
     if op.valid_offset == 0 and op.offset == _OBJ.cell_ref_offset and (
@@ -1586,6 +1693,7 @@ def _record_load_field_validation(
     ):
         add_val(FieldPlanCheck(register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
         return
+
     # Determine attr name: explicit `op.attr` / `op.cold_attr`, or `LOAD_ATTR` co_names, or `own_value` `LOAD_CONST`.
     _validate_field_read_common(
         op, op.offset, op.valid_offset, op.attr, op.cold_attr, op.has_default, def_ref,
@@ -1631,6 +1739,7 @@ def _validate_field_read_common(
                         break
             else:
                 attr_name = cand_name
+
     if owner_cls is None:
         raise UncacheableError(f'{err_prefix}_no_owner', f'attr={attr_name!r} +{offset}')
 
@@ -1642,11 +1751,14 @@ def _validate_field_read_common(
     cands: list[str] = []
     if attr_name:
         cands.append(attr_name)
+
     for cn in _cls_candidate_attrs(owner_cls, graph_names):
         if cn != attr_name:
             cands.append(cn)
+
     if issubclass(owner_cls, property) and 'fget' not in cands:
         cands.insert(0, 'fget')
+
     for cname in cands:
         iname = sys.intern(cname)
         if is_own_value:
@@ -1654,6 +1766,7 @@ def _validate_field_read_common(
             if po is not None and po[1] == offset and po[2] == valid_offset:
                 add_val(FieldPlanCheck(cls_ref, cname, 'own_value', offset, valid_offset))
                 return
+
         if valid_offset > 0:
             pi = _rt.plan_instance_attr(owner_cls, iname)
             if pi is not None and pi[1] == offset and pi[2] == valid_offset:
@@ -1662,6 +1775,7 @@ def _validate_field_read_common(
                     has_default=has_default, default=def_ref,
                 ))
                 return
+
             po = _rt.plan_own_value(owner_cls, iname)
             if po is not None and po[1] == offset and po[2] == valid_offset:
                 add_val(FieldPlanCheck(cls_ref, cname, 'own_value', offset, valid_offset))
@@ -1671,6 +1785,7 @@ def _validate_field_read_common(
             if ps is not None and ps[1] == offset:
                 add_val(FieldPlanCheck(cls_ref, cname, 'slot', offset, 0))
                 return
+
     raise UncacheableError(f'{err_prefix}_plan_mismatch', f'{owner_cls}.{attr_name!r} +{offset}/{valid_offset}')
 
 
@@ -1685,6 +1800,7 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
         slot = ver_map.get(inst.rhs.value)
         if slot is not None:
             return dc.replace(inst, rhs=RelocConst(inst.rhs.value, slot, is_u32=True))
+
     elif isinstance(inst, MirCall) and isinstance(op, StoreField):
         # `StoreField` passes `(Ty.W, MirConst(op.version))` as arg 2 to `paal_store_attr_*`.
         new_args: list[Arg] | None = None
@@ -1693,8 +1809,10 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
                 if new_args is None:
                     new_args = list(inst.args)
                 new_args[idx] = Arg(Ty.W, RelocConst(a.val.value, ver_map[a.val.value], is_u32=True))
+
         if new_args is not None:
             return dc.replace(inst, args=tuple(new_args))
+
     return inst
 
 
@@ -1713,6 +1831,7 @@ class RelocatingLowerer(Lowerer):
 
     def _capture_post_init_structures(self) -> None:
         an = self._analysis
+
         # Capture DepSet watched globals/types/funcs & register DepSet address.
         if self.deps.has_deps:
             daddr = self.deps.addr
@@ -1721,6 +1840,7 @@ class RelocatingLowerer(Lowerer):
                 for op in blk.ops:
                     if op not in self._watched_ops:
                         continue
+
                     if isinstance(op, GuardGlobal):
                         gref = an.sym.symbolize(op.globals)
                         bref = an.sym.symbolize(op.builtins)
@@ -1728,6 +1848,7 @@ class RelocatingLowerer(Lowerer):
                         spec = DepGlobalSpec(gref, bref, op.global_name, oref)
                         if spec not in self._watched_globals_specs:
                             self._watched_globals_specs.append(spec)
+
                     elif isinstance(op, GuardClassVersion):
                         cls_obj = op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None
                         if cls_obj is None:
@@ -1736,11 +1857,13 @@ class RelocatingLowerer(Lowerer):
                         tspec = DepTypeSpec(cref)
                         if tspec not in self._watched_types_specs:
                             self._watched_types_specs.append(tspec)
+
                     elif isinstance(op, GuardFunction):
                         fref = an.sym.symbolize(op.func)
                         fspec = DepFuncSpec(fref, op.own)
                         if fspec not in self._watched_funcs_specs:
                             self._watched_funcs_specs.append(fspec)
+
                     elif isinstance(op, CallKnown) and op.args and isinstance(op.args[0], Const):
                         fref = an.sym.symbolize(op.args[0].obj)
                         fspec = DepFuncSpec(fref, own=True)
@@ -1780,12 +1903,14 @@ class RelocatingLowerer(Lowerer):
         blk_before = len(self._b.fn.blocks) - 1
         inst_before = len(self._b.fn.blocks[blk_before].insts)
         super()._op(op)
+
         # Capture newly pinned float from `IntToFloat(ConstInt(v))`.
         if isinstance(op, IntToFloat) and len(self._graph.pins) > pins_before:
             for new_p in self._graph.pins[pins_before:]:
                 if type(new_p) is float:
                     bits = int.from_bytes(struct.pack('<d', new_p), 'little')
                     self._analysis.addr_map[id(new_p) + _FLOAT['fval_offset']] = FloatBitsSlot(bits)
+
         # Tag version immediates emitted by this exact op!
         if ver_map:
             blocks = self._b.fn.blocks
@@ -1803,10 +1928,12 @@ class RelocatingLowerer(Lowerer):
 def _lookup_slot(val: MirValue, addr_map: ta.Mapping[int, PatchSlot]) -> tuple[PatchSlot, bool] | None:
     if isinstance(val, RelocConst):
         return (val.slot, val.is_u32)
+
     if isinstance(val, MirConst):
         slot = addr_map.get(val.value)
         if slot is not None:
             return (slot, False)
+
     return None
 
 
@@ -1829,6 +1956,7 @@ def _rewrite_mir_with_patch_table(
             idx = len(slots)
             slots.append(slot)
             slot_to_idx[slot] = idx
+
         return idx
 
     tmp_n = 0
@@ -1859,6 +1987,7 @@ def _rewrite_mir_with_patch_table(
                     changed = True
                 else:
                     new_inc.append((plbl, pval))
+
             if changed:
                 phi_rewrites[id(inst)] = tuple(new_inc)
 
@@ -1872,11 +2001,13 @@ def _rewrite_mir_with_patch_table(
             p = new_tmp('pta')
             out_insts.append(Add(p, Ty.L, _PatchSym(), MirConst(off)))
             addr_val = p
+
         d = dst if dst is not None else new_tmp('ptv')
         if is_u32:
             out_insts.append(Load(d, Ty.W, addr_val, op='loaduw'))
         else:
             out_insts.append(Load(d, Ty.L, addr_val, op=None))
+
         return d
 
     # Optional loop-invariant `$__pt` hoisting: because `$__pt` is immutable `.rodata`, loads used inside hot
@@ -1895,23 +2026,30 @@ def _rewrite_mir_with_patch_table(
         for blk in fn.blocks:
             if not blk.loop or blk.cold:
                 continue
+
             for inst in blk.insts:
                 if isinstance(inst, Copy):
                     _count_v(inst.src)
+
                 elif isinstance(inst, (Bin, Cmp)):
                     _count_v(inst.lhs)
                     _count_v(inst.rhs)
+
                 elif isinstance(inst, Load):
                     _count_v(inst.addr)
+
                 elif isinstance(inst, Store):
                     _count_v(inst.val)
                     _count_v(inst.addr)
+
                 elif isinstance(inst, Conv):
                     _count_v(inst.src)
+
                 elif isinstance(inst, MirCall):
                     _count_v(inst.fn)
                     for a in inst.args:
                         _count_v(a.val)
+
         if loop_uses:
             ranked = sorted(loop_uses.items(), key=lambda kv: -kv[1])[:HOIST_LOOP_PT_LIMIT]
             for (slot, is_u32), _cnt in ranked:
@@ -1945,29 +2083,35 @@ def _rewrite_mir_with_patch_table(
                 out_insts.extend(hoist_insts)
                 blk_cache.update(hoisted)
                 hoist_inserted = True
+
             if isinstance(inst, MirPhi):
                 if id(inst) in phi_rewrites:
                     out_insts.append(dc.replace(inst, incoming=phi_rewrites[id(inst)]))
                 else:
                     out_insts.append(inst)
+
             elif isinstance(inst, Copy):
                 src = materialize(inst.src)
                 out_insts.append(dc.replace(inst, src=src) if src is not inst.src else inst)
+
             elif isinstance(inst, (Bin, Cmp)):
                 lhs = materialize(inst.lhs)
                 rhs = materialize(inst.rhs)
                 out_insts.append(
                     dc.replace(inst, lhs=lhs, rhs=rhs) if (lhs is not inst.lhs or rhs is not inst.rhs) else inst,
                 )
+
             elif isinstance(inst, Load):
                 addr = materialize(inst.addr)
                 out_insts.append(dc.replace(inst, addr=addr) if addr is not inst.addr else inst)
+
             elif isinstance(inst, Store):
                 val = materialize(inst.val)
                 addr = materialize(inst.addr)
                 out_insts.append(
                     dc.replace(inst, val=val, addr=addr) if (val is not inst.val or addr is not inst.addr) else inst,
                 )
+
             elif isinstance(inst, CasB):
                 addr = materialize(inst.addr)
                 packed = materialize(inst.packed)
@@ -1975,13 +2119,16 @@ def _rewrite_mir_with_patch_table(
                     dc.replace(inst, addr=addr, packed=packed)
                     if (addr is not inst.addr or packed is not inst.packed) else inst,
                 )
+
             elif isinstance(inst, Conv):
                 src = materialize(inst.src)
                 out_insts.append(dc.replace(inst, src=src) if src is not inst.src else inst)
+
             elif isinstance(inst, MirCall):
                 fn_v = materialize(inst.fn)
                 new_args = tuple(Arg(a.ty, materialize(a.val)) for a in inst.args)
                 out_insts.append(dc.replace(inst, fn=fn_v, args=new_args))
+
             else:
                 out_insts.append(inst)
 
@@ -2008,6 +2155,7 @@ def _rewrite_mir_with_patch_table(
             rv = materialize(term.value)
             if rv is not term.value:
                 term = Ret(rv)
+
         elif isinstance(term, Jnz):
             cv = materialize(term.cond)
             if cv is not term.cond:
@@ -2053,6 +2201,7 @@ def _audit_surviving_constants(
             for inst in blk.insts:
                 if isinstance(inst, Add) and isinstance(inst.lhs, _PatchSym) and isinstance(inst.rhs, MirConst):
                     addr_slot[inst.dst.name] = inst.rhs.value // 8
+
                 elif isinstance(inst, Load):
                     sidx = 0 if isinstance(inst.addr, _PatchSym) else (
                         addr_slot.get(inst.addr.name, -1) if isinstance(inst.addr, Temp) else -1
@@ -2061,6 +2210,7 @@ def _audit_surviving_constants(
                         push_callee_temps.add(inst.dst.name)
                     if sidx in fl_push_slots:
                         fl_push_temps.add(inst.dst.name)
+
                 elif isinstance(inst, Copy) and isinstance(inst.src, Temp):
                     if inst.src.name in push_callee_temps:
                         push_callee_temps.add(inst.dst.name)
@@ -2077,6 +2227,7 @@ def _audit_surviving_constants(
             raise UncacheableError('leaked_process_address', f'{val:#x} in {where}')
         if allow_packed_shape:
             return
+
         if abs(val) > 0x10000 and val not in safe:
             # Allow build-constant bool delta (`id(True) - id(False)`) explicitly verified by epoch.
             if val == (id(True) - id(False)):
@@ -2087,21 +2238,27 @@ def _audit_surviving_constants(
         for inst in blk.insts:
             if isinstance(inst, Copy):
                 check_val(inst.src, f'{blk.label}:Copy')
+
             elif isinstance(inst, (Bin, Cmp)):
                 # Skip `$__pt + 8*i` offsets generated by our own rewriter!
                 if not isinstance(inst.lhs, _PatchSym):
                     check_val(inst.lhs, f'{blk.label}:{type(inst).__name__}.lhs')
                     check_val(inst.rhs, f'{blk.label}:{type(inst).__name__}.rhs')
+
             elif isinstance(inst, Load):
                 check_val(inst.addr, f'{blk.label}:Load')
+
             elif isinstance(inst, Store):
                 check_val(inst.val, f'{blk.label}:Store.val')
                 check_val(inst.addr, f'{blk.label}:Store.addr')
+
             elif isinstance(inst, CasB):
                 check_val(inst.addr, f'{blk.label}:CasB.addr')
                 check_val(inst.packed, f'{blk.label}:CasB.packed')
+
             elif isinstance(inst, Conv):
                 check_val(inst.src, f'{blk.label}:Conv')
+
             elif isinstance(inst, MirCall):
                 check_val(inst.fn, f'{blk.label}:Call.fn')
                 is_push_callee = isinstance(inst.fn, Temp) and inst.fn.name in push_callee_temps
@@ -2112,12 +2269,15 @@ def _audit_surviving_constants(
                         f'{blk.label}:Call.arg',
                         allow_packed_shape=((is_push_callee and aidx == 4) or (is_fl_push and aidx == 3)),
                     )
+
             elif isinstance(inst, MirPhi):
                 for _, pv in inst.incoming:
                     check_val(pv, f'{blk.label}:Phi')
+
         term = blk.term
         if isinstance(term, Ret) and term.value is not None:
             check_val(term.value, f'{blk.label}:Ret')
+
         elif isinstance(term, Jnz):
             check_val(term.cond, f'{blk.label}:Jnz')
 
@@ -2145,10 +2305,12 @@ def _make_qbe_target(arch: str) -> ta.Any:
         from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
         return amd64_targ.t_amd64_sysv()
+
     if arch == 'arm64':
         from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
         return arm64_targ.t_arm64()
+
     raise UncacheableError('unsupported_arch', arch)
 
 
@@ -2173,6 +2335,7 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
             if t is None:
                 t = temps[v.name] = _qbe_il.Temp(v.name)
             return t
+
         if isinstance(v, _PatchSym):
             return pt_global
         if isinstance(v, MirConst):
@@ -2190,55 +2353,71 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
         for inst in blk.insts:
             if isinstance(inst, Comment):
                 out.append(_qbe_il.Comment(comment_text(inst.text).strip()))
+
             elif isinstance(inst, Macro):
                 raise TypeError(f'unexpanded macro {type(inst).__name__}')
+
             elif isinstance(inst, Copy):
                 out.append(_qbe_il.Ins(O.copy, (get_val(inst.src),), _qbe_il.Def(inst.dst.name, _CLS[inst.ty])))
+
             elif isinstance(inst, MirPhi):
                 out.append(_qbe_il.Phi(
                     _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
                     tuple((bname(lbl), get_val(v)) for lbl, v in inst.incoming),
                 ))
+
             elif isinstance(inst, (Bin, Cmp)):
                 out.append(_qbe_il.Ins(
                     _qbe_il.MNEMONICS[inst.op],
                     (get_val(inst.lhs), get_val(inst.rhs)),
                     _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
                 ))
+
             elif isinstance(inst, Load):
                 op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else _LOAD_OPS[inst.ty]
                 out.append(_qbe_il.Ins(op, (get_val(inst.addr),), _qbe_il.Def(inst.dst.name, _CLS[inst.ty])))
+
             elif isinstance(inst, Store):
                 op = _qbe_il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
                 out.append(_qbe_il.Ins(op, (get_val(inst.val), get_val(inst.addr))))
+
             elif isinstance(inst, CasB):
                 out.append(_qbe_il.Ins(
                     O.casb,
                     (get_val(inst.addr), get_val(inst.packed)),
                     _qbe_il.Def(inst.dst.name, _qbe_il.Cls.W),
                 ))
+
             elif isinstance(inst, Alloc):
                 out.append(_qbe_il.Ins(O.alloc8, (get_int(inst.size),), _qbe_il.Def(inst.dst.name, _qbe_il.Cls.L)))
+
             elif isinstance(inst, Conv):
                 out.append(_qbe_il.Ins(
                     _qbe_il.MNEMONICS[inst.op],
                     (get_val(inst.src),),
                     _qbe_il.Def(inst.dst.name, _CLS[inst.ty]),
                 ))
+
             elif isinstance(inst, MirCall):
                 args = tuple(_qbe_il.Arg(_CLS[a.ty], get_val(a.val)) for a in inst.args)
                 dst = _qbe_il.Def(inst.dst.name, _CLS[check.not_none(inst.ty)]) if inst.dst is not None else None
                 out.append(_qbe_il.Call(get_val(inst.fn), args, dst))
+
             else:
                 raise TypeError(inst)
+
         if isinstance(term, Jmp):
             out.append(_qbe_il.Jmp(bname(term.target)))
+
         elif isinstance(term, Jnz):
             out.append(_qbe_il.Jnz(get_val(term.cond), bname(term.if_true), bname(term.if_false)))
+
         elif isinstance(term, Ret):
             out.append(_qbe_il.Ret(None if term.value is None else get_val(term.value)))
+
         else:
             raise TypeError(term)
+
     out.append(_qbe_il.FuncEnd())
 
     if n_slots > 0:
@@ -2249,6 +2428,7 @@ def _render_reloc_records(fn: MirFunction, n_slots: int) -> list[_qbe_il.Record]
         ))
         out.append(_qbe_il.DataItem(_qbe_il.Size.Z, _qbe_il.Int(8 * n_slots)))
         out.append(_qbe_il.DataEnd())
+
     return out
 
 
@@ -2274,6 +2454,7 @@ def _assemble_relocatable(
         wres = cli.run(il_text, fn.name, n_slots, arch)
         if wres is not None:
             return wres
+
     ctx = _qbe_util.Context()
     _qbe_util.set_target(ctx, _make_qbe_target(arch))
     ctx.options['ssa_input'] = True
@@ -2312,6 +2493,7 @@ def _assemble_relocatable(
             if r.target != _PT_SYM:
                 raise UncacheableError('arm64_unexpected_reloc_target', repr(r.target))
             relocs.append(Arm64RelocSpec(r.offset, r.kind.value, r.addend))
+
         pad = bytes(pt_off - len(text_sec.data))
         return bytes(text_sec.data) + pad, pt_off, tuple(relocs)
 
@@ -2356,6 +2538,7 @@ def compile_relocatable(
             helpers = CachingSymbolTable(_rt.get_helper_addrs(), store=cache_store, target=tgt, read_only=read_only)
         else:
             helpers = SymbolTable(_rt.get_helper_addrs())
+
         if direct_entries:
             if target is None or target.arch == get_native_target().arch:
                 entries = entry_stubs(helpers, tgt)
@@ -2408,6 +2591,7 @@ def compile_relocatable(
         )
         try:
             ir = lowerer.lower()
+
             # Record immortal checks for any object whose refcounts `legalize` may elide.
             # If an object was symbolized as a value-reconstructed `PrimitiveRef` that won't be immortal in Process 2
             # (e.g. non-small `int`, `float`, `bytes`, `tuple`), remove it from `ir.meta['immortal']` BEFORE `legalize`
@@ -2425,11 +2609,14 @@ def compile_relocatable(
                     if isinstance(imm_ref, PrimitiveRef) and not (imm_ref.kind == 'int' and -5 <= imm_ref.data <= 256):
                         drop_imm.add(imm_addr)
                         continue
+
                     chk = ImmortalCheck(imm_ref)
                     if chk not in analysis.validations:
                         analysis.validations.append(chk)
+
                 if drop_imm:
                     ir.meta['immortal'] = set(imm_set) - drop_imm
+
             leaves = lowerer.leaves
             sides = lowerer.sides
             site_word_specs = tuple(lowerer.site_word_specs)
@@ -2446,11 +2633,13 @@ def compile_relocatable(
             lowerer.dispose()
 
         mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+
         # `SymbolTable` lazily resolves CPython symbols and `paal/llpy` stubs during `lower` & `legalize`;
         # also pick up any newly pinned floats/cstrs from `paal.llpy.compiler`.
         for hname, haddr in helpers.items():
             if haddr:
                 analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+
         ll_comp = sys.modules.get('paal.llpy.compiler')
         if ll_comp is not None:
             for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
@@ -2459,6 +2648,7 @@ def compile_relocatable(
                 analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
             for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
                 analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+
         rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
             mir, analysis.addr_map, analysis.op_extra_imms,
         )
@@ -2525,6 +2715,7 @@ def compile_relocatable(
                 fl_df = ()
             finally:
                 fl_lowerer.dispose()
+
             if fl_ir is not None:
                 try:
                     fl_imm = fl_ir.meta.get('immortal')
@@ -2541,15 +2732,19 @@ def compile_relocatable(
                             ):
                                 drop_fl_imm.add(imm_addr)
                                 continue
+
                             chk = ImmortalCheck(imm_ref)
                             if chk not in analysis.validations:
                                 analysis.validations.append(chk)
+
                         if drop_fl_imm:
                             fl_ir.meta['immortal'] = set(fl_imm) - drop_fl_imm
+
                     fl_mir = legalize(fl_ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
                     for hname, haddr in helpers.items():
                         if haddr:
                             fl_analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+
                     ll_comp2 = sys.modules.get('paal.llpy.compiler')
                     if ll_comp2 is not None:
                         for cname, caddr in list(getattr(ll_comp2, '_RESOLVED_C_SYMS', {}).items()):
@@ -2558,6 +2753,7 @@ def compile_relocatable(
                             fl_analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
                         for text, cbuf in list(getattr(ll_comp2, '_PINNED_CSTRS', {}).items()):
                             fl_analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+
                     fl_rw, fl_slots = _rewrite_mir_with_patch_table(
                         fl_mir, fl_analysis.addr_map, fl_analysis.op_extra_imms,
                     )
@@ -2591,8 +2787,10 @@ def compile_relocatable(
             for op in block.ops:
                 if isinstance(op, (GuardNoFrameObject, Release)):
                     frame_guards.add(check.not_none(op.state).instr.offset)
+
                 elif isinstance(op, Generic):
                     site_leaves.add(op.instr.offset)
+
                 elif op.state is not None:
                     site_leaves.add(op.state.instr.offset)
                     if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
@@ -2602,6 +2800,7 @@ def compile_relocatable(
                                 (isinstance(op, IntBinary) and op.op in _bitop_ops)
                         ):
                             bitop_int_sites.add(op.state.instr.offset)
+
                     elif (
                             isinstance(op, (LoadField, GuardUnshadowed)) and
                             op.state.callee is None and
@@ -2617,8 +2816,10 @@ def compile_relocatable(
         for instr in graph.decoded.instrs:
             if instr.offset in graph.despecialized or instr.offset in graph.spliced:
                 continue
+
             if recv_probe.watches(instr) is not None:
                 reprof.append((instr.offset, Receivers.name))
+
             elif (
                     (instr.opinfo.name == 'COMPARE_OP' or
                      (instr.opinfo.name == 'BINARY_OP' and instr.oparg in arith_ops) or
@@ -2692,4 +2893,5 @@ def compile_relocatable(
             block.phis.clear()
             block.ops.clear()
             block.term = None
+
         graph.blocks.clear()

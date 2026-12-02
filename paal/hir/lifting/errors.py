@@ -9,6 +9,7 @@ class HirUnsupportedError(Exception):
 
         self.reason = reason
         self.detail = detail
+
         # the one instruction (its bytecode offset) whose typed form cannot be made, where that is all that is
         # wrong: the function compiles with that instruction lifted as itself
         self.site = site

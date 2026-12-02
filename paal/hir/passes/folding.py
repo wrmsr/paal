@@ -200,9 +200,11 @@ def _resumed_blocks(order: ta.Sequence[Block]) -> set[Block]:
         for op in b.ops:
             if op.state is not None and op.state.callee is not None:
                 kept.add(op.state.callee.resumed)
+
         term = b.term
         if isinstance(term, (Leave, ForIter)) and term.state is not None and term.state.callee is not None:
             kept.add(term.state.callee.resumed)
+
     return kept
 
 
@@ -226,6 +228,7 @@ def _prune_dead_preds(graph: Graph) -> bool:
             for phi in b.phis:
                 phi.incoming = [phi.incoming[i] for i in keep_indices]
             changed = True
+
     return changed
 
 
@@ -247,6 +250,7 @@ class FoldConstants(Pass):
             if not step:
                 break
             changed = True
+
         if self._dedup_consts(graph):
             changed = True
         if self._dce(graph):
@@ -276,31 +280,41 @@ class FoldConstants(Pass):
                 for uk in undo:
                     del seen[uk]
                 continue
+
             added: list[tuple[ta.Any, ...]] = []
             kept: list[Op] = []
             for op in b.ops:
                 k: tuple[ta.Any, ...] | None
                 if isinstance(op, Const):
                     k = (Const, id(op.obj), op.type)
+
                 elif isinstance(op, ConstInt):
                     k = (ConstInt, op.value)
+
                 elif isinstance(op, ConstBool):
                     k = (ConstBool, op.value)
+
                 elif isinstance(op, ConstFloat):
                     k = (ConstFloat, id(op.obj))
+
                 elif isinstance(op, Null):
                     k = (Null,)
+
                 else:
                     k = None
+
                 if k is not None:
                     prev = seen.get(k)
                     if prev is not None:
                         repl[op] = prev
                         changed = True
                         continue
+
                     seen[k] = op
                     added.append(k)
+
                 kept.append(op)
+
             b.ops = kept
             if added:
                 stack.append((b, added))
@@ -330,7 +344,9 @@ class FoldConstants(Pass):
                     changed = True
                 else:
                     kept_phis.append(phi)
+
             b.phis = kept_phis
+
         if repl:
             graph.replace(repl)
             repl.clear()
@@ -343,25 +359,31 @@ class FoldConstants(Pass):
             for op in b.ops:
                 folded: Value | None = None
                 drop_only = False
+
                 if isinstance(op, IsSame):
                     a, c = _strip_dup(op.args[0]), _strip_dup(op.args[1])
                     if a is c:
                         folded = graph.add(ConstBool(value=True))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and isinstance(c, Const):
                         folded = graph.add(ConstBool(value=a.obj is c.obj))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IsNone):
                     a = _strip_dup(op.args[0])
                     if isinstance(a, Const):
                         folded = graph.add(ConstBool(value=a.obj is None))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, _NEVER_NONE_OPS) or (a.type is not None and a.type is not type(None)):
                         folded = graph.add(ConstBool(value=False))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif a.type is type(None):
                         folded = graph.add(ConstBool(value=True))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, StrConcat):
                     stripped = [_strip_dup(a) for a in op.args]
                     if all(isinstance(a, Const) and type(a.obj) is str for a in stripped):
@@ -371,6 +393,7 @@ class FoldConstants(Pass):
                             graph.pins.append(joined)
                             folded = graph.add(Const(obj=joined, type=str))
                             new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IntToStr):
                     a = _strip_dup(op.args[0])
                     if isinstance(a, ConstInt):
@@ -378,45 +401,56 @@ class FoldConstants(Pass):
                         graph.pins.append(s)
                         folded = graph.add(Const(obj=s, type=str))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and type(a.obj) is int and abs(a.obj) < (1 << 64):
                         s = str(a.obj)
                         graph.pins.append(s)
                         folded = graph.add(Const(obj=s, type=str))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IsTrue):
                     a = op.args[0]
                     if isinstance(a, BoxBool):
                         folded = a.args[0]
+
                     elif isinstance(a, Const):
                         folded = graph.add(ConstBool(value=a.obj is True))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IsTypeVersion):
                     a = op.args[0]
                     if isinstance(a, Const) and type(a.obj) in IMMUTABLE_TYPES:
                         folded = graph.add(ConstBool(value=(type(a.obj) is op.cls)))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif a.type in IMMUTABLE_TYPES:
                         folded = graph.add(ConstBool(value=(a.type is op.cls)))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, BoolOf):
                     a = op.args[0]
                     if isinstance(a, BoxBool):
                         folded = a.args[0]
+
                     elif isinstance(a, Const) and type(a.obj) is bool:
                         folded = graph.add(ConstBool(value=a.obj))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, BoolNot):
                     a = op.args[0]
                     if isinstance(a, ConstBool):
                         folded = graph.add(ConstBool(value=not a.value))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, BoolNot):
                         folded = a.args[0]
+
                 elif isinstance(op, BoolToInt):
                     a = op.args[0]
                     if isinstance(a, ConstBool):
                         folded = graph.add(ConstInt(value=1 if a.value else 0))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IntBinary):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):
@@ -430,74 +464,94 @@ class FoldConstants(Pass):
                             if -_COMPACT_LIMIT < res < _COMPACT_LIMIT:
                                 folded = graph.add(ConstInt(value=res))
                                 new_ops.append(ta.cast(Op, folded))
+
                     elif op.op == 'add':
                         if isinstance(c, ConstInt) and c.value == 0:
                             folded = a
+
                         elif isinstance(a, ConstInt) and a.value == 0:
                             folded = c
+
                     elif op.op == 'sub':
                         if isinstance(c, ConstInt) and c.value == 0:
                             folded = a
+
                         elif a is c:
                             folded = graph.add(ConstInt(value=0))
                             new_ops.append(ta.cast(Op, folded))
+
                     elif op.op == 'mul':
                         if isinstance(c, ConstInt) and c.value == 1:
                             folded = a
+
                         elif isinstance(a, ConstInt) and a.value == 1:
                             folded = c
+
                         elif (isinstance(c, ConstInt) and c.value == 0) or (isinstance(a, ConstInt) and a.value == 0):
                             folded = graph.add(ConstInt(value=0))
                             new_ops.append(ta.cast(Op, folded))
+
                     elif op.op in ('min', 'max') and a is c:
                         folded = a
+
                 elif isinstance(op, IntAbs):
                     a = op.args[0]
                     if isinstance(a, ConstInt) and -_COMPACT_LIMIT < abs(a.value) < _COMPACT_LIMIT:
                         folded = graph.add(ConstInt(value=abs(a.value)))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, FloatAbs):
                     a = op.args[0]
                     if isinstance(a, ConstFloat):
                         folded = graph.add(ConstFloat(obj=abs(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, Ord):
                     a = op.args[0]
                     if isinstance(a, Const) and type(a.obj) in (str, bytes) and len(a.obj) == 1:
                         folded = graph.add(ConstInt(value=ord(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, IntCompare):
                     a, c = op.args
                     if isinstance(a, ConstInt) and isinstance(c, ConstInt):
                         folded = graph.add(ConstBool(value=_INT_OPS[op.cond](a.value, c.value)))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif a is c:
                         folded = graph.add(ConstBool(value=(op.cond in ('le', 'eq', 'ge'))))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, FloatCompare):
                     a, c = op.args
                     if isinstance(a, ConstFloat) and isinstance(c, ConstFloat):
                         folded = graph.add(ConstBool(value=_FLOAT_OPS[op.cond](a.obj, c.obj)))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, Length):
                     a = op.args[0]
                     if isinstance(a, BuildTuple):
                         folded = graph.add(ConstInt(value=len(a.args)))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and type(a.obj) in (str, bytes, tuple, frozenset):
                         n = len(a.obj)
                         if n < _COMPACT_LIMIT:
                             folded = graph.add(ConstInt(value=n))
                             new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, UnboxInt) and not op.maybe_null:
                     a = op.args[0]
                     if isinstance(a, BoxInt):
                         folded = a.args[0]
+
                     elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
                         folded = graph.add(ConstInt(value=a.obj))
                         new_ops.append(ta.cast(Op, folded))
+
                     else:
                         live_unboxes[op] = a
+
                 elif isinstance(op, IntToFloat):
                     a = op.args[0]
                     if isinstance(a, ConstInt):
@@ -506,16 +560,19 @@ class FoldConstants(Pass):
                         graph.pins.append(fobj)
                         folded = graph.add(ConstFloat(obj=fobj))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, UnboxFloat) and not op.maybe_null:
                     a = op.args[0]
                     if isinstance(a, BoxFloat):
                         folded = a.args[0]
                     else:
                         live_unboxes[op] = a
+
                 elif isinstance(op, UnboxNumber):
                     a = op.args[0]
                     if isinstance(a, BoxFloat):
                         folded = a.args[0]
+
                     elif isinstance(a, BoxInt):
                         iv = a.args[0]
                         if isinstance(iv, ConstInt):
@@ -524,51 +581,63 @@ class FoldConstants(Pass):
                             folded = graph.add(ConstFloat(obj=fobj))
                         else:
                             folded = graph.add(IntToFloat(args=[iv]))
+
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and type(a.obj) is float:
                         folded = graph.add(ConstFloat(obj=a.obj))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
                         fobj = float(a.obj)
                         graph.pins.append(fobj)
                         folded = graph.add(ConstFloat(obj=fobj))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, BoxInt):
                     a = op.args[0]
                     if isinstance(a, UnboxInt) and a in live_unboxes:
                         folded = graph.add(Dup(args=[live_unboxes[a]], type=int))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, BoxFloat):
                     a = op.args[0]
                     if isinstance(a, UnboxFloat) and a in live_unboxes:
                         folded = graph.add(Dup(args=[live_unboxes[a]], type=float))
                         new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, Close):
                     a = op.args[0]
                     if isinstance(a, (Null, BoxBool)) or (isinstance(a, Const) and _is_immortal(a.obj)):
                         drop_only = True
+
                 elif isinstance(op, GuardIs):
                     a = op.args[0]
                     if isinstance(a, Const) and a.obj is op.obj:
                         drop_only = True
+
                 elif isinstance(op, GuardType):
                     a = _strip_dup(op.args[0])
                     if (a.type is op.cls or op.args[0].type is op.cls) and op.cls in IMMUTABLE_TYPES:
                         drop_only = True
+
                 elif isinstance(op, GuardListOrTuple):
                     a = _strip_dup(op.args[0])
                     if a.type in (list, tuple) or op.args[0].type in (list, tuple):
                         drop_only = True
+
                 elif isinstance(op, Truth):
                     a = _strip_dup(op.args[0])
                     if isinstance(a, BuildTuple):
                         folded = graph.add(ConstBool(value=bool(a.args)))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, BoxInt):
                         ci0 = ta.cast(Op, graph.add(ConstInt(value=0)))
                         new_ops.append(ci0)
                         folded = graph.add(IntCompare(cond='ne', args=[a.args[0], ci0]))
                         new_ops.append(ta.cast(Op, folded))
+
                     elif isinstance(a, Const) and type(a.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
                         folded = graph.add(ConstBool(value=bool(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
@@ -576,13 +645,17 @@ class FoldConstants(Pass):
                 if folded is not None:
                     repl[op] = folded
                     changed = True
+
                 elif drop_only:
                     changed = True
+
                 else:
                     new_ops.append(op)
                     if isinstance(op, _BOX_UNBOX_BARRIER) or not is_non_clobbering(op):
                         live_unboxes.clear()
+
             b.ops = new_ops
+
         if repl:
             graph.replace(repl)
             repl.clear()
@@ -602,6 +675,7 @@ class FoldConstants(Pass):
                     _remove_pred(dead, b)
                 pruned_cfg = True
                 changed = True
+
         if pruned_cfg:
             _prune_dead_preds(graph)
             order = graph.reachable()
@@ -625,6 +699,7 @@ class FoldConstants(Pass):
                 protected.add(b.term.start)
                 protected.update(r.block for r in b.term.resumes)
                 protected.update(r.block for r in b.term.handlers)
+
             for op in b.ops:
                 if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
                     protected.add(op.landing.entry)
@@ -635,9 +710,11 @@ class FoldConstants(Pass):
             for p in b.phis:
                 for v in p.incoming:
                     phi_uses[v] = phi_uses.get(v, 0) + 1
+
             for op in b.ops:
                 for v in op.operands():
                     phi_uses[v] = phi_uses.get(v, 0) + 1
+
             if b.term is not None:
                 for v in b.term.operands():
                     phi_uses[v] = phi_uses.get(v, 0) + 1
@@ -672,8 +749,10 @@ class FoldConstants(Pass):
                             tphi.incoming.append(tphi.incoming[bi])
                         moved_any = True
                         continue
+
                 keep_preds.append(pred)
                 keep_inc.append(inc)
+
             if not moved_any:
                 continue
             b.preds = keep_preds
@@ -681,7 +760,9 @@ class FoldConstants(Pass):
             if not b.preds:
                 _remove_pred(term.then, b)
                 _remove_pred(term.orelse, b)
+
             threaded = True
+
         if threaded:
             _prune_dead_preds(graph)
         return threaded
@@ -699,13 +780,16 @@ class FoldConstants(Pass):
                         if v is not phi:
                             used.add(v)
                             non_close_used.add(v)
+
                 for op in b.ops:
                     used.update(op.operands())
                     if not isinstance(op, Close):
                         non_close_used.update(op.operands())
+
                 if b.term is not None:
                     used.update(b.term.operands())
                     non_close_used.update(b.term.operands())
+
             dead_boxes: set[Value] = {
                 op
                 for b in order
@@ -720,8 +804,10 @@ class FoldConstants(Pass):
                         for phi in b.phis:
                             if phi not in used:
                                 phi.incoming.clear()
+
                         b.phis = kept_phis
                         step = True
+
                 kept = [
                     op for op in b.ops
                     if not (isinstance(op, _DEAD_PURE) and op not in used) and
@@ -731,7 +817,9 @@ class FoldConstants(Pass):
                 if len(kept) != len(b.ops):
                     b.ops = kept
                     step = True
+
             if not step:
                 break
             changed = True
+
         return changed

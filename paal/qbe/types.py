@@ -349,17 +349,20 @@ class _Words:
         for e in self._s.s:
             if lo <= e < lo + NBIT:
                 w |= 1 << (e - lo)
+
         return w
 
     def __setitem__(self, i: int, w: int) -> None:
         if i == 0:
             self._s.r = w & MASK64
             return
+
         check(0 < i < self._s.nt)
         lo = i * NBIT
         s = self._s.s
         for e in [e for e in s if lo <= e < lo + NBIT]:
             s.discard(e)
+
         for k in range(NBIT):
             if (w >> k) & 1:
                 s.add(lo + k)
@@ -471,12 +474,14 @@ class BSet:
             if start == NBIT:
                 return sorted(self.s)
             return sorted(e for e in self.s if e >= start)
+
         out = []
         r = self.r >> start << start
         while r:
             low = r & -r
             out.append(low.bit_length() - 1)
             r ^= low
+
         out.extend(sorted(self.s))
         return out
 

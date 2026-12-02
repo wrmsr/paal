@@ -52,11 +52,13 @@ def _append_const(parts: list[bytes], obj: object) -> None:
     tp = type(obj)
     if obj is None:
         parts.append(b'N')
+
     elif tp is str:
         b = ta.cast(str, obj).encode('utf-8', 'surrogatepass')
         parts.append(b'S')
         parts.append(_U32_PACK(len(b)))
         parts.append(b)
+
     elif tp is int:
         iv = ta.cast(int, obj)
         parts.append(b'I')
@@ -64,25 +66,31 @@ def _append_const(parts: list[bytes], obj: object) -> None:
         raw = iv.to_bytes(nbytes, 'little', signed=True)
         parts.append(_U32_PACK(len(raw)))
         parts.append(raw)
+
     elif tp is bool:
         parts.append(b'T' if obj else b'F')
+
     elif tp is float:
         parts.append(b'D')
         parts.append(_F64_PACK(ta.cast(float, obj)))
+
     elif tp is bytes:
         b = ta.cast(bytes, obj)
         parts.append(b'B')
         parts.append(_U32_PACK(len(b)))
         parts.append(b)
+
     elif tp is tuple:
         tv = ta.cast('tuple[object, ...]', obj)
         parts.append(b'(')
         parts.append(_U32_PACK(len(tv)))
         for item in tv:
             _append_const(parts, item)
+
     elif tp is types.CodeType:
         parts.append(b'K')
         parts.append(code_digest(ta.cast(types.CodeType, obj)))
+
     elif tp is frozenset:
         fs = ta.cast('frozenset[object]', obj)
         parts.append(b'{')
@@ -91,15 +99,19 @@ def _append_const(parts: list[bytes], obj: object) -> None:
             ep: list[bytes] = []
             _append_const(ep, item)
             elem_digests.append(hashlib.sha256(b''.join(ep)).digest())
+
         elem_digests.sort()
         parts.append(_U32_PACK(len(elem_digests)))
         parts.extend(elem_digests)
+
     elif tp is complex:
         cv = ta.cast(complex, obj)
         parts.append(b'C')
         parts.append(_C128_PACK(cv.real, cv.imag))
+
     elif obj is Ellipsis:
         parts.append(b'E')
+
     else:
         parts.append(b'?')
         _append_str(parts, f'{tp.__module__}.{tp.__qualname__}')

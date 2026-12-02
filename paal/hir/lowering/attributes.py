@@ -130,6 +130,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         else:
             stolen = e.obj(value)
             b.incref(stolen)
+
         if op.slot:
             b.store(stolen, b.add(e.obj(owner), op.offset), ty=Ty.L)
         else:
@@ -145,7 +146,9 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                 arch=e.arch,
                 label_prefix=e.cont(),
             )
+
         return None
+
     if op.keeps:
         # (in a spliced body or top-level non-observed: nothing runs - what was there comes back to give up after)
         owner_o = e.obj(owner)
@@ -191,6 +194,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                 out = b.tmp()
                 b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
                 return out
+
             kept = check.not_none(b.call(
                 e.helper('ll_store_attr_slot_keep'),
                 [
@@ -205,6 +209,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
             ))
             e.must(kept, state)
             return b.load(e.scratch, ty=Ty.L)
+
         if e.inline_fast:
             fast_old = check.not_none(emit_inline(
                 _ll_store_attr_values_keep_fast_inline,
@@ -246,6 +251,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
             out = b.tmp()
             b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_old), (slow_blk, slow_old))))
             return out
+
         kept = check.not_none(b.call(
             e.helper('ll_store_attr_values_keep_named'),
             [
@@ -261,6 +267,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
         ))
         e.must(kept, state)
         return b.load(e.scratch, ty=Ty.L)
+
     e.call_out(op.instr, state)
     if op.slot:
         stored = check.not_none(b.call(
@@ -287,6 +294,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
             ],
             ty=Ty.W,
         ))
+
     e.must(stored, state)
     e.consumed(state, op.consumed)
     return None
@@ -304,6 +312,7 @@ def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
         b.block(absent, cold=True)
         e.land(op.landing, state)
         b.block(there)
+
     # the interpreter's own delete (the type has the generic one, and nothing of the name: the plan's terms): it
     # gives the value up - a finalizer may run - or raises, where another thread took the value first
     e.call_out(op.instr, state)
@@ -316,6 +325,7 @@ def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
     else:
         failed = check.not_none(b.call(
             e.helper('PyObject_DelAttr'), [(Ty.L, obj), (Ty.L, MirConst(id(op.attr)))], ty=Ty.W))
+
     done = e.cont()
     b.jnz(failed, e.raised(op.instr, state), done)
     b.block(done)

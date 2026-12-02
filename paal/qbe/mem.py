@@ -76,10 +76,12 @@ def promote(ctx: Context, fn: Fn) -> bool:
             if u.type != UINS:
                 ok = False
                 break
+
             l = nn(u.u_ins)
             if is_load(l.op) and (s == -1 or s == loadsz(l)):
                 s = loadsz(l)
                 continue
+
             if (
                     is_store(l.op) and
                     req(i.to, l.arg[1]) and
@@ -90,8 +92,10 @@ def promote(ctx: Context, fn: Fn) -> bool:
                 s = storesz(l)
                 k = optab[l.op].argcls[0][0]
                 continue
+
             ok = False
             break
+
         if not ok:
             continue
         # get rid of the alloc and replace uses
@@ -111,19 +115,24 @@ def promote(ctx: Context, fn: Fn) -> bool:
             else:
                 if k == -1:
                     err(ctx, f'slot %{fn.tmp[l.arg[0].val].name} is read but never stored to')
+
                 # try to turn loads into copies so we can eliminate them later
                 if l.op in (O.loadsw, O.loaduw) and k == KL:
                     l.op = O.extsb + (l.op - O.loadsb)
+
                 elif l.op in (O.loadsw, O.loaduw, O.load):
                     if kbase(k) != kbase(l.cls):
                         l.op = O.cast
                     else:
                         l.op = O.copy
+
                 else:
                     l.op = O.extsb + (l.op - O.loadsb)
+
     if ctx.debug['M']:
         sys.stderr.write('\n> After slot promotion:\n')
         dump.print_fn(ctx, fn, sys.stderr)
+
     return changed
 
 
@@ -170,8 +179,10 @@ def _radd(r: _Range, n: int) -> None:
     if not r.b:
         r.a = n
         r.b = n + 1
+
     elif n < r.a:
         r.a = n
+
     elif n >= r.b:
         r.b = n + 1
 
@@ -192,6 +203,7 @@ def _slot(r: Ref, fn: Fn, sl: list[_Slot]) -> tuple[_Slot, int] | None:
         if t.visit < 0:
             return None
         return sl[t.visit], a.offset
+
     if r.type != RCON:
         die('unreachable')
     return None  # (a constant's address or a symbol's: not a slot)
@@ -303,9 +315,11 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                 if m > n and _rin(s.r, br[m].a):
                     s.l = s.m
                     _radd(s.r, ip)
+
         if b.jmp.type == J.retc:
             ip -= 1
             _load(b.jmp.arg, MASK64, ip, fn, sl)
+
         bins = b.ins
         for idx in range(len(bins) - 1, -1, -1):
             i = bins[idx]
@@ -316,14 +330,17 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             if kind == _MARGC:
                 ip -= 1
                 _load(arg[1], MASK64, ip, fn, sl)
+
             elif kind == _MLOAD:
                 x = (1 << loadsz(i)) - 1
                 ip -= 1
                 _load(arg[0], x, ip, fn, sl)
+
             elif kind == _MSTORE:
                 x = (1 << STORESZ[i.op]) - 1
                 _store(arg[1], x, ip, i, None, fn, sl)
                 ip -= 1
+
             else:
                 i1 = bins[idx + 1]
                 check(i1.op == O.blit1)
@@ -334,12 +351,14 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                 ip -= 1
                 _load(arg[0], x, ip, fn, sl)
                 bl.append((i, i1))
+
         for s in sl:
             if s.l:
                 _radd(s.r, ip)
                 if b.loop != -1:
                     check(b.loop >= n)
                     _radd(s.r, br[b.loop].b - 1)
+
         br[n].a = ip
 
     # kill dead stores
@@ -364,6 +383,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             freed += s.sz
         else:
             sl1.append(s)
+
     sl = sl1
     if ctx.debug['M']:
         sys.stderr.write('\n> Slot coalescing:\n')
@@ -372,6 +392,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             for t1 in stk:
                 sys.stderr.write(f' %{fn.tmp[t1].name}')
             sys.stderr.write(' ]\n')
+
     while stk:
         changed = True
         t1 = stk.pop()
@@ -382,6 +403,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             i.op = O.copy
             i.arg[0] = UNDEF
             continue
+
         nopify(i)
         for un in range(t.nuse):
             u = nn(t.use)[un]
@@ -391,14 +413,17 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                 b.jmp.type = J.ret0
                 b.jmp.arg = R
                 continue
+
             check(u.type == UINS)
             i = nn(u.u_ins)
             if not req(i.to, R):
                 check(rtype(i.to) == RTMP)
                 stk.append(i.to.val)
+
             elif is_arg(i.op):
                 check(i.op == O.argc)
                 i.arg[1] = CON_Z  # crash
+
             else:
                 if i.op == O.blit0:
                     nopify(fn.rpo[u.bid].ins[i.iid + 1])
@@ -416,17 +441,21 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
         for s in sl[n + 1:]:
             if s.s is not None or not s.r.b:
                 continue
+
             if _rovlap(r, s.r):
                 # O(n); can be approximated by 'continue;' if need be
                 ovlp = False
                 for m in range(n, len(sl)):
                     if sl[m] is s:
                         break
+
                     if sl[m].s is s0 and _rovlap(sl[m].r, s.r):
                         ovlp = True
                         break
+
                 if ovlp:
                     continue
+
             _radd(r, s.r.a)
             _radd(r, s.r.b - 1)
             s.s = s0
@@ -450,12 +479,14 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             nn(t.def_).set_from(nn(ts.def_))
             nopify(nn(ts.def_))
             ts.def_ = t.def_
+
         for un in range(t.nuse):
             u = nn(t.use)[un]
             if u.type == UJMP:
                 b = fn.rpo[u.bid]
                 b.jmp.arg = TMP(nn(s.s).t)
                 continue
+
             check(u.type == UINS)
             arg = nn(u.u_ins).arg
             for n2 in range(2):
@@ -476,6 +507,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                         check(sz >= 0)
                         i1.arg[0] = INT(-sz)
                         changed = True
+
                     elif off0 == off1:
                         nopify(i)
                         nopify(i1)
@@ -494,7 +526,10 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                     sys.stderr.write(f'[{s.r.a - ip},{s.r.b - ip})')
                 else:
                     sys.stderr.write('{}')
+
             sys.stderr.write(' ]\n')
+
         sys.stderr.write(f'\tsums {freed}/{fused}/{total} (killed/fused/total)\n\n')
         dump.print_fn(ctx, fn, sys.stderr)
+
     return changed

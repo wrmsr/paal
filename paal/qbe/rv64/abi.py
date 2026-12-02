@@ -153,6 +153,7 @@ def rv64_retregs(r: Ref, p: list[int] | None) -> int:
     if p is not None:
         p[0] = ngp
         p[1] = nfp
+
     b = 0
     for n in range(ngp):
         b |= 1 << (A0 + n)
@@ -169,6 +170,7 @@ def rv64_argregs(r: Ref, p: list[int] | None) -> int:
     if p is not None:
         p[0] = ngp + t5
         p[1] = nfp
+
     b = 0
     for n in range(ngp):
         b |= 1 << (A0 + n)
@@ -198,29 +200,38 @@ class _Rv64Abi:
         for f in t.fields[0]:
             if f.type == FEND:
                 break
+
             if f.type == FPAD:
                 off += f.len
+
             elif f.type == FTYP:
                 if self._fpstruct(self._ctx.typ[f.len], off, c) == -1:
                     return -1
+
             else:
                 n = c.nfp + c.ngp
                 if n == 2:
                     return -1
+
                 if f.type in (FB, FH, FW):
                     c.cls[n] = KW
                     c.ngp += 1
+
                 elif f.type == FL:
                     c.cls[n] = KL
                     c.ngp += 1
+
                 elif f.type == FS:
                     c.cls[n] = KS
                     c.nfp += 1
+
                 elif f.type == FD:
                     c.cls[n] = KD
                     c.nfp += 1
+
                 else:
                     die('unreachable')
+
                 c.off[n] = off
                 off += f.len
 
@@ -241,12 +252,14 @@ class _Rv64Abi:
             c.cls[0] = KL
             c.off[0] = 0
             c.ngp = 1
+
         elif not fpabi or self._fpstruct(t, 0, c) <= 0:
             n = 0
             while 8 * n < t.size:
                 c.cls[n] = KL
                 c.off[n] = 8 * n
                 n += 1
+
             c.nfp = 0
             c.ngp = n
 
@@ -317,6 +330,7 @@ class _Rv64Abi:
         if retptr:
             gpi += 1
             ngp -= 1
+
         for idx in range(i0, i1):
             i = ins[idx]
             c = carg[idx - i0]
@@ -326,16 +340,20 @@ class _Rv64Abi:
                     nfp -= 1
                     c.reg[0] = _FPREG[fpi]
                     fpi += 1
+
                 elif ngp > 0:
                     if kbase(i.cls) == 1:
                         c.class_ |= _CFPINT
                     ngp -= 1
                     c.reg[0] = _GPREG[gpi]
                     gpi += 1
+
                 else:
                     c.class_ |= _CSTK1
+
             elif i.op == O.argv:
                 vararg = True
+
             elif i.op in (O.parc, O.argc):
                 t = self._ctx.typ[i.arg[0].val]
                 self._typclass(c, t, True, _GPREG[gpi:], _FPREG[fpi:])
@@ -347,6 +365,7 @@ class _Rv64Abi:
                     nfp -= c.nfp
                     gpi += c.ngp
                     fpi += c.nfp
+
                 elif ngp > 0:
                     check(c.ngp == 2)
                     check(c.class_ == 0)
@@ -354,15 +373,18 @@ class _Rv64Abi:
                     c.nreg = 1
                     ngp -= 1
                     gpi += 1
+
                 else:
                     c.class_ |= _CSTK1
                     if c.nreg > 1:
                         c.class_ |= _CSTK2
                     c.nreg = 0
+
             elif i.op in (O.pare, O.arge):
                 c.reg[0] = T5
                 c.cls[0] = KL
                 envc = 1
+
         return envc << 12 | gpi << 4 | fpi << 8
 
     def _stkblob(self, r: Ref, t: Typ, fn: Fn, ilp: list[Ins]) -> None:
@@ -387,14 +409,17 @@ class _Rv64Abi:
             c = ca[idx - i0]
             if i.op == O.argv:
                 continue
+
             if c.class_ & _CPTR:
                 i.arg[0] = new_tmp(self._ctx, 'abi', KL, fn)
                 self._stkblob(i.arg[0], nn(c.type), fn, ilp)
                 i.op = O.arg
+
             if c.class_ & _CSTK1:
                 stk += 8
             if c.class_ & _CSTK2:
                 stk += 8
+
         stk += stk & 15
         if stk:
             emit(self._ctx, O.salloc, KL, R, get_con(-stk, fn), R)
@@ -411,9 +436,11 @@ class _Rv64Abi:
                 for j in range(cr.nreg):
                     r = TMP(cr.reg[j])
                     emit(self._ctx, O.copy, cr.cls[j], tmp[j], r, R)
+
         elif kbase(ic.cls) == 0:
             emit(self._ctx, O.copy, ic.cls, ic.to, TMP(A0), R)
             cty |= 1
+
         else:
             emit(self._ctx, O.copy, ic.cls, ic.to, TMP(FA0), R)
             cty |= 1 << 2
@@ -430,13 +457,16 @@ class _Rv64Abi:
             c = ca[idx - i0]
             if i.op == O.argv or c.class_ & _CSTK1:
                 continue
+
             if i.op == O.argc:
                 self._ldregs(c, i.arg[1], fn)
+
             elif c.class_ & _CFPINT:
                 k = KL if kwide(c.cls[0]) else KW
                 r = new_tmp(self._ctx, 'abi', k, fn)
                 emit(self._ctx, O.copy, k, TMP(c.reg[0]), r, R)
                 c.reg[0] = r.val
+
             else:
                 emit(self._ctx, O.copy, c.cls[0], TMP(c.reg[0]), i.arg[0], R)
 
@@ -446,6 +476,7 @@ class _Rv64Abi:
             if c.class_ & _CFPINT:
                 k = KL if kwide(c.cls[0]) else KW
                 emit(self._ctx, O.cast, k, TMP(c.reg[0]), i.arg[0], R)
+
             if c.class_ & _CPTR:
                 emit(self._ctx, O.blit1, 0, R, INT(nn(c.type).size), R)
                 emit(self._ctx, O.blit0, 0, R, i.arg[1], i.arg[0])
@@ -461,6 +492,7 @@ class _Rv64Abi:
             c = ca[idx - i0]
             if i.op == O.argv or not (c.class_ & _CSTK):
                 continue
+
             if i.op == O.arg:
                 r1 = new_tmp(self._ctx, 'abi', KL, fn)
                 emit(self._ctx, O.storew + i.cls, KW, R, i.arg[0], r1)
@@ -471,8 +503,10 @@ class _Rv64Abi:
                     cur.op = O.storel
                     cur.arg[0] = new_tmp(self._ctx, 'abi', KL, fn)
                     emit(self._ctx, O.extsw, KL, cur.arg[0], i.arg[0], R)
+
                 emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
                 off += 8
+
             if i.op == O.argc:
                 if c.class_ & _CSTK1:
                     r1 = new_tmp(self._ctx, 'abi', KL, fn)
@@ -481,6 +515,7 @@ class _Rv64Abi:
                     emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
                     emit(self._ctx, O.load, KL, r2, i.arg[1], R)
                     off += 8
+
                 if c.class_ & _CSTK2:
                     r1 = new_tmp(self._ctx, 'abi', KL, fn)
                     r2 = new_tmp(self._ctx, 'abi', KL, fn)
@@ -490,6 +525,7 @@ class _Rv64Abi:
                     emit(self._ctx, O.load, KL, r2, r1, R)
                     emit(self._ctx, O.add, KL, r1, i.arg[1], get_con(8, fn))
                     off += 8
+
         emit(self._ctx, O.salloc, KL, r, get_con(stk, fn), R)
 
     def _selpar(self, fn: Fn, ins: list[Ins], i0: int, i1: int) -> _Params:
@@ -518,6 +554,7 @@ class _Rv64Abi:
                 c.cls[0] = KL if kwide(k) else KW
                 i.to = new_tmp(self._ctx, 'abi', k, fn)
                 emit(self._ctx, O.cast, k, r, i.to, R)
+
             if i.op == O.parc and not (c.class_ & _CPTR) and c.nreg != 0:
                 nt = c.nreg
                 if c.class_ & _CSTK2:
@@ -525,12 +562,14 @@ class _Rv64Abi:
                     c.off[1] = 8
                     check(nt == 1)
                     nt = 2
+
                 sub = [R, R]
                 self._sttmps(sub, nt, c, i.to, fn)
                 for j in range(nt):
                     tmp[t + j] = sub[j]
                 self._stkblob(i.to, nn(c.type), fn, il)
                 t += nt
+
         for ins_il in reversed(il):
             emiti(self._ctx, ins_il)
 
@@ -544,17 +583,21 @@ class _Rv64Abi:
                     fn.tmp[i.to.val].slot = -s
                     s += 2 if c.class_ & _CSTK2 else 1
                     continue
+
                 for j in range(c.nreg):
                     r = TMP(c.reg[j])
                     emit(self._ctx, O.copy, c.cls[j], tmp[t], r, R)
                     t += 1
+
                 if c.class_ & _CSTK2:
                     emit(self._ctx, O.load, KL, tmp[t], SLOT(-s), R)
                     t += 1
                     s += 1
+
             elif c.class_ & _CSTK1:
                 emit(self._ctx, O.load, c.cls[0], i.to, SLOT(-s), R)
                 s += 1
+
             else:
                 emit(self._ctx, O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
 
@@ -589,6 +632,7 @@ class _Rv64Abi:
             if not is_par(i.op):
                 break
             npar += 1
+
         p = self._selpar(fn, b.ins, 0, npar)
         b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
 
@@ -602,6 +646,7 @@ class _Rv64Abi:
                 if b is fn.start:
                     break
                 continue
+
             self._ctx.curi = 0
             self._selret(b, fn)
             idx = b.nins
@@ -614,17 +659,23 @@ class _Rv64Abi:
                         i0 -= 1
                     self._selcall(fn, b.ins, i0, idx, il)
                     idx = i0
+
                 elif i.op == O.vastart:
                     self._selvastart(fn, p, i.arg[0])
+
                 elif i.op == O.vaarg:
                     self._selvaarg(fn, i)
+
                 elif is_arg(i.op):
                     die('unreachable')
+
                 else:
                     emiti(self._ctx, i)
+
             if b is fn.start:
                 for ri in reversed(il):
                     emiti(self._ctx, ri)
+
             idup(b, self._ctx.get_ins())
             if b is fn.start:
                 break

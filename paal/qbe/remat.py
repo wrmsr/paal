@@ -40,20 +40,24 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         while phi is not None:
             defs[phi.to.val] += 1
             phi = phi.link
+
         for i in b.ins:
             if i.to.type == RTMP and i.to.val >= TMP0:
                 defs[i.to.val] += 1
                 if i.op in (O.add, O.sub, O.copy) and i.cls in (KW, KL):
                     definitions.append((i, b.loop))
+
             for r in i.arg:
                 if r.type == RTMP and r.val >= TMP0:
                     uses[r.val] += 1
+
     candidates: dict[int, Ins] = {}
     def_loop: dict[int, int] = {}
     for i, bloop in definitions:
         t = i.to.val
         if defs[t] != 1 or uses[t] < 2:
             continue
+
         if (
                 i.op == O.copy and
                 i.arg[0].type == RCON and fn.con[i.arg[0].val].type == CBITS
@@ -61,6 +65,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
             candidates[t] = i
             def_loop[t] = bloop
             continue
+
         if i.op not in (O.add, O.sub) or i.cls != KL:
             continue
         base, offset = i.arg
@@ -69,10 +74,12 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         if defs[base.val] > 1:
             continue
         con = fn.con[offset.val]
+
         # A single small-immediate add/sub on both amd64 and arm64; no symbol or wide-constant materialization.
         if con.type == CBITS and -4095 <= wrap64(con.bits) <= 4095:
             candidates[t] = i
             def_loop[t] = bloop
+
     if not candidates:
         return False
 
@@ -107,14 +114,17 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                 while p < len(b.ins) and b.ins[p].op == O.copy and is_reg(b.ins[p].to):
                     group.append(b.ins[p])
                     p += 1
+
                 if p < len(b.ins) and b.ins[p].op == O.call:
                     group.append(b.ins[p])
                     p += 1
+
             elif group[0].op == O.sel0:
                 # sel0 and its following sel1 instructions form one contiguous select group for instruction selection.
                 while p < len(b.ins) and b.ins[p].op == O.sel1:
                     group.append(b.ins[p])
                     p += 1
+
             prefix: list[Ins] = []
             for i in group:
                 for n, r in enumerate(i.arg):
@@ -128,11 +138,14 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                         replacement = new_tmp(ctx, 'remat', d.cls, fn)
                         prefix.append(Ins(d.op, d.cls, replacement, list(d.arg)))
                         local[r.val] = replacement
+
                     i.arg[n] = replacement
+
             out.extend(prefix)
             out.extend(group)
             if group[-1].op == O.call:
                 local.clear()
+
         b.ins = out
 
     remaining: set[int] = set()
@@ -145,14 +158,17 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         while pphi is not None:
             work.extend(pphi.arg)
             pphi = pphi.link
+
     while work:
         r = work.pop()
         if r.type == RTMP:
             remaining.add(r.val)
+
         elif r.type == RMEM:
             m = fn.mem[r.val]
             work.append(m.base)
             work.append(m.index)
+
     for b in iter_blks(fn):
         b.ins = [i for i in b.ins if i.to.val not in candidates or i.to.val in remaining]
     return True

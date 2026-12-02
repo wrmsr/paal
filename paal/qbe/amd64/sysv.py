@@ -173,9 +173,11 @@ def amd64_sysv_retregs(r: Ref, p: list[int] | None) -> int:
         b |= 1 << XMM0
     if nf >= 2:
         b |= 1 << XMM1
+
     if p is not None:
         p[0] = ni
         p[1] = nf
+
     return b
 
 
@@ -189,9 +191,11 @@ def amd64_sysv_argregs(r: Ref, p: list[int] | None) -> int:
         b |= 1 << AMD64_SYSV_RSAVE[j]
     for j in range(nf):
         b |= 1 << (XMM0 + j)
+
     if p is not None:
         p[0] = ni + ra
         p[1] = nf
+
     return b | ((1 << RAX) if ra else 0)
 
 
@@ -221,13 +225,16 @@ class _Amd64SysvAbi:
                 if f.type == FPAD:
                     # don't change anything
                     s1 += f.len
+
                 elif f.type in (FS, FD):
                     if a.cls[ci] == KX:
                         a.cls[ci] = KD
                     s1 += f.len
+
                 elif f.type == FTYP:
                     self._classify(a, self._ctx.typ[f.len], s1)
                     s1 += self._ctx.typ[f.len].size
+
                 else:  # Fb, Fh, Fw, Fl
                     a.cls[ci] = KL
                     s1 += f.len
@@ -266,6 +273,7 @@ class _Amd64SysvAbi:
             nr[k] += 1
             ca += 1 << (2 * k)
             n += 1
+
         return ca
 
     def _selret(self, b: Blk, fn: Fn) -> None:
@@ -293,6 +301,7 @@ class _Amd64SysvAbi:
                     r = new_tmp(self._ctx, 'abi', KL, fn)
                     emit(self._ctx, O.load, KL, reg[1], r, R)
                     emit(self._ctx, O.add, KL, r, r0, get_con(8, fn))
+
                 emit(self._ctx, O.load, KL, reg[0], r0, R)
         else:
             k = j - J.retw
@@ -318,6 +327,7 @@ class _Amd64SysvAbi:
             nint = 5  # hidden argument
         else:
             nint = 6
+
         nsse = 8
         varc = 0
         envc = 0
@@ -339,9 +349,11 @@ class _Amd64SysvAbi:
                         a.inmem = 0
                     else:
                         a.inmem = 2
+
                 a.align = 3
                 a.size = 8
                 a.cls[0] = i.cls
+
             elif o == O.argc:
                 n = i.arg[0].val
                 self._typclass(a, self._ctx.typ[n])
@@ -355,20 +367,25 @@ class _Amd64SysvAbi:
                         ni += 1
                     else:
                         ns += 1
+
                     n2 += 1
+
                 if nint >= ni and nsse >= ns:
                     nint -= ni
                     nsse -= ns
                 else:
                     a.inmem = 1
+
             elif o == O.arge:
                 envc = 1
                 if op == O.par:
                     env = i.to
                 else:
                     env = i.arg[0]
+
             elif o == O.argv:
                 varc = 1
+
             else:
                 die('unreachable')
 
@@ -382,6 +399,7 @@ class _Amd64SysvAbi:
             r = TMP(AMD64_SYSV_RSAVE[cnt[0]])
             cnt[0] += 1
             return r
+
         r = TMP(XMM0 + cnt[1])
         cnt[1] += 1
         return r
@@ -415,6 +433,7 @@ class _Amd64SysvAbi:
                 stk += a.size
                 if a.align == 4:
                     stk += stk & 15
+
         stk += stk & 15
         if stk:
             r = get_con(-stk, fn)
@@ -434,6 +453,7 @@ class _Amd64SysvAbi:
                     aret.ref[1] = new_tmp(self._ctx, 'abi', aret.cls[1], fn)
                     emit(self._ctx, O.storel, 0, R, aret.ref[1], r)
                     emit(self._ctx, O.add, KL, r, ic.to, get_con(8, fn))
+
                 aret.ref[0] = new_tmp(self._ctx, 'abi', aret.cls[0], fn)
                 emit(self._ctx, O.storel, 0, R, aret.ref[0], ic.to)
                 reg = [R, R]
@@ -442,6 +462,7 @@ class _Amd64SysvAbi:
                     emit(self._ctx, O.copy, aret.cls[1], aret.ref[1], reg[1], R)
                 emit(self._ctx, O.copy, aret.cls[0], aret.ref[0], reg[0], R)
                 r1 = ic.to
+
             # allocate return pad
             # specific to NAlign == 3
             al = aret.align - 2 if aret.align >= 2 else 0
@@ -459,6 +480,7 @@ class _Amd64SysvAbi:
 
         if not req(R, env):
             emit(self._ctx, O.copy, KL, TMP(RAX), env, R)
+
         elif (ca >> 12) & 1:  # vararg call
             emit(self._ctx, O.copy, KW, TMP(RAX), get_con((ca >> 8) & 15, fn), R)
 
@@ -478,6 +500,7 @@ class _Amd64SysvAbi:
                     r = new_tmp(self._ctx, 'abi', KL, fn)
                     emit(self._ctx, O.load, a.cls[1], r2, r, R)
                     emit(self._ctx, O.add, KL, r, i.arg[1], get_con(8, fn))
+
                 emit(self._ctx, O.load, a.cls[0], r1, i.arg[1], R)
             else:
                 emit(self._ctx, O.copy, i.cls, r1, i.arg[0], R)
@@ -500,8 +523,10 @@ class _Amd64SysvAbi:
                 emit(self._ctx, O.blit0, 0, R, i.arg[1], r1)
             else:
                 emit(self._ctx, O.storel, 0, R, i.arg[0], r1)
+
             emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
             off += a.size
+
         emit(self._ctx, O.salloc, KL, r, get_con(stk, fn), R)
 
     def _selpar(
@@ -521,6 +546,7 @@ class _Amd64SysvAbi:
             fa, env = self._argsclass(ins, i0, i1, ac, O.par, aret)
         else:
             fa, env = self._argsclass(ins, i0, i1, ac, O.par, None)
+
         fn.reg = amd64_sysv_argregs(CALL(fa), None)
 
         for idx in range(i0, i1):
@@ -528,11 +554,13 @@ class _Amd64SysvAbi:
             a = ac[idx - i0]
             if i.op != O.parc or a.inmem:
                 continue
+
             if a.size > 8:
                 r = new_tmp(self._ctx, 'abi', KL, fn)
                 a.ref[1] = new_tmp(self._ctx, 'abi', KL, fn)
                 emit(self._ctx, O.storel, 0, R, a.ref[1], r)
                 emit(self._ctx, O.add, KL, r, i.to, get_con(8, fn))
+
             a.ref[0] = new_tmp(self._ctx, 'abi', KL, fn)
             emit(self._ctx, O.storel, 0, R, a.ref[0], i.to)
             # specific to NAlign == 3
@@ -556,10 +584,12 @@ class _Amd64SysvAbi:
                 fn.tmp[i.to.val].slot = -s
                 s += a.size // 4
                 continue
+
             if a.inmem == 2:
                 emit(self._ctx, O.load, i.cls, i.to, SLOT(-s), R)
                 s += 2
                 continue
+
             if i.op == O.pare:
                 continue
             r = self._rarg(a.cls[0], cnt)
@@ -596,6 +626,7 @@ class _Amd64SysvAbi:
             while p.blk[a] is not bp:
                 a += 1
                 check(a < p.narg)
+
             p.blk[a] = bp1
             p = p.link
 
@@ -713,6 +744,7 @@ class _Amd64SysvAbi:
             if not is_par(i.op):
                 break
             npar += 1
+
         fa = self._selpar(fn, b.ins, 0, npar)
         b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
 
@@ -727,10 +759,12 @@ class _Amd64SysvAbi:
                 b = nn(fn.start)  # do it last
             else:
                 b = b1
+
             if b.visit:
                 if b is fn.start:
                     break
                 continue
+
             ctx.curi = 0
             self._selret(b, fn)
             bins = b.ins
@@ -746,21 +780,27 @@ class _Amd64SysvAbi:
                         ctx.grow_insb(-curi)
                     ctx.curi = curi
                     insb[curi] = i
+
                 elif kind == ACALL:
                     i0 = idx
                     while i0 > 0 and is_arg(bins[i0 - 1].op):
                         i0 -= 1
                     self._selcall(fn, bins, i0, idx, ral)
                     idx = i0
+
                 elif kind == AVASTART:
                     self._selvastart(fn, fa, i.arg[0])
+
                 elif kind == AVAARG:
                     self._selvaarg(fn, b, i)
+
                 else:
                     check(False, 'unreachable')
+
             if b is fn.start:
                 for ri in reversed(ral):
                     emiti(ctx, ri)
+
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
             b.ins = ctx.get_ins()
             if b is fn.start:

@@ -96,7 +96,9 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
             if name in inputs:
                 return None
             inputs[name] = at
+
         at += size
+
     pops = at
     # the outputs: the inputs' own slots again, deepest first, as far as they go - then at most one new value
     kept = 0
@@ -106,27 +108,34 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
         name = slot_name(slot)
         if size == 0:
             continue
+
         if result is None and k < len(layout) and layout[k] == (name, size) and kept == sum(s for _, s in layout[:k]):
             kept += size
             continue
+
         if result is not None or size != 1:
             return None
         result = name
+
     # (what is popped is given up by name: an entry popped that the recipe has no name for is not read here)
     at = 0
     for name, size in layout:
         if at >= kept and (size != 1 or name == _UNUSED):
             return None
         at += size
+
     rep: Rep | None = None
     if result is not None:
         maker = next((i for i in oi.recipe if getattr(i, 'out', None) == result), None)
         if isinstance(maker, BoolFromInt):
             rep = Rep.BOOL
+
         elif isinstance(maker, (Steal, New)):
             rep = Rep.REF
+
         else:
             return None
+
     return LeafShape(pops, inputs, kept, result, rep)
 
 
@@ -156,22 +165,28 @@ class LeafRules:
         lf = self._l
         if not lf.can_call_out(instr):
             return False
+
         shape = shape_of(instr)
         st = lf.state
         if shape is None or len(st.stack) < shape.pops:
             return False
+
         base = len(st.stack) - shape.pops
         names = list(shape.inputs)
+
         # (a reference the stack owns, given up by the instruction: its release may run a finalizer)
         owned = any(e.owned and e.value.rep is Rep.REF for e in st.stack[base + shape.kept:])
         quiet = lf.runs_no_python(instr) and not owned
         lf.call_out(quiet=quiet)
+
         taken = st.stack[base:]
         rep = shape.rep
         if rep is Rep.BOOL and lf.observed:
             rep = Rep.REF  # (the frame is read again after it: what it leaves there is True or False itself)
+
         then = lf.after(instr)
         in_body = lf.inline is not None
+
         result = lf.emit(Leaf(
             args=[taken[shape.inputs[name]].value for name in names],
             instr=instr,
@@ -187,10 +202,13 @@ class LeafRules:
             observed=lf.observed,
             rep=rep,
         ))
+
         del st.stack[base + shape.kept:]
+
         if shape.result is not None:
             # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
             st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
+
         if in_body:
             lf.release(instr, [
                 taken[shape.inputs[name]].value
@@ -198,6 +216,8 @@ class LeafRules:
                 if shape.inputs[name] >= shape.kept and
                 taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
             ])
+
         if not quiet:
             lf.ran_python(then)
+
         return True

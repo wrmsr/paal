@@ -233,6 +233,7 @@ def intern(ctx: Context, s: str) -> int:
         i = len(ctx._intern_strs)
         ctx._intern_ids[s] = i
         ctx._intern_strs.append(s)
+
     return i
 
 
@@ -299,6 +300,7 @@ def igroup(b: Blk, n: int) -> tuple[int, int]:
         return i, i + 2
     if op == O.blit1:
         return i - 1, i + 1
+
     if is_par(op):
         while i > 0 and is_par(ins[i - 1].op):
             i -= 1
@@ -306,6 +308,7 @@ def igroup(b: Blk, n: int) -> tuple[int, int]:
         while i < ie and is_par(ins[i].op):
             i += 1
         return i0, i
+
     if op == O.call or is_arg(op):
         while i > 0 and is_arg(ins[i - 1].op):
             i -= 1
@@ -314,18 +317,21 @@ def igroup(b: Blk, n: int) -> tuple[int, int]:
             i += 1
         check(i < ie)
         return i0, i + 1
+
     if op == O.sel1:
         while i > 0 and ins[i - 1].op == O.sel1:
             i -= 1
         i -= 1
         check(ins[i].op == O.sel0)
         op = O.sel0
+
     if op == O.sel0:
         i0 = i
         i += 1
         while i < ie and ins[i].op == O.sel1:
             i += 1
         return i0, i
+
     return n, n + 1
 
 
@@ -438,6 +444,7 @@ def phiargn(p: Phi | None, b: Blk) -> int:
         for n, pb in enumerate(p.blk):
             if pb is b:
                 return n
+
     return -1
 
 
@@ -456,6 +463,7 @@ def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
         tmps.append(Tmp(f'{prfx}.{n}', None, None, 1, 1, 0, 0, -1, k))
     else:
         tmps.append(Tmp('', None, None, 1, 1, 0, 0, -1, k))
+
     return TMP(t)
 
 
@@ -476,6 +484,7 @@ def _index_cons(fn: Fn) -> None:
         con_index.setdefault((c.type, c.sym.type, c.sym.id, c.bits), i)
         if c.type == CBITS:
             con_bits.setdefault(c.bits, i)
+
     fn.con_indexed = len(con)
 
 
@@ -492,6 +501,7 @@ def new_con(c0: Con, fn: Fn) -> Ref:
     if i is None:
         i = len(con)
         con.append(Con(c0.type, sym, bits, c0.flt))
+
     return CON(i)
 
 
@@ -505,12 +515,14 @@ def get_con(val: int, fn: Fn) -> Ref:
     if i is None:
         i = len(con)
         con.append(Con(CBITS, SYM_ZERO, val))
+
     return CON(i)
 
 
 def add_con(c0: Con, c1: Con, m: int) -> bool:
     if m != 1 and c1.type == CADDR:
         return False
+
     if c0.type == CUNDEF:
         c0.type = c1.type
         c0.sym = c1.sym
@@ -522,7 +534,9 @@ def add_con(c0: Con, c1: Con, m: int) -> bool:
                 return False
             c0.type = CADDR
             c0.sym = c1.sym
+
         c0.bits = wrap64(c0.bits + c1.bits * m)
+
     return True
 
 
@@ -533,6 +547,7 @@ def is_con_bits(fn: Fn, r: Ref) -> int | None:
         c = fn.con[r.val]
         if c.type == CBITS:
             return c.bits
+
     return None
 
 
@@ -588,7 +603,9 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
             else:
                 stk.append(r)
                 ref = l
+
             pc += 1
+
         elif bc == 3:  # set
             pc += 1
             var[code[pc]] = ref
@@ -599,11 +616,13 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
                 check(False)
             ref = stk.pop()
             pc += 1
+
         elif bc == 4:  # pop
             if not stk:
                 check(False)
             ref = stk.pop()
             pc += 1
+
         elif bc == 5:  # switch
             if ref.type != RTMP or ref.val == 0:
                 check(False)
@@ -618,7 +637,9 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
                     break
                 s += 1
                 i -= 1
+
             pc += code[s]
+
         else:  # jump
             if bc < 10:
                 check(False)

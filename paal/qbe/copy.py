@@ -89,6 +89,7 @@ def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
         u = nn(t.use)[un]
         if u.type == UPHI:
             p = nn(u.u_phi)
+
             # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to the
             # replacement temp uses and Phi.to is set to R
             if p.visit or req(p.to, R):
@@ -97,28 +98,35 @@ def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
             seen.append(p)
             if _uwl(fn, p.to, w, seen):
                 continue
+
         elif u.type == UINS:
             i = nn(u.u_ins)
             if i.op == O.copy and _uwl(fn, i.to, w, seen):
                 continue
+
             if (e := _EXT_OF[i.op]) is not None:
                 if e.usew <= w:
                     continue
                 if _uwl(fn, i.to, w, seen):
                     continue
+
             if i.op == O.and_:
                 if req(r, i.arg[0]):
                     rc = i.arg[1]
                 else:
                     check(req(r, i.arg[1]))
                     rc = i.arg[0]
+
                 if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
                     continue
+
             if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg[0]) and not req(r, i.arg[1]):
                 sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
                 if sw <= w:
                     continue
+
         return False
+
     return True
 
 
@@ -147,6 +155,7 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
             if req(p.to, r):
                 break
             p = p.link
+
         check(p is not None)
         p = nn(p)
         if p.visit and p.visit <= w:
@@ -160,16 +169,20 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     i = t.def_
     if i.op == O.copy:
         return _dwl(fn, i.arg[0], w, seen)
+
     if i.op in (O.shr, O.sar):
         if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v < bits:
             if i.op == O.shr and w + v >= bits:
                 return True
+
             if w < bits:
                 if i.op == O.sar:
                     w = min(bits - 1, w + v)
                 else:
                     w = min(bits, w + v)
+
         return _dwl(fn, i.arg[0], w, seen)
+
     if ISCMP[i.op][0]:
         return w >= 1
     if i.op == O.loadub:
@@ -182,6 +195,7 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
         return _dwl(fn, i.arg[0], w, seen) or _dwl(fn, i.arg[1], w, seen)
     if i.op in (O.or_, O.xor):
         return _dwl(fn, i.arg[0], w, seen) and _dwl(fn, i.arg[1], w, seen)
+
     if (e := _EXT_OF[i.op]) is not None:
         if e.zext and e.usew <= w:
             return True
@@ -213,6 +227,7 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
         if b.loop > 1:
             loop = True
             break
+
     if not loop:
         return False
 
@@ -223,10 +238,13 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
     for i in b.ins:
         if not is_par(i.op):
             break
+
         if i.cls == KW and usewidthle(fn, i.to, 16):
             op = O.extub if usewidthle(fn, i.to, 8) else O.extuh
             narrow.append((npar, op))
+
         npar += 1
+
     if not narrow and not ctx.debug['N']:
         return False
 
@@ -242,6 +260,7 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
         r = new_tmp(ctx, 'vw', i.cls, fn)
         b.ins[j + npar] = Ins(op, i.cls, i.to, [r, R])
         i.to = r
+
     return True
 
 
@@ -363,6 +382,7 @@ def _phieq(pa: Phi, pb: Phi) -> bool:
         r = phiarg(pb, pa.blk[n])
         if not req(pa.arg[n], r):
             return False
+
     return True
 
 
@@ -374,9 +394,11 @@ def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
         if not req(p.arg[n], p.to):
             if req(r, R):
                 r = p.arg[n]
+
             elif not req(p.arg[n], r):
                 broke = True
                 break
+
     if not broke:
         return r
 

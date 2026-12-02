@@ -55,6 +55,7 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     b = e.b
     instr = op.instr
     state = check.not_none(op.state)
+
     # Fast inline path for `GET_AWAITABLE` on a freshly created coroutine (`PyCoro_CheckExact` && `gi_frame_state ==
     # FRAME_CREATED`): ownership transfers directly with zero call, zero refcount traffic, and zero frame sync.
     if (
@@ -116,6 +117,7 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     def called(res: MirValue | None, out: str | None, may_error: bool) -> None:
         if out is not None and res is not None:
             env[out] = res
+
         if may_error:
             ok = e.cont()
             b.jnz_nonnull(check.not_none(res), ok, error)
@@ -125,13 +127,16 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     for intr in instr.opinfo.recipe:
         if isinstance(intr, AsObjectBorrow):
             env[intr.out] = objects[intr.ref]
+
         elif isinstance(intr, LeafCall):
             res = b.call(e.helper(intr.sym), [operand(a) for a in intr.args], ty=Ty.L if intr.out else None)
             called(res, intr.out, intr.may_error)
+
         elif isinstance(intr, LeafCallTable):
             fn = b.load(e.fn(e.address(intr.table) + _oparg(intr.index, instr.oparg) * 8), ty=Ty.L)
             res = b.call(fn, [operand(a) for a in intr.args], ty=Ty.L if intr.out else None)
             called(res, intr.out, intr.may_error)
+
         elif isinstance(intr, LeafCallInt):
             # (a C int: negative is the error; 0 or 1 goes on to a BoolFromInt)
             code = check.not_none(b.call(e.helper(intr.sym), [operand(a) for a in intr.args], ty=Ty.W))
@@ -140,19 +145,25 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
                 ok = e.cont()
                 b.jnz(b.cmp('csltw', code, 0, ty=Ty.W), error, ok)
                 b.block(ok)
+
         elif isinstance(intr, Identity):
             env[intr.out] = b.cmp('ceql', env[intr.left], env[intr.right], ty=Ty.W)
+
         elif isinstance(intr, BoolFromInt):
             flag = b.cmp('cnew', env[intr.flag], 0, ty=Ty.W)
             if intr.invert is not None and _oparg(intr.invert, instr.oparg) & 1:
                 flag = b.cmp('ceqw', flag, 0, ty=Ty.W)
             result = env[intr.out] = flag if op.rep is Rep.BOOL else e.bool_ref(flag)
+
         elif isinstance(intr, Steal):
             result = env[intr.out] = b.sr_steal(env[intr.obj])
+
         elif isinstance(intr, New):
             result = env[intr.out] = b.sr_new(env[intr.obj])
+
         elif isinstance(intr, (Close, XClose)):
             pass  # (the graph's: what the recipe closes is given up after the instruction)
+
         else:
             raise TypeError(intr)
 
@@ -163,16 +174,19 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
         for at, depth in op.gives_up:
             b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
             b.sr_close(e.val(op.args[at]))
+
         # what it took is no longer the frame's; what the recipe passes through stays where it is
         e.consumed(state, op.pops, popped=not op.observed)
         if op.rep is None:
             if op.observed:
                 e.set_sp(len(state.stack) - op.pops)
             return None
+
         result = check.not_none(result)
         if op.observed:
             e.left(len(state.stack) - op.pops, op, result)
         return result
+
     e.consumed(state, op.pops, popped=True)
     if op.rep is None:
         return None
@@ -221,6 +235,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
             b.jnz(b.cmp('ceql', tp, prim_addr, ty=Ty.W), diff_lbl, nxt)
             if nxt is not slow:
                 b.block(nxt)
+
         b.block(diff_lbl)
         b.store(MirConst(ne_val), e.meet_w, ty=Ty.W)
         b.jmp(done)
@@ -243,10 +258,12 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
             b.block(good_s, cold=True)
             b.store(b.cmp('cnew', truth, 0, ty=Ty.W), e.meet_w, ty=Ty.W)
             b.jmp(done)
+
         b.block(done)
         if not is_fl:
             e.consumed(state, 2)
         return b.cmp('cnew', b.load(e.meet_w, ty=Ty.W), 0, ty=Ty.W)
+
     e.call_out(instr, state)
     base = state.active_depth() - 2
     res_o = check.not_none(b.call(
@@ -263,6 +280,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
                 if op.gives_up[k]:
                     b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
                     b.sr_close(e.val(op.args[k]))
+
             e.set_sp(base)
         else:
             b.call(
@@ -271,6 +289,7 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
                 ty=None,
             )
             e.set_sp(base)
+
         truth = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, res_o)], ty=Ty.W))
         b.call(e.helper('Py_DecRef'), [(Ty.L, res_o)], ty=None)
         good = e.cont()
@@ -282,17 +301,20 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
         if state.callee is None and op.observed:
             e.left(base, op, out)
         return out
+
     ref = b.sr_steal(res_o)
     if state.callee is None:
         for k in (0, 1):
             if op.gives_up[k]:
                 b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
                 b.sr_close(e.val(op.args[k]))
+
         e.consumed(state, 2, popped=not op.observed)
         if op.observed:
             e.left(base, op, ref)
     else:
         e.consumed(state, 2, popped=True)
+
     return ref
 
 
@@ -318,9 +340,11 @@ def _make_container(e: Emitter, op: MakeContainer) -> MirValue | None:
             if owned:
                 b.store(b.sr_null(), e.stack_slot(base + k), ty=Ty.L)
                 b.sr_close(e.val(op.args[k]))
+
         e.consumed(state, n_in, popped=not op.observed)
         if op.observed:
             e.left(base, op, ref)
     else:
         e.consumed(state, n_in, popped=True)
+
     return ref

@@ -224,12 +224,15 @@ def extract_c_target(obj: object, *, is_method: bool) -> tuple[int, int, int | N
         self_addr = _read_word(id(obj) + _OBJ.cfunction_self_offset)
         if id(tp) == _OBJ.cmethod_type_addr:
             cls_addr = _read_word(id(obj) + _OBJ.cmethod_class_offset)
+
     elif is_method and tp is types.MethodDescriptorType:
         ml = _read_word(id(obj) + _OBJ.method_descr_method_offset)
         self_addr = None
         cls_addr = id(ta.cast(ta.Any, obj).__objclass__)
+
     else:
         return None
+
     if not ml:
         return None
     flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
@@ -299,6 +302,7 @@ def replan_single_record_ctor(
                 for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)):
                     kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                     words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
+
                 stores = (ctypes.c_int64 * len(words))(*words)
                 cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
                 ctor = RecordCtor(
@@ -308,9 +312,11 @@ def replan_single_record_ctor(
                 keep.extend([cls, init, init.__code__, stores])
                 if cell is not None:
                     keep.append(cell)
+
                 for st in field_stores:
                     if st.arg < 0:
                         keep.append(st.const)
+
                 return ctor, keep, None
 
     return None
@@ -328,11 +334,13 @@ def get_unshadowed_keys_version(cls: type, attr: str) -> tuple[int, int] | None:
         _, _, kv, vo, _ = pm
         if kv and vo:
             return (kv, vo)
+
     pc = _rt.plan_class_value(cls, iname, True)
     if pc is not None:
         _, kv, vo, _, _ = pc
         if kv and vo:
             return (kv, vo)
+
     return None
 
 
@@ -342,6 +350,7 @@ def ensure_runtime_setup(kind: str) -> bool:
     if kind == 'abc':
         res = _abc_shortcut()
         return res is not None and bool(_rt.abc_counter_addr())
+
     if kind == 'partial':
         return bool(_rt.partial_setup(functools.partial))
     return False
@@ -381,6 +390,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
         if rec.plan_kind in ('method_field', 'cell_field'):
             # Build-constant MethodType / CellType C struct offsets (verified by epoch).
             return
+
         if rec.plan_kind == 'sga_origin':
             sga_lay = _rt.sga_origin_layout()
             if sga_lay is None:
@@ -390,7 +400,9 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
                 raise ValidationError(
                     f'sga_origin offset mismatch: {(val_off, valid_off)} != {(rec.offset, rec.valid_offset)}',
                 )
+
             return
+
         cls = resolve_ref(rec.cls, ctx)
         if not issubclass(type(cls), type):
             raise ValidationError(f'FieldPlanCheck cls is not type: {type(cls)}')
@@ -400,6 +412,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             planned = _rt.plan_instance_attr(tcls, iname)
             if planned is None:
                 raise ValidationError(f'plan_instance_attr({tcls}, {iname!r}) returned None')
+
             if len(planned) == 3:
                 _, off, voff = planned
                 if rec.has_default:
@@ -411,27 +424,33 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
                         raise ValidationError(f'fallback mismatch for {tcls}.{iname}')
                     if resolve_ref(rec.default, ctx) is not def_obj:
                         raise ValidationError(f'default object mismatch for {tcls}.{iname}')
+
             if off != rec.offset or voff != rec.valid_offset:
                 raise ValidationError(
                     f'instance field offset mismatch for {tcls}.{iname}: '
                     f'{(off, voff)} != {(rec.offset, rec.valid_offset)}',
                 )
+
             return
+
         if rec.plan_kind == 'slot':
             ps_slot = _rt.plan_slot_attr(tcls, iname)
             if ps_slot is None or ps_slot[1] != rec.offset or rec.valid_offset != 0:
                 raise ValidationError(f'slot offset mismatch for {tcls}.{iname}: {ps_slot} != {rec.offset}')
             return
+
         if rec.plan_kind == 'own_value':
             po = _rt.plan_own_value(tcls, iname)
             if po is None or po[1] != rec.offset or po[2] != rec.valid_offset:
                 raise ValidationError(f'own_value offset mismatch for {tcls}.{iname}: {po}')
             return
+
         if rec.plan_kind == 'tuple_field':
             pt = _rt.plan_tuple_field(tcls, iname)
             if pt is None or pt[1] != rec.tuple_index:
                 raise ValidationError(f'tuple_field mismatch for {tcls}.{iname}: {pt} != {rec.tuple_index}')
             return
+
         raise ValidationError(f'unknown FieldPlanCheck kind {rec.plan_kind!r}')
 
     if isinstance(rec, StorePlanCheck):
@@ -444,6 +463,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             ps_store = _rt.plan_field_store(tcls, iname, True)
         else:
             ps_store = _rt.plan_store_attr(tcls, iname)
+
         if ps_store is None:
             raise ValidationError(f'store plan returned None for {tcls}.{iname}')
         kind, _, off = ps_store
@@ -495,16 +515,21 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'FuncCheck target is not function: {type(fn)}')
         if code_digest(fn.__code__) != rec.expected_digest:
             raise ValidationError(f'FuncCheck code digest mismatch for {fn.__qualname__}')
+
         if rec.has_defaults:
             if rec.defaults is None or fn.__defaults__ is not resolve_ref(rec.defaults, ctx):
                 raise ValidationError(f'FuncCheck defaults mismatch for {fn.__qualname__}')
+
         elif fn.__defaults__ is not None:
             raise ValidationError(f'FuncCheck expected None defaults for {fn.__qualname__}')
+
         if rec.has_kwdefaults:
             if rec.kwdefaults is None or fn.__kwdefaults__ is not resolve_ref(rec.kwdefaults, ctx):
                 raise ValidationError(f'FuncCheck kwdefaults mismatch for {fn.__qualname__}')
+
         elif fn.__kwdefaults__ is not None:
             raise ValidationError(f'FuncCheck expected None kwdefaults for {fn.__qualname__}')
+
         elay = entry_layout()
         vc = _read_word(id(fn) + elay.function_vectorcall_offset)
         if rec.own:
@@ -513,11 +538,13 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
         else:
             if vc != elay.function_default_vectorcall_addr:
                 raise ValidationError(f'FuncCheck non-default vectorcall for {fn.__qualname__}')
+
         if rec.require_version:
             fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
             cver = _rt.code_version(fn.__code__)
             if not fver or not cver or fver != cver:
                 raise ValidationError(f'FuncCheck version mismatch ({fver} vs {cver}) for {fn.__qualname__}')
+
         return
 
     if isinstance(rec, GlobalValueCheck):
@@ -526,12 +553,16 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
         exp = resolve_ref(rec.expected, ctx)
         if type(g) is not dict or type(b) is not dict:
             raise ValidationError('GlobalValueCheck dict is not dict')
+
         if rec.name in g:
             found = g[rec.name]
+
         elif rec.name in b:
             found = b[rec.name]
+
         else:
             raise ValidationError(f'global {rec.name!r} missing')
+
         if found is not exp:
             raise ValidationError(f'global {rec.name!r} identity mismatch')
         return
@@ -543,6 +574,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             got = ta.cast(ta.Any, cell).cell_contents
         except (AttributeError, ValueError) as e:
             raise ValidationError(f'cell empty or invalid: {e}') from e
+
         if got is not exp:
             raise ValidationError('cell contents mismatch')
         return
@@ -572,6 +604,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
                 bool(ctor.cell_addr & 1) != rec.cell_is_setattr
         ):
             raise ValidationError(f'RecordCtorCheck shape mismatch for {cls}')
+
         return
 
     if isinstance(rec, ImmortalCheck):
@@ -595,6 +628,7 @@ def validate_all(records: ta.Sequence[ValidationRecord], ctx: ResolveContext) ->
     for rec in records:
         if isinstance(rec, RuntimeSetupCheck):
             validate_record(rec, ctx)
+
     for rec in records:
         if not isinstance(rec, RuntimeSetupCheck):
             validate_record(rec, ctx)

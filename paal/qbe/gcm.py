@@ -120,6 +120,7 @@ class _Gcm:
         if fn.rpo[b0].depth < fn.rpo[b1].depth:
             check(dom(fn.rpo[b0], fn.rpo[b1]))
             b0 = b1
+
         return b.id if pinned(i) else b0
 
     def _earlyblk(self, fn: Fn, bid: int) -> None:
@@ -131,6 +132,7 @@ class _Gcm:
             for r in p.arg:
                 early(fn, r)
             p = p.link
+
         for i in b.ins:
             pin = PIN[i.op]
             if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
@@ -140,6 +142,7 @@ class _Gcm:
                     early(fn, r)
                 if r1.type == RTMP and r1.val != 0 and tmp[r1.val].gcmbid == NOBID:
                     early(fn, r1)
+
         early(fn, b.jmp.arg)
 
     def _lcabid(self, fn: Fn, bid1: int, bid2: int) -> int:
@@ -158,12 +161,15 @@ class _Gcm:
         while d1 > d2:
             b1 = b1.idom
             d1 -= 1
+
         while d2 > d1:
             b2 = b2.idom
             d2 -= 1
+
         while b1 is not b2:
             b1 = b1.idom
             b2 = b2.idom
+
         return b1.id
 
     def _bestbid(self, fn: Fn, earlybid: int, latebid: int) -> int:
@@ -181,6 +187,7 @@ class _Gcm:
             curb = nn(curb.idom)
             if curb.loop < bestb.loop:
                 bestb = curb
+
         return bestb.id
 
     def _schedlate(self, fn: Fn, r: Ref) -> int:
@@ -214,14 +221,19 @@ class _Gcm:
                 ut = u.type
                 if ut == UINS:
                     uselatebid = self._lateins(fn, b, nn(u.u_ins), r)
+
                 elif ut == UPHI:
                     uselatebid = self._latephi(fn, nn(u.u_phi), r)
+
                 elif ut == UJMP:
                     uselatebid = self._latejmp(b, r)
+
                 else:
                     uselatebid = die('unreachable')
+
                 if latebid == NOBID:
                     latebid = uselatebid
+
                 elif uselatebid != latebid:
                     latebid = self._lcabid(fn, latebid, uselatebid)
         # latebid may be NOBID if the temp is used in fixed instructions that may be eliminated and are themselves
@@ -287,6 +299,7 @@ class _Gcm:
                     prev.link = p.link
             else:
                 prev = p
+
             p = p.link
 
         late = self._schedlate
@@ -294,6 +307,7 @@ class _Gcm:
             pin = PIN[i.op]
             if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
                 late(fn, i.to)
+
         return pruned
 
     def _addgcmins(self, fn: Fn, vins: list[Ins]) -> None:
@@ -326,6 +340,7 @@ class _Gcm:
                 add_ins(vins, i)
             nopify(i)
             changed = True
+
         if vins:
             self._addgcmins(fn, vins)
         return changed
@@ -350,11 +365,13 @@ class _Gcm:
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
                     self._schedins(tmp, b, done, d.iid, vins)
+
             if r1.type == RTMP and r1.val != 0:
                 t = tmp[r1.val]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
                     self._schedins(tmp, b, done, d.iid, vins)
+
             done[n] = 1
             if i.op != _ONOP:
                 vins.append(i)
@@ -365,12 +382,14 @@ class _Gcm:
         for idx in range(i0, i1):
             if done[idx]:
                 continue
+
             for r in ins[idx].arg:
                 if r.type == RTMP and r.val != 0:
                     t = tmp[r.val]
                     d = t.def_
                     if t.bid == bid and d is not None and not done[d.iid]:
                         self._schedins(tmp, b, done, d.iid, vins)
+
         for idx in range(i0, i1):
             if done[idx]:
                 continue
@@ -379,8 +398,10 @@ class _Gcm:
             if GROUPED[i.op]:
                 add_ins(vins, i)
                 nopify(i)
+
             elif i.op != _ONOP:
                 vins.append(i)
+
         return i1
 
     def _schedblk(self, fn: Fn) -> None:
@@ -434,7 +455,9 @@ class _Gcm:
                 m = _ADDRARG[i.op]
                 if m >= 0:
                     i.arg[m] = sinkref(fn, b, i.arg[m], sunk, True)
+
             b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
+
         if self._ctx.curi == 0:
             return False
         self._addgcmins(fn, self._ctx.get_ins())
@@ -454,8 +477,10 @@ class _Gcm:
                     for a in i.arg:
                         if a.type == RTMP and a.val != 0:
                             nuse[a.val] -= 1
+
                     nopify(i)
                     changed = True
+
         return changed
 
     def gcm(self, fn: Fn) -> bool:
@@ -467,6 +492,7 @@ class _Gcm:
         for t in fn.tmp:
             t.visit = 0
             t.gcmbid = NOBID
+
         for bid in range(fn.nblk):
             self._earlyblk(fn, bid)
         pruned = False
@@ -483,6 +509,7 @@ class _Gcm:
         if sunk:
             fill_use(fn)
             dced = self._dce_after_sink(fn)
+
         changed = moved or pruned or sunk or dced
         if changed:
             self._schedblk(fn)
@@ -499,6 +526,7 @@ class _Gcm:
         if self._ctx.debug['G']:
             sys.stderr.write('\n> After GCM:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)
+
         return changed
 
 

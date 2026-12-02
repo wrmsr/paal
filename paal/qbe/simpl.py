@@ -73,11 +73,13 @@ class _Simpl:
                     r1 = new_tmp(self._ctx, 'blt', KL, fn)
                     emit(self._ctx, ld, cls, r, r1, R)
                     emit(self._ctx, O.add, KL, r1, sd[0], ro)
+
                 if not fwd:
                     off += size
 
     def _ins(self, idx: int, new: bool, b: Blk, fn: Fn) -> tuple[int, bool]:
         i = b.ins[idx]
+
         # simplify more instructions here; copy 0 into xor, bit rotations, etc.
         if i.op == O.blit1:
             check(idx > 0)
@@ -91,8 +93,10 @@ class _Simpl:
                 for k in range(ni):
                     self._ctx.insb[self._ctx.curi + k] = b.ins[idx + 1 + k].copy()
                 new = True
+
             self._blit(b.ins[idx - 1].arg, rsval(i.arg[0]), fn)
             return idx - 1, new
+
         if i.op in (O.udiv, O.urem):
             r = i.arg[1]
             if kbase(i.cls) == 0 and rtype(r) == RCON:
@@ -107,12 +111,15 @@ class _Simpl:
                         else:
                             i.op = O.copy
                             i.arg[1] = R
+
                     elif i.op == O.urem:
                         i.op = O.and_
                         i.arg[1] = get_con((1 << n) - 1, fn)
+
                     else:
                         i.op = O.shr
                         i.arg[1] = get_con(n, fn)
+
         elif i.op == O.mul:
             r = i.arg[1]
             if kbase(i.cls) == 0 and rtype(r) == RCON:
@@ -123,12 +130,15 @@ class _Simpl:
                         i.op = O.copy
                         i.arg[0] = CON_Z
                         i.arg[1] = R
+
                     elif v == 1:
                         i.op = O.copy
                         i.arg[1] = R
+
                     elif ispow2(v):
                         i.op = O.shl
                         i.arg[1] = get_con(ulog2(v), fn)
+
         if new:
             emiti(self._ctx, i)
         return idx, new
@@ -142,6 +152,7 @@ class _Simpl:
                 idx -= 1
                 if new or _SIMPL[bins[idx].op]:
                     idx, new = self._ins(idx, new, b, fn)
+
             if new:
                 idup(b, self._ctx.get_ins())
 

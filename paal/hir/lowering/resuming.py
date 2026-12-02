@@ -117,9 +117,11 @@ class CalleeResumer:
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+
                 elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
                         v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
                     b.sr_xclose(lo.val(v))
+
             b.jmp(lo.raised(call, state, taken=window))
 
     def _own(self, v: Value) -> MirValue:
@@ -134,6 +136,7 @@ class CalleeResumer:
             return lo.bool_ref(lo.val(v))
         if isinstance(v, Null):
             return lo.b.sr_null()
+
         # A call window's self/kwargs slot can hold runtime PyStackRef_NULL through a Phi or generic LOAD_ATTR.
         # `_own` runs exclusively in cold resuming/deopt stubs: one helper call avoids expanding hot refcount blocks.
         b = lo.b
@@ -145,6 +148,7 @@ class CalleeResumer:
         lo = self._lo
         if isinstance(v, VirtualEmptyDict):
             return MirConst(_VIRT_EMPTY_DICT), None
+
         if isinstance(v, VirtualTuple):
             if 1 <= len(v.args) <= 2 and all(
                     a.rep is Rep.REF and not isinstance(
@@ -154,14 +158,18 @@ class CalleeResumer:
                 for a in v.args:
                     extras.append(lo.val(a))
                 return MirConst(_VIRT_TUPLE1 if len(v.args) == 1 else _VIRT_TUPLE2), None
+
             ref = lo.materialize_virtual(v)
             return ref, ref
+
         if isinstance(v, (VirtualBoundMethod, VirtualRecord)):
             ref = lo.materialize_virtual(v)
             return ref, ref
+
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             ref = lo.b.sr_steal(lo.box(lo.val(v), v.rep))
             return ref, ref
+
         if v.rep is Rep.BOOL:
             return lo.bool_ref(lo.val(v)), None
         if isinstance(v, Null):
@@ -194,7 +202,9 @@ class CalleeResumer:
                 b.store(ref, b.add(home, 8 * at), ty=Ty.L)
                 if tmp is not None:
                     temps_out.append(tmp)
+
             at += 1
+
         pushed_stack = cf.stack[:len(cf.stack) - pop] if pop else cf.stack
         for entry in pushed_stack:
             ref, tmp = self._push_form(entry.value, extras)
@@ -204,9 +214,11 @@ class CalleeResumer:
             if tmp is not None:
                 temps_out.append(tmp)
             at += 1
+
         for ex in extras:
             b.store(ex, b.add(home, 8 * at), ty=Ty.L)
             at += 1
+
         shape = (
             len(cf.locals) | (len(pushed_stack) << 16) | (offset << 32) | (take << 56) |
             ((1 << 62) if has_virt else 0)
@@ -249,25 +261,31 @@ class CalleeResumer:
                 skipped.add(id(v))
             else:
                 b.sr_xclose(lo.val(v))
+
         for level, cf in enumerate(reversed(chain)):
             if level == 0 and leaf_start:
                 raw = -1
+
             elif level == 0 and leaf_offset is not None:
                 raw = leaf_offset
+
             elif cf.next_offset >= 0:
                 raw = (
                     cf.next_offset |
                     (_PUSH_NULL if cf.push_null else 0) |
                     (_DISCARD_RESULT if cf.discard_result else 0)
                 )
+
             else:
                 raw = -1
+
             b.store(MirConst(raw), b.add(home, 8 * level * stride), ty=Ty.L)
             if has_ctors:
                 ci_word: MirValue = (
                     b.sr_as_obj_steal(lo.val(cf.ctor_inst)) if cf.ctor_inst is not None else MirConst(0)
                 )
                 b.store(ci_word, b.add(home, 8 * (level * stride + 1)), ty=Ty.L)
+
         return check.not_none(b.call(
             lo.helper('paal_hir_finish_pushed'),
             [
@@ -299,9 +317,11 @@ class CalleeResumer:
         base = len(state.stack) - window
         for tmp in callee_temps:
             b.sr_close(tmp)
+
         if not dropped:
             for v in state.drops:
                 b.sr_xclose(lo.val(v))
+
         if not made:
             owned_win = tuple(
                 entry.value.number
@@ -325,9 +345,11 @@ class CalleeResumer:
                 self._shared_exits[key] = (lbl, state, outermost)
             else:
                 lbl = existing[0]
+
             b.store(result, check.not_none(lo.resumed_home), ty=Ty.L)
             b.jmp(lbl)
             return
+
         returned, raised = lo.cont(cold=True), lo.cont(cold=True)
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
@@ -337,9 +359,11 @@ class CalleeResumer:
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         b.sr_xclose(lo.val(a))
+
             elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
                     v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
                 b.sr_xclose(lo.val(v))
+
         b.jmp(lo.raised(call, state, taken=window))
         b.block(returned, cold=True)
         for form in made:
@@ -374,6 +398,7 @@ class CalleeResumer:
                             isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
                     )):
                         made.append(form)
+
             if not aside:
                 lo.forget_from(base)
             lo.set_sp(base)
@@ -395,15 +420,18 @@ class CalleeResumer:
                 b.block(fail, cold=True)
                 if saved_exc is not None:
                     b.sr_xclose(b.sr_steal(saved_exc))
+
                 if idx == 0:
                     self._emit_resumed_exit(state, outermost, MirConst(0), made, callee_temps)
                 else:
                     unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
                     self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
+
                 b.block(ok, cold=in_cold)
                 prev = pushed
         finally:
             lo.end_virt_cache()
+
         ck_lp = b.add(prev, _OBJ.frame_localsplus_offset)
         ck_nlp = ta.cast(int, _rt.get_code_info(chain[-1].func.__code__)['nlocalsplus'])
         lo.active_callee = ActiveCallee(
@@ -444,6 +472,7 @@ class CalleeResumer:
                 ty=Ty.W,
             ))
             b.jnz(left, cold, cont)
+
         lo.sides += 1
 
         finished = lo.cont(cold=True)
@@ -451,10 +480,13 @@ class CalleeResumer:
         res_arg: MirValue
         if op.rep is None:
             res_arg = MirConst(_NO_RESULT)
+
         elif op.rep is Rep.BOOL:
             res_arg = b.sr_as_obj_steal(lo.bool_ref(check.not_none(out)))
+
         else:
             res_arg = b.sr_as_obj_steal(check.not_none(out))
+
         res_cold = self._finish_pushed(state, ac.ck_frame, chain, res_arg, pops=ac.pops, flags=check_breaker)
         b.store(res_cold, check.not_none(lo.resumed_home), ty=Ty.L)
         b.jmp(finished)
@@ -529,6 +561,7 @@ class CalleeResumer:
                 ty=Ty.W,
             ))
             b.jnz(left, hand_over, back_lbl)
+
         lo.sides += 1
         b.block(back_lbl, cold=True)
         lo.emit_deps_cold_check(hand_over)
@@ -550,14 +583,13 @@ class CalleeResumer:
             refill: tuple[int, int, int, int] | None,
     ) -> None:
         """
-        A way out of the body of a call spliced in, which says where the body has got to (states.CalleeFrame,
-        docs/79). This frame is put in order as it stands while the call is being made - its stack below the
-        call's window, the call the instruction being run. Then the call's result is had another way: the call
-        made after all, where nothing the body did can be seen; otherwise the callee's frame described - its
-        locals and its stack, each a reference made for it - and made by the runtime, the interpreter finishing
-        the callee from it. Then the body's own references are given up, and this code goes on where the graph
-        says, with the result; or, the callee having raised, where the call's errors go - the window, which a call
-        would have taken, given up first.
+        A way out of the body of a call spliced in, which says where the body has got to (states.CalleeFrame, docs/79).
+        This frame is put in order as it stands while the call is being made - its stack below the call's window, the
+        call the instruction being run. Then the call's result is had another way: the call made after all, where
+        nothing the body did can be seen; otherwise the callee's frame described - its locals and its stack, each a
+        reference made for it - and made by the runtime, the interpreter finishing the callee from it. Then the body's
+        own references are given up, and this code goes on where the graph says, with the result; or, the callee having
+        raised, where the call's errors go - the window, which a call would have taken, given up first.
         """
 
         lo = self._lo
@@ -583,6 +615,7 @@ class CalleeResumer:
                             isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
                     )):
                         made.append(form)
+
             b.set_instr_ptr(call.offset)
             lo.materialize_viter_slots(state, limit=base, sliced_only=True)
             if refill is not None:
@@ -593,6 +626,7 @@ class CalleeResumer:
                     [(Ty.L, b.copy(globals_addr)), (Ty.L, b.copy(builtins_addr)),
                      (Ty.L, MirConst(name_addr)), (Ty.L, MirConst(cell))],
                     ty=None)
+
             tstate, frame = lo.tstate, lo.caller_frame
             if not callee.done:
                 # Nothing the body did can be seen: the call is made after all, by the runtime's own call - the callee's
@@ -606,6 +640,7 @@ class CalleeResumer:
                     # (counted as a leave of this code is, at the call - until the engine has held the count against
                     # the site's executions and kept the splice: docs/81)
                     b.call(lo.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
+
                 if call.opinfo.name == 'CALL':
                     result = check.not_none(b.call(
                         lo.helper('paal_call_py'),
@@ -613,6 +648,7 @@ class CalleeResumer:
                          (Ty.W, MirConst(call.oparg))],
                         ty=Ty.L,
                     ))
+
                 elif call.opinfo.name == 'CALL_KW':
                     result = check.not_none(b.call(
                         lo.helper('paal_call_kw_py'),
@@ -620,6 +656,7 @@ class CalleeResumer:
                          (Ty.W, MirConst(call.oparg))],
                         ty=Ty.L,
                     ))
+
                 elif call.opinfo.name == 'CALL_FUNCTION_EX':
                     result = check.not_none(b.call(
                         lo.helper('paal_call_function_ex'),
@@ -632,6 +669,7 @@ class CalleeResumer:
                         ty=None,
                     )
                     lo.set_sp(base)
+
                 elif call.opinfo.name == 'STORE_ATTR':
                     check.state(window == 2)
                     rc = check.not_none(b.call(
@@ -650,6 +688,7 @@ class CalleeResumer:
                     )
                     lo.set_sp(base)
                     result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
+
                 elif call.opinfo.name == 'STORE_SUBSCR':
                     check.state(window == 3)
                     rc = check.not_none(b.call(
@@ -668,6 +707,7 @@ class CalleeResumer:
                     )
                     lo.set_sp(base)
                     result = b.mul(b.cmp('ceqw', rc, 0, ty=Ty.L), b.copy(id(None)))
+
                 elif call.opinfo.name == 'BINARY_OP' and (binop_sym := _RESUMING_BINOPS.get(call.oparg)) is not None:
                     check.state(window == 2)
                     result = check.not_none(b.call(
@@ -684,6 +724,7 @@ class CalleeResumer:
                         ty=None,
                     )
                     lo.set_sp(base)
+
                 else:
                     # ... or, the body being a property's getter, the getter called after all: its frame pushed with
                     # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
@@ -709,6 +750,7 @@ class CalleeResumer:
                         b.store(b.sr_null(), lo.slot(lo.nlp + base), ty=Ty.L)
                         lo.set_sp(base)
                         b.sr_close(made_window[0])
+
                 self._emit_resumed_exit(state, outermost, result, made)
             else:
                 lo.set_sp(base)
@@ -727,8 +769,10 @@ class CalleeResumer:
                     else:
                         unwound = self._finish_pushed(state, prev, chain[:idx], MirConst(0))
                         self._emit_resumed_exit(state, outermost, unwound, made, callee_temps, dropped=True)
+
                     b.block(ok, cold=True)
                     prev = pushed
+
                 finished = self._finish_pushed(state, prev, chain, MirConst(_NO_RESULT), leaf_start=True)
                 self._emit_resumed_exit(state, outermost, finished, made, callee_temps, dropped=True)
         finally:
@@ -745,6 +789,7 @@ class CalleeResumer:
             b.jmp(slow)
         else:
             b.jnz(b.sr_close_fast(ref), slow, cont)
+
         lo.sides += 1
 
         b.block(slow, cold=True)
@@ -769,6 +814,7 @@ class CalleeResumer:
                 ty=Ty.W,
             ))
             b.jnz(went, left_lbl, back_lbl)
+
         b.block(left_lbl, cold=True)
         for other in op.args[1:]:
             b.sr_xclose(lo.val(other))
@@ -818,6 +864,7 @@ class CalleeResumer:
                     ty=Ty.W,
                 ))
                 b.jnz(went, got_cold, got_back)
+
             lo.sides += 1
             b.block(got_cold, cold=True)
             res_b = self._finish_pushed(
@@ -854,6 +901,7 @@ class CalleeResumer:
                     ty=Ty.W,
                 ))
                 b.jnz(went2, gone_cold, gone_back)
+
             lo.sides += 1
             b.block(gone_cold, cold=True)
             res_e = self._finish_pushed(

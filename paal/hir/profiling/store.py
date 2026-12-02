@@ -33,6 +33,7 @@ def _probe_id(probe: str) -> int:
     if pid is None:
         pid = len(_PROBE_IDS)
         _PROBE_IDS[probe] = pid
+
     return pid
 
 
@@ -54,6 +55,7 @@ class ProfileStore:
         super().__init__()
 
         self._lock = threading.Lock()
+
         # Packed int key `(offset << 4) | probe_id` -> packed int `(addr << 8) | count`
         # (zero GC-tracked inner tuples per probe site).
         self._index: dict[int, int] = {}
@@ -77,12 +79,14 @@ class ProfileStore:
                 if have_n != count:
                     raise ValueError(f'{probe} at {offset} has {have_n} words, not {count}')
                 return have >> 8
+
             if count > self._free:
                 size = max(count, _CHUNK_WORDS)
                 block = bytearray(size * _WORD)
                 self._chunks.append(block)
                 self._next = ctypes.addressof(ctypes.c_char.from_buffer(block))
                 self._free = size
+
             addr = self._next
             self._next += count * _WORD
             self._free -= count
@@ -149,20 +153,26 @@ class ProfileStore:
             for w in missed:
                 if w == 0:
                     continue
+
                 if w == 1:  # SEVERAL
                     cur[5] = 1
                     break
+
                 if w in cur:
                     continue
+
                 for i in range(6):
                     if cur[i] == 0:
                         cur[i] = w
                         break
+
                     if cur[i] == 1:
                         break
                 else:
                     cur[5] = 1
+
             after = tuple(cur)
+
         elif probe == 'operand_types':
             int_addr = id(int)
             float_addr = id(float)
@@ -172,25 +182,36 @@ class ProfileStore:
                 c = cur[i]
                 if m == 0 or m == c or c == 1:
                     continue
+
                 if c == 0:
                     cur[i] = m
+
                 elif m == 1:
                     cur[i] = 1
+
                 elif c == 5:  # BIG_INT
                     cur[i] = 5 if m in (int_addr, 5) else 1
+
                 elif m == 5:  # BIG_INT
                     cur[i] = 5 if c in (int_addr, 5) else 1
+
                 elif c == 3:  # NUMBER (int | float)
                     cur[i] = 3 if m in (int_addr, float_addr, 3) else 1
+
                 elif m == 3:
                     cur[i] = 3 if c in (int_addr, float_addr, 3) else 1
+
                 elif {c, m} == {int_addr, float_addr}:
                     cur[i] = 3
+
                 else:
                     cur[i] = 1
+
             after = tuple(cur)
+
         else:
             return False
+
         if after == before:
             return False
         for i, v in enumerate(after):

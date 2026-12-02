@@ -140,6 +140,7 @@ def verify(graph: Graph) -> None:
             if phi in where:
                 raise VerifyError(f'{phi.name} defined twice')
             where[phi] = (b, -1)
+
         for i, op in enumerate(b.ops):
             if op in where:
                 raise VerifyError(f'{op.name} defined twice')
@@ -155,34 +156,46 @@ def verify(graph: Graph) -> None:
         if vb is block:
             if vi >= index:
                 raise VerifyError(f'{what} uses {v.name} before its definition in {block.name}')
+
         elif not dominates(idom, vb, block):
             raise VerifyError(f'{what} in {block.name} uses {v.name} of {vb.name}, which does not dominate it')
 
     for b in order:
         if b.term is None:
             raise VerifyError(f'{b.name} has no terminator')
+
         for s in b.successors():
             if b not in s.preds:
                 raise VerifyError(f'{b.name} -> {s.name}, which does not list it as a predecessor')
+
         for p in b.preds:
             if p in in_graph and b not in p.successors():
                 raise VerifyError(f'{b.name} lists {p.name} as a predecessor; it is not one')
+
         if b.phis and any(len(p.successors()) != 1 for p in b.preds):
             raise VerifyError(f'{b.name} has phis and a predecessor with another way to go (an edge needs a block)')
 
         for phi in b.phis:
             if len(phi.incoming) != len(b.preds):
                 raise VerifyError(f'{phi.name} has {len(phi.incoming)} values for {len(b.preds)} predecessors')
+
             for p, v in zip(b.preds, phi.incoming):
                 if p not in in_graph:
                     continue
                 defined_at(v, p, len(p.ops) + 1, f'{phi.name} (from {p.name})')
-                if isinstance(
-                        v,
-                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
-                         VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
-                ):
+                if isinstance(v, (
+                        VirtualTuple,
+                        VirtualEmptyDict,
+                        VirtualBoundMethod,
+                        VirtualRecord,
+                        VirtualSeqIter,
+                        VirtualTupleIter,
+                        VirtualEnumIter,
+                        VirtualDictIter,
+                        VirtualRangeIter,
+                )):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
+
                 if v.rep is not phi.rep:
                     raise VerifyError(f'{phi.name} is {phi.rep} and takes {v.name}, a {v.rep}')
 
@@ -190,63 +203,89 @@ def verify(graph: Graph) -> None:
             what = f'{op.name} ({op.mnemonic})'
             for v in op.operands():
                 defined_at(v, b, i, what)
+
             for ai, a in enumerate(op.args):
-                if isinstance(
-                        a,
-                        (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter,
-                         VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
-                ):
+                if isinstance(a, (
+                        VirtualTuple,
+                        VirtualEmptyDict,
+                        VirtualBoundMethod,
+                        VirtualRecord,
+                        VirtualSeqIter,
+                        VirtualTupleIter,
+                        VirtualEnumIter,
+                        VirtualDictIter,
+                        VirtualRangeIter,
+                )):
                     if isinstance(a, VirtualRecord) and (
                             (isinstance(op, VirtualRecord) and ai >= 1) or isinstance(op, VirtualTuple)
                     ):
                         continue
+
                     raise VerifyError(f'{what} takes virtual value {a.name}')
+
             if isinstance(op, (VirtualTuple, VirtualRecord)) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
+
             if isinstance(op, BuildEmptyDict) and op.args:
                 raise VerifyError(f'{what} takes no arguments')
+
             reps = _ARG_REPS.get(type(op), type(op).ARG_REPS)
             if reps is not None:
                 if len(op.args) != len(reps):
                     raise VerifyError(f'{what} takes {len(reps)} arguments, has {len(op.args)}')
+
                 for a, rep in zip(op.args, reps):
                     if a.rep is not rep:
                         raise VerifyError(f'{what} takes a {rep}, has {a.name}, a {a.rep}')
+
             if isinstance(op, MaterializeLocal) and (
                     len(op.args) not in (1, 2) or op.args[0].rep not in _NUMBER_REPS or
                     (len(op.args) == 2 and op.args[1].rep is not Rep.BOOL)):
                 raise VerifyError(f'{what} takes a machine number, and a flag at most')
+
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
+
             if isinstance(op, VirtualSeqIter):
                 want = (Rep.REF, Rep.INT, Rep.INT) if op.sliced else (Rep.REF,)
                 if len(op.args) != len(want) or any(a.rep is not r for a, r in zip(op.args, want)):
                     raise VerifyError(f'{what} takes {want}, has {[a.rep for a in op.args]}')
+
             if isinstance(op, VirtualTupleIter) and (
                     not (1 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes 1..4 REF arguments')
+
             if isinstance(op, VirtualRangeIter) and op.state is None and not (
                     isinstance(op.args[2], ConstInt) and op.args[2].value != 0):
                 raise VerifyError(f'{what} has dynamic step and no frame state')
+
             if isinstance(op, DictPop):
                 want_n = 3 if op.has_default else 2
                 if len(op.args) != want_n or any(a.rep is not Rep.REF for a in op.args):
                     raise VerifyError(f'{what} takes {want_n} REF arguments')
+
             if isinstance(op, Release) and (not op.args or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes references')
+
             if isinstance(op, Release) and op.observed:
                 _check_exact(op.state, what)
+
             if isinstance(op, MakeContainer) and any(a.rep is not Rep.REF for a in op.args):
                 raise VerifyError(f'{what} takes references')
+
             if isinstance(op, (BuildTuple, BuildList)) and (
                     any(a.rep is not Rep.REF for a in op.args) or len(op.owned) != len(op.args)):
                 raise VerifyError(f'{what} takes references matching owned flags')
+
             if isinstance(op, StrConcat) and (len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes >= 2 REF arguments')
+
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')
+
             if isinstance(op, (Compare, MakeContainer)) and op.state is None:
                 raise VerifyError(f'{what} has no frame state')
+
             if isinstance(op, Generic):
                 _check_exact(op.state, what, pending=op.instr.opinfo.name == 'JUMP_BACKWARD')
 
@@ -254,23 +293,36 @@ def verify(graph: Graph) -> None:
         end = len(b.ops) + 1
         for v in term.operands():
             defined_at(v, b, end, f'{b.name}\'s terminator')
+
         if isinstance(term, Branch) and term.cond.rep is not Rep.BOOL:
             raise VerifyError(f'{b.name} branches on {term.cond.name}, a {term.cond.rep}')
+
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
-        if isinstance(term, Return) and isinstance(
-                term.value,
-                (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord, VirtualSeqIter, VirtualTupleIter,
-                 VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
-        ):
+
+        if isinstance(term, Return) and isinstance(term.value, (
+                VirtualTuple,
+                VirtualEmptyDict,
+                VirtualBoundMethod,
+                VirtualRecord,
+                VirtualSeqIter,
+                VirtualTupleIter,
+                VirtualEnumIter,
+                VirtualDictIter,
+                VirtualRangeIter,
+        )):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
+
         if isinstance(term, ForIter):
             if term.state.callee is None:
                 _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)
+
             elif not term.state.callee.stack or term.state.callee.stack[-1].value.rep is not Rep.REF:
                 raise VerifyError(f'{b.name}\'s in-body FOR_ITER has no REF iterator')
+
         if isinstance(term, (Yield, Send, Raise)):
             _check_exact(term.state, f'{b.name}\'s {term.instr.opinfo.name}')
+
         if isinstance(term, (ForIter, Leave)) and term.state is None:
             raise VerifyError(f'{b.name}\'s terminator has no frame state')
 
@@ -281,11 +333,14 @@ def _check_exact(state: ta.Any, what: str, *, pending: bool = False) -> None:
     # check, FOR_ITER); any other runs with none.
     if state is None:
         return
+
     for e in state.stack:
         if e.value.rep is not Rep.REF or e.local is not None:
             raise VerifyError(f'{what} runs on a frame holding {e.value.name}, a {e.value.rep}')
+
     if state.pending and not pending:
         raise VerifyError(f'{what} runs on a frame with pending locals')
+
     for _, v in state.pending:
         if (v.rep is Rep.REF and not isinstance(v, VirtualRecord)) or v.rep is Rep.BOOL:
             raise VerifyError(f'{what}: a pending local is {v.name}, a {v.rep}')

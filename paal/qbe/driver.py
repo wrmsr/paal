@@ -72,9 +72,11 @@ class Driver:
     def _data(self, d: Dat) -> None:
         if self.dbg:
             return
+
         if self.asm is not None:
             self.asm.emitdat(self.ctx, d)
             return
+
         outf = nn(self.outf)
         emitdat(self.ctx, d, outf)
         if d.type == DEND:
@@ -93,9 +95,11 @@ class Driver:
         t_ = ctx.T
         if self.dbg:
             sys.stderr.write(f'**** Function {fn.name} ****')
+
         if ctx.debug['P']:
             sys.stderr.write('\n> After parsing:\n')
             dump.print_fn(ctx, fn, sys.stderr)
+
         trusted = bool(ctx.options.get('trusted_ir'))
         fast = bool(ctx.options.get('fast'))
         nn(t_.abi0)(ctx, fn)
@@ -107,10 +111,12 @@ class Driver:
             ssa.fill_use(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
+
         if not fast:
             alias.fill_alias(fn)
             if load.load_opt(ctx, fn):
                 ssa.fill_use(fn)
+
         alias.fill_alias(fn)
         if mem.coalesce(ctx, fn):
             ssa.fill_use(fn)
@@ -126,6 +132,7 @@ class Driver:
             ssa.fill_use(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
+
         if not fast and t_.cansel:
             changed = ifopt.ifconvert(ctx, fn)
             old_rpo = fn.rpo
@@ -134,8 +141,10 @@ class Driver:
             if changed or len(old_rpo) != fn.nblk or any(b.id != n for n, b in enumerate(old_rpo)):
                 ssa.fill_use(fn)
                 cfg.fill_dom(fn)
+
             if not trusted:
                 ssa.ssacheck(ctx, fn)
+
         cfg.free_dead(fn)
         parameters = {i.to.val for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
         nn(t_.abi1)(ctx, fn)
@@ -147,6 +156,7 @@ class Driver:
             ifopt.place_compares(fn)
         else:
             ssa.fill_use(fn)
+
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.free_dead(fn)
@@ -162,6 +172,7 @@ class Driver:
         cfg.fill_cfg(fn)
         if fn.rpo[0] is not fn.start:
             die('start block must be first in rpo')
+
         # Block layout: reverse postorder, as qbe lays blocks out - except that a block whose label ends in `.cold` (a
         # layout hint a producer spells into the label: a guard's miss, a fallback, an error pad) goes after every other
         # block of the function, so the hot path is contiguous code. Every block ends in its own terminator (emit adds
@@ -173,13 +184,17 @@ class Driver:
                 order[n].link = None
             else:
                 order[n].link = order[n + 1]
+
         if not fast or fn.slot - first_spill_slot > 32:
             prefer_high = t_.name.startswith('amd64') and (not fn.leaf or fn.dynalloc) and not fn.vararg
             stack.reuse_slots(fn, first_spill_slot, prefer_high=prefer_high)
+
         if self.dbg:
             sys.stderr.write('\n')
+
         elif self.asm is not None:
             nn(t_.asmemitfn)(ctx, fn, self.asm)
+
         else:
             outf = nn(self.outf)
             nn(t_.emitfn)(ctx, fn, outf)

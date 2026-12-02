@@ -51,12 +51,14 @@ def emitlnk(ctx: Context, n: str, l: Lnk, s: int, f: ta.TextIO) -> None:
         f.write('.section __DATA,__thread_vars,thread_local_variables\n')
         f.write(f'{pfx}{n}:\n')
         f.write(f'\t.quad __tlv_bootstrap\n\t.quad 0\n\t.quad {pfx}{n}{sfx}\n\n')
+
     if l.sec is not None:
         f.write(f'.section {l.sec}')
         if l.secf is not None:
             f.write(f',{l.secf}')
     else:
         f.write(_SECS[1 if l.thread else 0][s])
+
     f.write('\n')
     if l.align:
         f.write(f'.balign {l.align}\n')
@@ -85,6 +87,7 @@ class _dat_zero(ContextKey[int]):  # noqa
 def emitdat(ctx: Context, d: Dat, f: ta.TextIO) -> None:
     if d.type == DSTART:
         ctx[_dat_zero] = 0
+
     elif d.type == DEND:
         lnk = d.lnk
         check(lnk is not None)
@@ -97,33 +100,40 @@ def emitdat(ctx: Context, d: Dat, f: ta.TextIO) -> None:
             if lnk.align:
                 f.write(f',{lnk.align}')
             f.write('\n')
+
         elif ctx[_dat_zero] != -1:
             emitlnk(ctx, d.name, lnk, _SEC_BSS, f)
             f.write(f'\t.fill {ctx[_dat_zero]},1,0\n')
+
     elif d.type == DZ:
         if ctx[_dat_zero] != -1:
             ctx[_dat_zero] += d.num
         else:
             f.write(f'\t.fill {d.num},1,0\n')
+
     else:
         if ctx[_dat_zero] != -1:
             emitlnk(ctx, d.name, ta.cast('Lnk', d.lnk), _SEC_DATA, f)
             if ctx[_dat_zero] > 0:
                 f.write(f'\t.fill {ctx[_dat_zero]},1,0\n')
             ctx[_dat_zero] = -1
+
         if d.isstr:
             if d.type != DB:
                 err(ctx, "strings only supported for 'b' currently")
             f.write(f'\t.ascii {d.str_}\n')
+
         elif d.isref:
             p = '' if d.ref_name.startswith('"') else ctx.T.assym
             f.write(f'{_DAT_DI[d.type][0]} {p}{d.ref_name}{d.ref_off:+}\n')
+
         else:
             decl, mask = _DAT_DI[d.type]
             v = d.num & mask
             if d.type == DL:
                 # C prints the int64 value
                 v = d.num if d.num < 0 else v
+
             f.write(f'{decl} {v}\n')
 
 
@@ -148,6 +158,7 @@ def stashbits(ctx: Context, n: int, size: int) -> int:
     for i, b in enumerate(stash):
         if size <= b.size and b.n == n:
             return i
+
     stash.append(_Asmbits(n, size))
     return len(stash) - 1
 
@@ -163,10 +174,13 @@ def _emitfin(ctx: Context, f: ta.TextIO, sec: ta.Sequence[str]) -> None:
                 f.write(f'.section {sec[lg - 2]}\n.p2align {lg}\n{ctx.T.asloc}fp{i}:')
                 if lg == 4:
                     f.write(f'\n\t.quad {_i64(b.n)}\n\t.quad 0\n\n')
+
                 elif lg == 3:
                     f.write(f'\n\t.quad {_i64(b.n)} /* {bits_to_f64(b.n):f} */\n\n')
+
                 elif lg == 2:
                     f.write(f'\n\t.int {_i32(b.n)} /* {bits_to_f32(b.n):f} */\n\n')
+
     stash.clear()
 
 
@@ -222,6 +236,7 @@ def emitdbgfile(ctx: Context, fn: str, f: ta.TextIO) -> None:
             # gas requires positive file numbers
             ctx[_curfile] = n + 1
             return
+
     files.append(id_)
     ctx[_curfile] = len(files)
     f.write(f'.file {ctx[_curfile]} {fn}\n')

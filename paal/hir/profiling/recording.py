@@ -80,10 +80,12 @@ def _is_typed_call(lf: Lifting, callee: object) -> bool:
         return callee.obj in _TYPED_CALL_OBJS
     if isinstance(callee, ReadGlobal):
         return callee.name in _TYPED_CALL_NAMES
+
     if isinstance(callee, Generic) and callee.instr.opinfo.name in ('LOAD_GLOBAL', 'LOAD_ATTR'):
         idx = callee.instr.oparg >> 1
         names = lf.code.co_names
         return 0 <= idx < len(names) and names[idx] in _TYPED_CALL_NAMES
+
     return False
 
 
@@ -108,6 +110,7 @@ class Recorder:
         base = len(stack) - instr.opinfo.pops(instr.oparg)
         blk = id(lf.state)
         is_typed = False
+
         if opname in ('LOAD_GLOBAL', 'LOAD_ATTR'):
             idx = instr.oparg >> 1
             names = lf.code.co_names
@@ -115,13 +118,16 @@ class Recorder:
                 self._call_depth_names[(blk, base)] = names[idx]
             else:
                 self._call_depth_names.pop((blk, base), None)
+
         elif opname == 'CALL' and instr.oparg in (1, 2):
             is_typed = (
                 self._call_depth_names.pop((blk, base), None) is not None or
                 (base >= 0 and _is_typed_call(lf, stack[base].value))
             )
+
         elif base >= 0:
             self._call_depth_names.pop((blk, base), None)
+
         for probe in self._probes:
             if (only := self._only.get(probe.name)) is not None and instr.offset not in only:
                 continue

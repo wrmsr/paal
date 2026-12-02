@@ -141,6 +141,7 @@ def layout() -> Layout:
         if made.code_extra_index >= 1 << 63:
             return made  # (asked before any install: the runtime has no place in a code's extras yet)
         _LAYOUT.append(made)
+
     return _LAYOUT[0]
 
 
@@ -204,9 +205,11 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     cursor = b.alloc8(8)      # (the loops over the arguments and the locals: where each has got to)
     if found:
         func_ref_home = b.alloc8(8)
+
     if vec:
         func_home = b.alloc8(8)
         self_home = b.alloc8(8)
+
     if found or vec:
         defaults_home = b.alloc8(8)
         first_def_home = b.alloc8(8)
@@ -241,6 +244,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
         must(b.cmp('cnel', state, 0, ty=Ty.W))
+
     elif vec:
         # `window` holds borrowed stackrefs `[callable, arg0, ...]` on the C stack: do not mutate it so `not_taken`
         # passes the exact original buffer to `paal_rt_call_vec`.
@@ -262,11 +266,14 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
         must(b.cmp('cnel', state, 0, ty=Ty.W))
+
     else:
         state = params['state']
+
     # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
     body = b.load(b.add(state, lay.code_state_fast_direct_offset))
     must(b.cmp('cnel', body, 0, ty=Ty.W))
+
     # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
     # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
     vectorcall = b.load(b.add(function, lay.function_vectorcall_offset))
@@ -280,6 +287,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
         must(b.cmp('ceql', want, given, ty=Ty.W))
         args = b.add(window, 8)
+
     elif found or vec:
         has_self = (
             b.cmp('cnel', b.load(self_home), 0, ty=Ty.L) if vec
@@ -303,6 +311,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.jmp('args_checked')
         b.block('args_checked')
         args = b.add(window, 8) if vec else b.sub(b.add(window, 16), b.mul(has_self, 8))
+
     else:
         # the arguments are exactly the parameters - the self slot counted, filled or not as it is found
         has_self = b.cmp('cnel', b.load(b.add(window, 8)), lay.stackref_null, ty=Ty.L)
@@ -310,7 +319,9 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         want = b.load(b.add(state, lay.code_state_exact_args_offset), ty=Ty.L, op='loadsw')
         must(b.cmp('ceql', want, given, ty=Ty.W))
         args = b.sub(b.add(window, 16), b.mul(has_self, 8))
+
     code = b.load(b.add(state, lay.code_state_code_offset))
+
     # Nothing watches this code's own events (sys.monitoring.set_local_events). A code that has ever started under
     # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
     # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
@@ -376,6 +387,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.store(bound_fn_sr, b.add(frame, lay.frame_funcobj_offset))
     else:
         b.store(function_ref, b.add(frame, lay.frame_funcobj_offset))
+
     b.store(b.load(b.add(function, lay.function_globals_offset)), b.add(frame, lay.frame_globals_offset))
     b.store(b.load(b.add(function, lay.function_builtins_offset)), b.add(frame, lay.frame_builtins_offset))
     b.store(0, b.add(frame, lay.frame_locals_offset))
@@ -387,6 +399,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # (the thread's bytecode index; then return_offset, owner - the thread's is 0 - and visited, in one word)
     b.store(index, b.add(frame, lay.frame_tlbc_index_offset), ty=Ty.W)
     b.store(0, b.add(frame, lay.frame_tlbc_index_offset + 4), ty=Ty.W)
+
     # the arguments, each reference moved (or owned via SrNew in bound/vec mode); then defaults (found/vec); then rest
     if vec:
         self_obj = b.load(self_home)
@@ -404,6 +417,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         dst_base = locals_at
         move_bytes = b.load(given_bytes_home) if found else args_bytes
         loop_bytes = move_bytes
+
     b.store(0, cursor)
     b.jmp('arguments')
     b.block('arguments')
@@ -417,11 +431,13 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.store(arg_sr, b.add(dst_base, at))
     else:
         b.store(b.load(b.add(args, at)), b.add(dst_base, at))
+
     b.store(b.add(at, 8), cursor)
     b.jmp('arguments')
     b.block('after_arguments')
     if vec:
         b.store(move_bytes, cursor)
+
     if found or vec:
         defs_ptr = b.load(defaults_home)
         b.jnz(b.cmp('cnel', defs_ptr, 0, ty=Ty.W), 'fill_defaults', 'others')
@@ -441,6 +457,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.jmp('default_loop')
     else:
         b.jmp('others')
+
     b.block('others')
     at = b.load(cursor)
     b.jnz(b.cmp('csltl', at, locals_bytes, ty=Ty.W), 'other', 'filled')
@@ -462,6 +479,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     b.jnz(b.cmp('ceql', result, lay.deopt_sentinel, ty=Ty.W), 'left', 'returned')
 
     b.block('returned')
+
     # A result, or NULL with the exception set and this frame in its traceback already. The frame comes off the
     # thread, and then is cleared - nothing a finalizer runs can reach it, or make a frame object of it, any more
     # (the runtime's paal_rt_clear_and_pop_frame, in its order). In line: where the frame is the thread's alone and
@@ -500,19 +518,23 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.copy(helpers['paal_hir_direct_deopt']), [(Ty.L, tstate), (Ty.L, frame), (Ty.L, state)], ty=Ty.L)))
 
     b.block('not_taken', cold=True)
+
     # the runtime's function, with what this was called with
     if found:
         b.ret(check.not_none(b.call(
             b.copy(helpers['paal_call_py']),
             [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg'])], ty=Ty.L)))
+
     elif vec:
         b.ret(check.not_none(b.call(
             b.copy(helpers['paal_rt_call_vec']),
             [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg'])], ty=Ty.L)))
+
     elif bound:
         b.ret(check.not_none(b.call(
             b.copy(helpers['paal_call_bound']),
             [(Ty.L, tstate), (Ty.L, caller), (Ty.L, window), (Ty.L, params['oparg']), (Ty.L, state)], ty=Ty.L)))
+
     else:
         b.ret(check.not_none(b.call(
             b.copy(helpers['paal_call_known']),
@@ -587,11 +609,13 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
             size = -(-size // 64) * 64  # (each on a cache line of its own)
             starts.append(size)
             size += len(part)
+
         mem = _rt.CodeMemory(size)
         for start, part in zip(starts, parts):
             mem.write(start, part)
         mem.make_executable()
         built = Stubs(mem, *(mem.addr + start for start in starts))
+
         # Do not cache stubs built before `paal.install()` reserves a co_extra index, or for a non-native arch:
         # otherwise future sessions would inherit stubs with `code_extra_index == -1` or foreign machine code.
         if native and lay.code_extra_index < (1 << 63):
@@ -724,6 +748,7 @@ def _gen_resume_call_and_yield(
     b.jnz(b.and_(result, lay.yield_tag), 'yielded', 'ended')
 
     b.block('yielded')
+
     # the rest of ceval's YIELD_VALUE, in its order (paal_rt_finish_yield_of): the frame off the thread, the
     # generator suspended, its exception state taken back out of the chain
     b.store(b.load(previous), current)
@@ -763,6 +788,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         yf_step_addr: int | None = helpers['paal_yf_step']
     except (KeyError, AttributeError):
         yf_step_addr = None
+
     if yf_step_addr:
         b.jnz(b.cmp('ceqw', fstate, lay.frame_suspended_yield_from, ty=Ty.W), 'yf_fast', 'not_yf')
         b.block('yf_fast')
@@ -782,6 +808,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.block('yf_raised', cold=True)
         b.ret(0)
         b.block('not_yf')
+
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
 
     # gen_send_ex2: None pushed onto the generator's stack
@@ -832,6 +859,7 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         yf_step_addr: int | None = helpers['paal_yf_step']
     except (KeyError, AttributeError):
         yf_step_addr = None
+
     if yf_step_addr:
         is_yf_none = b.and_(
             b.cmp('ceqw', fstate, lay.frame_suspended_yield_from, ty=Ty.W),
@@ -846,6 +874,7 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.block('yf_done')
         b.ret(yf_rc)
         b.block('not_yf')
+
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)

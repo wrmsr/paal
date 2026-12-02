@@ -75,6 +75,7 @@ def cmpeqz(fn: Fn, r: Ref) -> tuple[bool, Ref, int, int]:
         o = optab[i.op]
         if o.cmpeqwl and req(i.arg[1], CON_Z):
             return True, i.arg[0], o.argcls[0][i.cls], o.eqval
+
     return False, R, 0, 0
 
 
@@ -150,6 +151,7 @@ class _Gvn:
             ordered = sorted((first[uses[n].bid], n) for n in range(tmp.nuse))
             index = self._use_indices[t] = _UseIndex(
                 tmp.nuse, [p for p, _ in ordered], [n for _, n in ordered])
+
         lo = bisect.bisect_left(index.positions, first[b.id])
         hi = bisect.bisect_right(index.positions, self._last[b.id])
         if lo == hi and index.nuse == tmp.nuse:
@@ -161,6 +163,7 @@ class _Gvn:
             uses = nn(tmp.use)
             start, end = first[b.id], self._last[b.id]
             out.extend(n for n in range(index.nuse, tmp.nuse) if start <= first[uses[n].bid] <= end)
+
         return out
 
     def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
@@ -188,17 +191,21 @@ class _Gvn:
                 lo1, hi1, lo2, hi2 = bounds
                 if not (lo1 <= point <= hi1 or lo2 <= point <= hi2):
                     continue
+
             if d is b or not self._dominates(d, b):
                 continue
+
             if req(r, d.jmp.arg) and cls == KW:
                 ok, z = self._domzero(fn, d, b)
                 if ok:
                     return True, z
+
             found, arg, cls1, eqval = cmpeqz(fn, d.jmp.arg)
             if found and req(r, arg) and cls == cls1:
                 ok, z = self._domzero(fn, d, b)
                 if ok:
                     return True, z ^ eqval
+
         return False, 0
 
     def _replaceuse(self, fn: Fn, u: Use, r1: Ref, r2: Ref) -> None:
@@ -211,8 +218,10 @@ class _Gvn:
             for n in range(p.narg):
                 if req(p.arg[n], r1):
                     p.arg[n] = r2
+
             if t2 is not None:
                 add_use(t2, UPHI, b, phi=p)
+
         elif u.type == UINS:
             i = nn(u.u_ins)
             arg = i.arg
@@ -222,11 +231,13 @@ class _Gvn:
                 arg[1] = r2
             if t2 is not None:
                 add_use(t2, UINS, b, ins=i)
+
         elif u.type == UJMP:
             if req(b.jmp.arg, r1):
                 b.jmp.arg = r2
             if t2 is not None:
                 add_use(t2, UJMP, b)
+
         else:
             die('unreachable')
 
@@ -252,6 +263,7 @@ class _Gvn:
                     prev.link = p.link
             else:
                 prev = p
+
             p = p.link
 
     def _negcon(self, cls: int, c: Con) -> bool:
@@ -318,10 +330,12 @@ class _Gvn:
             c = fn.con[a0.val]
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
                 i.arg[0] = a0 = get_con(c.bits & 0xFFFFFFFF, fn)
+
         if a1.type == RCON and not o.argcls[1][cls] & 1:
             c = fn.con[a1.val]
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
                 i.arg[1] = a1 = get_con(c.bits & 0xFFFFFFFF, fn)
+
         # order arg[0] <= arg[1] for commutative ops, preferring RTmp in arg[0]
         if o.commutes:
             # (rtype of each: the kind, and -1 for no ref)
@@ -346,11 +360,13 @@ class _Gvn:
         if r.type != RTMP or r.val != 0:
             self._killins(fn, i, r)
             return
+
         if i.arg[0].type == RCON:  # (what foldref folds)
             r = foldref(self._ctx, fn, i)
             if r.type != RTMP or r.val != 0:
                 self._killins(fn, i, r)
                 return
+
         if int_div:
             return
         i1 = self._gvndup(i, True)
@@ -366,11 +382,13 @@ class _Gvn:
             if req(i.arg[1], r) and (k == KX or not kwide(k)):
                 k = argcls(i, 1)
             return cls if k == KX else k
+
         if u.type == UPHI:
             p = nn(u.u_phi)
             if req(p.to, R):
                 return cls  # eliminated
             return p.cls
+
         if u.type == UJMP:
             return KW
         return die('unreachable')
@@ -385,6 +403,7 @@ class _Gvn:
                 if cls == KW:
                     check(bif.jmp.type == J.jnz)
                 return  # _branchdom excludes the branch itself
+
         for un in self._dominated_uses(fn, r.val, s0):
             u = nn(t.use)[un]
             b = fn.rpo[u.bid]
@@ -395,6 +414,7 @@ class _Gvn:
     def _dedupjmp(self, fn: Fn, b: Blk) -> None:
         if b.jmp.type != J.jnz:
             return
+
         if not self._have_dom_info:
             self._first, self._last = dom_spans(fn) or (None, [])
             self._branch_ranges = [None] * fn.nblk if self._first is not None else []
@@ -419,6 +439,7 @@ class _Gvn:
                 cond = True
             else:
                 cond, z = self.zeroval(fn, b, b.jmp.arg, KW)
+
         if cond:
             if v == 0 or z:
                 b.s1 = b.s2
@@ -437,6 +458,7 @@ class _Gvn:
                 max(lo, first[s1]), min(hi, self._last[s1]),
                 max(lo, first[s2]), min(hi, self._last[s2]),
             )
+
         r = b.jmp.arg
         self._jnzs.setdefault((r.type, r.val), []).append(b)
         if found and not req(arg, r):
@@ -478,6 +500,7 @@ class _Gvn:
             fill_use(fn)
             if not self._ctx.options.get('trusted_ir'):
                 ssacheck(self._ctx, fn)
+
         elif not self._ctx.options.get('trusted_ir'):
             ssacheck(self._ctx, fn)
 
@@ -497,6 +520,7 @@ class _Gvn:
             for i in b.ins:
                 dedupins(fn, b, i)
             self._dedupjmp(fn, b)
+
         # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.
         self._first, self._last = None, []
         self._branch_ranges = []

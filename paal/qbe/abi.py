@@ -44,5 +44,6 @@ def elimsb(ctx: Context, fn: Fn) -> None:
         for i in b.ins:
             if (op := _ELIMSB[i.op]) is not None:
                 i.op = op
+
         if is_retbh(b.jmp.type):
             b.jmp.type = J.retw

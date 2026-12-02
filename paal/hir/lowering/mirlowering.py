@@ -312,6 +312,7 @@ class Lowerer(Emitter):
             miss_store: ProfileStore | None = None,
     ) -> None:
         super().__init__()
+
         self._arch = arch if arch is not None else get_native_target().arch
         self._fast = fast
         self._miss_store = miss_store
@@ -353,6 +354,7 @@ class Lowerer(Emitter):
         self._entry_ivers: Temp | None = None
         # a word where the runtime leaves what a SEND came back with (lower(), where the graph has one)
         self._send_home: Temp | None = None
+
         # the pair of globals and builtins dicts the code is compiled for, by address, where there is one
         # (docs/55): checked against the frame's at entry
         self._watch_dicts = site_plans.watch_dicts if site_plans is not None else None
@@ -364,6 +366,7 @@ class Lowerer(Emitter):
             {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {})
 
         self._t: dict[Value, MirValue] = {}
+
         # where a read's several ways meet (LoadField with a default, ReadGlobal): written and read within the one
         # instruction's code (separate 64-bit and 32-bit homes, never address-taken, so QBE promotes both to registers)
         self._default_home: Temp | None = None
@@ -420,6 +423,7 @@ class Lowerer(Emitter):
         if any(guard.own and (id(guard.globals), id(guard.builtins)) != checked for guard in guards):
             # (the lifter and this must agree on which dicts the entry checks: never code without that check)
             raise HirUnsupportedError('global', "a guard on the function's own globals, and no check of them at entry")
+
         if use_deps and force_leave is None and force_side is None:
             self._plan_deps(order)
         cell_guards = [g for g in guards if g not in self._watched_ops]
@@ -430,6 +434,7 @@ class Lowerer(Emitter):
             for index, guard in enumerate(cell_guards):
                 cell = self._body_cell[guard] = self.body_cells.addr(index)
                 refill(id(guard.globals), id(guard.builtins), id(guard.global_name), cell)
+
                 # A word that did not fill - dicts the watcher does not take, a name it cannot key on - or that
                 # holds something else already (the program rebound the name since the graph was made) would be a
                 # guard that never passes: every call a way out to the interpreter. Such code is not made.
@@ -445,6 +450,7 @@ class Lowerer(Emitter):
                             check.not_none(guard.state).instr.opinfo.name == 'LOAD_ATTR'
                             else None
                         ))
+
         self._k = 0
         self._oom: str | None = None
 
@@ -463,19 +469,23 @@ class Lowerer(Emitter):
                 if isinstance(op, GuardGlobal):
                     cands.add(op)
                     n_global += 1
+
                 elif isinstance(op, GuardFunction):
                     cands.add(op)
                     n_func += 1
+
                 elif isinstance(op, GuardClassVersion):
                     arg0 = op.args[0]
                     if isinstance(arg0, Const) and isinstance(arg0.obj, type):
                         cands.add(op)
                         n_class += 1
+
                 elif isinstance(op, CallKnown) and op.is_function and isinstance(op.args[0], Const):
                     fn_obj = op.args[0].obj
                     if type(fn_obj) is types.FunctionType and id(fn_obj.__code__) == op.code_addr:
                         cands.add(op)
                         n_call_known += 1
+
         if not cands:
             return
         self.deps = new_depset()
@@ -496,6 +506,7 @@ class Lowerer(Emitter):
                     reach_after[b] = after
                     reach_in[b] = enter
                     changed = True
+
             if not changed:
                 break
 
@@ -517,13 +528,16 @@ class Lowerer(Emitter):
             t = b.term
             if isinstance(t, (Yield, Send)):
                 return True
+
             if isinstance(t, ForIter):
                 if t.state.stack and isinstance(
                         t.state.stack[-1].value,
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter)):
                     return False
+
                 if t.kind not in ('list', 'tuple', 'range'):
                     return True
+
             return False
 
         out_valid: dict[Block, bool] = {b: True for b in order}
@@ -534,22 +548,29 @@ class Lowerer(Emitter):
             for b in order:
                 if b is self._graph.entry:
                     valid = True
+
                 elif b in handler_blocks:
                     valid = False
+
                 else:
                     preds = [p for p in b.preds if p in in_graph]
                     valid = bool(preds) and all(out_valid[p] for p in preds)
+
                 for op in b.ops:
                     if op in cands and not valid and op.state is not None:
                         new_check.add(op)
                         valid = True
+
                     if clobbers_deps(op):
                         valid = False
+
                 if term_clobbers(b):
                     valid = False
+
                 if out_valid[b] != valid:
                     out_valid[b] = valid
                     changed = True
+
             check_before = new_check
             if not changed:
                 break
@@ -569,23 +590,28 @@ class Lowerer(Emitter):
             for op in b.ops:
                 if op not in cands:
                     continue
+
                 if isinstance(op, GuardGlobal):
                     if self.deps.watch_global(op.globals, op.builtins, op.global_name, op.obj):
                         watched.add(op)
+
                 elif isinstance(op, GuardFunction):
                     if self.deps.watch_func(
                             op.func, op.code, op.defaults, op.kwdefaults, 0 if op.own else op.version):
                         watched.add(op)
+
                 elif isinstance(op, GuardClassVersion):
                     arg0 = op.args[0]
                     if isinstance(arg0, Const) and isinstance(arg0.obj, type) and \
                             self.deps.watch_type(arg0.obj, op.version):
                         watched.add(op)
+
                 elif isinstance(op, CallKnown) and isinstance(op.args[0], Const):
                     fn_obj = op.args[0].obj
                     if type(fn_obj) is types.FunctionType and self.deps.watch_func(
                             fn_obj, fn_obj.__code__, fn_obj.__defaults__, fn_obj.__kwdefaults__, 0):
                         watched.add(op)
+
         if not watched:
             self.deps.release()
             return
@@ -600,6 +626,7 @@ class Lowerer(Emitter):
                         b.term.state.stack[-1].value,
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter))):
                 cold_for_iter.add(b)
+
             seen_after = after
             for op in reversed(b.ops):
                 if seen_after and (isinstance(op, (Release, BackEdge)) or (isinstance(op, LoadField) and op.cold_attr)):
@@ -626,6 +653,7 @@ class Lowerer(Emitter):
                         mon_ok = set(out_mon[preds[0]])
                         for p in preds[1:]:
                             mon_ok.intersection_update(out_mon[p])
+
                 for op in b.ops:
                     if isinstance(op, GuardFunction) and op in watched:
                         fid = id(op.func)
@@ -633,8 +661,10 @@ class Lowerer(Emitter):
                             self._skip_mon_ops.add(op)
                         else:
                             mon_ok.add(fid)
+
                     if not is_non_clobbering(op):
                         mon_ok.clear()
+
                 if term_clobbers(b):
                     mon_ok.clear()
                 out_mon[b] = mon_ok
@@ -684,6 +714,7 @@ class Lowerer(Emitter):
                 ty=Ty.L,
             )
             return
+
         self._set_sp(depth)
 
     def const(self, obj: object) -> MirValue:
@@ -838,12 +869,15 @@ class Lowerer(Emitter):
                     if self._held.get(slot) != entry:
                         self._b.store(self._frame_form(entry, objects), self._slot(slot), ty=Ty.L)
                         self._held[slot] = entry
+
                 self._forget_from(base)
                 self._set_sp(base)
             else:
                 self._sync(state)
+
             self._b.set_instr_ptr(instr.offset)
             return
+
         self._resuming.begin_call_out(state, take=take, pop=pop)
 
     def call_out_side(
@@ -857,6 +891,7 @@ class Lowerer(Emitter):
         if state.callee is not None:
             self._resuming.begin_call_out(state, take=take, pop=pop, aside=True)
             return []
+
         b = self._b
         self._virt_cache = {}
         try:
@@ -875,17 +910,20 @@ class Lowerer(Emitter):
                         (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)
+
             if take:
                 for depth in range(base, len(state.stack)):
                     entry = state.stack[depth]
                     slot = self._nlp + depth
                     if self._held.get(slot) != entry:
                         b.store(self._frame_form(entry, objects), self._slot(slot), ty=Ty.L)
+
                 self._set_sp(len(state.stack))
             else:
                 self._set_sp(base)
         finally:
             self._virt_cache = None
+
         b.set_instr_ptr(instr.offset)
         return made
 
@@ -893,6 +931,7 @@ class Lowerer(Emitter):
         if self.active_callee is not None:
             self._resuming.end_call_out(op, out)
             return
+
         for form in made:
             self._b.sr_close(form)
         restore_sp = (max(self._held) - self._nlp + 1) if self._held else 0
@@ -916,6 +955,7 @@ class Lowerer(Emitter):
             if popped:
                 ac.pops = inputs
             return
+
         depth = len(state.stack) - inputs
         self._forget_from(depth)
         if popped:
@@ -939,10 +979,12 @@ class Lowerer(Emitter):
             tramp = self._cont(cold=True)
             self._fl_err_tramps.append((tramp, instr, state))
             return tramp
+
         if (ac := self.active_callee) is not None:
             if ac.raised_label is None:
                 ac.raised_label = self._cont(cold=True)
             return ac.raised_label
+
         # No handler around the instruction: the frame's exit (NULL returned; the runtime unwinds). Else a landing
         # pad that unwinds to the handler and goes into it - one for each handler, depth and faulting instruction,
         # emitted after every block (`lower`). The instruction matters only to a handler that is given it (`lasti`),
@@ -959,8 +1001,10 @@ class Lowerer(Emitter):
             if pad_lbl is None:
                 pad_lbl = self._pads[key] = self._cont(cold=True)
                 self._pad_specs.append(_Pad(pad_lbl, h, depth, instr.offset, traceback, restored))
+
             base_lbl = pad_lbl
             lo = h.level
+
         hi = max(lo, len(state.stack) - taken)
         vtis = tuple(
             e.value for e in state.stack[lo:hi] if isinstance(e.value, VirtualTupleIter)
@@ -969,6 +1013,7 @@ class Lowerer(Emitter):
             tramp = self._cont(cold=True)
             self._vti_err_tramps.append((tramp, vtis, base_lbl))
             return tramp
+
         return base_lbl
 
     def land(self, landing: Landing, state: FrameState) -> None:
@@ -1035,6 +1080,7 @@ class Lowerer(Emitter):
         for depth, entry in enumerate(stack):
             if sliced_only and not (isinstance(entry.value, VirtualSeqIter) and entry.value.sliced):
                 continue
+
             if isinstance(entry.value, (VirtualSeqIter, VirtualEnumIter)):
                 vsi = entry.value
                 idx = b.load(self._viter_idx[vsi], ty=Ty.L)
@@ -1056,12 +1102,16 @@ class Lowerer(Emitter):
                     b.jmp(skip_mat)
                     b.block(skip_mat, cold=True)
                     continue
+
                 if isinstance(vsi, VirtualEnumIter):
                     helper_name = 'paal_make_enum_iter_steal'
+
                 elif vsi.reverse:
                     helper_name = 'paal_make_rev_iter_steal'
+
                 else:
                     helper_name = 'paal_make_seq_iter_steal'
+
                 it = check.not_none(b.call(
                     self.helper(helper_name),
                     [(Ty.L, self._val(vsi.args[0])), (Ty.L, idx)],
@@ -1071,6 +1121,7 @@ class Lowerer(Emitter):
                 b.jnz_nonnull(it, ok, self._out_of_memory())
                 b.block(ok, cold=True)
                 b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+
             elif isinstance(entry.value, VirtualDictIter):
                 vdi = entry.value
                 pos = b.load(self._vdict_pos[vdi], ty=Ty.L)
@@ -1086,6 +1137,7 @@ class Lowerer(Emitter):
                 b.jnz_nonnull(it, ok, self._out_of_memory())
                 b.block(ok, cold=True)
                 b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+
             elif isinstance(entry.value, VirtualTupleIter):
                 vti = entry.value
                 idx = b.load(self._viter_idx[vti], ty=Ty.L)
@@ -1110,6 +1162,7 @@ class Lowerer(Emitter):
                 b.jnz_nonnull(it, ok, self._out_of_memory())
                 b.block(ok, cold=True)
                 b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+
             elif isinstance(entry.value, VirtualRangeIter):
                 vri = entry.value
                 cur = b.load(self._vrange_cur[vri], ty=Ty.L)
@@ -1149,6 +1202,7 @@ class Lowerer(Emitter):
             b.call(
                 self.helper('paal_close_slots'),
                 [(Ty.L, self._slot(self._nlp + h.level)), (Ty.L, MirConst(above))], ty=None)
+
         slot = h.level
         if h.lasti and pad.restored:
             # The unwinder pushes where the frame's instruction pointer is. For an error that is the faulting
@@ -1162,11 +1216,13 @@ class Lowerer(Emitter):
                 b.add(b.mul(index, _OBJ.stackref_int_scale), _OBJ.stackref_int_tag),
                 self._slot(self._nlp + slot), ty=Ty.L)
             slot += 1
+
         elif h.lasti:
             # (as the unwinder pushes it - the tagged int of the instruction's index - so that a frame the
             # interpreter takes over inside the handler has the stack it expects, docs/41)
             b.store(MirConst(_OBJ.tag_int(pad.offset // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
             slot += 1
+
         b.store(b.sr_steal(exc), self._slot(self._nlp + slot), ty=Ty.L)
         self._set_sp(slot + 1)
         b.jmp(f'bb{h.target}')
@@ -1241,6 +1297,7 @@ class Lowerer(Emitter):
         b = self._b
         if op in ('add', 'sub', 'mul'):
             return {'add': b.add, 'sub': b.sub, 'mul': b.mul}[op](left, right, ty=Ty.D)
+
         if op in ('min', 'max'):
             take_r, take_l, done = self._cont(), self._cont(), self._cont()
             b.jnz(b.cmp('cltd' if op == 'min' else 'cgtd', right, left, ty=Ty.W), take_r, take_l)
@@ -1252,6 +1309,7 @@ class Lowerer(Emitter):
             out_fmm = b.tmp()
             b.emit(MirPhi(out_fmm, Ty.D, ((take_r, right), (take_l, left))))
             return out_fmm
+
         ok = self._cont()
         if op == 'div':
             # nonzero: any bit but the sign set (a 0.0 constant would be a relocation into a data section)
@@ -1259,6 +1317,7 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cnel', magnitude, 0, ty=Ty.W), ok, miss)
             b.block(ok)
             return b.div(left, right, ty=Ty.D)
+
         check.state(op == 'pow', op)
         if const_right in (0.5, -0.5, -1.5):
             # Strictly positive finite double: bit pattern in [1, 0x7fef_ffff_ffff_ffff].
@@ -1276,6 +1335,7 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cultl', b.bits(res), 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
             b.block(fin)
             return res
+
         if const_right in (2.0, 3.0):
             res = b.mul(left, left, ty=Ty.D)
             if const_right == 3.0:
@@ -1284,6 +1344,7 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
             b.block(ok)
             return res
+
         if const_right == -1.0:
             mag = b.and_(b.bits(left), 0x7FFF_FFFF_FFFF_FFFF)
             b.jnz(b.cmp('cnel', mag, 0, ty=Ty.W), ok, miss)
@@ -1295,6 +1356,7 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), fin, miss)
             b.block(fin)
             return res
+
         res = check.not_none(b.call(self.helper('paal_float_pow'), [(Ty.D, left), (Ty.D, right)], ty=Ty.D))
         b.jnz(b.cmp('cod', res, res, ty=Ty.W), ok, miss)  # (ordered: not NaN)
         b.block(ok)
@@ -1330,6 +1392,7 @@ class Lowerer(Emitter):
             if isinstance(raw, MirConst) and _SMALL_INT_LO <= raw.value < _SMALL_INT_HI:
                 return MirConst(_OBJ.small_int_addr(raw.value))
             obj = b.call(self._fn('PyLong_FromSsize_t'), [(Ty.L, raw)], ty=Ty.L)
+
         elif not cold:
             fast = check.not_none(emit_inline(
                 _ll_box_float_freelist_inline,
@@ -1356,8 +1419,10 @@ class Lowerer(Emitter):
             out = b.tmp()
             b.emit(MirPhi(out, Ty.L, ((fast_blk, fast), (ok, slow_obj))))
             return out
+
         else:
             obj = b.call(self._fn('PyFloat_FromDouble'), [(Ty.D, raw)], ty=Ty.L)
+
         obj = check.not_none(obj)
         ok = self._cont(cold=cold)
         b.jnz_nonnull(obj, ok, self._out_of_memory())
@@ -1406,6 +1471,7 @@ class Lowerer(Emitter):
             out = b.tmp()
             b.emit(MirPhi(out, Ty.L, ((fast, r_fast), (fl_blk, fl_sr), (ok, r_slow))))
             return out
+
         obj = check.not_none(b.call(self._fn('PyLong_FromSsize_t'), [(Ty.L, raw)], ty=Ty.L))
         ok = self._cont(cold=True)
         b.jnz_nonnull(obj, ok, self._out_of_memory())
@@ -1444,16 +1510,22 @@ class Lowerer(Emitter):
                 if a.rep in (Rep.INT, Rep.FLOAT):
                     vr_sr = b.sr_steal(self._box(self._val(a), a.rep))
                     boxed_temps.append(vr_sr)
+
                 elif a.rep is Rep.BOOL:
                     vr_sr = self._bool_ref(self._val(a))
+
                 elif isinstance(a, VirtualRecord):
                     vr_sr = self._materialize_virtual(a)
                     boxed_temps.append(vr_sr)
+
                 elif isinstance(a, (Const, Null, BoxBool)):
                     vr_sr = self._val(a)
+
                 else:
                     vr_sr = b.sr_borrow(self._val(a))
+
                 vr_srs.append(vr_sr)
+
             for k, vr_sr in enumerate(vr_srs):
                 b.store(vr_sr, b.add(scratch, 8 * k), ty=Ty.L)
             made = check.not_none(b.call(
@@ -1471,12 +1543,14 @@ class Lowerer(Emitter):
             if self._virt_cache is not None:
                 self._virt_cache[v] = res
             return res
+
         if isinstance(v, VirtualEmptyDict):
             made = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
             ok = self._cont(cold=cold)
             b.jnz_nonnull(made, ok, self._out_of_memory())
             b.block(ok, cold=cold)
             return b.sr_steal(made)
+
         if isinstance(v, VirtualBoundMethod):
             made = check.not_none(b.call(
                 self.helper('PyMethod_New'),
@@ -1487,6 +1561,7 @@ class Lowerer(Emitter):
             b.jnz_nonnull(made, ok, self._out_of_memory())
             b.block(ok, cold=cold)
             return b.sr_steal(made)
+
         n = len(v.args)
         if n == 0:
             return self._pinned(())
@@ -1496,15 +1571,21 @@ class Lowerer(Emitter):
             sr: MirValue
             if a.rep in (Rep.INT, Rep.FLOAT):
                 sr = b.sr_steal(self._box(self._val(a), a.rep))
+
             elif a.rep is Rep.BOOL:
                 sr = self._bool_ref(self._val(a))
+
             elif isinstance(a, VirtualRecord):
                 sr = self._materialize_virtual(a)
+
             elif isinstance(a, (Const, Null, BoxBool)):
                 sr = self._val(a)
+
             else:
                 sr = b.sr_borrow(self._val(a))
+
             vt_srs.append(sr)
+
         for i, sr in enumerate(vt_srs):
             b.store(sr, b.add(scratch, 8 * i), ty=Ty.L)
         made = check.not_none(b.call(
@@ -1550,6 +1631,7 @@ class Lowerer(Emitter):
                 continue
             self._store_viter_slot(slot, entry, self._frame_form(entry))
             self._held[slot] = entry
+
         self._set_sp(len(state.stack))
 
     def _forget_from(self, depth: int) -> None:
@@ -1629,10 +1711,12 @@ class Lowerer(Emitter):
                 if slot - self._nlp < len(state.stack) and state.stack[slot - self._nlp] == entry
             }
             key = ('top', state.instr.resume_offset, self._top_leave_body_key(state, held, refill))
+
         label = self._leave_labels.get(key)
         if label is None:
             label = self._leave_labels[key] = self._cont(cold=True)
             self._leaving.append(_Leaving(label, state, held, refill))
+
         return label
 
     def _land(self, landing: Landing, state: FrameState) -> None:
@@ -1648,6 +1732,7 @@ class Lowerer(Emitter):
         for depth, entry in enumerate(state.stack):
             if self._held.get(self._nlp + depth) != entry:
                 b.store(self._frame_form(entry, objects), self._slot(self._nlp + depth), ty=Ty.L)
+
         self._set_sp(len(state.stack))
         b.set_instr_ptr(state.instr.offset)
         above = len(state.stack) - landing.level
@@ -1656,19 +1741,23 @@ class Lowerer(Emitter):
             b.call(
                 self.helper('paal_close_slots'),
                 [(Ty.L, self._slot(self._nlp + landing.level)), (Ty.L, MirConst(above))], ty=None)
+
         for entry in state.stack[landing.level:]:
             if isinstance(entry.value, VirtualTupleIter):
                 for a in entry.value.args:
                     b.sr_xclose(self._val(a))
+
         if state.drops:
             self._set_sp(landing.level)
             for v in state.drops:
                 b.sr_xclose(self._val(v))
+
         slot = landing.level
         if landing.lasti is not None:
             # (as the interpreter's unwinder pushes it: the instruction's index, a tagged int)
             b.store(MirConst(_OBJ.tag_int(landing.lasti // _OBJ.codeunit_size)), self._slot(self._nlp + slot), ty=Ty.L)
             slot += 1
+
         handled = check.not_none(b.call(
             self.helper('paal_exc_info_value'), [(Ty.L, self._tstate)], ty=Ty.L))
         b.store(b.sr_steal(handled), self._slot(self._nlp + slot), ty=Ty.L)
@@ -1711,20 +1800,24 @@ class Lowerer(Emitter):
                     [(Ty.L, addr), (Ty.D, raw), (Ty.L, self._tstate), (Ty.L, b.tid)],
                     ty=None,
                 )
+
             b.jmp(done)
             b.block(done, cold=cold)
+
         elif rep is Rep.INT:
             b.call(
                 self.helper('ll_local_int'),
                 [(Ty.L, addr), (Ty.L, raw), (Ty.L, self._tstate), (Ty.L, b.tid)],
                 ty=None,
             )
+
         else:
             b.call(
                 self.helper('ll_local_float'),
                 [(Ty.L, addr), (Ty.D, raw), (Ty.L, self._tstate), (Ty.L, b.tid)],
                 ty=None,
             )
+
         return b.load(addr, ty=Ty.L) if load_result else None
 
     def _flush(self, state: FrameState) -> dict[int, MirValue]:
@@ -1744,6 +1837,7 @@ class Lowerer(Emitter):
                 if need:
                     out[index] = ref
                 continue
+
             res = self._materialize(
                 index,
                 self._val(v),
@@ -1753,6 +1847,7 @@ class Lowerer(Emitter):
             )
             if need:
                 out[index] = check.not_none(res)
+
         return out
 
     def _emit_leaving(self, leaving: _Leaving, top_counts: ta.Mapping[ta.Any, int] | None = None) -> None:
@@ -1762,6 +1857,7 @@ class Lowerer(Emitter):
             self._b.block(leaving.label, cold=True)
             self._fl.emit_resume_exit(state)
             return
+
         if state.callee is not None:
             refill = (
                 (leaving.refill.globals_addr, leaving.refill.builtins_addr,
@@ -1770,6 +1866,7 @@ class Lowerer(Emitter):
             )
             self._resuming.emit_resuming(leaving.label, state, leaving.held, refill)
             return
+
         dynamic_off = False
         body_label = leaving.label
         if leaving.refill is None and self._leave_off_home is not None and top_counts is not None:
@@ -1786,6 +1883,7 @@ class Lowerer(Emitter):
                     return
                 body_label = shared
                 dynamic_off = True
+
         self._b.heading('hir (leave)', here=False)
         self._b.block(body_label, cold=True)
         # the objects first: each may be a call, made while the frame still shows what it showed
@@ -1798,6 +1896,7 @@ class Lowerer(Emitter):
                     forms[depth] = self._frame_form(entry, objects)
         finally:
             self._virt_cache = None
+
         for depth, form in forms.items():
             self._store_viter_slot(self._nlp + depth, state.stack[depth], form)
         self._set_sp(len(state.stack))
@@ -1807,6 +1906,7 @@ class Lowerer(Emitter):
             b.store(b.add(b.bytecode, off), b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
         else:
             self._b.set_instr_ptr(state.instr.resume_offset)
+
         if (refill := leaving.refill) is not None:
             # (with the frame in order: the refill takes the dicts' locks, and may wait for them. It runs no Python,
             # and it is throttled: a name that cannot be watched costs a countdown, not a lookup, each time)
@@ -1815,11 +1915,13 @@ class Lowerer(Emitter):
                 [(Ty.L, self._b.copy(refill.globals_addr)), (Ty.L, self._b.copy(refill.builtins_addr)),
                  (Ty.L, MirConst(refill.name_addr)), (Ty.L, MirConst(refill.cell))],
                 ty=None)
+
         self.materialize_viter_slots(state)
         self._close_owned_vrs(state)
         for v in state.drops:
             # what a body spliced in still held: given up with the frame in order (it may run a finalizer)
             self._b.sr_xclose(self._val(v))
+
         self._b.ret(DEOPT_SENTINEL)
 
     def _close_owned_vrs(self, state: FrameState) -> None:
@@ -1830,6 +1932,7 @@ class Lowerer(Emitter):
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         self._b.sr_xclose(self._val(a))
+
         for e in state.stack:
             v = e.value
             if e.owned and not e.dup and isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen:
@@ -1857,7 +1960,9 @@ class Lowerer(Emitter):
             if stack and stack[-1].value is arg:
                 addr = store.words('receivers', state.instr.offset, 6)
                 return (('paal_profile_owner', addr),)
+
             return ()
+
         arity = _OPERAND_MISS_ARITY.get(opname)
         if arity is not None and len(stack) >= arity:
             base = len(stack) - arity
@@ -1865,6 +1970,7 @@ class Lowerer(Emitter):
             if slots:
                 addr = store.words('operand_types', state.instr.offset, arity)
                 return tuple(('paal_profile_seen_operand', addr + slot * 8) for slot in slots)
+
         return ()
 
     def _miss_leave(self, state: FrameState, arg: Value, obj: MirValue, miss: str) -> str:
@@ -1947,18 +2053,22 @@ class Lowerer(Emitter):
             out_mm = self._b.tmp()
             self._b.emit(MirPhi(out_mm, Ty.L, ((take_r, right), (take_l, left))))
             return out_mm
+
         miss = self._leave(check.not_none(op.state))
         if kind in ('and', 'or', 'xor'):
             # Both operands are in [-2**59, 2**59 - 1] (bits 63..59 all equal sign bit), so bitwise ops stay in range.
             make = {'and': self._b.and_, 'or': self._b.or_, 'xor': self._b.xor}[kind]
             return make(left, right, ty=Ty.L)
+
         if kind == 'rshift':
             right_arg = op.args[1]
             if not (isinstance(right_arg, ConstInt) and 0 <= right_arg.value < 64):
                 ok = self._cont()
                 self._b.jnz(self._b.cmp('cultl', right, 64, ty=Ty.W), ok, miss)
                 self._b.block(ok)
+
             return self._b.sar(left, right, ty=Ty.L)
+
         if kind in ('floordiv', 'mod'):
             right_arg = op.args[1]
             if (isinstance(right_arg, ConstInt) and right_arg.value > 0
@@ -1966,7 +2076,9 @@ class Lowerer(Emitter):
                 if kind == 'floordiv':
                     shift = right_arg.value.bit_length() - 1
                     return self._b.sar(left, shift, ty=Ty.L) if shift else left
+
                 return self._b.and_(left, right_arg.value - 1, ty=Ty.L)
+
             ok_r = self._cont()
             self._b.jnz(self._b.cmp('csgtl', right, 0, ty=Ty.W), ok_r, miss)
             self._b.block(ok_r)
@@ -1983,6 +2095,7 @@ class Lowerer(Emitter):
             out_dm = self._b.tmp()
             self._b.emit(MirPhi(out_dm, Ty.L, ((nonneg, res_p), (neg, res_n))))
             return out_dm
+
         if kind == 'lshift':
             left_arg, right_arg = op.args[0], op.args[1]
             const_r = isinstance(right_arg, ConstInt) and 0 <= right_arg.value < 59
@@ -1990,15 +2103,18 @@ class Lowerer(Emitter):
                 ok = self._cont()
                 self._b.jnz(self._b.cmp('cultl', right, 59, ty=Ty.W), ok, miss)
                 self._b.block(ok)
+
             if isinstance(left_arg, ConstInt) and left_arg.value == 1:
                 # 0 <= right < 59 guarantees 1 <= (1 << right) <= 2**58 < 2**59 with zero overflow check.
                 return self._b.shl(left, right, ty=Ty.L)
+
             result = self._b.shl(left, right, ty=Ty.L)
             no_ovf = self._cont()
             self._b.jnz(self._b.cmp('ceql', self._b.sar(result, right, ty=Ty.L), left, ty=Ty.W), no_ovf, miss)
             self._b.block(no_ovf)
             self._check_s59(result, miss)
             return result
+
         if kind == 'mul':
             l_arg, r_arg = op.args[0], op.args[1]
             if isinstance(r_arg, ConstInt) and -8 <= r_arg.value <= 8:
@@ -2009,6 +2125,7 @@ class Lowerer(Emitter):
                 result = self._b.mul(left, right, ty=Ty.L)
                 self._check_s59(result, miss)
                 return result
+
             if isinstance(l_arg, ConstInt) and -8 <= l_arg.value <= 8:
                 if l_arg.value == 0:
                     return MirConst(0)
@@ -2017,22 +2134,29 @@ class Lowerer(Emitter):
                 result = self._b.mul(left, right, ty=Ty.L)
                 self._check_s59(result, miss)
                 return result
+
             if isinstance(left, MirConst):
                 al: MirValue = MirConst(left.value ^ (-1 if left.value < 0 else 0))
             else:
                 al = self._b.xor(left, self._b.sar(left, 63, ty=Ty.L), ty=Ty.L)
+
             if isinstance(right, MirConst):
                 ar: MirValue = MirConst(right.value ^ (-1 if right.value < 0 else 0))
             else:
                 ar = self._b.xor(right, self._b.sar(right, 63, ty=Ty.L), ty=Ty.L)
+
             if isinstance(al, MirConst) and isinstance(ar, MirConst):
                 mag: MirValue = MirConst(al.value | ar.value)
+
             elif isinstance(al, MirConst) and al.value == 0:
                 mag = ar
+
             elif isinstance(ar, MirConst) and ar.value == 0:
                 mag = al
+
             else:
                 mag = self._b.or_(al, ar, ty=Ty.L)
+
             fast, wide, done = self._cont(), self._cont(cold=True), self._cont()
             self._b.jnz(self._b.cmp('cultl', mag, 1 << 29, ty=Ty.W), fast, wide)
             self._b.block(fast)
@@ -2049,6 +2173,7 @@ class Lowerer(Emitter):
             out_m = self._b.tmp()
             self._b.emit(MirPhi(out_m, Ty.L, ((fast, res_f), (wide, res_w))))
             return out_m
+
         make = {'add': self._b.add, 'sub': self._b.sub}[kind]
         result = make(left, right, ty=Ty.L)
         # Both operands are in [-2**59, 2**59 - 1], so add/sub cannot overflow i64; check result stays in range.
@@ -2062,6 +2187,7 @@ class Lowerer(Emitter):
         if op in self._check_deps_before:
             b.heading('hir CheckDeps')
             self._must(self._deps_ok(), check.not_none(op.state))
+
         # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
         b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
         can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES or isinstance(op, VirtualRangeIter)
@@ -2074,41 +2200,57 @@ class Lowerer(Emitter):
             if forced and not isinstance(op, Release):
                 b.jmp(self._leave(op.state))
                 b.block(self._cont())
+
             self.leaves += 1
+
         if isinstance(op, LoadLocal):
             out = self._fl.load_local(op.index) if self._fl is not None else b.load(self._slot(op.index), ty=Ty.L)
+
         elif isinstance(op, LoadStack):
             out = b.load(self._slot(self._nlp + op.depth), ty=Ty.L)
             if self._fl is None:
                 self._held[self._nlp + op.depth] = StackEntry(op, True)
+
         elif isinstance(op, Const):
             out = self._pinned(op.obj)
+
         elif isinstance(op, ConstInt):
             out = MirConst(op.value)
+
         elif isinstance(op, ConstBool):
             out = MirConst(1 if op.value else 0)
+
         elif isinstance(op, ConstFloat):
             out = b.load(id(op.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+
         elif isinstance(op, Null):
             out = b.sr_null()
+
         elif isinstance(op, Dup):
             out = b.sr_dup(self._val(op.args[0]))
+
         elif isinstance(op, Close):
             b.sr_xclose(self._val(op.args[0]))
+
         elif isinstance(op, StoreLocal):
             self._store_local(op)
+
         elif isinstance(op, SwapLocal):
             addr = self._slot(op.index)
             out = b.load(addr, ty=Ty.L)
             b.store(self._val(op.args[0]), addr, ty=Ty.L)
+
         elif isinstance(op, Release):
             self._release(op, leave=forced)
+
         elif isinstance(op, UnboxInt):
             out = self._unbox_int(op)
+
         elif isinstance(op, MaterializeLocal):
             out = self._materialize(
                 op.index, self._val(op.args[0]), check.not_none(op.args[0].rep),
                 self._val(op.args[1]) if len(op.args) > 1 else None)
+
         elif isinstance(op, UnboxFloat):
             state = check.not_none(op.state)
             miss = self._leave(state)
@@ -2117,6 +2259,7 @@ class Lowerer(Emitter):
             rec_miss = self._miss_leave(state, op.args[0], obj, miss)
             self._guard_type(obj, _FLOAT['float_type_addr'], rec_miss)
             out = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
+
         elif isinstance(op, UnboxNumber):
             miss = self._leave(check.not_none(op.state))
             obj = self._obj(op.args[0])
@@ -2144,6 +2287,7 @@ class Lowerer(Emitter):
             out_n = b.tmp()
             b.emit(MirPhi(out_n, Ty.D, ((is_float, f0), (small, f1), (wide, fv))))
             out = out_n
+
         elif isinstance(op, IntToFloat):
             arg = op.args[0]
             if isinstance(arg, ConstInt):
@@ -2152,18 +2296,24 @@ class Lowerer(Emitter):
                 out = b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
             else:
                 out = b.sltof(self._val(arg))
+
         elif isinstance(op, BoxInt):
             out = self._box_int_sr(self._val(op.args[0]))
+
         elif isinstance(op, BoxFloat):
             out = b.sr_steal(self._box(self._val(op.args[0]), Rep.FLOAT))
+
         elif isinstance(op, BoxBool):
             out = self._bool_ref(self._val(op.args[0]))
+
         elif isinstance(op, IntBinary):
             out = self._int_binary(op)
+
         elif isinstance(op, FloatBinary):
             miss = self._leave(check.not_none(op.state)) if op.op in ('div', 'pow') else ''
             const_r = op.args[1].obj if isinstance(op.args[1], ConstFloat) else None
             out = self._float_binary(op.op, self._val(op.args[0]), self._val(op.args[1]), miss, const_right=const_r)
+
         elif isinstance(op, FloatSqrt):
             miss = self._leave(check.not_none(op.state))
             arg_d = self._val(op.args[0])
@@ -2172,23 +2322,31 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cged', arg_d, zero_d, ty=Ty.W), ok, miss)
             b.block(ok)
             out = b.sqrtd(arg_d)
+
         elif isinstance(op, IntCompare):
             out = b.cmp(_INT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
+
         elif isinstance(op, FloatCompare):
             out = b.cmp(_FLOAT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
+
         elif isinstance(op, IsTrue):
             out = b.sr_is_true(self._val(op.args[0]))
+
         elif isinstance(op, IsNone):
             out = b.sr_is_none(self._val(op.args[0]))
+
         elif isinstance(op, IsSame):
             out = b.cmp('ceql', self._obj(op.args[0]), self._obj(op.args[1]), ty=Ty.W)
+
         elif isinstance(op, BoolOf):
             out = b.sr_is_true(self._val(op.args[0]))
             # (one of the two it must be: or-ed, so the test is one branch)
             either = b.or_(out, b.sr_is_false(self._val(op.args[0])), ty=Ty.W)
             self._must(either, check.not_none(op.state))
+
         elif isinstance(op, BoolNot):
             out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
+
         elif isinstance(op, GuardType):
             if (
                     isinstance(op.args[0], Const) and
@@ -2196,6 +2354,7 @@ class Lowerer(Emitter):
                     (op.cls.__flags__ & _IMMUTABLETYPE)
             ):
                 return
+
             obj = self._obj(op.args[0])
             tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
             state = check.not_none(op.state)
@@ -2207,6 +2366,7 @@ class Lowerer(Emitter):
                 # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
                 version = b.load_u32(b.add(tp, _TYPE['version_offset']))
                 self._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)
+
         elif isinstance(op, GuardUnshadowed):
             # CPython's LOAD_ATTR_METHOD_WITH_VALUES: the instance's values inline still, the class's shared keys
             # at the version they were planned at; when inline values overflowed (`valid == 0`), fall back cold to
@@ -2236,6 +2396,7 @@ class Lowerer(Emitter):
                 keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
                 keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
                 self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+
         elif isinstance(op, LoadField):
             # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,
             # the value there, and a reference to it taken unless another thread replaced it meanwhile. When inline
@@ -2273,6 +2434,7 @@ class Lowerer(Emitter):
                     b.block(dict_hit, cold=True)
                     b.store(b.sr_steal(dres), home, ty=Ty.L)
                     b.jmp(done)
+
                 b.block(inline_ok)
                 if op.keys_version and op.cls is not None:
                     keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
@@ -2282,15 +2444,19 @@ class Lowerer(Emitter):
                     b.jmp(done)
                     b.block(done)
                     out = b.load(home, ty=Ty.L)
+
             elif op.valid_offset:
                 self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
                 absent_lbl = self._cont(cold=True) if op.landing is not None else ''
                 empty_lbl = self._cont(cold=True) if op.cold_attr else ''
+
             else:
                 absent_lbl = self._cont(cold=True) if op.landing is not None else ''
                 empty_lbl = self._cont(cold=True) if op.cold_attr else ''
+
             if op.keys_version and op.cls is not None:
                 pass
+
             else:
                 slot = b.add(obj, op.offset)
                 value = b.load(slot, ty=Ty.L)
@@ -2301,6 +2467,7 @@ class Lowerer(Emitter):
                     b.block(absent_lbl, cold=True)
                     self._land(op.landing, state)
                     b.block(there)
+
                 if op.has_default:
                     # the slot empty: this instance never set the attribute, and the class's plain value of the name -
                     # its place on the type held by the type's guard - is the read's answer (docs/52)
@@ -2319,6 +2486,7 @@ class Lowerer(Emitter):
                     b.jmp(done)
                     b.block(done)
                     out = b.load(home, ty=Ty.L)
+
                 elif op.cold_attr and self._fl is None:
                     # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
                     # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting.
@@ -2356,6 +2524,7 @@ class Lowerer(Emitter):
                         self._set_sp(top_depth + 2)
                     else:
                         self._set_sp(top_depth + 1)
+
                     b.set_instr_ptr(op.cold_next_offset)
                     b.ret(DEOPT_SENTINEL)
                     b.block(back, cold=True)
@@ -2371,6 +2540,7 @@ class Lowerer(Emitter):
                     b.jmp(done)
                     b.block(done)
                     out = b.load(home, ty=Ty.L)
+
                 else:
                     if op.landing is None:
                         self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
@@ -2384,10 +2554,12 @@ class Lowerer(Emitter):
                         out = b.load(home, ty=Ty.L)
                     else:
                         out = found
+
         elif isinstance(op, GuardIs):
             obj = self._obj(op.args[0])
             self._must_recording(
                 b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
+
         elif isinstance(op, GuardGlobal):
             if op in self._watched_ops:
                 return
@@ -2399,13 +2571,16 @@ class Lowerer(Emitter):
                 check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
             b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
             b.block(same)
+
         elif isinstance(op, ReadGlobal):
             out = self._read_global(op)
+
         elif isinstance(op, GuardFunction):
             state = check.not_none(op.state)
             if op in self._watched_ops:
                 if op in self._skip_mon_ops:
                     return
+
                 # Watched by PyFunction_AddWatcher (code/defaults/kwdefaults invariant); check vectorcall
                 # (PyFunction_SetVectorcall does not fire PyFunction_AddWatcher) and local monitoring on op.code
                 # (both deduplicated per distinct function across non-clobbering spans).
@@ -2420,6 +2595,7 @@ class Lowerer(Emitter):
                     b.block(vc_ok)
                 else:
                     self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
+
                 monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
                 watched_lbl = self._cont(cold=True)
                 quiet = self._cont()
@@ -2431,6 +2607,7 @@ class Lowerer(Emitter):
                 b.jmp(quiet)
                 b.block(quiet)
                 return
+
             func_at = id(op.func)
             if not op.own:
                 # its version, as it was (ops.GuardFunction)
@@ -2456,6 +2633,7 @@ class Lowerer(Emitter):
                 self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
                 b.jmp(ours)
                 b.block(ours)
+
             # ... and nothing is monitoring the function's code itself (sys.monitoring.set_local_events): a body
             # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code
             # is the function's: just asked. Eleven bytes of tools by event, read as two words.)
@@ -2469,6 +2647,7 @@ class Lowerer(Emitter):
             self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
             b.jmp(quiet)
             b.block(quiet)
+
         elif isinstance(op, Resumed):
             if self._fl is not None:
                 out = b.sr_null()
@@ -2476,25 +2655,31 @@ class Lowerer(Emitter):
                 out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
                 if op.observed:
                     self.left(op.depth, op, out)
+
         elif isinstance(op, GetIter):
             it = check.not_none(b.call(self.helper('PyObject_GetIter'), [(Ty.L, self._obj(op.args[0]))], ty=Ty.L))
             ok = self._cont()
             b.jnz_nonnull(it, ok, self._out_of_memory())
             b.block(ok)
             out = b.sr_steal(it)
+
         elif isinstance(op, IterItem):
             out = b.load(check.not_none(self._iter_home), ty=Ty.L)
+
         elif isinstance(op, GuardNoFrameObject):
             if self._fl is None:
                 frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
                 none = self._cont()
                 b.jnz_nonnull(frame_obj, self._leave(check.not_none(op.state)), none)
                 b.block(none)
+
         elif isinstance(op, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             return
+
         elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
             if isinstance(op, VirtualSeqIter) and op.sliced:
                 sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L)
+
                 # Clamp start/stop using exact Python slice semantics into [0, sz], storing lo/hi in promotable allocas.
                 if op.none_mask & 1:
                     b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
@@ -2518,6 +2703,7 @@ class Lowerer(Emitter):
                     b.store(sz, self._viter_idx[op], ty=Ty.L)
                     b.jmp(s_done)
                     b.block(s_done)
+
                 if op.none_mask & 2:
                     b.store(sz, self._viter_end[op], ty=Ty.L)
                 else:
@@ -2540,16 +2726,21 @@ class Lowerer(Emitter):
                     b.store(sz, self._viter_end[op], ty=Ty.L)
                     b.jmp(e_done)
                     b.block(e_done)
+
             elif isinstance(op, VirtualSeqIter) and op.reverse:
                 sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L)
                 b.store(b.sub(sz, 1), self._viter_idx[op], ty=Ty.L)
+
             else:
                 b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
+
             out = self._val(op.args[0])
+
         elif isinstance(op, VirtualTupleIter):
             init_idx = len(op.args) - 1 if op.reverse else 0
             b.store(MirConst(init_idx), self._viter_idx[op], ty=Ty.L)
             out = self._pinned(None)
+
         elif isinstance(op, VirtualRangeIter):
             start_v = self._val(op.args[0])
             stop_v = self._val(op.args[1])
@@ -2560,8 +2751,10 @@ class Lowerer(Emitter):
                 sv = step_arg.value
                 if sv == 1:
                     b.store(b.sub(stop_v, start_v), rem_home, ty=Ty.L)
+
                 elif sv == -1:
                     b.store(b.sub(start_v, stop_v), rem_home, ty=Ty.L)
+
                 elif sv > 0:
                     diff = b.sub(stop_v, start_v)
                     pos, done = self._cont(), self._cont()
@@ -2571,6 +2764,7 @@ class Lowerer(Emitter):
                     b.store(b.div(b.add(diff, sv - 1), sv), rem_home, ty=Ty.L)
                     b.jmp(done)
                     b.block(done)
+
                 elif sv < 0:
                     nsv = -sv
                     diff = b.sub(start_v, stop_v)
@@ -2581,6 +2775,7 @@ class Lowerer(Emitter):
                     b.store(b.div(b.add(diff, nsv - 1), nsv), rem_home, ty=Ty.L)
                     b.jmp(done)
                     b.block(done)
+
                 else:
                     self._must(MirConst(0), check.not_none(op.state))
             else:
@@ -2604,9 +2799,12 @@ class Lowerer(Emitter):
                 b.store(b.div(b.add(diff_n, b.sub(neg_step, 1)), neg_step), rem_home, ty=Ty.L)
                 b.jmp(done)
                 b.block(done)
+
             out = self._pinned(None)
+
         elif isinstance(op, EnumIdx):
             out = b.load(check.not_none(self._enum_idx_home), ty=Ty.L)
+
         elif isinstance(op, VirtualDictIter):
             d_obj = self._obj(op.args[0])
             used = b.load(b.add(d_obj, _OBJ.dict_used_offset), ty=Ty.L)
@@ -2614,16 +2812,22 @@ class Lowerer(Emitter):
             b.store(used, self._vdict_used[op], ty=Ty.L)
             b.store(used, self._vdict_rem[op], ty=Ty.L)
             return
+
         elif isinstance(op, DictIterVal):
             out = b.load(check.not_none(self._dict_val_home), ty=Ty.L)
+
         elif isinstance(op, RangeIdx):
             out = b.load(check.not_none(self._range_idx_home), ty=Ty.L)
+
         elif isinstance(op, Generic):
             out = self._generic(op)
+
         elif (rule := RULES.get(type(op))) is not None:
             out = rule(self, op)
+
         else:
             raise TypeError(op)
+
         if self.active_callee is not None:
             self._resuming.end_call_out(op, out)
         if op.rep is not None:
@@ -2657,6 +2861,7 @@ class Lowerer(Emitter):
                     made.append(form)
         finally:
             self._virt_cache = None
+
         self._set_sp(len(state.stack))
         return made
 
@@ -2693,6 +2898,7 @@ class Lowerer(Emitter):
             for form in made:
                 b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
             b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L), 0, ty=Ty.W), read, miss)
+
         b.block(filled)
         kind = b.and_(word, 3)
         b.jnz(b.cmp('cnel', kind, 3, ty=Ty.W), other, deferred)
@@ -2745,6 +2951,7 @@ class Lowerer(Emitter):
                     ty=Ty.W,
                 ))
                 b.jnz(need_leave, slow, cont)
+
             self.sides += 1
             b.block(slow, cold=True)
             self._fl.emit_resume_exit(
@@ -2756,9 +2963,11 @@ class Lowerer(Emitter):
             )
             b.block(cont)
             return
+
         if state.callee is not None:
             self._resuming.release_in_body(op, leave=leave)
             return
+
         ref = self._val(op.args[0])
         if op.observed:
             # the frame in order first, whatever the reference is to; then it is given up, and the code goes on
@@ -2771,7 +2980,9 @@ class Lowerer(Emitter):
                 b.set_instr_ptr(state.instr.resume_offset)
                 b.ret(DEOPT_SENTINEL)
                 b.block(self._cont())
+
             return
+
         if (
                 self._fast and not leave and self._force_side is None and not self.deps.has_deps and
                 not state.pending and not any(
@@ -2808,6 +3019,7 @@ class Lowerer(Emitter):
             b.ret(DEOPT_SENTINEL)
             b.block(cont)
             return
+
         slow = self._cont(cold=True)
         cont = self._cont()
         if op.quiet:
@@ -2817,6 +3029,7 @@ class Lowerer(Emitter):
                 check_nofin = self._cont(cold=True)
                 b.jnz(b.sr_close_fast(ref), check_nofin, cont)
                 b.block(check_nofin, cold=True)
+
                 # `sr_close_fast` only branches here for an untagged, non-null, non-immortal PyObject*.
                 # `ll_close_sr_if_nofin` recycles dead floats & 1-digit ints straight onto `tstate->freelists`
                 # and decrefs other finalizer-free built-ins without flushing the frame.
@@ -2826,6 +3039,7 @@ class Lowerer(Emitter):
                     ty=Ty.W,
                 ))
                 b.jnz(need_leave, slow, cont)
+
             self.sides += 1
             b.block(slow, cold=True)
             objects = self._flush(state)
@@ -2834,6 +3048,7 @@ class Lowerer(Emitter):
                 if self._held.get(slot) == entry:
                     continue
                 self._store_viter_slot(slot, entry, self._frame_form(entry, objects))
+
             self._set_sp(len(state.stack))
             b.set_instr_ptr(op.at.offset)
             self.materialize_viter_slots(state, sliced_only=True)
@@ -2845,10 +3060,12 @@ class Lowerer(Emitter):
             b.ret(DEOPT_SENTINEL)
             b.block(cont)
             return
+
         if leave or self.sides == self._force_side:
             b.jmp(slow)
         else:
             b.jnz(b.sr_close_fast(ref), slow, cont)
+
         self.sides += 1
 
         # The reference may be the object's last: its deallocation can run Python, which finds the frame as the
@@ -2873,6 +3090,7 @@ class Lowerer(Emitter):
                     made.append(form)
         finally:
             self._virt_cache = None
+
         self._set_sp(len(state.stack))
         b.set_instr_ptr(op.at.offset)
         left = self._cont(cold=True)
@@ -2884,6 +3102,7 @@ class Lowerer(Emitter):
             # Python that ran can have written this frame's locals only through a frame object (docs/74)
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, left, back)
+
         b.block(left, cold=True)
         self.materialize_viter_slots(state)
         self._close_owned_vrs(state)
@@ -2915,6 +3134,7 @@ class Lowerer(Emitter):
             at = next(i for i, p in enumerate(target.preds) if p is block)
             for phi in target.phis:
                 self._b.store(self._val(phi.incoming[at]), self._homes[phi], ty=_TY[check.not_none(phi.rep)])
+
         self._b.jmp(self._label(target))
 
     def _return(self, term: Return) -> None:
@@ -2939,10 +3159,13 @@ class Lowerer(Emitter):
                     self._fl.emit_epilogue_cleanup()
                 b.ret(r_s)
                 return
+
         elif v.rep is Rep.FLOAT:
             ret_v = self._box(self._val(v), Rep.FLOAT)
+
         else:
             ret_v = b.sr_as_obj_steal(self._frame_form(StackEntry(v, term.owned)))
+
         if self._fl is not None:
             self._fl.emit_epilogue_cleanup()
         b.ret(ret_v)
@@ -2966,6 +3189,7 @@ class Lowerer(Emitter):
                     all(is_reachable_const_none(a, self._coro_rset, self._coro_phi_owner) for a in op.args)
             ):
                 continue
+
             if (
                     self._fl is not None and
                     isinstance(block.term, Raise) and
@@ -2978,19 +3202,25 @@ class Lowerer(Emitter):
             ):
                 self._fl.emit_resume_exit(check.not_none(op.state))
                 return
+
             self._cur_cold_deps = op in self._cold_deps_ops
             self._op(op)
+
         self._cur_cold_deps = block in self._cold_deps_for_iter
         term = block.term
         b.heading(f'hir {type(term).__name__}')
         if isinstance(term, Jump):
             self._jump(block, term.target)
+
         elif isinstance(term, Branch):
             b.jnz(self._val(term.cond), self._label(term.then), self._label(term.orelse))
+
         elif isinstance(term, Return):
             self._return(term)
+
         elif isinstance(term, Leave):
             b.jmp(self._leave(term.state))
+
         elif isinstance(term, Dispatch):
             # (docs/61: a generator's code is entered once for each resumption)
             if not term.resumes:
@@ -3003,7 +3233,9 @@ class Lowerer(Emitter):
                     other = self._cont()
                     b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), self._label(target), other)
                     b.block(other)
+
                 b.ret(DEOPT_SENTINEL)  # not a place this code knows: the frame is the interpreter's, untouched
+
         elif isinstance(term, Raise):
             if self._fl is not None:
                 self._fl.emit_resume_exit(term.state, offset=term.instr.offset)
@@ -3014,17 +3246,21 @@ class Lowerer(Emitter):
                     reraise(self, term.instr, term.state)
                 else:
                     raise_varargs(self, term.instr, term.state)
+
         elif isinstance(term, Yield):
             self._sync(term.state)
             self._note(term.instr)
             yield_value(self, term.instr, term.state)
+
         elif isinstance(term, Send):
             self._sync(term.state)
             self._note(term.instr)
             send(self, term.instr, term.state, self._label(term.finished), self._label(term.yielded))
+
         elif isinstance(term, ForIter):
             if term.state.callee is not None:
                 self._resuming.for_iter_callee(term)
+
             elif term.state.stack and isinstance(term.state.stack[-1].value, (VirtualSeqIter, VirtualEnumIter)):
                 vsi = term.state.stack[-1].value
                 self._note(term.instr)
@@ -3040,6 +3276,7 @@ class Lowerer(Emitter):
                     reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
                     end_home=self._viter_end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
                 )
+
             elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualTupleIter):
                 vti = term.state.stack[-1].value
                 self._note(term.instr)
@@ -3052,6 +3289,7 @@ class Lowerer(Emitter):
                     self._label(term.exhausted),
                     reverse=vti.reverse,
                 )
+
             elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualRangeIter):
                 vri = term.state.stack[-1].value
                 self._note(term.instr)
@@ -3069,6 +3307,7 @@ class Lowerer(Emitter):
                     self._label(term.body),
                     self._label(term.exhausted),
                 )
+
             elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualDictIter):
                 vdi = term.state.stack[-1].value
                 self._note(term.instr)
@@ -3085,6 +3324,7 @@ class Lowerer(Emitter):
                     self._label(term.exhausted),
                     self._leave(term.state),
                 )
+
             else:
                 self._sync(term.state)
                 self._note(term.instr)
@@ -3108,6 +3348,7 @@ class Lowerer(Emitter):
                     flush=None if self._graph.observed else flush,
                     state=state,
                 ))
+
         else:
             raise TypeError(term)
 
@@ -3136,12 +3377,14 @@ class Lowerer(Emitter):
         b.block('start')
         if self._header is not None:
             b.comment(self._header)
+
         if self._fl is not None:
             self._fl.init_slots(order)
         else:
             self._lp = b.localsplus()
             b.fn.meta['localsplus'] = self._lp
             b.fn.meta['nlocalsplus'] = self._nlp
+
         # the breaker word's version as the code is entered: what the checks after calls and on back-edges compare
         # the word with (one compare for "something is pending, or the code is watched now")
         self._entry_ivers = b.and_(
@@ -3150,16 +3393,20 @@ class Lowerer(Emitter):
         self._trips: Temp | None = None
         if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):
             self._trips = b.alloc8(8)
+
             # (1: the first back-edge of an invocation makes the full check - but not where an invocation is a
             # generator's resumption, which comes through the runtime's own: docs/69)
             root = self._graph.entry.term
             resumed = isinstance(root, Dispatch) and bool(root.resumes)
             b.store(PERIODIC_EVERY if resumed else 1, self._trips, ty=Ty.L)
+
         if any(isinstance(blk.term, Send) for blk in order):
             self._send_home = b.alloc8(8)
+
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
+
             for op in block.ops:
                 if isinstance(op, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter)):
                     self._viter_idx[op] = b.alloc8(8)
@@ -3167,6 +3414,7 @@ class Lowerer(Emitter):
                         self._viter_end[op] = b.alloc8(8)
                     if isinstance(op, VirtualEnumIter) and self._enum_idx_home is None:
                         self._enum_idx_home = b.alloc8(8)
+
                 elif isinstance(op, VirtualRangeIter):
                     self._vrange_cur[op] = b.alloc8(8)
                     self._vrange_rem[op] = b.alloc8(8)
@@ -3174,12 +3422,14 @@ class Lowerer(Emitter):
                         self._vrange_step[op] = b.alloc8(8)
                     if self._range_idx_home is None:
                         self._range_idx_home = b.alloc8(8)
+
                 elif isinstance(op, VirtualDictIter):
                     self._vdict_pos[op] = b.alloc8(8)
                     self._vdict_used[op] = b.alloc8(8)
                     self._vdict_rem[op] = b.alloc8(8)
                     if op.mode == 2 and self._dict_val_home is None:
                         self._dict_val_home = b.alloc8(8)
+
         if any(
                 (isinstance(op, LoadField) and (
                     op.has_default or bool(op.cold_attr) or (op.managed_dict and op.valid_offset > 0 and bool(op.attr))
@@ -3189,6 +3439,7 @@ class Lowerer(Emitter):
                 for block in order for op in block.ops
         ):
             self._default_home = b.alloc8(8)
+
         if any(op.MEETS_W for block in order for op in block.ops):
             self._default_home_w = b.alloc8(4)
         words = max((op.SCRATCH for block in order for op in block.ops), default=0)
@@ -3204,6 +3455,7 @@ class Lowerer(Emitter):
         words = max(words, vti_words)
         if words:
             self._scratch = b.alloc8(8 * words)
+
         # where the frames of spliced bodies are described, for the interpreter to finish them from (docs/79): the
         # most values any of them has; and the word such a callee's result comes back in
         callees = [
@@ -3217,11 +3469,13 @@ class Lowerer(Emitter):
         ]
         if any(isinstance(block.term, ForIter) and block.term.state.callee is not None for block in order):
             self._iter_home = b.alloc8(8)
+
         if self._fl is None and any(
                 (op.state is not None and op.state.callee is None)
                 for block in order for op in block.ops
         ):
             self._leave_off_home = b.alloc8(8)
+
         if callees and self._fl is None:
             chains = [c.chain() for c in callees]
 
@@ -3242,6 +3496,7 @@ class Lowerer(Emitter):
             self._callee_home = b.alloc8(8 * max_slots)
             self._resumed_home = b.alloc8(8)
             b.store(MirConst(0), self._resumed_home, ty=Ty.L)
+
         if self._fl is not None:
             self._fl.emit_prologue()
         else:
@@ -3265,7 +3520,9 @@ class Lowerer(Emitter):
                     b.ret(DEOPT_SENTINEL)
                 else:
                     self._hand_over(self._graph.decoded.instrs[0])
+
                 b.block(same_builtins)
+
             if self.deps.has_deps:
                 deps_ok, deps_bad = self._cont(), self._cont(cold=True)
                 b.jnz(self._deps_ok(), deps_ok, deps_bad)
@@ -3275,7 +3532,9 @@ class Lowerer(Emitter):
                     b.ret(DEOPT_SENTINEL)
                 else:
                     self._hand_over(self._graph.decoded.instrs[0])
+
                 b.block(deps_ok)
+
         entry_blk = (
             self._fl.coro_start
             if self._fl is not None and self._fl.coro_start is not None
@@ -3302,25 +3561,33 @@ class Lowerer(Emitter):
                     if lv.state.callee is None and lv.refill is None:
                         bk = self._top_leave_body_key(lv.state, lv.held, None)
                         top_counts[bk] = top_counts.get(bk, 0) + 1
+
                 counted = len(self._leaving)
+
             for leaving in self._leaving[emitted:]:
                 self._emit_leaving(leaving, top_counts)
                 emitted += 1
+
             self._resuming.emit_shared_exits()
             for target in sorted(targets() - done):
                 done.add(target)
                 self._handler(target)
+
         for pad in self._pad_specs:
             self._emit_pad(pad)
+
         for tramp, vtis, base_lbl in self._vti_err_tramps:
             b.block(tramp, cold=True)
             for vti in vtis:
                 for a in vti.args:
                     b.sr_xclose(self._val(a))
+
             b.jmp(base_lbl)
+
         for tramp, fl_instr, fl_state in self._fl_err_tramps:
             b.block(tramp, cold=True)
             self.emit_frameless_throw(fl_instr, fl_state)
+
         for tramp, targets_list, obj_val, base_miss in self._miss_tramps:
             b.block(tramp, cold=True)
             for helper_name, word_addr in targets_list:
@@ -3341,6 +3608,7 @@ class Lowerer(Emitter):
             b.jmp(ERROR_RAW_LABEL)
             b.block(ERROR_RAW_LABEL, cold=True)
             b.ret(0)
+
         return b.fn
 
     def dispose(self) -> None:

@@ -69,12 +69,15 @@ def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
     if cur == 0:
         _rt.note_type(tp)
         at.value = val
+
     elif cur != val:
         if tp is int and cur in (id(int), BIG_INT):
             if big_int:
                 at.value = BIG_INT
+
         elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             at.value = NUMBER
+
         else:
             at.value = SEVERAL
 
@@ -93,6 +96,7 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
         )
         record_now(word, known, big_int=is_big)
         return
+
     b = e.b
     b.call(e.helper('paal_profile_seen_operand'), [(Ty.L, b.copy(word)), (Ty.L, e.obj(v))], ty=None)
 

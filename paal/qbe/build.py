@@ -259,23 +259,30 @@ class Builder:
             if r is not None:
                 return r
             return self._tmpref(v.name)
+
         if isinstance(v, il.Int):
             if not _INT_MIN <= v.value <= _INT_MAX:
                 self.err(f'integer constant {v.value} is not a signed 64-bit value')
+
             # (new_con of the constant, without making it to look it up: the constants parsed so far that are bits have
             # no symbol, so the one equal to it is the one get_con finds - the first with these bits)
             return get_con(v.value, self._curf)
+
         if isinstance(v, il.Single):
             c = Con(type=CBITS, bits=f32_to_bits(v.value), flt=1)
+
         elif isinstance(v, il.Double):
             c = Con(type=CBITS, bits=wrap64(f64_to_bits(v.value)), flt=2)
+
         elif isinstance(v, il.Global):
             if not il.is_global_name(v.name):
                 self.err(f'invalid symbol name {v.name!r}')
             sym = Sym((SEXT if v.extern else 0) | (STHR if v.thread else 0), intern(self._ctx, v.name))
             c = Con(type=CADDR, sym=sym)
+
         else:
             raise TypeError(v)
+
         return new_con(c, self._curf)
 
     def _findtyp(self, name: str, i: int) -> int:
@@ -283,6 +290,7 @@ class Builder:
             i -= 1
             if name == self._ctx.typ[i].name:
                 return i
+
         return self.err(f'undefined type :{name}')
 
     def _cls(self, spec: il.ClsSpec) -> tuple[int, int]:
@@ -302,12 +310,14 @@ class Builder:
             self._nblk += 1
             b.name = name
             self._blkh[name] = b
+
         return b
 
     def _lnk(self, lnk: il.Linkage, align: int) -> Lnk:
         for s in (lnk.section, lnk.section_flags):
             if s is not None and not il.is_quoted(s):
                 self.err(f'invalid section string {s!r}')
+
         if lnk.section_flags is not None and lnk.section is None:
             self.err('section flags without a section')
         return Lnk(
@@ -332,6 +342,7 @@ class Builder:
             nn(self._curb).phi = p
         else:
             self._plink.link = p
+
         self._plink = p
 
     def _closeblk(self) -> None:
@@ -353,6 +364,7 @@ class Builder:
         for p in params:
             if len(insb) >= NINS:
                 self.err('too many instructions')
+
             if isinstance(p, il.EnvParam):
                 if hasenv:
                     self.err('only one environment allowed')
@@ -363,10 +375,13 @@ class Builder:
                 r = self._tmpref(p.name)
                 if k == KC:
                     i = Ins(O.parc, KL, r, [TYPE(ty), R])
+
                 elif k >= KSB:
                     i = Ins(O.parsb + (k - KSB), KW, r, [R, R])
+
                 else:
                     i = Ins(O.par, k, r, [R, R])
+
             insb.append(i)
 
     def _args(self, args: ta.Iterable[il.CallArg]) -> None:
@@ -376,25 +391,31 @@ class Builder:
         for a in args:
             if len(insb) >= NINS:
                 self.err('too many instructions')
+
             if isinstance(a, il.VarArgs):
                 if vararg:
                     self.err("only one '...' allowed")
                 vararg = True
                 i = Ins(O.argv, 0, R, [R, R])
+
             elif isinstance(a, il.EnvArg):
                 if hasenv:
                     self.err('only one environment allowed')
                 hasenv = True
                 i = Ins(O.arge, KL, R, [self._ref(a.value), R])
+
             else:
                 k, ty = self._cls(a.cls)
                 r = self._ref(a.value)
                 if k == KC:
                     i = Ins(O.argc, KL, R, [TYPE(ty), r])
+
                 elif k >= KSB:
                     i = Ins(O.argsb + (k - KSB), KW, R, [r, R])
+
                 else:
                     i = Ins(O.arg, k, R, [r, R])
+
             insb.append(i)
 
     # Function bodies (qbe parseline). Each statement resolves its names in the order parse.c read them: the result, its
@@ -409,6 +430,7 @@ class Builder:
             self._closeblk()
             curb.jmp.type = J.jmp
             curb.s1 = b
+
         if b.jmp.type != J.xxx:
             self.err(f'multiple definitions of block @{b.name}')
         self._append_blk(b)
@@ -416,6 +438,7 @@ class Builder:
         if self._pending_comments:
             b.comments += self._pending_comments
             self._pending_comments.clear()
+
         self._plink = None
         self._ps = PPHI
 
@@ -432,6 +455,7 @@ class Builder:
         for lbl, v in rec.incoming:
             blks.append(self._findblk(lbl))
             args.append(self._ref(v))
+
         if self._ps != PPHI or self._curb is self._curf.start:
             self.err('unexpected phi instruction')
         self._append_phi(Phi(to=r, cls=k, arg=args, blk=blks))
@@ -453,6 +477,7 @@ class Builder:
                 k, _ = self._cls(dst.cls)
             else:
                 k = kk
+
         if not (0 < op < _NPUBOP or _OLDARL <= op <= _OSQRTD):
             self.err('invalid instruction')
         if op == _OVASTART and not self._curf.vararg:
@@ -477,6 +502,7 @@ class Builder:
         if rec.dst is not None:
             r = self._tmpref(rec.dst.name)
             k, ty = self._cls(rec.dst.cls)
+
         self._curf.leaf = False
         fn = self._ref(rec.fn)
         self._args(rec.args)
@@ -484,6 +510,7 @@ class Builder:
         if k == KC:
             k = KL
             a1 = TYPE(ty)
+
         if k >= KSB:
             k = KW
         self._ins_tail(O.call, k, r, fn, a1)
@@ -526,6 +553,7 @@ class Builder:
             if self._rcls == K0:
                 self.err('return value in a function that returns nothing')
             cb.jmp.arg = self._ref(rec.value)
+
         self._closeblk()
         self._ps = PLBL
 
@@ -562,6 +590,7 @@ class Builder:
             self.err(f'invalid comment text {rec.text!r}')
         if not self._ctx.options['comments']:
             return
+
         if self._curb is not None:
             self._curb.comments.append(rec.text)
         else:
@@ -593,6 +622,7 @@ class Builder:
                 new_tmp(ctx, None, KD, curf)
             else:
                 new_tmp(ctx, None, KL, curf)
+
         curf.con.append(Con(type=CBITS, bits=0xDEADDEAD))  # UNDEF
         curf.con.append(Con(type=CBITS, bits=0))
         curf.lnk = self._lnk(rec.linkage, 16)
@@ -605,6 +635,7 @@ class Builder:
             self._rcls, ty = self._cls(rec.ret)
             if self._rcls == KC:
                 curf.retty = ty
+
         curf.name = rec.name
         curf.vararg = rec.vararg
         self._params(rec.params)
@@ -628,6 +659,7 @@ class Builder:
             self._fill_tmp_cls(curf)
         else:
             self.typecheck(curf)
+
         self._ps = PXXX
         self._func(curf)
 
@@ -640,6 +672,7 @@ class Builder:
             while p is not None:
                 tmp[p.to.val].cls = p.cls
                 p = p.link
+
             for i in b.ins:
                 to = i.to
                 if to.type == RTMP and to.val != 0:
@@ -648,8 +681,10 @@ class Builder:
                     k = i.cls
                     if k1 == KX:
                         t.cls = k
+
                     elif k1 != k and ((k1 == KW and k == KL) or (k1 == KL and k == KW)):
                         t.cls = KW
+
             b = b.link
 
     def usecheck(self, r: Ref, k: int, fn: Fn) -> bool:
@@ -665,6 +700,7 @@ class Builder:
             while p is not None:
                 tmp[p.to.val].cls = p.cls
                 p = p.link
+
             for i in b.ins:
                 to = i.to
                 if to.type == RTMP and to.val != 0:
@@ -674,11 +710,13 @@ class Builder:
                     k = i.cls
                     if k1 == KX:
                         t.cls = k
+
                     elif k1 != k:
                         if (k1 == KW and k == KL) or (k1 == KL and k == KW):
                             t.cls = KW
                         else:
                             self.err(f'temporary %{t.name} is assigned with multiple types')
+
         for b in cfg.iter_blks(fn):
             pb.zero()
             for bp in b.pred:
@@ -694,25 +732,31 @@ class Builder:
                     if not self.usecheck(p.arg[n], k, fn):
                         self.err(f'invalid type for operand %{fn.tmp[p.arg[n].val].name} in phi %{t.name}')
                     ppb.set(p.blk[n].id)
+
                 if not pb.equal(ppb):
                     self.err(f'predecessors not matched in phi %{t.name}')
                 p = p.link
+
             for i in b.ins:
                 acls = optab[i.op].argcls
                 cls = i.cls
                 for n in range(2):
                     k = acls[n][cls]
                     rr = i.arg[n]
+
                     # (the usual operands pass every check below: a temporary of the class wanted, a constant, none
                     # where none is wanted)
                     if rr.type == RTMP:
                         if rr.val == 0:
                             if k == KX:
                                 continue
+
                         elif k >= 0 and ((tk := tmp[rr.val].cls) == k or (tk == KL and k == KW)):
                             continue
+
                     elif rr.type == RCON and k >= 0:
                         continue
+
                     if k == -2:  # Ke
                         self.err(f'invalid instruction type in {optab[i.op].name}')
                     if rtype(rr) == RTYPE:
@@ -721,22 +765,28 @@ class Builder:
                         self.err(f'no {"second" if n == 1 else "first"} operand expected in {optab[i.op].name}')
                     if rtype(rr) == -1 and k != KX:
                         self.err(f'missing {"second" if n == 1 else "first"} operand in {optab[i.op].name}')
+
                     if not self.usecheck(rr, k, fn):
                         name = fn.tmp[rr.val].name
                         self.err(
                             f'invalid type for {"second" if n == 1 else "first"} operand %{name} in {optab[i.op].name}',
                         )
+
             rr = b.jmp.arg
             bad = False
             if is_ret(b.jmp.type):
                 if b.jmp.type == J.retc:
                     k = KL
+
                 elif b.jmp.type >= J.retsb:
                     k = KW
+
                 else:
                     k = b.jmp.type - J.retw
+
                 if not self.usecheck(rr, k, fn):
                     bad = True
+
             if b.jmp.type == J.jnz and not self.usecheck(rr, KW, fn):
                 bad = True
             if bad:
@@ -760,10 +810,13 @@ class Builder:
                 ty1 = self._ctx.typ[ty1_idx]
                 s = ty1.size
                 a = ty1.align
+
             elif (lay := _FIELD_LAYOUT.get(f.size)) is not None:
                 type_, s, a = lay
+
             else:
                 self.err('invalid type member specifier')
+
             if a > al:
                 al = a
             a = (1 << a) - 1
@@ -773,14 +826,17 @@ class Builder:
                     # padding
                     fld.append(Field(FPAD, a))
                     n += 1
+
             c = f.count
             sz += a + c * s
             if type_ == FTYP:
                 s = ty1_idx
+
             while c > 0 and n < NFIELD:
                 fld.append(Field(type_, s))
                 c -= 1
                 n += 1
+
         fld.append(Field(FEND, 0))
         a = 1 << al
         if sz < ty.size:
@@ -809,7 +865,9 @@ class Builder:
                 if not v:
                     break
                 al += 1
+
             ty.align = al
+
         if rec.dark_size is not None:
             if rec.variants or rec.union:
                 self.err('a dark type has no fields')
@@ -818,12 +876,15 @@ class Builder:
             if ty.align == -1:
                 self.err('dark types need alignment')
             return
+
         if rec.union:
             if not rec.variants:
                 self.err('a union needs a variant')
             ty.isunion = True
+
         elif len(rec.variants) != 1:
             self.err('a type that is not a union has one variant')
+
         for fields in rec.variants:
             variant: list[Field] = []
             ty.fields.append(variant)
@@ -840,6 +901,7 @@ class Builder:
             align = rec.align
             if align <= 0 or align > 127 or (align & (align - 1)) != 0:
                 self.err('invalid alignment')
+
         lnk = self._lnk(rec.linkage, align)
         d = self._dat = Dat()
         d.type = DSTART
@@ -864,23 +926,29 @@ class Builder:
             if not _INT_MIN <= v.value <= _INT_MAX:
                 self.err(f'integer constant {v.value} is not a signed 64-bit value')
             d.num = v.value
+
         elif isinstance(v, il.Single):
             d.num = f32_to_bits(v.value)
+
         elif isinstance(v, il.Double):
             d.num = wrap64(f64_to_bits(v.value))
+
         elif isinstance(v, il.SymRef):
             if not il.is_global_name(v.name):
                 self.err(f'invalid symbol name {v.name!r}')
             d.isref = True
             d.ref_name = v.name
             d.ref_off = v.offset
+
         elif isinstance(v, il.Str):
             if not il.is_quoted(v.text):
                 self.err(f'invalid string literal {v.text!r}')
             d.isstr = True
             d.str_ = v.text
+
         else:
             raise TypeError(v)
+
         self._data(d)
 
     def _data_end(self, rec: il.DataEnd) -> None:
@@ -904,44 +972,63 @@ class Builder:
         if (read := self._readers.get(type(rec))) is not None:
             read(self, rec)
             return
+
         # (a record of a subclass. By frequency: instructions and block structure first)
         match rec:
             case il.Ins():
                 self._ins(rec)
+
             case il.Call():
                 self._call(rec)
+
             case il.Label():
                 self._label(rec)
+
             case il.Jnz():
                 self._jnz(rec)
+
             case il.Jmp():
                 self._jmp(rec)
+
             case il.Phi():
                 self._phi(rec)
+
             case il.Comment():
                 self._comment(rec)
+
             case il.Ret():
                 self._ret(rec)
+
             case il.Blit():
                 self._blit(rec)
+
             case il.DbgLoc():
                 self._dbgloc(rec)
+
             case il.Hlt():
                 self._hlt(rec)
+
             case il.FuncBegin():
                 self._func_begin(rec)
+
             case il.FuncEnd():
                 self._func_end(rec)
+
             case il.DataBegin():
                 self._data_begin(rec)
+
             case il.DataItem():
                 self._data_item(rec)
+
             case il.DataEnd():
                 self._data_end(rec)
+
             case il.TypeDef():
                 self._typedef(rec)
+
             case il.DbgFile():
                 self._dbgfile_rec(rec)
+
             case _:
                 raise TypeError(rec)
 

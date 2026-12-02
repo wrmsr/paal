@@ -41,6 +41,7 @@ def default_target() -> Target:
         if m == 'arm64':
             return arm64_targ.t_arm64_apple()
         return amd64_targ.t_amd64_apple()
+
     if m in ('aarch64', 'arm64'):
         return arm64_targ.t_arm64()
     if m == 'riscv64':
@@ -75,6 +76,7 @@ def main(argv: ta.Sequence[str] | None = None) -> int:
         if ns.t == '?':
             print(_deftgt().name)
             return 0
+
         for t in _targets():
             if t.name == ns.t:
                 set_target(ctx, t)

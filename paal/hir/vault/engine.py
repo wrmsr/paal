@@ -129,6 +129,7 @@ class CachingHirEngine(HirEngine):
 
     def __init__(self, config: CacheConfig) -> None:
         super().__init__()
+
         self.config = config
         self.store = DiskCacheStore(config.cache_dir, epoch=config.epoch, compress=config.compress)
         self.stats = CacheStats()
@@ -161,6 +162,7 @@ class CachingHirEngine(HirEngine):
             raw = dicts[0].get('__name__')
             if type(raw) is str:
                 mname = raw
+
         if exc and any(mname == p or mname.startswith(p + '.') for p in exc):
             return False
         if inc is not None:
@@ -205,6 +207,7 @@ class CachingHirEngine(HirEngine):
             if not is_preload:
                 with self._stats_lock:
                     self.stats.misses += 1
+
             return False
 
         tgt = get_native_target()
@@ -219,6 +222,7 @@ class CachingHirEngine(HirEngine):
             known_stub = st_obj.known
         else:
             known_stub = 0
+
         ordered = sorted(
             variants,
             key=lambda v: (
@@ -235,6 +239,7 @@ class CachingHirEngine(HirEngine):
                 continue
             if art.variant.direct_entries and not want_de:
                 continue
+
             try:
                 loaded = materialize_artifact(
                     art,
@@ -267,6 +272,7 @@ class CachingHirEngine(HirEngine):
                     _rt.set_direct_entry(code, known_stub)
                 if (fl_off := md.get('frameless_offset')) is not None:
                     _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
+
             if runtime is not None:
                 runtime.engine_compiled(code, md, optimizing=True)
             dt = time.perf_counter() - t0
@@ -277,17 +283,21 @@ class CachingHirEngine(HirEngine):
                     self.stats.preloaded += 1
                 else:
                     self.stats.hits += 1
+
                 self.stats.load_seconds += dt
+
             return True
 
         if last_err:
             self._record_load_failure(last_err.split(':', 1)[0])
+
         if not is_preload:
             with self._stats_lock:
                 self.stats.misses += 1
         else:
             with self._stats_lock:
                 self.stats.preload_skipped += 1
+
         return False
 
     def compile_one(
@@ -303,6 +313,7 @@ class CachingHirEngine(HirEngine):
         if prev is None or tier is None:
             if self.try_load_code(code, dicts, runtime=runtime):
                 return
+
             # Optional profile warm-start on cache miss: hydrate ProfileStore so we jump straight to optimizing tier!
             if self.config.use_profiles and not self.config.write_only:
                 if self._try_compile_from_cached_profile(runtime, code, dicts):
@@ -396,6 +407,7 @@ class CachingHirEngine(HirEngine):
                 if callee is not code:
                     waited_for.add(callee)
                 return None
+
             callees[callee] = theirs
             c_big = frozenset(md.get('big_int_sites', ())) if md is not None else frozenset()
             if c_big:
@@ -428,6 +440,7 @@ class CachingHirEngine(HirEngine):
         t0 = time.perf_counter()
         if self.direct_entries:
             ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
+
         try:
             artifact = compile_relocatable(
                 code,
@@ -468,9 +481,11 @@ class CachingHirEngine(HirEngine):
                 self._record_uncacheable(f'internal:{type(e).__name__}')
                 if len(self._cache_errors) < 16:
                     self._cache_errors.append((code.co_qualname, ''.join(traceback.format_exception(e))))
+
             return False
 
         elapsed = time.perf_counter() - t0
+
         # Persist to disk when not held back waiting for callee profiles (or save even if settled).
         if not artifact.hir_meta.held_back and elapsed >= self.config.min_compile_seconds:
             ts = time.perf_counter()
@@ -478,6 +493,7 @@ class CachingHirEngine(HirEngine):
             with self._stats_lock:
                 self.stats.saved += 1
                 self.stats.save_seconds += time.perf_counter() - ts
+
             if self.config.use_profiles:
                 self._save_profile(code, store, dicts, runtime)
 
@@ -524,17 +540,23 @@ class CachingHirEngine(HirEngine):
                     if callee_md is not None and callee_md.get('kind') == tier.kind:
                         wake_self = True
                         break
+
                     waiters = self._waiting.get(callee)
                     if waiters is None:
                         waiters = weakref.WeakSet()
                         self._waiting[callee] = waiters
+
                     waiters.add(code)
+
             to_wake = list(self._waiting.pop(code, ()))
+
         if wake_self:
             _rt.request_tier_up(code)
+
         for caller in to_wake:
             if caller is not code:
                 _rt.request_tier_up(caller)
+
         return True
 
     def _persist_from_metadata(
@@ -567,6 +589,7 @@ class CachingHirEngine(HirEngine):
             with self._stats_lock:
                 self.stats.saved += 1
                 self.stats.save_seconds += time.perf_counter() - t0
+
             if self.config.use_profiles and isinstance(md.get('profile'), ProfileStore):
                 self._save_profile(code, md['profile'], dicts, runtime)
         except UncacheableError as e:
@@ -636,12 +659,14 @@ def _try_preseed_dataclass_keys(cls: type) -> bool:
     mro = type.__dict__['__mro__'].__get__(cls)
     if mro[-1] is not object:
         return False
+
     for base in mro[:-1]:
         if not (base.__flags__ & _HEAPTYPE_FLAG):
             return False
         btd = type.__dict__['__dict__'].__get__(base)
         if '__del__' in btd or '__slots__' in btd:
             return False
+
     field_type_marker = getattr(dc, '_FIELD', None)
     names: list[str] = []
     for fname, fobj in fields.items():
@@ -655,13 +680,16 @@ def _try_preseed_dataclass_keys(cls: type) -> bool:
             if fname in btd and hasattr(type(btd[fname]), '__set__'):
                 is_descr = True
                 break
+
         if not is_descr:
             names.append(fname)
+
     if not names:
         return False
     # Skip if `_ht_cached_keys` is already populated for this class!
     if _rt.plan_instance_attr(cls, sys.intern(names[0])) is not None:
         return False
+
     try:
         inst: object = object.__new__(cls)
         for fname in names:
@@ -669,6 +697,7 @@ def _try_preseed_dataclass_keys(cls: type) -> bool:
         del inst
     except Exception:  # noqa: BLE001
         return False
+
     return True
 
 
@@ -710,14 +739,17 @@ def collect_module_codes(
             vtp = type(val)
             if vtp is types.FunctionType:
                 visit_func(val)
+
             elif vtp is classmethod:
                 inner = classmethod.__dict__['__func__'].__get__(val)
                 if type(inner) is types.FunctionType:
                     visit_func(inner)
+
             elif vtp is staticmethod:
                 inner = staticmethod.__dict__['__func__'].__get__(val)
                 if type(inner) is types.FunctionType:
                     visit_func(inner)
+
             elif vtp is property or issubclass(vtp, property):
                 fget = property.fget.__get__(val)  # type: ignore[union-attr]
                 fset = property.fset.__get__(val)  # type: ignore[union-attr]
@@ -725,10 +757,12 @@ def collect_module_codes(
                     visit_func(fget)
                 if type(fset) is types.FunctionType:
                     visit_func(fset)
+
             elif vtp is functools.cached_property or issubclass(vtp, functools.cached_property):
                 od = object.__getattribute__(val, '__dict__')
                 if type(od) is dict and type(od.get('func')) is types.FunctionType:
                     visit_func(od['func'])
+
             elif issubclass(vtp, type):
                 visit_class(val, mod_name, depth + 1)
 
@@ -740,13 +774,16 @@ def collect_module_codes(
         md = mod.__dict__
         if type(md) is not dict:
             continue
+
         for val in list(md.values()):
             vtp = type(val)
             if vtp is types.FunctionType:
                 if val.__module__ == mname:
                     visit_func(val)
+
             elif issubclass(vtp, type):
                 visit_class(val, mname)
+
     return out
 
 
@@ -771,6 +808,7 @@ def preload_modules(
         from paal import runtime as _paal_runtime  # noqa: PLC0415
 
         runtime = _paal_runtime._RUNTIME  # noqa: SLF001
+
     # Disable JIT hook on the calling thread while preloading so paal/hir/vault's own decoder/validator
     # functions do not flood the compile queue during boot-time preload!
     _rt.set_thread_disabled(True)
@@ -795,6 +833,7 @@ def preload_modules(
         ) -> tuple[int, int, int]:
             if disable_thread:
                 _rt.set_thread_disabled(True)
+
             try:
                 loc_loaded = loc_skipped = loc_missing = 0
                 for code, dicts in chunk:
@@ -803,10 +842,12 @@ def preload_modules(
                     if key not in cached_keys:
                         loc_missing += 1
                         continue
+
                     if engine.try_load_code(code, dicts, runtime=runtime, is_preload=True, digest=digest, key=key):
                         loc_loaded += 1
                     else:
                         loc_skipped += 1
+
                 return loc_loaded, loc_skipped, loc_missing
             finally:
                 if disable_thread:
@@ -826,6 +867,7 @@ def preload_modules(
                     loaded += ll
                     skipped += ls
                     missing += lm
+
         return {
             'total_codes': len(pairs),
             'loaded': loaded,

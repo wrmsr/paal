@@ -301,7 +301,9 @@ class Graph:
             while new in repl and new not in seen:
                 seen.add(new)
                 new = repl[new]
+
             closed[old] = new
+
         for b in self.blocks:
             for phi in b.phis:
                 phi.replace_operands(closed)
@@ -328,6 +330,7 @@ class Graph:
                     stack.append((nxt, 0))
             else:
                 post.append(block)
+
         post.reverse()
         return post
 
@@ -344,6 +347,7 @@ def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:
                 a = ta.cast(Block, idom[a])
             while index[b] > index[a]:
                 b = ta.cast(Block, idom[b])
+
         return a
 
     changed = True
@@ -355,9 +359,11 @@ def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:
                 if p not in index or (p not in idom and p is not order[0]):
                     continue
                 new = p if new is None else meet(p, new)
+
             if new is not None and idom.get(b) is not new:
                 idom[b] = new
                 changed = True
+
     return idom
 
 
@@ -367,4 +373,5 @@ def dominates(idom: ta.Mapping[Block, Block | None], a: Block, b: Block) -> bool
         if cur is a:
             return True
         cur = idom.get(cur)
+
     return False

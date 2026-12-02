@@ -80,6 +80,7 @@ def for_iter(e: Emitter, step: Step) -> None:
         iter_slot = e.stack_slot(step.depth - 1)
         next_slot = e.stack_slot(step.depth)
         iter_ref = b.load(iter_slot, ty=Ty.L)
+
     has_next, exhausted, generic = e.cont(), e.cont(), e.cont(cold=step.kind in ('list', 'tuple', 'range'))
 
     if step.kind != 'generator':
@@ -153,6 +154,7 @@ def _unless_observed(e: Emitter, step: Step, depth: int, first: DecodedInstr) ->
     else:
         e.emit_deps_cold_check(taken)
         b.jmp(none)
+
     b.block(taken, cold=True)
     if step.state is not None:
         e.materialize_viter_slots(step.state)
@@ -205,6 +207,7 @@ def _viter_list_step(
         end = b.load(end_home, ty=Ty.L)
         b.jnz(b.cmp('cultl', idx, end, ty=Ty.W), in_end, done)
         b.block(in_end)
+
     owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
     shared_bit = b.and_(
         b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
@@ -278,9 +281,11 @@ def for_iter_virtual(
     if kind is tuple:
         _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
         return
+
     if kind is list:
         _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
         return
+
     check.state(kind is None, kind)
     tp = b.load(b.add(seq_obj, _OBJ.ob_type_offset), ty=Ty.L)
     is_list, is_tuple = e.cont(), e.cont()
@@ -402,6 +407,7 @@ def for_iter_virtual_dict(
         else:
             entry = b.add(entries, b.mul(pos, stride))
             val = b.load(b.add(entry, val_off) if val_off else entry, ty=Ty.L)
+
         b.jnz_nonnull(val, hit, skip)
         b.block(skip)
         b.store(b.add(pos, 1), pos_home, ty=Ty.L)
@@ -419,6 +425,7 @@ def for_iter_virtual_dict(
             b.store(b.sr_new(key), next_slot, ty=Ty.L)
             if mode == 2:
                 b.store(b.sr_new(val), check.not_none(val_home), ty=Ty.L)
+
         b.jmp(body)
         b.block(done_chk)
         b.jnz(b.cmp('ceql', rem, 0, ty=Ty.W), ex_ok, deopt_lbl)
@@ -559,6 +566,7 @@ def _range(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, 
     if step.callee_generic is None:
         e.set_sp(step.depth)
         b.set_instr_ptr(step.instr.offset)
+
     long_o = check.not_none(b.call(e.helper('PyLong_FromLong'), [(Ty.L, value)], ty=Ty.L))
     made = e.cont()
     b.jnz_nonnull(long_o, made, step.raised)
@@ -613,13 +621,16 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         b.jmp(cont)
         b.block(cont)
         return None
+
     if state.callee is not None:
         e.callee_periodic(instr, state, cont, deopt_on_pending=op.deopt_on_pending)
         b.block(cont)
         return None
+
     # a side path: what is pending - a signal's handler, handed this very frame - is Python, which may read the
     # frame's locals or, through a frame object, write them. Pending locals are given their objects before it.
     made = e.call_out_aside(instr, state)
+
     # 0: the pending work raised; 2: monitoring now wants this frame's events (or deopt_on_pending saw an event)
     # 1: go on
     periodic_sym = 'paal_check_periodic_no_python' if op.deopt_on_pending else 'paal_check_periodic'
@@ -635,11 +646,13 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         untouched = e.cont(cold=True)
         b.jnz_nonnull(frame_obj, hand_over, untouched)
         b.block(untouched, cold=True)
+
     e.emit_deps_cold_check(hand_over)
     for form in made:
         b.sr_close(form)
     b.jmp(cont)
     b.block(hand_over, cold=True)
+
     # the frame is in order as it stands - the interpreter's, at this instruction (what was made for the stack's
     # numbers goes with it)
     e.materialize_viter_slots(state)

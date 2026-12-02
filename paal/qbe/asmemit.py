@@ -97,10 +97,12 @@ def _abs_kind(arch: Arch, size: int) -> RelocationKind:
             return Amd64RelocationKind.ABS64
         if size == 4:
             return Amd64RelocationKind.ABS32
+
     elif arch is Arch.ARM64:
         from ..asm.arm64.fields import Arm64RelocationKind  # noqa: PLC0415
         if size == 8:
             return Arm64RelocationKind.ABS64
+
     raise UnsupportedFeatureError(f'no absolute relocation for a {size}-byte data item on {arch.value}')
 
 
@@ -168,9 +170,11 @@ def remember(memo: InsMemo, key: tuple[ta.Any, ...], encoded: ta.Sequence[Encode
 
     if None in key:
         return
+
     for _, relocations in encoded:
         if relocations:
             return
+
     if len(memo) >= INS_MEMO_MAX:
         memo.clear()
     memo[key] = b''.join([data for data, _ in encoded])
@@ -183,9 +187,11 @@ def _make_assembler(arch: Arch) -> AssemblerBase:
     if arch is Arch.AMD64:
         from ..asm.amd64.assembler import Amd64Assembler  # noqa: PLC0415
         return Amd64Assembler()
+
     if arch is Arch.ARM64:
         from ..asm.arm64.assembler import Arm64Assembler  # noqa: PLC0415
         return Arm64Assembler()
+
     raise UnsupportedFeatureError(f'unsupported arch: {arch!r}')
 
 
@@ -227,9 +233,11 @@ class AsmOut:
         check(not self._finished)
         if _lnk_section(ctx, lnk, SectionKind.TEXT) is not SectionKind.TEXT:
             raise UnsupportedFeatureError(f'function {name} outside the text section')
+
         if lnk.align:
             self._asm.align(lnk.align)
             self._text_alignment = max(self._text_alignment, lnk.align)
+
         sym = symbol_name(ctx, name)
         self._functions.append(_Function(sym, self._asm.bind(name=sym), self._asm.label(), lnk.export))
 
@@ -256,12 +264,14 @@ class AsmOut:
         if d.type == DSTART:
             self._zero = 0
             self._dsec = None
+
         elif d.type == DEND:
             lnk = ta.cast(Lnk, d.lnk)
             if lnk.common:
                 if self._zero == -1:
                     die('invalid common data definition')
                 self._module.define_common_symbol(symbol_name(ctx, d.name), self._zero, alignment=lnk.align or 1)
+
             elif self._zero != -1:
                 kind = _lnk_section(ctx, lnk, SectionKind.BSS)
                 sec = self._define(ctx, d, kind)
@@ -269,26 +279,31 @@ class AsmOut:
                     sec.reserve(self._zero)
                 else:
                     sec.put(bytes(self._zero))
+
         elif d.type == DZ:
             if self._zero != -1:
                 self._zero += d.num
             else:
                 ta.cast(Section, self._dsec).put(bytes(d.num))
+
         else:
             if self._zero != -1:
                 self._dsec = self._define(ctx, d, _lnk_section(ctx, ta.cast(Lnk, d.lnk), SectionKind.DATA))
                 if self._zero > 0:
                     self._dsec.put(bytes(self._zero))
                 self._zero = -1
+
             sec = ta.cast(Section, self._dsec)
             size = _DAT_SIZES[d.type]
             if d.isstr:
                 if d.type != DB:
                     err(ctx, "strings only supported for 'b' currently")
                 sec.put(_decode_string(d.str_))
+
             elif d.isref:
                 rel = Relocation(0, _abs_kind(self._arch, size), symbol_name(ctx, d.ref_name), d.ref_off)
                 sec.put(bytes(size), [rel])
+
             else:
                 sec.put((d.num & ((1 << (size * 8)) - 1)).to_bytes(size, 'little'))
 
@@ -307,10 +322,13 @@ class AsmOut:
                 self._module.define_symbol(f'{ctx.T.asloc}fp{i}', SectionKind.RODATA, sec.size)
                 if lg == 4:
                     sec.put((b.n & MASK64).to_bytes(8, 'little') + bytes(8))
+
                 elif lg == 3:
                     sec.put((b.n & MASK64).to_bytes(8, 'little'))
+
                 else:
                     sec.put((b.n & 0xFFFFFFFF).to_bytes(4, 'little'))
+
         stash.clear()
 
     def finish(self, ctx: Context) -> Module:
@@ -333,4 +351,5 @@ class AsmOut:
                     SectionSymbolDef(sec, base + start),
                     frag.label_offsets[f.end] - start,
                 ))
+
         return self._module

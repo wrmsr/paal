@@ -216,9 +216,11 @@ class _Rv64Emitfn:
             while pc < len(s) and s[pc] != '%':
                 f.write(s[pc])
                 pc += 1
+
             if pc >= len(s):
                 f.write('\n')
                 return
+
             pc += 1  # skip '%'
             c = s[pc]
             pc += 1
@@ -227,26 +229,32 @@ class _Rv64Emitfn:
                     f.write('t6')
                 else:
                     f.write('ft11')
+
             elif c == 'k':
                 if i.cls != KL:
                     f.write(clschr[i.cls])
+
             elif c in ('=', '0'):
                 r = i.to if c == '=' else i.arg[0]
                 check(is_reg(r))
                 f.write(_RNAME[r.val])
+
             elif c == '1':
                 r = i.arg[1]
                 rt = rtype(r)
                 if rt == RTMP:
                     check(is_reg(r))
                     f.write(_RNAME[r.val])
+
                 elif rt == RCON:
                     pcn = fn.con[r.val]
                     check(pcn.type == CBITS)
                     check(-2048 <= pcn.bits < 2048)
                     f.write(str(pcn.bits))
+
                 else:
                     die('invalid second argument')
+
             elif c == 'M':
                 c = s[pc]
                 pc += 1
@@ -255,6 +263,7 @@ class _Rv64Emitfn:
                 rt = rtype(r)
                 if rt == RTMP:
                     f.write(f'0({_RNAME[r.val]})')
+
                 elif rt == RCON:
                     pcn = fn.con[r.val]
                     check(pcn.type == CADDR)
@@ -263,12 +272,15 @@ class _Rv64Emitfn:
                         # store (and float load) pseudo-instructions need a temporary register in which to load
                         # the address
                         f.write(', t6')
+
                 elif rt == RSLOT:
                     offset = self._slot(r, fn)
                     check(-2048 <= offset <= 2047)
                     f.write(f'{offset}(fp)')
+
                 else:
                     die('invalid address argument')
+
             else:
                 die('invalid escape')
 
@@ -279,13 +291,16 @@ class _Rv64Emitfn:
             f.write(f'\t{"lga" if c.sym.type == SEXT else "lla"} {rn}, ')
             self._emitaddr(c, f)
             f.write('\n')
+
         elif c.sym.type == STHR:
             off = f'+{c.bits}' if c.bits else ''
             f.write(f'\tlui {rn}, %tprel_hi({str_(self._ctx, c.sym.id)}){off}\n')
             f.write(f'\tadd {rn}, {rn}, tp, %tprel_add({str_(self._ctx, c.sym.id)}){off}\n')
             f.write(f'\taddi {rn}, {rn}, %tprel_lo({str_(self._ctx, c.sym.id)}){off}\n')
+
         elif c.sym.type == SEXTTHR:
             die('extern thread unavailable on rv64')
+
         else:
             die('unreachable')
 
@@ -293,11 +308,13 @@ class _Rv64Emitfn:
         rn = _RNAME[r]
         if c.type == CADDR:
             self._loadaddr(c, rn, f)
+
         elif c.type == CBITS:
             n = c.bits
             if not kwide(k):
                 n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
             f.write(f'\tli {rn}, {n}\n')
+
         else:
             die('invalid constant')
 
@@ -308,6 +325,7 @@ class _Rv64Emitfn:
             if c.type == CADDR and c.sym.type != SGLO:
                 self._loadcon(c, T6, KL, f)
                 i.arg[n] = TMP(T6)
+
         if rtype(r) == RSLOT:
             s = self._slot(r, fn)
             if s < -2048 or s > 2047:
@@ -319,6 +337,7 @@ class _Rv64Emitfn:
         if i.op == O.copy:
             if req(i.to, i.arg[0]):
                 return
+
             if rtype(i.to) == RSLOT:
                 rt0 = rtype(i.arg[0])
                 if rt0 in (RSLOT, RCON):
@@ -328,30 +347,39 @@ class _Rv64Emitfn:
                 i.to = R
                 if i.cls == KW:
                     i.op = O.storew
+
                 elif i.cls == KL:
                     i.op = O.storel
+
                 elif i.cls == KS:
                     i.op = O.stores
+
                 elif i.cls == KD:
                     i.op = O.stored
+
                 self._fixmem(i, 1, fn, f)
                 self._emitins_table(i, fn, f)
                 return
+
             check(is_reg(i.to))
             rt0 = rtype(i.arg[0])
             if rt0 == RCON:
                 self._loadcon(fn.con[i.arg[0].val], i.to.val, i.cls, f)
                 return
+
             if rt0 == RSLOT:
                 i.op = O.load
                 self._fixmem(i, 0, fn, f)
                 self._emitins_table(i, fn, f)
                 return
+
             check(is_reg(i.arg[0]))
             self._emitins_table(i, fn, f)
             return
+
         if i.op == O.nop:
             return
+
         if i.op == O.addr:
             check(rtype(i.arg[0]) == RSLOT)
             rn = _RNAME[i.to.val]
@@ -360,7 +388,9 @@ class _Rv64Emitfn:
                 f.write(f'\tadd {rn}, fp, {s}\n')
             else:
                 f.write(f'\tli {rn}, {s}\n\tadd {rn}, fp, {rn}\n')
+
             return
+
         if i.op == O.call:
             rt = rtype(i.arg[0])
             if rt == RCON:
@@ -368,23 +398,31 @@ class _Rv64Emitfn:
                 if con.type != CADDR or (con.sym.type & STHR) or con.bits:
                     die('invalid call argument')
                 f.write(f'\tcall {str_(self._ctx, con.sym.id)}\n')
+
             elif rt == RTMP:
                 self._emitf('jalr %0', i, fn, f)
+
             else:
                 die('invalid call argument')
+
             return
+
         if i.op == O.salloc:
             self._emitf('sub sp, sp, %0', i, fn, f)
             if not req(i.to, R):
                 self._emitf('mv %=, sp', i, fn, f)
             return
+
         if i.op == O.dbgloc:
             emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, f)
             return
+
         if is_load(i.op):
             self._fixmem(i, 0, fn, f)
+
         elif is_store(i.op):
             self._fixmem(i, 1, fn, f)
+
         self._emitins_table(i, fn, f)
 
     def _emitins_table(self, i: Ins, fn: Fn, f: ta.TextIO) -> None:
@@ -392,6 +430,7 @@ class _Rv64Emitfn:
         for op, cls, fmt in _OMAP:
             if op == NOP:
                 die(f'no match for {optab[i.op].name}({"wlsd"[i.cls]})')
+
             if op == i.op and (cls == i.cls or cls == _KA or (cls == _KI and kbase(i.cls) == 0)):
                 self._emitf(fmt, i, fn, f)
                 return
@@ -432,6 +471,7 @@ class _Rv64Emitfn:
             f.write('\tadd sp, sp, -64\n')
             for r in range(A0, A7 + 1):
                 f.write(f'\tsd {_RNAME[r]}, {8 * (r - A0)}(sp)\n')
+
         f.write('\tsd fp, -16(sp)\n')
         f.write('\tsd ra, -8(sp)\n')
         f.write('\tadd fp, sp, -16\n')
@@ -440,12 +480,14 @@ class _Rv64Emitfn:
         for r in RV64_RCLOB:
             if fn.reg & bit(r):
                 frame += 8
+
         frame = (frame + 15) & ~15
 
         if frame <= 2048:
             f.write(f'\tadd sp, sp, -{frame}\n')
         else:
             f.write(f'\tli t6, {frame}\n\tsub sp, sp, t6\n')
+
         off = 0
         for r in RV64_RCLOB:
             if fn.reg & bit(r):
@@ -465,32 +507,39 @@ class _Rv64Emitfn:
             jt = b.jmp.type
             if jt == J.hlt:
                 f.write('\tebreak\n')
+
             elif jt == J.ret0:
                 if fn.dynalloc:
                     if frame - 16 <= 2048:
                         f.write(f'\tadd sp, fp, -{frame - 16}\n')
                     else:
                         f.write(f'\tli t6, {frame - 16}\n\tsub sp, fp, t6\n')
+
                 off = 0
                 for r in RV64_RCLOB:
                     if fn.reg & bit(r):
                         f.write(f'\t{"ld" if r < FT0 else "fld"} {_RNAME[r]}, {off}(sp)\n')
                         off += 8
+
                 f.write(f'\tadd sp, fp, {16 + int(fn.vararg) * 64}\n\tld ra, 8(fp)\n\tld fp, 0(fp)\n\tret\n')
+
             elif jt == J.jmp:
                 if b.s1 is not b.link:
                     f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')
                 else:
                     lbl = False
+
             elif jt == J.jnz:
                 neg = 0
                 if b.link is b.s2:
                     b.s1, b.s2 = b.s2, b.s1
                     neg = 1
+
                 if rtype(b.jmp.arg) == RSLOT:
                     ii = Ins(0, 0, R, [b.jmp.arg, R])
                     self._emitf('lw t6, %M0', ii, fn, f)
                     b.jmp.arg = TMP(T6)
+
                 check(is_reg(b.jmp.arg))
                 f.write(
                     f'\tb{"ne" if neg else "eq"}z '
@@ -500,9 +549,12 @@ class _Rv64Emitfn:
                     f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')
                 else:
                     lbl = False
+
             else:
                 die(f'unhandled jump {jt}')
+
             b = b.link
+
         self._ctx[self._id0] += fn.nblk
         elf_emitfnfin(self._ctx, fn.name, f)
 

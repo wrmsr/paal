@@ -61,6 +61,7 @@ def _hash_mapping_structural(h: ta.Any, tag: str, mapping: ta.Mapping[str, ta.An
         v = mapping[k]
         if isinstance(v, (int, bool)):
             h.update(f'{k}={int(v)};'.encode())
+
         elif isinstance(v, str):
             h.update(f'{k}={v};'.encode())
 
@@ -70,6 +71,7 @@ def _hash_struct_fields(h: ta.Any, tag: str, obj: ta.Any) -> None:
         names = tuple(f.name for f in dc.fields(obj))
     else:
         names = getattr(obj, '_fields', ())
+
     if not names:
         return
     _hash_mapping_structural(h, tag, {f: getattr(obj, f) for f in names})
@@ -88,6 +90,7 @@ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     if not os.path.isdir(root):
         return out
+
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in ('__pycache__', 'tests', 'bench', '.pytest_cache'))
         for fn in sorted(filenames):
@@ -95,6 +98,7 @@ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
                 full = os.path.join(dirpath, fn)
                 rel = prefix + '/' + os.path.relpath(full, root).replace(os.sep, '/')
                 out.append((rel, full))
+
     return out
 
 
@@ -136,8 +140,10 @@ def compute_epoch(*, extra_salt: str = '') -> str:
         for fn in sorted(os.listdir(paal_root)):
             if fn.endswith('.py'):
                 files.append((f'paal/{fn}', os.path.join(paal_root, fn)))
+
         for sub in _PAAL_SUBDIRS:
             files.extend(_iter_py_files(os.path.join(paal_root, sub), f'paal/{sub}'))
+
     files.sort()
     for rel, full in files:
         _hash_file(h, rel, full)

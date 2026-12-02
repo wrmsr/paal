@@ -53,6 +53,7 @@ def getalias(a: Alias, r: Ref, fn: Fn) -> None:
         if a.type & 1:  # astack
             a.type = nn(a.slot).type
         check(a.type != ABOT)
+
     elif t == RCON:
         c = fn.con[r.val]
         if c.type == CADDR:
@@ -60,8 +61,10 @@ def getalias(a: Alias, r: Ref, fn: Fn) -> None:
             a.sym = c.sym
         else:
             a.type = ACON
+
         a.offset = c.bits
         a.slot = None
+
     else:
         die('unreachable')
 
@@ -82,6 +85,7 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
         offp = a.offset
         if tp == ASYM:
             symp = a.sym
+
     elif t == RCON:
         c = fn.con[p.val]
         if c.type == CADDR:
@@ -89,10 +93,13 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
             symp = c.sym
         else:
             tp = ACON
+
         bp = 0
         offp = c.bits
+
     else:
         die('unreachable')
+
     t = q.type
     if t == RTMP and q.val != 0:
         a = fn.tmp[q.val].alias
@@ -104,6 +111,7 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
         offq = a.offset
         if tq == ASYM:
             symq = a.sym
+
     elif t == RCON:
         c = fn.con[q.val]
         if c.type == CADDR:
@@ -111,8 +119,10 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
             symq = c.sym
         else:
             tq = ACON
+
         bq = 0
         offq = c.bits
+
     else:
         die('unreachable')
 
@@ -176,6 +186,7 @@ def _store(r: Ref, sz: int, fn: Fn) -> None:
                 m = MASK64
             else:
                 m = (((1 << sz) - 1) << off) & MASK64
+
             a.slot.loc_m |= m
 
 
@@ -213,6 +224,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
     con = fn.con
     for t in tmp:
         t.alias.type = ABOT
+
     for n in range(fn.nblk):
         b = fn.rpo[n]
         p = b.phi
@@ -228,6 +240,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
             pa.offset = 0
             pa.slot = None
             p = p.link
+
         ins = b.ins
         nins = len(ins)
         idx = 0
@@ -242,6 +255,7 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                 a = tmp[to.val].alias
                 if a.type != ABOT:
                     check(False)
+
                 if _OALLOC4 <= op <= _OALLOC16:
                     a.type = ALOC
                     a.slot = a
@@ -255,10 +269,12 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                 else:
                     a.type = AUNK
                     a.slot = None
+
                 a.base = to.val
                 a.offset = 0
                 if op == _OCOPY:
                     getalias(a, arg[0], fn)
+
                 elif op == _OADD:
                     # getalias of each operand, then `a = the other one, offset by this one` if one is a constant -
                     # without the two Alias qbe fills on the way: (type, offset, and the Alias or Con it is read from)
@@ -272,12 +288,15 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                         if t0 == ABOT:
                             check(False)
                         off0 = s0.offset
+
                     elif r.type == RCON:
                         c0 = con[r.val]
                         t0 = ASYM if c0.type == CADDR else ACON
                         off0 = c0.bits
+
                     else:
                         die('unreachable')
+
                     r = arg[1]
                     s1 = c1 = None
                     if r.type == RTMP and r.val != 0:
@@ -288,12 +307,15 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                         if t1 == ABOT:
                             check(False)
                         off1 = s1.offset
+
                     elif r.type == RCON:
                         c1 = con[r.val]
                         t1 = ASYM if c1.type == CADDR else ACON
                         off1 = c1.bits
+
                     else:
                         die('unreachable')
+
                     if t0 == ACON:
                         if s1 is not None:
                             a.base = s1.base
@@ -307,8 +329,10 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.loc_sz = 0
                             a.loc_m = 0
                             a.slot = None
+
                         a.type = t1
                         a.offset = off1 + off0
+
                     elif t1 == ACON:
                         if s0 is not None:
                             a.base = s0.base
@@ -322,13 +346,16 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             a.loc_sz = 0
                             a.loc_m = 0
                             a.slot = None
+
                         a.type = t0
                         a.offset = off0 + off1
+
                 esc = a.type == AUNK
             else:
                 if op in _COPY_ADD:
                     _noresult(i, fn)
                 esc = True
+
             if esc:
                 # (_esc of each, in place: most instructions get here)
                 if _ESC0[op]:
@@ -337,16 +364,20 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                         ra = tmp[r.val].alias
                         if ra.type & 1 and r.val != 0:  # astack
                             nn(ra.slot).type = AESC
+
                     elif r.type > RTYPE:
                         check(False)
+
                 if _ESC1[op]:
                     r = arg[1]
                     if r.type == RTMP:
                         ra = tmp[r.val].alias
                         if ra.type & 1 and r.val != 0:  # astack
                             nn(ra.slot).type = AESC
+
                     elif r.type > RTYPE:
                         check(False)
+
             if op == _OBLIT0:
                 idx += 1
                 i1 = ins[idx]
@@ -354,11 +385,15 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                 check(rtype(i1.arg[0]) == RINT)
                 sz = abs(rsval(i1.arg[0]))
                 _store(arg[1], sz, fn)
+
             elif STORESZ[op]:
                 _store(arg[1], STORESZ[op], fn)
+
             idx += 1
+
         if b.jmp.type != _JRETC:
             _esc(b.jmp.arg, fn)
+
     for b in iter_blks(fn):
         p = b.phi
         while p is not None:

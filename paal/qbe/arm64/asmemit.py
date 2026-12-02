@@ -157,11 +157,13 @@ def _compile_operand(tok: str) -> _Spec:
         if (cond := _CONDITIONS.get(tok)) is not None:
             return _Spec('lit', cond)
         return die(f'invalid template operand {tok!r}')
+
     i = 1
     k = None
     while tok[i] in _KOVERRIDES:
         k = _KOVERRIDES[tok[i]]
         i += 1
+
     c = tok[i]
     if c == 'M':
         return _Spec('M', tok[i + 1])
@@ -175,6 +177,7 @@ def _compile(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
     for line in s.split('\n'):
         mnemonic, _, rest = line.strip().replace('\t', ' ').partition(' ')
         out.append((mnemonic, tuple(_compile_operand(t.strip()) for t in rest.split(',')) if rest else ()))
+
     return tuple(out)
 
 
@@ -220,12 +223,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 return Arm64Registers.XZR if k == KL else Arm64Registers.WZR
             check(is_reg(r) or req(r, TMP(_V31)))
             return _reg(r.val, k)
+
         if kind == '1':
             r = i.arg[1]
             rt = rtype(r)
             if rt == RTMP:
                 check(is_reg(r))
                 return _reg(r.val, k)
+
             if rt == RCON:
                 c = e.fn.con[r.val]
                 n = c.bits
@@ -233,33 +238,44 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if is_xsel(i.op):
                     check(n == 0)
                     return Arm64Registers.XZR if k == KL else Arm64Registers.WZR
+
                 if i.op in LOGICAL_OPS:
                     n &= MASK64 if k == KL else MASK32
                     check(arm64_logimm(n, k))
                     return n
+
                 if (n & MASK64) >> 24:
                     check(arm64_logimm(n, k))
                     return n & MASK64
+
                 if n & 0xFFF000:
                     check(not (n & ~0xFFF000))
                     return Arm64ShiftedImmediate(n >> 12, 12)
+
                 check(not (n & ~0xFFF))
                 return n
+
             return die('invalid second argument')
+
         if kind == '?':
             return _reg(IP1 if kbase(k) == 0 else _V31, k)
+
         if kind == 'M':
             r = i.to if sp.arg == '=' else i.arg[int(sp.arg)]
             rt = rtype(r)
             if rt == RTMP:
                 check(is_reg(r))
                 return Arm64MemOffset(_reg(r.val, KL), 0)
+
             if rt == RSLOT:
                 return Arm64MemOffset(_X29, self._slot(r, e))
+
             if rt == RMEM:
                 base, off = mem_operand(e.fn.mem[r.val])
                 return Arm64MemOffset(_reg(base, KL), off)
+
             return die('todo (arm emit): unhandled ref')
+
         return sp.arg
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:
@@ -276,13 +292,16 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             # (`adrp R, S` and `add R, R, #:lo12:S`, or their @page/@pageoff spellings: the same instructions)
             emit('adrp', rn, SymbolRef(name, c.bits, SymbolRefModifier.PAGE))
             emit('add', rn, rn, SymbolRef(name, c.bits, SymbolRefModifier.PAGEOFF))
+
         elif c.sym.type in (SEXTTHR, STHR):
             raise UnsupportedFeatureError('thread-local storage is not supported')
+
         elif c.sym.type == SEXT:
             # qbe 80d745c: an extern's offset is added after the GOT load (isel splits it off), never folded in here
             check(c.bits == 0)
             emit('adrp', rn, SymbolRef(name, 0, SymbolRefModifier.GOT_PAGE))
             emit('ldr', rn, Arm64MemOffset(rn, SymbolRef(name, 0, SymbolRefModifier.GOT_PAGEOFF)))
+
         else:
             die('unreachable')
 
@@ -293,10 +312,12 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         if c.type == CADDR:
             self._loadaddr_asm(c, _reg(r, KL))
             return
+
         rn = _reg(r, k)
         check(c.type == CBITS)
         if not w:
             n = ((n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+
         if (n | 0xFFFF) == -1 or arm64_logimm(n, k):
             emit('mov', rn, n)
         else:
@@ -306,6 +327,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 self._rec = None  # PC-relative patch: never memoize
                 self._asm.emit('ldr', rn, self._lit_label(pid))
                 return
+
             for mnem, imm16, sh in ops:
                 emit(mnem, rn, Arm64ShiftedImmediate(imm16, sh))
 
@@ -313,6 +335,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         emit = self._emit
         if i.op == O.nop:
             return
+
         if (
                 i.op == O.xor
                 and i.arg[1].type == RCON
@@ -322,9 +345,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         ):
             self._emitf('mvn %=, %0', i, e)
             return
+
         if i.op == O.copy:
             if req(i.to, i.arg[0]):
                 return
+
             if rtype(i.to) == RSLOT:
                 r = i.to
                 if (
@@ -338,55 +363,68 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     i.arg = [CON_Z, r]
                     self._emitins(i, e)
                     return
+
                 if not is_reg(i.arg[0]):
                     i.to = TMP(IP1)
                     self._emitins(i, e)
                     i.arg[0] = i.to
+
                 i.op = O.storew + i.cls
                 i.cls = KW
                 i.arg[1] = r
                 self._emitins(i, e)
                 return
+
             check(is_reg(i.to))
             rt = rtype(i.arg[0])
             if rt == RCON:
                 c = e.fn.con[i.arg[0].val]
                 self._loadcon(c, i.to.val, i.cls, e)
                 return
+
             if rt == RSLOT:
                 i.op = O.load
                 self._emitins_table(i, e)
                 return
+
             check(i.to.val != IP1)
             self._emitins_table(i, e)
             return
+
         if i.op == O.addr:
             check(rtype(i.arg[0]) == RSLOT)
             rn = _reg(i.to.val, KL)
             s = self._slot(i.arg[0], e)
             if s <= 4095:
                 emit('add', rn, _X29, s)
+
             elif s <= 65535:
                 emit('mov', rn, s)
                 emit('add', rn, _X29, rn)
+
             else:
                 emit('mov', rn, s & 0xFFFF)
                 emit('movk', rn, Arm64ShiftedImmediate(s >> 16, 16))
                 emit('add', rn, _X29, rn)
+
             return
+
         if i.op == O.call and rtype(i.arg[0]) == RCON:
             c = e.fn.con[i.arg[0].val]
             if c.type != CADDR or (c.sym.type & STHR) or c.bits:
                 die('invalid call argument')
             emit('bl', SymbolRef(symbol_name(self._ctx, str_(self._ctx, c.sym.id))))
             return
+
         if i.op == O.salloc:
             self._emitf('sub sp, sp, %0', i, e)
             if not req(i.to, R):
                 self._emitf('mov %=, sp', i, e)
             return
+
         if i.op == O.dbgloc:
             return  # (debug info: no code)
+
         if i.op in (O.casb, O.xcasb):
             check(is_reg(i.to) and is_reg(i.arg[0]))
             dst_r = _reg(i.to.val, KW)
@@ -399,6 +437,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 exp = 0
                 check(is_reg(i.arg[1]))
                 des_r = _reg(i.arg[1].val, KW)
+
             emit('ldaxrb', w17, addr_m)
             emit('cmp', w17, exp)
             emit('b.ne', 12)
@@ -406,8 +445,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             emit('cbnz', w17, -16)
             emit('cset', dst_r, Arm64Condition.EQ)
             return
+
         if is_load(i.op):
             self._fixarg(i, 0, loadsz(i), IP1, e)
+
         if is_store(i.op):
             t = -1 if self._ctx.T.apple else R18
             if self._fixarg(i, 1, storesz(i), t, e):
@@ -416,7 +457,9 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     emit('fmov', _reg(_V31, KS if w else KD), _reg(IP1, KW if w else KL))
                     i.arg[0] = TMP(_V31)
                     i.op = O.stores + (i.cls - KW)
+
                 self._fixarg(i, 1, storesz(i), IP1, e)
+
         self._emitins_table(i, e)
 
     def _sp_add(self, mnemonic: str, n: int) -> None:
@@ -424,9 +467,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         emit = self._emit
         if n <= 4095:
             emit(mnemonic, _SP, _SP, n)
+
         elif n <= 65535:
             emit('mov', _X16, n)
             emit(mnemonic, _SP, _SP, _X16)
+
         else:
             emit('mov', _X16, n & 0xFFFF)
             emit('movk', _X16, Arm64ShiftedImmediate(n >> 16, 16))
@@ -477,6 +522,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             else:
                 self._sp_add('sub', e.frame)
                 emit('stp', _X29, _X30, Arm64MemPreIndex(_SP, -16))
+
             emit('mov', _X29, _SP)
             for kind, a, b_arg, off in rclob_plan:
                 if kind == 'pair':
@@ -509,10 +555,12 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     if hits:
                         put(b''.join(hits))
                         hits.clear()
+
                     r1 = Arm64Registers.XZR if item.r1 == XZR_REG else _reg(item.r1, item.cls)
                     r2 = Arm64Registers.XZR if item.r2 == XZR_REG else _reg(item.r2, item.cls)
                     emit('stp' if item.is_store else 'ldp', r1, r2, Arm64MemOffset(_reg(item.base, KL), item.off))
                     continue
+
                 i = item
                 ref = i.to
                 kt = ref.val if ref.type == RTMP else ref_key(ref, e)
@@ -526,21 +574,26 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if data is not None:
                     hit(data)
                     continue
+
                 if hits:
                     put(b''.join(hits))
                     hits.clear()
+
                 rec: list[Encoded] = []
                 self._rec = rec
                 self._emitins(i.copy(), e)
                 if self._rec is not None:
                     remember(memo, key, rec)
                 self._rec = None
+
             if hits:
                 put(b''.join(hits))
                 hits.clear()
+
             jt = b.jmp.type
             if jt == J.hlt:
                 emit('brk', 1000)
+
             elif jt == J.ret0:
                 if not omit_fp:
                     for kind, a, b_arg, off in rclob_plan:
@@ -550,20 +603,25 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                         else:
                             i = Ins(O.load, KD if a >= V0 else KL, TMP(a), [SLOT(b_arg), R])
                             self._emitins(i, e)
+
                     if e.fn.dynalloc:
                         emit('mov', _SP, _X29)
                     o = e.frame + 16
                     if e.fn.vararg and not self._ctx.T.apple:
                         o += 192
+
                     if o <= 504:
                         emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, o))
                     else:
                         emit('ldp', _X29, _X30, Arm64MemPostIndex(_SP, 16))
                         self._sp_add('add', o - 16)
+
                 emit('ret')
+
             elif jt == J.jmp:
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
+
             elif jt in JZERO:
                 mns, jk = JZERO[jt]
                 rn = _reg(self._jzreg(b, jk, e), jk)
@@ -572,9 +630,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     n = 0
                 else:
                     n = 1
+
                 asm.emit(mns[n], rn, self._label(b.s2))
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
+
             elif jt in JTBIT:
                 mns, bccs = JTBIT[jt]
                 bit_idx = b.jmp.bit
@@ -585,32 +645,40 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                     n = 0
                 else:
                     n = 1
+
                 if self._tbz_in_range(tb_off, b, b.s2):
                     asm.emit(mns[n], rn, bit_idx, self._label(b.s2))
                 else:
                     emit('tst', rn, 1 << bit_idx)
                     asm.emit(f'b.{bccs[n]}', self._label(b.s2))
+
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
+
             else:
                 c = jt - JJF
                 if c < 0 or c > NCMP:
                     die(f'unhandled jump {jt}')
+
                 if b.link is b.s2:
                     b.s1, b.s2 = b.s2, b.s1
                     n = 0
                 else:
                     n = 1
+
                 asm.emit(_BCC[c][n], self._label(b.s2))
                 if b.s1 is not b.link:
                     asm.emit('b', self._label(b.s1))
+
             b = b.link
+
         self._ctx[self._id0] += e.fn.nblk
         if e.pool_order:
             asm.align(8)
             for pid, val in enumerate(e.pool_order):
                 bind(self._lit_label(pid))
                 put(val.to_bytes(8, 'little'))
+
         self._out.end_function()
 
 

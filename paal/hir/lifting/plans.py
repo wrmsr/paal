@@ -122,6 +122,7 @@ def _is_pure_getset(cls: type, name: str) -> bool:
             return name in _ASYNCIO_FUTURE_GETSETS
         if cls is getattr(mod, 'Task', None):
             return name in _ASYNCIO_TASK_GETSETS
+
     return False
 
 
@@ -139,6 +140,7 @@ def plan_field(cls: type, name: str) -> FieldPlan | None:
             return FieldPlan(*planned)
         version, offset, valid_offset, default, default_version, fallback = planned
         return FieldPlan(version, offset, valid_offset, True, default, default_version, bool(fallback))
+
     slot = _rt.plan_slot_attr(cls, name)
     if slot is not None:
         return FieldPlan(slot[0], slot[1], 0)
@@ -163,10 +165,12 @@ def plan_method(cls: type, name: str) -> MethodPlan | None:
     if planned is not None:
         entry, member = planned
         return MethodPlan(member, entry.version, entry.keys_version, entry.valid_offset)
+
     cm = _rt.plan_instance_method(cls, name, True)
     if cm is not None and len(cm) == 5 and cm[4]:
         member, version, keys_version, valid_offset, _ = cm
         return MethodPlan(member, version, keys_version, valid_offset, bound_cls=cls)
+
     return None
 
 
@@ -196,6 +200,7 @@ def plan_method_behind_dict(cls: type, name: str) -> LazyDictMethodPlan | None:
         offset = getattr(cls, '__dictoffset__', 0)
         if offset <= 0 or (flags & _MANAGED_DICT):
             return None
+
     if not _rt.has_generic_getattr(cls):
         return None
     member = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
@@ -246,6 +251,7 @@ def plan_property_setter(cls: type, name: str) -> PropertySetterPlan | None:
             return None
         if found is None and name in d:
             found = d[name]
+
     if type(found) is not property:
         return None
     setter = found.fset
@@ -277,15 +283,19 @@ def plan_special_method(cls: type, name: str) -> SpecialMethodPlan | None:
     if ft in (types.FunctionType, types.MethodDescriptorType, types.WrapperDescriptorType):
         member: object = found
         receiver = 'self'
+
     elif ft is classmethod and type(found.__func__) in (
             types.FunctionType, types.MethodDescriptorType, types.BuiltinFunctionType):
         member = found.__func__
         receiver = 'class'
+
     elif ft is staticmethod:
         member = found.__func__
         receiver = 'null'
+
     else:
         return None
+
     version = _rt.type_version(cls)
     if not version:
         return None
@@ -336,6 +346,7 @@ def plan_property(cls: type, name: str) -> PropertyPlan | None:
             return None
         if found is None and name in d:
             found = d[name]
+
     if type(found) is property:
         getter = found.fget
         if type(getter) is not types.FunctionType:
@@ -344,6 +355,7 @@ def plan_property(cls: type, name: str) -> PropertyPlan | None:
         if not version:
             return None
         return PropertyPlan(getter, version)
+
     if type(found) is enum.property and enum.property.__get__ is _ENUM_PROP_GET:
         getter = getattr(found, 'fget', None)
         if type(getter) is not types.FunctionType:
@@ -356,6 +368,7 @@ def plan_property(cls: type, name: str) -> PropertyPlan | None:
             return None
         prop_ver, fget_off, fget_valid = fget_plan
         return PropertyPlan(getter, version, found, prop_ver, fget_off, fget_valid)
+
     return None
 
 
@@ -402,6 +415,7 @@ def plan_super(
             if any(type(v) is types.FunctionType and v.__code__ is code for v in k.__dict__.values())), None)
         if owner is None:
             return None
+
     found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
     if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
         return None

@@ -140,6 +140,7 @@ def _build_kwmap() -> dict[str, int]:
         if name:
             check(name not in kw, f'keyword clash: {name}')
             kw[name] = O(i)  # (the enum member: an op token is the op itself, and records carry it)
+
     return kw
 
 
@@ -275,6 +276,7 @@ class Parser:
             c = self._inf[self._pos]
             self._pos += 1
             return c
+
         return ''
 
     def _ungetc(self, c: str) -> None:
@@ -320,6 +322,7 @@ class Parser:
             if c == '"' and not esc:
                 self._str = ''.join(cs)
                 return t
+
             esc = c == '\\' and not esc
 
     def _lex_alpha(self, t: int, c: str) -> int:
@@ -344,27 +347,34 @@ class Parser:
             return TEOF
         if (t := _SIMPLE_TOKS.get(c)) is not None:
             return t
+
         if c == 's' and (f := self._scan_flt()) is not None:
             self._flts = f
             return TFLTS
+
         if c == 'd' and (f := self._scan_flt()) is not None:
             self._fltd = f
             return TFLTD
+
         t = TXXX
         if c == '%':
             t = TTMP
             c = self._getc()
+
         elif c == '@':
             t = TLBL
             c = self._getc()
+
         elif c == '$':
             t = TGLO
             c = self._getc()
             if c == '"':
                 return self._lex_quoted(t)
+
         elif c == ':':
             t = TTYP
             c = self._getc()
+
         elif c == '#':
             text: list[str] = []
             while True:
@@ -372,19 +382,24 @@ class Parser:
                 if c == '\n' or c == '':
                     break
                 text.append(c)
+
             self._head_comment = il.Comment(''.join(text).strip(), loc=self._lnum)
             self._lnum += 1
             return TNL
+
         elif c == '\n':
             self._lnum += 1
             return TNL
+
         if t == TXXX:
             if _isdigit(c) or c == '-':
                 self._ungetc(c)
                 self._num = self._getint()
                 return TINT
+
             if c == '"':
                 return self._lex_quoted(TSTR)
+
         return self._lex_alpha(t, c)
 
     def _peek(self) -> int:
@@ -398,6 +413,7 @@ class Parser:
         if (cm := self._head_comment) is not None:
             self._head_comment = None
             self._sink(cm)
+
         return t
 
     def _nextnl(self) -> int:
@@ -435,11 +451,15 @@ class Parser:
         while True:
             if tok == TEXTERN:
                 extern = True
+
             elif tok == TTHREAD:
                 thread = True
+
             else:
                 break
+
             tok = self._next()
+
         if tok != TGLO:
             return None
         return il.Global(self._str, extern, thread)
@@ -469,15 +489,18 @@ class Parser:
                     self._next()
                 else:
                     cls = self._cls()
+
                 r = self._ref()
                 if r is None:
                     self.err('invalid argument')
                 if not isinstance(r, il.Temp):
                     self.err('invalid function parameter')
                 params.append(il.EnvParam(r.name) if cls is None else il.Param(cls, r.name))
+
             if self._peek() == TRPAREN:
                 break
             self.expect(TCOMMA)
+
         self.expect(TRPAREN)
         return params, vararg
 
@@ -495,13 +518,16 @@ class Parser:
                     self._next()
                 else:
                     cls = self._cls()
+
                 r = self._ref()
                 if r is None:
                     self.err('invalid argument')
                 args.append(il.EnvArg(r) if cls is None else il.Arg(cls, r))
+
             if self._peek() == TRPAREN:
                 break
             self.expect(TCOMMA)
+
         self.expect(TRPAREN)
         return args
 
@@ -518,26 +544,32 @@ class Parser:
             self.expect(TEQ)
             dst = il.Def(name, self._cls())
             op = self._next()
+
         elif t == TRBRACE:
             sink(il.FuncEnd(loc=loc))
             return True
+
         elif t == TLBL:
             sink(il.Label(self._str, loc=loc))
             self.expect(TNL)
             return False
+
         elif t == TRET:
             value = None
             if self._peek() != TNL and self._has_ret:
                 if (value := self._ref()) is None:
                     self.err('invalid return value')
+
             sink(il.Ret(value, loc=loc))
             self.expect(TNL)
             return False
+
         elif t == TJMP:
             self.expect(TLBL)
             sink(il.Jmp(self._str, loc=loc))
             self.expect(TNL)
             return False
+
         elif t == TJNZ:
             if (cond := self._ref()) is None:
                 self.err('invalid argument for jnz jump')
@@ -549,10 +581,12 @@ class Parser:
             sink(il.Jnz(cond, s1, self._str, loc=loc))
             self.expect(TNL)
             return False
+
         elif t == THLT:
             sink(il.Hlt(loc=loc))
             self.expect(TNL)
             return False
+
         elif t == O.dbgloc:
             self.expect(TINT)
             line = self._num
@@ -561,11 +595,14 @@ class Parser:
                 self._next()
                 self.expect(TINT)
                 col = self._num
+
             sink(il.DbgLoc(line, col, loc=loc))
             return False
+
         elif is_store(t) or t in (TBLIT, TCALL, O.vastart, O.stlrl):
             # operations without result
             op = t
+
         else:
             self.err('label, instruction or jump expected')
 
@@ -578,8 +615,10 @@ class Parser:
 
         if op == TLOADW:
             op = O.loadsw
+
         elif TLOADL <= op <= TLOADD:
             op = O.load
+
         elif op in (TALLOC1, TALLOC2):
             op = O.alloc4
 
@@ -590,6 +629,7 @@ class Parser:
                 if op == TPHI:
                     self.expect(TLBL)
                     blks.append(self._str)
+
                 if (r := self._ref()) is None:
                     self.err('invalid instruction argument')
                 args.append(r)
@@ -602,14 +642,18 @@ class Parser:
 
         if op == TPHI:
             sink(il.Phi(nn(dst), tuple(zip(blks, args, strict=True)), loc=loc))
+
         elif op == TBLIT:
             if dst is not None or len(args) != 3:
                 self.err('blit takes three operands and has no result')
             sink(il.Blit(args[0], args[1], args[2], loc=loc))
+
         elif not is_pub_op(op):
             self.err('invalid instruction')
+
         else:
             sink(il.Ins(op, tuple(args), dst, loc=loc))
+
         self._next()
         return False
 
@@ -635,19 +679,24 @@ class Parser:
             size: il.Size | il.Agg
             if t == TTYP:
                 size = il.Agg(self._str)
+
             elif (sz := _FIELD_TOKS.get(t)) is not None:
                 size = sz
+
             else:
                 self.err('invalid type member specifier')
+
             t = self._nextnl()
             count = 1
             if t == TINT:
                 count = self._num
                 t = self._nextnl()
+
             fields.append(il.TypeField(size, count))
             if t != TCOMMA:
                 break
             t = self._nextnl()
+
         if t != TRBRACE:
             self.err(', or } expected')
         return tuple(fields)
@@ -665,6 +714,7 @@ class Parser:
                 self.err('alignment expected')
             align = self._num
             t = self._nextnl()
+
         if t != TLBRACE:
             self.err('type body must start with {')
         t = self._nextnl()
@@ -674,6 +724,7 @@ class Parser:
                 self.err('} expected')
             self._sink(il.TypeDef(name, (), align, dark_size=dark_size, loc=loc))
             return
+
         if t == TLBRACE:
             variants = []
             while True:
@@ -683,6 +734,7 @@ class Parser:
                 t = self._nextnl()
                 if t == TRBRACE:
                     break
+
             self._sink(il.TypeDef(name, tuple(variants), align, union=True, loc=loc))
         else:
             self._sink(il.TypeDef(name, (self._fields(t),), align, loc=loc))
@@ -700,10 +752,12 @@ class Parser:
                 self.err('alignment expected')
             align = self._num
             t = self._nextnl()
+
         self._sink(il.DataBegin(name, align, lnk, loc=loc))
 
         if t != TLBRACE:
             self.err('expected data contents in { .. }')
+
         while True:
             t = self._nextnl()
             if t == TRBRACE:
@@ -716,10 +770,13 @@ class Parser:
                 v: il.DataValue
                 if t == TFLTS:
                     v = il.Single(self._flts)
+
                 elif t == TFLTD:
                     v = il.Double(self._fltd)
+
                 elif t == TINT:
                     v = il.Int(self._num)
+
                 elif t == TGLO:
                     ref = self._str
                     off = 0
@@ -728,19 +785,25 @@ class Parser:
                         if self._next() != TINT:
                             self.err('invalid token after offset in ref')
                         off = self._num
+
                     v = il.SymRef(ref, off)
+
                 elif t == TSTR:
                     v = il.Str(self._str)
+
                 else:
                     self.err('constant literal expected')
+
                 self._sink(il.DataItem(size, v, loc=iloc))
                 t = self._nextnl()
                 if t not in (TINT, TFLTS, TFLTD, TSTR, TGLO):
                     break
+
             if t == TRBRACE:
                 break
             if t != TCOMMA:
                 self.err(', or } expected')
+
         self._sink(il.DataEnd(loc=self._lnum))
 
     def _lnk(self) -> tuple[il.Linkage, int]:
@@ -754,10 +817,13 @@ class Parser:
             t = self._nextnl()
             if t == TEXPORT:
                 export = True
+
             elif t == TTHREAD:
                 thread = True
+
             elif t == TCOMMON:
                 common = True
+
             elif t == TSECTION:
                 if sec is not None:
                     self.err('only one section allowed')
@@ -767,12 +833,14 @@ class Parser:
                 if self._peek() == TSTR:
                     self._next()
                     secf = self._str
+
             else:
                 if haslnk and t not in (TDATA, TFUNC):
                     self.err('only data and function have linkage')
                 if not haslnk:
                     return _NO_LINKAGE, t
                 return il.Linkage(export, thread, common, sec, secf), t
+
             haslnk = True
 
     def parse(
@@ -792,14 +860,19 @@ class Parser:
             if t == TDBGFILE:
                 self.expect(TSTR)
                 self._sink(il.DbgFile(self._str, loc=loc))
+
             elif t == TFUNC:
                 self._func(lnk, loc)
+
             elif t == TDATA:
                 self._dat(lnk, loc)
+
             elif t == TTYPE:
                 self._typ(loc)
+
             elif t == TEOF:
                 return
+
             else:
                 self.err('top-level definition expected')
 

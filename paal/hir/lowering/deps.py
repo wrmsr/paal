@@ -136,6 +136,7 @@ class DepSet:
                 if oid not in seen:
                     seen.add(oid)
                     uniq.append(obj)
+
             # Mutate the clean-heap list in place instead of allocating a new tuple on the compiler thread's heap.
             self._keep[:] = uniq
 

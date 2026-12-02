@@ -51,6 +51,7 @@ class RecordedProfile(Profile):
 
         self._store = store
         self._big_ints = big_ints
+
         # A readout is a point of rest (docs/63): the types running code noted since the last one are held weakly
         # from here on, and an address resolves to the type noted at it while that type lives. One answer an
         # address, for the picture's sake.
@@ -123,9 +124,11 @@ def _callee(callee: Callee) -> TypeFeedback:
         return TypeFeedback('monomorphic', None, code=callee.code)
     if kind == 'bound':
         return TypeFeedback('monomorphic', None, code=callee.code, bound=True)
+
     if kind == 'builtin':
         # (one of the builtins the planners know by their method definition - or just "a builtin")
         return TypeFeedback('monomorphic', None, builtin=KNOWN_BUILTINS.get(callee.addr), c_function=True)
+
     if kind == 'instance':
         return TypeFeedback('monomorphic', callee.cls, instance=True)
     if kind == 'class':
@@ -148,13 +151,18 @@ class SiteReadout:
             operands: tuple[TypeFeedback, ...] | None = None
             if (callee := profile.read(Callees, instr.offset)) is not None:
                 operands = (_callee(callee),)
+
             elif (seen := profile.read(OperandTypes, instr.offset)) is not None:
                 operands = tuple(_operand(s) for s in seen)
+
             elif (owner := profile.read(Receivers, instr.offset)) is not None:
                 operands = (_owner(owner),)
+
             if operands is not None:
                 sites[instr.offset] = SiteFeedback(instr.offset, instr.opinfo.name, operands)
+
         self._sites = sites
+
         # What to hand a planner that asks for a resolver of code addresses beside the readout - and takes None to
         # mean that no call target can be vouched for: the targets in this readout are code objects already.
         self.resolved: ResolveCode = _no_code

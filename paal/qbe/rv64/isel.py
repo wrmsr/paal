@@ -113,8 +113,10 @@ class _Rv64Isel:
                 fn.con.append(cc)
                 emit(self._ctx, O.load, k, r1, Ref(RCON, fn.ncon - 1), R)
                 return r1
+
             emit(self._ctx, O.copy, k, r1, r0, R)
             return r1
+
         if rtype(r0) == RTMP:
             if is_reg(r0):
                 return r0
@@ -126,13 +128,16 @@ class _Rv64Isel:
                 r1 = new_tmp(self._ctx, 'isel', k, fn)
                 emit(self._ctx, O.addr, k, r1, SLOT(s), R)
                 return r1
+
             if k == KW and fn.tmp[r0.val].cls == KL:
                 # TODO: this sign extension isn't needed for 32-bit arithmetic instructions
                 r1 = new_tmp(self._ctx, 'isel', k, fn)
                 emit(self._ctx, O.extsw, KL, r1, r0, R)
                 return r1
+
             check(k == fn.tmp[r0.val].cls)
             return r0
+
         return r0
 
     def _negate(self, pr: Ref, fn: Fn) -> Ref:
@@ -149,24 +154,34 @@ class _Rv64Isel:
             icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
             icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
             return
+
         if op == CISGE:
             sign, swap, neg = True, False, True
+
         elif op == CISGT:
             sign, swap, neg = True, True, False
+
         elif op == CISLE:
             sign, swap, neg = True, True, True
+
         elif op == CISLT:
             sign, swap, neg = True, False, False
+
         elif op == CIUGE:
             sign, swap, neg = False, False, True
+
         elif op == CIUGT:
             sign, swap, neg = False, True, False
+
         elif op == CIULE:
             sign, swap, neg = False, True, True
+
         elif op == CIULT:
             sign, swap, neg = False, False, False
+
         elif op in (NCMPI + CFEQ, NCMPI + CFGE, NCMPI + CFGT, NCMPI + CFLE, NCMPI + CFLT):
             sign, swap, neg = False, False, False
+
         elif op in (NCMPI + CFUO, NCMPI + CFO):
             if op == NCMPI + CFUO:
                 i.to = self._negate(i.to, fn)
@@ -183,11 +198,14 @@ class _Rv64Isel:
             icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
             icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
             return
+
         elif op == NCMPI + CFNE:
             sign, swap, neg = False, False, True
             i.op = O.ceqd if kwide(k) else O.ceqs
+
         else:
             die('unknown comparison')
+
         if op < NCMPI:
             i.op = O.csltl if sign else O.cultl
         if swap:
@@ -206,10 +224,12 @@ class _Rv64Isel:
             i0 = self._ctx.insb[i0pos]
             i0.arg[0] = self._fixarg(i0.arg[0], KL, i0, 0, fn)
             return
+
         ok, ck, cc = is_cmp(i.op)
         if ok:
             self._selcmp(i, ck, cc, fn)
             return
+
         if i.op != O.nop:
             emiti(self._ctx, i)
             i0 = self._ctx.insb[self._ctx.curi]  # _fixarg() can change curi
@@ -242,6 +262,7 @@ class _Rv64Isel:
                     fn.tmp[i.to.val].slot = fn.slot
                     fn.slot += sz
                     nopify(i)
+
             al += 1
             n *= 2
 
@@ -256,13 +277,16 @@ class _Rv64Isel:
                     while p.blk[a] is not b:
                         a += 1
                         check(a < p.narg)
+
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, None, -1, fn)
                     p = p.link
+
             self._seljmp(b, fn)
             idx = b.nins
             while idx != 0:
                 idx -= 1
                 self._sel(b.ins[idx].copy(), fn)
+
             idup(b, self._ctx.get_ins())
 
         if self._ctx.debug['I']:

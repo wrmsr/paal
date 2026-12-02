@@ -229,6 +229,7 @@ class ForwardLoads(Pass):
                 for obj in undo:
                     seen.pop(obj, None)
                 continue
+
             added: list[Value] = []
             kept: list[Op] = []
             for op in b.ops:
@@ -239,9 +240,12 @@ class ForwardLoads(Pass):
                         repl[op] = prev
                         changed = True
                         continue
+
                     seen[obj] = op
                     added.append(obj)
+
                 kept.append(op)
+
             b.ops = kept
             if added:
                 stack.append((b, added))
@@ -292,6 +296,7 @@ class ForwardLoads(Pass):
                             alive[dup] = -1
                             changed = True
                             continue
+
                     alive[op] = -1
                     fields[fkey] = (op, not op.has_default, id(op.default) if op.has_default else 0)
                     kept.append(op)
@@ -307,6 +312,7 @@ class ForwardLoads(Pass):
                         alive[dup] = -1
                         changed = True
                         continue
+
                     alive[op] = -1
                     globs[gkey] = op
                     kept.append(op)
@@ -322,6 +328,7 @@ class ForwardLoads(Pass):
                         alive[dup] = -1
                         changed = True
                         continue
+
                     alive[op] = -1
                     titems[tkey] = op
                     kept.append(op)
@@ -337,6 +344,7 @@ class ForwardLoads(Pass):
                         alive[dup] = -1
                         changed = True
                         continue
+
                     alive[op] = -1
                     typeofs[obj] = op
                     kept.append(op)
@@ -349,6 +357,7 @@ class ForwardLoads(Pass):
                         repl[op] = lsrc
                         changed = True
                         continue
+
                     mlens[obj] = op
                     kept.append(op)
                     continue
@@ -378,35 +387,45 @@ class ForwardLoads(Pass):
                         fields[(_strip_dup(op.args[0]), off, op.slot)] = (val, True, 0)
                     if op.rep is Rep.REF:
                         alive[op] = -1
+
                 elif isinstance(op, Close):
                     _kill_val(alive, op.args[0])
+
                 elif isinstance(op, Release):
                     _kill_val(alive, op.args[0])
+
                 elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
                     _kill_val(alive, op.args[0])
+
                 elif isinstance(op, VirtualTupleIter):
                     for a in op.args:
                         _kill_val(alive, a)
+
                 elif isinstance(op, StoreLocal):
                     _kill_local(alive, op.index)
                     val = op.args[0]
                     if not _is_always_alive(val):
                         alive[val] = op.index
+
                 elif isinstance(op, SwapLocal):
                     _kill_local(alive, op.index)
                     val = op.args[0]
                     if not _is_always_alive(val):
                         alive[val] = op.index
                     alive[op] = -1
+
                 elif isinstance(op, LoadLocal):
                     alive[op] = op.index
+
                 elif isinstance(op, MaterializeLocal):
                     _kill_local(alive, op.index)
                     alive[op] = op.index
+
                 elif isinstance(op, (BuildTuple, BuildList)):
                     for a, is_owned in zip(op.args, op.owned):
                         if is_owned:
                             _kill_val(alive, a)
+
                     alive[op] = -1
                     if isinstance(op, BuildTuple):
                         for idx, a in enumerate(op.args):
@@ -416,6 +435,7 @@ class ForwardLoads(Pass):
                         ci = ta.cast(Op, graph.add(ConstInt(value=len(op.args))))
                         kept.append(ci)
                         mlens[op] = ci
+
                 elif isinstance(op, CallRecord) and op.pure:
                     alive[op] = -1
                     ctor = op.ctor
@@ -425,6 +445,7 @@ class ForwardLoads(Pass):
                                 a = op.args[2 + idx]
                                 if _is_alive(a, alive):
                                     titems[(op, idx)] = a
+
                     elif ctor.kind == 'dataclass' and ctor.stores_addr:
                         buf = (ctypes.c_int64 * (2 * ctor.nfields)).from_address(ctor.stores_addr)
                         for idx in range(ctor.nfields):
@@ -435,45 +456,56 @@ class ForwardLoads(Pass):
                                     a = op.args[2 + arg_idx]
                                     if _is_alive(a, alive):
                                         fields[(op, e >> 2, bool(e & 1))] = (a, True, 0)
+
                 elif isinstance(op, BuildEmptyDict):
                     alive[op] = -1
                     ci = ta.cast(Op, graph.add(ConstInt(value=0)))
                     kept.append(ci)
                     mlens[op] = ci
+
                 elif isinstance(op, ListAppend):
                     if op.owned:
                         _kill_val(alive, op.args[1])
                     mlens.clear()
+
                 elif isinstance(op, SetFuncAttr):
                     if op.owned:
                         _kill_val(alive, op.args[1])
+
                 elif isinstance(op, (ListExtend, SetAdd, SetDiscard)):
                     mlens.clear()
+
                 elif isinstance(op, SetBinop):
                     if op.op.startswith('i'):
                         mlens.clear()
                     alive[op] = -1
+
                 elif isinstance(op, StoreListInt):
                     if op.owned:
                         _kill_val(alive, op.args[2])
                     alive[op] = -1
+
                 elif isinstance(op, StoreDictItem):
                     if op.owned:
                         _kill_val(alive, op.args[2])
                     mlens.clear()
                     alive[op] = -1
+
                 elif isinstance(op, DictPop):
                     mlens.clear()
                     alive[op] = -1
+
                 elif isinstance(op, CallC):
                     # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths.
                     mlens.clear()
                     if op.rep is Rep.REF:
                         alive[op] = -1
+
                 elif isinstance(op, GuardType):
                     if op.args[0] not in typeofs:
                         # GuardType pins exact class; leave TypeOf lookup to const-folding/lifter.
                         pass
+
                 elif isinstance(op, _FRESH_OWNED_OPS) and op.rep is Rep.REF:
                     alive[op] = -1
 

@@ -246,6 +246,7 @@ def _dominates(idom: dict[Block, Block | None], a: Block, b: Block) -> bool:
         if at is a:
             return True
         at = idom.get(at)
+
     return False
 
 
@@ -263,11 +264,13 @@ def _with_drop(state: FrameState, v: Value) -> FrameState:
 def _is_single_kill(op: Op, v: Value) -> bool:
     if isinstance(op, Close):
         return op.args[0] is v
+
     if isinstance(op, Release) and not op.observed:
         return (
             len(op.args) == 1 and op.args[0] is v and
             (op.state is None or not any(sv is v for sv in op.state.values()))
         )
+
     return False
 
 
@@ -299,6 +302,7 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
         if op.state is not None:
             state = op.state
             break
+
     if state is None:
         state = getattr(header.term, 'state', None)
     if state is None or state.drops or state.callee is not None:
@@ -309,6 +313,7 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
             return state
         if instr.opinfo.name not in _PURE_HEADER_PREFIX:
             return None
+
     return None
 
 
@@ -333,6 +338,7 @@ def _entry_facts(
     while cur is not None:
         chain.append(cur)
         cur = idom.get(cur)
+
     total_args = graph.argcount
     start = graph.entry.term.start if isinstance(graph.entry.term, Dispatch) else graph.entry
     non_null: set[Value] = set()
@@ -343,6 +349,7 @@ def _entry_facts(
         for phi in b.phis:
             if phi.type is not None and phi.type in IMMUTABLE_TYPES:
                 imm_types[phi] = phi.type
+
         clobbered: set[int] = set()
         generic_seen = False
         for op in b.ops:
@@ -350,8 +357,10 @@ def _entry_facts(
                 guarded_types.clear()
             if op.type is not None and op.type in IMMUTABLE_TYPES:
                 imm_types[op] = op.type
+
             if isinstance(op, _NON_NULL_DEFS):
                 non_null.add(op)
+
             elif (
                 b is start
                 and not generic_seen
@@ -360,10 +369,13 @@ def _entry_facts(
                 and op.index not in clobbered
             ):
                 non_null.add(op)
+
             elif isinstance(op, (StoreLocal, SwapLocal)):
                 clobbered.add(op.index)
+
             elif isinstance(op, Generic):
                 generic_seen = True
+
             elif isinstance(op, Dup):
                 if op.args[0] in non_null:
                     non_null.add(op)
@@ -371,23 +383,30 @@ def _entry_facts(
                     imm_types[op] = imm_types[op.args[0]]
                 if op.args[0] in guarded_types:
                     guarded_types[op] = guarded_types[op.args[0]]
+
             elif isinstance(op, GuardType):
                 non_null.add(op.args[0])
                 guarded_types[op.args[0]] = (op.cls, op.version)
                 if op.cls in IMMUTABLE_TYPES:
                     imm_types[op.args[0]] = op.cls
+
             elif isinstance(op, GuardTupleLen):
                 non_null.add(op.args[0])
                 tuple_lens[op.args[0]] = op.size
+
             elif isinstance(op, BuildTuple):
                 tuple_lens[op] = len(op.args)
+
             elif isinstance(op, _PROVES_NON_NULL_ARG0):
                 non_null.add(op.args[0])
+
             elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
                 non_null.add(op.args[0])
                 imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
+
         if b is not block and not isinstance(b.term, (Jump, Branch, Return, Leave)):
             guarded_types.clear()
+
     return non_null, imm_types, tuple_lens, guarded_types
 
 
@@ -401,14 +420,17 @@ def _build_use_counts(order: list[Block]) -> tuple[dict[Value, int], dict[Value,
             for v in phi.incoming:
                 arg_uses[v] = arg_uses.get(v, 0) + 1
                 total_uses[v] = total_uses.get(v, 0) + 1
+
         for op in b.ops:
             for a in op.args:
                 arg_uses[a] = arg_uses.get(a, 0) + 1
             for v in op.operands():
                 total_uses[v] = total_uses.get(v, 0) + 1
+
         if b.term is not None:
             for v in b.term.operands():
                 total_uses[v] = total_uses.get(v, 0) + 1
+
     return arg_uses, total_uses
 
 
@@ -418,6 +440,7 @@ def _state_has_ctor_inst(state: FrameState, v: Value) -> bool:
         if cf.ctor_inst is v:
             return True
         cf = cf.parent
+
     return False
 
 
@@ -486,12 +509,15 @@ def _find_fused_unbox(
             ):
                 unbox_op = op
                 i_unbox = j
+
             elif kill_op is None and _is_single_kill(op, src):
                 kill_op = op
                 i_kill = j
                 break
+
             else:
                 return None
+
     if unbox_op is None or kill_op is None or i_unbox > i_kill:
         return None
     exact_unbox = isinstance(unbox_op, (UnboxInt, UnboxFloat))
@@ -499,11 +525,13 @@ def _find_fused_unbox(
     for ob in order:
         if any(v is src for phi in ob.phis for v in phi.incoming):
             return None
+
         for oj, op in enumerate(ob.ops):
             if op is src or op is unbox_op or op is kill_op:
                 continue
             if any(a is src for a in op.args):
                 return None
+
             if op.state is not None and any(v is src for v in op.state.values()):
                 if (
                         not exact_unbox or ob is not b or not (idx < oj < i_kill) or
@@ -514,9 +542,12 @@ def _find_fused_unbox(
                         any(e.value is src and e.local is not None for e in op.state.stack)
                 ):
                     return None
+
                 state_ops.append(op)
+
         if ob.term is not None and any(v is src for v in ob.term.operands()):
             return None
+
     return unbox_op, kill_op, state_ops
 
 
@@ -532,15 +563,18 @@ def _feeds_loop_exit(val: Value, body: set[Block]) -> bool:
                 if phi not in tainted and any(v in tainted for v in phi.incoming):
                     tainted.add(phi)
                     changed = True
+
             for op in b.ops:
                 if op not in tainted and any(a in tainted for a in op.args):
                     tainted.add(op)
                     changed = True
+
     for b in body:
         term = b.term
         if isinstance(term, Branch) and term.cond in tainted:
             if any(s not in body for s in term.successors()):
                 return True
+
     return False
 
 
@@ -558,6 +592,7 @@ def _natural_loops(order: list[Block], idom: dict[Block, Block | None]) -> dict[
                         continue
                     body.add(at)
                     work.extend(p for p in at.preds if p in index)
+
     return loops
 
 
@@ -567,18 +602,23 @@ def _is_non_clobbering_loop(body: set[Block]) -> tuple[bool, list[BackEdge]]:
         for op in b.ops:
             if isinstance(op, BackEdge):
                 back_edges.append(op)
+
             elif not is_non_clobbering(op):
                 return False, []
+
         term = b.term
         if isinstance(term, (Jump, Branch, Return, Leave)):
             continue
+
         if isinstance(term, ForIter):
             if (
                     term.state.callee is None and bool(term.state.stack) and
                     isinstance(term.state.stack[-1].value, _VIRTUAL_ITERS)
             ):
                 continue
+
         return False, []
+
     return True, back_edges
 
 
@@ -606,21 +646,27 @@ def _sf_old_val_only_released(sf: StoreField, order: list[Block]) -> tuple[bool,
     for b in order:
         if any(v is sf for phi in b.phis for v in phi.incoming):
             return False, [], []
+
         for op in b.ops:
             if op is sf:
                 continue
+
             if any(a is sf for a in op.args):
                 if isinstance(op, Close) and op.args[0] is sf:
                     kills.append(op)
+
                 elif isinstance(op, Release) and not op.observed:
                     if op.state is not None and any(v is sf for v in op.state.values()):
                         return False, [], []
+
                     if op.args[0] is sf:
                         kills.append(op)
                     else:
                         strips.append(op)
+
                 else:
                     return False, [], []
+
             if op.state is not None:
                 if any(e.value is sf for e in op.state.stack):
                     return False, [], []
@@ -628,8 +674,10 @@ def _sf_old_val_only_released(sf: StoreField, order: list[Block]) -> tuple[bool,
                     return False, [], []
                 if op.state.callee is not None and any(v is sf for v in op.state.callee.values()):
                     return False, [], []
+
         if b.term is not None and any(v is sf for v in b.term.operands()):
             return False, [], []
+
     return True, kills, strips
 
 
@@ -667,6 +715,7 @@ def _eliminate_self_stores(graph: Graph) -> bool:
                         i_lf = b.ops.index(lf)
                     except ValueError:
                         i_lf = -1
+
                     if 0 <= i_lf < i:
                         # Ensure no intervening clobber or aliasing StoreField/DeleteField and `lf` only used by `op`.
                         mid_ok = all(
@@ -681,21 +730,26 @@ def _eliminate_self_stores(graph: Graph) -> bool:
                                 if any(v is lf for phi in ob.phis for v in phi.incoming):
                                     lf_only_op = False
                                     break
+
                                 for mop in ob.ops:
                                     if mop is lf or mop is op:
                                         continue
+
                                     if any(v is lf for v in mop.operands()):
                                         lf_only_op = False
                                         break
+
                                 if not lf_only_op or (ob.term is not None and any(v is lf for v in ob.term.operands())):
                                     lf_only_op = False
                                     break
+
                         if lf_only_op:
                             ok_old, kills, strips = _sf_old_val_only_released(op, order)
                             if ok_old:
                                 kill_set = set(kills)
                                 for sop in strips:
                                     sop.args = [a for a in sop.args if a is not op]
+
                                 for ob in order:
                                     new_ops: list[Op] = []
                                     for mop in ob.ops:
@@ -704,9 +758,12 @@ def _eliminate_self_stores(graph: Graph) -> bool:
                                         if mop.state is not None:
                                             mop.state = _strip_drop_from_state(mop.state, op)
                                         new_ops.append(mop)
+
                                     ob.ops = new_ops
+
                                 changed = True
                                 continue
+
             i += 1
 
     # Pass 2: 2-arm diamond phi self-stores (`b_self: LoadField(obj, off)` + `b_other: val` -> `phi` -> `StoreField`).
@@ -726,15 +783,19 @@ def _eliminate_self_stores(graph: Graph) -> bool:
             if any(v is p_val for phi in ob.phis for v in phi.incoming):
                 p_other = True
                 break
+
             for mop in ob.ops:
                 if mop is sf:
                     continue
+
                 if any(v is p_val for v in mop.operands()):
                     p_other = True
                     break
+
             if p_other or (ob.term is not None and any(v is p_val for v in ob.term.operands())):
                 p_other = True
                 break
+
         if p_other:
             continue
 
@@ -756,23 +817,30 @@ def _eliminate_self_stores(graph: Graph) -> bool:
                     for phi in ob.phis:
                         if phi is p_val:
                             continue
+
                         if any(v is inc for v in phi.incoming):
                             inc_other = True
                             break
+
                     if inc_other:
                         break
+
                     for mop in ob.ops:
                         if mop is inc:
                             continue
+
                         if any(v is inc for v in mop.operands()):
                             inc_other = True
                             break
+
                     if inc_other or (ob.term is not None and any(v is inc for v in ob.term.operands())):
                         inc_other = True
                         break
+
                 if not inc_other:
                     self_idx = k
                     break
+
         if self_idx < 0:
             continue
         other_idx = 1 - self_idx
@@ -781,6 +849,7 @@ def _eliminate_self_stores(graph: Graph) -> bool:
         v_other = p_val.incoming[other_idx]
         if not (isinstance(b_other.term, Jump) and b_other.term.target is b_join):
             continue
+
         # Ensure `sf.args[0]` (`obj`) and all values in `sf.state` (except `p_val`) are available at `b_other`
         # (specifically not defined by another phi in `b_join`!).
         join_phis = set(b_join.phis)
@@ -817,6 +886,7 @@ def _eliminate_self_stores(graph: Graph) -> bool:
         del b_join.ops[0]
         graph.replace({sf: sf_phi})
         changed = True
+
     return changed
 
 
@@ -869,7 +939,9 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
             if not b.preds or any(p not in seen_rpo for p in b.preds):
                 dag_ok = False
                 break
+
             seen_rpo.add(b)
+
         if not dag_ok:
             continue
         if any(isinstance(op, DeleteField) for b in body for op in b.ops):
@@ -894,6 +966,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
             for j, op in enumerate(b.ops):
                 if isinstance(op, StoreField):
                     stores_by_off.setdefault(op.offset, []).append((b, op))
+
                 elif (
                         isinstance(op, LoadField) and op.landing is None and
                         not op.cold_attr and not op.keys_version
@@ -941,6 +1014,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                 if isinstance(val, box_cls):
                     st_sources[sf] = ('direct', val.args[0])
                     continue
+
                 if isinstance(val, LoadField) and val.landing is None and not val.cold_attr and not val.keys_version:
                     # Check if a dominating block already unboxed `(val.args[0], val.offset)` with no intervening store.
                     reused: Value | None = None
@@ -950,15 +1024,19 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                         if cand_u is not None:
                             reused = cand_u
                             break
+
                         cur_d = idom.get(cur_d)
+
                     if reused is not None:
                         st_sources[sf] = ('direct', reused)
                         continue
+
                 if sf.state is not None:
                     st_sources[sf] = ('unbox_before_sf', val)
                 else:
                     st_ok = False
                     break
+
             if not st_ok:
                 continue
 
@@ -998,26 +1076,36 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                     if isinstance(t, Branch):
                         if t.then is blk:
                             t.then = edge
+
                         elif t.orelse is blk:
                             t.orelse = edge
+
                         else:
                             continue
+
                     elif isinstance(t, ForIter):
                         if t.body is blk:
                             t.body = edge
+
                         elif t.exhausted is blk:
                             t.exhausted = edge
+
                         else:
                             continue
+
                     elif isinstance(t, Send):
                         if t.finished is blk:
                             t.finished = edge
+
                         elif t.yielded is blk:
                             t.yielded = edge
+
                         else:
                             continue
+
                     else:
                         continue
+
                     blk.preds[pi] = edge
                     split_orig[edge] = split_orig.get(p, p)
 
@@ -1048,19 +1136,23 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                         b.phis.append(m_phi)
                         where[m_phi] = b
                         cur_v = m_phi
+
                 new_ops: list[Op] = []
                 for op in b.ops:
                     if op in del_ops:
                         continue
+
                     if op in load_map:
                         u_old, cl_old, sops = load_map[op]
                         repl[u_old] = cur_v
                         for sop in sops:
                             if sop.state is not None:
                                 sop.state = _replace_state_unboxed(sop.state, {op: cur_v})
+
                         del_ops.add(u_old)
                         del_ops.add(cl_old)
                         continue
+
                     if isinstance(op, StoreField) and op in st_sources:
                         kind_s, src_v = st_sources[op]
                         if kind_s == 'direct':
@@ -1070,7 +1162,9 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                             new_ops.append(u_new)
                             where[u_new] = b
                             cur_v = u_new
+
                     new_ops.append(op)
+
                 b.ops = new_ops
                 out_val[b] = cur_v
 
@@ -1079,6 +1173,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                 be.deopt_on_pending = True
             graph.replace(repl)
             changed = True
+
     return changed
 
 
@@ -1168,9 +1263,11 @@ class HoistInvariants(Pass):
                             else:
                                 repl[u_op] = first
                                 target_u = first
+
                             for sop in sops:
                                 if sop.state is not None:
                                     sop.state = _replace_state_unboxed(sop.state, {op: target_u})
+
                             skip_ops.add(u_op)
                             skip_ops.add(cl_op)
                             changed = True
@@ -1208,9 +1305,11 @@ class HoistInvariants(Pass):
                                 else:
                                     repl[u_op] = first
                                     target_u = first
+
                                 for sop in sops:
                                     if sop.state is not None:
                                         sop.state = _replace_state_unboxed(sop.state, {op: target_u})
+
                                 skip_ops.add(u_op)
                                 skip_ops.add(cl_op)
                                 used_nc_hoist = True
@@ -1236,9 +1335,11 @@ class HoistInvariants(Pass):
                                 else:
                                     repl[u_op] = first
                                     target_u = first
+
                                 for sop in sops:
                                     if sop.state is not None:
                                         sop.state = _replace_state_unboxed(sop.state, {op: target_u})
+
                                 skip_ops.add(u_op)
                                 skip_ops.add(cl_op)
                                 used_nc_hoist = True
@@ -1254,23 +1355,28 @@ class HoistInvariants(Pass):
                         arg = op.args[0]
                         if arg in where and where[arg] not in body:
                             key = (type(op), arg)
+
                     elif isinstance(op, GuardIs):
                         arg = op.args[0]
                         if arg in where and where[arg] not in body:
                             key = (GuardIs, arg, id(op.obj))
+
                     elif isinstance(op, GuardType) and op.cls in IMMUTABLE_TYPES:
                         arg = op.args[0]
                         if arg in where and where[arg] not in body and arg in non_null:
                             key = (GuardType, arg, id(op.cls), op.version)
+
                     elif isinstance(op, Length) and op.kind in _IMMUTABLE_LEN_KINDS:
                         arg = op.args[0]
                         if arg in where and where[arg] not in body and imm_types.get(arg) is op.kind:
                             key = (Length, arg, op.kind)
+
                     elif isinstance(op, IntToFloat):
                         arg = op.args[0]
                         if arg in where and where[arg] not in body:
                             key = (IntToFloat, arg)
                             needs_state = False
+
                     elif nc_ok and doms_all_be:
                         if isinstance(op, GuardType):
                             arg = op.args[0]
@@ -1283,11 +1389,13 @@ class HoistInvariants(Pass):
                                 nc_needed = True
                             else:
                                 skipped_guard_types.add(arg)
+
                         elif isinstance(op, GuardClassVersion):
                             arg = op.args[0]
                             if arg in where and where[arg] not in body and arg in non_null:
                                 key = (GuardClassVersion, arg, op.version)
                                 nc_needed = True
+
                         elif isinstance(op, GuardFunction):
                             key = (
                                 GuardFunction, id(op.func), op.version, id(op.code),
@@ -1296,9 +1404,11 @@ class HoistInvariants(Pass):
                                 op.own,
                             )
                             nc_needed = True
+
                         elif isinstance(op, GuardGlobal) and not has_dict_mut:
                             key = (GuardGlobal, id(op.globals), id(op.builtins), op.global_name, id(op.obj))
                             nc_needed = True
+
                         elif isinstance(op, GuardUnshadowed) and not has_delete_field:
                             arg = op.args[0]
                             gt_info = guarded_types.get(arg)
@@ -1312,12 +1422,14 @@ class HoistInvariants(Pass):
                                     op.valid_offset, op.attr if op.managed_dict else '',
                                 )
                                 nc_needed = True
+
                         elif isinstance(op, GuardNoDict) and not has_delete_field:
                             arg = op.args[0]
                             if arg in where and where[arg] not in body and arg in guarded_types and \
                                     arg not in skipped_guard_types:
                                 key = (GuardNoDict, arg, op.offset)
                                 nc_needed = True
+
                         elif isinstance(op, Length):
                             arg = op.args[0]
                             mut_ok = (
@@ -1347,17 +1459,23 @@ class HoistInvariants(Pass):
                             guarded_types[op.args[0]] = (op.cls, op.version)
                             if op.cls in IMMUTABLE_TYPES:
                                 imm_types[op.args[0]] = op.cls
+
                         elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
                             imm_types[op.args[0]] = int if isinstance(op, UnboxInt) else float
+
                     elif op.rep is not None:
                         repl[op] = first
+
                     if nc_needed:
                         used_nc_hoist = True
                     changed = True
+
                 b.ops = kept
+
             if used_nc_hoist:
                 for be in back_edges:
                     be.deopt_on_pending = True
+
             graph.replace(repl)
 
         if _cache_loop_scalar_fields(graph):

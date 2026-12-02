@@ -57,6 +57,7 @@ def _safe_type_module(cls: type) -> str | None:
         m = _TYPE_MODULE.__get__(cls)
     except Exception:  # noqa: BLE001
         return None
+
     return m if type(m) is str else None
 
 
@@ -65,6 +66,7 @@ def _safe_type_qualname(cls: type) -> str | None:
         q = _TYPE_QUALNAME.__get__(cls)
     except Exception:  # noqa: BLE001
         return None
+
     return q if type(q) is str else None
 
 
@@ -173,6 +175,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
         items.append(('typing._SpecialGenericAlias', _SGA_TYPE))
     if _UNION_TYPE is not None:
         items.append(('types.UnionType', _UNION_TYPE))
+
     # Common builtins by name.
     for bname, bval in builtins.__dict__.items():
         if bname.startswith('__') and bname.endswith('__'):
@@ -185,6 +188,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
     for name, val in items:
         by_name[name] = val
         by_id.setdefault(id(val), name)
+
     return by_name, by_id
 
 
@@ -397,34 +401,43 @@ def _unwrap_descriptor(val: object, unwrap: str) -> object:
         if tp is classmethod:
             return _CLASSMETHOD_FUNC(val)
         raise ResolveError(f'expected classmethod, got {tp}')
+
     if unwrap == 'staticmethod':
         if tp is staticmethod:
             return _STATICMETHOD_FUNC(val)
         raise ResolveError(f'expected staticmethod, got {tp}')
+
     if unwrap == 'fget':
         if tp is property or issubclass(tp, property):
             res = _PROPERTY_FGET(val)
             if res is None:
                 raise ResolveError('property has no fget')
             return res
+
         raise ResolveError(f'expected property, got {tp}')
+
     if unwrap == 'fset':
         if tp is property or issubclass(tp, property):
             res = _PROPERTY_FSET(val)
             if res is None:
                 raise ResolveError('property has no fset')
             return res
+
         raise ResolveError(f'expected property, got {tp}')
+
     if unwrap == 'cached_property':
         if tp is functools.cached_property or issubclass(tp, functools.cached_property):
             try:
                 od = object.__getattribute__(val, '__dict__')
             except AttributeError:
                 raise ResolveError('cached_property has no __dict__') from None
+
             if type(od) is dict and 'func' in od:
                 return od['func']
             raise ResolveError('cached_property has no func')
+
         raise ResolveError(f'expected cached_property, got {tp}')
+
     raise ResolveError(f'unknown unwrap kind: {unwrap!r}')
 
 
@@ -448,6 +461,7 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
             if type(cur) is not tuple or not (0 <= idx < len(cur)):
                 raise ResolveError(f'invalid co_consts path {ref.path}')
             cur = cur[idx]
+
         return cur
 
     if isinstance(ref, CodeNameRef):
@@ -518,6 +532,7 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
                 cur = td[part]
             else:
                 raise ResolveError(f'non-type intermediate in {ref.module}.{ref.qualname}')
+
         return _unwrap_descriptor(cur, ref.unwrap)
 
     if isinstance(ref, TypeAttrRef):
@@ -572,6 +587,7 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         cell = resolve_ref(ref.cell, ctx)
         if type(cell) is not _CELL_TYPE:
             raise ResolveError(f'CellContentsRef target is not cell: {type(cell)}')
+
         try:
             return ta.cast(ta.Any, cell).cell_contents
         except ValueError:
@@ -595,11 +611,13 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         # Only permit raw dict / safe CPython internal descriptors (e.g. typing._SpecialGenericAlias.__origin__).
         if _SGA_TYPE is not None and tp is _SGA_TYPE and ref.attr == '__origin__':
             return object.__getattribute__(owner, '__origin__')
+
         if tp is types.MethodType:
             if ref.attr == '__func__':
                 return ta.cast(types.MethodType, owner).__func__
             if ref.attr == '__self__':
                 return ta.cast(types.MethodType, owner).__self__
+
         if tp is types.BuiltinFunctionType and ref.attr == '__self__':
             return ta.cast(ta.Any, owner).__self__
         if tp is types.CodeType and ref.attr == 'co_consts':
@@ -608,6 +626,7 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
             return ta.cast(types.CodeType, owner).co_names
         if tp is types.FunctionType and ref.attr == '__globals__':
             return ta.cast(types.FunctionType, owner).__globals__
+
         if tp is types.FunctionType and ref.attr == '__builtins__':
             fb: object = object.__getattribute__(owner, '__builtins__')
             if type(fb) is dict:
@@ -615,11 +634,13 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
             if type(fb) is types.ModuleType and type(fb.__dict__) is dict:
                 return fb.__dict__
             raise ResolveError(f'unsupported function __builtins__ type {type(fb)}')
+
         # Safe instance __dict__ read without triggering __getattribute__ or descriptors:
         try:
             od = object.__getattribute__(owner, '__dict__')
         except AttributeError:
             raise ResolveError(f'cannot safely read {ref.attr!r} on {tp}') from None
+
         if type(od) is not dict or ref.attr not in od:
             raise ResolveError(f'instance dict attr {ref.attr!r} missing')
         return od[ref.attr]
@@ -666,6 +687,7 @@ class RefSymbolizer:
             own_builtins: dict[str, ta.Any] | None = None,
     ) -> None:
         super().__init__()
+
         self._code = code
         self._own_globals = own_globals
         self._own_builtins = own_builtins
@@ -683,6 +705,7 @@ class RefSymbolizer:
         if own_globals is not None:
             gref = self._module_dict_ref_or_own(own_globals, is_own_globals=True)
             self._hints.setdefault(id(own_globals), gref)
+
         if own_builtins is not None:
             if own_builtins is builtins.__dict__:
                 self._hints.setdefault(id(own_builtins), SingletonRef('builtins.dict'))
@@ -692,6 +715,7 @@ class RefSymbolizer:
     def _seed_consts(self, tup: tuple[object, ...], prefix: tuple[int, ...]) -> None:
         for idx, val in enumerate(tup):
             path = (*prefix, idx)
+
             # Only hint non-singleton or code-local objects (don't shadow None/True/False/() singletons unnecessarily;
             # prefer SingletonRef for universal singletons so profiles stay clean).
             if id(val) not in SINGLETON_BY_ID:
@@ -707,6 +731,7 @@ class RefSymbolizer:
             mod = sys.modules.get(mname)
             if type(mod) is types.ModuleType and mod.__dict__ is d:
                 return ModuleDictRef(mname)
+
         if is_own_globals and d is self._own_globals:
             return OwnGlobalsDictRef()
         if d is self._own_builtins:
@@ -728,13 +753,16 @@ class RefSymbolizer:
             return self._hints[oid]
         if oid in SINGLETON_BY_ID:
             return SingletonRef(SINGLETON_BY_ID[oid])
+
         try:
             ref = self._module_dict_ref_or_own(d, is_own_globals=(d is self._own_globals))
         except SymbolizeError:
             return None
+
         if self._verify(ref, d):
             self._hints[oid] = ref
             return ref
+
         return None
 
     def hint_global_lookup(self, gdict: dict[str, ta.Any], bdict: dict[str, ta.Any], name: str, obj: object) -> None:
@@ -742,28 +770,35 @@ class RefSymbolizer:
 
         if id(obj) in self._hints or id(obj) in SINGLETON_BY_ID:
             return
+
         if type(gdict) is dict and name in gdict and gdict[name] is obj:
             dref = self.hint_dict(gdict)
             if isinstance(dref, ModuleDictRef):
                 self.add_hint(obj, ModuleAttrRef(dref.module, name))
                 return
+
             if isinstance(dref, OwnGlobalsDictRef):
                 self.add_hint(obj, OwnGlobalAttrRef(name, from_builtins=False))
                 return
+
             if dref is not None:
                 self.add_hint(obj, DictItemRef(dref, name))
                 return
+
         if type(bdict) is dict and name in bdict and bdict[name] is obj:
             bref = self.hint_dict(bdict)
             if isinstance(bref, SingletonRef) and bref.name == 'builtins.dict':
                 self.add_hint(obj, ModuleAttrRef('builtins', name))
                 return
+
             if isinstance(bref, ModuleDictRef):
                 self.add_hint(obj, ModuleAttrRef(bref.module, name))
                 return
+
             if isinstance(bref, OwnBuiltinsDictRef):
                 self.add_hint(obj, OwnGlobalAttrRef(name, from_builtins=True))
                 return
+
             if bref is not None:
                 self.add_hint(obj, DictItemRef(bref, name))
 
@@ -775,6 +810,7 @@ class RefSymbolizer:
         def walk(tup: tuple[object, ...], parent_ref: ObjRef, depth: int = 0) -> None:
             if depth > 3:
                 return
+
             for idx, val in enumerate(tup):
                 oid = id(val)
                 item_ref = TupleItemRef(parent_ref, idx)
@@ -792,6 +828,7 @@ class RefSymbolizer:
             fref = self.symbolize(fn)
         except SymbolizeError:
             return
+
         code_ref = FuncCodeRef(fref, code_digest(fn.__code__))
         self.add_hint(fn.__code__, code_ref)
         self.hint_code_consts(fn.__code__, code_ref)
@@ -802,20 +839,24 @@ class RefSymbolizer:
                 # Private/synthetic globals dict (e.g. dataclasses/namedtuple/omcore codegen exec()):
                 gref = InstanceSlotAttrRef(fref, '__globals__')
                 self.add_hint(g, gref)
+
             if id(g) in self._hints:
                 for gk, gv in list(g.items()):
                     if type(gk) is str and id(gv) not in SINGLETON_BY_ID and id(gv) not in self._hints:
                         self.add_hint(gv, DictItemRef(self._hints[id(g)], gk))
+
         fb = object.__getattribute__(fn, '__builtins__')
         if type(fb) is dict and id(fb) not in SINGLETON_BY_ID and id(fb) not in self._hints:
             if self.hint_dict(fb) is None:
                 self.add_hint(fb, InstanceSlotAttrRef(fref, '__builtins__'))
+
         defs = fn.__defaults__
         if defs is not None:
             dref = FuncDefaultsRef(fref)
             self.add_hint(defs, dref)
             for i, item in enumerate(defs):
                 self.add_hint(item, TupleItemRef(dref, i))
+
         kw = fn.__kwdefaults__
         if type(kw) is dict:
             kwref = FuncKwDefaultsRef(fref)
@@ -823,6 +864,7 @@ class RefSymbolizer:
             for k, v in kw.items():
                 if type(k) is str:
                     self.add_hint(v, DictItemRef(kwref, k))
+
         cl = fn.__closure__
         if cl is not None:
             for i, cell in enumerate(cl):
@@ -832,6 +874,7 @@ class RefSymbolizer:
                     val = cell.cell_contents
                 except ValueError:
                     continue
+
                 self.add_hint(val, CellContentsRef(cref))
 
     def _verify(self, ref: ObjRef, expected: object) -> bool:
@@ -839,6 +882,7 @@ class RefSymbolizer:
             got = resolve_ref(ref, self._verify_ctx)
         except ResolveError:
             return False
+
         return got is expected
 
     def symbolize(self, obj: object, *, allow_value: bool = False) -> ObjRef:
@@ -972,16 +1016,20 @@ class RefSymbolizer:
                 return PrimitiveRef('str', s)
             if allow_value:
                 return PrimitiveRef('str', s)
+
         if tp is int:
             v = ta.cast(int, obj)
             if -5 <= v <= 256:
                 return PrimitiveRef('int', v)
             if allow_value:
                 return PrimitiveRef('int', v)
+
         if tp is float and allow_value:
             return PrimitiveRef('float', struct.pack('<d', ta.cast(float, obj)))
+
         if tp is bytes and allow_value:
             return PrimitiveRef('bytes', ta.cast(bytes, obj))
+
         if tp is tuple and allow_value:
             items = tuple(self.symbolize(x, allow_value=True) for x in ta.cast('tuple[object, ...]', obj))
             return PrimitiveRef('tuple', items)
@@ -995,17 +1043,20 @@ class RefSymbolizer:
             cand = QualnameRef(mod, qname)
             if self._verify(cand, cls):
                 return cand
+
         # Dynamically created classes (e.g. NamedTuple / dataclass / enum) may live in own_globals under another name.
         if self._own_globals is not None:
             cand2 = self._find_in_dict(self._own_globals, cls)
             if cand2 is not None:
                 return cand2
+
         if mod and mod in sys.modules:
             m = sys.modules[mod]
             if type(m) is types.ModuleType and type(m.__dict__) is dict:
                 cand3 = self._find_in_dict(m.__dict__, cls)
                 if cand3 is not None:
                     return cand3
+
         return None
 
     def _symbolize_function(self, fn: types.FunctionType) -> ObjRef | None:
@@ -1016,6 +1067,7 @@ class RefSymbolizer:
                 cand = QualnameRef(mod, qname, unwrap=unwrap)
                 if self._verify(cand, fn):
                     return cand
+
         # Dataclass / NamedTuple generated `__init__`/`__new__`/`__eq__` often have `__module__` of defining module
         # or `fn.__globals__` pointing to that module even when `__qualname__` lacks the class prefix!
         gdict = fn.__globals__
@@ -1024,6 +1076,7 @@ class RefSymbolizer:
             found = self._find_in_dict(gdict, fn)
             if found is not None:
                 return found
+
             # Check classes in `gdict` whose `__dict__` holds `fn` under `fn.__name__` (covers dataclass/NamedTuple
             # generated methods whose `__qualname__` is `'__init__'` or `'__create_fn__.<locals>.__init__'`!).
             fname = fn.__name__
@@ -1046,6 +1099,7 @@ class RefSymbolizer:
                                         return tcand
                             except (ResolveError, SymbolizeError):
                                 continue
+
         return None
 
     def _symbolize_code(self, cobj: types.CodeType) -> ObjRef | None:
@@ -1059,9 +1113,11 @@ class RefSymbolizer:
                         fref = self.symbolize(val)
                     except SymbolizeError:
                         continue
+
                     cand = FuncCodeRef(fref, code_digest(cobj))
                     if self._verify(cand, cobj):
                         return cand
+
                 elif issubclass(vtp, type):
                     td = _safe_type_dict(ta.cast(type, val))
                     for mv in td.values():
@@ -1070,28 +1126,34 @@ class RefSymbolizer:
                                 raw = _unwrap_descriptor(mv, unwrap)
                             except ResolveError:
                                 continue
+
                             if type(raw) is types.FunctionType and raw.__code__ is cobj:
                                 try:
                                     fref = self.symbolize(raw)
                                 except SymbolizeError:
                                     continue
+
                                 cand = FuncCodeRef(fref, code_digest(cobj))
                                 if self._verify(cand, cobj):
                                     return cand
+
             return None
 
         if self._own_globals is not None:
             found = check_dict(self._own_globals)
             if found is not None:
                 return found
+
         fname = cobj.co_filename
         for mod in list(sys.modules.values()):
             if type(mod) is not types.ModuleType or type(mod.__dict__) is not dict:
                 continue
+
             if getattr(mod, '__file__', None) == fname:
                 found = check_dict(mod.__dict__)
                 if found is not None:
                     return found
+
         return None
 
     def _symbolize_builtin_fn(self, obj: object) -> ObjRef | None:
@@ -1099,21 +1161,25 @@ class RefSymbolizer:
         bname = getattr(obj, '__name__', None)
         if type(bname) is not str:
             return None
+
         if type(bself) is types.ModuleType:
             mname = getattr(bself, '__name__', None)
             if type(mname) is str:
                 cand = ModuleAttrRef(mname, bname)
                 if self._verify(cand, obj):
                     return cand
+
         if bself is not None and issubclass(type(bself), type):
             try:
                 owner_ref = self.symbolize(bself)
             except SymbolizeError:
                 return None
+
             # E.g. `dict.fromkeys` (class method descriptor bound to type)
             tcand = TypeAttrRef(owner_ref, bname)
             if self._verify(tcand, obj):
                 return tcand
+
         return None
 
     def _symbolize_typing_alias(self, obj: object) -> ObjRef | None:
@@ -1123,6 +1189,7 @@ class RefSymbolizer:
             cand = ModuleAttrRef('typing', tname)
             if self._verify(cand, obj):
                 return cand
+
         return None
 
     def _symbolize_enum_member(self, obj: object, tp: type) -> ObjRef | None:
@@ -1131,15 +1198,18 @@ class RefSymbolizer:
         mmap = td.get('_member_map_')
         if type(mmap) is not dict:
             return None
+
         try:
             cls_ref = self.symbolize(tp)
         except SymbolizeError:
             return None
+
         for mname, mval in mmap.items():
             if mval is obj and type(mname) is str:
                 cand = TypeAttrRef(cls_ref, mname)
                 if self._verify(cand, obj):
                     return cand
+
         return None
 
     def _find_in_own_globals_deep(self, obj: object) -> ObjRef | None:
@@ -1164,12 +1234,15 @@ class RefSymbolizer:
                         owner_ref: ObjRef | None = None
                         if isinstance(gref, ModuleDictRef):
                             owner_ref = ModuleAttrRef(gref.module, k)
+
                         elif isinstance(gref, OwnGlobalsDictRef):
                             owner_ref = OwnGlobalAttrRef(k, from_builtins=False)
+
                         if owner_ref is not None:
                             for ak, av in _safe_type_dict(ta.cast(type, v)).items():
                                 if type(ak) is str and id(av) not in SINGLETON_BY_ID:
                                     idx.setdefault(id(av), TypeAttrRef(owner_ref, ak))
+
                     elif vtp is types.ModuleType:
                         mname = getattr(v, '__name__', None)
                         md = v.__dict__
@@ -1179,11 +1252,13 @@ class RefSymbolizer:
                                     continue
                                 if id(mv) not in SINGLETON_BY_ID:
                                     idx.setdefault(id(mv), ModuleAttrRef(mname, mk))
+
                                 if issubclass(type(mv), type):
                                     mcls_ref = ModuleAttrRef(mname, mk)
                                     for ak, av in _safe_type_dict(ta.cast(type, mv)).items():
                                         if type(ak) is str and id(av) not in SINGLETON_BY_ID:
                                             idx.setdefault(id(av), TypeAttrRef(mcls_ref, ak))
+
         cand = idx.get(id(obj))
         if cand is not None and self._verify(cand, obj):
             return cand
@@ -1193,16 +1268,22 @@ class RefSymbolizer:
         dref = self.hint_dict(d)
         if dref is None:
             return None
+
         for k, v in d.items():
             if v is obj and type(k) is str:
                 if isinstance(dref, ModuleDictRef):
                     cand: ObjRef = ModuleAttrRef(dref.module, k)
+
                 elif isinstance(dref, OwnGlobalsDictRef):
                     cand = OwnGlobalAttrRef(k, from_builtins=False)
+
                 elif isinstance(dref, SingletonRef) and dref.name == 'builtins.dict':
                     cand = ModuleAttrRef('builtins', k)
+
                 else:
                     cand = DictItemRef(dref, k)
+
                 if self._verify(cand, obj):
                     return cand
+
         return None

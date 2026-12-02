@@ -72,6 +72,7 @@ class CalleeFrame:
         while cur is not None:
             out.append(cur)
             cur = cur.parent
+
         out.reverse()
         return out
 
@@ -80,9 +81,11 @@ class CalleeFrame:
             yield from self.parent.values()
         if self.ctor_inst is not None:
             yield self.ctor_inst
+
         for v in self.locals:
             if v is not None:
                 yield v
+
         for e in self.stack:
             yield e.value
 

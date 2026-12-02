@@ -138,23 +138,30 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
                 return True
             typ = CADDR
             sym = cl.sym
+
         elif cr.type == CADDR:
             typ = CADDR
             sym = cr.sym
+
     elif op == O.sub:
         if cl.type == CADDR:
             if cr.type != CADDR:
                 typ = CADDR
                 sym = cl.sym
+
             elif not symeq(cl.sym, cr.sym):
                 return True
+
         elif cr.type == CADDR:
             return True
+
     elif cl.type == CADDR or cr.type == CADDR:
         return True
+
     if op in (O.div, O.rem, O.udiv, O.urem):
         if _iscon(cr, w, 0):
             return True
+
         if op in (O.div, O.rem):
             x = -(1 << 63) if w else -(1 << 31)
             if _iscon(cr, w, -1) and _iscon(cl, w, x):
@@ -163,57 +170,82 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
     amt = r_u & (63 if w else 31)
     if op == O.add:
         x = l_u + r_u
+
     elif op == O.sub:
         x = l_u - r_u
+
     elif op == O.neg:
         x = -l_u
+
     elif op == O.div:
         x = _cdiv(l_s, r_s) if w else _cdiv(wrap32(l_s), wrap32(r_s))
+
     elif op == O.rem:
         x = _crem(l_s, r_s) if w else _crem(wrap32(l_s), wrap32(r_s))
+
     elif op == O.udiv:
         x = l_u // r_u if w else lo32(l_u) // lo32(r_u)
+
     elif op == O.urem:
         x = l_u % r_u if w else lo32(l_u) % lo32(r_u)
+
     elif op == O.mul:
         x = l_u * r_u
+
     elif op == O.and_:
         x = l_u & r_u
+
     elif op == O.or_:
         x = l_u | r_u
+
     elif op == O.xor:
         x = l_u ^ r_u
+
     elif op == O.sar:
         x = (l_s if w else wrap32(l_s)) >> amt
+
     elif op == O.shr:
         x = (l_u if w else lo32(l_u)) >> amt
+
     elif op == O.shl:
         x = l_u << amt
+
     elif op == O.extsb:
         x = ((l_u & 0xFF) ^ 0x80) - 0x80
+
     elif op == O.extub:
         x = l_u & 0xFF
+
     elif op == O.extsh:
         x = ((l_u & 0xFFFF) ^ 0x8000) - 0x8000
+
     elif op == O.extuh:
         x = l_u & 0xFFFF
+
     elif op == O.extsw:
         x = wrap32(l_u)
+
     elif op == O.extuw:
         x = lo32(l_u)
+
     elif op == O.stosi:
         x = _f_to_i64(bits_to_f32(l_s)) if w else _f_to_i32(bits_to_f32(l_s))
+
     elif op == O.stoui:
         x = _f_to_u64(bits_to_f32(l_s)) if w else _f_to_u32(bits_to_f32(l_s))
+
     elif op == O.dtosi:
         x = _f_to_i64(bits_to_f64(l_s)) if w else _f_to_i32(bits_to_f64(l_s))
+
     elif op == O.dtoui:
         x = _f_to_u64(bits_to_f64(l_s)) if w else _f_to_u32(bits_to_f64(l_s))
+
     elif op == O.cast:
         x = l_u
         if cl.type == CADDR:
             typ = CADDR
             sym = cl.sym
+
     elif OCMPW <= op <= OCMPL1:
         if op <= OCMPW1:
             l_s2 = wrap32(l_s)
@@ -222,31 +254,43 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
             l_s2 = l_s
             r_s2 = r_s
             op -= OCMPL - OCMPW
+
         l_u2 = lo64(l_s2)
         r_u2 = lo64(r_s2)
         c = op - OCMPW
         if c == CIULE:
             x = int(l_u2 <= r_u2)
+
         elif c == CIULT:
             x = int(l_u2 < r_u2)
+
         elif c == CISLE:
             x = int(l_s2 <= r_s2)
+
         elif c == CISLT:
             x = int(l_s2 < r_s2)
+
         elif c == CISGT:
             x = int(l_s2 > r_s2)
+
         elif c == CISGE:
             x = int(l_s2 >= r_s2)
+
         elif c == CIUGT:
             x = int(l_u2 > r_u2)
+
         elif c == CIUGE:
             x = int(l_u2 >= r_u2)
+
         elif c == CIEQ:
             x = int(l_u2 == r_u2)
+
         elif c == CINE:
             x = int(l_u2 != r_u2)
+
         else:
             return die('unreachable')
+
     elif OCMPS <= op <= OCMPS1 or OCMPD <= op <= OCMPD1:
         if OCMPS <= op <= OCMPS1:
             fl = bits_to_f32(l_s)
@@ -256,26 +300,37 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
             fl = bits_to_f64(l_s)
             fr = bits_to_f64(r_s)
             c = op - OCMPD
+
         if c == CFLE:
             x = int(fl <= fr)
+
         elif c == CFLT:
             x = int(fl < fr)
+
         elif c == CFGT:
             x = int(fl > fr)
+
         elif c == CFGE:
             x = int(fl >= fr)
+
         elif c == CFNE:
             x = int(fl != fr)
+
         elif c == CFEQ:
             x = int(fl == fr)
+
         elif c == CFO:
             x = int(fl < fr or fl >= fr)
+
         elif c == CFUO:
             x = int(not (fl < fr or fl >= fr))
+
         else:
             return die('unreachable')
+
     else:
         return die('unreachable')
+
     res.type = typ
     res.sym = sym
     res.bits = wrap64(x)
@@ -286,33 +341,46 @@ def foldint(res: Con, op: int, w: bool, cl: Con, cr: Con) -> bool:
 def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
     if cl.type != CBITS or cr.type != CBITS:
         err(ctx, f"invalid address operand for '{optab[op].name}'")
+
     if w:
         ld = bits_to_f64(cl.bits)
         rd = bits_to_f64(cr.bits)
         if op == O.add:
             xd = ld + rd
+
         elif op == O.sub:
             xd = ld - rd
+
         elif op == O.neg:
             xd = -ld
+
         elif op == O.div:
             xd = _fdiv(ld, rd)
+
         elif op == O.mul:
             xd = ld * rd
+
         elif op == O.swtof:
             xd = float(wrap32(cl.bits))
+
         elif op == O.uwtof:
             xd = float(lo32(cl.bits))
+
         elif op == O.sltof:
             xd = float(cl.bits)
+
         elif op == O.ultof:
             xd = float(lo64(cl.bits))
+
         elif op == O.exts:
             xd = bits_to_f32(cl.bits)
+
         elif op == O.cast:
             xd = ld
+
         else:
             xd = die('unreachable')
+
         res.type = CBITS
         res.sym = SYM_ZERO
         res.bits = wrap64(f64_to_bits(xd))
@@ -322,28 +390,40 @@ def foldflt(ctx: Context, res: Con, op: int, w: bool, cl: Con, cr: Con) -> None:
         rs = bits_to_f32(cr.bits)
         if op == O.add:
             xs = ls + rs
+
         elif op == O.sub:
             xs = ls - rs
+
         elif op == O.neg:
             xs = -ls
+
         elif op == O.div:
             xs = _fdiv(ls, rs)
+
         elif op == O.mul:
             xs = ls * rs
+
         elif op == O.swtof:
             xs = float(wrap32(cl.bits))
+
         elif op == O.uwtof:
             xs = float(lo32(cl.bits))
+
         elif op == O.sltof:
             xs = float(cl.bits)
+
         elif op == O.ultof:
             xs = float(lo64(cl.bits))
+
         elif op == O.truncd:
             xs = bits_to_f64(cl.bits)
+
         elif op == O.cast:
             xs = ls
+
         else:
             xs = die('unreachable')
+
         res.type = CBITS
         res.sym = SYM_ZERO
         res.bits = f32_to_bits(xs)
@@ -355,6 +435,7 @@ def _fdiv(a: float, b: float) -> float:
         if a == 0.0 or math.isnan(a):
             return math.nan
         return math.inf if (a > 0) == (math.copysign(1.0, b) > 0) else -math.inf
+
     return a / b
 
 
@@ -365,6 +446,7 @@ def _opfold(ctx: Context, op: int, cls: int, cl: Con, cr: Con, fn: Fn) -> Ref:
             return R
     else:
         foldflt(ctx, c, op, cls == KD, cl, cr)
+
     if not kwide(cls):
         c.bits &= 0xFFFFFFFF
     r = new_con(c, fn)
@@ -377,6 +459,7 @@ def foldref(ctx: Context, fn: Fn, i: Ins) -> Ref:
 
     if rtype(i.to) != RTMP:
         return R
+
     if optab[i.op].canfold:
         if rtype(i.arg[0]) != RCON:
             return R
@@ -388,4 +471,5 @@ def foldref(ctx: Context, fn: Fn, i: Ins) -> Ref:
             return R
         cr = fn.con[rr.val]
         return _opfold(ctx, i.op, i.cls, cl, cr, fn)
+
     return R

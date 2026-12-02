@@ -181,6 +181,7 @@ def arm64_retregs(r: Ref, p: list[int] | None) -> int:
     if p is not None:
         p[0] = ngp
         p[1] = nfp
+
     b = 0
     for n in range(ngp):
         b |= 1 << (R0 + n)
@@ -198,6 +199,7 @@ def arm64_argregs(r: Ref, p: list[int] | None) -> int:
     if p is not None:
         p[0] = ngp + x8 + x9
         p[1] = nfp
+
     b = 0
     for n in range(ngp):
         b |= 1 << (R0 + n)
@@ -217,20 +219,25 @@ class _Arm64Abi:
             for f in t.fields[n]:
                 if f.type == FEND:
                     break
+
                 if f.type == FS:
                     if cls[0] == KD:
                         return False
                     cls[0] = KS
+
                 elif f.type == FD:
                     if cls[0] == KS:
                         return False
                     cls[0] = KD
+
                 elif f.type == FTYP:
                     if self._isfloatv(self._ctx.typ[f.len], cls):
                         continue
                     return False
+
                 else:
                     return False
+
         return True
 
     def _typclass(self, c: _Class, t: Typ, gp: tuple[int, ...], fp: tuple[int, ...]) -> None:
@@ -257,7 +264,9 @@ class _Arm64Abi:
                 c.reg[n] = fp[n]
                 c.cls[n] = c.hfa_base
                 c.nfp += 1
+
             c.nreg = hfasz
+
         elif t.isdark or sz > 16 or sz == 0:
             # large structs are replaced by a pointer to some caller-allocated memory
             c.class_ |= _CPTR
@@ -265,6 +274,7 @@ class _Arm64Abi:
             c.ngp = 1
             c.reg[0] = gp[0]
             c.cls[0] = KL
+
         else:
             n = 0
             while n < sz // 8:
@@ -272,6 +282,7 @@ class _Arm64Abi:
                 c.cls[n] = KL
                 c.ngp += 1
                 n += 1
+
             c.nreg = n
 
     def _sttmps(self, tmp: list[Ref], toff: int, cls: list[int], nreg: int, mem: Ref, fn: Fn) -> None:
@@ -348,28 +359,35 @@ class _Arm64Abi:
             ):
                 if i.op in (O.argsb, O.argub, O.parsb, O.parub):
                     c.size = 1
+
                 elif i.op in (O.argsh, O.arguh, O.parsh, O.paruh):
                     c.size = 2
+
                 else:
                     c.size = 8
                     if self._ctx.T.apple and not kwide(i.cls):
                         c.size = 4
+
                 c.align = c.size
                 c.cls[0] = i.cls
                 if va:
                     c.class_ |= _CSTK
                     c.size = 8
                     c.align = 8
+
                 elif kbase(i.cls) == 0 and ngp > 0:
                     ngp -= 1
                     c.reg[0] = _GPREG[gpi]
                     gpi += 1
+
                 elif kbase(i.cls) == 1 and nfp > 0:
                     nfp -= 1
                     c.reg[0] = _FPREG[fpi]
                     fpi += 1
+
                 else:
                     c.class_ |= _CSTK
+
             elif i.op in (O.parc, O.argc):
                 self._typclass(c, self._ctx.typ[i.arg[0].val], _GPREG[gpi:], _FPREG[fpi:])
                 if c.ngp <= ngp:
@@ -379,16 +397,21 @@ class _Arm64Abi:
                         gpi += c.ngp
                         fpi += c.nfp
                         continue
+
                     nfp = 0
                 else:
                     ngp = 0
+
                 c.class_ |= _CSTK
+
             elif i.op in (O.pare, O.arge):
                 c.reg[0] = R9
                 c.cls[0] = KL
                 envc = 1
+
             elif i.op == O.argv:
                 va = self._ctx.T.apple
+
             else:
                 die('unreachable')
 
@@ -417,9 +440,11 @@ class _Arm64Abi:
                 i.arg[0] = new_tmp(self._ctx, 'abi', KL, fn)
                 self._stkblob(i.arg[0], c, fn, ilp)
                 i.op = O.arg
+
             if c.class_ & _CSTK:
                 stk = self._align(stk, c.align)
                 stk += c.size
+
         stk = self._align(stk, 16)
         rstk = get_con(stk, fn)
         if stk:
@@ -476,19 +501,25 @@ class _Arm64Abi:
             if i.op == O.arg or is_argbh(i.op):
                 if c.size == 1:
                     op = O.storeb
+
                 elif c.size == 2:
                     op = O.storeh
+
                 elif c.size in (4, 8):
                     op = _STORE[c.cls[0]]
+
                 else:
                     op = die('unreachable')
+
                 emit(self._ctx, op, 0, R, i.arg[0], r)
             else:
                 check(i.op == O.argc)
                 emit(self._ctx, O.blit1, 0, R, INT(c.size), R)
                 emit(self._ctx, O.blit0, 0, R, i.arg[1], r)
+
             emit(self._ctx, O.add, KL, r, TMP(SP), get_con(off, fn))
             off += c.size
+
         if stk:
             emit(self._ctx, O.sub, KL, TMP(SP), TMP(SP), rstk)
 
@@ -517,6 +548,7 @@ class _Arm64Abi:
             self._sttmps(tmp, t, c.cls, c.nreg, i.to, fn)
             self._stkblob(i.to, c, fn, il)
             t += c.nreg
+
         for ins_il in reversed(il):
             emiti(self._ctx, ins_il)
 
@@ -543,14 +575,17 @@ class _Arm64Abi:
                         r = TMP(c.reg[n])
                         emit(self._ctx, O.copy, c.cls[n], tmp[t], r, R)
                         t += 1
+
             elif c.class_ & _CSTK:
                 off = self._align(off, c.align)
                 if is_parbh(i.op):
                     op = O.loadsb + (i.op - O.parsb)
                 else:
                     op = O.load
+
                 emit(self._ctx, op, c.cls[0], i.to, SLOT(-(off + 2)), R)
                 off += c.size
+
             else:
                 emit(self._ctx, O.copy, c.cls[0], i.to, TMP(c.reg[0]), R)
 
@@ -580,6 +615,7 @@ class _Arm64Abi:
             while p.blk[a] is not bp:
                 a += 1
                 check(a < p.narg)
+
             p.blk[a] = bp1
             p = p.link
 
@@ -723,6 +759,7 @@ class _Arm64Abi:
             if not is_par(i.op):
                 break
             npar += 1
+
         p = self._selpar(fn, b.ins, 0, npar)
         b.ins = [x.copy() for x in self._ctx.get_ins()] + b.ins[npar:]
 
@@ -738,6 +775,7 @@ class _Arm64Abi:
                 if b is fn.start:
                     break
                 continue
+
             ctx.curi = 0
             self._selret(b, fn)
             bins = b.ins
@@ -753,27 +791,33 @@ class _Arm64Abi:
                         ctx.grow_insb(-curi)
                     ctx.curi = curi
                     insb[curi] = i
+
                 elif kind == ACALL:
                     i0 = idx
                     while i0 > 0 and is_arg(bins[i0 - 1].op):
                         i0 -= 1
                     self._selcall(fn, bins, i0, idx, il)
                     idx = i0
+
                 elif kind == AVASTART:
                     if ctx.T.apple:
                         self._apple_selvastart(fn, p, i.arg[0])
                     else:
                         self._arm64_selvastart(fn, p, i.arg[0])
+
                 elif kind == AVAARG:
                     if ctx.T.apple:
                         self._apple_selvaarg(fn, b, i)
                     else:
                         self._arm64_selvaarg(fn, b, i)
+
                 else:
                     die('unreachable')
+
             if b is fn.start:
                 for ri in reversed(il):
                     emiti(ctx, ri)
+
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
             b.ins = ctx.get_ins()
             if b is fn.start:
@@ -795,6 +839,7 @@ class _Arm64Abi:
                 emit(self._ctx, op, KW, r, b.jmp.arg, R)
                 b.jmp.arg = r
                 b.jmp.type = J.retw
+
             idx = b.nins
             while idx > 0:
                 idx -= 1
@@ -814,6 +859,7 @@ class _Arm64Abi:
                     if is_argbh(i.op):
                         i.to = new_tmp(self._ctx, 'abi', KL, fn)
                         self._ctx.insb[self._ctx.curi].arg[0] = i.to
+
                 idx2 = i1
                 while idx2 > i0:
                     idx2 -= 1
@@ -821,7 +867,9 @@ class _Arm64Abi:
                     if is_argbh(i.op):
                         op = O.extsb + (i.op - O.argsb)
                         emit(self._ctx, op, KW, i.to, i.arg[0], R)
+
                 idx = i0
+
             idup(b, self._ctx.get_ins())
 
         if self._ctx.debug['A']:
