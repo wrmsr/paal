@@ -54,10 +54,11 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     asdict,
     astuple,
 
-    replace,
-
-    dataclass,
     make_dataclass,
+
+    # Overwritten
+    replace,
+    dataclass,
 )
 
 
@@ -420,6 +421,70 @@ globals()['dataclass'] = _dataclass
 
 
 ##
+# `dataclasses.fields` and `dataclasses.replace` without their per-call work (each walks and checks every Field
+# object, in Python): the field names of a class are worked out once.
+
+
+class _FieldNames(ta.NamedTuple):
+    init: tuple[str, ...]  # the fields `__init__` takes
+    no_init: frozenset[str]  # the fields it does not (init=False)
+    all: tuple[str, ...]  # both, in order
+
+
+_FIELD_NAMES: dict[type, _FieldNames] = {}
+
+
+def _fields_of(cls: type) -> _FieldNames:
+    try:
+        return _FIELD_NAMES[cls]
+    except KeyError:
+        pass
+    init: list[str] = []
+    no_init: list[str] = []
+    names: list[str] = []
+    for f in cls.__dataclass_fields__.values():  # type: ignore[attr-defined]
+        kind = f._field_type  # noqa: SLF001
+        if kind is _FIELD_CLASSVAR:
+            continue
+        if kind is _FIELD_INITVAR:
+            raise TypeError(f'{cls.__qualname__} has an InitVar: not a record `replace` can copy')
+        names.append(f.name)
+        (init if f.init else no_init).append(f.name)
+    out = _FIELD_NAMES[cls] = _FieldNames(tuple(init), frozenset(no_init), tuple(names))
+    return out
+
+
+def field_names(cls: type) -> tuple[str, ...]:
+    """The names of a dataclass's fields, in order (`dataclasses.fields`, less the Field objects)."""
+
+    return _fields_of(cls).all
+
+
+def _replace(obj: T, /, **changes: ta.Any) -> T:
+    """`dataclasses.replace`: a new object of the same class, the named fields changed."""
+
+    cls = type(obj)
+    fields = _fields_of(cls)
+    if fields.no_init:
+        for name in changes:
+            if name in fields.no_init:
+                raise TypeError(f'field {name} is declared with init=False, it cannot be specified with replace()')
+    for name in fields.init:
+        if name not in changes:
+            changes[name] = getattr(obj, name)
+    return cls(**changes)
+
+
+def replace_(obj: T, /, **changes: ta.Any) -> T:
+    """Just `replace` but bypassing static checks for `obj` being a dataclass."""
+
+    return _replace(obj, **changes)
+
+
+globals()['replace'] = _replace
+
+
+##
 
 
 def shallow_astuple(o: ta.Any) -> tuple[ta.Any, ...]:
@@ -620,67 +685,3 @@ def dataclass_field_required(name: str) -> ta.Callable[[], ta.Any]:
     def inner() -> ta.NoReturn:
         raise DataclassFieldRequiredError(name)
     return inner
-
-
-##
-# `dataclasses.fields` and `dataclasses.replace` without their per-call work (each walks and checks every Field
-# object, in Python): the field names of a class are worked out once.
-
-
-class _FieldNames(ta.NamedTuple):
-    init: tuple[str, ...]  # the fields `__init__` takes
-    no_init: frozenset[str]  # the fields it does not (init=False)
-    all: tuple[str, ...]  # both, in order
-
-
-_FIELD_NAMES: dict[type, _FieldNames] = {}
-
-
-def _fields_of(cls: type) -> _FieldNames:
-    try:
-        return _FIELD_NAMES[cls]
-    except KeyError:
-        pass
-    init: list[str] = []
-    no_init: list[str] = []
-    names: list[str] = []
-    for f in cls.__dataclass_fields__.values():  # type: ignore[attr-defined]
-        kind = f._field_type  # noqa: SLF001
-        if kind is _FIELD_CLASSVAR:
-            continue
-        if kind is _FIELD_INITVAR:
-            raise TypeError(f'{cls.__qualname__} has an InitVar: not a record `replace` can copy')
-        names.append(f.name)
-        (init if f.init else no_init).append(f.name)
-    out = _FIELD_NAMES[cls] = _FieldNames(tuple(init), frozenset(no_init), tuple(names))
-    return out
-
-
-def field_names(cls: type) -> tuple[str, ...]:
-    """The names of a dataclass's fields, in order (`dataclasses.fields`, less the Field objects)."""
-
-    return _fields_of(cls).all
-
-
-def _replace(obj: T, /, **changes: ta.Any) -> T:
-    """`dataclasses.replace`: a new object of the same class, the named fields changed."""
-
-    cls = type(obj)
-    fields = _fields_of(cls)
-    if fields.no_init:
-        for name in changes:
-            if name in fields.no_init:
-                raise TypeError(f'field {name} is declared with init=False, it cannot be specified with replace()')
-    for name in fields.init:
-        if name not in changes:
-            changes[name] = getattr(obj, name)
-    return cls(**changes)
-
-
-def replace_(obj: T, /, **changes: ta.Any) -> T:
-    """Just `replace` but bypassing static checks for `obj` being a dataclass."""
-
-    return _replace(obj, **changes)
-
-
-globals()['replace'] = _replace
