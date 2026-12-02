@@ -133,7 +133,6 @@ class _ClassProcessor:
 
     def _field_assign(
             self,
-            frozen,
             name,
             value,
             self_name,
@@ -142,14 +141,13 @@ class _ClassProcessor:
         # simple assignment.
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
-        if frozen:
+        if self._params.frozen:
             return f'  __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
         return f'  {self_name}.{name} = {value}'
 
     def _field_init(
             self,
             f,
-            frozen,
             fn_globals,  # noqa
             self_name,
             slots,
@@ -203,7 +201,7 @@ class _ClassProcessor:
             return None
 
         # Now, actually generate the field assignment.
-        return self._field_assign(frozen, f.name, value, self_name)
+        return self._field_assign(f.name, value, self_name)
 
     def _init_param(self, f):
         # Return the __init__ parameter string for this field.  For example, the equivalent of 'x:int=3' (except instead
@@ -224,7 +222,6 @@ class _ClassProcessor:
             fields,
             std_fields,
             kw_only_fields,
-            frozen,
             has_post_init,
             self_name,
             func_builder,
@@ -254,7 +251,7 @@ class _ClassProcessor:
 
         body_lines = []
         for f in fields:
-            line = self._field_init(f, frozen, fn_locals, self_name, slots)
+            line = self._field_init(f, fn_locals, self_name, slots)
             # line is None means that this field doesn't require initialization (it's a pseudo-field).  Just skip it.
             if line:
                 body_lines.append(line)
@@ -457,7 +454,6 @@ class _ClassProcessor:
                 all_init_fields,
                 std_init_fields,
                 kw_only_init_fields,
-                self._params.frozen,
                 has_post_init,
                 # The name to use for the "self" param in __init__. Use "self" if possible.
                 '__dataclass_self__' if 'self' in fields else 'self',
@@ -569,7 +565,12 @@ class _ClassProcessor:
         if self._params.weakref_slot and not self._params.slots:
             raise TypeError('weakref_slot is True but slots is False')
         if self._params.slots:
-            ret_cls = _add_slots(ret_cls, self._params.frozen, self._params.weakref_slot, fields)
+            ret_cls = _add_slots(
+                ret_cls,
+                self._params.frozen,
+                self._params.weakref_slot,
+                fields,
+            )
 
         abc.update_abstractmethods(ret_cls)
 
