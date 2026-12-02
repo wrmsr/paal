@@ -296,7 +296,7 @@ class Inliner:
                 self._lf.guard_type(callee, types.MethodType, m_ver, gstate)
                 im_func = self._lf.emit_at(LoadField(args=[callee], offset=_METHOD_FUNC, valid_offset=0, state=gstate))
                 self._lf.emit_at(GuardIs(
-                    args=[im_func], obj=fn, state=dc.dc.replace(gstate, drops=(*gstate.drops, im_func)),
+                    args=[im_func], obj=fn, state=dc.replace(gstate, drops=(*gstate.drops, im_func)),
                 ))
                 self._lf.pin(fn)
                 self._lf.emit_at(Close(args=[im_func]))
