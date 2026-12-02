@@ -55,10 +55,6 @@ dep-freeze: venv
 build: venv
 	${PYTHON} setup.py build_ext --inplace
 
-.PHONY: gen-opinfo
-gen-opinfo: venv
-	${PYTHON} -m paal.opinfo._gen
-
 
 ### Fix & Check
 
@@ -106,6 +102,16 @@ ruff-stats: venv
 .PHONY: mypy
 mypy: venv
 	${PYTHON} -m mypy ${SRCS}
+
+
+### Gen
+
+.PHONY: gen
+gen:
+
+.PHONY: gen-opinfo
+gen-opinfo: venv
+	${PYTHON} -m paal.opinfo._gen
 
 
 ### Test
