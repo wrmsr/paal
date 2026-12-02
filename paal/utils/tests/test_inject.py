@@ -4,11 +4,7 @@ import unittest
 
 from .. import contextual as cxl
 from .. import dataclasses as dc
-from ..inject import ContextvarInjectorScope
-from ..inject import CyclicDependencyInjectorKeyError
-from ..inject import ExclusiveInjectorScope
-from ..inject import build_injection_kwargs_target
-from ..inject import inj
+from .. import inject as inj
 from ..typing import AnyFunc
 
 
@@ -214,7 +210,7 @@ class TestInspect(unittest.TestCase):
         a: 'TestInspect.A'
 
     def test_build_injection_kwargs_target(self):
-        kwt = build_injection_kwargs_target(TestInspect.B)
+        kwt = inj.build_kwargs_target(TestInspect.B)
         [kw] = kwt.kwargs
         self.assertEqual(kw.name,'a')
         self.assertIs(kw.key.cls_, TestInspect.A)
@@ -297,7 +293,7 @@ class TestRecursion(unittest.TestCase):
             inj.bind(TestRecursion.Foo),
             inj.bind(TestRecursion.Bar),
         )
-        with self.assertRaises(CyclicDependencyInjectorKeyError):
+        with self.assertRaises(inj.CyclicDependencyKeyError):
             i.provide(TestRecursion.Foo)
 
 
@@ -319,7 +315,7 @@ class TestEager(unittest.TestCase):
 
 class TestScopes(unittest.TestCase):
     def test_scopes(self):
-        class Ss(ExclusiveInjectorScope):
+        class Ss(inj.ExclusiveScope):
             pass
         i = inj.create_injector(
             inj.bind_scope(Ss),
@@ -333,7 +329,7 @@ class TestScopes(unittest.TestCase):
             self.assertEqual(i[float], 4.2)
 
     def test_seedless_scopes(self):
-        class Ss(ExclusiveInjectorScope):
+        class Ss(inj.ExclusiveScope):
             pass
         i = inj.create_injector(
             inj.bind_scope(Ss),
@@ -343,7 +339,7 @@ class TestScopes(unittest.TestCase):
             with i[Ss].enter({}):
                 self.assertEqual(i[int], 420)
 
-        class Cs(ContextvarInjectorScope):
+        class Cs(inj.ContextvarScope):
             pass
         i2 = inj.create_injector(
             inj.bind_scope(Cs),
@@ -353,7 +349,7 @@ class TestScopes(unittest.TestCase):
             self.assertEqual(i2[str], 'x')
 
     def test_cv_scopes(self):
-        class Ss(ContextvarInjectorScope):
+        class Ss(inj.ContextvarScope):
             pass
         i = inj.create_injector(
             inj.bind_scope(Ss),
