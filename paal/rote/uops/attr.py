@@ -25,6 +25,7 @@ def form_cache(s: Site, uop_name: str, cache_name: str) -> Temp:
             for c in part.caches:
                 if c.name == cache_name:
                     return s.cache(c)
+
     raise KeyError(f'{s.form.name}: no cache entry {uop_name}.{cache_name}')
 
 

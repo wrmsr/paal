@@ -21,6 +21,7 @@ def ensure_loaded() -> StubRegistry:
     global _LOADED
     if _LOADED:
         return STUBS
+
     with _LOAD_LOCK:
         if not _LOADED:
             from . import builtins as ll_builtins  # noqa: PLC0415
@@ -40,6 +41,7 @@ def ensure_loaded() -> StubRegistry:
             calls.register(STUBS)
             ll_builtins.register(STUBS)
             _LOADED = True
+
     return STUBS
 
 

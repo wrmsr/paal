@@ -86,7 +86,9 @@ def families() -> ta.Mapping[str, Family]:
                 first.caches[0].size == 1
         ):
             continue
+
         out[fam.name] = Family(fam.name, _opcode_of(fam.name), head.size - 1, tuple(m.name for m in fam.members))
+
     return out
 
 
@@ -97,21 +99,27 @@ def forms() -> ta.Mapping[str, Form]:
     for fam in a.families.values():
         if fam.name not in families():
             continue
+
         for member in fam.members:
             unit = 1
             parts: list[Part] = []
             for part in member.parts:
                 if isinstance(part, Skip):
                     unit += part.size
+
                 elif isinstance(part, Uop):
                     caches = []
                     for c in part.caches:
                         caches.append(CacheOperand(c.name, c.size, unit))
                         unit += c.size
+
                     parts.append(Part(part.name, tuple(caches)))
+
                 else:  # (Flush, Label: nothing of an instruction's lowering)
                     pass
+
             out[member.name] = Form(member.name, fam.name, _opcode_of(member.name), tuple(parts), member.size - 1)
+
     return out
 
 
@@ -128,6 +136,7 @@ def uop(name: str) -> Uop:
         whole = uops.get(name[1:])
         if whole is not None and whole.name == name:
             found = whole
+
     if found is None:
         raise KeyError(name)
     return found
@@ -167,9 +176,11 @@ def _main(argv: ta.Sequence[str]) -> None:
             for part in f.parts:
                 caches = ' '.join(f'{c.name}/{c.size}@{c.unit}' for c in part.caches)
                 print(f'    {part.uop}  {caches}')
+
         elif name in families():
             fam = families()[name]
             print(f'family {fam.name}: {" ".join(fam.members)}')
+
         else:
             u = uop(name)
             ins = ', '.join(i.name + (f'[{i.size}]' if i.size else '') for i in u.stack.inputs)

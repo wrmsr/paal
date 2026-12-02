@@ -85,9 +85,11 @@ def _exact_args(s: Site, total: int) -> bool | None:
     if s.oparg == total:
         s.exit_unless(s.b.sr_is_null(s.peek(s.oparg)))
         return True
+
     if s.oparg == total - 1:
         s.exit_if(s.b.sr_is_null(s.peek(s.oparg)))
         return False
+
     return None
 
 
@@ -235,6 +237,7 @@ def _after_call(s: Site, before: Value) -> None:
         s.error_if_null(res)
         s.b.jnz(s.b.cmp('ceql', res, 2, ty=Ty.W), leave, cont)
         s.b.block(leave)
+
     s.lo.exit_to_ceval(_after(s))
     s.b.block(cont)
 
@@ -266,6 +269,7 @@ def _call_method_descriptor_o(s: Site) -> None:
     if null_self is None:
         _never(s)
         return
+
     method = s.obj(s.peek(s.oparg + 1))
     meth = _method_def(s, method)
     _guard_flags(s, meth, L.meth_o)
@@ -287,6 +291,7 @@ def _method_descriptor_fast(s: Site, *, keywords: bool) -> None:
     if 1 + s.oparg > _MAX_ARGS:
         _never(s)
         return
+
     a = _arguments(s)
     if not s.oparg:
         s.exit_if(a.null)  # EXIT_IF(total_args == 0)
@@ -321,6 +326,7 @@ def _call_method_descriptor_noargs(s: Site) -> None:
     if null_self is None:
         _never(s)
         return
+
     method = s.obj(s.peek(s.oparg + 1))
     meth = _method_def(s, method)
     self_o = s.obj(s.peek(0))  # args[0]: self_or_null, or the one argument
@@ -361,6 +367,7 @@ def _call_builtin_o(s: Site) -> None:
     if null_self is None:
         _never(s)
         return
+
     builtin = _builtin(s, s.obj(s.peek(s.oparg + 1)))
     _guard_flags(s, builtin.ml, L.meth_o)
     s.exit_if(_reached_recursion_limit(s))
@@ -379,6 +386,7 @@ def _builtin_fast(s: Site, *, keywords: bool) -> None:
     if 1 + s.oparg > _MAX_ARGS:
         _never(s)
         return
+
     a = _arguments(s)
     builtin = _builtin(s, s.obj(s.peek(s.oparg + 1)))
     _guard_flags(s, builtin.ml, L.meth_fastcall | (L.meth_keywords if keywords else 0))
@@ -418,6 +426,7 @@ def _call_list_append(s: Site) -> None:
     if s.oparg != 1:
         _never(s)
         return
+
     callable_, self_, arg = s.peek(2), s.peek(1), s.peek(0)
     s.exit_if(s.b.cmp('cnel', s.obj(callable_), _callable_cache(s, L.interp_callable_list_append_offset), ty=Ty.W))
     s.exit_if(s.b.sr_is_null(self_))
@@ -458,6 +467,7 @@ def _call_len(s: Site) -> None:
     if s.oparg != 1:
         _never(s)
         return
+
     arg = s.peek(0)
     before = _instrumentation(s)
     s.sync()
@@ -478,6 +488,7 @@ def _call_isinstance(s: Site) -> None:
     if null_self is None:
         _never(s)
         return
+
     _guard_callable(s, _callable_cache(s, L.interp_callable_isinstance_offset))
     cls_o = s.obj(s.peek(0))
     inst_o = s.obj(s.peek(1))  # arguments[0]: self_or_null, or the first of two arguments
@@ -504,6 +515,7 @@ def _call_type_1(s: Site) -> None:
     if s.oparg != 1:
         _never(s)
         return
+
     s.sync()  # (closing the argument can run anything)
     arg = s.pop()
     s.pop()
@@ -528,6 +540,7 @@ def _call_type_of_1(s: Site, sym: str) -> None:
     if s.oparg != 1:
         _never(s)
         return
+
     arg = s.peek(0)
     before = _instrumentation(s)
     s.sync()
@@ -559,6 +572,7 @@ def _call_builtin_class(s: Site) -> None:
     if 1 + s.oparg > _MAX_ARGS:
         _never(s)
         return
+
     tp = s.obj(s.peek(s.oparg + 1))
     flags = s.b.load(s.b.add(s.type_of(tp), L.type_flags_offset), ty=Ty.L)
     s.exit_if(s.b.cmp('ceql', s.b.and_(flags, L.tpflags_type_subclass), 0, ty=Ty.W))  # !PyType_Check(callable_o)

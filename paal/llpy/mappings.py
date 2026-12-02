@@ -190,10 +190,13 @@ def dictkeys_set_index(keys: ptr, i: u64, ix: i64) -> None:
     base: ptr = keys + DICTKEYS_INDICES_OFF
     if log2size < 8:
         store_i8(base, i64(i), i8(ix))
+
     elif log2size < 16:
         store_i16(base, i64(i) * 2, i16(ix))
+
     elif log2size < 32:
         store_i32(base, i64(i) * 4, i32(ix))
+
     else:
         store_i64(base, i64(i) * 8, ix)
 
@@ -226,6 +229,7 @@ def is_identity_key(obj: ptr) -> bool_:
             and t.tp_richcompare == TYPE_TP_RICHCOMPARE
     ):
         return True
+
     return t.tp_hash == BASEOBJECT_TP_HASH and t.tp_richcompare == BASEOBJECT_TP_RICHCOMPARE
 
 
@@ -268,6 +272,7 @@ def ll_is_pure_key_tuple_d2(key: ptr) -> i32:
         if not is_pure_key_leaf(t.ob_item[i]):
             return 0
         i += 1
+
     return 1
 
 
@@ -283,7 +288,9 @@ def ll_is_pure_key_tuple_d1(key: ptr) -> i32:
         if not is_pure_key_leaf(el):
             if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d2, el) == 0:
                 return 0
+
         i += 1
+
     return 1
 
 
@@ -299,7 +306,9 @@ def ll_is_pure_key_tuple(key: ptr) -> i32:
         if not is_pure_key_leaf(el):
             if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d1, el) == 0:
                 return 0
+
         i += 1
+
     return 1
 
 
@@ -327,11 +336,13 @@ def compact_int_hash_fast(key: ptr) -> i64:
     nd: u64 = tag >> LONG_NON_SIZE_BITS
     if nd == 0:
         return 0
+
     if nd == 1:
         d0: i64 = i64(v.ob_digit[0])
         if (tag & LONG_SIGN_MASK) == 2:
             return -2 if d0 == 1 else -d0
         return d0
+
     return cpy.PyObject_Hash(key)
 
 
@@ -342,20 +353,25 @@ def pure_key_hash_any(key: ptr, out_hash: ptr, out_is_str: ptr) -> bool_:
         store_i32(out_is_str, 1)
         store_i64(out_hash, str_hash_fast(key))
         return True
+
     store_i32(out_is_str, 0)
     if tp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
         store_i64(out_hash, compact_int_hash_fast(key))
         return True
+
     if tp == BYTES_TYPE_ADDR or key == NONE_ADDR or is_plain_int_key(key) or is_identity_key(key):
         store_i64(out_hash, cpy.PyObject_Hash(key))
         return True
+
     if tp == TUPLE_TYPE_ADDR and stub_call(ll_is_pure_key_tuple, key) != 0:
         h: i64 = call_ptr(TUPLE_TP_HASH, i64, (ptr, key))
         if unlikely(h == -1):
             cpy.PyErr_Clear()
             return False
+
         store_i64(out_hash, h)
         return True
+
     return False
 
 
@@ -383,9 +399,11 @@ def pure_key_equal_non_tuple(a: ptr, b: ptr) -> i32:
             BYTEARRAY_TYPE_ADDR,
         ):
             return 0
+
         if is_plain_int_key(other) or is_identity_eq(other):
             return 0
         return -1
+
     ta: ptr = PyObj(a).ob_type
     tb: ptr = PyObj(b).ob_type
     a_str: bool_ = ta == UNICODE_TYPE_ADDR
@@ -401,6 +419,7 @@ def pure_key_equal_non_tuple(a: ptr, b: ptr) -> i32:
         if nb == 0:
             return 1
         return 1 if cpy.memcmp(a + BYTES_SVAL_OFF, b + BYTES_SVAL_OFF, u64(nb)) == 0 else 0
+
     a_int: bool_ = is_plain_int_key(a)
     b_int: bool_ = is_plain_int_key(b)
     if a_int and b_int:
@@ -415,6 +434,7 @@ def pure_key_equal_non_tuple(a: ptr, b: ptr) -> i32:
         if r != NULL:
             cpy.Py_DecRef(r)
         return eq
+
     a_pure: bool_ = a_str or a_bytes or a_int or ta == TUPLE_TYPE_ADDR or is_identity_eq(a)
     b_pure: bool_ = b_str or b_bytes or b_int or tb == TUPLE_TYPE_ADDR or is_identity_eq(b)
     if a_pure and b_pure:
@@ -435,6 +455,7 @@ def ll_pure_key_equal_d3(a: ptr, b: ptr) -> i32:
 def ll_pure_key_equal_d2(a: ptr, b: ptr) -> i32:
     if a == b:
         return 1
+
     if PyObj(a).ob_type == TUPLE_TYPE_ADDR and PyObj(b).ob_type == TUPLE_TYPE_ADDR:
         ta = PyTuple(a)
         tb = PyTuple(b)
@@ -447,7 +468,9 @@ def ll_pure_key_equal_d2(a: ptr, b: ptr) -> i32:
             if eq != 1:
                 return eq
             i += 1
+
         return 1
+
     return pure_key_equal_non_tuple(a, b)
 
 
@@ -455,6 +478,7 @@ def ll_pure_key_equal_d2(a: ptr, b: ptr) -> i32:
 def ll_pure_key_equal_d1(a: ptr, b: ptr) -> i32:
     if a == b:
         return 1
+
     if PyObj(a).ob_type == TUPLE_TYPE_ADDR and PyObj(b).ob_type == TUPLE_TYPE_ADDR:
         ta = PyTuple(a)
         tb = PyTuple(b)
@@ -467,7 +491,9 @@ def ll_pure_key_equal_d1(a: ptr, b: ptr) -> i32:
             if eq != 1:
                 return eq
             i += 1
+
         return 1
+
     return pure_key_equal_non_tuple(a, b)
 
 
@@ -475,6 +501,7 @@ def ll_pure_key_equal_d1(a: ptr, b: ptr) -> i32:
 def ll_pure_key_equal_slow(a: ptr, b: ptr) -> i32:
     if a == b:
         return 1
+
     if PyObj(a).ob_type == TUPLE_TYPE_ADDR and PyObj(b).ob_type == TUPLE_TYPE_ADDR:
         ta = PyTuple(a)
         tb = PyTuple(b)
@@ -487,7 +514,9 @@ def ll_pure_key_equal_slow(a: ptr, b: ptr) -> i32:
             if eq != 1:
                 return eq
             i += 1
+
         return 1
+
     return pure_key_equal_non_tuple(a, b)
 
 
@@ -499,6 +528,7 @@ def pure_key_equal(a: ptr, b: ptr) -> i32:
     tb: ptr = PyObj(b).ob_type
     if ta == UNICODE_TYPE_ADDR and tb == UNICODE_TYPE_ADDR:
         return cpy.PyUnicode_Equal(a, b)
+
     if ta in (INT_TYPE_ADDR, BOOL_TYPE_ADDR) and tb in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
         la = PyLong(a)
         lb = PyLong(b)
@@ -510,6 +540,7 @@ def pure_key_equal(a: ptr, b: ptr) -> i32:
                 if ((taga & LONG_SIGN_MASK) == (tagb & LONG_SIGN_MASK) and la.ob_digit[0] == lb.ob_digit[0])
                 else 0
             )
+
     return stub_call(ll_pure_key_equal_slow, a, b)
 
 
@@ -517,6 +548,7 @@ def pure_key_equal(a: ptr, b: ptr) -> i32:
 def pure_key_equal_k(key_kind: i32, a: ptr, b: ptr) -> i32:
     if a == b:
         return 1
+
     if key_kind == KEY_INT:
         ta: ptr = PyObj(a).ob_type
         if ta in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
@@ -530,11 +562,14 @@ def pure_key_equal_k(key_kind: i32, a: ptr, b: ptr) -> i32:
                     if ((taga & LONG_SIGN_MASK) == (tagb & LONG_SIGN_MASK) and la.ob_digit[0] == lb.ob_digit[0])
                     else 0
                 )
+
         return stub_call(ll_pure_key_equal_slow, a, b)
+
     if key_kind == KEY_STR:
         if PyObj(a).ob_type == UNICODE_TYPE_ADDR:
             return cpy.PyUnicode_Equal(a, b)
         return stub_call(ll_pure_key_equal_slow, a, b)
+
     return pure_key_equal(a, b)
 
 
@@ -557,6 +592,7 @@ def paal_tuple_eq(a: ptr, b: ptr) -> i32:
         if eq <= 0:
             return eq
         i += 1
+
     return 1
 
 
@@ -596,6 +632,7 @@ def dict_probe_unicode_owned(
             match: bool_ = ek == key
             if not match and ek != NULL and PyUnicode(ek).hash == h:
                 match = cpy.PyUnicode_Equal(ek, key) != 0
+
             if match:
                 v: ptr = load_ptr(values, DICTVALUES_VALUES_OFF + ix * 8) if values != NULL else load_ptr(
                     ep, DICT_UNICODE_ENTRY_VAL_OFF,
@@ -604,10 +641,14 @@ def dict_probe_unicode_owned(
                     if out_val != NULL:
                         incref(v, tid)
                         store_ptr(out_val, v)
+
                     return 1
+
                 return 0
+
         elif ix == DKIX_EMPTY:
             return 0
+
         perturb >>= 5
         i = mask & (i * 5 + perturb + 1)
 
@@ -629,8 +670,11 @@ def dict_probe_general_owned(key_kind: i32, keys: ptr, key: ptr, h: i64, out_val
                     if out_val != NULL:
                         incref(v0, tid)
                         store_ptr(out_val, v0)
+
                     return 1
+
                 return 0
+
             if load_i64(ep, DICT_KEY_ENTRY_HASH_OFF) == h and ek != NULL:
                 eq: i32 = pure_key_equal_k(key_kind, ek, key)
                 if eq == 1:
@@ -639,12 +683,17 @@ def dict_probe_general_owned(key_kind: i32, keys: ptr, key: ptr, h: i64, out_val
                         if out_val != NULL:
                             incref(v1, tid)
                             store_ptr(out_val, v1)
+
                         return 1
+
                     return 0
+
                 if eq < 0:
                     return -1
+
         elif ix == DKIX_EMPTY:
             return 0
+
         perturb >>= 5
         i = mask & (i * 5 + perturb + 1)
 
@@ -670,6 +719,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                 match: bool_ = False
                 if ek == key:
                     match = True
+
                 elif ek != NULL:
                     if PyObj(ek).ob_ref_local == IMMORTAL_LOCAL:
                         match = PyUnicode(ek).hash == h and cpy.PyUnicode_Equal(ek, key) != 0
@@ -679,6 +729,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                             return -2
                         match = PyUnicode(taken_k).hash == h and cpy.PyUnicode_Equal(taken_k, key) != 0
                         decref(taken_k, tid)
+
                 if match:
                     vslot: ptr = ep + DICT_UNICODE_ENTRY_VAL_OFF
                     if out_val != NULL:
@@ -692,18 +743,24 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                                     and dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
                             ):
                                 return 0
+
                             return -2
+
                         if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                             decref(v, tid)
                             return -2
+
                         store_ptr(out_val, v)
                         return 1
+
                     vcheck: ptr = atomic_load_ptr_acquire(vslot)
                     if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                         return -2
                     return 1 if vcheck != NULL else 0
+
             elif ix == DKIX_EMPTY:
                 return 0 if dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF) else -2
+
             perturb >>= 5
             i = mask & (i * 5 + perturb + 1)
 
@@ -721,6 +778,7 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                 gmatch: bool_ = False
                 if gek == key:
                     gmatch = True
+
                 elif gek != NULL and load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) == h:
                     eq: i32 = 0
                     if PyObj(gek).ob_ref_local == IMMORTAL_LOCAL:
@@ -731,9 +789,11 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                             return -2
                         eq = pure_key_equal(gtaken_k, key)
                         decref(gtaken_k, tid)
+
                     if eq < 0:
                         return -1
                     gmatch = eq == 1
+
                 if gmatch:
                     gvslot: ptr = gep + DICT_KEY_ENTRY_VAL_OFF
                     if out_val != NULL:
@@ -747,18 +807,24 @@ def ll_dict_probe_shared(mp_ptr: ptr, key: ptr, h: i64, is_str: i32, out_val: pt
                                     and dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)
                             ):
                                 return 0
+
                             return -2
+
                         if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                             decref(gv, tid)
                             return -2
+
                         store_ptr(out_val, gv)
                         return 1
+
                     gvcheck: ptr = atomic_load_ptr_acquire(gvslot)
                     if unlikely(dk != atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF)):
                         return -2
                     return 1 if gvcheck != NULL else 0
+
             elif gix == DKIX_EMPTY:
                 return 0 if dk == atomic_load_ptr_acquire(mp_ptr + DICT_KEYS_OFF) else -2
+
             gperturb >>= 5
             gi = gmask & (gi * 5 + gperturb + 1)
 
@@ -787,17 +853,22 @@ def ll_dict_probe_locked(dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: 
                 rc: i32 = cpy.PyDict_GetItemRef_KnownHash_LockHeld(dict_obj, key, h, found_buf)
                 if rc == 1:
                     status = 1
+
                 elif rc == 0:
                     status = 0
+
         elif kind == DICT_KEYS_GENERAL:
             status = dict_probe_general_owned(KEY_ANY, keys, key, h, found_buf, tid)
+
     mutex_unlock(dict_obj)
     if status == 1:
         found: ptr = load_ptr(found_buf)
         if out_val != NULL:
             store_ptr(out_val, found)
+
         elif found != NULL:
             decref(found, tid)
+
     return status
 
 
@@ -813,18 +884,22 @@ def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: 
             if is_str == 0:
                 return 0
             return dict_probe_unicode_owned(keys, NULL, key, h, out_val, tid)
+
         if kind == DICT_KEYS_SPLIT:
             if is_str == 0:
                 return 0
             vals: ptr = mp.ma_values
             if vals != NULL:
                 return dict_probe_unicode_owned(keys, vals, key, h, out_val, tid)
+
         elif kind == DICT_KEYS_GENERAL:
             return dict_probe_general_owned(key_kind, keys, key, h, out_val, tid)
+
     elif (mp.ob_gc_bits & GC_BITS_SHARED) != 0:
         rc: i32 = stub_call(ll_dict_probe_shared, dict_obj, key, h, is_str, out_val, tid)
         if rc != -2:
             return rc
+
     return stub_call(ll_dict_probe_locked, dict_obj, key, h, is_str, out_val, tid)
 
 
@@ -834,14 +909,17 @@ def ll_dict_get_exact(key_kind: i32, dict_obj: ptr, key: ptr, tid: u64) -> ptr:
     rc: i32 = 0
     if key_kind == KEY_STR:
         rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+
     elif key_kind == KEY_INT:
         rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return NULL
         rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
     return load_ptr(vbuf) if rc == 1 else NULL
 
 
@@ -858,14 +936,17 @@ def ll_dict_get_status(key_kind: i32, dict_obj: ptr, key: ptr, tid: u64) -> ptr:
     rc: i32 = 0
     if key_kind == KEY_STR:
         rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+
     elif key_kind == KEY_INT:
         rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return ptr(1)
         rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
     if rc == 1:
         return load_ptr(vbuf)
     if rc == 0:
@@ -890,19 +971,24 @@ def ll_dict_get_default(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, ti
     rc: i32 = 0
     if key_kind == KEY_STR:
         rc = dict_probe_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, vbuf, tid)
+
     elif key_kind == KEY_INT:
         rc = dict_probe_dispatch(KEY_INT, dict_obj, key, compact_int_hash_fast(key), 0, vbuf, tid)
+
     else:
         hbuf: ptr = stack_alloc(8)
         sbuf: ptr = stack_alloc(4)
         if unlikely(not pure_key_hash_any(key, hbuf, sbuf)):
             return NULL
         rc = dict_probe_dispatch(KEY_ANY, dict_obj, key, load_i64(hbuf), load_i32(sbuf), vbuf, tid)
+
     if rc == 1:
         return load_ptr(vbuf)
+
     if rc == 0:
         incref(default, tid)
         return default
+
     return NULL
 
 
@@ -912,9 +998,11 @@ def ll_dict_get_default_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, defau
     rc: i32 = dict_probe_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, vbuf, tid)
     if rc == 1:
         return load_ptr(vbuf)
+
     if rc == 0:
         incref(default, tid)
         return default
+
     return NULL
 
 
@@ -941,10 +1029,12 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
     mp = PyDict(dict_obj)
     if unlikely((mp.ma_watcher_tag & DICT_WATCHER_MASK) != 0 or mp.ma_values != NULL):
         return NULL
+
     if mp.ma_used == 0:
         if default != NULL:
             incref(default, tid)
         return default
+
     keys: ptr = mp.ma_keys
     dk = PyDictKeys(keys)
     if unlikely(dk.dk_refcnt != 1):
@@ -955,6 +1045,7 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
             if default != NULL:
                 incref(default, tid)
             return default
+
         mask: u64 = (u64(1) << u64(dk.dk_log2_size)) - 1
         perturb: u64 = u64(h)
         i: u64 = perturb & mask
@@ -967,12 +1058,14 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                 match: bool_ = ek == key
                 if not match and ek != NULL and PyUnicode(ek).hash == h:
                     match = cpy.PyUnicode_Equal(ek, key) != 0
+
                 if match:
                     old_v: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF)
                     if old_v == NULL:
                         if default != NULL:
                             incref(default, tid)
                         return default
+
                     dictkeys_set_index(keys, i, DKIX_DUMMY)
                     store_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF, NULL)
                     store_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF, NULL)
@@ -980,10 +1073,12 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                     dk.dk_version = u32(0)
                     decref(ek, tid)
                     return old_v
+
             elif ix == DKIX_EMPTY:
                 if default != NULL:
                     incref(default, tid)
                 return default
+
             perturb >>= 5
             i = mask & (i * 5 + perturb + 1)
 
@@ -1003,12 +1098,14 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                     if eq < 0:
                         return NULL
                     gmatch = eq == 1
+
                 if gmatch:
                     gold_v: ptr = load_ptr(gep, DICT_KEY_ENTRY_VAL_OFF)
                     if gold_v == NULL:
                         if default != NULL:
                             incref(default, tid)
                         return default
+
                     if gek != key and not is_nofin_pure(gek):
                         return NULL
                     dictkeys_set_index(keys, gi, DKIX_DUMMY)
@@ -1018,12 +1115,15 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                     dk.dk_version = u32(0)
                     decref(gek, tid)
                     return gold_v
+
             elif gix == DKIX_EMPTY:
                 if default != NULL:
                     incref(default, tid)
                 return default
+
             gperturb >>= 5
             gi = gmask & (gi * 5 + gperturb + 1)
+
     return NULL
 
 
@@ -1091,6 +1191,7 @@ def dict_store_probe_combined(
                 match: bool_ = ek == key
                 if not match and ek != NULL and PyUnicode(ek).hash == h:
                     match = cpy.PyUnicode_Equal(ek, key) != 0
+
                 if match:
                     old_v: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF)
                     new_v: ptr = sr_as_obj_steal(value_bits, tid)
@@ -1098,11 +1199,13 @@ def dict_store_probe_combined(
                         atomic_store_ptr_release(ep + DICT_UNICODE_ENTRY_VAL_OFF, new_v)
                     else:
                         store_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF, new_v)
+
                     if old_v == NULL:
                         mp.ma_used = mp.ma_used + 1
                     dk.dk_version = u32(0)
                     store_sr(old_out, sr_steal(old_v) if old_v != NULL else STACKREF_NULL)
                     return 1
+
             elif ix == DKIX_EMPTY:
                 if not shared_locked and dk.dk_usable > 0:
                     slot: u64 = first_dummy if first_dummy != U64_MAX else i
@@ -1118,9 +1221,12 @@ def dict_store_probe_combined(
                     mp.ma_used = mp.ma_used + 1
                     store_sr(old_out, STACKREF_NULL)
                     return 1
+
                 return 2
+
             elif ix == DKIX_DUMMY and first_dummy == U64_MAX:
                 first_dummy = i
+
             perturb >>= 5
             i = mask & (i * 5 + perturb + 1)
 
@@ -1141,6 +1247,7 @@ def dict_store_probe_combined(
                     if eq < 0:
                         return 0
                     gmatch = eq == 1
+
                 if gmatch:
                     gold_v: ptr = load_ptr(gep, DICT_KEY_ENTRY_VAL_OFF)
                     gnew_v: ptr = sr_as_obj_steal(value_bits, tid)
@@ -1148,11 +1255,13 @@ def dict_store_probe_combined(
                         atomic_store_ptr_release(gep + DICT_KEY_ENTRY_VAL_OFF, gnew_v)
                     else:
                         store_ptr(gep, DICT_KEY_ENTRY_VAL_OFF, gnew_v)
+
                     if gold_v == NULL:
                         mp.ma_used = mp.ma_used + 1
                     dk.dk_version = u32(0)
                     store_sr(old_out, sr_steal(gold_v) if gold_v != NULL else STACKREF_NULL)
                     return 1
+
             elif gix == DKIX_EMPTY:
                 if not shared_locked and dk.dk_usable > 0:
                     gslot: u64 = gfirst_dummy if gfirst_dummy != U64_MAX else gi
@@ -1169,11 +1278,15 @@ def dict_store_probe_combined(
                     mp.ma_used = mp.ma_used + 1
                     store_sr(old_out, STACKREF_NULL)
                     return 1
+
                 return 2
+
             elif gix == DKIX_DUMMY and gfirst_dummy == U64_MAX:
                 gfirst_dummy = gi
+
             gperturb >>= 5
             gi = gmask & (gi * 5 + gperturb + 1)
+
     return 0
 
 
@@ -1193,10 +1306,12 @@ def ll_dict_store_shared(
     if unlikely((mp.ma_watcher_tag & DICT_WATCHER_MASK) != 0 or mp.ma_values != NULL):
         mutex_unlock(dict_obj)
         return 0
+
     rc: i32 = dict_store_probe_combined(KEY_ANY, dict_obj, mp.ma_keys, key, h, is_str, value_bits, True, old_out, tid)
     if rc == 1:
         mutex_unlock(dict_obj)
         return 1
+
     if rc == 2:
         val_obj: ptr = sr_as_obj_borrow(value_bits)
         set_rc: i32 = cpy.PyDict_SetItem_KnownHash_LockHeld(dict_obj, key, val_obj, h)
@@ -1204,9 +1319,11 @@ def ll_dict_store_shared(
         if unlikely(set_rc < 0):
             cpy.PyErr_Clear()
             return 0
+
         sr_close(value_bits, tid)
         store_sr(old_out, STACKREF_NULL)
         return 1
+
     mutex_unlock(dict_obj)
     return 0
 
@@ -1231,15 +1348,19 @@ def dict_store_dispatch(
         )
         if rc == 1:
             return 1
+
         if rc == 2:
             val_obj: ptr = sr_as_obj_borrow(value_bits)
             if unlikely(cpy.PyDict_SetItem_KnownHash(dict_obj, key, val_obj, h) < 0):
                 cpy.PyErr_Clear()
                 return 0
+
             sr_close(value_bits, tid)
             store_sr(old_out, STACKREF_NULL)
             return 1
+
         return 0
+
     return stub_call(ll_dict_store_shared, dict_obj, key, h, is_str, value_bits, old_out, tid)
 
 
@@ -1293,6 +1414,7 @@ def set_all_nofin_pure(so_ptr: ptr) -> bool_:
         if k != NULL and k != SET_DUMMY_ADDR and not is_nofin_pure(k):
             return False
         i += 1
+
     return True
 
 
@@ -1312,22 +1434,27 @@ def set_probe_owned_kh(key_kind: i32, so_ptr: ptr, key: ptr, h: i64, hit_out: pt
             ek: ptr = load_ptr(entry, SETENTRY_KEY_OFF)
             if ek == NULL:
                 return 0
+
             if ek == key:
                 if hit_out != NULL:
                     store_ptr(hit_out, entry)
                 return 1
+
             if ek != SET_DUMMY_ADDR and load_i64(entry, SETENTRY_HASH_OFF) == h:
                 eq: i32 = pure_key_equal_k(key_kind, ek, key)
                 if eq == 1:
                     if hit_out != NULL:
                         store_ptr(hit_out, entry)
                     return 1
+
                 if eq < 0:
                     return -1
+
             if probes == 0:
                 break
             probes -= 1
             entry += SETENTRY_SIZE
+
         perturb >>= 5
         i = (i * 5 + 1 + perturb) & mask
 
@@ -1352,6 +1479,7 @@ def set_add_owned_kh(so_ptr: ptr, key: ptr, h: i64, tid: u64) -> i32:
                     store_i64(freeslot, SETENTRY_HASH_OFF, h)
                     so.used = so.used + 1
                     return 1
+
                 if u64(so.fill) * 5 < mask * 3:
                     incref(key, tid)
                     store_ptr(entry, SETENTRY_KEY_OFF, key)
@@ -1359,25 +1487,32 @@ def set_add_owned_kh(so_ptr: ptr, key: ptr, h: i64, tid: u64) -> i32:
                     so.fill = so.fill + 1
                     so.used = so.used + 1
                     return 1
+
                 if unlikely(cpy.PySet_Add(so_ptr, key) < 0):
                     cpy.PyErr_Clear()
                     return 0
+
                 return 1
+
             if ek == key:
                 return 1
+
             if ek == SET_DUMMY_ADDR:
                 if freeslot == NULL:
                     freeslot = entry
+
             elif load_i64(entry, SETENTRY_HASH_OFF) == h:
                 eq: i32 = pure_key_equal(ek, key)
                 if eq == 1:
                     return 1
                 if eq < 0:
                     return 0
+
             if probes == 0:
                 break
             probes -= 1
             entry += SETENTRY_SIZE
+
         perturb >>= 5
         i = (i * 5 + 1 + perturb) & mask
 
@@ -1395,6 +1530,7 @@ def ll_set_probe_pure(anyset: ptr, key: ptr, tid: u64) -> i32:
     if need_lock:
         if unlikely(not mutex_trylock(anyset)):
             return -1
+
     status: i32 = set_probe_owned_kh(KEY_ANY, anyset, key, h, NULL)
     if need_lock:
         mutex_unlock(anyset)
@@ -1408,6 +1544,7 @@ def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i
     if not owned:
         if unlikely(not mutex_trylock(s_obj)):
             return 0
+
     mask: u64 = u64(so.mask)
     perturb: u64 = u64(h)
     i: u64 = perturb & mask
@@ -1427,6 +1564,7 @@ def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i
                     store_i64(freeslot, SETENTRY_HASH_OFF, h)
                     so.used = so.used + 1
                     status = 1
+
                 elif u64(so.fill) * 5 < mask * 3:
                     incref(key, tid)
                     store_ptr(entry, SETENTRY_KEY_OFF, key)
@@ -1434,42 +1572,54 @@ def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i
                     so.fill = so.fill + 1
                     so.used = so.used + 1
                     status = 1
+
                 else:
                     status = 2
+
                 done = True
                 break
+
             if ek == key:
                 status = 1
                 done = True
                 break
+
             if ek == SET_DUMMY_ADDR:
                 if freeslot == NULL:
                     freeslot = entry
+
             elif load_i64(entry, SETENTRY_HASH_OFF) == h:
                 eq: i32 = pure_key_equal_k(key_kind, ek, key)
                 if eq == 1:
                     status = 1
                     done = True
                     break
+
                 if eq < 0:
                     status = 0
                     done = True
                     break
+
             if probes == 0:
                 break
             probes -= 1
             entry += SETENTRY_SIZE
+
         if not done:
             perturb >>= 5
             i = (i * 5 + 1 + perturb) & mask
+
     if not owned:
         mutex_unlock(s_obj)
         return 1 if status == 1 else 0
+
     if status == 2:
         if unlikely(cpy.PySet_Add(s_obj, key) < 0):
             cpy.PyErr_Clear()
             return 0
+
         return 1
+
     return 1 if status == 1 else 0
 
 
@@ -1502,6 +1652,7 @@ def set_discard_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, old_out: p
     if not owned:
         if unlikely(not mutex_trylock(s_obj)):
             return 0
+
     store_sr(old_out, STACKREF_NULL)
     hit_buf: ptr = stack_alloc(8)
     rc: i32 = set_probe_owned_kh(key_kind, s_obj, key, h, hit_buf)
@@ -1513,8 +1664,10 @@ def set_discard_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, old_out: p
         store_i64(hit, SETENTRY_HASH_OFF, -1)
         so.used = so.used - 1
         store_sr(old_out, sr_steal(old_key))
+
     elif rc < 0:
         status = 0
+
     if not owned:
         mutex_unlock(s_obj)
     return status
@@ -1548,6 +1701,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
     sb = PySet(b)
     if unlikely(sa.ob_type != SET_TYPE_ADDR or sb.ob_type != SET_TYPE_ADDR):
         return NULL
+
     if unlikely(
             sa.ob_tid != tid
             or (sa.ob_gc_bits & GC_BITS_SHARED) != 0
@@ -1562,17 +1716,20 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             if unlikely(out0 == NULL):
                 cpy.PyErr_Clear()
             return out0
+
         if sb.used == 0 or a == b:
             out1: ptr = cpy.PySet_New(a)
             if unlikely(out1 == NULL):
                 cpy.PyErr_Clear()
             return out1
+
         small_p: ptr = a if sa.mask <= sb.mask else b
         big_o: ptr = b if small_p == a else a
         out: ptr = cpy.PySet_New(big_o)
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
             return NULL
+
         small_s = PySet(small_p)
         n: i64 = small_s.mask + 1
         tbl: ptr = small_s.table
@@ -1585,7 +1742,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                 ) == 0:
                     decref(out, tid)
                     return NULL
+
             i += 1
+
         return out
 
     if kind == 1:
@@ -1595,6 +1754,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
             return NULL
+
         small_s = PySet(small_p)
         if small_s.used == 0 or PySet(big_p).used == 0:
             return out
@@ -1607,15 +1767,19 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                 if not is_pure_key_elem(k):
                     decref(out, tid)
                     return NULL
+
                 eh: i64 = load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF)
                 found: i32 = set_probe_owned_kh(KEY_ANY, big_p, k, eh, NULL)
                 if found < 0:
                     decref(out, tid)
                     return NULL
+
                 if found == 1 and set_add_owned_kh(out, k, eh, tid) == 0:
                     decref(out, tid)
                     return NULL
+
             i += 1
+
         return out
 
     if kind == 2:
@@ -1624,16 +1788,19 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             if unlikely(out_a == NULL):
                 cpy.PyErr_Clear()
             return out_a
+
         if sa.used == 0 or a == b:
             out_e: ptr = cpy.PySet_New(NULL)
             if unlikely(out_e == NULL):
                 cpy.PyErr_Clear()
             return out_e
+
         if sa.used > sb.used * 4:
             out = cpy.PySet_New(a)
             if unlikely(out == NULL):
                 cpy.PyErr_Clear()
                 return NULL
+
             sout = PySet(out)
             hit_buf: ptr = stack_alloc(8)
             nb: i64 = sb.mask + 1
@@ -1645,12 +1812,14 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                     if not is_pure_key_elem(k):
                         decref(out, tid)
                         return NULL
+
                     found = set_probe_owned_kh(
                         KEY_ANY, out, k, load_i64(btbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), hit_buf,
                     )
                     if found < 0:
                         decref(out, tid)
                         return NULL
+
                     if found == 1:
                         hit: ptr = load_ptr(hit_buf)
                         old_k: ptr = load_ptr(hit, SETENTRY_KEY_OFF)
@@ -1658,12 +1827,16 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                         store_i64(hit, SETENTRY_HASH_OFF, -1)
                         sout.used = sout.used - 1
                         decref(old_k, tid)
+
                 i += 1
+
             return out
+
         out = cpy.PySet_New(NULL)
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
             return NULL
+
         n = sa.mask + 1
         tbl = sa.table
         i = 0
@@ -1673,21 +1846,26 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                 if not is_pure_key_elem(k):
                     decref(out, tid)
                     return NULL
+
                 eh = load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF)
                 found = set_probe_owned_kh(KEY_ANY, b, k, eh, NULL)
                 if found < 0:
                     decref(out, tid)
                     return NULL
+
                 if found == 0 and set_add_owned_kh(out, k, eh, tid) == 0:
                     decref(out, tid)
                     return NULL
+
             i += 1
+
         return out
 
     if kind == 4:
         if sb.used == 0 or a == b:
             incref(a, tid)
             return a
+
         n = sb.mask + 1
         tbl = sb.table
         i = 0
@@ -1696,13 +1874,16 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             if k != NULL and k != SET_DUMMY_ADDR and not is_pure_key_elem(k):
                 return NULL
             i += 1
+
         i = 0
         while i < n:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if set_add_owned_kh(a, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), tid) == 0:
                     return NULL
+
             i += 1
+
         incref(a, tid)
         return a
 
@@ -1710,6 +1891,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         if sa.used == 0 or a == b:
             incref(a, tid)
             return a
+
         n = sa.mask + 1
         tbl = sa.table
         i = 0
@@ -1720,7 +1902,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                         KEY_ANY, b, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), NULL,
                 ) < 0:
                     return NULL
+
             i += 1
+
         i = 0
         while i < n:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
@@ -1730,7 +1914,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                     store_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF, -1)
                     sa.used = sa.used - 1
                     decref(k, tid)
+
             i += 1
+
         incref(a, tid)
         return a
 
@@ -1738,12 +1924,14 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         if sa.used == 0 or sb.used == 0:
             incref(a, tid)
             return a
+
         if a == b:
             if not set_all_nofin_pure(a):
                 return NULL
             cpy.PySet_Clear(a)
             incref(a, tid)
             return a
+
         n = sb.mask + 1
         tbl = sb.table
         hit_buf2: ptr = stack_alloc(8)
@@ -1760,7 +1948,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                     return NULL
                 if found == 1 and not is_nofin_pure(load_ptr(load_ptr(hit_buf2), SETENTRY_KEY_OFF)):
                     return NULL
+
             i += 1
+
         i = 0
         while i < n:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
@@ -1774,7 +1964,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                     store_i64(hit2, SETENTRY_HASH_OFF, -1)
                     sa.used = sa.used - 1
                     decref(old_k2, tid)
+
             i += 1
+
         incref(a, tid)
         return a
 
@@ -1786,6 +1978,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         if unlikely(xres == NULL):
             cpy.PyErr_Clear()
         return xres
+
     return NULL
 
 
@@ -1825,7 +2018,9 @@ def ll_set_isdisjoint_pure(a: ptr, b: ptr, tid: u64) -> i32:
                 return -1
             if found == 1:
                 return 0
+
         i += 1
+
     return 1
 
 
@@ -1847,6 +2042,7 @@ def contains_str_fast(haystack: ptr, needle: ptr) -> i32:
             return 0
         ch: i32 = i32(load_u8(needle, ASCII_OBJECT_SIZE))
         return 1 if cpy.memchr(haystack + ASCII_OBJECT_SIZE, ch, u64(hlen)) != NULL else 0
+
     return cpy.PyUnicode_Contains(haystack, needle)
 
 
@@ -1864,6 +2060,7 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
         return stub_call(ll_dict_probe_any_noout, haystack, needle, tid)
     if htp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
         return stub_call(ll_set_probe_pure, haystack, needle, tid)
+
     if htp == TUPLE_TYPE_ADDR:
         t = PyTuple(haystack)
         n: i64 = t.ob_size
@@ -1873,7 +2070,9 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
             if eq != 0:
                 return eq
             i += 1
+
         return 0
+
     if htp == LIST_TYPE_ADDR:
         if unlikely(not mutex_trylock(haystack + OB_MUTEX_OFF)):
             return -1
@@ -1887,9 +2086,12 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
             if eq_l != 0:
                 res_l = eq_l
                 break
+
             i_l += 1
+
         mutex_unlock(haystack + OB_MUTEX_OFF)
         return res_l
+
     return -1
 
 
@@ -1902,6 +2104,7 @@ def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
     if not st_fast:
         if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
             return -1
+
     l_obj = PyList(lst)
     n: i64 = l_obj.ob_size
     items: ptr = l_obj.ob_item
@@ -1922,17 +2125,22 @@ def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
             else:
                 res = -1
                 break
+
         elif tp == BOOL_TYPE_ADDR:
             bval: i64 = 1 if item == TRUE_ADDR else 0
             if bval == needle:
                 res = 1
                 break
+
         elif item == NONE_ADDR or tp == UNICODE_TYPE_ADDR:
             pass
+
         else:
             res = -1
             break
+
         i += 1
+
     if not st_fast:
         mutex_unlock(lst + OB_MUTEX_OFF)
     return res
@@ -1947,6 +2155,7 @@ def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
     if not st_fast:
         if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
             return -1
+
     l_obj = PyList(lst)
     n: i64 = l_obj.ob_size
     items: ptr = l_obj.ob_item
@@ -1957,7 +2166,9 @@ def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
         if eq != 0:
             res = eq
             break
+
         i += 1
+
     if not st_fast:
         mutex_unlock(lst + OB_MUTEX_OFF)
     return res
@@ -2033,21 +2244,26 @@ def ll_load_managed_dict(owner: ptr, name: ptr, fallback: ptr, tid: u64) -> ptr:
         if dict_obj != NULL:
             incref(dict_obj, tid)
         mutex_unlock(owner)
+
     if unlikely(dict_obj == NULL or PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         if not owned and dict_obj != NULL:
             decref(dict_obj, tid)
         return NULL
+
     vbuf: ptr = stack_alloc(8)
     rc: i32 = dict_probe_dispatch(KEY_STR, dict_obj, name, str_hash_fast(name), 1, vbuf, tid)
     if not owned:
         decref(dict_obj, tid)
     if rc == 1:
         return load_ptr(vbuf)
+
     if rc == 0:
         if fallback != NULL:
             incref(fallback, tid)
             return fallback
+
         return ptr(1)
+
     return NULL
 
 
@@ -2064,10 +2280,12 @@ def ll_managed_dict_lacks(owner: ptr, name: ptr, tid: u64) -> i32:
         if dict_obj != NULL:
             incref(dict_obj, tid)
         mutex_unlock(owner)
+
     if unlikely(dict_obj == NULL or PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         if not owned and dict_obj != NULL:
             decref(dict_obj, tid)
         return 0
+
     rc: i32 = dict_probe_dispatch(KEY_STR, dict_obj, name, str_hash_fast(name), 1, NULL, tid)
     if not owned:
         decref(dict_obj, tid)
@@ -2078,6 +2296,7 @@ def ll_managed_dict_lacks(owner: ptr, name: ptr, tid: u64) -> i32:
 def paal_store_attr_values(owner: ptr, value_bits: sr, version: u32, offset: i64) -> i32:
     if unlikely(not mutex_trylock(owner)):
         return 0
+
     if unlikely(
             PyType(PyObj(owner).ob_type).tp_version_tag != version
             or get_managed_dict(owner) != NULL
@@ -2085,6 +2304,7 @@ def paal_store_attr_values(owner: ptr, value_bits: sr, version: u32, offset: i64
     ):
         mutex_unlock(owner)
         return 0
+
     slot: ptr = owner + offset
     old_val: ptr = load_ptr(slot)
     new_val: ptr = stub_call(paal_sr_as_object_steal, value_bits)
@@ -2093,6 +2313,7 @@ def paal_store_attr_values(owner: ptr, value_bits: sr, version: u32, offset: i64
         values: ptr = get_inline_values(owner)
         ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
         dictvalues_add_to_insertion_order(values, ix)
+
     mutex_unlock(owner)
     if old_val != NULL:
         cpy.Py_DecRef(old_val)
@@ -2121,6 +2342,7 @@ def paal_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64) 
 def ll_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64) -> i32:
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return 0
+
     if is_unique_unlocked(owner, tid):
         slot0: ptr = owner + offset
         old0: ptr = load_ptr(slot0)
@@ -2128,6 +2350,7 @@ def ll_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64, ti
         if old0 != NULL:
             decref(old0, tid)
         return 1
+
     if unlikely(not mutex_trylock(owner)):
         return 0
     slot: ptr = owner + offset
@@ -2143,11 +2366,13 @@ def ll_store_attr_slot(owner: ptr, value_bits: sr, version: u32, offset: i64, ti
 def store_attr_slot_keep_inline(owner: ptr, value_bits: sr, version: u32, offset: i64, tid: u64) -> sr:
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return sr(0)
+
     if is_unique_unlocked(owner, tid):
         slot0: ptr = owner + offset
         old0: ptr = load_ptr(slot0)
         store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
         return sr_steal(old0) if old0 != NULL else sr(STACKREF_NULL)
+
     if unlikely(not mutex_trylock(owner)):
         return sr(0)
     slot: ptr = owner + offset
@@ -2200,6 +2425,7 @@ def store_attr_values_keep_fast_inline(
         store_u8(vals + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
         dv.size = u8(sz + 1)
         return sr(STACKREF_NULL)
+
     return sr_steal(old0)
 
 
@@ -2228,12 +2454,16 @@ def ll_store_attr_values_named(owner: ptr, value_bits: sr, version: u32, offset:
                 dictvalues_add_to_insertion_order(vals0, ix0)
             else:
                 decref(old0, tid)
+
             return 1
+
     if unlikely(not mutex_trylock(owner)):
         return 0
+
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         mutex_unlock(owner)
         return 0
+
     mdict: ptr = get_managed_dict(owner)
     values: ptr = get_inline_values(owner)
     valid: u8 = PyDictValues(values).valid
@@ -2244,10 +2474,12 @@ def ll_store_attr_values_named(owner: ptr, value_bits: sr, version: u32, offset:
         if old_val == NULL:
             ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
             dictvalues_add_to_insertion_order(values, ix)
+
         mutex_unlock(owner)
         if old_val != NULL:
             decref(old_val, tid)
         return 1
+
     if (
             name != NULL
             and mdict != NULL
@@ -2266,7 +2498,9 @@ def ll_store_attr_values_named(owner: ptr, value_bits: sr, version: u32, offset:
             if old_sr != STACKREF_NULL:
                 sr_close(old_sr, tid)
             return 1
+
         return 0
+
     mutex_unlock(owner)
     return 0
 
@@ -2293,13 +2527,17 @@ def ll_store_attr_values_keep_named(
             if old0 == NULL:
                 ix0: i64 = (slot0 - (vals0 + DICTVALUES_VALUES_OFF)) >> 3
                 dictvalues_add_to_insertion_order(vals0, ix0)
+
             store_sr(old_out, sr_steal(old0) if old0 != NULL else STACKREF_NULL)
             return 1
+
     if unlikely(not mutex_trylock(owner)):
         return 0
+
     if unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         mutex_unlock(owner)
         return 0
+
     mdict: ptr = get_managed_dict(owner)
     values: ptr = get_inline_values(owner)
     valid: u8 = PyDictValues(values).valid
@@ -2310,9 +2548,11 @@ def ll_store_attr_values_keep_named(
         if old_val == NULL:
             ix: i64 = (slot - (values + DICTVALUES_VALUES_OFF)) >> 3
             dictvalues_add_to_insertion_order(values, ix)
+
         mutex_unlock(owner)
         store_sr(old_out, sr_steal(old_val) if old_val != NULL else STACKREF_NULL)
         return 1
+
     if (
             name != NULL
             and mdict != NULL
@@ -2325,6 +2565,7 @@ def ll_store_attr_values_keep_named(
         rc: i32 = dict_store_dispatch(KEY_STR, mdict, name, str_hash_fast(name), 1, value_bits, old_out, tid)
         decref(mdict, tid)
         return rc
+
     mutex_unlock(owner)
     return 0
 
@@ -2373,6 +2614,7 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                     if s1 == s2 and ck == keys and cn == name and (cvers >> u64(32)) == u64(keys_ver):
                         if unlikely(PyDictValues(values).valid == u8(0) or PyDictKeys(keys).dk_version != keys_ver):
                             return NULL
+
                         if (
                                 cfn != NULL
                                 and tp_ver != u32(0)
@@ -2382,8 +2624,10 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                         ):
                             incref(cfn, tid)
                             return cfn
+
                         absent = True
                         can_cache = True
+
             if not absent:
                 h: i64 = str_hash_fast(name)
                 mask: u64 = (u64(1) << u64(PyDictKeys(keys).dk_log2_size)) - u64(1)
@@ -2400,6 +2644,7 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                         if ek == name:
                             found_ix = ix
                             break
+
                         if ek != NULL:
                             if PyObj(ek).ob_ref_local == u32(IMMORTAL_LOCAL):
                                 if PyUnicode(ek).hash == h and cpy.PyUnicode_Equal(ek, name) != 0:
@@ -2414,21 +2659,27 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                                 if eq:
                                     found_ix = ix
                                     break
+
                     elif ix == DKIX_EMPTY:
                         found_ix = -1
                         break
+
                     perturb >>= 5
                     pi = mask & (pi * 5 + perturb + 1)
+
                 if unlikely(PyDictValues(values).valid == u8(0)):
                     return NULL
+
                 if found_ix >= 0:
                     if atomic_load_ptr_acquire(values + DICTVALUES_VALUES_OFF + found_ix * 8) != NULL:
                         return NULL
+
                 elif ae != NULL and PyDictKeys(keys).dk_version == keys_ver:
                     can_cache = True
         else:
             if get_managed_dict(obj) != NULL:
                 return NULL
+
     elif t.tp_dictoffset != 0:
         return NULL
 
@@ -2437,9 +2688,11 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
         if cpy.PyErr_Occurred() != NULL:
             cpy.PyErr_Clear()
         return NULL
+
     if PyObj(member).ob_type != FUNCTION_TYPE_ADDR:
         decref(member, tid)
         return NULL
+
     if can_cache and ae != NULL and split_keys != NULL:
         tv_now: u32 = t.tp_version_tag
         if (
@@ -2461,6 +2714,7 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
                 next_s: u64 = u64(2) if s + u64(2) == u64(0) else s + u64(2)
                 atomic_store_u64_release(ae, next_s)
                 casb(ae + 8, 1, 0)
+
     return member
 
 
@@ -2513,6 +2767,7 @@ def register(reg: StubRegistry) -> None:
             ('ior', 4), ('iand', 5), ('isub', 6), ('ixor', 7),
     ):
         reg.register(f'll_set_binop_{op_name}', ll_set_binop_pure, spec={'kind': kind})
+
     reg.register('ll_set_isdisjoint_pure', ll_set_isdisjoint_pure)
 
     # Containment

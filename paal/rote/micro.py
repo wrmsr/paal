@@ -147,6 +147,7 @@ def _prepare(name: str, n: int, engine: str | None) -> ta.Callable[[], ta.Callab
         work = ns['work']
         for _ in range(400):  # (the interpreter's own warm-up: every site specialized)
             work(40)
+
         if engine is not None:
             install(threshold=THRESHOLD, engine=engine)
             for _ in range(40):
@@ -156,6 +157,7 @@ def _prepare(name: str, n: int, engine: str | None) -> ta.Callable[[], ta.Callab
                 wait_jit_idle()
                 if _RUNTIME.compiles == before:
                     break
+
         return lambda: work(n)
 
     return prepare
@@ -170,6 +172,7 @@ def _one(name: str, engine: str) -> dict[str, ta.Any]:
         small = footprint.measure(_prepare(name, SMALL, eng)).instructions
         large = footprint.measure(_prepare(name, LARGE, eng)).instructions
         out[key] = (large - small) / (LARGE - SMALL)
+
     return out
 
 
@@ -191,6 +194,7 @@ def main(argv: ta.Sequence[str]) -> None:
     if args[:1] == ['--child']:
         print(json.dumps(_one(args[1], args[2])), flush=True)
         return
+
     jobs, engine = 8, 'rote'
     for flag in ('--jobs', '--engine'):
         if flag in args:
@@ -199,7 +203,9 @@ def main(argv: ta.Sequence[str]) -> None:
                 jobs = int(args[at + 1])
             else:
                 engine = args[at + 1]
+
             del args[at:at + 2]
+
     if engine not in ('rote', 'hir') or any(a.startswith('-') for a in args):
         raise SystemExit(__doc__)
     names = [n for n in CONSTRUCTS if not args or n == 'pass' or any(a in n for a in args)]
@@ -215,13 +221,16 @@ def main(argv: ta.Sequence[str]) -> None:
         if 'error' in r:
             print(f'{r["name"]:18} {r["error"]}')
             continue
+
         c, e = r['ceval'], r['engine']
         if base is not None and r is not base:
             c, e = c - base['ceval'], e - base['engine']
             total_c += c
             total_e += e
+
         ratio = f'{e / c:12.2f}x' if c > 0 else f'{"-":>13}'
         print(f'{r["name"]:18} {c:9.1f} {e:9.1f} {e - c:+8.1f} {ratio}')
+
     if total_c:
         print('-' * 62)
         print(f'{"all but `pass`":18} {total_c:9.1f} {total_e:9.1f} {total_e - total_c:+8.1f} '

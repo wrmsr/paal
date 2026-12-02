@@ -35,6 +35,7 @@ def _run_tests(modules: ta.Sequence[str], rounds: int = 3) -> None:
         for module in modules:
             suite = unittest.defaultTestLoader.loadTestsFromName(module)
             unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(suite)
+
         wait_jit_idle(timeout=60.0)
 
 
@@ -44,6 +45,7 @@ def _run_bench(suites: ta.Sequence[str], rounds: int = 3) -> None:
         for fn, a in made:
             for _ in range(60):
                 fn(a)
+
         wait_jit_idle(timeout=60.0)
 
 
@@ -71,9 +73,12 @@ def census() -> None:
                 fast += 1
                 fam[1] += 1
                 compiled.update(st.forms)
+
             elif not st.seen:
                 unspecialized += 1
+
             missing.update(f for f in st.seen if not supported(forms[f]))
+
     print(f'{codes} functions, {sites} sites: {fast} with a fast path ({100 * fast / max(1, sites):.0f}%), '
           f'{unspecialized} the interpreter had not specialized, '
           f'{sites - fast - unspecialized} specialized to something with no emitter')
@@ -87,6 +92,7 @@ def census() -> None:
     for name, n in missing.most_common(30):
         lacking = [p.uop for p in forms[name].parts if not _has(p.uop)]
         print(f'  {n:6}  {name:40} lacks {" ".join(lacking)}')
+
     print('\nforms compiled in (sites):')
     for name, n in compiled.most_common(40):
         print(f'  {n:6}  {name}')
@@ -106,6 +112,7 @@ def _main(argv: ta.Sequence[str]) -> None:
             _run_bench(args[1:] or ['glue'])
         else:
             _run_tests(args or ['test.test_json'])
+
         wait_jit_idle(timeout=120.0)
         census()
     finally:

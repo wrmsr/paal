@@ -102,6 +102,7 @@ class Cells:
             if len(self._sites) >= self._capacity:
                 raise RuntimeError('more sites than the code has instructions')
             n = self._sites[offset] = len(self._sites)
+
         return n
 
     def exits(self, offset: int) -> int:
@@ -302,6 +303,7 @@ class Site:
         for pos in sorted(self._dirty):
             if pos < self.depth:
                 self.b.store(self._vals[pos], self._slot(pos), ty=Ty.L)
+
         self._dirty.clear()
         self.lo.sync_sp(self.depth)
         for ref in self._closes:
@@ -437,6 +439,7 @@ def lower_site(
             raise RuntimeError(f'{form.name}: leaves the stack at {site.depth}, not {_expected_depth(instr)}')
         b.jmp(done)
         b.block(rest)
+
     # not a form compiled in: the head (the adaptive protocol) or another member (run generically)
     b.jnz(b.cmp('ceqw', op, family.opcode, ty=Ty.W), miss, other)
 
@@ -455,6 +458,7 @@ def lower_site(
         b.jnz(b.cmp('cnel', b.and_(b.shr(word, b.and_(op_l, 63)), 1), 0, ty=Ty.W), wanted, generic)
         b.block(wanted)
         lo.call_addr(b.copy(stubs.ask), [(Ty.L, cells.asks), (Ty.L, lo.code_state)], ty=None)
+
     b.jmp(generic)
 
     # the head, as ceval's adaptive instruction
@@ -463,6 +467,7 @@ def lower_site(
         # ... unless the specializer has nothing to offer for what is here (it is not asked, and the counter not run
         # down for it)
         hopeless(lo, instr, generic)
+
     counter_addr = b.add(lo.bytecode, instr.offset + CODEUNIT)
     counter = b.load(counter_addr, ty=Ty.W, op='loaduh')
     ran_out = lo.block(cold=True)

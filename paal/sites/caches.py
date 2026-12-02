@@ -131,6 +131,7 @@ class GlobalCacheCells:
             release: ta.Callable[[int, int], None] | None = None,
     ) -> None:
         super().__init__()
+
         self._init_cells(offsets, alloc=alloc, release=release)
 
     def _init_cells(
@@ -144,6 +145,7 @@ class GlobalCacheCells:
         for off in offsets:
             if off not in index:
                 index[off] = len(index)
+
         self._index = index
         self._nbytes = max(1, len(self._index)) * self._WORDS * self._WORD
         self._release: ta.Callable[[int, int], None] | None = None

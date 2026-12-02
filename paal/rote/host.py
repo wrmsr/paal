@@ -71,6 +71,7 @@ class Host:
         if words_at is None:
             words_at = fn.meta[key] = self._lo._b.tmp()
             fn.blocks[0].insts.insert(0, Alloc(words_at, 8 * words))
+
         return words_at
 
     def constant_operand(self, instr: DecodedInstr, n: int) -> type | None:
@@ -94,6 +95,7 @@ class Host:
                 for i in block.instrs:
                     table[i.offset] = before
                     before = (i, before[0])
+
         last, second = table.get(instr.offset, (None, None))
         if last is None:
             return None
@@ -104,6 +106,7 @@ class Host:
         if n == 1 and second is not None and oi.pops(last.oparg) == 0 and oi.pushes(last.oparg) == 1 and \
                 oi.control == 'next':
             return self._pushed_constant(second)
+
         return None
 
     def _pushed_constant(self, instr: DecodedInstr) -> type | None:
@@ -114,6 +117,7 @@ class Host:
         if name == 'LOAD_CONST' and consts is not None:
             tp = type(consts[instr.oparg])
             return tp if tp in (int, float, str) else None
+
         return None
 
     def block(self, *, cold: bool = False) -> str:

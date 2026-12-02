@@ -20,6 +20,7 @@ class _Layout:
             for k, v in t.items():
                 if merged.setdefault(k, v) != v:
                     raise ValueError(f'two layouts for {k}: {merged[k]} and {v}')
+
         self._d = merged
 
     def __getattr__(self, name: str) -> int:

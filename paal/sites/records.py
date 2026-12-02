@@ -43,15 +43,20 @@ def _namedtuple_new(cls: type) -> types.FunctionType | None:
         if ins.opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             seen.append('LOAD_FAST')
             loaded.append(ins.argval)
+
         elif ins.opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
             seen += ['LOAD_FAST', 'LOAD_FAST']
             loaded += list(ins.argval)
+
         elif ins.opname == 'BUILD_TUPLE' and ins.arg != len(params) - 1:
             return None
+
         elif ins.opname == 'CALL' and ins.arg != 2:
             return None
+
         else:
             seen.append(ins.opname)
+
     if seen != want or loaded != list(params):
         return None
     return fn
@@ -98,9 +103,11 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
     if len(ins) < 5 or ins[-1].opname != 'RETURN_VALUE' or ins[-2].opname != 'LOAD_CONST' or \
             ins[-2].argval is not None:
         return None
+
     if (ins[0].opname not in loads or ins[0].argval != self_name or ins[1].opname != 'LOAD_ATTR' or
             ins[1].argval != '__dict__' or ins[2].opname != 'STORE_FAST' or ins[2].argval != held):
         return None
+
     body = ins[3:-2]
     stores: list[_FieldStore] = []
     k = 0
@@ -110,16 +117,21 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
             value, where = b[0].argval
             rest = b[1:3]
             k += 3
+
         elif b[0].opname in loads and len(b) >= 4 and b[1].opname in loads:
             value, where = b[0].argval, b[1].argval
             rest = b[2:4]
             k += 4
+
         else:
             return None
+
         if value not in args or where != held or rest[0].opname != 'LOAD_CONST' or \
                 type(rest[0].argval) is not str or rest[1].opname != 'STORE_SUBSCR':
             return None
+
         stores.append(_FieldStore(sys.intern(rest[0].argval), args.index(value)))
+
     if not stores or len({st.field for st in stores}) != len(stores):
         return None
     return fn, stores
@@ -166,14 +178,19 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
                     b[3].opname != 'LOAD_CONST' or not isinstance(b[3].argval, str) or
                     b[5].opname != 'CALL' or b[5].arg != 3 or b[6].opname != 'POP_TOP'):
                 return None
+
             if b[4].opname in loads and b[4].argval in args:
                 stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
+
             elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
                 stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
+
             else:
                 return None
+
             frozen = 'object'
             k += 7
+
         elif b[0].opname == 'LOAD_DEREF' and len(b) >= 7 and b[1].opname == 'PUSH_NULL':
             if (frozen not in (None, 'setattr') or
                     (setattr_cell_name is not None and b[0].argval != setattr_cell_name) or
@@ -181,31 +198,40 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
                     b[3].opname != 'LOAD_CONST' or not isinstance(b[3].argval, str) or
                     b[5].opname != 'CALL' or b[5].arg != 3 or b[6].opname != 'POP_TOP'):
                 return None
+
             if b[4].opname in loads and b[4].argval in args:
                 stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
+
             elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
                 stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
+
             else:
                 return None
+
             frozen = 'setattr'
             setattr_cell_name = b[0].argval
             k += 7
+
         elif frozen in ('object', 'setattr'):
             return None
+
         elif b[0].opname in pairs and len(b) >= 2 and b[1].opname == 'STORE_ATTR':
             if b[0].argval[1] != self_name or b[0].argval[0] not in args:
                 return None
             frozen = 'plain'
             stores.append(_FieldStore(sys.intern(b[1].argval), args.index(b[0].argval[0])))
             k += 2
+
         elif (b[0].opname in ('LOAD_CONST', 'LOAD_SMALL_INT') and len(b) >= 3 and b[1].opname in loads and
                 b[1].argval == self_name and b[2].opname == 'STORE_ATTR'):
             frozen = 'plain'
             # (LOAD_CONST's value is the code's own constant; LOAD_SMALL_INT's a small int - an immortal singleton)
             stores.append(_FieldStore(sys.intern(b[2].argval), -1, b[0].argval))
             k += 3
+
         else:
             return None
+
     if not stores or len({st.field for st in stores}) != len(stores):
         return None
     cell = None
@@ -215,6 +241,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
         cell = cells.get('__dataclass_builtins_object__')
         if cell is None or cell.cell_contents is not object:
             return None
+
     elif frozen == 'setattr':
         cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
         cell = cells.get(setattr_cell_name or '')
@@ -222,11 +249,14 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
             held = cell.cell_contents if cell is not None else None
         except ValueError:
             return None
+
         if held is not object.__setattr__:
             return None
         is_setattr = True
+
     elif code.co_freevars:
         return None
+
     return fn, stores, cell, is_setattr
 
 
@@ -264,11 +294,13 @@ def plan_record_ctors(
             if not meta_version:
                 continue
             keep.append(type(cls))
+
         if (fn := _namedtuple_new(cls)) is not None:
             if fn.__code__.co_argcount != instr.oparg + 1 or (version := _rt.type_version(cls)) == 0:
                 continue
             out[instr.offset] = RecordCtor(id(cls), version, instr.oparg, id(fn), id(fn.__code__))
             keep += [cls, fn, fn.__code__]
+
         elif extended and (by_dict := _dict_store_init(cls)) is not None and \
                 by_dict[0].__code__.co_argcount == instr.oparg + 1:
             # each store planned as the instance's own value of the name is read (_rt.plan_own_value): its place
@@ -295,6 +327,7 @@ def plan_record_ctors(
                 meta_addr=meta_addr,
                 meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores]
+
         elif (dc_init := _dataclass_init(cls)) is not None and dc_init[0].__code__.co_argcount == instr.oparg + 1:
             # a dataclass, or an __init__ of its shape (docs/45): each field's store planned into a fresh instance, all
             # at one type version - two words each (see paal_new_dataclass)
@@ -306,6 +339,7 @@ def plan_record_ctors(
             for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)):
                 kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                 words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
+
             stores = bytearray(struct.pack(f'<{len(words)}q', *words))
             cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
             fmap = (
@@ -319,4 +353,5 @@ def plan_record_ctors(
                 cell_addr=cell_addr,
                 meta_addr=meta_addr, meta_version=meta_version, field_map=fmap, field_names=fnames, init_fn=init)
             keep += [cls, init, init.__code__, stores, cell, *(st.const for st in field_stores if st.arg < 0)]
+
     return out, keep

@@ -48,4 +48,5 @@ def _unpack_sequence_list(s: Site) -> None:
     for _ in range(s.oparg):
         # (pushed as what the slot already holds: the stack is the site's to keep, and it knows values, not slots)
         s.push(s.b.load(s.lo.stack_slot(s.depth), ty=Ty.L))
+
     s.close(seq)

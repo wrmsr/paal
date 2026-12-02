@@ -60,6 +60,7 @@ def _prepare(
                 wait_jit_idle()
                 if _RUNTIME.compiles == before:
                     break
+
         return lambda: fn(a)
 
     return prepare
@@ -96,6 +97,7 @@ def main(argv: ta.Sequence[str]) -> None:
     if args[:1] == ['--child']:
         print(json.dumps(_one(args[1], args[2], args[3])), flush=True)
         return
+
     engine = 'rote'
     if '--engine' in args:
         at = args.index('--engine')
@@ -103,6 +105,7 @@ def main(argv: ta.Sequence[str]) -> None:
         del args[at:at + 2]
         if engine not in ('rote', 'hir'):
             raise SystemExit(__doc__)
+
     where = '--where' in args
     if where:
         args.remove('--where')
@@ -111,6 +114,7 @@ def main(argv: ta.Sequence[str]) -> None:
         at = args.index('--jobs')
         jobs = int(args[at + 1])
         del args[at:at + 2]
+
     # a suite name selects the suite; workload names after it narrow it to those
     picked: dict[str, list[str]] = {}
     suite = 'glue'
@@ -118,16 +122,21 @@ def main(argv: ta.Sequence[str]) -> None:
         if a in _bench.SUITES and a != 'real':
             suite = a
             picked.setdefault(suite, [])
+
         elif a in _bench.SUITES[suite]:
             picked.setdefault(suite, []).append(a)
+
         else:
             raise SystemExit(__doc__)
+
     todo = [(su, n) for su, names in picked.items() for n in (names or _bench.SUITES[su])]
     if where:
         for su, n in todo:
             print(f'== {n}')
             print(footprint.render(footprint.measure(_prepare(su, n, engine=engine)), top=14))
+
         return
+
     print(interpreter_build())
     print(f'{"workload":16} {"ceval":>11} {engine:>11} {engine + "/ceval":>11}   {"generated":>10} {"libpython":>10} '
           f'{"runtime":>10}')
@@ -138,10 +147,12 @@ def main(argv: ta.Sequence[str]) -> None:
             if 'error' in r:
                 print(f'{r["name"]:16} {r["error"]}')
                 continue
+
             ratio = r['rote'] / r['ceval']
             ratios.append(ratio)
             print(f'{r["name"]:16} {r["ceval"]:11d} {r["rote"]:11d} {ratio:10.2f}x   {r["generated"]:10d} '
                   f'{r["python"]:10d} {r["rt"]:10d}', flush=True)
+
     if ratios:
         geo = 1.0
         for x in ratios:

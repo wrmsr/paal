@@ -111,6 +111,7 @@ def generate(
         names=code.co_names,
         site_hook=hook,
     )
+
     # reference counts inline on the fast paths, calls behind them: a site's unspecialized form is the larger half of
     # its code, and cold wherever the interpreter specialized (cpy.expand)
     mir = legalize(ir, helpers, inline_refcounts='hot')

@@ -55,6 +55,7 @@ def _with_compiled(snap: snapshot.Snapshot, sites: ta.Mapping[int, SiteStats]) -
     for off, st in sites.items():
         seen = snap.get(off, ())
         out[off] = seen + tuple(f for f in st.forms if f not in seen)
+
     return out
 
 
@@ -97,6 +98,7 @@ class RoteEngine:
                 self.looks += 1
                 runtime.engine_compiled_nothing()
                 return
+
             cells = prev['cells']
             recompiles = prev['recompiles'] + 1
 
@@ -105,6 +107,7 @@ class RoteEngine:
         if isinstance(compiled, CompileFailure):
             runtime.engine_failed(code, compiled, keep_code=prev is not None)
             return
+
         ta.cast('dict[str, ta.Any]', compiled.metadata)['seconds'] = time.perf_counter() - began
         runtime.engine_compiled(code, compiled.metadata)
         # (the recompile counter not armed: the code arms it)

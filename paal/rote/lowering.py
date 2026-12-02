@@ -292,6 +292,7 @@ class _Lowering:
         for block in self._decoded.blocks:
             self._b.in_loop = any(lo <= block.offset <= hi for lo, hi in loop_ranges)
             self._block(block)
+
         self._b.in_loop = False
 
         for spec in self._pad_specs:
@@ -311,12 +312,14 @@ class _Lowering:
         if not resumes:
             self._b.jmp(self._decoded.entry_label)
             return
+
         ip = self._b.load(self._b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
         at = self._b.sub(ip, self._b.bytecode)
         for offset, label in [*resumes, (self._decoded.instrs[0].resume_offset, self._decoded.entry_label)]:
             other = self._new_cont()
             self._b.jnz(self._b.cmp('ceql', at, offset, ty=Ty.W), label, other)
             self._b.block(other)
+
         self._b.ret(_DEOPT_SENTINEL)
 
     def _block(self, block: Block) -> None:
@@ -328,6 +331,7 @@ class _Lowering:
                     for prefix in block.instrs[:i]:
                         self._note(prefix)
                         self._instr(prefix)
+
                     self._emit_deopt_to_ceval(instr)
                     return
 
@@ -336,31 +340,40 @@ class _Lowering:
             for instr in block.instrs[:-1]:
                 self._note(instr)
                 self._instr(instr)
+
             self._note(last)
             if last.opinfo.name == 'YIELD_VALUE':
                 self._lower_yield(last)
             else:
                 self._emit_deopt_to_ceval(last)  # RETURN_GENERATOR: the interpreter makes the generator
+
             return
+
         if last.opinfo.control in ('for_iter', 'reraise', 'raise', 'send'):
             for instr in block.instrs[:-1]:
                 self._note(instr)
                 self._instr(instr)
+
             self._note(last)
             if last.opinfo.control == 'for_iter':
                 self._lower_for_iter(last, block.successors)
+
             elif last.opinfo.control == 'send':
                 self._lower_send(last, block.successors)
+
             elif last.opinfo.control == 'reraise':
                 self._lower_reraise(last)
+
             else:
                 self._lower_raise(last)
+
             return
 
         env: Env = {}
         for instr in block.instrs:
             self._note(instr)
             env = self._instr(instr)
+
         self._terminate(last, env, block.successors)
 
     def _note(self, instr: DecodedInstr) -> None:
@@ -375,6 +388,7 @@ class _Lowering:
             return self._lower_format_simple(instr)
         if oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and self._names is not None:
             return self._lower_load_method(instr, self._names[instr.oparg >> 1])
+
         if oi.name == 'LOAD_CONST' and self._consts is not None:
             self._b.store(
                 self._pinned_const(self._consts[instr.oparg]),
@@ -383,6 +397,7 @@ class _Lowering:
             )
             self._sync_sp(instr.stack_depth + 1)
             return {}
+
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
@@ -653,6 +668,7 @@ class _Lowering:
             label = f'xpad{len(self._pads)}'
             self._pads[key] = label
             self._pad_specs.append(_PadSpec(label, h, fault_depth, offset, traceback, restored))
+
         return label
 
     def _emit_pad(self, spec: _PadSpec) -> None:
@@ -672,10 +688,12 @@ class _Lowering:
                 self._b.add(self._b.mul(index, _OBJ.stackref_int_scale), _OBJ.stackref_int_tag),
                 self._slot_addr(self._nlp + slot), ty=Ty.L)
             slot += 1
+
         elif handler.lasti:
             self._b.store(
                 Const(_OBJ.tag_int(offset // _OBJ.codeunit_size)), self._slot_addr(self._nlp + slot), ty=Ty.L)
             slot += 1
+
         exc_ref = self._b.sr_steal(exc)
         self._b.store(exc_ref, self._slot_addr(self._nlp + slot), ty=Ty.L)
         self._sync_sp(slot + 1)
@@ -691,6 +709,7 @@ class _Lowering:
             index = self._b.sar(lasti_ref, _OBJ.stackref_int_shift)
             ip = self._b.add(self._b.bytecode, self._b.mul(index, _OBJ.codeunit_size))
             self._b.store(ip, self._b.add(self._frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
+
         exc_ref = self._b.load(self._slot_addr(base + instr.oparg), ty=Ty.L)
         exc_o = self._b.sr_as_obj_steal(exc_ref)
         self._b.call(self._fnptr(self._h['PyErr_SetRaisedException']), [(Ty.L, exc_o)], ty=None)
@@ -840,6 +859,7 @@ class _Lowering:
             self._sync_sp(instr.stack_depth - 1 + oparg)
             self._b.jmp(done)
             self._b.block(generic)
+
         seq_o = self._b.sr_as_obj_steal(seq_ref)
         self._sync_sp(instr.stack_depth - 1)
         self._set_instr_ptr(instr)
@@ -856,6 +876,7 @@ class _Lowering:
         if done is not None:
             self._b.jmp(done)
             self._b.block(done)
+
         return {}
 
     def _lower_swap(self, instr: DecodedInstr, marker: SwapOp) -> Env:
@@ -1103,7 +1124,9 @@ class _Lowering:
                     raise UnsupportedError('opinfo', f'{oi.name}: two inputs named {slot_name(slot)!r}')
                 env[slot_name(slot)] = self._b.load(self._slot_addr(base + off), ty=Ty.L)
                 input_slots[slot_name(slot)] = base + off
+
             off += sz
+
         output_slots: dict[str, int] = {}
         off = 0
         for slot in oi.outputs:
@@ -1112,12 +1135,14 @@ class _Lowering:
                 if slot_name(slot) in output_slots:
                     raise UnsupportedError('opinfo', f'{oi.name}: two outputs named {slot_name(slot)!r}')
                 output_slots[slot_name(slot)] = base + off
+
             off += sz
 
         for intr in oi.recipe:
             if isinstance(intr, (Close, XClose)) and (slot_ix := input_slots.get(intr.ref)) is not None:
                 repl = next((env[o] for o, ix in output_slots.items() if ix == slot_ix and o in env), None)
                 self._b.store(repl if repl is not None else self._b.sr_null(), self._slot_addr(slot_ix), ty=Ty.L)
+
             self._intrinsic(intr, env, instr)
 
         if oi.terminator:
@@ -1129,7 +1154,9 @@ class _Lowering:
                 if sz == 1 and slot_name(slot) != _UNUSED_SLOT:
                     self._b.store(env[slot_name(slot)], self._slot_addr(base + off), ty=Ty.L)
                 off += sz
+
             self._sync_sp(instr.stack_depth - n_in + oi.pushes(instr.oparg))
+
         return env
 
     def _terminate(self, instr: DecodedInstr, env: Env, successors: tuple[str, ...]) -> None:
@@ -1137,12 +1164,16 @@ class _Lowering:
         control = oi.control
         if control == 'return':
             self._b.ret(env[slot_name(oi.outputs[0])])
+
         elif control == 'jump':
             self._b.jmp(successors[0])
+
         elif control == 'branch':
             self._b.jnz(env[oi.branch_flag], successors[0], successors[1])
+
         elif control == 'next':
             self._b.jmp(successors[0])
+
         else:
             raise TypeError(f'unknown control {control!r} on {oi.name}')
 
@@ -1198,6 +1229,7 @@ class _Lowering:
             if intr.may_error:
                 self._sync_sp(instr.stack_depth)
                 self._set_instr_ptr(instr)
+
             res = self._b.call(self._fnptr(self._h[intr.sym]), args, ty=Ty.L if intr.out else None)
             self._finish_leaf(intr.out, intr.may_error, res, env, instr)
             return
@@ -1209,6 +1241,7 @@ class _Lowering:
             if intr.may_error:
                 self._sync_sp(instr.stack_depth)
                 self._set_instr_ptr(instr)
+
             res = self._b.call(fn, args, ty=Ty.L if intr.out else None)
             self._finish_leaf(intr.out, intr.may_error, res, env, instr)
             return
@@ -1218,6 +1251,7 @@ class _Lowering:
             if intr.may_error:
                 self._sync_sp(instr.stack_depth)
                 self._set_instr_ptr(instr)
+
             res = check.not_none(self._b.call(self._fnptr(self._h[intr.sym]), args, ty=Ty.W))
             env[intr.out] = res
             if intr.may_error:
@@ -1225,6 +1259,7 @@ class _Lowering:
                 cont = self._new_cont()
                 self._b.jnz(neg, self._error_dest(instr, instr.stack_depth), cont)
                 self._b.block(cont)
+
             return
 
         if isinstance(intr, Identity):
@@ -1278,6 +1313,7 @@ class _Lowering:
     def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env, instr: DecodedInstr) -> None:
         if out is not None and res is not None:
             env[out] = res
+
         if may_error:
             cont = self._new_cont()
             self._b.jnz_nonnull(check.not_none(res), cont, self._error_dest(instr, instr.stack_depth))

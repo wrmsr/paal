@@ -84,6 +84,7 @@ def _main(argv: ta.Sequence[str]) -> None:
             for _ in range(300):
                 work(_CALLS)
             wait_jit_idle()
+
         rows = []
         for k in counts:
             _per_call(work, k, 300)  # (new threads: their exits, and the looks those ask for)

@@ -72,6 +72,7 @@ def _pin_float(val: float) -> int:
             if obj is None:
                 obj = float(val)
                 _PINNED_FLOATS[bits] = obj
+
     return id(obj) + _FLOAT_FVAL_OFFSET
 
 
@@ -83,6 +84,7 @@ def _pin_cstr(text: str) -> int:
             if buf is None:
                 buf = ctypes.create_string_buffer(text.encode('utf-8'))
                 _PINNED_CSTRS[text] = buf
+
     return ctypes.addressof(buf)
 
 
@@ -116,19 +118,23 @@ def _assigned_names(stmts: list[ast.stmt]) -> list[str]:
                     if isinstance(t, ast.Name) and t.id not in seen_set:
                         seen_set.add(t.id)
                         seen.append(t.id)
+
             elif isinstance(s, ast.AnnAssign):
                 if isinstance(s.target, ast.Name) and s.value is not None and s.target.id not in seen_set:
                     seen_set.add(s.target.id)
                     seen.append(s.target.id)
+
             elif isinstance(s, ast.AugAssign):
                 if isinstance(s.target, ast.Name) and s.target.id not in seen_set:
                     seen_set.add(s.target.id)
                     seen.append(s.target.id)
+
             elif isinstance(s, (ast.If, ast.While)):
                 if s.orelse:
                     stack.append(s.orelse)
                 if s.body:
                     stack.append(s.body)
+
     return seen
 
 
@@ -146,12 +152,15 @@ def _scan_declared_types(
                     raise TypeError(
                         f'conflicting annotations for {s.target.id!r}: {out[s.target.id].name} vs {mt.name}',
                     )
+
                 out[s.target.id] = mt
+
             elif isinstance(s, (ast.If, ast.While)):
                 if s.orelse:
                     stack.append(s.orelse)
                 if s.body:
                     stack.append(s.body)
+
     return out
 
 
@@ -209,6 +218,7 @@ def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
         if val is None:
             raise AttributeError(f'symbol {name!r} resolved to NULL') from None
         addr = val
+
     _RESOLVED_C_SYMS[name] = addr
     return addr
 
@@ -294,6 +304,7 @@ def _cmp_mnemonic(op: ast.cmpop, mt: MType) -> str:
             ast.GtE: 'cged',
         }
         return tbl[type(op)]
+
     suf = 'l' if mt.ty is Ty.L else 'w'
     if isinstance(op, ast.Eq):
         return f'ceq{suf}'
@@ -361,6 +372,7 @@ class _Compiler:
         if fd is None:
             fd = _parse_fn(fn)
             self._ast_cache[fn] = fd
+
         return fd
 
     @property
@@ -399,6 +411,7 @@ class _Compiler:
             return _VOID
         if isinstance(ann, ast.Constant) and ann.value is None:
             return _VOID
+
         if isinstance(ann, ast.Name):
             if ann.id in MTYPES:
                 return MTYPES[ann.id]
@@ -407,6 +420,7 @@ class _Compiler:
                 return obj
             if isinstance(obj, type) and issubclass(obj, CStruct):
                 return obj.mtype()
+
         if isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == 'Ptr':
             return _PTR
         raise TypeError(f'unsupported paal.llpy type annotation: {ast.dump(ann)}')
@@ -421,53 +435,69 @@ class _Compiler:
             return Val(val.v, _PTR, val.cval)
         if src is _PTR and dst.struct is not None:
             return Val(val.v, dst, val.cval)
+
         if src.ty == dst.ty and not src.is_float and not dst.is_float and src.bits == dst.bits:
             c = _mask_const(int(val.cval), dst) if isinstance(val.cval, (int, bool)) else None
             return Val(Const(c) if c is not None else val.v, dst, c)
+
         if isinstance(val.cval, (int, float, bool)):
             if dst.is_float:
                 return self._f64_const(float(val.cval))
+
             if _is_int(dst):
                 ic = _mask_const(int(val.cval), dst)
                 return Val(Const(ic), dst, ic)
+
         b = self.b
         if src.is_float and _is_int(dst):
             t = b.tmp()
             b.emit(Conv(t, _ty(dst), 'dtosi' if dst.signed else 'dtoui', val.v))
             return Val(t, dst)
+
         if _is_int(src) and dst.is_float:
             op = ('sltof' if src.signed else 'ultof') if src.ty is Ty.L else ('swtof' if src.signed else 'uwtof')
             t = b.tmp()
             b.emit(Conv(t, Ty.D, op, val.v))
             return Val(t, _F64)
+
         if src.ty is Ty.W and dst.ty is Ty.L:
             if src.bits == 1:
                 op = 'extuw'
+
             elif src.bits == 8:
                 op = 'extsb' if src.signed else 'extub'
+
             elif src.bits == 16:
                 op = 'extsh' if src.signed else 'extuh'
+
             else:
                 op = 'extsw' if src.signed else 'extuw'
+
             t = b.tmp()
             b.emit(Conv(t, Ty.L, op, val.v))
             return Val(t, dst)
+
         if src.ty is Ty.L and dst.ty is Ty.W:
             if dst.bits == 1:
                 return Val(b.cmp('cnel', val.v, 0, ty=Ty.W), _BOOL)
             return Val(b.copy(val.v, ty=Ty.W), dst)
+
         if src.ty is Ty.W and dst.ty is Ty.W:
             if dst.bits == 1:
                 return Val(b.cmp('cnew', val.v, 0, ty=Ty.W), _BOOL)
+
             if dst.bits == 8:
                 t = b.tmp()
                 b.emit(Conv(t, Ty.W, 'extsb' if dst.signed else 'extub', val.v))
                 return Val(t, dst)
+
             if dst.bits == 16:
                 t = b.tmp()
                 b.emit(Conv(t, Ty.W, 'extsh' if dst.signed else 'extuh', val.v))
                 return Val(t, dst)
+
             return Val(val.v, dst)
+
         raise TypeError(f'cannot cast {src.name} -> {dst.name}')
 
     def _f64_const(self, val: float) -> Val:
@@ -476,16 +506,20 @@ class _Compiler:
     def _to_cond(self, val: Val) -> Val:
         if val.mt is _BOOL:
             return val
+
         if isinstance(val.cval, (int, bool)):
             c = 1 if val.cval else 0
             return Val(Const(c), _BOOL, bool(c))
+
         if val.mt.ty is Ty.L:
             return Val(self.b.cmp('cnel', val.v, 0, ty=Ty.W), _BOOL)
         if val.mt.ty is Ty.W:
             return Val(self.b.cmp('cnew', val.v, 0, ty=Ty.W), _BOOL)
+
         if val.mt.is_float:
             z = self._f64_const(0.0)
             return Val(self.b.cmp('cned', val.v, z.v, ty=Ty.W), _BOOL)
+
         raise TypeError(f'cannot convert {val.mt.name} to condition')
 
     def _promote_pair(self, a: Val, b: Val) -> tuple[Val, Val, MType]:
@@ -501,9 +535,11 @@ class _Compiler:
             return a, self._cast(b, _I64), a.mt
         if b.mt.is_ptr and _is_int(a.mt):
             return self._cast(a, _I64), b, b.mt
+
         if a.mt.ty is Ty.L or b.mt.ty is Ty.L:
             target = _U64 if (not a.mt.signed or not b.mt.signed) else _I64
             return self._cast(a, target), self._cast(b, target), target
+
         target = _U32 if (not a.mt.signed or not b.mt.signed) else _I32
         return self._cast(a, target), self._cast(b, target), target
 
@@ -516,15 +552,18 @@ class _Compiler:
                 return True, ns[node.id]
             if node.id in MTYPES:
                 return True, MTYPES[node.id]
+
         if isinstance(node, ast.Attribute):
             ok, base = self._try_const_obj(node.value)
             if ok and hasattr(base, node.attr):
                 return True, getattr(base, node.attr)
+
         if isinstance(node, ast.Subscript):
             ok_v, base = self._try_const_obj(node.value)
             ok_s, key = self._try_const_obj(node.slice)
             if ok_v and ok_s:
                 return True, base[key]
+
         if isinstance(node, ast.Constant):
             return True, node.value
         return False, None
@@ -560,6 +599,7 @@ class _Compiler:
                     return self._f64_const(val)
                 if val is None:
                     return Val(Const(0), _PTR, 0)
+
             raise NameError(f'undefined name in paal.llpy: {node.id!r}')
 
         if isinstance(node, ast.Attribute):
@@ -570,6 +610,7 @@ class _Compiler:
                 if isinstance(obj, int):
                     return Val(Const(obj), _I64, obj)
                 return self._f64_const(obj)
+
             base = self._eval(node.value)
             if base.mt.struct is None:
                 raise TypeError(f'attribute .{node.attr} on non-struct type {base.mt.name}')
@@ -577,6 +618,7 @@ class _Compiler:
             if isinstance(fld, ArrayField):
                 addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
                 return Val(addr, _PTR)
+
             addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
             return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op), fld.mtype)
 
@@ -586,6 +628,7 @@ class _Compiler:
                 if isinstance(obj, bool):
                     return Val(Const(1 if obj else 0), _BOOL, obj)
                 return Val(Const(obj), _I64, obj)
+
             if isinstance(node.value, ast.Attribute):
                 base = self._eval(node.value.value)
                 if base.mt.struct is not None:
@@ -594,6 +637,7 @@ class _Compiler:
                         idx = self._cast(self._eval(node.slice), _I64)
                         addr = self._array_elem_addr(base.v, fld.offset, idx, fld.elem_size)
                         return Val(self.b.load(addr, ty=_ty(fld.elem_type), op=fld.elem_type.load_op), fld.elem_type)
+
             raise TypeError(f'unsupported subscript expression: {ast.dump(node)}')
 
         if isinstance(node, ast.UnaryOp):
@@ -604,20 +648,26 @@ class _Compiler:
                         return self._f64_const(-float(operand.cval))
                     ic = _mask_const(-int(operand.cval), operand.mt)
                     return Val(Const(ic), operand.mt, ic)
+
                 if operand.mt.is_float:
                     return Val(self.b.from_bits(self.b.xor(self.b.bits(operand.v), -(1 << 63))), _F64)
                 return Val(self.b.sub(0, operand.v, ty=_ty(operand.mt)), operand.mt)
+
             if isinstance(node.op, ast.Invert):
                 if isinstance(operand.cval, int) and not isinstance(operand.cval, bool):
                     ic = _mask_const(~int(operand.cval), operand.mt)
                     return Val(Const(ic), operand.mt, ic)
+
                 return Val(self.b.xor(operand.v, -1, ty=_ty(operand.mt)), operand.mt)
+
             if isinstance(node.op, ast.Not):
                 c = self._to_cond(operand)
                 if isinstance(c.cval, bool):
                     nv = not c.cval
                     return Val(Const(1 if nv else 0), _BOOL, nv)
+
                 return Val(self.b.cmp('ceqw', c.v, 0, ty=Ty.W), _BOOL)
+
             if isinstance(node.op, ast.UAdd):
                 return operand
             raise TypeError(f'unsupported unary op: {node.op!r}')
@@ -643,6 +693,7 @@ class _Compiler:
         if isinstance(idx.cval, int):
             total = offset + idx.cval * elem_size
             return self.b.add(base, total) if total else base
+
         scaled = idx.v if elem_size == 1 else self.b.mul(idx.v, elem_size)
         arr = self.b.add(base, offset) if offset else base
         return self.b.add(arr, scaled)
@@ -659,20 +710,28 @@ class _Compiler:
             res: int | None = None
             if isinstance(op, ast.Add):
                 res = a + b_
+
             elif isinstance(op, ast.Sub):
                 res = a - b_
+
             elif isinstance(op, ast.Mult):
                 res = a * b_
+
             elif isinstance(op, ast.BitAnd):
                 res = a & b_
+
             elif isinstance(op, ast.BitOr):
                 res = a | b_
+
             elif isinstance(op, ast.BitXor):
                 res = a ^ b_
+
             elif isinstance(op, ast.LShift):
                 res = a << b_
+
             elif isinstance(op, ast.RShift):
                 res = (a & ((1 << mt.bits) - 1)) >> b_ if not mt.signed else a >> b_
+
             if res is not None:
                 c = _mask_const(res, mt)
                 return Val(Const(c), mt, c)
@@ -715,12 +774,16 @@ class _Compiler:
                     hit = Val(Const(1 if bval else 0), _BOOL, bval)
                 else:
                     hit = Val(self.b.or_(hit.v, step.v, ty=Ty.W), _BOOL)
+
             if neg:
                 if isinstance(hit.cval, bool):
                     nv = not hit.cval
                     return Val(Const(1 if nv else 0), _BOOL, nv)
+
                 return Val(self.b.cmp('ceqw', hit.v, 0, ty=Ty.W), _BOOL)
+
             return hit
+
         if len(node.ops) != 1:
             left = self._eval(node.left)
             acc: Val | None = None
@@ -729,7 +792,9 @@ class _Compiler:
                 step = self._cmp_pair(op, left, right)
                 acc = step if acc is None else Val(self.b.and_(acc.v, step.v, ty=Ty.W), _BOOL)
                 left = right
+
             return check.not_none(acc)
+
         return self._cmp_pair(node.ops[0], self._eval(node.left), self._eval(node.comparators[0]))
 
     def _cmp_pair(self, op: ast.cmpop, lhs: Val, rhs: Val) -> Val:
@@ -740,6 +805,7 @@ class _Compiler:
                 mask = (1 << mt.bits) - 1
                 a = int(a) & mask
                 b_ = int(b_) & mask
+
             ans = {
                 ast.Eq: a == b_,
                 ast.NotEq: a != b_,
@@ -749,6 +815,7 @@ class _Compiler:
                 ast.GtE: a >= b_,
             }[type(op)]
             return Val(Const(1 if ans else 0), _BOOL, ans)
+
         lv = self.b.copy(lhs.v, ty=_ty(mt)) if isinstance(lhs.v, Const) and isinstance(rhs.v, Const) else lhs.v
         return Val(self.b.cmp(_cmp_mnemonic(op, mt), lv, rhs.v, ty=Ty.W), _BOOL)
 
@@ -761,6 +828,7 @@ class _Compiler:
                     return val
                 val = self._to_cond(self._eval(rhs_node))
                 continue
+
             rhs_lbl = self.new_label('and' if is_and else 'or')
             done_lbl = self.new_label('bool_done')
             from_lhs = self.cur.label
@@ -768,6 +836,7 @@ class _Compiler:
                 self.b.jnz(val.v, rhs_lbl, done_lbl)
             else:
                 self.b.jnz(val.v, done_lbl, rhs_lbl)
+
             self.open(rhs_lbl)
             rval = self._to_cond(self._eval(rhs_node))
             from_rhs = self.cur.label
@@ -776,6 +845,7 @@ class _Compiler:
             dst = self.b.tmp()
             self.b.emit(Phi(dst, Ty.W, ((from_lhs, Const(0 if is_and else 1)), (from_rhs, rval.v))))
             val = Val(dst, _BOOL)
+
         return val
 
     def _eval_ifexp(self, node: ast.IfExp) -> Val:
@@ -798,12 +868,16 @@ class _Compiler:
         if vt.mt != vf.mt:
             if vt.cval is not None and _is_int(vt.mt) and _is_int(vf.mt):
                 vt = Val(Const(_mask_const(int(vt.cval), vf.mt)), vf.mt)
+
             elif vf.cval is not None and _is_int(vf.mt) and _is_int(vt.mt):
                 vf = Val(Const(_mask_const(int(vf.cval), vt.mt)), vt.mt)
+
             elif vt.mt.is_ptr and vf.mt.is_ptr:
                 vt, vf = Val(vt.v, _PTR), Val(vf.v, _PTR)
+
             else:
                 raise TypeError(f'mismatched ternary types: {vt.mt.name} vs {vf.mt.name}')
+
         dst = self.b.tmp()
         self.b.emit(Phi(dst, _ty(vt.mt), ((lt, vt.v), (lf, vf.v))))
         return Val(dst, vt.mt)
@@ -818,6 +892,7 @@ class _Compiler:
                 ret_mt, arg_mts = C_SIGS[sym]
                 c_addr = _resolve_c_symbol(sym, self.syms)
                 return self._emit_c_call(Const(c_addr), ret_mt, arg_mts, node.args)
+
             if ns_name == 'rt':
                 ret_mt, arg_mts = RT_SIGS[sym]
                 return self._emit_c_call(Const(self.syms[sym]), ret_mt, arg_mts, node.args)
@@ -842,13 +917,16 @@ class _Compiler:
             if len(node.args) == 2:
                 addr = self._cast(self._eval(node.args[0]), _PTR).v
                 val = self._cast(self._eval(node.args[1]), mt)
+
             elif len(node.args) == 3:
                 base = self._cast(self._eval(node.args[0]), _PTR).v
                 off = self._cast(self._eval(node.args[1]), _I64)
                 addr = self._add_off(base, off)
                 val = self._cast(self._eval(node.args[2]), mt)
+
             else:
                 raise TypeError(f'{name} expects 2 or 3 args')
+
             self.b.store(val.v, addr, ty=_ty(mt), op=mt.store_op)
             return Val(Const(0), _VOID)
 
@@ -865,12 +943,14 @@ class _Compiler:
                     isinstance(node.args[0].value, str)
             ):
                 raise TypeError('cstr expects a string literal')
+
             a = _pin_cstr(node.args[0].value)
             return Val(Const(a), _PTR, a)
 
         if name == 'f64_bits':
             v = self._cast(self._eval(node.args[0]), _F64)
             return Val(self.b.bits(v.v), _U64)
+
         if name == 'f64_from_bits':
             v = self._cast(self._eval(node.args[0]), _U64)
             return Val(self.b.from_bits(v.v), _F64)
@@ -885,6 +965,7 @@ class _Compiler:
                 amt = self._resolve_mtype(arg_node.elts[0], self._fns[-1].ns)
                 av = self._cast(self._eval(arg_node.elts[1]), amt)
                 arg_pairs.append((_ty(amt), av.v))
+
             res = self.b.call(fn_val.v, arg_pairs, ty=ret_mt.ty)
             return Val(res if res is not None else Const(0), ret_mt)
 
@@ -900,54 +981,64 @@ class _Compiler:
             tid = self._cast(self._eval(node.args[1]), _U64)
             self.b.emit(Incref(None, (obj.v, tid.v)))
             return Val(Const(0), _VOID)
+
         if name == 'decref':
             obj = self._cast(self._eval(node.args[0]), _PTR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             self.b.emit(Decref(None, (obj.v, tid.v)))
             return Val(Const(0), _VOID)
+
         if name == 'sr_new':
             obj = self._cast(self._eval(node.args[0]), _PTR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             d = self.b.tmp()
             self.b.emit(SrNew(d, (obj.v, tid.v)))
             return Val(d, _SR)
+
         if name == 'sr_dup':
             ref = self._cast(self._eval(node.args[0]), _SR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             d = self.b.tmp()
             self.b.emit(SrDup(d, (ref.v, tid.v)))
             return Val(d, _SR)
+
         if name == 'sr_steal':
             obj = self._cast(self._eval(node.args[0]), _PTR)
             d = self.b.tmp()
             self.b.emit(SrSteal(d, (obj.v,)))
             return Val(d, _SR)
+
         if name == 'sr_borrow':
             ref = self._cast(self._eval(node.args[0]), _SR)
             d = self.b.tmp()
             self.b.emit(SrBorrow(d, (ref.v,)))
             return Val(d, _SR)
+
         if name == 'sr_as_obj_borrow':
             ref = self._cast(self._eval(node.args[0]), _SR)
             d = self.b.tmp()
             self.b.emit(SrAsObjBorrow(d, (ref.v,)))
             return Val(d, _PTR)
+
         if name == 'sr_as_obj_steal':
             ref = self._cast(self._eval(node.args[0]), _SR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             d = self.b.tmp()
             self.b.emit(SrAsObjSteal(d, (ref.v, tid.v)))
             return Val(d, _PTR)
+
         if name == 'sr_close':
             ref = self._cast(self._eval(node.args[0]), _SR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             self.b.emit(SrClose(None, (ref.v, tid.v)))
             return Val(Const(0), _VOID)
+
         if name == 'sr_xclose':
             ref = self._cast(self._eval(node.args[0]), _SR)
             tid = self._cast(self._eval(node.args[1]), _U64)
             self.b.emit(SrXClose(None, (ref.v, tid.v)))
             return Val(Const(0), _VOID)
+
         if name == 'sr_try_new_compare':
             src = self._cast(self._eval(node.args[0]), _PTR)
             obj = self._cast(self._eval(node.args[1]), _PTR)
@@ -955,6 +1046,7 @@ class _Compiler:
             d = self.b.tmp()
             self.b.emit(SrTryNewCompare(d, (src.v, obj.v, tid.v)))
             return Val(d, _SR)
+
         if name == 'sr_try_new_compare_strong':
             src = self._cast(self._eval(node.args[0]), _PTR)
             obj = self._cast(self._eval(node.args[1]), _PTR)
@@ -962,22 +1054,27 @@ class _Compiler:
             d = self.b.tmp()
             self.b.emit(SrTryNewCompareStrong(d, (src.v, obj.v, tid.v)))
             return Val(d, _PTR)
+
         if name == 'atomic_load_ptr_acquire':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             return Val(self.b.load(addr, ty=Ty.L, op='ldarl'), _PTR)
+
         if name == 'atomic_store_ptr_release':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             pv = self._cast(self._eval(node.args[1]), _PTR).v
             self.b.store(pv, addr, ty=Ty.L, op='stlrl')
             return Val(Const(0), _VOID)
+
         if name == 'atomic_load_u64_acquire':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             return Val(self.b.load(addr, ty=Ty.L, op='ldarl'), _U64)
+
         if name == 'atomic_store_u64_release':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             uv = self._cast(self._eval(node.args[1]), _U64).v
             self.b.store(uv, addr, ty=Ty.L, op='stlrl')
             return Val(Const(0), _VOID)
+
         if name == 'casb':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             exp = self._eval(node.args[1])
@@ -985,11 +1082,13 @@ class _Compiler:
             if not (isinstance(exp.cval, int) and isinstance(des.cval, int)):
                 raise TypeError('casb expected and desired must be compile-time integer constants')
             return Val(self.b.casb(addr, int(exp.cval), int(des.cval)), _BOOL)
+
         if name == 'mutex_trylock':
             mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
             maddr = self.b.add(mobj, moff) if moff else mobj
             return Val(self.b.casb(maddr, 0, 1), _BOOL)
+
         if name == 'mutex_unlock':
             mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
@@ -1010,16 +1109,19 @@ class _Compiler:
         target = ns.get(name)
         if isinstance(target, type) and issubclass(target, CStruct):
             return self._cast(self._eval(node.args[0]), target.mtype())
+
         if isinstance(target, types.FunctionType):
             kind = getattr(target, '_ll_kind', None)
             if kind == 'inline':
                 arg_vals = [self._eval(a) for a in node.args]
                 return self._inline_helper(target, arg_vals)
+
             if kind == 'fn':
                 if self._stub_resolver is not None:
                     return self._emit_stub_call(target, node.args)
                 arg_vals = [self._eval(a) for a in node.args]
                 return self._inline_helper(target, arg_vals)
+
         raise NameError(f'unsupported call in paal.llpy: {name!r}')
 
     def _emit_stub_call(self, fn: types.FunctionType, arg_nodes: list[ast.expr]) -> Val:
@@ -1047,6 +1149,7 @@ class _Compiler:
             if isinstance(base, Const):
                 return Const(base.value + off.cval)
             return self.b.add(base, off.cval)
+
         return self.b.add(base, off.v)
 
     def _emit_c_call(
@@ -1062,6 +1165,7 @@ class _Compiler:
         for node, amt in zip(arg_nodes, arg_mts):
             av = self._cast(self._eval(node), amt)
             call_args.append((_ty(amt), av.v))
+
         res = self.b.call(fn_val, call_args, ty=ret_mt.ty)
         return Val(res if res is not None else Const(0), ret_mt)
 
@@ -1092,6 +1196,7 @@ class _Compiler:
                 raise RuntimeError(f'non-void function {fn.__name__} fell off the end without return')
             ctx.inline_returns.append((self.cur.label, None))
             self.b.jmp(exit_lbl)
+
         self._fns.pop()
         self._env = saved_env
         self._loops = saved_loops
@@ -1134,6 +1239,7 @@ class _Compiler:
                 self._env[s.target.id] = Val(Const(0), mt, 0)
             else:
                 self._env[s.target.id] = self._cast(self._eval(s.value), mt)
+
             return
 
         if isinstance(s, ast.Assign):
@@ -1155,6 +1261,7 @@ class _Compiler:
             if ctx.ret_mt is _VOID:
                 if s.value is not None:
                     raise TypeError('void function cannot return a value')
+
                 if ctx.inline_exit is None:
                     self.b.ret(None)
                 else:
@@ -1169,6 +1276,7 @@ class _Compiler:
                 else:
                     ctx.inline_returns.append((self.cur.label, rv))
                     self.b.jmp(ctx.inline_exit)
+
             return
 
         if isinstance(s, ast.If):
@@ -1197,11 +1305,15 @@ class _Compiler:
         if isinstance(tgt, ast.Name):
             if tgt.id in self._env:
                 self._env[tgt.id] = self._cast(val, self._env[tgt.id].mt)
+
             elif tgt.id in self._fns[-1].declared:
                 self._env[tgt.id] = self._cast(val, self._fns[-1].declared[tgt.id])
+
             else:
                 self._env[tgt.id] = val
+
             return
+
         if isinstance(tgt, ast.Attribute):
             base = self._eval(tgt.value)
             if base.mt.struct is None:
@@ -1213,6 +1325,7 @@ class _Compiler:
             v = self._cast(val, fld.mtype)
             self.b.store(v.v, addr, ty=_ty(fld.mtype), op=fld.mtype.store_op)
             return
+
         if isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Attribute):
             base = self._eval(tgt.value.value)
             if base.mt.struct is not None:
@@ -1223,6 +1336,7 @@ class _Compiler:
                     v = self._cast(val, fld.elem_type)
                     self.b.store(v.v, addr, ty=_ty(fld.elem_type), op=fld.elem_type.store_op)
                     return
+
         raise TypeError(f'unsupported assignment target: {ast.dump(tgt)}')
 
     def _lower_branch(
@@ -1238,6 +1352,7 @@ class _Compiler:
             if cname in ('likely', 'unlikely') and len(node.args) == 1:
                 self._lower_branch(node.args[0], true_lbl, false_lbl, true_preds, false_preds)
                 return
+
             target = self._fns[-1].ns.get(cname)
             if isinstance(target, types.FunctionType) and getattr(target, '_ll_kind', None) == 'inline':
                 fdef = self._fdef(target)
@@ -1257,6 +1372,7 @@ class _Compiler:
                         for p, av in zip(fdef.args.args, arg_vals):
                             pmt = self._resolve_mtype(p.annotation, ns)
                             new_env[p.arg] = self._cast(av, pmt)
+
                         self._env = new_env
                         self._loops = []
                         declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
@@ -1268,9 +1384,11 @@ class _Compiler:
                         self._env = saved_env
                         self._loops = saved_loops
                         return
+
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
             self._lower_branch(node.operand, false_lbl, true_lbl, false_preds, true_preds)
             return
+
         if (
                 isinstance(node, ast.Compare)
                 and len(node.ops) == 1
@@ -1292,18 +1410,23 @@ class _Compiler:
                     self.b.jmp(hit_lbl)
                     hit_preds.append(self.cur.label)
                     return
+
                 if step.cval is False:
                     if is_last:
                         self.b.jmp(miss_lbl)
                         miss_preds.append(self.cur.label)
+
                     continue
+
                 self.b.jnz(step.v, hit_lbl, nxt_lbl)
                 hit_preds.append(self.cur.label)
                 if is_last:
                     miss_preds.append(self.cur.label)
                 else:
                     self.open(nxt_lbl)
+
             return
+
         if isinstance(node, ast.BoolOp):
             is_and = isinstance(node.op, ast.And)
             n = len(node.values)
@@ -1315,6 +1438,7 @@ class _Compiler:
                     self._lower_branch(sub, next_lbl, false_lbl, tp_sub, false_preds)
                     if not tp_sub:
                         return
+
                     if is_last:
                         true_preds.extend(tp_sub)
                     else:
@@ -1325,18 +1449,23 @@ class _Compiler:
                     self._lower_branch(sub, true_lbl, next_lbl, true_preds, fp_sub)
                     if not fp_sub:
                         return
+
                     if is_last:
                         false_preds.extend(fp_sub)
                     else:
                         self.open(next_lbl)
+
             return
+
         cond = self._to_cond(self._eval(node))
         if cond.cval is True:
             self.b.jmp(true_lbl)
             true_preds.append(self.cur.label)
+
         elif cond.cval is False:
             self.b.jmp(false_lbl)
             false_preds.append(self.cur.label)
+
         else:
             self.b.jnz(cond.v, true_lbl, false_lbl)
             true_preds.append(self.cur.label)
@@ -1364,7 +1493,9 @@ class _Compiler:
             else:
                 self.open(merge_lbl)
                 self._env = dict(base_env)
+
             return
+
         if not false_preds:
             self.open(then_lbl)
             self._env = dict(base_env)
@@ -1408,6 +1539,7 @@ class _Compiler:
         if then_live and not else_live:
             self._env = then_env
             return
+
         if else_live and not then_live:
             self._env = else_env
             return
@@ -1426,6 +1558,7 @@ class _Compiler:
                 incoming = ((then_end_lbl, v1.v), *((ep, v2.v) for ep in else_preds))
                 self.b.emit(Phi(d, _ty(v1.mt), incoming))
                 merged[name] = Val(d, v1.mt)
+
         self._env = merged
 
     def _lower_while(self, s: ast.While) -> None:
@@ -1450,6 +1583,7 @@ class _Compiler:
             d = self.b.tmp()
             hdr_phis[name] = (d, pv.mt, pv.v)
             hdr_env[name] = Val(d, pv.mt)
+
         self._env = dict(hdr_env)
 
         cond = self._to_cond(self._eval(s.test))
@@ -1485,10 +1619,12 @@ class _Compiler:
             incoming: list[tuple[str, Value]] = [(pre_lbl, init_v)]
             for edge_lbl, edge_env in loop_ctx.cont_edges:
                 incoming.append((edge_lbl, edge_env[name].v))
+
             if len(incoming) == 1:
                 phi_insts.append(Copy(dst, _ty(mt), init_v))
             else:
                 phi_insts.append(Phi(dst, _ty(mt), tuple(incoming)))
+
         hdr_blk.insts[0:0] = phi_insts
 
         exit_edges.extend(loop_ctx.break_edges)
@@ -1504,6 +1640,7 @@ class _Compiler:
         common_names = set(exit_edges[0][1])
         for _, eenv in exit_edges[1:]:
             common_names &= set(eenv)
+
         for name in sorted(common_names):
             mt = exit_edges[0][1][name].mt
             vals = [(elbl, eenv[name].v) for elbl, eenv in exit_edges]
@@ -1514,6 +1651,7 @@ class _Compiler:
                 d = self.b.tmp()
                 self.b.emit(Phi(d, _ty(mt), tuple(vals)))
                 merged[name] = Val(d, mt)
+
         self._env = merged
 
     def resolve_mtype(self, ann: ast.expr | None, ns: dict[str, ta.Any]) -> MType:
@@ -1555,6 +1693,7 @@ class _Compiler:
             pmt = self._resolve_mtype(p.annotation, ns)
             cv = av.value if isinstance(av, Const) else None
             self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
+
         declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
         ctx = _FnCtx(ret_mt=ret_mt, inline_exit=exit_lbl, inline_returns=[], ns=ns, declared=declared)
         self._fns.append(ctx)
@@ -1564,6 +1703,7 @@ class _Compiler:
                 raise RuntimeError(f'non-void inlined function {fn.__name__} fell off the end')
             ctx.inline_returns.append((self.cur.label, None))
             self.b.jmp(exit_lbl)
+
         self._fns.pop()
         self.open(exit_lbl)
         if ret_mt is _VOID:
@@ -1606,6 +1746,7 @@ def compile_ast(
         if p.arg in spec_map:
             ns[p.arg] = spec_map[p.arg]
             continue
+
         pmt = probe.resolve_mtype(p.annotation, ns)
         params.append((_ty(pmt), p.arg))
         param_mts.append((p.arg, pmt))
@@ -1696,6 +1837,7 @@ class StubRegistry:
             self._fast.add(name)
         else:
             self._fast.discard(name)
+
         if spec is None and fn_obj not in self._fn_names:
             self._fn_names[fn_obj] = name
 
@@ -1728,10 +1870,13 @@ class StubRegistry:
                     ev = threading.Event()
                     self._in_flight[key] = (tid, ev)
                     break
+
                 owner_tid, ev = inflight
                 if owner_tid == tid:
                     raise RuntimeError(f'cyclic paal.llpy stub dependency on {name!r}')
+
             ev.wait()
+
         try:
             fn, spec = entry
 
@@ -1741,6 +1886,7 @@ class StubRegistry:
                     if sub_name is None:
                         sub_name = f'_ll_{sub_fn.__name__}'
                         self.register(sub_name, sub_fn)
+
                 return check.not_none(self.resolve_addr(sub_name, syms, arch=a))
 
             stub = compile_stub(

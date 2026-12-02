@@ -251,12 +251,16 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
                     if _is_type_obj(got):
                         return got
                     cpy.Py_DecRef(got)
+
             return NULL
+
     dict_obj: ptr = NULL
     if (PyType(sga).tp_flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0):
         dict_obj = atomic_load_ptr_acquire(item + MANAGED_DICT_OFF)
+
     elif PyType(sga).tp_dictoffset > 0:
         dict_obj = load_ptr(item, PyType(sga).tp_dictoffset)
+
     if dict_obj == NULL or PyObj(dict_obj).ob_type != ptr(DICT_TYPE_ADDR):
         return NULL
     out_slot: ptr = stack_alloc(8)
@@ -269,9 +273,11 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
         if orig2 != NULL:
             cpy.Py_DecRef(orig2)
         return NULL
+
     if not _is_type_obj(orig2):
         cpy.Py_DecRef(orig2)
         return NULL
+
     return orig2
 
 
@@ -318,7 +324,9 @@ def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
                 store_u64(ptr(ABC_YES_ADDR), off, u64(0))
                 store_u64(ptr(ABC_NO_ADDR), off, u64(0))
                 i += 1
+
             atomic_store_u64_release(ptr(ABC_GEN_ADDR), asked_at)
+
         slot_off: i64 = _abc_index(key) * 8
         if r != 0:
             if load_u64(ptr(ABC_NO_ADDR), slot_off) == key:
@@ -328,6 +336,7 @@ def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
             if load_u64(ptr(ABC_YES_ADDR), slot_off) == key:
                 store_u64(ptr(ABC_YES_ADDR), slot_off, u64(0))
             store_u64(ptr(ABC_NO_ADDR), slot_off, key)
+
     cpy.PyMutex_Unlock(ptr(ABC_MUTEX_ADDR))
 
 
@@ -345,6 +354,7 @@ def _ll_abc_instance(inst: ptr, cls: ptr) -> i32:
         cpy.PyUnstable_Type_AssignVersionTag(tp)
         cpy.PyUnstable_Type_AssignVersionTag(cls)
         key = _abc_key(tp, cls)
+
     argv: ptr = stack_alloc(16)
     store_ptr(argv, 0, cls)
     store_ptr(argv, 8, inst)
@@ -358,6 +368,7 @@ def _ll_abc_instance(inst: ptr, cls: ptr) -> i32:
     if answered and key != u64(0) and PyObj(inst).ob_type == tp and _abc_key(tp, cls) == key:
         if stub_call(_ll_plain_class_version, tp) == u32(key >> u64(32)):
             stub_call(_ll_abc_remember, key, counter, asked_at, r)
+
     return r
 
 
@@ -371,6 +382,7 @@ def paal_load_class(owner: ptr) -> ptr:
     if _plain_class_cached(tp) or stub_call(_ll_plain_class_check_and_remember, tp) != 0:
         cpy.Py_IncRef(tp)
         return tp
+
     return NULL
 
 
@@ -386,15 +398,18 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
             item: ptr = tup.ob_item[i]
             if tp == item:
                 return 1
+
             if PyObj(item).ob_type == ptr(TYPE_TYPE_ADDR):
                 if cpy.PyType_IsSubtype(tp, item) != 0:
                     return 1
                 if not plain:
                     break
+
             elif stub_call(_ll_abc_is_or_probe, item) != 0:
                 r_abc: i32 = stub_call(_ll_abc_instance, inst, item)
                 if r_abc != 0:
                     return r_abc
+
             else:
                 origin: ptr = stub_call(_ll_sga_unwrap, item)
                 if origin == NULL:
@@ -402,23 +417,29 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
                 r_sga: i32 = -2
                 if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
                     r_sga = 1 if cpy.PyType_IsSubtype(tp, origin) != 0 else 0
+
                 elif stub_call(_ll_abc_is_or_probe, origin) != 0 and (
                         plain or stub_call(_ll_plain_class_version, tp) != u32(0)
                 ):
                     r_sga = stub_call(_ll_abc_instance, inst, origin)
+
                 cpy.Py_DecRef(origin)
                 if r_sga == -2:
                     break
                 if r_sga != 0:
                     return r_sga
+
             i += 1
+
         while i < n:
             r_gen: i32 = cpy.PyObject_IsInstance(inst, tup.ob_item[i])
             if r_gen != 0:
                 return r_gen
             i += 1
+
         stub_call(_ll_plain_class_remember, tp)
         return 0
+
     if stub_call(_ll_abc_is_or_probe, cls) != 0:
         return stub_call(_ll_abc_instance, inst, cls)
     orig: ptr = stub_call(_ll_sga_unwrap, cls)
@@ -427,13 +448,16 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
             r_t: i32 = 1 if cpy.PyType_IsSubtype(tp, orig) != 0 else 0
             cpy.Py_DecRef(orig)
             return r_t
+
         if stub_call(_ll_abc_is_or_probe, orig) != 0 and (
                 _plain_class_cached(tp) or stub_call(_ll_plain_class_version, tp) != u32(0)
         ):
             r_a: i32 = stub_call(_ll_abc_instance, inst, orig)
             cpy.Py_DecRef(orig)
             return r_a
+
         cpy.Py_DecRef(orig)
+
     r: i32 = cpy.PyObject_IsInstance(inst, cls)
     if r == 0 and PyObj(cls).ob_type == ptr(TYPE_TYPE_ADDR):
         stub_call(_ll_plain_class_remember, tp)
@@ -450,6 +474,7 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
     if PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
         n = PyTuple(cls).ob_size
         items = cls + OBJ.tuple_items_offset
+
     plain_checked: bool_ = False
     counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
     i: i64 = 0
@@ -457,17 +482,21 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
         item: ptr = load_ptr(items, i * 8)
         if tp == item:
             return 1
+
         if PyObj(item).ob_type == ptr(TYPE_TYPE_ADDR):
             if cpy.PyType_IsSubtype(tp, item) != 0:
                 return 1
+
             if not plain_checked:
                 if not _plain_class_cached(tp) and stub_call(_ll_plain_class_check_and_remember, tp) == 0:
                     return -1
                 plain_checked = True
+
         elif _abc_is_fast(item) and counter != NULL:
             known_abc: i32 = _abc_lookup(tp, item, counter)
             if known_abc != 0:
                 return known_abc
+
         else:
             origin: ptr = stub_call(_ll_sga_unwrap, item)
             if origin == NULL:
@@ -475,12 +504,16 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
             known_sga: i32 = -1
             if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
                 known_sga = 1 if cpy.PyType_IsSubtype(tp, origin) != 0 else 0
+
             elif _abc_is_fast(origin) and counter != NULL:
                 known_sga = _abc_lookup(tp, origin, counter)
+
             cpy.Py_DecRef(origin)
             if known_sga != 0:
                 return known_sga
+
         i += 1
+
     return 0
 
 
@@ -495,6 +528,7 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
     if PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
         n = PyTuple(cls).ob_size
         items = cls + OBJ.tuple_items_offset
+
     counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
     i: i64 = 0
     while i < n:
@@ -502,10 +536,12 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
         if PyObj(item).ob_type == ptr(TYPE_TYPE_ADDR):
             if derived == item or cpy.PyType_IsSubtype(derived, item) != 0:
                 return 1
+
         elif _abc_is_fast(item) and counter != NULL:
             known_abc: i32 = _abc_lookup(derived, item, counter)
             if known_abc != 0:
                 return known_abc
+
         else:
             origin: ptr = stub_call(_ll_sga_unwrap, item)
             if origin == NULL:
@@ -513,12 +549,16 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
             known_sga: i32 = -1
             if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
                 known_sga = 1 if (derived == origin or cpy.PyType_IsSubtype(derived, origin) != 0) else 0
+
             elif _abc_is_fast(origin) and counter != NULL:
                 known_sga = _abc_lookup(derived, origin, counter)
+
             cpy.Py_DecRef(origin)
             if known_sga != 0:
                 return known_sga
+
         i += 1
+
     return 0
 
 
@@ -532,6 +572,7 @@ def paal_issubclass(derived: ptr, cls: ptr) -> i32:
             r_t: i32 = 1 if (derived == unwrapped or cpy.PyType_IsSubtype(derived, unwrapped) != 0) else 0
             cpy.Py_DecRef(unwrapped)
             return r_t
+
         counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
         if counter != NULL and stub_call(_ll_abc_is_or_probe, target) != 0:
             known: i32 = _abc_lookup(derived, target, counter)
@@ -539,19 +580,23 @@ def paal_issubclass(derived: ptr, cls: ptr) -> i32:
                 if unwrapped != NULL:
                     cpy.Py_DecRef(unwrapped)
                 return known
+
             asked_at: u64 = atomic_load_u64_acquire(counter)
             key: u64 = _abc_key(derived, target)
             if key == u64(0):
                 cpy.PyUnstable_Type_AssignVersionTag(derived)
                 cpy.PyUnstable_Type_AssignVersionTag(target)
                 key = _abc_key(derived, target)
+
             r_sub: i32 = cpy.PyObject_IsSubclass(derived, target)
             if r_sub >= 0 and key != u64(0) and _abc_key(derived, target) == key:
                 if stub_call(_ll_plain_class_version, derived) == u32(key >> u64(32)):
                     stub_call(_ll_abc_remember, key, counter, asked_at, r_sub)
+
             if unwrapped != NULL:
                 cpy.Py_DecRef(unwrapped)
             return r_sub
+
     if unwrapped != NULL:
         cpy.Py_DecRef(unwrapped)
     return cpy.PyObject_IsSubclass(derived, cls)
@@ -564,6 +609,7 @@ def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
     if known < 0 or version == u32(0):
         return known
+
     if PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
         t = PyTuple(cls)
         n: i64 = t.ob_size
@@ -572,8 +618,10 @@ def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
             if PyObj(t.ob_item[i]).ob_type != ptr(TYPE_TYPE_ADDR):
                 return known
             i += 1
+
     elif PyObj(cls).ob_type != ptr(TYPE_TYPE_ADDR):
         return known
+
     if PyType(tp).tp_version_tag == version:
         base: i64 = 16 if known != 0 else 0
         ver64: u64 = u64(version)
@@ -581,6 +629,7 @@ def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
         if prev != ver64:
             store_u64(words, base + 8, prev)
             store_u64(words, base, ver64)
+
     return known
 
 
@@ -598,6 +647,7 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
             or tok0 >= (u64(1) << u64(31))
     ):
         return known
+
     if PyType(tp).tp_version_tag == version and atomic_load_u64_acquire(counter) == tok0:
         packed: u64 = (tok0 << u64(32)) | u64(version)
         if known != 0:
@@ -607,6 +657,7 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
             if prev != packed:
                 store_u64(words, 16, prev)
                 store_u64(words, 8, packed)
+
     return known
 
 

@@ -60,6 +60,7 @@ def handler_unseen_info(
     if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
             'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
         return None
+
     if (load.oparg & 1) or co_names[load.oparg >> 1] != exc_name:
         return None
     off = nxt.get(branch.offset)
@@ -79,35 +80,44 @@ def handler_unseen_info(
         if opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             astack.append(('int_local', ins.oparg))
             off = nxt.get(off)
+
         elif opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
             astack.append(('int_local', ins.oparg >> 4))
             astack.append(('int_local', ins.oparg & 15))
             off = nxt.get(off)
+
         elif opname == 'LOAD_SMALL_INT':
             astack.append('int_const')
             off = nxt.get(off)
+
         elif opname == 'LOAD_CONST':
             c = co_consts[ins.oparg] if ins.oparg < len(co_consts) else None
             astack.append('int_const' if type(c) is int else None)
             off = nxt.get(off)
+
         elif opname == 'SWAP':
             if ins.oparg >= 1 and len(astack) >= ins.oparg:
                 astack[-1], astack[-ins.oparg] = astack[-ins.oparg], astack[-1]
             else:
                 astack.clear()
+
             off = nxt.get(off)
+
         elif opname == 'COPY':
             if ins.oparg >= 1 and len(astack) >= ins.oparg:
                 astack.append(astack[-ins.oparg])
             else:
                 astack.append(None)
+
             off = nxt.get(off)
+
         elif opname == 'LOAD_GLOBAL' and not (ins.oparg & 1):
             gname = co_names[ins.oparg >> 1]
             if gname not in globals_read:
                 globals_read.append(gname)
             astack.append(None)
             off = nxt.get(off)
+
         elif opname == 'BINARY_OP' and ins.oparg in _PURE_INT_BINOPS and len(astack) >= 2:
             rhs = astack.pop()
             lhs = astack.pop()
@@ -118,14 +128,17 @@ def handler_unseen_info(
                 int_locals.append(lidx)
             astack.append('int_const')
             off = nxt.get(off)
+
         elif opname == 'STORE_FAST' and astack:
             astack.pop()
             if ins.oparg in scalar_locals:
                 break  # second write could decref an arbitrary value stored by the first write
             scalar_locals.append(ins.oparg)
             off = nxt.get(off)
+
         else:
             break
+
     if off is None or by_offset[off].opinfo.name != 'POP_EXCEPT':
         return None
     return HandlerLandingInfo(

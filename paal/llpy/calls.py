@@ -254,12 +254,14 @@ def _ll_frame_push(
         tlbc_ptr: ptr = NULL
         if i64(ts_tlbc) < load_i64(arr, CODEARRAY_SIZE_OFF):
             tlbc_ptr = load_ptr(arr + CODEARRAY_ENTRIES_OFF, i64(ts_tlbc) * 8)
+
         if tlbc_ptr == NULL:
             f.instr_ptr = code + CODE_CODE_ADAPTIVE_OFF
             f.tlbc_index = 0
         else:
             f.instr_ptr = tlbc_ptr
             f.tlbc_index = ts_tlbc
+
     store_u16(frame, FRAME_RETURN_OFF, u16(0))
     store_u8(frame, FRAME_OWNER_OFF, u8(FRAME_OWNED_BY_THREAD))
     store_u8(frame, FRAME_VISITED_OFF, u8(0))
@@ -268,6 +270,7 @@ def _ll_frame_push(
     while i < n_end:
         store_sr(locals_base, i * 8, u64(STACKREF_NULL))
         i += 1
+
     return frame
 
 
@@ -300,6 +303,7 @@ def paal_call(tstate: ptr, slots: ptr, oparg: i32) -> ptr:
     if load_sr(slots, 8) != u64(STACKREF_NULL):
         arguments = slots + 8
         total_args += 1
+
     scratch: ptr = stack_alloc(88)  # (PAAL_MAX_STACKREF_SCRATCH + 1) * sizeof(PyObject *)
     args_o: ptr = cpy.PyObjectArray_FromStackRefArray(arguments, total_args, scratch + 8)
     if unlikely(args_o == NULL):
@@ -356,6 +360,7 @@ def paal_call_known(tstate: ptr, caller: ptr, window: ptr, oparg: i32, code_stat
         )
         if gen != NULL:
             return gen
+
     framesize: i32 = cs.framesize
     if unlikely(not _has_stack_space(tstate, framesize)):
         return rt.paal_call_py(tstate, caller, window, oparg)
@@ -367,6 +372,7 @@ def paal_call_known(tstate: ptr, caller: ptr, window: ptr, oparg: i32, code_stat
     while i < n:
         store_sr(dst, i * 8, load_sr(args, i * 8))
         i += 1
+
     PyFrame(caller).stackpointer = window
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
@@ -395,6 +401,7 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
             or not _func_is_plain(func_obj),
     ):
         return rt.paal_call_py(tstate, caller, window, oparg)
+
     args: ptr = window + i64(2 - has_self) * 8
     if unlikely((co.co_flags & CO_GEN_CORO_MASK) != 0):
         gen: ptr = call_ptr(
@@ -411,6 +418,7 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
         )
         if gen != NULL:
             return gen
+
     if unlikely(not _has_stack_space(tstate, co.co_framesize)):
         return rt.paal_call_py(tstate, caller, window, oparg)
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
@@ -421,6 +429,7 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
     while i < n_args:
         store_sr(dst, i * 8, load_sr(args, i * 8))
         i += 1
+
     def_base: i64 = ndefaults - i64(missing)
     j: i64 = 0
     n_miss: i64 = i64(missing)
@@ -428,6 +437,7 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
         d_item: ptr = PyTuple(defaults).ob_item[def_base + j]
         store_sr(dst, (n_args + j) * 8, sr_new(d_item, tid))
         j += 1
+
     PyFrame(caller).stackpointer = window
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
@@ -444,6 +454,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
         while g_i < n:
             store_ptr(items, g_i * 8, sr_as_obj_borrow(load_sr(bound_buf, (g_i + 1) * 8)))
             g_i += 1
+
         gen: ptr = call_ptr(
             ptr(RT_MAKE_GEN_DIRECT_BORROWED_ADDR),
             ptr,
@@ -458,6 +469,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
         )
         if gen != NULL:
             return gen
+
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     framesize: i32 = cs.framesize
     if likely(_has_stack_space(tstate, framesize)):
@@ -469,7 +481,9 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
             arg_o: ptr = sr_as_obj_borrow(load_sr(bound_buf, (i + 1) * 8))
             store_sr(dst, i * 8, sr_new(arg_o, tid))
             i += 1
+
         return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
+
     # Data-stack chunk boundary fallback: invoke via PyObject_Vectorcall with strong temporary refs.
     incref(func_obj, tid)
     args_o_buf: ptr = stack_alloc(PAAL_MAX_BOUND_P1_BYTES)
@@ -479,6 +493,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
         incref(a_obj, tid)
         store_ptr(args_o_buf, (k + 1) * 8, a_obj)
         k += 1
+
     co = PyCode(code)
     argcount: i32 = co.co_argcount
     kwonly: i32 = co.co_kwonlyargcount
@@ -497,6 +512,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
                 incref(kw_nm, tid)
                 PyTuple(kwnames).ob_item[kw_i] = kw_nm
                 kw_i += 1
+
     res: ptr = NULL
     if ok:
         res = cpy.PyObject_Vectorcall(
@@ -505,12 +521,14 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
             u64(argcount) | u64(PY_VECTORCALL_ARGUMENTS_OFFSET),
             kwnames,
         )
+
     if kwnames != NULL:
         decref(kwnames, tid)
     m: i64 = n - 1
     while m >= 0:
         decref(load_ptr(args_o_buf, (m + 1) * 8), tid)
         m -= 1
+
     decref(func_obj, tid)
     return res
 
@@ -531,6 +549,7 @@ def paal_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state:
         PyFrame(caller).stackpointer = slot
         sr_close(owner, tid)
         return res
+
     callee: ptr = _ll_frame_push(tstate, sr_new(fget, tid), code, cs.framesize, cs.nlocalsplus, 1, caller, tid)
     store_sr(callee + FRAME_LOCALSPLUS_OFF, 0, load_sr(slot, 0))
     PyFrame(caller).stackpointer = slot
@@ -550,6 +569,7 @@ def paal_getattr(tstate: ptr, frame: ptr, owner: ptr, oparg: u32) -> ptr:
         bc: ptr = _frame_bytecode(frame, code)
         off_bytes: i64 = i64(PyFrame(frame).instr_ptr - bc)
         call_ptr(ptr(RT_COUNT_ATTR_MISS_ADDR), None, (ptr, code), (i64, off_bytes))
+
     return res
 
 
@@ -560,11 +580,13 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
         bc: ptr = _frame_bytecode(frame, code)
         off_bytes: i64 = i64(PyFrame(frame).instr_ptr - bc)
         call_ptr(ptr(RT_COUNT_ATTR_MISS_ADDR), None, (ptr, code), (i64, off_bytes))
+
     name: ptr = PyTuple(PyCode(code).co_names).ob_item[i64(oparg >> u32(1))]
     if name == ptr(STR_CLASS_ADDR):
         cls: ptr = stub_call(paal_load_class, owner)
         if cls != NULL:
             return cls
+
     tp: ptr = PyObj(owner).ob_type
     ver: u32 = PyType(tp).tp_version_tag
     same_ver: bool_ = False
@@ -585,6 +607,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
                         got_in: ptr = sr_try_new_compare_strong(slot_in, v_in, tid)
                         if got_in != NULL:
                             return got_in
+
             elif kind == u32(PAAL_ATTR_SLOT):
                 slot_sl: ptr = owner + val_off
                 v_sl: ptr = atomic_load_ptr_acquire(slot_sl)
@@ -592,6 +615,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
                     got_sl: ptr = sr_try_new_compare_strong(slot_sl, v_sl, tid)
                     if got_sl != NULL:
                         return got_sl
+
     res: ptr = cpy.PyObject_GetAttr(owner, name)
     if res != NULL and not same_ver and PyObj(owner).ob_type == tp:
         fills: u64 = load_u64(words, 64)
@@ -602,6 +626,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
                 nver: u32 = u32(nw0 >> u64(32))
                 nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
                 store_u64(words, nidx * 8, nw0)
+
     return res
 
 
@@ -630,7 +655,9 @@ def paal_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
                     cpy.Py_DecRef(s_suf)
             else:
                 cpy.PyErr_SetString(ptr(TYPE_ERROR_ADDR), errfmt)
+
         return -1
+
     return 1
 
 
@@ -654,17 +681,22 @@ def paal_for_iter(tstate: ptr, iter_sr: sr) -> ptr:
         )
         if how == 0:
             return load_ptr(out_slot, 0)
+
         if how != PAAL_GEN_NOT_TAKEN:
             if how == 1:
                 tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
                 decref(load_ptr(out_slot, 0), tid)
+
             return NULL
+
     elif tp in (MAP_TYPE_ADDR, FILTER_TYPE_ADDR):
         return paal_for_iter_map_filter(tstate, iter_o, load_u64(tstate, TSTATE_TID_OFF))
+
     func: ptr = load_ptr(tp, TYPE_ITERNEXT_OFF)
     if unlikely(func == NULL):
         _set_type_err_wrap_cstr(ptr(ERR_QUOTE_ADDR), PyType(tp).tp_name, ptr(ERR_NOT_ITER_ADDR))
         return NULL
+
     next_o: ptr = call_ptr(func, ptr, (ptr, iter_o))
     if next_o == NULL and cpy.PyErr_Occurred() != NULL and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != 0:
         cpy.PyErr_Clear()
@@ -692,6 +724,7 @@ def paal_send(tstate: ptr, receiver: ptr, v: ptr, out: ptr) -> i32:
         if how == PYGEN_RETURN:
             return 1
         return -1
+
     res: ptr = NULL
     if v == ptr(NONE_ADDR) and cpy.PyIter_Check(receiver) != 0:
         iternext: ptr = load_ptr(tp, TYPE_ITERNEXT_OFF)
@@ -706,9 +739,11 @@ def paal_send(tstate: ptr, receiver: ptr, v: ptr, out: ptr) -> i32:
             u64(2) | u64(PY_VECTORCALL_ARGUMENTS_OFFSET),
             NULL,
         )
+
     if res != NULL:
         store_ptr(out, 0, res)
         return 0
+
     return 1 if cpy.PyGen_FetchStopIterationValue(out) == 0 else -1
 
 
@@ -730,6 +765,7 @@ def _gen_resolve_native(
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
         if (load_u64(tools, 0) | load_u64(tools, 3)) != u64(0):
             return False
+
     extra: ptr = load_ptr(code, CODE_EXTRA_OFF)
     if unlikely(extra == NULL or load_i64(extra, CODE_EXTRA_SIZE_OFF) <= extra_idx):
         return False
@@ -743,6 +779,7 @@ def _gen_resolve_native(
     if unlikely(index != 0):
         tlbc: ptr = load_ptr(code, CODE_TLBC_OFF)
         bc = load_ptr(tlbc, CODEARRAY_ENTRIES_OFF + index * 8)
+
     store_ptr(cs_out, 0, cs)
     store_ptr(body_out, 0, body)
     store_ptr(bc_out, 0, bc)
@@ -767,6 +804,7 @@ def _yf_unwind_yielded(
         store_ptr(gf, FRAME_PREVIOUS_OFF, NULL)
         store_ptr(gi + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
         i -= 1
+
     store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
     store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
     d: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
@@ -871,6 +909,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                                 next_cs = load_ptr(tmp_cs, 0)
                                 next_body = load_ptr(tmp_body, 0)
                                 next_bc = load_ptr(tmp_bc, 0)
+
                             if unlikely(not resolved):
                                 walking = False
                             else:
@@ -936,6 +975,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                 _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
                 store_ptr(out, 0, ptr(i64(result) & i64(YIELD_BOTH_MASK)))
                 return 0
+
             how: i32 = rt.paal_hir_send_ended(tstate, cur, cur_cs, result, out)
         else:
             d_ev: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1
@@ -945,13 +985,17 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             store_ptr(out, 0, ev_res)
             if ev_res == NULL:
                 how = -1
+
             elif load_u8(cur, GEN_FRAME_STATE_OFF) >= u8(FRAME_CREATED):
                 how = 0
+
             else:
                 how = 1
+
         if how == 0:
             _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
             return 0
+
         if how == 1:
             if k == 0:
                 return 1
@@ -981,6 +1025,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                         _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
                         store_ptr(out, 0, eres)
                         return 0
+
                     store_ptr(out, 0, eres)
                     if k == 0:
                         return 1
@@ -995,6 +1040,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                     store_sr(psp2, 0, sr_steal(eres))
                     store_ptr(lframe, FRAME_STACKPOINTER_OFF, psp2 + 8)
                     unwinding = False
+
             if unwinding:
                 store_ptr(out, 0, NULL)
                 return -1
@@ -1009,6 +1055,7 @@ def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
         if cpy.Py_HandlePending(tstate) != 0:
             return 0
+
     wants: i32 = call_ptr(ptr(RT_FRAME_WANTS_INTERP_ADDR), i32, (ptr, tstate), (ptr, frame))
     return 2 if wants != 0 else 1
 

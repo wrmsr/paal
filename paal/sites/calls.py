@@ -84,6 +84,7 @@ def plan_known_calls(
             continue
         out[instr.offset] = KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
         keep.append(code)
+
     return out, keep
 
 
@@ -103,22 +104,28 @@ def plan_builtin_calls(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, Bui
         fn = callee.builtin
         if fn is builtins.isinstance and instr.oparg == 2:
             kind = 'isinstance'
+
         elif fn is builtins.len and instr.oparg == 1:
             kind = 'len'
+
         elif (class_kind := _class_call_kind(callee, instr.oparg)) is not None:
             # a builtin class called, or a weakref (docs/55): guarded by the class's identity - builtin classes
             # that live as long as the interpreter
             out[instr.offset] = BuiltinCall(class_kind, id(callee.type))
             continue
+
         else:
             continue
+
         entry = BuiltinCall(kind, id(fn))
         if kind == 'isinstance' and (abc_ := _abc_shortcut()) is not None:
             meta, version, check_fn = abc_
             entry = BuiltinCall(kind, id(fn), id(meta), version, id(check_fn))
             keep += [meta, check_fn]
+
         out[instr.offset] = entry
         keep.append(fn)
+
     return out, keep
 
 
@@ -149,6 +156,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
         import _abc  # type: ignore[import-not-found]  # noqa: PLC0415
     except ImportError:
         return None
+
     meth = abc.ABCMeta.__dict__.get('__instancecheck__')
     check_fn = getattr(_abc, '_abc_instancecheck', None)
     if type(meth) is not types.FunctionType or meth.__module__ != 'abc' or check_fn is None:
@@ -156,6 +164,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
     version = _rt.type_version(abc.ABCMeta)
     if version == 0:
         return None
+
     # ... and its answers remembered (docs/60), when `__subclasscheck__` - what the C function falls back to - is
     # the library's too: the first pin stays the runtime's (a later, different one keeps the plain shortcut)
     sub = abc.ABCMeta.__dict__.get('__subclasscheck__')
@@ -164,6 +173,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
         token = abc.get_cache_token()
         if isinstance(token, int):
             _rt.abc_setup(abc.ABCMeta, version, check_fn, _abc, data_type, token)
+
     sga = getattr(ta, '_SpecialGenericAlias', None)
     if isinstance(sga, type):
         sga_ic = getattr(sga, '__instancecheck__', None)
@@ -174,6 +184,7 @@ def _abc_shortcut() -> tuple[type, int, object] | None:
                 (sga_ver := _rt.type_version(sga)) != 0
         ):
             _rt.sga_setup(sga, sga_ver)
+
     return abc.ABCMeta, version, check_fn
 
 
@@ -192,6 +203,7 @@ def plan_object_inits(
                 continue
             if instr.opinfo.name == 'CALL' and instr.oparg == 0:
                 out[instr.offset] = BuiltinCall('object_init', id(object_init))
+
     return out
 
 
@@ -207,6 +219,7 @@ def _window_self_kind(before: ta.Sequence[DecodedInstr], self_depth: int) -> str
             if p.opinfo.name == 'LOAD_GLOBAL' and (p.oparg & 1) and self_depth == p.stack_depth + 1:
                 return 'null'
             return 'dynamic'
+
     return 'dynamic'
 
 
@@ -233,9 +246,11 @@ def plan_c_calls(decoded: DecodedCode, fb: Readout, skip: ta.Container[int]) -> 
             self_kind = _window_self_kind(block.instrs[:k], instr.stack_depth - (2 + instr.oparg) + 1)
             if callee.c_function and self_kind == 'null':
                 plans[instr.offset] = CCall('builtin', instr.oparg)
+
             elif self_kind == 'dynamic' and (
                     callee.c_function or (callee.instance and callee.type is types.MethodDescriptorType)):
                 plans[instr.offset] = CCall('method', instr.oparg)
+
     return plans
 
 
@@ -269,4 +284,5 @@ def plan_dunder_calls(
             continue
         out[instr.offset] = MethodCacheEntry(id(tp), version, id(func))
         keep += [tp, func]
+
     return out, keep

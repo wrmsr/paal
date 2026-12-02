@@ -34,6 +34,7 @@ def pinned() -> ta.Mapping[str, str]:
         from ._pins import PINS  # noqa: PLC0415
     except ImportError:
         return {}
+
     return PINS
 
 
@@ -65,6 +66,7 @@ def _main(argv: ta.Sequence[str]) -> int:
             print(n)
         print(f'{len(names)} stale of {len(current())} emitters')
         return 1 if names else 0
+
     write()
     print(f'{len(current())} emitters pinned')
     return 0

@@ -56,10 +56,13 @@ def _binary_float(s: Site, op: str) -> None:
     dres: Value
     if op == 'add':
         dres = s.b.add(lv, rv, ty=Ty.D)
+
     elif op == 'sub':
         dres = s.b.sub(lv, rv, ty=Ty.D)
+
     else:
         dres = s.b.mul(lv, rv, ty=Ty.D)
+
     res_o = s.lo.call('PyFloat_FromDouble', [(Ty.D, dres)])
     s.close(right)
     s.close(left)
@@ -97,6 +100,7 @@ def _binary_op_inplace_add_unicode(s: Site) -> None:
     b = s.b
     right = s.peek(0)
     left = s.peek(1)
+
     # next_instr->op.arg: the local of that STORE_FAST (the specializer saw the instruction there; an index of one
     # byte, or another instruction would be first)
     store_fast = s.instr.offset + CODEUNIT * (1 + s.form.cache_units)
@@ -105,6 +109,7 @@ def _binary_op_inplace_add_unicode(s: Site) -> None:
     local = b.load(target, ty=Ty.L)
     s.exit_if(b.cmp('cnel', s.obj(local), s.obj(left), ty=Ty.W))
     s.commit()
+
     # The stack's reference goes before the append, not after it: PyUnicode_Append extends a str it holds the only
     # reference to. Nothing is freed by this - the local still holds the str - so nothing runs, and it need not wait
     # for the frame as `close` does.

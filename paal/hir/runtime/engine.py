@@ -838,7 +838,7 @@ class HirEngine:
                             'hints': (
                                 new_dict_from(profile.snapshot)
                                 if isinstance(profile, InterpreterHints) and profile.snapshot else None
-                            )
+                            ),
                         },
                         direct_entries=self.direct_entries and tier.speculates,
                     )

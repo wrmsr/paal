@@ -167,6 +167,7 @@ def native() -> Stubs:
     made = _made
     if made is not None:
         return made
+
     with _lock:
         if _made is None:
             addrs = {}
@@ -176,5 +177,7 @@ def native() -> Stubs:
                 mem.make_executable()
                 _keep.append(mem)
                 addrs[name] = mem.addr
+
             _made = Stubs(**addrs)
+
         return _made

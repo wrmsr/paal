@@ -50,21 +50,28 @@ def class_member(cls: type, name: str) -> tuple[MethodCacheEntry, object] | None
                 h in vars(k) for k in meta_mro if k is not type and k is not object
                 for h in ('__getattribute__', '__getattr__')):
             return None
+
         meta_version = _rt.type_version(meta)
         if meta_version == 0:
             return None
+
     value = next((k.__dict__[name] for k in cls.__mro__ if name in k.__dict__), None)
     func: object
     if type(value) is classmethod and type(value.__func__) is types.FunctionType:
         func, mode = value.__func__, 1
+
     elif type(value) is staticmethod and type(value.__func__) is types.FunctionType:
         func, mode = value.__func__, 2
+
     elif type(value) in (types.FunctionType, types.WrapperDescriptorType, types.MethodDescriptorType):
         func, mode = value, 2
+
     elif issubclass(type(value), type) and not hasattr(type(value), '__get__'):
         func, mode = value, 2
+
     else:
         return None
+
     version = _rt.type_version(cls)
     if version == 0:
         return None
@@ -82,10 +89,12 @@ def instance_method(recv_type: type, name: str) -> tuple[MethodCacheEntry, objec
     if resolved is not None:
         func, version = resolved
         return MethodCacheEntry(id(recv_type), version, id(func)), func
+
     planned = _rt.plan_instance_method(recv_type, name)
     if planned is not None:
         func, version, keys_version, valid_off = planned
         return MethodCacheEntry(id(recv_type), version, id(func), keys_version, valid_off), func
+
     return None
 
 
@@ -123,4 +132,5 @@ def plan_super_attrs(
             continue
         plans[instr.offset] = SuperAttrEntry(id(owner), version, id(attr))
         keepalive += [owner, self_type, attr]
+
     return plans, keepalive

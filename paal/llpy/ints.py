@@ -112,15 +112,19 @@ def u32_bit_length(x: u32) -> i64:
     if x >= 0x10000:
         x >>= 16
         n += 16
+
     if x >= 0x100:
         x >>= 8
         n += 8
+
     if x >= 0x10:
         x >>= 4
         n += 4
+
     if x >= 4:
         x >>= 2
         n += 2
+
     if x >= 2:
         n += 1
     return n
@@ -134,18 +138,23 @@ def u64_bit_length(u: u64) -> i64:
     if u >= 0x100000000:
         u >>= 32
         n += 32
+
     if u >= 0x10000:
         u >>= 16
         n += 16
+
     if u >= 0x100:
         u >>= 8
         n += 8
+
     if u >= 0x10:
         u >>= 4
         n += 4
+
     if u >= 4:
         u >>= 2
         n += 2
+
     if u >= 2:
         n += 1
     return n
@@ -188,23 +197,28 @@ def try_int64(obj: ptr, out: ptr) -> bool_:
     if nd == 0:
         store_i64(out, 0)
         return True
+
     if nd == 1:
         m: i64 = i64(v.ob_digit[0])
         store_i64(out, -m if sign_bits == 2 else m)
         return True
+
     if nd == 2:
         m2: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
         store_i64(out, -m2 if sign_bits == 2 else m2)
         return True
+
     if nd == 3:
         d2: u32 = v.ob_digit[2]
         if d2 < 8:
             m3: i64 = (i64(d2) << 60) | (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
             store_i64(out, -m3 if sign_bits == 2 else m3)
             return True
+
         if sign_bits == 2 and d2 == 8 and v.ob_digit[1] == 0 and v.ob_digit[0] == 0:
             store_i64(out, INT64_MIN)
             return True
+
     return False
 
 
@@ -218,17 +232,21 @@ def try_uint64(obj: ptr, out: ptr) -> bool_:
     if nd == 0:
         store_u64(out, 0)
         return True
+
     if nd == 1:
         store_u64(out, u64(v.ob_digit[0]))
         return True
+
     if nd == 2:
         store_u64(out, (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0]))
         return True
+
     if nd == 3:
         d2: u32 = v.ob_digit[2]
         if d2 < 16:
             store_u64(out, (u64(d2) << 60) | (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0]))
             return True
+
     return False
 
 
@@ -254,6 +272,7 @@ def paal_is_plain_int_index(tp: ptr) -> i32:
         nb: ptr = t.tp_as_number
         if nb != NULL and load_ptr(nb, NB_INDEX_OFF) == LONG_NB_INDEX:
             return 1
+
     return 0
 
 
@@ -285,6 +304,7 @@ def paal_int_bit_count(a: ptr) -> i64:
     while i < nd:
         cnt += u32_popcount(v.ob_digit[i])
         i += 1
+
     if unlikely(cnt >= COMPACT_BIT_LIMIT):
         return -1
     return cnt
@@ -300,17 +320,23 @@ def paal_int_unary(kind: i32, a: ptr) -> ptr:
         if kind == 0:
             if va != INT64_MIN:
                 return box_i64_fast(-va)
+
         elif kind == 1:
             return box_i64_fast(~va)
+
         else:
             return NULL
+
     fn: ptr = NULL
     if kind == 0:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_NEG_OFF)
+
     elif kind == 1:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_INVERT_OFF)
+
     else:
         return NULL
+
     if unlikely(fn == NULL):
         return NULL
     res: ptr = call_ptr(fn, ptr, (ptr, a))
@@ -341,6 +367,7 @@ def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
         if op == 5:
             return 1 if va >= vb else 0
         return -1
+
     if try_uint64(a, buf_a) and try_uint64(b, buf_b):
         ua: u64 = load_u64(buf_a)
         ub: u64 = load_u64(buf_b)
@@ -357,13 +384,16 @@ def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
         if op == 5:
             return 1 if ua >= ub else 0
         return -1
+
     res: ptr = call_ptr(LONG_TP_RICHCOMPARE, ptr, (ptr, a), (ptr, b), (i32, op))
     if unlikely(res == NULL):
         cpy.PyErr_Clear()
         return -1
+
     if unlikely(res == NOT_IMPLEMENTED_ADDR):
         cpy.Py_DecRef(res)
         return -1
+
     ans: i32 = 1 if res == TRUE_ADDR else 0
     cpy.Py_DecRef(res)
     return ans
@@ -383,9 +413,11 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
         if kind == 0:
             res = va + vb
             ok = ((va ^ res) & (vb ^ res)) >= 0
+
         elif kind == 1:
             res = va - vb
             ok = ((va ^ vb) & (va ^ res)) >= 0
+
         elif kind == 2:
             if va == 0 or vb == 0:
                 res = 0
@@ -395,12 +427,15 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
                 if mag < 0x80000000:
                     res = va * vb
                     ok = True
+
                 elif not (va == INT64_MIN and vb == -1):
                     res = va * vb
                     ok = (res // vb) == va
+
         elif kind == 3:
             if unlikely(vb == 0):
                 return NULL
+
             if not (va == INT64_MIN and vb == -1):
                 q: i64 = va // vb
                 r: i64 = va % vb
@@ -408,33 +443,43 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
                     q -= 1
                 res = q
                 ok = True
+
         elif kind == 4:
             if unlikely(vb == 0):
                 return NULL
+
             if not (va == INT64_MIN and vb == -1):
                 rm: i64 = va % vb
                 if rm != 0 and (va ^ vb) < 0:
                     rm += vb
                 res = rm
                 ok = True
+
         else:
             return NULL
+
         if ok:
             return box_i64_fast(res)
 
     fn: ptr = NULL
     if kind == 0:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_ADD_OFF)
+
     elif kind == 1:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_SUB_OFF)
+
     elif kind == 2:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_MUL_OFF)
+
     elif kind == 3:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_FLOORDIV_OFF)
+
     elif kind == 4:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_MOD_OFF)
+
     else:
         return NULL
+
     slow: ptr = call_ptr(fn, ptr, (ptr, a), (ptr, b))
     if unlikely(slow == NULL):
         cpy.PyErr_Clear()
@@ -454,30 +499,40 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
         ok: bool_ = True
         if kind == 0:
             res = va & vb
+
         elif kind == 1:
             res = va | vb
+
         elif kind == 2:
             res = va ^ vb
+
         elif kind == 3:
             if unlikely(vb < 0):
                 return NULL
+
             if vb >= 63:
                 ok = False
+
             elif va != 0 and vb > 0:
                 lim: i64 = INT64_MAX >> vb
                 if va > lim or va < -lim:
                     ok = False
+
             if ok:
                 res = i64(u64(va) << u64(vb))
+
         elif kind == 4:
             if unlikely(vb < 0):
                 return NULL
+
             if vb >= 63:
                 res = -1 if va < 0 else 0
             else:
                 res = va >> vb
+
         else:
             return NULL
+
         if ok:
             return box_i64_fast(res)
 
@@ -488,19 +543,25 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
         uok: bool_ = True
         if kind == 0:
             ures = ua & ub
+
         elif kind == 1:
             ures = ua | ub
+
         elif kind == 2:
             ures = ua ^ ub
+
         elif kind == 3:
             if ub < 64 and (ua == 0 or ua <= (UINT64_MAX >> ub)):
                 ures = ua << ub
             else:
                 uok = False
+
         elif kind == 4:
             ures = 0 if ub >= 64 else (ua >> ub)
+
         else:
             return NULL
+
         if uok:
             return box_u64_fast(ures)
 
@@ -513,16 +574,22 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
     fn: ptr = NULL
     if kind == 0:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_AND_OFF)
+
     elif kind == 1:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_OR_OFF)
+
     elif kind == 2:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_XOR_OFF)
+
     elif kind == 3:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_LSHIFT_OFF)
+
     elif kind == 4:
         fn = load_ptr(LONG_TP_AS_NUMBER, NB_RSHIFT_OFF)
+
     else:
         return NULL
+
     slow: ptr = call_ptr(fn, ptr, (ptr, a), (ptr, b))
     if unlikely(slow == NULL):
         cpy.PyErr_Clear()

@@ -43,13 +43,16 @@ def take(code: types.CodeType) -> Snapshot:
     for copy in _copies(code):
         if len(copy) != len(canonical):
             continue
+
         for off in range(0, len(canonical), 2):
             op = copy[off]
             if op == canonical[off]:
                 continue
             form = forms.get(names[op])
+
             # (a specialized instruction only ever replaces its own family's head)
             if form is not None and names[canonical[off]] == form.family:
                 at = seen.setdefault(off, {})
                 at[form.name] = at.get(form.name, 0) + 1
+
     return {off: tuple(sorted(at, key=lambda n: (-at[n], n))) for off, at in seen.items()}
