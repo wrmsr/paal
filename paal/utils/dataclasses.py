@@ -1,7 +1,7 @@
 # ruff: noqa: SLF001 I001
 import abc
 import annotationlib
-import dataclasses as dc
+import dataclasses as _dc
 import inspect
 import reprlib
 import sys
@@ -384,8 +384,8 @@ class _ClassProcessor:
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
             if (
-                    _is_kw_only(ty, dc) or
-                    (isinstance(ty, str) and _is_type(ty, cls, dc, KW_ONLY, _is_kw_only))
+                    _is_kw_only(ty, _dc) or
+                    (isinstance(ty, str) and _is_type(ty, cls, _dc, KW_ONLY, _is_kw_only))
             ):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
