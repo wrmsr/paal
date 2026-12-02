@@ -11,7 +11,6 @@ standing regression signal: point it at our own tree and watch the number climb 
     python -m paal.tools.census $(python -c 'import os,sysconfig;print(sysconfig.get_path("stdlib"))')
 """
 import collections
-import dataclasses as dc
 import dis
 import glob
 import os
@@ -23,6 +22,7 @@ from ..bytecode.decoding import _SKIP  # noqa: PLC2701
 from ..bytecode.decoding import UnsupportedError
 from ..bytecode.decoding import decode
 from ..opinfo import OP_INFO_BY_NAME
+from ..utils import dataclasses as dc
 
 
 _SUPPORTED = set(OP_INFO_BY_NAME) | set(_SKIP) | {'CACHE', 'EXTENDED_ARG'}

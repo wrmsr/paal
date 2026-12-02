@@ -1,7 +1,7 @@
 """Pack/unpack helpers for the Mach-O 64-bit little-endian structures asm uses."""
-import dataclasses as dc
 import struct
 
+from ....utils import dataclasses as dc
 from . import consts
 
 

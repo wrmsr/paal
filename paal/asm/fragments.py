@@ -3,9 +3,9 @@ A Fragment is the result of finishing a CodeBuffer: final bytes plus their unres
 offsets of every label bound inside it. Fragments are position-independent - placing one into a Module section rebases
 its relocations and rewrites label-targeted ones into symbol-plus-addend form.
 """
-import dataclasses as dc
 import typing as ta
 
+from ..utils import dataclasses as dc
 from .errors import LabelError
 from .labels import Label
 from .relocations import Relocation

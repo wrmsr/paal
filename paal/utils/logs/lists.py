@@ -1,7 +1,7 @@
 # ruff: noqa: N802 UP006 UP007 UP045
-import dataclasses as dc
 import typing as ta
 
+from .. import dataclasses as dc
 from ..abstract import Abstract
 from ..check import check
 from .base import AnyLogger

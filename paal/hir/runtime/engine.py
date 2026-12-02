@@ -12,7 +12,6 @@ What the engine cannot compile, it does not hand to another engine. A function t
 interpreter's. A function the next tier refuses keeps its first-tier code; one whose optimized code keeps
 leaving, past what a recompile can answer, goes back to the first tier for good.
 """
-import dataclasses as dc
 import threading
 import time
 import traceback
@@ -29,6 +28,7 @@ from ...pool import new_list_from
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import get_native_target
+from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.tracking import SplicedSites
 from ..lowering.entries import has_direct_entry

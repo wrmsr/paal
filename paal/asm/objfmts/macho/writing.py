@@ -7,10 +7,10 @@ Relocation addends are handled per-arch the way ld64 expects: x86_64 carries the
 place (pc-relative references store the user addend, the linker applies the pc adjustment via r_pcrel), while arm64
 carries a nonzero addend in a preceding ``ARM64_RELOC_ADDEND`` entry.
 """
-import dataclasses as dc
 import typing as ta
 
 from ....utils import check
+from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...bits import align_up
 from ...errors import UnsupportedFeatureError

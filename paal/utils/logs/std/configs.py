@@ -3,8 +3,9 @@
 https://docs.python.org/3/howto/logging.html#configuring-logging
 https://docs.python.org/3/library/logging.config.html#logging-config-dictschema
 """
-import dataclasses as dc
 import typing as ta
+
+from ... import dataclasses as dc
 
 
 FilterDictLoggingConfig = ta.Dict[str, ta.Any]  # ta.TypeAlias

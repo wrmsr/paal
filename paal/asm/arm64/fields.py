@@ -8,10 +8,10 @@ Every field exposes `bit_mask` - the word bits it owns - which lets specs comput
 anything no field owns must match the spec's fixed pattern exactly, so unallocated and mismatched encodings fail closed.
 """
 import abc
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
 from ..bits import fits_sint
 from ..bits import sign_extend

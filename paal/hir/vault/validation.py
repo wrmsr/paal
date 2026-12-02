@@ -9,7 +9,6 @@ constant immortality, and required runtime setups) is re-verified in the target 
 Any mismatch fails closed -> clean cache miss and normal JIT compilation.
 """
 import ctypes
-import dataclasses as dc
 import functools
 import sys
 import types
@@ -29,6 +28,7 @@ from paal.sites.records import _dataclass_init
 from paal.sites.records import _dict_store_init
 from paal.sites.records import _namedtuple_new
 
+from ...utils import dataclasses as dc
 from .keys import code_digest
 from .refs import ObjRef
 from .refs import ResolveContext

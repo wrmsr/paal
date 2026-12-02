@@ -3,9 +3,9 @@ The ELF64 reader - parses exactly the subset the writer emits (plus what gas/llv
 machines or relocation types raise; this exists for the structural differential tests and the disassembly tooling, not
 as a general-purpose ELF loader.
 """
-import dataclasses as dc
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...errors import ObjectFormatError
 from ...symbols import SymbolBinding

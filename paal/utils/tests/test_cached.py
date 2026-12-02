@@ -1,9 +1,9 @@
 # ruff: noqa: PT009 UP006
-import dataclasses as dc
 import typing as ta
 import unittest
 
 from .. import cached
+from .. import dataclasses as dc
 
 
 class TestCached(unittest.TestCase):

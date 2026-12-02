@@ -3,10 +3,10 @@ The memory layout of this exact CPython build, as the inlined internals need it:
 is computed with offsetof/sizeof against the real headers. Nothing here is hard-coded, so a layout change on a pin bump
 surfaces as different numbers here rather than as a silent miscompile.
 """
-import dataclasses as dc
 import functools
 
 from .. import _rt
+from ..utils import dataclasses as dc
 
 
 ##

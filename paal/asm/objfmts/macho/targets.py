@@ -1,7 +1,7 @@
 """Per-architecture Mach-O specifics: cpu type/subtype and the relocation-kind -> (mach-o type, pcrel, length)."""
-import dataclasses as dc
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...amd64.relocationkinds import Amd64RelocationKind
 from ...arches import Arch
 from ...arm64.fields import Arm64RelocationKind

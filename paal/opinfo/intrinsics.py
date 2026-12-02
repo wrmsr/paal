@@ -11,7 +11,7 @@ v1 lowers the stackref primitives (`Borrow`/`Dup`/.../`IsNull`) and the localspl
 leaves (`LeafCall`/`LeafCallTable`) to indirect calls through compile-time-constant addresses. Owning them as distinct
 IR nodes now is what lets us inline/elide them later with no structural change.
 """
-import dataclasses as dc
+from ..utils import dataclasses as dc
 
 
 ##

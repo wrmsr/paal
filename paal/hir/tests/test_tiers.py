@@ -4,7 +4,6 @@ The tiers of this engine (paal.hir.runtime.tiers, docs/84): a function begins in
 recording - and is made again from what was recorded; what cannot be compiled goes to the interpreter or stays in
 the first tier, never to another engine; and a tier is an entry in a table.
 """
-import dataclasses as dc
 import typing as ta
 
 import pytest
@@ -15,6 +14,7 @@ from ... import get_compile_failure
 from ... import get_compiled_metadata
 from ...engines import get_engine
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.reading import RecordedProfile

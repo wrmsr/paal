@@ -20,11 +20,11 @@ text is not the producer's original: spacing, the parser's spellings and comment
 differ, only the records are the same. ``loc``, the source line, is not part of a record's equality. ``__str__`` and
 ``__repr__`` are the dataclass defaults, not IL.
 """
-import dataclasses as dc
 import enum
 import re
 import typing as ta
 
+from ..utils import dataclasses as dc
 from ..utils.enum import Enum
 from .ops import NOP
 from .ops import O

@@ -7,7 +7,6 @@ isinstance (plain, tuple, ABC, typing.Mapping), issubclass, AbcToken, Enum/IntEn
 polymorphic caches, exceptions, and tracebacks.
 """
 import abc
-import dataclasses as dc
 import enum
 import functools
 import io
@@ -15,6 +14,8 @@ import math
 import re
 import typing as ta
 import weakref
+
+from ....utils import dataclasses as dc
 
 
 ##

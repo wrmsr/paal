@@ -13,13 +13,13 @@ asked (per compile, per install): the test suite flips switches per test, and th
 Not a final design - a structured configuration object should carry these (and anything like them) rather than an
 environment variable; this is its shape, behind the one variable, for now.
 """
-import dataclasses as dc
 import json
 import os
 import types
 import typing as ta
 
 from .utils import check
+from .utils import dataclasses as dc
 
 
 ##

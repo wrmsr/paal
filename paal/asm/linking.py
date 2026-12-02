@@ -8,10 +8,10 @@ each relocation. Anything it cannot resolve (an undefined symbol with no provide
 kind) raises.
 """
 import abc
-import dataclasses as dc
 import typing as ta
 
 from ..utils import check
+from ..utils import dataclasses as dc
 from ..utils.abstract import Abstract
 from .bits import align_up
 from .bits import fits_sint

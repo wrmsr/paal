@@ -5,10 +5,10 @@ Maps spilled-and-limited temporaries onto physical registers block by block (loo
 hints, resolving parallel moves at block boundaries into copy/swap chains, and inserting new blocks on edges that
 need them.
 """
-import dataclasses as dc
 import sys
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import dump
 from .bits import bit
 from .bits import wrap32

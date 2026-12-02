@@ -14,12 +14,12 @@ Each `CachedArtifact` stores:
 Serialization uses a compact versioned binary envelope `[MAGIC | VERSION | FLAGS | CRC32 | PAYLOAD]` with optional
 zlib compression (and safe custom tagged encoding — no `pickle` execution of arbitrary callables!).
 """
-import dataclasses as dc
 import marshal
 import struct
 import typing as ta
 import zlib
 
+from ...utils import dataclasses as dc
 from .keys import VariantSpec
 from .refs import CellContentsRef
 from .refs import CodeConstRef

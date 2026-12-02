@@ -31,7 +31,6 @@ Architecture:
    - `arm64`: save raw `.text` + `Arm64RelocSpec`s targeting `'__pt'` for fast load-time `Arm64Linker` patching!
 """
 import ctypes
-import dataclasses as dc
 import functools
 import struct
 import sys
@@ -168,6 +167,7 @@ from paal.targets import Target
 from paal.targets import get_native_target
 from paal.utils import check
 
+from ...utils import dataclasses as dc
 from .artifact import Arm64RelocSpec
 from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec

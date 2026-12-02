@@ -20,7 +20,6 @@ import array
 import bisect
 import collections
 import ctypes
-import dataclasses as dc
 import gc
 import os
 import pickle
@@ -33,6 +32,8 @@ import tempfile
 import time
 import types
 import typing as ta
+
+from ..utils import dataclasses as dc
 
 
 ##

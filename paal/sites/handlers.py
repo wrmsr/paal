@@ -2,11 +2,11 @@
 Exception handler shape detection: whether an `except <exc_name>:` handler cannot observe the exception object,
 allowing a raise to elide directly into its body (paal.hir.ir.ops.Landing).
 """
-import dataclasses as dc
 import itertools
 
 from ..bytecode.decoding import DecodedCode
 from ..bytecode.decoding import HandlerInfo
+from ..utils import dataclasses as dc
 
 
 ##

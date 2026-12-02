@@ -3,10 +3,10 @@ The amd64 operand vocabulary. Memory operands model the full `disp(base, index, 
 rip-relative forms; segment overrides are intentionally absent (TLS is out of scope). `disp` may be an int or a
 SymbolRef (for `sym(%rip)` and absolute symbolic data references).
 """
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..labels import Label
 from ..relocations import SymbolRef
 from .registers import Amd64Register

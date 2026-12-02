@@ -1,9 +1,9 @@
 # ruff: noqa: UP045
-import dataclasses as dc
 import typing as ta
 import unittest
 
 from .. import contextual as cxl
+from .. import dataclasses as dc
 from ..logs.base import Logger
 from ..logs.modules import get_module_logger
 

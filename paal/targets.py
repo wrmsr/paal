@@ -1,6 +1,5 @@
-import dataclasses as dc
-
 from . import _rt
+from .utils import dataclasses as dc
 
 
 ##

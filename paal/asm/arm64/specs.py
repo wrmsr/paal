@@ -9,10 +9,10 @@ preferred-disassembly rules.
 
 Every row is validated against llvm-mc by the sweep tests; nothing here is trusted by transcription alone.
 """
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from .fields import AddSubImmField
 from .fields import AdrpField
 from .fields import Arm64OperandField

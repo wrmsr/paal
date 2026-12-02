@@ -1,8 +1,8 @@
 # ruff: noqa: SLF001
-import dataclasses as dc
 import re
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import check
 from .analyzer import Instruction
 from .analyzer import PseudoInstruction

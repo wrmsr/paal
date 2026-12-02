@@ -7,7 +7,6 @@ a callee that runs Python.
 import _thread
 import collections
 import collections.abc
-import dataclasses as dc
 import functools
 import math
 import operator
@@ -21,6 +20,7 @@ from ... import get_code_state
 from ...testing import native_backend
 from ...testing import recursion_limit
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
 from ..testing import check
 from ..testing import compiled
 from ..testing import forms_compiled

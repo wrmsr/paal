@@ -3,7 +3,6 @@ Black-box JIT event recorder: captures compile, tier-up, vault-load, failure, an
 JSON-serializable `JitTrace` that can be saved to disk, reloaded offline, rendered into static HTML (`paal.viz.html`),
 or streamed by future live-inspection tooling.
 """
-import dataclasses as dc
 import datetime
 import json
 import os
@@ -19,6 +18,7 @@ from .. import _rt
 from ..runtime import add_runtime_trace_listener
 from ..runtime import get_runtime_compiled_codes
 from ..runtime import remove_runtime_trace_listener
+from ..utils import dataclasses as dc
 
 
 if ta.TYPE_CHECKING:

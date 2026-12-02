@@ -6,13 +6,14 @@ bytecode (`co_code`), exception table, argument counts, flags, names, varnames, 
 type-preserving canonical encoding of `co_consts` (distinguishing `1` vs `True` vs `1.0`, `-0.0` vs `+0.0`, and
 recursively hashing nested `CodeType` objects).
 """
-import dataclasses as dc
 import hashlib
 import struct
 import threading
 import types
 import typing as ta
 import weakref
+
+from ...utils import dataclasses as dc
 
 
 ##

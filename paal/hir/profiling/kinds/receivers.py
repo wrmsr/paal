@@ -7,11 +7,11 @@ Six words: up to six distinct things seen, or SEVERAL in the sixth word once the
 the owner's type; or, for an owner that is a class, the class itself, marked, so that a class is told from an
 instance of its metaclass and two classes are two things.
 """
-import dataclasses as dc
 import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
 from ....mir.nodes import Ty
+from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.rules import Emitter
 from ..emitting import SEVERAL

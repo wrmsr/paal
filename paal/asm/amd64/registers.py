@@ -4,10 +4,10 @@ general-purpose views and the 128-bit xmm registers. The legacy high-byte regist
 omitted - they are unrepresentable, so the rex-byte ambiguity cannot arise. spl/bpl/sil/dil carry `needs_rex`, recording
 that encoding them requires a rex prefix to be present.
 """
-import dataclasses as dc
 import enum
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ...utils.enum import Enum
 
 

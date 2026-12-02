@@ -1,6 +1,6 @@
-import dataclasses as dc
 import typing as ta
 
+from ...utils import dataclasses as dc
 from .reps import Rep
 
 

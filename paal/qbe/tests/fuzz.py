@@ -29,7 +29,6 @@ test_fuzz.py runs a few seeds of it for arm64. What it found when it was written
 arm64: 399 of seeds 0..399 pass (72 is the one above).
 """
 import concurrent.futures as cf
-import dataclasses as dc
 import io
 import os.path
 import random
@@ -39,6 +38,7 @@ import sys
 import tempfile
 import typing as ta
 
+from ...utils import dataclasses as dc
 from .. import util
 from ..amd64 import targ as amd64_targ
 from ..arm64 import targ as arm64_targ

@@ -1,9 +1,9 @@
 # ruff: noqa: PT009 PT027 UP037
-import dataclasses as dc
 import typing as ta  # noqa
 import unittest
 
 from .. import contextual as cxl
+from .. import dataclasses as dc
 from ..inject import ContextvarInjectorScope
 from ..inject import CyclicDependencyInjectorKeyError
 from ..inject import ExclusiveInjectorScope

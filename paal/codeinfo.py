@@ -1,6 +1,7 @@
-import dataclasses as dc
 import types
 import typing as ta
+
+from .utils import dataclasses as dc
 
 
 ##

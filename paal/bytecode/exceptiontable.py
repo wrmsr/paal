@@ -6,8 +6,9 @@ is incomplete - a protected bytecode range has an *invisible* edge to its handle
 .decoding) turns these entries into each instruction's handler; this module is the table parser alone, validated
 against dis in its tests.
 """
-import dataclasses as dc
 import types
+
+from ..utils import dataclasses as dc
 
 
 ##

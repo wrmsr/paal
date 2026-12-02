@@ -6,10 +6,10 @@ trying to reassemble the loaded slice from known values, shifting/masking/castin
 instructions and phis are accumulated in an insertion log and spliced into the blocks at the end. A failed
 reassembly rolls back the speculative temps and log entries (C truncates ntmp/nlog the same way).
 """
-import dataclasses as dc
 import sys
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import dump
 from .alias import STORESZ
 from .alias import alias

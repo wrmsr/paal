@@ -1,8 +1,8 @@
 """Parser for bytecodes.inst."""
-import dataclasses as dc
 import io
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import check
 from . import lexer as lx
 from .cwriter import CWriter

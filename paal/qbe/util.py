@@ -13,9 +13,9 @@ the buffer with a block's new instructions may instead make the buffer's objects
 (``b.ins = ctx.get_ins()``), and put an instruction it is done with into the buffer as it is: a slot is never
 read before it is written again, so nothing else gets to see the shared object.
 """
-import dataclasses as dc
 import typing as ta
 
+from ..utils import dataclasses as dc
 from .bits import wrap64
 from .check import check
 from .check import die

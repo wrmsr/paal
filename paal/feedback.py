@@ -3,9 +3,10 @@ Shared site-feedback readout types for the site planners (paal.sites) and engine
 """
 import builtins
 import ctypes
-import dataclasses as dc
 import types
 import typing as ta
+
+from .utils import dataclasses as dc
 
 
 ##

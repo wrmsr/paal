@@ -15,7 +15,6 @@ If ANY step fails, all newly allocated native C resources (`DepSet`, `GlobalCach
 and `LoadError` is raised (fail-closed -> clean cache miss).
 """
 import ctypes
-import dataclasses as dc
 import struct
 import sys
 import threading
@@ -46,6 +45,7 @@ from paal.symbols import SymbolTable
 from paal.targets import Target
 from paal.targets import get_native_target
 
+from ...utils import dataclasses as dc
 from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
 from .artifact import CachedArtifact

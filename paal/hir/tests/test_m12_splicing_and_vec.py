@@ -8,13 +8,13 @@ M12 tests:
 - Top-level BuildEmptyDict (BUILD_MAP 0) + object.__delattr__ -> DeleteField (including frozen classes & in-body)
 - CALL_VEC direct entry for CallEx(virtual=True) (plain functions, bound methods, trailing defaults, errors, frames)
 """
-import dataclasses as dc
 import enum
 import sys
 import typing as ta
 
 import pytest
 
+from ...utils import dataclasses as dc
 from ..testing import drive
 from ..testing import graph_of
 from ..testing import hir_session

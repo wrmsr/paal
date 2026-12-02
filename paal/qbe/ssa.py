@@ -4,9 +4,9 @@ Use-list filling and SSA construction — the translation of qbe's ``ssa.c``.
 ``fill_use`` also stamps each instruction's per-block index into ``Ins.iid``, this port's stand-in for C pointer
 order between instructions of one block (used by ssacheck, mem.coalesce, and gcm).
 """
-import dataclasses as dc
 import sys
 
+from ..utils import dataclasses as dc
 from . import dump
 from .cfg import dom
 from .cfg import dom_spans

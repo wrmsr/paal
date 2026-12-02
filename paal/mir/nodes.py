@@ -7,9 +7,9 @@ text (render.py, docs/56). The hierarchy, not a `kind` enum, is the discriminato
 This is deliberately the minimum QBE needed for v1 (loads/stores, integer arithmetic for address math, direct and
 indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more.
 """
-import dataclasses as dc
 import typing as ta
 
+from ..utils import dataclasses as dc
 from ..utils.enum import Enum
 
 

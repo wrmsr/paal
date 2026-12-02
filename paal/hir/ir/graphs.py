@@ -1,8 +1,8 @@
-import dataclasses as dc
 import typing as ta
 
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
+from ...utils import dataclasses as dc
 from .ops import Op
 from .states import FrameState
 from .values import Phi

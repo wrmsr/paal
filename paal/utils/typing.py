@@ -1,6 +1,7 @@
-import dataclasses as dc
 import sys
 import typing as ta
+
+from . import dataclasses as dc
 
 
 T = ta.TypeVar('T')

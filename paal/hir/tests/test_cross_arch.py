@@ -5,7 +5,6 @@ What this engine emits, compiled for the other architecture too: everything must
 are warmed natively - which records their profiles and says which functions this engine takes - and each of those is
 then compiled again for every architecture, in both tiers: from the same profile, and as the first tier makes it.
 """
-import dataclasses as dc
 import types
 
 import pytest
@@ -14,6 +13,7 @@ from ... import get_compiled_metadata
 from ...targets import Target
 from ...testing import wait_jit_idle
 from ...tools import bench
+from ...utils import dataclasses as dc
 from ..lifting.errors import HirUnsupportedError
 from ..profiling.recording import Recording
 from ..profiling.store import ProfileStore

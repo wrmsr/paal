@@ -3,9 +3,9 @@ Parsing of amd64 AT&T operand text into asm operands. Handles ``%reg``, ``$imm``
 ``disp(base,index,scale)`` memory forms, ``sym(%rip)``, bare symbols (branch targets), and the ``*`` indirect prefix.
 Segment-override (TLS) operands are recognized and rejected.
 """
-import dataclasses as dc
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ..amd64.operands import RIP
 from ..amd64.operands import Amd64Memory
 from ..amd64.operands import Amd64Register

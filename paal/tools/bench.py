@@ -19,7 +19,6 @@ in one process an earlier column's code was what a later column then timed. A re
 functions compiled across workers: minutes, not seconds, before it is the code the last column is about. The table says
 how long.
 """
-import dataclasses as dc
 import json
 import subprocess
 import sys
@@ -35,6 +34,7 @@ from ..runtime import _RUNTIME
 from ..runtime import is_runtime_idle
 from ..testing import native_backend
 from ..testing import wait_jit_idle
+from ..utils import dataclasses as dc
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
 from .bench_real import REAL_WORKLOADS

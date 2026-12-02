@@ -2,12 +2,12 @@
 Compile-result types shared by the runtime and the engines: the small vocabulary of what a compile produces
 (CompiledCode) or why it didn't (CompileFailure).
 """
-import dataclasses as dc
 import dis
 import types
 import typing as ta
 
 from . import _rt
+from .utils import dataclasses as dc
 
 
 ##

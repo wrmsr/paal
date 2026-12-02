@@ -7,9 +7,9 @@ scaled offset range `[-512, 504]`). Also pairs across a small window of pure reg
 instructions when data and memory dependencies allow (sinking the first store down to the second, or hoisting the
 second load up to the first).
 """
-import dataclasses as dc
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ..load import loadsz
 from ..load import storesz
 from ..ops import O

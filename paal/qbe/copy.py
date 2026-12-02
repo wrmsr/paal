@@ -5,9 +5,9 @@ Not a standalone pass in this qbe version: exports ``copyref``/``phicopyref`` (c
 (inserts early zero-extensions for narrowly-used parameters, helping extension hoisting out of loops). Built on two
 bit-width analyses: ``usewidthle`` (forward, over uses) and ``defwidthle`` (backward, over defs).
 """
-import dataclasses as dc
 import typing as ta
 
+from ..utils import dataclasses as dc
 from .bits import bit
 from .bits import bitwidth
 from .cfg import iter_blks

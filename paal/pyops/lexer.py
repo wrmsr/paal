@@ -1,10 +1,10 @@
 # Parser for C code
 # Originally by Mark Shannon (mark@hotpy.org)
 # https://gist.github.com/markshannon/db7ab649440b5af765451bb77c7dba34
-import dataclasses as dc
 import re
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import check
 
 

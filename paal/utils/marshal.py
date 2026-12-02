@@ -6,7 +6,6 @@ TODO:
 import abc
 import base64
 import collections.abc
-import dataclasses as dc  # noqa
 import datetime
 import decimal
 import enum
@@ -18,6 +17,7 @@ import typing as ta
 import uuid
 import weakref
 
+from . import dataclasses as dc  # noqa
 from .abstract import Abstract
 from .check import check
 from .objects import deep_subclasses

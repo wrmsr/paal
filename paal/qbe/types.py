@@ -7,10 +7,10 @@ integer constants (classes, ref kinds, comparison codes, ...), and the mutable r
 ``ops`` to avoid an import cycle; instruction/jump-type fields here are typed as plain ``int`` (``O``/``J`` are
 ``IntEnum`` subclasses of ``int``).
 """
-import dataclasses as dc
 import struct
 import typing as ta
 
+from ..utils import dataclasses as dc
 from .bits import MASK32
 from .bits import MASK64
 from .check import check

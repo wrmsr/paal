@@ -96,7 +96,7 @@ def test_ref_values_across_table_boundaries(name, kind, masked):
 
 
 def test_symbol_values_are_shared_without_sharing_mutable_payloads():
-    import dataclasses as dc
+    from ...utils import dataclasses as dc
 
     a, b = types.Con(), types.Con()
     assert a.sym is b.sym

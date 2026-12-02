@@ -2,12 +2,12 @@
 import abc
 import contextlib
 import contextvars
-import dataclasses as dc
 import functools
 import inspect
 import types
 import typing as ta
 
+from . import dataclasses as dc
 from .abstract import Abstract
 from .check import check
 from .injectinspect import injection_inspect

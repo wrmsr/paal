@@ -3,8 +3,9 @@ A small line lexer for the gas dialect qbe emits. It strips comments (``#`` to e
 including the C-style ``/* end function */`` markers), and yields logical lines split into a leading word (mnemonic,
 directive, or label) and the remaining operand text. Statement separators (``;``) are honored.
 """
-import dataclasses as dc
 import typing as ta
+
+from ...utils import dataclasses as dc
 
 
 ##

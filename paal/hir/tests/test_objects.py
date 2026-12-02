@@ -5,12 +5,12 @@ on the type's version and a load; a method found on the type is the function its
 body reads, computes and returns - is that body, in the caller. Every guard's miss is the interpreter making the read
 or the call itself, so whatever the program then does to its classes, it sees what the interpreter would show.
 """
-import dataclasses as dc
 import sys
 import typing as ta
 
 import pytest
 
+from ...utils import dataclasses as dc
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of

@@ -1,6 +1,5 @@
 """Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
 import ctypes
-import dataclasses as dc
 import subprocess
 import sys
 import tempfile
@@ -18,6 +17,7 @@ from paal.hir.profiling.kinds.receivers import _ITSELF
 from paal.hir.profiling.kinds.receivers import Receivers
 from paal.hir.profiling.store import ProfileStore
 
+from ....utils import dataclasses as dc
 from ..artifact import ArtifactFormatError
 from ..artifact import CachedArtifact
 from ..artifact import HelperSlot

@@ -3,10 +3,10 @@ arm64 registers. Width views are distinct objects with their honest names (X0 is
 objects even though both encode as register number 31 - each instruction field declares which of the two it accepts,
 making the classic encoding confusion unrepresentable.
 """
-import dataclasses as dc
 import enum
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ...utils.enum import Enum
 
 

@@ -1,5 +1,4 @@
 """A code object to native code through the graph: lift, the passes, lower, the shared back end."""
-import dataclasses as dc
 import types
 import typing as ta
 
@@ -32,6 +31,7 @@ from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..ir.graphs import Graph
 from ..ir.ops import Generic
 from ..ir.ops import GuardNoFrameObject

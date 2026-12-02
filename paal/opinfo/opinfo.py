@@ -8,8 +8,7 @@ oparg-dependent stack shapes (CALL's `args[oparg]`, the conditional `null`/`self
 LOAD_GLOBAL/LOAD_ATTR); those slots carry a `size` expression and are written as `StackSlot(name, size)` in the table,
 while the common single-slot case stays a bare string.
 """
-import dataclasses as dc
-
+from ..utils import dataclasses as dc
 from .intrinsics import Intrinsic
 
 

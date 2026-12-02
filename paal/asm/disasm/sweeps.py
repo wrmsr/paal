@@ -3,10 +3,10 @@ Linear-sweep disassembly: walk a byte range decoding one instruction at a time v
 addressed records. Decode failures are surfaced explicitly - by default they raise (fail closed); in forensic mode the
 offending bytes are emitted as a raw data record rather than pretending to decode.
 """
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..amd64.decoding import decode_amd64_instruction
 from ..amd64.printing import format_amd64_instruction
 from ..arches import Arch

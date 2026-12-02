@@ -7,10 +7,10 @@ relax exactly as a real assembler would; cross-section and external references b
 the first records which section each label lives in (so a branch can tell a same-section label from an external symbol),
 the second assembles.
 """
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..arches import Arch
 from ..buffers import CodeBuffer
 from ..dialects import AsmDialect

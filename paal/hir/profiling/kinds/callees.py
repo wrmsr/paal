@@ -10,13 +10,13 @@ object, which for a bound method is made anew at every read:
 - a class called as `type` calls one - its metaclass `type`, or one with no `__call__` of its own: the class;
 - anything else - an instance with a `__call__`, a weakref, a method descriptor: its type, marked.
 """
-import dataclasses as dc
 import types
 import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
+from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.rules import Emitter
 from ..emitting import SEVERAL

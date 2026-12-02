@@ -1,7 +1,6 @@
 # ruff: noqa: PT009 PT027 UP006 UP007 UP036 UP037 UP045
 import abc
 import collections
-import dataclasses as dc
 import datetime
 import decimal
 import enum
@@ -11,6 +10,7 @@ import typing as ta
 import unittest
 import uuid
 
+from .. import dataclasses as dc
 from .. import marshal as msh
 from . import futanns
 

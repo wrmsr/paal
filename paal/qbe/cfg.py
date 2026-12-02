@@ -5,10 +5,10 @@ RPO numbering (pruning unreachable blocks), predecessors, Cooper-Harvey-Kennedy 
 loop nesting, dominator-tree depth/LCA, reachability, if-graph recognition, and the two jump simplification passes.
 A ``Blk.id`` of -1 is the transient "unvisited/dead" marker (C's ``-1u``).
 """
-import dataclasses as dc
 import sys
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import dump
 from .check import check
 from .check import nn

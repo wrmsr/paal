@@ -2,10 +2,10 @@
 The arm64 operand vocabulary: everything that may appear in an Arm64Instruction's operand tuple. Memory operands are
 distinct types per addressing mode (offset vs pre/post-index) so each load/store form can state exactly what it accepts.
 """
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ...utils.enum import Enum
 from ..labels import Label
 from ..relocations import SymbolRef

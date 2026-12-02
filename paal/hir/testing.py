@@ -4,7 +4,6 @@ Helpers for this engine's tests: hold a function to what the interpreter does wi
 each instruction that can leave to the interpreter made to (docs/74).
 """
 import contextlib
-import dataclasses as dc
 import gc
 import sys
 import typing as ta
@@ -17,6 +16,7 @@ from ..runtime import _RUNTIME
 from ..runtime import shutdown_runtime
 from ..testing import jit_session
 from ..testing import wait_jit_idle
+from ..utils import dataclasses as dc
 from .ir.printing import format_graph
 from .profiling.hints import InterpreterHints
 from .profiling.hints import take as take_hints

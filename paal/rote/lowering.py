@@ -11,7 +11,6 @@ GC safety (PEP 703): before each Python-running leaf call (`may_error`) and at e
 localsplus (`cpy.passes` then drops boundary stores nothing can observe). On an error exit the inputs stay live at
 full depth so frame teardown or the landing pad closes them.
 """
-import dataclasses as dc
 import itertools
 import sys
 import typing as ta
@@ -83,6 +82,7 @@ from ..opinfo.intrinsics import UnpackSequence
 from ..opinfo.intrinsics import WithExceptStart
 from ..opinfo.intrinsics import XClose
 from ..utils import check
+from ..utils import dataclasses as dc
 
 
 ##

@@ -1,8 +1,8 @@
-import dataclasses as dc
 import itertools
 import re
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import check
 from . import lexer
 from . import parser

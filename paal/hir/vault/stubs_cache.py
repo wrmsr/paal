@@ -10,7 +10,6 @@ By compiling those 6 stubs once through our `$__pt` relocatable pipeline (`_rewr
 can load, patch, and attach ALL 6 entry stubs in `< 1 ms` with ZERO QBE invocations!
 """
 import ctypes
-import dataclasses as dc
 import json
 import os
 import struct
@@ -30,6 +29,7 @@ from paal.symbols import cpython_symbol_addr
 from paal.targets import Target
 from paal.targets import get_native_target
 
+from ...utils import dataclasses as dc
 from .artifact import Arm64RelocSpec
 from .artifact import CStrSlot
 from .artifact import FloatBitsSlot

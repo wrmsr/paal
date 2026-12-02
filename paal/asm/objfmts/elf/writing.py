@@ -4,10 +4,10 @@ sections (.text/.rodata/.data/.bss), a symbol table (a NUL entry, section symbol
 sh_info marking the first global), `.rela.*` tables with explicit addends, the string tables, and an empty
 `.note.GNU-stack` to keep modern linkers from warning about an executable stack.
 """
-import dataclasses as dc
 import typing as ta
 
 from ....utils import check
+from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...modules import Module
 from ...sections import Section

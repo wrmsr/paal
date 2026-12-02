@@ -1,9 +1,9 @@
 """Memory optimizations — the translation of qbe's ``mem.c``: slot promotion and stack-slot coalescing."""
-import dataclasses as dc
 import functools
 import sys
 import typing as ta
 
+from ..utils import dataclasses as dc
 from . import dump
 from .alias import STORESZ
 from .bits import MASK64

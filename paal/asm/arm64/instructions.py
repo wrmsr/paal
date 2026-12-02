@@ -6,8 +6,7 @@ Mnemonics are the canonical lowercase spellings, including condition-suffixed br
 branches are distinct mnemonics, while instructions taking a condition *operand* (cset, csel) carry an Arm64Condition in
 their operand tuple.
 """
-import dataclasses as dc
-
+from ...utils import dataclasses as dc
 from .operands import Arm64Operand
 
 

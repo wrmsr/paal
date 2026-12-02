@@ -29,7 +29,6 @@ Execution model:
 """
 import argparse
 import atexit
-import dataclasses as dc
 import gc
 import importlib
 import json
@@ -50,6 +49,7 @@ from .. import api
 from .. import runtime
 from .. import testing
 from ..engines import get_engine
+from ..utils import dataclasses as dc
 from .interpreter import interpreter_build
 
 

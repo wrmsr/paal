@@ -3,9 +3,9 @@ The Mach-O reader - parses the subset the writer emits (plus what llvm-mc produc
 structural differential tests and the disassembly tooling. Unknown cpu types or load commands outside the expected set
 are tolerated only insofar as they are skipped by size; unsupported essentials raise.
 """
-import dataclasses as dc
 import typing as ta
 
+from ....utils import dataclasses as dc
 from ...arches import Arch
 from ...errors import ObjectFormatError
 from ...symbols import SymbolBinding

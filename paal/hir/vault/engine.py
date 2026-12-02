@@ -23,7 +23,6 @@ Modes & lifecycle:
    and immediately validate + materialize + attach every cached artifact BEFORE the first compilation request!
 """
 import concurrent.futures as cf
-import dataclasses as dc
 import functools
 import sys
 import threading
@@ -48,6 +47,7 @@ from paal.runtime import JitRuntime
 from paal.symbols import SymbolTable
 from paal.targets import get_native_target
 
+from ...utils import dataclasses as dc
 from .keys import code_digest
 from .keys import code_key_hex
 from .loader import LoadError

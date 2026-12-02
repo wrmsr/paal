@@ -5,7 +5,6 @@ Any change to the CPython build, `_rt.so` native extension, struct layout offset
 or `paal` / `paal/hir/vault` compiler sources produces a distinct epoch digest so stale machine code is never
 loaded across compiler or runtime updates.
 """
-import dataclasses as dc
 import hashlib
 import os
 import platform
@@ -16,6 +15,8 @@ import typing as ta
 from paal import _rt
 from paal.cpy.layout import object_layout
 from paal.hir.lowering.entries import layout as entry_layout
+
+from ...utils import dataclasses as dc
 
 
 ##

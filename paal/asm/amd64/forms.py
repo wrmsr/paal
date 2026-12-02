@@ -8,10 +8,10 @@ the r/m slot, the opcode register, an immediate, a branch displacement). Encoder
 roles.
 """
 import abc
-import dataclasses as dc
 import typing as ta
 
 from ...utils import check
+from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
 from ..bits import fits_sint
 from ..bits import fits_uint

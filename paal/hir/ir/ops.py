@@ -7,12 +7,12 @@ instruction it then runs itself). A *generic* instruction is a bytecode instruct
 frame is brought up to its `state` first, the instruction runs on the frame, and what it leaves there is picked up
 with `LoadStack`.
 """
-import dataclasses as dc
 import types
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
 from ...sites.caches import RecordCtor
+from ...utils import dataclasses as dc
 from .reps import Rep
 from .states import FrameState
 from .values import Value

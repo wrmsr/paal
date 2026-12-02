@@ -4,7 +4,6 @@ Spliced-callee frame materialization, resuming, in-body call-outs, in-body relea
 Extracted from `mirlowering.py` so `Lowerer` stays focused on straight-line HIR -> MIR lowering while spliced-body
 frame chains, cold resuming exits, and in-body side-exit paths live in one cohesive unit.
 """
-import dataclasses as dc
 import typing as ta
 
 from ... import _rt
@@ -14,6 +13,7 @@ from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Value as MirValue
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..ir.graphs import ForIter
 from ..ir.ops import BoxBool
 from ..ir.ops import Call

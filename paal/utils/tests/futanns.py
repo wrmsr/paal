@@ -2,8 +2,9 @@
 """A fixture module whose annotations are all strings, for injection-inspection and marshaling tests."""
 from __future__ import annotations
 
-import dataclasses as dc
 import typing as ta
+
+from .. import dataclasses as dc
 
 
 ##

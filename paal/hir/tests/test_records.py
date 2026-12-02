@@ -6,11 +6,11 @@ and a tuple of the arguments on the way; a dataclass (docs/87), where it went th
 allocation and a frame for the generated `__init__`. Held to the interpreter on every way out: another class, a
 function, the wrong number of fields, a class whose `__new__` or `__init__` is its own.
 """
-import dataclasses as dc
 import typing as ta
 
 import pytest
 
+from ...utils import dataclasses as dc
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of

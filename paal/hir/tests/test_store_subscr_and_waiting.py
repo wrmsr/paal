@@ -9,7 +9,6 @@ Tests for:
 - HirEngine `_waiting` callee-wakeup map: wakes an outer caller held back on an unprofiled callee as soon as that
   callee finishes optimizing, without waiting for `RETIER_AFTER` more calls to the caller.
 """
-import dataclasses as dc
 import gc
 import sys
 import typing as ta
@@ -18,6 +17,7 @@ from ... import _rt
 from ... import get_compiled_metadata
 from ...targets import Target
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
 from ..runtime.compiling import generate
 from ..runtime.compiling import made_from
 from ..testing import check

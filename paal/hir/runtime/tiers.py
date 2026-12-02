@@ -8,9 +8,9 @@ looked at, sites that are counted - is the function's own history, kept with its
 
 A tier is data: another one is another entry here, and the engine goes from one to the next by `then`.
 """
-import dataclasses as dc
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ..profiling.probes import Probe
 from ..profiling.probes import kinds
 

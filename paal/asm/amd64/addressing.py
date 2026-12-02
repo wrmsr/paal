@@ -7,9 +7,9 @@ Displacement relocations carry the x86 pc-relative addend convention: R_X86_64_P
 end of the instruction, so the stored addend is the symbol addend minus 4 minus the count of instruction bytes trailing
 the displacement field (the immediate, if any).
 """
-import dataclasses as dc
 import typing as ta
 
+from ...utils import dataclasses as dc
 from ..bits import sign_extend
 from ..errors import DecodingError
 from ..errors import EncodingError

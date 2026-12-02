@@ -5,10 +5,10 @@ For the instructions whose typed forms the lifter chooses by what their operands
 (BINARY_OP), compares, truth tests, containment, attribute stores and deletes, `super()` reads, subscript stores,
 loops made over an iterable. One word an operand.
 """
-import dataclasses as dc
 import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
+from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.rules import Emitter
 from ..emitting import BIG_INT

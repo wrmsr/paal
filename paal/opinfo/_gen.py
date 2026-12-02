@@ -6,13 +6,13 @@ writes the single declarative runtime table to `_op_infos.py`.
 Run with `python -m paal.opinfo._gen` (or `make gen-opinfo`). Deterministic: same inputs -> same output. The generated
 file is checked in; a test asserts it is up to date.
 """
-import dataclasses as dc
 import os.path
 
 from .. import pyops
 from ..pyops.analyzer import Instruction
 from ..pyops.analyzer import Uop
 from ..pyops.analyzer import analyze_files
+from ..utils import dataclasses as dc
 from .fingerprint import dsl_fingerprint
 from .intrinsics import BuildContainer
 from .intrinsics import CallFunctionEx

@@ -5,9 +5,9 @@ Linkage directives, the streaming data emitter (a small state machine over Dat f
 into .bss/.comm/.fill), the float-constant stash flushed by the per-format emitfin variants, and dwarf .file/.loc
 directives.
 """
-import dataclasses as dc
 import typing as ta
 
+from ..utils import dataclasses as dc
 from .bits import MASK64
 from .check import check
 from .check import die

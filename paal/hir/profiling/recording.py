@@ -7,12 +7,12 @@ operands, as values of the graph: on the operand stack, wherever they are held. 
 to the interpreter and runs no Python; its code is the probe's (`Probe.record`).
 """
 import builtins
-import dataclasses as dc
 import math
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
 from ...mir.nodes import Value as MirValue
+from ...utils import dataclasses as dc
 from ..ir.ops import Const
 from ..ir.ops import Generic
 from ..ir.ops import Null

@@ -11,8 +11,7 @@ for each, `_gen` uses this override if present, else the recognizer. Both go thr
 declarative runtime table `_op_infos.py`. Recipes reproduce an opcode's stack effect + value semantics, not its full DSL
 body (specialization/quickening is ignored).
 """
-import dataclasses as dc
-
+from ..utils import dataclasses as dc
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BuildContainer

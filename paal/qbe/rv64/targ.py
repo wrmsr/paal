@@ -1,7 +1,7 @@
 """rv64 target definitions — the translation of qbe's ``rv64/targ.c``."""
-import dataclasses as dc
 import functools
 
+from ...utils import dataclasses as dc
 from ..abi import elimsb
 from ..bits import bit
 from ..emit import elf_emitfin

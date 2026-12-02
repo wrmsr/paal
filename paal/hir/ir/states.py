@@ -1,8 +1,8 @@
-import dataclasses as dc
 import types
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
+from ...utils import dataclasses as dc
 from .values import Value
 
 

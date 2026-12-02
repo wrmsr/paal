@@ -1,4 +1,4 @@
-from .backend import (  # noqa
+from .backend import (
     assemble,
     qbe_to_asm,
     qbe_to_code,
@@ -6,16 +6,16 @@ from .backend import (  # noqa
     records_to_code,
 )
 
-from .builder import (  # noqa
+from .builder import (
     FunctionBuilder,
 )
 
-from .nodes import (  # noqa
+from .nodes import (
     Function,
     Ty,
 )
 
-from .render import (  # noqa
+from .render import (
     render_function,
     render_records,
 )

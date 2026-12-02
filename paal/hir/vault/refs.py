@@ -14,7 +14,6 @@ Resolution rules (strictly side-effect-free):
 import abc
 import builtins
 import collections
-import dataclasses as dc
 import functools
 import io
 import re
@@ -24,6 +23,7 @@ import types
 import typing as ta
 import weakref
 
+from ...utils import dataclasses as dc
 from .keys import code_digest
 
 

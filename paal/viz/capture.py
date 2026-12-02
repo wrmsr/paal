@@ -4,7 +4,6 @@ JSON-serializable `FunctionView` containing Python source, bytecode, HIR, QBE IL
 QBE IL / ASM), guard inventory, basic-block metadata, and live runtime deopt counters.
 """
 import builtins as _builtins_mod
-import dataclasses as dc
 import dis
 import inspect
 import os
@@ -44,6 +43,7 @@ from ..runtime import get_runtime_compiled_codes
 from ..runtime import get_runtime_compiled_metadata
 from ..symbols import SymbolTable
 from ..targets import get_native_target
+from ..utils import dataclasses as dc
 
 
 ##

@@ -6,9 +6,8 @@ A logical immediate is a power-of-two-sized element (2..64 bits) that is a rotat
 register width. The field is N:immr:imms - N and the leading-ones prefix of ~imms select the element size, imms's low
 bits hold the run length minus one, and immr holds the right-rotation count.
 """
-import dataclasses as dc
-
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..errors import DecodingError
 from .operands import Arm64ShiftedImmediate
 

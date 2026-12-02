@@ -3,9 +3,9 @@ Symbols name positions (or extents) in a Module. The definition is a small close
 'common' block (gas `.comm` - merged by the linker), or undefined (an external reference). Names are stored verbatim -
 asm never applies platform decoration like Mach-O's leading underscore; callers say exactly what they mean.
 """
-import dataclasses as dc
 import enum
 
+from ..utils import dataclasses as dc
 from ..utils.abstract import Abstract
 from ..utils.enum import Enum
 from .sections import Section

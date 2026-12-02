@@ -16,7 +16,6 @@ Until docs/82 this was the built-in tier's lowering, embedded. Its plain forms a
 its fast paths (a compare of two ints, a tuple unpacked in line, a property's getter spliced with a frame of its
 own) are not, and where they mattered they are to come back as instructions of the graph.
 """
-import dataclasses as dc
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
@@ -70,6 +69,7 @@ from ...opinfo.intrinsics import UnpackSequence
 from ...opinfo.intrinsics import WithExceptStart
 from ...opinfo.intrinsics import XClose
 from ...utils import check
+from ...utils import dataclasses as dc
 from ..ir.ops import Generic
 from ..ir.states import FrameState
 from .rules import Emitter

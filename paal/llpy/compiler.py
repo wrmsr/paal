@@ -7,7 +7,6 @@ caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 """
 import ast
 import ctypes
-import dataclasses as dc
 import functools
 import inspect
 import struct
@@ -44,6 +43,7 @@ from ..mir.nodes import Ty
 from ..mir.nodes import Value
 from ..targets import get_native_target
 from ..utils import check
+from ..utils import dataclasses as dc
 from .types import C_SIGS
 from .types import MTYPES
 from .types import RT_SIGS

@@ -9,7 +9,6 @@ M13 tests:
 - Pure LoadGetSet for re.Match.lastindex / re.Match.lastgroup (top-level and inside spliced bodies)
 """
 import abc
-import dataclasses as dc
 import gc
 import re
 import typing as ta
@@ -17,6 +16,7 @@ import typing as ta
 import pytest
 
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of

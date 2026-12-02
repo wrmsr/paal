@@ -1,8 +1,8 @@
 """Static machine types, CStruct field descriptors, C-API/runtime namespaces, and decorators for `paal/llpy`."""
-import dataclasses as dc
 import typing as ta
 
 from ..mir.nodes import Ty
+from ..utils import dataclasses as dc
 
 
 ##
