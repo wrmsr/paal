@@ -1,5 +1,3 @@
-# ruff: noqa: UP006 UP007 UP037 UP045
-# @om-amalg ../../omdev/scripts/lib/marshal.py
 """
 TODO:
  - pickle stdlib objs? have to pin to 3.8 pickle protocol, will be cross-version
@@ -46,32 +44,32 @@ class ObjMarshalOptions:
 
 class ObjMarshaler(Abstract):
     @abc.abstractmethod
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         raise NotImplementedError
 
     @abc.abstractmethod
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         raise NotImplementedError
 
 
 class NopObjMarshaler(ObjMarshaler):
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o
 
 
 class ProxyObjMarshaler(ObjMarshaler):
-    def __init__(self, m: ta.Optional[ObjMarshaler] = None) -> None:
+    def __init__(self, m: ObjMarshaler | None = None) -> None:
         super().__init__()
 
         self._m = m
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return check.not_none(self._m).marshal(o, ctx)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return check.not_none(self._m).unmarshal(o, ctx)
 
 
@@ -81,18 +79,18 @@ class CastObjMarshaler(ObjMarshaler):
 
         self._ty = ty
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty(o)
 
 
 class DynamicObjMarshaler(ObjMarshaler):
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return ctx.manager.marshal_obj(o, opts=ctx.options)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o
 
 
@@ -102,10 +100,10 @@ class Base64ObjMarshaler(ObjMarshaler):
 
         self._ty = ty
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return base64.b64encode(o).decode('ascii')
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty(base64.b64decode(o))
 
 
@@ -115,12 +113,12 @@ class BytesSwitchedObjMarshaler(ObjMarshaler):
 
         self._m = m
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if ctx.options.raw_bytes:
             return o
         return self._m.marshal(o, ctx)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if ctx.options.raw_bytes:
             return o
         return self._m.unmarshal(o, ctx)
@@ -132,10 +130,10 @@ class EnumObjMarshaler(ObjMarshaler):
 
         self._ty = ty
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o.name
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty.__members__[o]  # type: ignore
 
 
@@ -145,12 +143,12 @@ class OptionalObjMarshaler(ObjMarshaler):
 
         self._item = item
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if o is None:
             return None
         return self._item.marshal(o, ctx)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if o is None:
             return None
         return self._item.unmarshal(o, ctx)
@@ -159,15 +157,15 @@ class OptionalObjMarshaler(ObjMarshaler):
 class PrimitiveUnionObjMarshaler(ObjMarshaler):
     def __init__(
             self,
-            pt: ta.Tuple[type, ...],
-            x: ta.Optional[ObjMarshaler] = None,
+            pt: tuple[type, ...],
+            x: ObjMarshaler | None = None,
     ) -> None:
         super().__init__()
 
         self._pt = pt
         self._x = x
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if isinstance(o, self._pt):
             return o
         elif self._x is not None:
@@ -175,7 +173,7 @@ class PrimitiveUnionObjMarshaler(ObjMarshaler):
         else:
             raise TypeError(o)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         if self._x is not None:
             # The non-primitive member must be tried first - its marshaled form may itself be one of the union's
             # primitive types (e.g. Union[str, Decimal] wires Decimal as a str), which primitive-first dispatch would
@@ -210,10 +208,10 @@ class LiteralObjMarshaler(ObjMarshaler):
         self._item = item
         self._vs = vs
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._item.marshal(check.in_(o, self._vs), ctx)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return check.in_(self._item.unmarshal(o, ctx), self._vs)
 
 
@@ -230,10 +228,10 @@ class MappingObjMarshaler(ObjMarshaler):
         self._km = km
         self._vm = vm
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return {self._km.marshal(k, ctx): self._vm.marshal(v, ctx) for k, v in o.items()}
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty((self._km.unmarshal(k, ctx), self._vm.unmarshal(v, ctx)) for k, v in o.items())
 
 
@@ -248,10 +246,10 @@ class IterableObjMarshaler(ObjMarshaler):
         self._ty = ty
         self._item = item
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return [self._item.marshal(e, ctx) for e in o]
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty(self._item.unmarshal(e, ctx) for e in o)
 
 
@@ -298,7 +296,7 @@ class FieldsObjMarshaler(ObjMarshaler):
 
     #
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         d = {}
         for f in self._fs:
             mv = f.m.marshal(getattr(o, f.att), ctx)
@@ -307,7 +305,7 @@ class FieldsObjMarshaler(ObjMarshaler):
             d[f.key] = mv
         return d
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         kw = {}
         for k, v in o.items():
             if (f := self._fs_by_key.get(k)) is None:
@@ -329,10 +327,10 @@ class SingleFieldObjMarshaler(ObjMarshaler):
         self._ty = ty
         self._fld = fld
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return getattr(o, self._fld)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty(**{self._fld: o})
 
 
@@ -353,17 +351,17 @@ class PolymorphicObjMarshaler(ObjMarshaler):
         self._impls_by_tag = impls_by_tag
 
     @classmethod
-    def of(cls, impls: ta.Iterable[Impl]) -> 'PolymorphicObjMarshaler':
+    def of(cls, impls: ta.Iterable[Impl]) -> PolymorphicObjMarshaler:
         return cls(
             {i.ty: i for i in impls},
             {i.tag: i for i in impls},
         )
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         impl = self._impls_by_ty[type(o)]
         return {impl.tag: impl.m.marshal(o, ctx)}
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         [(t, v)] = o.items()
         impl = self._impls_by_tag[t]
         return impl.m.unmarshal(v, ctx)
@@ -378,43 +376,43 @@ class DatetimeObjMarshaler(ObjMarshaler):
 
         self._ty = ty
 
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return o.isoformat()
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return self._ty.fromisoformat(o)  # type: ignore
 
 
 class DecimalObjMarshaler(ObjMarshaler):
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return str(check.isinstance(o, decimal.Decimal))
 
-    def unmarshal(self, v: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, v: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return decimal.Decimal(check.isinstance(v, str))
 
 
 class FractionObjMarshaler(ObjMarshaler):
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         fr = check.isinstance(o, fractions.Fraction)
         return [fr.numerator, fr.denominator]
 
-    def unmarshal(self, v: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, v: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         num, denom = check.isinstance(v, list)
         return fractions.Fraction(num, denom)
 
 
 class UuidObjMarshaler(ObjMarshaler):
-    def marshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def marshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return str(o)
 
-    def unmarshal(self, o: ta.Any, ctx: 'ObjMarshalContext') -> ta.Any:
+    def unmarshal(self, o: ta.Any, ctx: ObjMarshalContext) -> ta.Any:
         return uuid.UUID(o)
 
 
 ##
 
 
-_DEFAULT_OBJ_MARSHALERS: ta.Dict[ta.Any, ObjMarshaler] = {
+_DEFAULT_OBJ_MARSHALERS: dict[ta.Any, ObjMarshaler] = {
     **{t: NopObjMarshaler() for t in (type(None),)},
     **{t: CastObjMarshaler(t) for t in (int, float, str, bool)},
     **{t: BytesSwitchedObjMarshaler(Base64ObjMarshaler(t)) for t in (bytes, bytearray)},
@@ -429,12 +427,12 @@ _DEFAULT_OBJ_MARSHALERS: ta.Dict[ta.Any, ObjMarshaler] = {
     uuid.UUID: UuidObjMarshaler(),
 }
 
-_OBJ_MARSHALER_GENERIC_MAPPING_TYPES: ta.Dict[ta.Any, type] = {
+_OBJ_MARSHALER_GENERIC_MAPPING_TYPES: dict[ta.Any, type] = {
     **{t: t for t in (dict,)},
     **{t: dict for t in (collections.abc.Mapping, collections.abc.MutableMapping)},  # noqa
 }
 
-_OBJ_MARSHALER_GENERIC_ITERABLE_TYPES: ta.Dict[ta.Any, type] = {
+_OBJ_MARSHALER_GENERIC_ITERABLE_TYPES: dict[ta.Any, type] = {
     **{t: t for t in (list, tuple, set, frozenset)},
     collections.abc.Set: frozenset,
     collections.abc.MutableSet: set,
@@ -442,7 +440,7 @@ _OBJ_MARSHALER_GENERIC_ITERABLE_TYPES: ta.Dict[ta.Any, type] = {
     collections.abc.MutableSequence: list,
 }
 
-_OBJ_MARSHALER_PRIMITIVE_TYPES: ta.Set[type] = {
+_OBJ_MARSHALER_PRIMITIVE_TYPES: set[type] = {
     int,
     float,
     bool,
@@ -522,7 +520,7 @@ class ObjMarshalerManager(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def make_context(self, opts: ta.Optional[ObjMarshalOptions]) -> 'ObjMarshalContext':
+    def make_context(self, opts: ObjMarshalOptions | None) -> ObjMarshalContext:
         raise NotImplementedError
 
     #
@@ -531,7 +529,7 @@ class ObjMarshalerManager(Abstract):
             self,
             o: ta.Any,
             ty: ta.Any = None,
-            opts: ta.Optional[ObjMarshalOptions] = None,
+            opts: ObjMarshalOptions | None = None,
     ) -> ta.Any:
         m = self.get_obj_marshaler(ty if ty is not None else type(o))
         return m.marshal(o, self.make_context(opts))
@@ -539,8 +537,8 @@ class ObjMarshalerManager(Abstract):
     def unmarshal_obj(
             self,
             o: ta.Any,
-            ty: ta.Union[ta.Type[T], ta.Any],
-            opts: ta.Optional[ObjMarshalOptions] = None,
+            ty: type[T] | ta.Any,
+            opts: ObjMarshalOptions | None = None,
     ) -> T:
         m = self.get_obj_marshaler(ty)
         return m.unmarshal(o, self.make_context(opts))
@@ -549,7 +547,7 @@ class ObjMarshalerManager(Abstract):
             self,
             o: ta.Any,
             ty: ta.Any = None,
-            opts: ta.Optional[ObjMarshalOptions] = None,
+            opts: ObjMarshalOptions | None = None,
     ) -> ta.Any:
         if ty is None:
             ty = type(o)
@@ -567,9 +565,9 @@ class ObjMarshalerManagerImpl(ObjMarshalerManager):
             *,
             default_options: ObjMarshalOptions = ObjMarshalOptions(),
 
-            default_obj_marshalers: ta.Dict[ta.Any, ObjMarshaler] = _DEFAULT_OBJ_MARSHALERS,  # noqa
-            generic_mapping_types: ta.Dict[ta.Any, type] = _OBJ_MARSHALER_GENERIC_MAPPING_TYPES,  # noqa
-            generic_iterable_types: ta.Dict[ta.Any, type] = _OBJ_MARSHALER_GENERIC_ITERABLE_TYPES,  # noqa
+            default_obj_marshalers: dict[ta.Any, ObjMarshaler] = _DEFAULT_OBJ_MARSHALERS,  # noqa
+            generic_mapping_types: dict[ta.Any, type] = _OBJ_MARSHALER_GENERIC_MAPPING_TYPES,  # noqa
+            generic_iterable_types: dict[ta.Any, type] = _OBJ_MARSHALER_GENERIC_ITERABLE_TYPES,  # noqa
 
             registered_obj_marshalers: ta.Mapping[type, ObjMarshaler] = _REGISTERED_OBJ_MARSHALERS_BY_TYPE,
     ) -> None:
@@ -583,8 +581,8 @@ class ObjMarshalerManagerImpl(ObjMarshalerManager):
         self._registered_obj_marshalers = registered_obj_marshalers
 
         self._lock = threading.RLock()
-        self._derived_obj_marshalers: ta.Dict[ta.Any, ObjMarshaler] = {}
-        self._proxies: ta.Dict[ta.Any, ProxyObjMarshaler] = {}
+        self._derived_obj_marshalers: dict[ta.Any, ObjMarshaler] = {}
+        self._proxies: dict[ta.Any, ProxyObjMarshaler] = {}
 
     #
 
@@ -593,7 +591,7 @@ class ObjMarshalerManagerImpl(ObjMarshalerManager):
         return abc.ABC in ty.__bases__ or Abstract in ty.__bases__
 
     @classmethod
-    def _get_field_type_hints(cls, ty: type) -> ta.Optional[ta.Mapping[str, ta.Any]]:
+    def _get_field_type_hints(cls, ty: type) -> ta.Mapping[str, ta.Any] | None:
         """
         Best-effort resolution of string / forward-ref field annotations (`from __future__ import annotations` modules,
         self-referential fields) against their defining modules' namespaces, mro-aware. Returns None on failure (e.g.
@@ -621,7 +619,7 @@ class ObjMarshalerManagerImpl(ObjMarshalerManager):
 
             if self._is_abstract(ty):
                 tn = ty.__name__
-                impls: ta.List[ta.Tuple[type, str]] = [  # type: ignore[var-annotated]
+                impls: list[tuple[type, str]] = [  # type: ignore[var-annotated]
                     (ity, ity.__name__)
                     for ity in deep_subclasses(ty)
                     if not self._is_abstract(ity)
@@ -814,7 +812,7 @@ class ObjMarshalerManagerImpl(ObjMarshalerManager):
                 self._derived_obj_marshalers[ck] = m
             return m
 
-    def make_context(self, opts: ta.Optional[ObjMarshalOptions]) -> 'ObjMarshalContext':
+    def make_context(self, opts: ObjMarshalOptions | None) -> ObjMarshalContext:
         return ObjMarshalContext(
             options=opts or self._default_options,
             manager=self,

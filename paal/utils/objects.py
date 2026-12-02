@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP036 UP045
 import typing as ta
 
 
@@ -8,7 +7,7 @@ T = ta.TypeVar('T')
 ##
 
 
-def deep_subclasses(cls: ta.Type[T]) -> ta.Iterator[ta.Type[T]]:
+def deep_subclasses(cls: type[T]) -> ta.Iterator[type[T]]:
     seen = set()
     todo = list(reversed(cls.__subclasses__()))
     while todo:
@@ -25,11 +24,11 @@ def deep_subclasses(cls: ta.Type[T]) -> ta.Iterator[ta.Type[T]]:
 
 def mro_owner_dict(
         instance_cls: type,
-        owner_cls: ta.Optional[type] = None,
+        owner_cls: type | None = None,
         *,
         bottom_up_key_order: bool = False,
         sort_keys: bool = False,
-) -> ta.Mapping[str, ta.Tuple[type, ta.Any]]:
+) -> ta.Mapping[str, tuple[type, ta.Any]]:
     if owner_cls is None:
         owner_cls = instance_cls
 
@@ -39,7 +38,7 @@ def mro_owner_dict(
     except ValueError:
         raise TypeError(f'Owner class {owner_cls} not in mro of instance class {instance_cls}') from None
 
-    dct: ta.Dict[str, ta.Tuple[type, ta.Any]] = {}
+    dct: dict[str, tuple[type, ta.Any]] = {}
     if not bottom_up_key_order:
         for cur_cls in mro[:pos + 1][::-1]:
             for k, v in cur_cls.__dict__.items():
@@ -58,7 +57,7 @@ def mro_owner_dict(
 
 def mro_dict(
         instance_cls: type,
-        owner_cls: ta.Optional[type] = None,
+        owner_cls: type | None = None,
         *,
         bottom_up_key_order: bool = False,
         sort_keys: bool = False,
@@ -74,7 +73,7 @@ def mro_dict(
     }
 
 
-def dir_dict(o: ta.Any) -> ta.Dict[str, ta.Any]:
+def dir_dict(o: ta.Any) -> dict[str, ta.Any]:
     return {
         a: getattr(o, a)
         for a in dir(o)

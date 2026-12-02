@@ -1,4 +1,3 @@
-# ruff: noqa: UP007 UP037 UP045
 import abc
 import functools
 import operator
@@ -71,21 +70,21 @@ class Maybe(ta.Generic[T]):
             consumer(self.must())
 
     @ta.final
-    def filter(self, predicate: ta.Callable[[T], bool]) -> 'Maybe[T]':
+    def filter(self, predicate: ta.Callable[[T], bool]) -> Maybe[T]:
         if self.present and predicate(self.must()):
             return self
         else:
             return Maybe.nothing()
 
     @ta.final
-    def map(self, mapper: ta.Callable[[T], U]) -> 'Maybe[U]':
+    def map(self, mapper: ta.Callable[[T], U]) -> Maybe[U]:
         if self.present:
             return Maybe.just(mapper(self.must()))
         else:
             return Maybe.nothing()
 
     @ta.final
-    def flat_map(self, mapper: ta.Callable[[T], 'Maybe[U]']) -> 'Maybe[U]':
+    def flat_map(self, mapper: ta.Callable[[T], Maybe[U]]) -> Maybe[U]:
         if self.present:
             if not isinstance(v := mapper(self.must()), Maybe):
                 raise TypeError(v)
@@ -94,21 +93,21 @@ class Maybe(ta.Generic[T]):
             return Maybe.nothing()
 
     @ta.final
-    def or_else(self, other: ta.Union[T, U]) -> ta.Union[T, U]:
+    def or_else(self, other: T | U) -> T | U:
         if self.present:
             return self.must()
         else:
             return other
 
     @ta.final
-    def or_none(self) -> ta.Optional[T]:
+    def or_none(self) -> T | None:
         if self.present:
             return self.must()
         else:
             return None
 
     @ta.final
-    def or_else_get(self, supplier: ta.Callable[[], ta.Union[T, U]]) -> ta.Union[T, U]:
+    def or_else_get(self, supplier: ta.Callable[[], T | U]) -> T | U:
         if self.present:
             return self.must()
         else:
@@ -124,20 +123,20 @@ class Maybe(ta.Generic[T]):
     #
 
     @classmethod
-    def of_optional(cls, v: ta.Optional[T]) -> 'Maybe[T]':
+    def of_optional(cls, v: T | None) -> Maybe[T]:
         if v is not None:
             return cls.just(v)
         else:
             return cls.nothing()
 
     @classmethod
-    def just(cls, v: T) -> 'Maybe[T]':
+    def just(cls, v: T) -> Maybe[T]:
         return _JustMaybe(v)
 
-    _nothing: ta.ClassVar['Maybe']
+    _nothing: ta.ClassVar[Maybe]
 
     @classmethod
-    def nothing(cls) -> 'Maybe[T]':
+    def nothing(cls) -> Maybe[T]:
         return Maybe._nothing
 
 

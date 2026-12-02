@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP036 UP045
 import functools
 import sys
 import types
@@ -33,7 +32,7 @@ is_callable_alias = functools.partial(is_generic_alias, origin=ta.get_origin(ta.
 
 
 _UNION_ALIAS_ORIGINS = frozenset([
-    ta.get_origin(ta.Optional[int]),
+    ta.get_origin(ta.Optional[int]),  # noqa
     *(
         [
             ta.get_origin(int | None),

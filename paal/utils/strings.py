@@ -1,4 +1,3 @@
-# ruff: noqa: UP006
 import typing as ta
 
 
@@ -50,11 +49,11 @@ def strip_with_newline(s: str) -> str:
 
 
 @ta.overload
-def split_keep_delimiter(s: str, d: str) -> ta.List[str]: ...
+def split_keep_delimiter(s: str, d: str) -> list[str]: ...
 
 
 @ta.overload
-def split_keep_delimiter(s: bytes, d: bytes) -> ta.List[bytes]: ...
+def split_keep_delimiter(s: bytes, d: bytes) -> list[bytes]: ...
 
 
 def split_keep_delimiter(s, d):

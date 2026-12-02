@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP007 UP037 UP045
 """
 TODO:
  - Event (/ Predicate)
@@ -14,7 +13,16 @@ from .typing import CanFloat
 
 T = ta.TypeVar('T')
 
-TimeoutLike = ta.Union['Timeout', ta.Type['Timeout.DEFAULT'], ta.Iterable['TimeoutLike'], 'CanFloat', float, int, bool, None]  # ta.TypeAlias  # noqa
+type TimeoutLike = ta.Union[  # noqa
+    Timeout,
+    type[Timeout.DEFAULT],
+    ta.Iterable[TimeoutLike],
+    CanFloat,
+    float,
+    int,
+    bool,
+    None,
+]
 
 
 ##
@@ -47,7 +55,7 @@ class Timeout(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def remaining_or(self, o: T) -> ta.Union[float, T]:
+    def remaining_or(self, o: T) -> float | T:
         """Evaluates time remaining via remaining() if this timeout can expire, otherwise returns `o`."""
 
         raise NotImplementedError
@@ -72,8 +80,8 @@ class Timeout(Abstract):
     def of(
             cls,
             obj: TimeoutLike,
-            default: ta.Union[TimeoutLike, ta.Type[_NOT_SPECIFIED]] = _NOT_SPECIFIED,
-    ) -> 'Timeout':
+            default: TimeoutLike | type[_NOT_SPECIFIED] = _NOT_SPECIFIED,
+    ) -> Timeout:
         if isinstance(obj, bool):
             if obj:
                 obj = Timeout.DEFAULT
@@ -109,11 +117,11 @@ class Timeout(Abstract):
         raise TypeError(obj)
 
     @classmethod
-    def of_deadline(cls, deadline: float) -> 'DeadlineTimeout':
+    def of_deadline(cls, deadline: float) -> DeadlineTimeout:
         return DeadlineTimeout(deadline)
 
     @classmethod
-    def of_predicate(cls, expired_fn: ta.Callable[[], bool]) -> 'PredicateTimeout':
+    def of_predicate(cls, expired_fn: ta.Callable[[], bool]) -> PredicateTimeout:
         return PredicateTimeout(expired_fn)
 
 
@@ -121,7 +129,7 @@ class DeadlineTimeout(Timeout):
     def __init__(
             self,
             deadline: float,
-            exc: ta.Union[ta.Type[BaseException], BaseException] = TimeoutError,
+            exc: type[BaseException] | BaseException = TimeoutError,
     ) -> None:
         super().__init__()
 
@@ -146,7 +154,7 @@ class DeadlineTimeout(Timeout):
             return rem
         raise self.exc
 
-    def remaining_or(self, o: T) -> ta.Union[float, T]:
+    def remaining_or(self, o: T) -> float | T:
         return self()
 
 
@@ -167,7 +175,7 @@ class InfiniteTimeout(Timeout):
     def __call__(self) -> float:
         return float('inf')
 
-    def remaining_or(self, o: T) -> ta.Union[float, T]:
+    def remaining_or(self, o: T) -> float | T:
         return o
 
 
@@ -193,7 +201,7 @@ class CompositeTimeout(Timeout):
     def __call__(self) -> float:
         return min((c() for c in self.children), default=float('inf'))
 
-    def remaining_or(self, o: T) -> ta.Union[float, T]:
+    def remaining_or(self, o: T) -> float | T:
         if self.can_expire:
             return self()
         return o
@@ -203,7 +211,7 @@ class PredicateTimeout(Timeout):
     def __init__(
             self,
             expired_fn: ta.Callable[[], bool],
-            exc: ta.Union[ta.Type[BaseException], BaseException] = TimeoutError,
+            exc: type[BaseException] | BaseException = TimeoutError,
     ) -> None:
         super().__init__()
 
@@ -228,7 +236,7 @@ class PredicateTimeout(Timeout):
             return float('inf')
         raise self.exc
 
-    def remaining_or(self, o: T) -> ta.Union[float, T]:
+    def remaining_or(self, o: T) -> float | T:
         if not math.isinf(f := self()):
             return f
         return o

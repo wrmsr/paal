@@ -5,7 +5,7 @@ import typing as ta
 from .io import FnWriter
 
 
-JsonStyle = ta.Literal['pretty', 'compact', None]  # ta.TypeAlias
+JsonStyle: ta.TypeAlias = ta.Literal['pretty', 'compact', None]
 
 
 ##
