@@ -108,8 +108,8 @@ T = ta.TypeVar('T')
 
 
 def _tuple_str(obj_name, fields):
-    # Return a string representing each field of obj_name as a tuple member.  So, if fields is ['x', 'y'] and obj_name
-    # is "self", return "(self.x, self.y)".
+    # Return a string representing each field of obj_name as a tuple member. So, if fields is ['x', 'y'] and obj_name is
+    # "self", return "(self.x, self.y)".
 
     # Special case for the 0-tuple.
     if not fields:
@@ -139,7 +139,7 @@ class _ClassProcessor:
             value,
             self_name,
     ):
-        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__.  Otherwise, just use a
+        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
         # simple assignment.
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
@@ -152,14 +152,13 @@ class _ClassProcessor:
             f,
             fn_globals,  # noqa
             self_name,
-            slots,
     ):
         # Return the text of the line in the body of __init__ that will initialize this field.
 
         default_name = f'__dataclass_dflt_{f.name}__'
         if f.default_factory is not MISSING:
             if f.init:
-                # This field has a default factory.  If a parameter is given, use it.  If not, call the factory.
+                # This field has a default factory. If a parameter is given, use it. If not, call the factory.
                 fn_globals[default_name] = f.default_factory
                 value = (
                     f'{default_name}() '
@@ -167,14 +166,14 @@ class _ClassProcessor:
                     f'else {f.name}'
                 )
             else:
-                # This is a field that's not in the __init__ params, but has a default factory function.  It needs to be
+                # This is a field that's not in the __init__ params, but has a default factory function. It needs to be
                 # initialized here by calling the factory function, because there's no other way to initialize it.
 
                 # For a field initialized with a default=defaultvalue, the class dict just has the default value
-                # (cls.fieldname=defaultvalue).  But that won't work for a default factory, the factory must be called
-                # in __init__ and we must assign that to self.fieldname.  We can't fall back to the class dict's value,
-                # both because it's not set, and because it might be different per-class (which, after all, is why we
-                # have a factory function!).
+                # (cls.fieldname=defaultvalue). But that won't work for a default factory, the factory must be called in
+                # __init__ and we must assign that to self.fieldname. We can't fall back to the class dict's value, both
+                # because it's not set, and because it might be different per-class (which, after all, is why we have a
+                # factory function!).
 
                 fn_globals[default_name] = f.default_factory
                 value = f'{default_name}()'
@@ -189,7 +188,7 @@ class _ClassProcessor:
                     value = f.name
             else:
                 # If the class has slots, then initialize this field.
-                if slots and f.default is not MISSING:
+                if self._params.slots and f.default is not MISSING:
                     fn_globals[default_name] = f.default
                     value = default_name
                 else:
@@ -197,7 +196,7 @@ class _ClassProcessor:
                     # contains the default. Signify that to the caller by returning None.
                     return None
 
-        # Only test this now, so that we can create variables for the default.  However, return None to signify that
+        # Only test this now, so that we can create variables for the default. However, return None to signify that
         # we're not going to actually do the assignment statement for InitVars.
         if f._field_type is _FIELD_INITVAR:
             return None
@@ -206,7 +205,7 @@ class _ClassProcessor:
         return self._field_assign(f.name, value, self_name)
 
     def _init_param(self, f):
-        # Return the __init__ parameter string for this field.  For example, the equivalent of 'x:int=3' (except instead
+        # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
         # of 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
         if f.default is MISSING and f.default_factory is MISSING:
             # There's no default, and no default_factory, just output the variable name and type.
@@ -215,7 +214,7 @@ class _ClassProcessor:
             # There's a default, this will be the name that's used to look it up.
             default = f'=__dataclass_dflt_{f.name}__'
         elif f.default_factory is not MISSING:
-            # There's a factory function.  Set a marker.
+            # There's a factory function. Set a marker.
             default = '=__dataclass_HAS_DEFAULT_FACTORY__'
         return f'{f.name}{default}'
 
@@ -227,11 +226,10 @@ class _ClassProcessor:
             has_post_init,
             self_name,
             func_builder,
-            slots,
     ):
         # fields contains both real fields and InitVar pseudo-fields.
 
-        # Make sure we don't have fields without defaults following fields with defaults.  This actually would be caught
+        # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
         # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
         # us in case we build up the function using ast.
 
@@ -253,8 +251,8 @@ class _ClassProcessor:
 
         body_lines = []
         for f in fields:
-            line = self._field_init(f, fn_locals, self_name, slots)
-            # line is None means that this field doesn't require initialization (it's a pseudo-field).  Just skip it.
+            line = self._field_init(f, fn_locals, self_name)
+            # line is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
             if line:
                 body_lines.append(line)
 
@@ -270,8 +268,8 @@ class _ClassProcessor:
 
         _init_params = [self._init_param(f) for f in std_fields]
         if kw_only_fields:
-            # Add the keyword-only args.  Because the * can only be added if there's at least one keyword-only arg,
-            # there needs to be a test here (instead of just concatenating the lists together).
+            # Add the keyword-only args. Because the * can only be added if there's at least one keyword-only arg, there
+            # needs to be a test here (instead of just concatenating the lists together).
             _init_params += ['*']
             _init_params += [self._init_param(f) for f in kw_only_fields]
         func_builder.add_fn(
@@ -283,9 +281,9 @@ class _ClassProcessor:
             annotation_fields=annotation_fields,
         )
 
-    def _frozen_set_del_attr(self, cls, fields, func_builder):
+    def _frozen_set_del_attr(self, fields, func_builder):
         fn_locals = {
-            '__class__': cls,
+            '__class__': self._cls,
             'FrozenInstanceError': FrozenInstanceError,
         }
         condition = 'type(self) is __class__'
@@ -315,7 +313,7 @@ class _ClassProcessor:
             overwrite_error=True,
         )
 
-    def _hash_add(self, cls, fields, func_builder):
+    def _hash_add(self, fields, func_builder):
         flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
         self_tuple = _tuple_str('self', flds)
         func_builder.add_fn(
@@ -459,7 +457,6 @@ class _ClassProcessor:
                 # The name to use for the "self" param in __init__. Use "self" if possible.
                 '__dataclass_self__' if 'self' in fields else 'self',
                 func_builder,
-                self._params.slots,
             )
 
         _set_new_attribute(cls, '__replace__', _replace)
@@ -522,7 +519,7 @@ class _ClassProcessor:
                 )
 
         if self._params.frozen:
-            self._frozen_set_del_attr(cls, field_list, func_builder)
+            self._frozen_set_del_attr(field_list, func_builder)
 
         # Decide if/how we're going to create a hash function.
         hash_action = _hash_action[
@@ -533,7 +530,7 @@ class _ClassProcessor:
         ]
         if hash_action:
             if hash_action is _hash_add:
-                self._hash_add(cls, field_list, func_builder)
+                self._hash_add(field_list, func_builder)
                 cls.__hash__ = None  # type: ignore
             else:
                 cls.__hash__ = hash_action(cls, field_list, func_builder)  # type: ignore
