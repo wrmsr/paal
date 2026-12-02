@@ -29,7 +29,7 @@ from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..ir.ops import AbcToken
 from ..ir.ops import BoxBool
 from ..ir.ops import Call
@@ -1747,7 +1747,7 @@ class CallRules:
                         _is_coro_sync_candidate(target_code) and
                         (target_code is lf.code or _rt.state_frameless_status(op.state_addr) == 1)
                 ):
-                    op = replace(op, await_coro=True)
+                    op = dc.replace(op, await_coro=True)
                     result = lf.emit(op)
                     del st.stack[len(st.stack) - n_in:]
                     st.stack.append(Entry(lf.emit(Const(obj=None, type=type(None))), owned=False))

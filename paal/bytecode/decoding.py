@@ -10,7 +10,6 @@ own memory (paal.baseline, paal.rote) needs nothing more at a join; one that kee
 its phis from the same depths.
 """
 import bisect
-import dataclasses as dc
 import dis
 import sys
 import types
@@ -19,7 +18,7 @@ from ..marks import marks_of
 from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
 from ..opinfo import eval_size
-from ..utils.dataclasses import replace
+from ..utils import dataclasses as dc
 from .exceptiontable import parse_exception_table
 
 
@@ -170,7 +169,7 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
             k = bisect.bisect_left(real, r.target)
             if k >= len(real):
                 raise UnsupportedError('bad_jump_target', f'jump target {r.target} is past the last instruction')
-            raw[i] = replace(r, target=real[k])
+            raw[i] = dc.replace(r, target=real[k])
 
     # FOR_ITER's exhausted jump is JUMPBY(oparg + 1): dis reports the target as the END_FOR landing pad, but the runtime
     # skips it (END_FOR is dead code in a plain loop) and lands on the following instruction (POP_ITER). Re-point it.
@@ -180,7 +179,7 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
             j = index_of.get(r.target if r.target is not None else -1)
             if j is None or j + 1 >= len(raw):
                 raise UnsupportedError('bad_jump_target', f'FOR_ITER at {r.offset} has no instruction past its target')
-            raw[i] = replace(r, target=raw[j + 1].offset)
+            raw[i] = dc.replace(r, target=raw[j + 1].offset)
 
     return raw
 
@@ -282,7 +281,7 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
         )
         if target is None:
             raise UnsupportedError('bad_handler_target', f'exception handler target {e.target} is past the last op')
-        remapped.append(replace(e, target=target))
+        remapped.append(dc.replace(e, target=target))
 
     entries = tuple(remapped)  # handler_of (a closure over `entries`) picks up the remapped targets
     leaders = _leaders(raw) | {e.target for e in entries}

@@ -14,8 +14,6 @@ borrow/dup/new/steal/close, load/store-local, the frame-const macro, NULL push, 
 NULL-result error. It defers (returns Unrecognized) on: oparg-conditional bodies (v2), the int-error + bool
 materialization shim family (v3), variable-arity stack windows and runtime control flow (permanently bespoke).
 """
-import dataclasses as dc
-
 from ..pyops.analyzer import Uop
 from ..pyops.lexer import Token
 from ..pyops.parsing import BlockStmt
@@ -23,7 +21,7 @@ from ..pyops.parsing import IfStmt
 from ..pyops.parsing import MacroIfStmt
 from ..pyops.parsing import SimpleStmt
 from ..pyops.parsing import Stmt
-from ..utils.dataclasses import replace
+from ..utils import dataclasses as dc
 from .intrinsics import AsObjectBorrow
 from .intrinsics import AsObjectSteal
 from .intrinsics import BoolFromInt
@@ -469,13 +467,13 @@ class _Recognizer:
             idx = self._by_out[txt[0]]
             leaf = self._body[idx]
             if isinstance(leaf, LeafCallInt):
-                self._body[idx] = replace(leaf, may_error=True)
+                self._body[idx] = dc.replace_(leaf, may_error=True)
                 return
         # `<name> == NULL`: a NULL-returning leaf errored.
         if len(txt) == 3 and txt[1] == '==' and txt[2] == 'NULL' and txt[0] in self._by_out:
             idx = self._by_out[txt[0]]
             if isinstance(self._body[idx], (LeafCall, LeafCallTable)):
-                self._body[idx] = replace(self._body[idx], may_error=True)
+                self._body[idx] = dc.replace_(self._body[idx], may_error=True)
                 return
         raise _FailError('error-shape', ' '.join(txt))
 
@@ -502,7 +500,7 @@ class _Recognizer:
         idx = self._by_out.get(value)
         if idx is None or not isinstance(self._body[idx], (LeafCall, LeafCallTable)):
             raise _FailError('error-target', value)
-        self._body[idx] = replace(self._body[idx], may_error=True)
+        self._body[idx] = dc.replace_(self._body[idx], may_error=True)
 
     def _walk(self, stmts: list[Stmt]) -> None:
         for st in stmts:

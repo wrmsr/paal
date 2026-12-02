@@ -50,7 +50,6 @@ _STR_FIELDS = frozenset(f.name for f in dc.fields(Diagnostics) if f.type == (str
 def parse(value: str) -> Diagnostics:
     """PAAL_DIAG's value: a JSON object, or a comma list of flags (`dump` takes `il`, `asm`, `il,asm` or a number)."""
 
-
     value = value.strip()
     if not value:
         return Diagnostics()
@@ -68,7 +67,7 @@ def parse(value: str) -> Diagnostics:
                 continue
             key, _, val = part.partition('=')
             raw[key.strip()] = val.strip() if val else True
-    out: dict[str, bool | str] = {}
+    out: dict[str, ta.Any] = {}
     for key, val in raw.items():
         if key == 'dump':
             il, asm = _dump_bits(val)
@@ -110,7 +109,7 @@ def read(environ: ta.Mapping[str, str] | None = None) -> Diagnostics:
 
     env = os.environ if environ is None else environ
     out = parse(env.get('PAAL_DIAG', ''))
-    legacy: dict[str, bool] = {}
+    legacy: dict[str, ta.Any] = {}
     if (dump := env.get('PAAL_DUMP', '').strip()).isdigit():
         n = int(dump)
         if n & 1:

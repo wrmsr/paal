@@ -8,11 +8,10 @@ writers map concepts onto concrete ELF/Mach-O relocation types. Targets are eith
 an address map) or - transiently, inside a not-yet-placed Fragment - fragment-local Labels, which are rewritten to
 symbol-plus-addend form when the fragment is placed into a Module.
 """
-import dataclasses as dc
 import enum
 import typing as ta
 
-from ..utils.dataclasses import replace
+from ..utils import dataclasses as dc
 from ..utils.enum import Enum
 from .labels import Label
 
@@ -63,7 +62,7 @@ class Relocation:
     addend: int = 0
 
     def shifted(self, delta: int) -> Relocation:
-        return replace(self, offset=self.offset + delta)
+        return dc.replace_(self, offset=self.offset + delta)
 
     def retargeted(self, target: RelocationTarget, *, addend_delta: int = 0) -> Relocation:
-        return replace(self, target=target, addend=self.addend + addend_delta)
+        return dc.replace_(self, target=target, addend=self.addend + addend_delta)

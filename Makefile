@@ -27,7 +27,10 @@ all:
 venv:
 	if ! [ -d .venv ] ; then \
 		~/.pyenv/versions/3.14.10t/bin/python -mvenv .venv ; \
+		\
 		${MAKE} dep-refresh ; \
+		\
+		@.venv/bin/python3 -m omcore.diag._pycharm.runhack install -e || true ; \
 	fi ;
 
 

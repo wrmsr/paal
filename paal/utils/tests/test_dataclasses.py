@@ -6,12 +6,12 @@ import unittest
 import pytest
 
 from ..dataclasses import dataclass_descriptor_method
-from ..dataclasses import dataclass_maybe_post_init
 from ..dataclasses import field_names
-from ..dataclasses import install_dataclass_cache_hash
-from ..dataclasses import install_dataclass_kw_only_init
-from ..dataclasses import install_dataclass_repr
+from ..dataclasses import install_cache_hash
+from ..dataclasses import install_kw_only_init
+from ..dataclasses import install_repr
 from ..dataclasses import is_immediate_dataclass
+from ..dataclasses import maybe_post_init
 from ..dataclasses import replace
 
 
@@ -66,7 +66,7 @@ class TestCacheHash(unittest.TestCase):
         self.assertEqual(f.thing.num_times_hashed, 2)
         self.assertEqual(h1, h2)
 
-        install_dataclass_cache_hash()(Foo)
+        install_cache_hash()(Foo)
 
         f = Foo()
         h1 = hash(f)
@@ -82,7 +82,7 @@ class TestCacheHash(unittest.TestCase):
             i: int
 
         with self.assertRaises(TypeError):
-            install_dataclass_cache_hash()(Foo)
+            install_cache_hash()(Foo)
 
     def test_cache_hash_rejects_default_hash(self):
         @dc.dataclass(eq=False)
@@ -90,7 +90,7 @@ class TestCacheHash(unittest.TestCase):
             i: int
 
         with self.assertRaises(TypeError):
-            install_dataclass_cache_hash()(Foo)
+            install_cache_hash()(Foo)
 
 
 ##
@@ -105,7 +105,7 @@ class TestMaybePostInit(unittest.TestCase):
         @dc.dataclass
         class B(A):
             def __post_init__(self):
-                dataclass_maybe_post_init(super())
+                maybe_post_init(super())
                 self.l.append('B')
 
         self.assertEqual(B().l, ['B'])
@@ -113,7 +113,7 @@ class TestMaybePostInit(unittest.TestCase):
         @dc.dataclass
         class C(B):
             def __post_init__(self):
-                dataclass_maybe_post_init(super())
+                maybe_post_init(super())
                 self.l.append('C')
 
         self.assertEqual(C().l, ['B', 'C'])
@@ -121,13 +121,13 @@ class TestMaybePostInit(unittest.TestCase):
         @dc.dataclass
         class D(B):
             def __post_init__(self):
-                dataclass_maybe_post_init(super())
+                maybe_post_init(super())
                 self.l.append('D')
 
         @dc.dataclass
         class E(D, C):
             def __post_init__(self):
-                dataclass_maybe_post_init(super())
+                maybe_post_init(super())
                 self.l.append('E')
 
         self.assertEqual(E().l, ['B', 'C', 'D', 'E'])
@@ -136,7 +136,7 @@ class TestMaybePostInit(unittest.TestCase):
         @dc.dataclass
         class Bad:
             def __post_init__(self):
-                dataclass_maybe_post_init(self)
+                maybe_post_init(self)
 
         with self.assertRaises(TypeError):
             Bad()
@@ -147,7 +147,7 @@ class TestMaybePostInit(unittest.TestCase):
 
 class TestKwOnlyInit(unittest.TestCase):
     def test_kw_only_init(self):
-        @install_dataclass_kw_only_init()
+        @install_kw_only_init()
         @dc.dataclass()
         class Foo:
             i: int
@@ -165,7 +165,7 @@ class TestKwOnlyInit(unittest.TestCase):
             Foo(1, '2')
 
     def test_kw_only_init_default_factory(self):
-        @install_dataclass_kw_only_init()
+        @install_kw_only_init()
         @dc.dataclass()
         class Foo:
             i: int
@@ -179,7 +179,7 @@ class TestKwOnlyInit(unittest.TestCase):
         self.assertEqual(f.l, [3])
 
     def test_kw_only_init_non_init_field(self):
-        @install_dataclass_kw_only_init()
+        @install_kw_only_init()
         @dc.dataclass()
         class Foo:
             i: int
@@ -192,7 +192,7 @@ class TestKwOnlyInit(unittest.TestCase):
             Foo(i=1, j=3)  # type: ignore[call-arg]
 
     def test_kw_only_init_init_var(self):
-        @install_dataclass_kw_only_init()
+        @install_kw_only_init()
         @dc.dataclass()
         class Foo:
             i: int
@@ -206,10 +206,10 @@ class TestKwOnlyInit(unittest.TestCase):
 
     def test_kw_only_init_rejects_non_dataclass(self):
         with self.assertRaises(TypeError):
-            install_dataclass_kw_only_init()(int)
+            install_kw_only_init()(int)
 
         with self.assertRaises(TypeError):
-            install_dataclass_kw_only_init()(42)  # type: ignore[arg-type]
+            install_kw_only_init()(42)  # type: ignore[arg-type]
 
 
 ##
@@ -240,7 +240,7 @@ def test_dc_desc():
 ##
 
 
-@install_dataclass_repr(filter='omit_none')
+@install_repr(filter='omit_none')
 @dc.dataclass()
 class WithOmitNoneRepr:
     a: ta.Optional[str] = None
@@ -252,7 +252,7 @@ def test_filtered_repr():
     assert repr(WithOmitNoneRepr(b='hi')) == "WithOmitNoneRepr(b='hi')"
 
 
-@install_dataclass_repr(terse=True)
+@install_repr(terse=True)
 @dc.dataclass()
 class WithTerseRepr:
     a: str
@@ -276,6 +276,7 @@ class _Rec:
 
 def test_replace_is_dataclasses_replace() -> None:
     r = _Rec(1)
+    assert replace(r) is not r  # **required**
     assert replace(r) == dc.replace(r) == r and replace(r) is not r
     assert replace(r, b='y') == dc.replace(r, b='y') == _Rec(1, 'y')
     assert replace(r, a=2, b='z') == _Rec(2, 'z')
@@ -283,7 +284,7 @@ def test_replace_is_dataclasses_replace() -> None:
     with pytest.raises(TypeError):
         replace(r, c=1)  # (init=False: dataclasses.replace refuses it too)
     with pytest.raises(TypeError):
-        replace(r, nope=1)
+        replace(r, nope=1)  # type: ignore
 
     @dc.dataclass
     class WithInitVar:

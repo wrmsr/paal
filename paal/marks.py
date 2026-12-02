@@ -15,11 +15,10 @@ This is a debugging/authoring convenience (single-stepping the JIT under a trace
 mutating the code object once at decoration time is fine. Note a marked function's code is no longer marshallable (its
 consts hold a non-trivial object), which is irrelevant for the live functions this is meant for.
 """
-import dataclasses as dc
 import types
 import typing as ta
 
-from .utils.dataclasses import replace
+from .utils import dataclasses as dc
 
 
 F = ta.TypeVar('F', bound=ta.Callable[..., ta.Any])
@@ -51,7 +50,7 @@ def marks_of(code: types.CodeType) -> CompileMarks:
 
 def _remark(fn: F, **updates: ta.Any) -> F:
     code = fn.__code__
-    merged = replace(marks_of(code), **updates)
+    merged = dc.replace_(marks_of(code), **updates)
     # Drop any prior marks (only ever appended, so the survivors keep their original indices) and append the merged one.
     consts = tuple(c for c in code.co_consts if not isinstance(c, CompileMarks))
     fn.__code__ = code.replace(co_consts=(*consts, merged))

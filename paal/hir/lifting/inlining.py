@@ -4,7 +4,6 @@ Call dispatch, polymorphic splitting, constructor/bound-call lifting, and CFG-le
 Extracted from `lifter.py` so `Lifter` stays focused on single-function bytecode lifting and SSA construction while
 all inlining, polymorphic dispatch, and callee-body CFG splicing live in one cohesive collaborator.
 """
-import dataclasses as dc
 import opcode
 import sys
 import types
@@ -18,7 +17,7 @@ from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from ...cpy.layout import object_layout
 from ...utils import check
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import ForIter
@@ -294,7 +293,7 @@ class Inliner:
                 self._lf.guard_type(callee, types.MethodType, m_ver, gstate)
                 im_func = self._lf.emit_at(LoadField(args=[callee], offset=_METHOD_FUNC, valid_offset=0, state=gstate))
                 self._lf.emit_at(GuardIs(
-                    args=[im_func], obj=fn, state=replace(gstate, drops=(*gstate.drops, im_func)),
+                    args=[im_func], obj=fn, state=dc.dc.replace(gstate, drops=(*gstate.drops, im_func)),
                 ))
                 self._lf.pin(fn)
                 self._lf.emit_at(Close(args=[im_func]))
@@ -1765,7 +1764,7 @@ class Inliner:
 
     @staticmethod
     def _copy_inline(c: Inline) -> Inline:
-        return replace(
+        return dc.replace(
             c,
             owned_locals=set(c.owned_locals),
             maybe_unbound=set(c.maybe_unbound),
@@ -1933,7 +1932,7 @@ class Inliner:
             entries = [s.stack[depth] for _, s, _ in ends]
             head = entries[0]
             if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
-                st.stack.append(replace(head))
+                st.stack.append(dc.replace(head))
                 continue
             if isinstance(head.value, Const) and all(
                     isinstance(e.value, Const) and e.value.obj is head.value.obj and e.local is None for e in entries):
@@ -2112,8 +2111,8 @@ class Inliner:
             if not body_blk.instrs or body_blk.instrs[0].opinfo.name != 'POP_TOP' or len(body_blk.instrs) < 2:
                 return False
             # Skip `RETURN_GENERATOR` and the initial `POP_TOP` (which only pops `send(None)`'s None).
-            trimmed = replace(body_blk, instrs=body_blk.instrs[1:], entry_depth=0)
-            decoded = replace(
+            trimmed = dc.replace(body_blk, instrs=body_blk.instrs[1:], entry_depth=0)
+            decoded = dc.replace(
                 decoded,
                 entry_label=body_lbl,
                 blocks=tuple(trimmed if b.label == body_lbl else b for b in decoded.blocks if b.label != entry_c.label),
@@ -2167,9 +2166,9 @@ class Inliner:
                     arg_vals[0], arg_vals[1], arg_vals[2] = arg_vals[1], arg_vals[2], arg_vals[0]
             call_state = self._lf.frame_state(instr)
             if ctor_inst is not None:
-                call_state = replace(call_state, drops=(*call_state.drops, ctor_inst))
+                call_state = dc.replace(call_state, drops=(*call_state.drops, ctor_inst))
             if extra_drop is not None:
-                call_state = replace(call_state, drops=(*call_state.drops, extra_drop))
+                call_state = dc.replace(call_state, drops=(*call_state.drops, extra_drop))
             if guard_self is not None:
                 self._lf.guard_type(guard_self[0], guard_self[1], guard_self[2], call_state)
             if guard_other is not None and len(arg_vals) >= 2 and arg_vals[1].rep is Rep.REF:
@@ -2181,7 +2180,7 @@ class Inliner:
                 fget_val = self._lf.emit_at(LoadField(
                     args=[held], offset=fget_off, valid_offset=fget_valid, state=call_state))
                 self._lf.emit_at(GuardIs(
-                    args=[fget_val], obj=p_getter, state=replace(call_state, drops=(*call_state.drops, fget_val))))
+                    args=[fget_val], obj=p_getter, state=dc.replace(call_state, drops=(*call_state.drops, fget_val))))
                 self._lf.emit_at(Close(args=[fget_val]))
                 self._lf.graph.pins.append(p_obj)
             self._lf.emit_at(GuardFunction(
@@ -2247,7 +2246,7 @@ class Inliner:
                     ctx.resumed = resumed
             else:
                 parent_cal = check.not_none(call_state.callee)
-                parent_frame = replace(
+                parent_frame = dc.replace(
                     parent_cal,
                     stack=parent_cal.stack[:len(parent_cal.stack) - window],
                     next_offset=self._lf.after(instr).resume_offset,
@@ -2255,7 +2254,7 @@ class Inliner:
                     discard_result=discard_result,
                 )
                 ctx = Inline(
-                    replace(call_state, callee=None),
+                    dc.replace(call_state, callee=None),
                     total_params,
                     depth,
                     func,
@@ -2741,7 +2740,7 @@ class Inliner:
         any_mono = False
 
         def copy_ctx(c: Inline) -> Inline:
-            return replace(
+            return dc.replace(
                 c,
                 owned_locals=set(c.owned_locals),
                 maybe_unbound=set(c.maybe_unbound),
@@ -2865,7 +2864,7 @@ class Inliner:
                 if not looping and all(
                         e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
                     join.stack_phis.append(None)
-                    st.stack.append(replace(head))
+                    st.stack.append(dc.replace(head))
                     continue
                 reps = {e.value.rep for e in entries}
                 plain = (

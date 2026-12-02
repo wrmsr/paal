@@ -3,13 +3,12 @@ What the lifter keeps of the frame as it walks the bytecode: the operand stack a
 of those values, and - inside a body spliced in - what the body holds. The lifter's rules (attributes, calls) read
 and write these.
 """
-import dataclasses as dc
 import re
 import types
 import typing as ta
 import weakref
 
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..ir.ops import Dup
 from ..ir.ops import LoadStack
 from ..ir.ops import Null
@@ -108,7 +107,7 @@ class State:
 
     def copy(self) -> State:
         return State(
-            [replace(e) for e in self.stack],
+            [dc.replace(e) for e in self.stack],
             list(self.locals),
             dict(self.ints),
             dict(self.floats),

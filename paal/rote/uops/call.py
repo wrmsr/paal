@@ -21,7 +21,7 @@ from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value
 from ...utils import check
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..layout import FALSE
 from ..layout import NONE
 from ..layout import TRUE
@@ -190,7 +190,7 @@ def _after(s: Site) -> DecodedInstr:
     (Host.exit_to_ceval is told where by an instruction; of this one it reads the offset and the depth.)
     """
 
-    return replace(
+    return dc.replace(
         s.instr,
         offset=s.instr.offset + CODEUNIT * (1 + s.form.cache_units),
         prefix_offset=-1,

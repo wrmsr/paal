@@ -31,7 +31,6 @@ What the walk keeps true:
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
 import array as _array
-import dataclasses as dc
 import sys
 import types
 import typing as ta
@@ -46,7 +45,7 @@ from ...opinfo.intrinsics import BuildContainer
 from ...sites.handlers import HandlerLandingInfo
 from ...sites.handlers import handler_unseen_info
 from ...utils import check
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
@@ -1288,7 +1287,7 @@ class Lifter(Lifting):
             own += [e.value for e in st.stack if e.owned and e.value.rep is Rep.REF]
             own += self._virtual_drops(st.stack)
             if ctx.resumed is None:
-                return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
+                return dc.replace(ctx.call_state, drops=(*ctx.call_state.drops, *own))
             # ... and, where the body can say so, where it has got to: the callee's own frame at `instr`
             if any(v is not UNBOUND and not isinstance(v, Value) for v in st.locals):
                 raise NotInlinedError('a local of the body that is not a value')
@@ -1306,7 +1305,7 @@ class Lifter(Lifting):
                 False,
                 ctx.ctor_inst,
             )
-            return replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
+            return dc.replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
         return FrameState(
             instr,
             tuple(StackEntry(e.value, e.owned, e.local) for e in st.stack),
@@ -3417,7 +3416,7 @@ class Lifter(Lifting):
             entries = [s.stack[depth] for _, s in ends]
             head = entries[0]
             if all(e.value is head.value and e.owned == head.owned and e.local == head.local for e in entries):
-                st.stack.append(replace(head))
+                st.stack.append(dc.replace(head))
                 continue
             if isinstance(head.value, Const) and all(
                     isinstance(e.value, Const) and e.value.obj is head.value.obj and e.local is None for e in entries):
@@ -3623,7 +3622,7 @@ class Lifter(Lifting):
                 # beside it lie on the stack across the branch, and a call that finds a phi where its callable is
                 # can be nothing but the general call.
                 join.stack_phis.append(None)
-                st.stack.append(replace(entries[0]))
+                st.stack.append(dc.replace(entries[0]))
                 continue
             reps = {e.value.rep for e in entries}
             plain = len(reps) == 1 and not looping and all(e.local is None for e in entries)

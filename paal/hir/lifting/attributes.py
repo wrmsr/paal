@@ -12,7 +12,7 @@ import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
-from ...utils.dataclasses import replace
+from ...utils import dataclasses as dc
 from ..ir.ops import CallGetter
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
@@ -508,7 +508,7 @@ class AttributeRules:
                          nxt.opinfo.name == 'LOAD_ATTR')
                 ):
                     lf.emit(GuardIs(
-                        args=[value], obj=cur, state=replace(state, drops=(*state.drops, value)),
+                        args=[value], obj=cur, state=dc.replace(state, drops=(*state.drops, value)),
                     ))
                     lf.pin(cur)
                     lf.emit(Close(args=[value]))

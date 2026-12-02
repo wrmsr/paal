@@ -1,7 +1,7 @@
 """Plain-MIR peepholes, run on a function after its runtime ops are expanded and before it is rendered."""
 import typing as ta
 
-from ..utils.dataclasses import field_names
+from ..utils import dataclasses as dc
 from .nodes import Arg
 from .nodes import Cmp
 from .nodes import Function
@@ -27,7 +27,7 @@ def _temps(x: ta.Any) -> ta.Iterator[Temp]:
 def inst_uses(inst: Inst) -> ta.Iterator[Temp]:
     """The temps an instruction reads (every operand field but its `dst`)."""
 
-    for name in field_names(type(inst)):
+    for name in dc.field_names(type(inst)):
         if name != 'dst':
             yield from _temps(getattr(inst, name))
 
