@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP007 UP045
 import collections
 import inspect
 import threading
@@ -8,11 +7,11 @@ import typing as ta
 T = ta.TypeVar('T')
 SizedT = ta.TypeVar('SizedT', bound=ta.Sized)
 
-CheckMessage = ta.Union[str, ta.Callable[..., ta.Optional[str]], ta.Type[Exception], None]  # ta.TypeAlias
-CheckLateConfigureFn = ta.Callable[['Checks'], None]  # ta.TypeAlias
-CheckOnRaiseFn = ta.Callable[[Exception], None]  # ta.TypeAlias
-CheckExceptionFactory = ta.Callable[..., Exception]  # ta.TypeAlias
-CheckArgsRenderer = ta.Callable[..., ta.Optional[str]]  # ta.TypeAlias
+type CheckMessage = str | ta.Callable[..., str | None] | type[Exception] | None
+type CheckLateConfigureFn = ta.Callable[[Checks], None]
+type CheckOnRaiseFn = ta.Callable[[Exception], None]
+type CheckExceptionFactory = ta.Callable[..., Exception]
+type CheckArgsRenderer = ta.Callable[..., str | None]
 
 
 ##
@@ -30,7 +29,7 @@ class Checks:
         self._config_lock = threading.RLock()
         self._on_raise_fns: ta.Sequence[CheckOnRaiseFn] = []
         self._exception_factory: CheckExceptionFactory = Checks.default_exception_factory
-        self._args_renderer: ta.Optional[CheckArgsRenderer] = None
+        self._args_renderer: CheckArgsRenderer | None = None
         self._late_configure_fns: ta.Sequence[CheckLateConfigureFn] = []
 
     #
@@ -57,13 +56,13 @@ class Checks:
     #
 
     @staticmethod
-    def default_exception_factory(exc_cls: ta.Type[Exception], *args, **kwargs) -> Exception:
+    def default_exception_factory(exc_cls: type[Exception], *args, **kwargs) -> Exception:
         return exc_cls(*args, **kwargs)  # noqa
 
     def set_exception_factory(self, factory: CheckExceptionFactory) -> None:
         self._exception_factory = factory
 
-    def set_args_renderer(self, renderer: ta.Optional[CheckArgsRenderer]) -> None:
+    def set_args_renderer(self, renderer: CheckArgsRenderer | None) -> None:
         self._args_renderer = renderer
 
     #
@@ -94,12 +93,12 @@ class Checks:
 
     def _raise(
             self,
-            exception_type: ta.Type[Exception],
+            exception_type: type[Exception],
             default_message: str,
             message: CheckMessage,
             ak: _ArgsKwargs = _ArgsKwargs(),
             *,
-            render_fmt: ta.Optional[str] = None,
+            render_fmt: str | None = None,
     ) -> ta.NoReturn:
         self._late_configure()
 
@@ -152,7 +151,7 @@ class Checks:
         return spec
 
     @ta.overload
-    def isinstance(self, v: ta.Any, spec: ta.Type[T], msg: CheckMessage = None, /) -> T: ...
+    def isinstance(self, v: ta.Any, spec: type[T], msg: CheckMessage = None, /) -> T: ...
 
     @ta.overload
     def isinstance(self, v: ta.Any, spec: ta.Any, msg: CheckMessage = None, /) -> ta.Any: ...
@@ -170,7 +169,7 @@ class Checks:
         return v
 
     @ta.overload
-    def of_isinstance(self, spec: ta.Type[T], msg: CheckMessage = None, /) -> ta.Callable[[ta.Any], T]: ...
+    def of_isinstance(self, spec: type[T], msg: CheckMessage = None, /) -> ta.Callable[[ta.Any], T]: ...
 
     @ta.overload
     def of_isinstance(self, spec: ta.Any, msg: CheckMessage = None, /) -> ta.Callable[[ta.Any], ta.Any]: ...
@@ -183,7 +182,7 @@ class Checks:
 
         return inner
 
-    def cast(self, v: ta.Any, cls: ta.Type[T], msg: CheckMessage = None, /) -> T:
+    def cast(self, v: ta.Any, cls: type[T], msg: CheckMessage = None, /) -> T:
         if not _isinstance(v, cls):
             self._raise(
                 TypeError,
@@ -194,7 +193,7 @@ class Checks:
 
         return v
 
-    def of_cast(self, cls: ta.Type[T], msg: CheckMessage = None, /) -> ta.Callable[[T], T]:
+    def of_cast(self, cls: type[T], msg: CheckMessage = None, /) -> ta.Callable[[T], T]:
         def inner(v):
             return self.cast(v, cls, msg)
 
@@ -222,7 +221,7 @@ class Checks:
 
     ##
 
-    def issubclass(self, v: ta.Type[T], spec: ta.Any, msg: CheckMessage = None, /) -> ta.Type[T]:  # noqa
+    def issubclass(self, v: type[T], spec: ta.Any, msg: CheckMessage = None, /) -> type[T]:  # noqa
         if not _issubclass(v, spec):
             self._raise(
                 TypeError,
@@ -234,7 +233,7 @@ class Checks:
 
         return v
 
-    def not_issubclass(self, v: ta.Type[T], spec: ta.Any, msg: CheckMessage = None, /) -> ta.Type[T]:
+    def not_issubclass(self, v: type[T], spec: ta.Any, msg: CheckMessage = None, /) -> type[T]:
         if _issubclass(v, spec):
             self._raise(
                 TypeError,
@@ -246,7 +245,7 @@ class Checks:
 
         return v
 
-    def not_issubclass_except_nameerror(self, v: ta.Type[T], spec: ta.Callable[[], type], msg: CheckMessage = None, /) -> ta.Type[T]:  # noqa
+    def not_issubclass_except_nameerror(self, v: type[T], spec: ta.Callable[[], type], msg: CheckMessage = None, /) -> type[T]:  # noqa
         try:
             c = spec()
         except NameError:
@@ -356,7 +355,7 @@ class Checks:
 
         return value
 
-    def opt_single(self, obj: ta.Iterable[T], msg: CheckMessage = None, /) -> ta.Optional[T]:
+    def opt_single(self, obj: ta.Iterable[T], msg: CheckMessage = None, /) -> T | None:
         it = iter(obj)
         try:
             value = next(it)
@@ -407,7 +406,7 @@ class Checks:
 
         raise RuntimeError  # noqa
 
-    async def async_opt_single(self, obj: ta.AsyncIterable[T], msg: CheckMessage = None, /) -> ta.Optional[T]:
+    async def async_opt_single(self, obj: ta.AsyncIterable[T], msg: CheckMessage = None, /) -> T | None:
         ait = obj.__aiter__()
 
         try:
@@ -446,7 +445,7 @@ class Checks:
                 render_fmt='%s',
             )
 
-    def not_none(self, v: ta.Optional[T], msg: CheckMessage = None, /) -> T:
+    def not_none(self, v: T | None, msg: CheckMessage = None, /) -> T:
         if v is None:
             self._raise(
                 ValueError,
@@ -520,7 +519,7 @@ class Checks:
 
         return v
 
-    def non_empty_str(self, v: ta.Optional[str], msg: CheckMessage = None, /) -> str:
+    def non_empty_str(self, v: str | None, msg: CheckMessage = None, /) -> str:
         if not _isinstance(v, str) or not v:
             self._raise(
                 ValueError,
