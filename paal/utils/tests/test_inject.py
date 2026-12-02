@@ -3,8 +3,7 @@ import dataclasses as dc
 import typing as ta  # noqa
 import unittest
 
-from ..contextual import UnboundContextualError
-from ..contextual import cxl
+from .. import contextual as cxl
 from ..inject import ContextvarInjectorScope
 from ..inject import CyclicDependencyInjectorKeyError
 from ..inject import ExclusiveInjectorScope
@@ -374,7 +373,7 @@ class TestContextual(unittest.TestCase):
         def foo(i: int, f: float = cxl.param()) -> str:
             return f'{i=} {f=}'
 
-        with self.assertRaises(UnboundContextualError):
+        with self.assertRaises(cxl.UnboundError):
             _ = inj.create_injector(
                 inj.bind(foo),
                 inj.bind(420),

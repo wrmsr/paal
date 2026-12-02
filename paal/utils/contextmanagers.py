@@ -1,4 +1,3 @@
-# ruff: noqa: UP007 UP043 UP045
 import contextlib
 import functools
 import sys
@@ -13,7 +12,7 @@ AsyncExitStackedT = ta.TypeVar('AsyncExitStackedT', bound='AsyncExitStacked')
 ##
 
 
-ExitStackedState = ta.Literal[  # ta.TypeAlias  # om-amalg-typing-no-move
+ExitStackedState: ta.TypeAlias = ta.Literal[
     'new',
 
     'entering',
@@ -27,7 +26,7 @@ ExitStackedState = ta.Literal[  # ta.TypeAlias  # om-amalg-typing-no-move
 
 
 class BaseExitStacked(ta.Generic[T]):
-    _exit_stack: ta.Optional[T] = None
+    _exit_stack: T | None = None
 
     #
 
@@ -167,7 +166,7 @@ class AsyncExitStacked(BaseExitStacked[contextlib.AsyncExitStack]):
         cls._exit_stacked_check_methods(AsyncExitStacked, ('__aenter__', '__aexit__'))
 
     @contextlib.asynccontextmanager
-    async def _async_exit_stacked_init_wrapper(self) -> ta.AsyncGenerator[None, None]:
+    async def _async_exit_stacked_init_wrapper(self) -> ta.AsyncGenerator[None]:
         yield
 
     @ta.final
@@ -231,7 +230,7 @@ class AsyncExitStacked(BaseExitStacked[contextlib.AsyncExitStack]):
 
 
 @contextlib.contextmanager
-def defer(fn: ta.Callable, *args: ta.Any, **kwargs: ta.Any) -> ta.Generator[ta.Callable, None, None]:
+def defer(fn: ta.Callable, *args: ta.Any, **kwargs: ta.Any) -> ta.Generator[ta.Callable]:
     if args or kwargs:
         fn = functools.partial(fn, *args, **kwargs)
     try:
@@ -241,7 +240,7 @@ def defer(fn: ta.Callable, *args: ta.Any, **kwargs: ta.Any) -> ta.Generator[ta.C
 
 
 @contextlib.asynccontextmanager
-async def adefer(fn: ta.Awaitable) -> ta.AsyncGenerator[ta.Awaitable, None]:
+async def adefer(fn: ta.Awaitable) -> ta.AsyncGenerator[ta.Awaitable]:
     try:
         yield fn
     finally:
