@@ -11,6 +11,9 @@ SRCS:=\
 
 all:
 
+.PHONY: fgc
+fgc: fix gen check
+
 
 ### Clean
 
