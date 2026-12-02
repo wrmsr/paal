@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP007 UP037 UP045
 import typing as ta
 import weakref
 
@@ -15,8 +14,8 @@ class TypeMap(ta.Generic[T]):
     def __init__(self, items: ta.Iterable[T] = (), *, override: bool = False) -> None:
         super().__init__()
 
-        lst: ta.List[T] = []
-        dct: ta.Dict[type, ta.Any] = {}
+        lst: list[T] = []
+        dct: dict[type, ta.Any] = {}
         for item in items:
             if (ty := type(item)) in dct:
                 if not override:
@@ -37,10 +36,10 @@ class TypeMap(ta.Generic[T]):
 
     #
 
-    _EMPTY: 'TypeMap'
+    _EMPTY: TypeMap
 
     @classmethod
-    def of(cls, items: ta.Iterable[T]) -> 'TypeMap[T]':
+    def of(cls, items: ta.Iterable[T]) -> TypeMap[T]:
         if isinstance(items, TypeMap):
             return items
         if not items:
@@ -48,7 +47,7 @@ class TypeMap(ta.Generic[T]):
         return cls(items)
 
     @classmethod
-    def empty(cls) -> 'TypeMap[T]':
+    def empty(cls) -> TypeMap[T]:
         return cls._EMPTY
 
     #
@@ -58,7 +57,7 @@ class TypeMap(ta.Generic[T]):
             items: ta.Iterable[T],
             *,
             override: bool = False,
-    ) -> 'TypeMap[T]':
+    ) -> TypeMap[T]:
         if not items:
             return self
 
@@ -76,18 +75,18 @@ class TypeMap(ta.Generic[T]):
     def __iter__(self) -> ta.Iterator[T]:
         return iter(self._lst)
 
-    def __contains__(self, ty: ta.Type[T]) -> bool:
+    def __contains__(self, ty: type[T]) -> bool:
         return ty in self._dct
 
-    def get(self, ty: ta.Type[T]) -> ta.Optional[T]:
+    def get(self, ty: type[T]) -> T | None:
         return self._dct.get(ty)
 
-    def __getitem__(self, ty: ta.Type[T]) -> T:
+    def __getitem__(self, ty: type[T]) -> T:
         return self._dct[ty]
 
-    _any_dct: ta.Dict[ta.Union[type, ta.Tuple[type, ...]], ta.Tuple[T, ...]]
+    _any_dct: dict[type | tuple[type, ...], tuple[T, ...]]
 
-    def get_any(self, cls: ta.Union[type, ta.Tuple[type, ...]]) -> ta.Sequence[T]:
+    def get_any(self, cls: type | tuple[type, ...]) -> ta.Sequence[T]:
         if not self._lst:
             return ()
 
@@ -137,7 +136,7 @@ class DynamicTypeMap(ta.Generic[V]):
     def __iter__(self) -> ta.Iterator[V]:
         return iter(self._items)
 
-    def __getitem__(self, ty: ta.Type[T]) -> ta.Sequence[T]:
+    def __getitem__(self, ty: type[T]) -> ta.Sequence[T]:
         try:
             return self._cache[ty]
         except KeyError:
