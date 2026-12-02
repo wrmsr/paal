@@ -154,7 +154,7 @@ docker-pull-wheel-builder:
 
 .PHONY: docker-build-wheels
 docker-build-wheels: venv docker-pull-wheel-builder
-	${PYTHON} -m omdev.tools.shell doall \
+	${PYTHON} -m omdev.doall \
 		-E DOCKER_WHEEL_ARCH="${DOCKER_WHEEL_ARCHS}" \
 		${MAKE} _docker-build-wheel
 

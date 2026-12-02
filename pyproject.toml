@@ -41,9 +41,13 @@ namespaces = false
 [tool.setuptools.package-data]
 '*' = [
     '*.json',
+
+    '*.md',
 ]
 
 'paal' = [
+    'py.typed',
+
     '*.pyi',
 
     '_rt/*.cc',
