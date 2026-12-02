@@ -28,6 +28,15 @@ import pathlib
 import pytest
 
 
+def pytest_addhooks(pluginmanager):
+    try:
+        from omcore.testing.pytest import plugins as ptp
+    except ImportError:
+        pass
+    else:
+        ptp.add_hooks(pluginmanager)
+
+
 _PAAL = pathlib.Path(__file__).resolve().parent
 
 _SUITES = {
