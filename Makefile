@@ -164,7 +164,8 @@ _docker-build-wheel:
 	\
 	: "$${DOCKER_WHEEL_ARCH:?DOCKER_WHEEL_ARCH must be set}" ; \
 	\
-	tar -ch \
+	tar -chzf - \
+		$(if $(filter Darwin,$(shell uname -s)),--no-mac-metadata) \
 		--exclude './build' --exclude './dist' \
 		--exclude '.git' --exclude '__pycache__' \
 		'MANIFEST.in' \

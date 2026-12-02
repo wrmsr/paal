@@ -165,6 +165,13 @@ def assemble(
     if dump_level is None:
         dump_level = (PAAL_DUMP_IL if d.dump_il else 0) | (PAAL_DUMP_ASM if d.dump_asm else 0)
 
+    def dump(s: str) -> None:
+        if (df := d.dump_file) is not None:
+            with open(df, 'a') as f:
+                print(s, file=f)
+        else:
+            print(s, file=sys.stderr)
+
     want_asm = bool(dump_level & PAAL_DUMP_ASM)
     asm_text = want_asm or via_text or d.asm_text
     comments = bool(fn.meta.get('comments'))
@@ -174,7 +181,7 @@ def assemble(
         if dump_level & PAAL_DUMP_IL:
             from ..qbe import il as _qbe_il  # noqa: PLC0415
             # (what qbe was given: the parser reads this text back to the same records)
-            print(_qbe_il.render(records), file=sys.stderr)
+            dump(_qbe_il.render(records))
         if asm_text:
             res = assemble_asm(records_to_asm(records, arch, comments=comments, fast=fast), arch, want_asm=True)
         else:
@@ -182,12 +189,12 @@ def assemble(
     else:
         il = render_function(fn)
         if dump_level & PAAL_DUMP_IL:
-            print(il, file=sys.stderr)
+            dump(il)
         # the text stage: in-process, or this compile thread's worker subprocess (docs/54) - the same text either way
         if stage is None:
             res = run_text_stage_in_process(il, arch, comments=comments, want_asm=asm_text, fast=fast)
         else:
             res = stage.run(il, arch, comments=comments, want_asm=asm_text, fast=fast)
-    if want_asm:
-        print(res.asm, file=sys.stderr)
+    if want_asm and (res_asm := res.asm) is not None:
+        dump(res_asm)
     return res.data

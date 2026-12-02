@@ -19,6 +19,8 @@ import os
 import types
 import typing as ta
 
+from .utils import check
+
 
 ##
 
@@ -27,8 +29,12 @@ import typing as ta
 class Diagnostics:
     dump_il: bool = False       # print each compiled function's IL to stderr
     dump_asm: bool = False      # ... and its asm
+    dump_file: str | None = None
+
     comments: bool = False      # annotate the IL and asm (docs/47)
+
     attr_misses: bool = False   # count LOAD_ATTR sites that take the generic path, per (code, offset) (docs/50)
+
     il_text: bool = False       # hand qbe the IL as text, through its parser, not as records: the same code (docs/56)
     asm_text: bool = False      # hand asm the asm as text, through its text frontend: the same code (docs/57)
 
@@ -37,11 +43,13 @@ class Diagnostics:
         return any(dc.astuple(self))
 
 
-_FLAGS = frozenset(f.name for f in dc.fields(Diagnostics))
+_FLAGS = frozenset(f.name for f in dc.fields(Diagnostics) if f.type is bool)
+_STR_FIELDS = frozenset(f.name for f in dc.fields(Diagnostics) if f.type == (str | None))
 
 
 def parse(value: str) -> Diagnostics:
     """PAAL_DIAG's value: a JSON object, or a comma list of flags (`dump` takes `il`, `asm`, `il,asm` or a number)."""
+
 
     value = value.strip()
     if not value:
@@ -60,7 +68,7 @@ def parse(value: str) -> Diagnostics:
                 continue
             key, _, val = part.partition('=')
             raw[key.strip()] = val.strip() if val else True
-    out: dict[str, bool] = {}
+    out: dict[str, bool | str] = {}
     for key, val in raw.items():
         if key == 'dump':
             il, asm = _dump_bits(val)
@@ -68,6 +76,8 @@ def parse(value: str) -> Diagnostics:
             out['dump_asm'] = asm
         elif key in _FLAGS:
             out[key] = _truthy(val)
+        elif key in _STR_FIELDS:
+            out[key] = check.isinstance(val, str)
         else:
             raise ValueError(f'PAAL_DIAG: unknown switch {key!r} (known: dump, {", ".join(sorted(_FLAGS))})')
     return Diagnostics(**out)
