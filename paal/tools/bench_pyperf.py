@@ -1,11 +1,12 @@
 """
-Run the upstream `pyperformance` suite (`ref/pyperformance`) under CPython's interpreter and paal's JIT engines.
+Run the upstream `pyperformance` suite (`ref/pyperformance`) under CPython's interpreter, paal's JIT engines, and
+(optionally) the latest PyPy and GraalPy releases installed via `~/.pyenv`.
 
-    ./python -m paal.tools.bench_pyperf --setup-venv                 # create .venv-pyperf with pyperf + benchmark deps
-    ./python -m paal.tools.bench_pyperf                              # run the whole MANIFEST suite across all 4 engines
+    ./python -m paal.tools.bench_pyperf --setup-venv                 # create .venv-pyperf (+ pypy/graalpy venvs)
+    ./python -m paal.tools.bench_pyperf                              # run MANIFEST across all 6 columns
     ./python -m paal.tools.bench_pyperf richards nbody deltablue     # run selected benchmarks
     ./python -m paal.tools.bench_pyperf --group math --fast          # run a group/tag quickly
-    ./python -m paal.tools.bench_pyperf --columns 'ceval,hir direct' # run a subset of engines
+    ./python -m paal.tools.bench_pyperf --columns 'ceval,hir direct,pypy,graalpy'
     ./python -m paal.tools.bench_pyperf --compare a.json b.json      # diff two saved JSON runs
 
 Engines (columns):
@@ -13,19 +14,22 @@ Engines (columns):
     rote           paal.install(engine='rote')
     hir hookless   paal.install(engine='hir', hookless=True, direct_entries=True)
     hir direct     paal.install(engine='hir', hookless=False, direct_entries=True)
+    pypy           Latest PyPy 3 binary release auto-resolved & installed via ~/.pyenv
+    graalpy        Latest GraalPy release auto-resolved & installed via ~/.pyenv
 
 Execution model:
-  Each (MANIFEST benchmark, engine) runs in its own fresh OS process using `.venv-pyperf/bin/python` (built from the
-  same interpreter binary as `.venv/bin/python`). For in-process benchmarks (95 of 99 MANIFEST entries),
-  `run_benchmark.py` runs as `__main__` with `--in-process`: module imports and setup run first, then right before each
-  `pyperf` benchmark calibrates loops or records values, the requested JIT engine is installed and settled until
-  background compilation stops (`wait_jit_idle()` with zero new compiles across passes). This measures steady-state
-  compiled execution without compile-thread GC noise or cross-engine code-object contamination.
+  Each (MANIFEST benchmark, engine) runs in its own fresh OS process. CPython/paal columns use `.venv-pyperf/bin/python`
+  (built from the same interpreter binary as `.venv/bin/python`); `pypy` and `graalpy` auto-resolve the latest stable
+  releases from `~/.pyenv`, install them via `pyenv install -s` if absent, and bootstrap dedicated venvs
+  (`.venv-pyperf-pypy`, `.venv-pyperf-graalpy`).
+
+  For in-process benchmarks (95 of 99 MANIFEST entries), `run_benchmark.py` runs as `__main__` with `--in-process`:
+  module imports and setup run first, then right before each `pyperf` benchmark calibrates loops or records values,
+  paal installs & settles its JIT (or external JITs run a time-bounded pre-calibration warmup without importing `paal`).
+  This measures steady-state compiled execution with warm loop calibration and zero cross-engine contamination.
 
   The 4 subprocess command benchmarks (`2to3`, `python_startup`, `python_startup_no_site`, `stdlib_startup`) spawn
-  nested Python processes via `runner.bench_command`; they cannot run `--in-process` and measure cold subprocess
-  execution (with the JIT engine installed in child processes via `sitecustomize.py` unless `-S` disables `site`).
-  Summary tables report geometric means both for in-process steady-state benchmarks and for all benchmarks.
+  nested Python processes via `runner.bench_command` and measure cold subprocess execution.
 """
 import argparse
 import atexit
@@ -34,6 +38,7 @@ import importlib
 import json
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -56,13 +61,22 @@ from .interpreter import interpreter_build
 ##
 
 
-COLUMNS: tuple[str, ...] = ('ceval', 'rote', 'hir hookless', 'hir direct')
+PAAL_COLUMNS: tuple[str, ...] = ('ceval', 'rote', 'hir hookless', 'hir direct')
+EXTERNAL_COLUMNS: tuple[str, ...] = ('pypy', 'graalpy')
+COLUMNS: tuple[str, ...] = (*PAAL_COLUMNS, *EXTERNAL_COLUMNS)
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 _BENCH_ROOT = os.path.join(_REPO_ROOT, 'ref', 'pyperformance', 'pyperformance', 'data-files', 'benchmarks')
 _MANIFEST_PATH = os.path.join(_BENCH_ROOT, 'MANIFEST')
 _DEFAULT_VENV = os.path.join(_REPO_ROOT, '.venv-pyperf')
+_DEFAULT_PYENV_ROOT = os.path.expanduser('~/.pyenv')
 _HOOK_DIR = os.path.join(os.path.dirname(__file__), 'pyperf_site')
+_VENV_VERSION_MARKER = '.paal-pyperf-version'
+
+_DEFAULT_EXTERNAL_WARMUP: dict[str, float] = {
+    'pypy': 2.0,
+    'graalpy': 5.0,
+}
 
 _ENV_ENGINE = 'PAAL_PYPERF_ENGINE'
 _ENV_MODE = 'PAAL_PYPERF_MODE'
@@ -70,6 +84,10 @@ _ENV_THRESHOLD = 'PAAL_PYPERF_THRESHOLD'
 _ENV_WORKERS = 'PAAL_PYPERF_WORKERS'
 _ENV_SETTLE_TIMEOUT = 'PAAL_PYPERF_SETTLE_TIMEOUT'
 _ENV_FACTS_OUT = 'PAAL_PYPERF_FACTS_OUT'
+_ENV_EXT_WARMUP = 'PAAL_PYPERF_EXT_WARMUP'
+
+_PYPY_VER_RE = re.compile(r'^pypy(\d+)\.(\d+)-(\d+(?:\.\d+)*)$')
+_GRAALPY_VER_RE = re.compile(r'^graalpy(?:(\d+)\.(\d+))?(-community)?-(\d+(?:\.\d+)*)$')
 
 
 @dc.dataclass(frozen=True)
@@ -81,6 +99,7 @@ class BenchmarkEntry:
     tags: tuple[str, ...]
     requirements: str | None
     is_command: bool
+    unsupported_implementations: tuple[str, ...] = ()
 
 
 @dc.dataclass
@@ -96,6 +115,7 @@ class SubBenchResult:
     stdev: float
     n_values: int
     loops: int
+    values: list[float] = dc.field(default_factory=list)
 
 
 @dc.dataclass
@@ -190,6 +210,7 @@ def load_manifest(manifest_path: str = _MANIFEST_PATH) -> list[BenchmarkEntry]:
                 runscript = os.path.join(rootdir, 'run_benchmark.py')
             extra_opts = tuple(str(x) for x in (tool.get('extra_opts') or ()))
             tags = _normalize_tags(tool.get('tags'))
+            unsup = tuple(str(x).lower() for x in (tool.get('unsupported_implementations') or ()))
             req_path = os.path.join(rootdir, 'requirements.txt')
             requirements = req_path if os.path.isfile(req_path) and os.path.getsize(req_path) > 0 else None
             entries.append(BenchmarkEntry(
@@ -200,6 +221,7 @@ def load_manifest(manifest_path: str = _MANIFEST_PATH) -> list[BenchmarkEntry]:
                 tags=tags,
                 requirements=requirements,
                 is_command=_is_command_script(runscript),
+                unsupported_implementations=unsup,
             ))
     return entries
 
@@ -229,13 +251,142 @@ def filter_benchmarks(
 
 
 ##
-# .venv-pyperf bootstrap
+# pyenv auto-lookup / auto-install (~/.pyenv) & .venv-pyperf bootstrap
 
 
-def setup_venv(venv_dir: str = _DEFAULT_VENV, base_python: str | None = None) -> str:
+def _parse_ver_tuple(raw: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in raw.split('.'))
+
+
+def pyenv_executable(pyenv_root: str = _DEFAULT_PYENV_ROOT) -> str:
+    root = os.path.expanduser(pyenv_root)
+    exe = os.path.join(root, 'bin', 'pyenv')
+    if not os.path.isfile(exe):
+        raise RuntimeError(
+            f'pyenv executable not found at {exe}; expected a pyenv clone in {root}',
+        )
+    return exe
+
+
+def _pyenv_env(pyenv_root: str) -> dict[str, str]:
+    root = os.path.expanduser(pyenv_root)
+    env = dict(os.environ)
+    env['PYENV_ROOT'] = root
+    return env
+
+
+def find_latest_pyenv_version(
+        kind: str,
+        *,
+        pyenv_root: str = _DEFAULT_PYENV_ROOT,
+        community: bool = False,
+) -> str:
+    """Query `~/.pyenv` for the latest stable binary release of `pypy` or `graalpy`."""
+
+    exe = pyenv_executable(pyenv_root)
+    proc = subprocess.run(
+        [exe, 'install', '--list'],
+        env=_pyenv_env(pyenv_root),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    candidates: list[tuple[ta.Any, str]] = []
+    for raw in proc.stdout.splitlines():
+        name = raw.strip()
+        if not name:
+            continue
+        if kind == 'pypy':
+            m = _PYPY_VER_RE.match(name)
+            if m is None:
+                continue
+            py_ver = (int(m.group(1)), int(m.group(2)))
+            impl_ver = _parse_ver_tuple(m.group(3))
+            candidates.append(((py_ver, impl_ver), name))
+        elif kind == 'graalpy':
+            m = _GRAALPY_VER_RE.match(name)
+            if m is None:
+                continue
+            is_comm = m.group(3) is not None
+            if community and not is_comm:
+                continue
+            py_ver = (int(m.group(1)), int(m.group(2))) if m.group(1) and m.group(2) else (0, 0)
+            impl_ver = _parse_ver_tuple(m.group(4))
+            # Prefer highest GraalPy version, then highest Python version, then Oracle GraalVM over Community Edition.
+            candidates.append(((impl_ver, py_ver, 0 if is_comm else 1), name))
+        else:
+            raise ValueError(f'unsupported external runtime: {kind!r}')
+
+    if not candidates:
+        raise RuntimeError(f'no stable {kind} versions found in {pyenv_root} (`pyenv install --list`)')
+    candidates.sort(key=lambda item: item[0])
+    return candidates[-1][1]
+
+
+def _find_version_python(pyenv_root: str, version: str, kind: str) -> str | None:
+    bin_dir = os.path.join(os.path.expanduser(pyenv_root), 'versions', version, 'bin')
+    names = ('python3', 'python', 'pypy3') if kind == 'pypy' else ('python3', 'python', 'graalpy')
+    for name in names:
+        candidate = os.path.join(bin_dir, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def ensure_pyenv_version(
+        kind: str,
+        *,
+        pyenv_root: str = _DEFAULT_PYENV_ROOT,
+        version: str | None = None,
+        community: bool = False,
+) -> tuple[str, str]:
+    """Resolve and (if absent) install the latest `pypy` or `graalpy` via `~/.pyenv`."""
+
+    root = os.path.expanduser(pyenv_root)
+    ver = version or find_latest_pyenv_version(kind, pyenv_root=root, community=community)
+    py_exe = _find_version_python(root, ver, kind)
+    if py_exe is not None:
+        return ver, py_exe
+
+    exe = pyenv_executable(root)
+    print(f'Installing {kind} ({ver}) via {exe} ...', file=sys.stderr, flush=True)
+    subprocess.run(
+        [exe, 'install', '-s', ver],
+        env=_pyenv_env(root),
+        check=True,
+    )
+    py_exe = _find_version_python(root, ver, kind)
+    if py_exe is None:
+        raise RuntimeError(f'pyenv installed {ver} under {root}/versions/{ver}, but no python binary was found')
+    return ver, py_exe
+
+
+def _python_version_pair(python: str) -> tuple[int, int]:
+    proc = subprocess.run(
+        [python, '-c', 'import sys; print(sys.version_info[0], sys.version_info[1])'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0:
+        parts = proc.stdout.strip().split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            return int(parts[0]), int(parts[1])
+    return (3, 14)
+
+
+def setup_venv(
+        venv_dir: str = _DEFAULT_VENV,
+        base_python: str | None = None,
+        *,
+        use_uv: bool = True,
+        impl_name: str | None = None,
+        marker_version: str | None = None,
+        pip_timeout_s: float = 300.0,
+) -> str:
     base = os.path.realpath(base_python or sys.executable)
     venv_py = os.path.join(venv_dir, 'bin', 'python')
-    uv = shutil.which('uv')
+    uv = shutil.which('uv') if use_uv else None
 
     print(f'Setting up pyperformance venv at {venv_dir} using {base}', file=sys.stderr, flush=True)
     if not os.path.exists(venv_py):
@@ -246,30 +397,81 @@ def setup_venv(venv_dir: str = _DEFAULT_VENV, base_python: str | None = None) ->
 
     def _pip_install(*args: str) -> int:
         cmd = [uv, 'pip', 'install', '--python', venv_py, *args] if uv else [venv_py, '-m', 'pip', 'install', *args]
-        proc = subprocess.run(cmd, check=False)
+        try:
+            proc = subprocess.run(cmd, timeout=pip_timeout_s, check=False)
+        except subprocess.TimeoutExpired:
+            print(f'WARNING: pip install timed out after {pip_timeout_s:.0f}s: {" ".join(args)}',
+                  file=sys.stderr, flush=True)
+            return 124
         return proc.returncode
 
     core_reqs = os.path.join(_REPO_ROOT, 'ref', 'pyperformance', 'pyperformance', 'requirements', 'requirements.txt')
     if os.path.isfile(core_reqs):
         if _pip_install('-r', core_reqs) != 0:
-            raise RuntimeError('failed to install pyperformance core requirements')
+            # Fallback if optional core dep (e.g. psutil sdist) fails: ensure pyperf itself is installed.
+            if _pip_install('pyperf', 'packaging') != 0:
+                raise RuntimeError('failed to install pyperformance core requirements')
     elif _pip_install('pyperf', 'psutil', 'packaging') != 0:
         raise RuntimeError('failed to install pyperf/psutil/packaging')
 
+    py_ver = _python_version_pair(venv_py)
     vendor_2to3 = os.path.join(_BENCH_ROOT, 'bm_2to3', 'vendor')
-    if os.path.isdir(vendor_2to3):
-        _pip_install('--no-deps', vendor_2to3)
+    if py_ver >= (3, 13) and os.path.isdir(vendor_2to3):
+        with tempfile.TemporaryDirectory(prefix='paal_pyperf_2to3_') as tmp_2to3:
+            vendor_copy = os.path.join(tmp_2to3, 'vendor')
+            shutil.copytree(vendor_2to3, vendor_copy)
+            _pip_install('--no-deps', vendor_copy)
 
     seen_reqs: set[str] = set()
     failed: list[str] = []
     for entry in load_manifest():
+        if impl_name and impl_name in entry.unsupported_implementations:
+            continue
         if entry.requirements and entry.requirements not in seen_reqs:
             seen_reqs.add(entry.requirements)
             if _pip_install('-r', entry.requirements) != 0:
                 failed.append(entry.name)
     if failed:
-        print(f'WARNING: failed to install deps for: {", ".join(failed)}', file=sys.stderr, flush=True)
+        print(f'WARNING: failed to install deps for ({impl_name or "cpython"}): {", ".join(failed)}',
+              file=sys.stderr, flush=True)
+
+    if marker_version is not None:
+        with open(os.path.join(venv_dir, _VENV_VERSION_MARKER), 'w', encoding='utf-8') as f:
+            f.write(marker_version + '\n')
     return venv_py
+
+
+def ensure_external_python(
+        kind: str,
+        *,
+        pyenv_root: str = _DEFAULT_PYENV_ROOT,
+        venv_base: str = _DEFAULT_VENV,
+        version: str | None = None,
+        community: bool = False,
+        force_setup: bool = False,
+) -> tuple[str, str]:
+    """Ensure latest `pypy`/`graalpy` is installed via `~/.pyenv` and has a populated venv."""
+
+    ver, base_py = ensure_pyenv_version(kind, pyenv_root=pyenv_root, version=version, community=community)
+    venv_dir = f'{venv_base}-{kind}'
+    venv_py = os.path.join(venv_dir, 'bin', 'python')
+    marker_path = os.path.join(venv_dir, _VENV_VERSION_MARKER)
+    recorded = ''
+    if os.path.isfile(marker_path):
+        try:
+            with open(marker_path, encoding='utf-8') as f:
+                recorded = f.read().strip()
+        except OSError:
+            recorded = ''
+
+    if force_setup or not os.path.isfile(venv_py) or recorded != ver:
+        if os.path.isdir(venv_dir) and recorded and recorded != ver:
+            print(f'Replacing stale {kind} venv {venv_dir} ({recorded} -> {ver})', file=sys.stderr, flush=True)
+            shutil.rmtree(venv_dir)
+        # Never use `uv` for external runtimes so PyPy/GraalPy use their native venv & pip (incl. GraalPy autopatch).
+        setup_venv(venv_dir, base_py, use_uv=False, impl_name=kind, marker_version=ver)
+
+    return ver, venv_py
 
 
 ##
@@ -550,6 +752,7 @@ def _parse_pyperf_json(path: str, entry: BenchmarkEntry) -> list[SubBenchResult]
             stdev=stdev,
             n_values=len(values),
             loops=loops,
+            values=values,
         ))
     return results
 
@@ -567,17 +770,36 @@ def run_one(
         settle_timeout_s: float,
         timeout_s: float,
         hash_seed: str | None,
+        external_warmup_s: float = 0.0,
 ) -> EngineRunResult:
     started = time.monotonic()
+    is_external = engine in EXTERNAL_COLUMNS
+    if is_external and engine in entry.unsupported_implementations:
+        return EngineRunResult(
+            manifest_name=entry.name,
+            engine=engine,
+            status='skip',
+            elapsed_s=0.0,
+            error=f'declared unsupported on {engine}',
+        )
+
     with tempfile.TemporaryDirectory(prefix=f'paal_pyperf_{entry.name}_') as tmp:
         out_json = os.path.join(tmp, 'pyperf.json')
         facts_json = os.path.join(tmp, 'facts.json')
 
         env = dict(os.environ)
-        py_parts = [_HOOK_DIR, _REPO_ROOT]
-        if existing := env.get('PYTHONPATH'):
-            py_parts.append(existing)
-        env['PYTHONPATH'] = os.pathsep.join(py_parts)
+        if not is_external:
+            py_parts = [_HOOK_DIR, _REPO_ROOT]
+            if existing := env.get('PYTHONPATH'):
+                py_parts.append(existing)
+            env['PYTHONPATH'] = os.pathsep.join(py_parts)
+        elif not entry.is_command and external_warmup_s > 0.0:
+            # External in-process JITs get only `_HOOK_DIR` (stdlib-only warmup hook, never imports `paal`).
+            py_parts = [_HOOK_DIR]
+            if existing := env.get('PYTHONPATH'):
+                py_parts.append(existing)
+            env['PYTHONPATH'] = os.pathsep.join(py_parts)
+
         if hash_seed is not None:
             env['PYTHONHASHSEED'] = hash_seed
 
@@ -593,7 +815,7 @@ def run_one(
                 '--min-time', str(min_time),
                 '--output', out_json,
             ]
-            if engine != 'ceval':
+            if not is_external and engine != 'ceval':
                 env[_ENV_ENGINE] = engine
                 env[_ENV_MODE] = 'command_child'
                 env[_ENV_THRESHOLD] = str(threshold)
@@ -623,7 +845,12 @@ def run_one(
                 '--min-time', str(min_time),
                 '--output', out_json,
             ]
-            if engine != 'ceval':
+            if is_external:
+                if external_warmup_s > 0.0:
+                    env[_ENV_ENGINE] = engine
+                    env[_ENV_MODE] = 'external_inprocess'
+                    env[_ENV_EXT_WARMUP] = str(external_warmup_s)
+            elif engine != 'ceval':
                 env[_ENV_ENGINE] = engine
                 env[_ENV_MODE] = 'inprocess'
                 env[_ENV_THRESHOLD] = str(threshold)
@@ -728,6 +955,7 @@ def _print_report(
         *,
         stat: str,
         interp_line: str,
+        interp_lines: ta.Mapping[str, str] | None = None,
 ) -> None:
     # Build ordered list of sub-benchmarks seen across any column.
     sub_order: list[str] = []
@@ -759,7 +987,12 @@ def _print_report(
     ratio_w = max(16, max((len(c) + len(base_col) + 3 for c in other_cols), default=16))
 
     print()
-    print(interp_line)
+    if interp_line:
+        print(interp_line)
+    if interp_lines:
+        for col in columns:
+            if col in EXTERNAL_COLUMNS and col in interp_lines:
+                print(f'interpreter ({col}): {interp_lines[col]}')
     print(f'stat: {stat} (ratios < 1.00x mean faster than {base_col})')
     hdr = (
         f'{"benchmark":<{name_w}}'
@@ -770,6 +1003,7 @@ def _print_report(
     print('-' * len(hdr))
 
     inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
+    common_inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
     all_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
     tag_ratios: dict[str, dict[str, list[float]]] = {}
     per_col_ratios: dict[str, list[tuple[float, str]]] = {c: [] for c in other_cols}
@@ -779,6 +1013,12 @@ def _print_report(
         label = f'{sname} [cmd]' if is_cmd else sname
         base_sr = by_col_sub[base_col].get(sname)
         base_v = _stat_value(base_sr, stat) if base_sr is not None else None
+        all_cols_ok = (
+            not is_cmd
+            and base_v is not None
+            and base_v > 0
+            and all(by_col_sub[c].get(sname) is not None for c in other_cols)
+        )
 
         time_cells: list[str] = []
         ratio_cells: list[str] = []
@@ -799,6 +1039,8 @@ def _print_report(
                     if not is_cmd:
                         inproc_ratios[col].append(ratio)
                         per_col_ratios[col].append((ratio, sname))
+                        if all_cols_ok:
+                            common_inproc_ratios[col].append(ratio)
                     for tag in (tags or ('other',)):
                         tag_ratios.setdefault(tag, {c: [] for c in other_cols})[col].append(ratio)
                 else:
@@ -821,6 +1063,8 @@ def _print_report(
         print(f'{title:<{name_w}}{cells}' + ''.join(rcells))
 
     _print_geomean_row('geomean (in-process)', inproc_ratios)
+    if other_cols and len({len(inproc_ratios[c]) for c in other_cols}) > 1:
+        _print_geomean_row('geomean (common in-proc)', common_inproc_ratios)
     if any(sub_meta[s][2] for s in sub_order):
         _print_geomean_row('geomean (all)', all_ratios)
 
@@ -834,8 +1078,9 @@ def _print_report(
     print()
     for col in columns:
         ok = sum(1 for e in entries if (r := runs.get(e.name, {}).get(col)) and r.status == 'ok')
+        skips = sum(1 for e in entries if (r := runs.get(e.name, {}).get(col)) and r.status == 'skip')
         fails = [(e.name, runs[e.name][col]) for e in entries
-                 if e.name in runs and col in runs[e.name] and runs[e.name][col].status != 'ok']
+                 if e.name in runs and col in runs[e.name] and runs[e.name][col].status not in ('ok', 'skip')]
         tot_compiles = 0
         tot_opt = 0
         tot_deopts = 0
@@ -859,7 +1104,9 @@ def _print_report(
             for sc in (f.get('still_compiling') or ()):
                 still_list.append(f'{e.name}:{sc}')
         summary = f'{col}: {ok}/{len(entries)} manifest benchmarks ok'
-        if col != 'ceval':
+        if skips:
+            summary += f' ({skips} skipped)'
+        if col in PAAL_COLUMNS and col != 'ceval':
             summary += f'; {tot_compiles} compiles ({tot_opt} opt), {tot_kb} KB code, {tot_deopts} deopts'
         print(summary)
         if fails:
@@ -875,13 +1122,19 @@ def _print_report(
         if still_list:
             print(f'  still_compiling ({len(still_list)}): {", ".join(still_list[:10])}')
 
-    # Highlight best & worst for the last JIT column (typically 'hir direct')
+    # Highlight best & worst vs base_col for key JIT columns
     if other_cols:
-        focus = other_cols[-1]
-        ranked = sorted(per_col_ratios[focus])
-        if len(ranked) >= 6:
-            print(f'\nFastest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[:8]))
-            print(f'Slowest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[-8:][::-1]))
+        focus_cols: list[str] = []
+        for candidate in ('hir direct', 'pypy', 'graalpy'):
+            if candidate in other_cols:
+                focus_cols.append(candidate)
+        if not focus_cols:
+            focus_cols.append(other_cols[-1])
+        for focus in focus_cols:
+            ranked = sorted(per_col_ratios[focus])
+            if len(ranked) >= 6:
+                print(f'\nFastest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[:8]))
+                print(f'Slowest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[-8:][::-1]))
 
 
 def _save_json(
@@ -890,9 +1143,11 @@ def _save_json(
         columns: ta.Sequence[str],
         interp_line: str,
         runs: ta.Mapping[str, ta.Mapping[str, EngineRunResult]],
+        interp_lines: ta.Mapping[str, str] | None = None,
 ) -> None:
-    payload = {
+    payload: dict[str, ta.Any] = {
         'interpreter': interp_line,
+        'interpreters': dict(interp_lines) if interp_lines else {},
         'columns': list(columns),
         'runs': {
             mname: {col: dc.asdict(res) for col, res in col_map.items()}
@@ -912,7 +1167,7 @@ def _compare_json(path_a: str, path_b: str, *, column: str | None, stat: str) ->
 
     cols_a = doc_a.get('columns') or []
     cols_b = doc_b.get('columns') or []
-    target = column or (cols_b[-1] if cols_b else 'hir direct')
+    target = column or ('hir direct' if 'hir direct' in cols_b else (cols_b[-1] if cols_b else 'hir direct'))
 
     def _extract(doc: dict[str, ta.Any], col: str) -> dict[str, tuple[float, bool]]:
         out: dict[str, tuple[float, bool]] = {}
@@ -975,16 +1230,47 @@ def _interpreter_line_for(python: str) -> str:
     return interpreter_build()
 
 
+def _external_interpreter_line(version: str, python: str) -> str:
+    proc = subprocess.run(
+        [python, '-c', 'import sys; print(" ".join(sys.version.splitlines()))'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return f'{version} ({proc.stdout.strip()})'
+    return version
+
+
 def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog='python -m paal.tools.bench_pyperf',
-        description='Run upstream pyperformance benchmarks across ceval, rote, hir hookless, and hir direct.',
+        description=(
+            'Run upstream pyperformance benchmarks across ceval (PGO+LTO), rote, hir hookless, hir direct, '
+            'pypy, and graalpy.'
+        ),
     )
     p.add_argument('benchmarks', nargs='*', help='Specific MANIFEST benchmark names to run (default: all).')
     p.add_argument('--list', action='store_true', help='List all MANIFEST benchmarks and their tags, then exit.')
-    p.add_argument('--setup-venv', action='store_true', help='Create/update .venv-pyperf and install benchmark deps.')
+    p.add_argument(
+        '--setup-venv',
+        action='store_true',
+        help='Create/update .venv-pyperf and external pypy/graalpy venvs for selected --columns.',
+    )
     p.add_argument('--venv', default=_DEFAULT_VENV, help=f'Path to pyperformance venv (default: {_DEFAULT_VENV}).')
-    p.add_argument('--python', default=None, help='Explicit Python executable to run benchmarks with.')
+    p.add_argument('--python', default=None, help='Explicit CPython executable for ceval/rote/hir columns.')
+    p.add_argument(
+        '--pyenv-root',
+        default=_DEFAULT_PYENV_ROOT,
+        help=f'Path to pyenv clone used to auto-lookup/install pypy & graalpy (default: {_DEFAULT_PYENV_ROOT}).',
+    )
+    p.add_argument('--pypy-version', default=None, help='Explicit pyenv PyPy version (default: auto-latest).')
+    p.add_argument('--graalpy-version', default=None, help='Explicit pyenv GraalPy version (default: auto-latest).')
+    p.add_argument(
+        '--graalpy-community',
+        action='store_true',
+        help='Use GraalPy Community Edition instead of Oracle GraalVM when auto-resolving latest GraalPy.',
+    )
     p.add_argument('--group', action='append', default=[], help='Filter to benchmarks with this tag (repeatable).')
     p.add_argument('--exclude', action='append', default=[], help='Exclude benchmark name or tag (repeatable).')
     p.add_argument(
@@ -997,6 +1283,12 @@ def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument('--values', type=int, default=None, help='Number of timed pyperf values per benchmark (default: 5).')
     p.add_argument('--warmups', type=int, default=None, help='Number of pyperf warmup values after JIT settle.')
     p.add_argument('--min-time', type=float, default=None, help='pyperf --min-time in seconds (default: 0.1).')
+    p.add_argument(
+        '--external-warmup',
+        type=float,
+        default=None,
+        help='Seconds of pre-calibration warmup for pypy/graalpy in-process benchmarks (default: 2s pypy, 5s graalpy).',
+    )
     default_workers = min(8, max(1, (os.cpu_count() or 2) // 4))
     p.add_argument('--threshold', type=int, default=2, help='paal.install(threshold=...) (default: 2).')
     p.add_argument(
@@ -1011,7 +1303,7 @@ def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument('--stat', choices=('mean', 'median', 'min'), default='mean', help='Statistic for table & ratios.')
     p.add_argument('--json-out', default=None, help='Save full results + JIT diagnostics to JSON file.')
     p.add_argument('--compare', nargs=2, metavar=('A_JSON', 'B_JSON'), help='Compare two saved JSON result files.')
-    p.add_argument('--compare-column', default=None, help='Column to compare with --compare (default: last column).')
+    p.add_argument('--compare-column', default=None, help='Column to compare with --compare (default: hir direct).')
     p.add_argument('-q', '--quiet', action='store_true', help='Suppress per-benchmark progress lines on stderr.')
     return p.parse_args(argv)
 
@@ -1023,8 +1315,27 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         _compare_json(args.compare[0], args.compare[1], column=args.compare_column, stat=args.stat)
         return
 
+    columns = tuple(c.strip() for c in args.columns.split(',') if c.strip())
+    if not columns or not set(columns) <= set(COLUMNS):
+        raise SystemExit(f'--columns must be a subset of: {", ".join(COLUMNS)}')
+
+    need_cpython = any(c in PAAL_COLUMNS for c in columns)
+    need_paal_jit = any(c in PAAL_COLUMNS and c != 'ceval' for c in columns)
+    need_external = tuple(c for c in columns if c in EXTERNAL_COLUMNS)
+
     if args.setup_venv:
-        setup_venv(args.venv, args.python)
+        if need_cpython:
+            setup_venv(args.venv, args.python)
+        for ext in need_external:
+            ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
+            ensure_external_python(
+                ext,
+                pyenv_root=args.pyenv_root,
+                venv_base=args.venv,
+                version=ext_ver,
+                community=(args.graalpy_community if ext == 'graalpy' else False),
+                force_setup=True,
+            )
         if not args.benchmarks and not args.group and not args.list:
             return
 
@@ -1037,19 +1348,37 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         print(f'\nTotal: {len(entries)} MANIFEST benchmarks')
         return
 
-    if not testing.native_backend():
+    if need_paal_jit and not testing.native_backend():
         raise SystemExit('no native backend for this arch; JIT modes unavailable')
 
-    columns = tuple(c.strip() for c in args.columns.split(',') if c.strip())
-    if not columns or not set(columns) <= set(COLUMNS):
-        raise SystemExit(f'--columns must be a subset of: {", ".join(COLUMNS)}')
+    col_python: dict[str, str] = {}
+    interp_lines: dict[str, str] = {}
+    interp_line = ''
 
-    python = args.python or os.path.join(args.venv, 'bin', 'python')
-    if not os.path.isfile(python):
-        raise SystemExit(
-            f'pyperformance python not found at {python}\n'
-            f'Run with --setup-venv first to create {args.venv}.',
+    if need_cpython:
+        cpy = args.python or os.path.join(args.venv, 'bin', 'python')
+        if not os.path.isfile(cpy):
+            raise SystemExit(
+                f'pyperformance python not found at {cpy}\n'
+                f'Run with --setup-venv first to create {args.venv}.',
+            )
+        interp_line = _interpreter_line_for(cpy)
+        for c in columns:
+            if c in PAAL_COLUMNS:
+                col_python[c] = cpy
+                interp_lines[c] = interp_line
+
+    for ext in need_external:
+        ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
+        ver, ext_py = ensure_external_python(
+            ext,
+            pyenv_root=args.pyenv_root,
+            venv_base=args.venv,
+            version=ext_ver,
+            community=(args.graalpy_community if ext == 'graalpy' else False),
         )
+        col_python[ext] = ext_py
+        interp_lines[ext] = _external_interpreter_line(ver, ext_py)
 
     selected = filter_benchmarks(entries, names=args.benchmarks, groups=args.group, excludes=args.exclude)
     if not selected:
@@ -1069,7 +1398,6 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         min_time = args.min_time if args.min_time is not None else 0.1
 
     hash_seed = None if args.hash_seed == 'random' else str(args.hash_seed)
-    interp_line = _interpreter_line_for(python)
 
     runs: dict[str, dict[str, EngineRunResult]] = {}
     t_suite = time.monotonic()
@@ -1078,7 +1406,7 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
 
     for idx, entry in enumerate(selected, 1):
         runs[entry.name] = {}
-        ceval_sub: dict[str, float] = {}
+        base_sub: dict[str, float] = {}
         for col in columns:
             done += 1
             if not args.quiet:
@@ -1088,10 +1416,16 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
                     file=sys.stderr,
                     flush=True,
                 )
+            ext_warmup_s = 0.0
+            if col in EXTERNAL_COLUMNS:
+                if args.external_warmup is not None:
+                    ext_warmup_s = args.external_warmup
+                else:
+                    ext_warmup_s = _DEFAULT_EXTERNAL_WARMUP[col] * (0.5 if args.fast else 1.0)
             res = run_one(
                 entry,
                 col,
-                python=python,
+                python=col_python[col],
                 values=values,
                 warmups=warmups,
                 min_time=min_time,
@@ -1100,19 +1434,20 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
                 settle_timeout_s=args.settle_timeout,
                 timeout_s=args.timeout,
                 hash_seed=hash_seed,
+                external_warmup_s=ext_warmup_s,
             )
             runs[entry.name][col] = res
             if col == columns[0] and res.status == 'ok':
                 for sr in res.sub_results:
-                    ceval_sub[sr.name] = _stat_value(sr, args.stat)
+                    base_sub[sr.name] = _stat_value(sr, args.stat)
             if not args.quiet:
                 if res.status == 'ok':
                     if len(res.sub_results) == 1:
                         sr = res.sub_results[0]
                         v = _stat_value(sr, args.stat)
                         ratio_s = ''
-                        if col != columns[0] and sr.name in ceval_sub and ceval_sub[sr.name] > 0:
-                            ratio_s = f' ({v / ceval_sub[sr.name]:.2f}x)'
+                        if col != columns[0] and sr.name in base_sub and base_sub[sr.name] > 0:
+                            ratio_s = f' ({v / base_sub[sr.name]:.2f}x)'
                         extra = ''
                         if res.facts:
                             extra = f' [{res.facts.get("compiles", 0)}c, {res.facts.get("deopts", 0)}d]'
@@ -1127,12 +1462,25 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
 
         # Checkpoint JSON incrementally after every benchmark so partial runs are never lost.
         if args.json_out:
-            _save_json(args.json_out, columns=columns, interp_line=interp_line, runs=runs)
+            _save_json(
+                args.json_out,
+                columns=columns,
+                interp_line=interp_line,
+                interp_lines=interp_lines,
+                runs=runs,
+            )
 
     if not args.quiet:
         print(f'\nCompleted {total_jobs} runs in {time.monotonic() - t_suite:.1f}s', file=sys.stderr, flush=True)
 
-    _print_report(columns, runs, selected, stat=args.stat, interp_line=interp_line)
+    _print_report(
+        columns,
+        runs,
+        selected,
+        stat=args.stat,
+        interp_line=interp_line,
+        interp_lines=interp_lines,
+    )
 
 
 if __name__ == '__main__':
