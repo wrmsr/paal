@@ -295,3 +295,7 @@ ignore = [
     'W503',
     'W504',
 ]
+
+per-file-ignores = [
+    "__init__.py: F401",
+]
