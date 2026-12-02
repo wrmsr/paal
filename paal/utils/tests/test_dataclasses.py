@@ -210,7 +210,19 @@ def test_replace_is_dataclasses_replace() -> None:
     @dc.dataclass
     class WithInitVar:
         a: int
+        scale: dc.InitVar[int]
+
+    assert dc.replace(WithInitVar(1, 2), scale=3) == WithInitVar(1, 3)
+    with pytest.raises(TypeError):
+        dc.replace(WithInitVar(1, 2))  # type: ignore
+    with pytest.raises(TypeError):
+        dc.replace(WithInitVar(1))  # type: ignore
+
+    @dc.dataclass
+    class WithDefaultInitVar:
+        a: int
         scale: dc.InitVar[int] = 1
 
-    with pytest.raises(TypeError):
-        dc.replace(WithInitVar(1))
+    dc.replace(WithDefaultInitVar(1))
+    assert dc.replace(WithDefaultInitVar(1), a=2) == WithDefaultInitVar(2, 1)
+    assert dc.replace(WithDefaultInitVar(1), scale=2) == WithDefaultInitVar(1, 2)
