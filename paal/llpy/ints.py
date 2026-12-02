@@ -38,7 +38,7 @@ from .types import unlikely
 
 
 LONG_SHIFT: int = LL['long_shift']
-check.state(LONG_SHIFT == 30, 'paal.ll.ints expects 30-bit PyLong digits')
+check.state(LONG_SHIFT == 30, 'paal.llpy.ints expects 30-bit PyLong digits')
 
 LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
 LONG_SIGN_MASK: int = LONG['sign_mask']

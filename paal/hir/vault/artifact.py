@@ -106,7 +106,7 @@ class FloatBitsSlot(PatchSlot):
 
 @dc.dataclass(frozen=True, slots=True)
 class CStrSlot(PatchSlot):
-    """Address of a pinned NUL-terminated UTF-8 C string buffer constructed via `paal.ll.compiler._pin_cstr`."""
+    """Address of a pinned NUL-terminated UTF-8 C string buffer constructed via `paal.llpy.compiler._pin_cstr`."""
 
     text: str
 

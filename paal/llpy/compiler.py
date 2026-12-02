@@ -1,5 +1,5 @@
 """
-Typed-Python AST -> SSA MIR compiler (`paal/ll/compiler.py`).
+Typed-Python AST -> SSA MIR compiler (`paal/llpy/compiler.py`).
 
 Parses `@mir_fn` / `@mir_inline` Python functions strictly from AST (never executing them as Python) and lowers them
 to `paal.mir.Function` SSA IR — emitting either immortal native stubs in `CodeMemory` or inline MIR directly into a
@@ -409,7 +409,7 @@ class _Compiler:
                 return obj.mtype()
         if isinstance(ann, ast.Subscript) and isinstance(ann.value, ast.Name) and ann.value.id == 'Ptr':
             return _PTR
-        raise TypeError(f'unsupported paal.ll type annotation: {ast.dump(ann)}')
+        raise TypeError(f'unsupported paal.llpy type annotation: {ast.dump(ann)}')
 
     # Conversions
 
@@ -560,7 +560,7 @@ class _Compiler:
                     return self._f64_const(val)
                 if val is None:
                     return Val(Const(0), _PTR, 0)
-            raise NameError(f'undefined name in paal.ll: {node.id!r}')
+            raise NameError(f'undefined name in paal.llpy: {node.id!r}')
 
         if isinstance(node, ast.Attribute):
             ok, obj = self._try_const_obj(node)
@@ -637,7 +637,7 @@ class _Compiler:
         if isinstance(node, ast.Call):
             return self._eval_call(node)
 
-        raise TypeError(f'unsupported expression in paal.ll: {ast.dump(node)}')
+        raise TypeError(f'unsupported expression in paal.llpy: {ast.dump(node)}')
 
     def _array_elem_addr(self, base: Value, offset: int, idx: Val, elem_size: int) -> Value:
         if isinstance(idx.cval, int):
@@ -704,7 +704,7 @@ class _Compiler:
         if len(node.ops) == 1 and isinstance(node.ops[0], (ast.In, ast.NotIn)):
             comp = node.comparators[0]
             if not isinstance(comp, ast.Tuple) or not comp.elts:
-                raise TypeError('`in` / `not in` requires a non-empty tuple literal in paal.ll')
+                raise TypeError('`in` / `not in` requires a non-empty tuple literal in paal.llpy')
             lhs = self._eval(node.left)
             neg = isinstance(node.ops[0], ast.NotIn)
             hit = self._cmp_pair(ast.Eq(), lhs, self._eval(comp.elts[0]))
@@ -1020,7 +1020,7 @@ class _Compiler:
                     return self._emit_stub_call(target, node.args)
                 arg_vals = [self._eval(a) for a in node.args]
                 return self._inline_helper(target, arg_vals)
-        raise NameError(f'unsupported call in paal.ll: {name!r}')
+        raise NameError(f'unsupported call in paal.llpy: {name!r}')
 
     def _emit_stub_call(self, fn: types.FunctionType, arg_nodes: list[ast.expr]) -> Val:
         if self._stub_resolver is None:
@@ -1138,7 +1138,7 @@ class _Compiler:
 
         if isinstance(s, ast.Assign):
             if len(s.targets) != 1:
-                raise TypeError('chained assignment not supported in paal.ll')
+                raise TypeError('chained assignment not supported in paal.llpy')
             self._assign(s.targets[0], self._eval(s.value))
             return
 
@@ -1191,7 +1191,7 @@ class _Compiler:
             self.b.jmp(loop.hdr_label)
             return
 
-        raise TypeError(f'unsupported statement in paal.ll: {ast.dump(s)}')
+        raise TypeError(f'unsupported statement in paal.llpy: {ast.dump(s)}')
 
     def _assign(self, tgt: ast.expr, val: Val) -> None:
         if isinstance(tgt, ast.Name):
@@ -1430,7 +1430,7 @@ class _Compiler:
 
     def _lower_while(self, s: ast.While) -> None:
         if s.orelse:
-            raise TypeError('while ... else is not supported in paal.ll')
+            raise TypeError('while ... else is not supported in paal.llpy')
         pre_env = dict(self._env)
         mutated = [n for n in _assigned_names(s.body) if n in pre_env]
 
@@ -1730,7 +1730,7 @@ class StubRegistry:
                     break
                 owner_tid, ev = inflight
                 if owner_tid == tid:
-                    raise RuntimeError(f'cyclic paal.ll stub dependency on {name!r}')
+                    raise RuntimeError(f'cyclic paal.llpy stub dependency on {name!r}')
             ev.wait()
         try:
             fn, spec = entry

@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<style>
+{css}</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="brand"><span class="brand-dot"></span><span>{title}</span></div>
+    <div class="kpis" id="kpis"></div>
+    <div><button class="btn" id="btn-export">Export JSON</button></div>
+  </div>
+  <div id="timeline-wrap"></div>
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="side-controls">
+        <input class="search" id="search-input" type="search" placeholder="Filter functions / modules...">
+        <div class="filter-row" id="filter-row">
+          <span class="pill active" data-filter="all">All</span>
+          <span class="pill" data-filter="frameless">Frameless</span>
+          <span class="pill" data-filter="deopts">Deopts</span>
+          <span class="pill" data-filter="vault">Vault</span>
+          <span class="pill" data-filter="loops">Loops</span>
+        </div>
+      </div>
+      <div class="tree" id="fn-tree"></div>
+    </aside>
+    <main class="main">
+      <div class="fn-header" id="fn-header"></div>
+      <div class="tabs" id="tabs"></div>
+      <div class="content" id="pane-content"></div>
+    </main>
+  </div>
+</div>
+<script id="paal-viz-data" type="application/json">{data}</script>
+<script>
+{js}</script>
+</body>
+</html>

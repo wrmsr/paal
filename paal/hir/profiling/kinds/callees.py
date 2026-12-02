@@ -72,7 +72,7 @@ class Callees(Probe[Callee]):
         return 3 + MAX_POLY_CALLEES
 
     def record(self, e: Emitter, seen: ta.Sequence[Value], words: int) -> None:
-        # Delegate to shared `paal/ll` profiling stubs (0 extra CFG blocks in `hir_first`, avoiding 20-block-per-call
+        # Delegate to shared `paal/llpy` profiling stubs (0 extra CFG blocks in `hir_first`, avoiding 20-block-per-call
         # CFG bloat in functions with nested code objects like `sympy.Mul.flatten`).
         b = e.b
         callee = e.obj(seen[0])

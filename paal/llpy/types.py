@@ -1,5 +1,5 @@
 """
-Static machine types, CStruct field descriptors, C-API/runtime namespaces, and decorators for `paal/ll`.
+Static machine types, CStruct field descriptors, C-API/runtime namespaces, and decorators for `paal/llpy`.
 """
 import dataclasses as dc
 import typing as ta
@@ -305,7 +305,7 @@ class _Namespace:
         self.kind = kind
 
     def __getattr__(self, name: str) -> ta.Any:  # pragma: no cover - AST marker only
-        raise RuntimeError(f'{self.kind}.{name} is a paal.ll intrinsic and cannot be executed in Python')
+        raise RuntimeError(f'{self.kind}.{name} is a paal.llpy intrinsic and cannot be executed in Python')
 
 
 cpy = _Namespace('cpy')
@@ -329,7 +329,7 @@ def mir_inline(fn: F) -> F:
     return fn
 
 
-# Static-typing stubs for built-in paal.ll intrinsics (so mypy checks intrinsic modules cleanly!)
+# Static-typing stubs for built-in paal.llpy intrinsics (so mypy checks intrinsic modules cleanly!)
 
 
 NULL: ta.Any = 0

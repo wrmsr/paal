@@ -1396,7 +1396,7 @@ def _reverse_ptrs(arr: ptr, n: i64) -> None:
 @mir_fn
 def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32:
     """
-    Pure-Python `paal/ll` `list.sort(*, key=None, reverse=False)`: evaluates `key` via `_ll_call1_fast`
+    Pure-Python `paal/llpy` `list.sort(*, key=None, reverse=False)`: evaluates `key` via `_ll_call1_fast`
     (`fast_frameless_entry`, zero frame push / zero C callbacks) and compares compact int/bool/float/tuple keys inline.
     """
 
@@ -1419,7 +1419,7 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
 
     has_key: bool_ = key != NULL and key != NONE_ADDR
     if not has_key and n > 32:
-        # For large key-less sorts, only stay in paal/ll if all elements are homogeneous compact int or float;
+        # For large key-less sorts, only stay in paal/llpy if all elements are homogeneous compact int or float;
         # otherwise let CPython's Timsort handle strings/objects/custom comparators.
         items_chk: ptr = l_obj.ob_item
         tp0: ptr = PyObj(load_ptr(items_chk, 0)).ob_type

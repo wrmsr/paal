@@ -1039,7 +1039,7 @@ def test_wave5d1_s59_int_and_inline_list_ops() -> None:
     - 59-bit (<= 2-digit PyLong) `Rep.INT` unboxing, arithmetic (`add`, `sub`, `mul`, `lshift`, `rshift`,
       `and`, `or`, `xor`, `floordiv`, `mod`), `UnboxNumber`, and overflow deopt past `[-2**59, 2**59 - 1]`.
     - Loop entry guard when a loop-local enters as an `IntEnum` and is reassigned a plain `int` inside the loop.
-    - Inline `paal/ll` fast paths for `Item(list)`, `StoreListInt` (unique + shared/multi-ref), and `ListAppend`.
+    - Inline `paal/llpy` fast paths for `Item(list)`, `StoreListInt` (unique + shared/multi-ref), and `ListAppend`.
     """
 
     import enum  # noqa: PLC0415

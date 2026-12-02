@@ -3,11 +3,11 @@ The attribute instructions' rules: what is read off an object, or off a class, p
 """
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...ll import emit_inline
-from ...ll.mappings import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
-from ...ll.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
-from ...ll.mappings import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
-from ...ll.types import MTYPES as _LL_MTYPES
+from ...llpy import emit_inline
+from ...llpy.mappings import store_attr_slot_keep_fast_inline as _ll_store_attr_slot_keep_fast_inline
+from ...llpy.mappings import store_attr_values_fresh_inline as _ll_store_attr_values_fresh_inline
+from ...llpy.mappings import store_attr_values_keep_fast_inline as _ll_store_attr_values_keep_fast_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ty

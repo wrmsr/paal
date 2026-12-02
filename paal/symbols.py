@@ -65,7 +65,7 @@ class SymbolTable(dict[str, int]):
     """
 
     def __missing__(self, name: str) -> int:
-        from .ll.stubs import resolve_stub  # noqa: PLC0415
+        from .llpy.stubs import resolve_stub  # noqa: PLC0415
 
         addr = resolve_stub(name, self)
         if addr is None:

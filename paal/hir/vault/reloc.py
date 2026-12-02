@@ -324,8 +324,8 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
                 m.setdefault(v | _OBJ.stackref_tag_deferred,
                              RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_deferred))
 
-    # Pinned floats and C strings created by `@mir_inline` helpers in `paal.ll.compiler` (if loaded)
-    ll_comp = sys.modules.get('paal.ll.compiler')
+    # Pinned floats and C strings created by `@mir_inline` helpers in `paal.llpy.compiler` (if loaded)
+    ll_comp = sys.modules.get('paal.llpy.compiler')
     if ll_comp is not None:
         for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
             m.setdefault(caddr, HelperSlot(cname))
@@ -388,7 +388,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         0x3333_3333_3333_3333,
         0x0F0F_0F0F_0F0F_0F0F,
         0x0101_0101_0101_0101,
-        0x9E37_79B9_7F4A_7C15,  # golden-ratio 64-bit hash multiplier (paal/ll/{mappings,typechecks}.py)
+        0x9E37_79B9_7F4A_7C15,  # golden-ratio 64-bit hash multiplier (paal/llpy/{mappings,typechecks}.py)
         0xFFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
         1 << 29,
@@ -448,7 +448,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         rv = getattr(_resuming, rname, None)
         if isinstance(rv, int):
             vals.add(rv)
-    # Add signed-32, unsigned-32, and unsigned-64 wrapped equivalents so QBE wrap64 & paal.ll u64 forms pass cleanly.
+    # Add signed-32, unsigned-32, and unsigned-64 wrapped equivalents so QBE wrap64 & paal.llpy u64 forms pass cleanly.
     extra: set[int] = set()
     for v in vals:
         extra.add(wrap64(v))
@@ -2446,12 +2446,12 @@ def compile_relocatable(
             lowerer.dispose()
 
         mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
-        # `SymbolTable` lazily resolves CPython symbols and `paal/ll` stubs during `lower` & `legalize`;
-        # also pick up any newly pinned floats/cstrs from `paal.ll.compiler`.
+        # `SymbolTable` lazily resolves CPython symbols and `paal/llpy` stubs during `lower` & `legalize`;
+        # also pick up any newly pinned floats/cstrs from `paal.llpy.compiler`.
         for hname, haddr in helpers.items():
             if haddr:
                 analysis.addr_map.setdefault(haddr, HelperSlot(hname))
-        ll_comp = sys.modules.get('paal.ll.compiler')
+        ll_comp = sys.modules.get('paal.llpy.compiler')
         if ll_comp is not None:
             for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
                 analysis.addr_map.setdefault(caddr, HelperSlot(cname))
@@ -2550,7 +2550,7 @@ def compile_relocatable(
                     for hname, haddr in helpers.items():
                         if haddr:
                             fl_analysis.addr_map.setdefault(haddr, HelperSlot(hname))
-                    ll_comp2 = sys.modules.get('paal.ll.compiler')
+                    ll_comp2 = sys.modules.get('paal.llpy.compiler')
                     if ll_comp2 is not None:
                         for cname, caddr in list(getattr(ll_comp2, '_RESOLVED_C_SYMS', {}).items()):
                             fl_analysis.addr_map.setdefault(caddr, HelperSlot(cname))

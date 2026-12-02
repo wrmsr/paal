@@ -4,12 +4,6 @@
 [submodule "ref/cpython"]
 	path = ref/cpython
 	url = https://github.com/python/cpython
-[submodule "ref/pypy"]
-	path = ref/pypy
-	url = https://github.com/pypy/pypy
-[submodule "ref/cinderx"]
-	path = ref/cinderx
-	url = https://github.com/facebookincubator/cinderx
 [submodule "ref/pyperformance"]
 	path = ref/pyperformance
 	url = https://github.com/python/pyperformance

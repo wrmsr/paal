@@ -1,5 +1,8 @@
 include paal/_rt/*.cc
 include paal/_rt/*.hh
+include paal/viz/viz.html
+include paal/viz/viz.css
+include paal/viz/viz.js
 
 prune paal/tests
 prune paal/**/tests

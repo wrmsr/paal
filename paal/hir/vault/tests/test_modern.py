@@ -2,7 +2,7 @@
 """
 Tests verifying `paal/hir/vault` against modern `paal` features:
 - `fast_frameless_entry` (`FramelessPart`) disk caching & cross-process reload (including closures + `STORE_DEREF`)
-- Pure-Python `paal/ll` builtins (`all`, `any`, `sum`, `min`, `max`, `list.sort`, `sorted`, `map`, `filter`)
+- Pure-Python `paal/llpy` builtins (`all`, `any`, `sum`, `min`, `max`, `list.sort`, `sorted`, `map`, `filter`)
   and inline HIR ops (`IntAbs`, `FloatAbs`, `Ord`, `Chr`, `FloatSqrt`, `VirtualRecord`)
 - Strict off-by-default isolation (`import paal` + `paal.install()` never imports `paal.hir.vault`)
 """
@@ -252,13 +252,13 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
 
 
 def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
-    """Verify `paal/ll` stubs persist to `<epoch>/ll_<arch>/*.pcc` and cold-reload in Process 2 with 0 QBE calls."""
+    """Verify `paal/llpy` stubs persist to `<epoch>/ll_<arch>/*.pcc` and cold-reload in Process 2 with 0 QBE calls."""
 
     script = textwrap.dedent("""
         import json, os, sys
         from paal import _rt
         from paal.hir.vault import CachingSymbolTable, DiskCacheStore
-        from paal.ll.stubs import ensure_loaded
+        from paal.llpy.stubs import ensure_loaded
         from paal.qbe import driver as _qd
         from paal.targets import get_native_target
 
@@ -320,7 +320,7 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
 
 def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
     """
-    Regression test for Darwin (which has no `/proc/self/maps`): `_build_ll_stub_part` must relocate every `paal/ll`
+    Regression test for Darwin (which has no `/proc/self/maps`): `_build_ll_stub_part` must relocate every `paal/llpy`
     module pointer constant (e.g. `EMPTY_STR_ADDR`, `ABC_GEN_ADDR`, `ABSENT_KEY_CACHE_ADDR`) into `$__pt` without
     relying on `/proc/self/maps`, and pass the fail-closed constant auditor on both `amd64` and `arm64`.
     """
@@ -328,7 +328,7 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
     import paal
     from paal import _rt
     from paal.hir.lowering import entries as _entries
-    from paal.ll.stubs import ensure_loaded
+    from paal.llpy.stubs import ensure_loaded
     from paal.symbols import SymbolTable
     from paal.targets import Target
     from paal.targets import get_native_target

@@ -22,9 +22,9 @@ import zlib
 
 from paal import _rt
 from paal.hir.lowering import entries as _entries
-from paal.ll.compiler import CompiledStub
-from paal.ll.compiler import compile_ast
-from paal.ll.stubs import ensure_loaded as ensure_ll_loaded
+from paal.llpy.compiler import CompiledStub
+from paal.llpy.compiler import compile_ast
+from paal.llpy.stubs import ensure_loaded as ensure_ll_loaded
 from paal.symbols import SymbolTable
 from paal.symbols import cpython_symbol_addr
 from paal.targets import Target
@@ -334,7 +334,7 @@ def ensure_cached_entry_stubs(
 
 
 ##
-# Per-stub disk caching for pure-Python `paal/ll` MIR stubs (`STUBS`)
+# Per-stub disk caching for pure-Python `paal/llpy` MIR stubs (`STUBS`)
 
 
 _LL_STUB_MAGIC = b'PAALLL01'
@@ -401,12 +401,12 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
         elif isinstance(s, RuntimeAddrSlot):
             pt_words.append(_resolve_runtime_addr(s) & 0xFFFF_FFFF_FFFF_FFFF)
         elif isinstance(s, FloatBitsSlot):
-            from paal.ll.compiler import _pin_float  # noqa: PLC0415
+            from paal.llpy.compiler import _pin_float  # noqa: PLC0415
 
             fval = struct.unpack('<d', s.bits.to_bytes(8, 'little'))[0]
             pt_words.append(_pin_float(fval) & 0xFFFF_FFFF_FFFF_FFFF)
         elif isinstance(s, CStrSlot):
-            from paal.ll.compiler import _pin_cstr  # noqa: PLC0415
+            from paal.llpy.compiler import _pin_cstr  # noqa: PLC0415
 
             pt_words.append(_pin_cstr(s.text) & 0xFFFF_FFFF_FFFF_FFFF)
         else:
@@ -434,7 +434,7 @@ def _build_ll_stub_part(
 ) -> CachedStubPart:
     mir_fn = compile_ast(fn, helpers, name=name, spec=spec, arch=arch, stub_resolver=stub_resolver)
     addr_map = _build_runtime_addr_map(dict(helpers.items()))
-    ll_comp = sys.modules.get('paal.ll.compiler')
+    ll_comp = sys.modules.get('paal.llpy.compiler')
     if ll_comp is not None:
         for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
             addr_map.setdefault(caddr, HelperSlot(cname))
@@ -483,7 +483,7 @@ def ensure_cached_ll_stub(
         read_only: bool = False,
 ) -> int | None:
     """
-    Resolve a `paal/ll` stub through the disk cache (`<epoch_dir>/ll_<arch>/<name>.pcc`), installing it straight
+    Resolve a `paal/llpy` stub through the disk cache (`<epoch_dir>/ll_<arch>/<name>.pcc`), installing it straight
     into `STUBS._compiled` with zero QBE invocations on warm cache hit! Returns `None` if `name` is not an ll stub.
     """
 
@@ -519,7 +519,7 @@ def ensure_cached_ll_stub(
             if owner_tid == tid:
                 if hit is not None:
                     return hit.addr
-                raise RuntimeError(f'cyclic cached paal.ll stub dependency on {name!r}')
+                raise RuntimeError(f'cyclic cached paal.llpy stub dependency on {name!r}')
         ev.wait()
 
     try:
@@ -591,7 +591,7 @@ def ensure_cached_ll_stub(
 
 
 class CachingSymbolTable(SymbolTable):
-    """`SymbolTable` subclass resolving `paal/ll` stubs through `DiskCacheStore` instead of cold QBE compiles."""
+    """`SymbolTable` subclass resolving `paal/llpy` stubs through `DiskCacheStore` instead of cold QBE compiles."""
 
     def __init__(
             self,

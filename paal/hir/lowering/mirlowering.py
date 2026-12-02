@@ -33,10 +33,10 @@ from ...cpy.conventions import ERROR_LABEL
 from ...cpy.conventions import ERROR_RAW_LABEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
-from ...ll import emit_inline
-from ...ll.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
-from ...ll.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
-from ...ll.types import MTYPES as _LL_MTYPES
+from ...llpy import emit_inline
+from ...llpy.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
+from ...llpy.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Function
@@ -1690,7 +1690,7 @@ class Lowerer(Emitter):
         `live`: the flag that says whether the number is the local's value at all - nothing is done where it is not.
         """
 
-        # The runtime's (`paal/ll/containers.py`: the slot's own object where it is this number already, else a new
+        # The runtime's (`paal/llpy/containers.py`: the slot's own object where it is this number already, else a new
         # one in its place): one call here, at every way out of the code for every local so held.
         b = self._b
         addr = self._slot(index)

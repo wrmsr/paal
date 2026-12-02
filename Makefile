@@ -117,7 +117,7 @@ PYTEST_OPTS:=\
 test-paal: venv
 	${PYTHON} -m pytest ${PYTEST_OPTS} paal
 
-# parallel (pytest-xdist) and without the large, slow qbe/asm suites (see conftest.py for the switches)
+# parallel (pytest-xdist) and without the large, slow qbe/asm suites (see paal/conftest.py for the switches)
 .PHONY: test-fast
 test-fast: venv
 	${PYTHON} -m pytest -n auto --skip-backends paal

@@ -1,5 +1,6 @@
 """
-Test-suite switches (repo root, outside the published package - nothing here affects the JIT itself).
+Test-suite switches (excluded from published packages via MANIFEST.in / pyproject.toml - nothing here affects the JIT
+itself).
 
 The qbe and asm suites are large, slow, and rarely affected by work on paal proper. Skip them with:
 
@@ -27,11 +28,11 @@ import pathlib
 import pytest
 
 
-_ROOT = pathlib.Path(__file__).resolve().parent
+_PAAL = pathlib.Path(__file__).resolve().parent
 
 _SUITES = {
-    'qbe': _ROOT / 'paal' / 'qbe',
-    'asm': _ROOT / 'paal' / 'asm',
+    'qbe': _PAAL / 'qbe',
+    'asm': _PAAL / 'asm',
 }
 
 
@@ -81,7 +82,7 @@ def _engine_skips(engine: str, *, hookless: bool = False) -> set[str]:
     names = ['builtin_suite_skips.txt', *(['hookless_suite_skips.txt'] if hookless else [])]
     skips: set[str] = set()
     for name in names:
-        path = _ROOT / 'paal' / engine / 'tests' / name
+        path = _PAAL / engine / 'tests' / name
         if path.exists():
             skips |= {
                 line.split('#', 1)[0].strip()

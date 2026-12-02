@@ -576,7 +576,7 @@ def _resolve_patch_slot(
         return id(fobj) + _FLOAT['fval_offset']
 
     if isinstance(slot, CStrSlot):
-        from paal.ll.compiler import _pin_cstr  # noqa: PLC0415
+        from paal.llpy.compiler import _pin_cstr  # noqa: PLC0415
 
         return _pin_cstr(slot.text)
 

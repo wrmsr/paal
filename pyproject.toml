@@ -48,6 +48,10 @@ namespaces = false
 
     '_rt/*.cc',
     '_rt/*.hh',
+
+    'viz/viz.html',
+    'viz/viz.css',
+    'viz/viz.js',
 ]
 
 [tool.setuptools.exclude-package-data]
@@ -58,6 +62,10 @@ namespaces = false
     '**/conftest.py',
     'conftest.py',
 ]
+
+
+[tool.pytest.ini_options]
+testpaths = ['paal']
 
 
 ##

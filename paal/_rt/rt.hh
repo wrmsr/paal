@@ -6,6 +6,13 @@
 // is a direct call, not one through the PLT - these are on the path of every Python call the generated code makes.
 #pragma GCC visibility push(hidden)
 
+// Fast initial-exec TLS model on Linux (one thread-pointer-relative load instead of __tls_get_addr).
+#if defined(__linux__)
+#define PAAL_TLS_FAST __attribute__((tls_model("initial-exec")))
+#else
+#define PAAL_TLS_FAST
+#endif
+
 
 // === Code state, compile queues & runtime state ===
 

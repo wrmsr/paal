@@ -1,0 +1,235 @@
+#include <new>
+#include <unordered_map>
+#include <vector>
+
+#include "noted_types.hh"
+#include "python.hh"
+#include "raii.hh"
+
+#include "internal/pycore_lock.h"  // PyMutex_LockFlags
+
+// Types noted as they are recorded (docs/63). A feedback word holds a borrowed type pointer - nothing on the recording
+// path may touch a refcount - which may outlive its type, so a readout must not dereference one. It used to resolve an
+// address by looking it up among every live type: the subclass graph walked from `object`, inside a stop-the-world
+// pause (docs/45) - once per readout, nine readouts an optimizing compile, each as long as the program has classes.
+// Instead the recording code says which types it records: on the one path that stores a type pointer into a word - a
+// site seeing a type for the first time, taken once or twice per word in a code's life - it calls
+// paal_feedback_note_type, and a readout resolves an address against what was noted: a type held weakly, alive or
+// not. Nothing is searched for.
+//
+// The call is made mid-instruction, the frame not at a safepoint, so it does only what can neither collect, nor run
+// Python, nor let go of the thread state: a mutex taken without detaching, a container insert, an incref - and no
+// decref, not even of a reference that is not the last (see there). The weak reference - an allocation - is made
+// later by a compile thread (paal_noted_types_settle), which then drops the strong one: the registry keeps a noted
+// type alive for as long as that takes (the thread's poll), never longer. Immortal types - the static ones - are
+// only marked.
+//
+// An address is a type's for as long as the type lives: an entry whose type died is another type's the next time
+// that address is noted. (A word still holding a dead type's address is not noted again by a new type that landed on
+// it - the recording code sees the same pointer - and reads back unresolved: a site not specialized, as with any
+// type that is gone.)
+struct PaalNotedType {
+    PyObject *strong;  // the type, held until its weak reference is made
+    PyObject *weak;    // a weakref.ref to it
+    bool immortal;     // never freed: the address is the type
+};
+
+struct PaalNotedTypes {
+    // never held across anything that can run Python, collect, or stop the world; taken without detaching
+    PyMutex mutex;
+    std::unordered_map<PyObject *, PaalNotedType> types;
+    std::vector<PyObject *> unsettled;  // the addresses whose entry holds a strong reference
+    std::vector<PyObject *> garbage;    // dead weak references, for a compile thread to let go of
+    size_t sweep_at;                    // the size at which entries of dead types are next looked for
+};
+
+static const size_t PAAL_NOTED_TYPES_SWEEP_MIN = 1024;
+static PaalNotedTypes *paal_noted_types = nullptr;  // allocated once, never freed (noted to the very end)
+
+
+static PaalNotedTypes *
+paal_noted_types_get(void)
+{
+    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    if (n != nullptr) {
+        return n;
+    }
+    static PyMutex once;
+    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
+    n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    if (n == nullptr) {
+        n = new (std::nothrow) PaalNotedTypes();
+        if (n != nullptr) {
+            n->sweep_at = PAAL_NOTED_TYPES_SWEEP_MIN;
+            _Py_atomic_store_ptr_release(&paal_noted_types, n);
+        }
+    }
+    PyMutex_Unlock(&once);
+    return n;
+}
+
+
+// Called by the generated code as it first stores `tagged` - a type, or a class as itself, possibly with a kind in
+// its low bits (docs/43, 52, 53) - into a feedback word. The type is alive: the caller holds the object it is the
+// type of. See above for what may be done here.
+void
+paal_feedback_note_type(PyObject *tagged)
+{
+    PyObject *type = reinterpret_cast<PyObject *>(reinterpret_cast<uintptr_t>(tagged) & ~static_cast<uintptr_t>(7));
+    PaalNotedTypes *n = paal_noted_types_get();
+    if (n == nullptr || type == nullptr) {
+        return;
+    }
+    PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+    try {
+        auto [it, fresh] = n->types.try_emplace(type, PaalNotedType{nullptr, nullptr, false});
+        PaalNotedType &e = it->second;
+        bool note = fresh;
+        if (!fresh && !e.immortal && e.strong == nullptr) {
+            // noted before, and settled: still this type's entry if its weak reference lives (a live object at this
+            // address is this one), else a dead type's whose address this one has taken. Asked without taking a
+            // reference: one let go of here, by a thread that does not own the type, may have to be queued for the
+            // thread that does - behind a lock that is waited for detached, and this mutex is held.
+            if (e.weak != nullptr && PyWeakref_IsDead(e.weak) == 0) {
+                note = false;
+            } else {
+                if (e.weak != nullptr) {
+                    n->garbage.push_back(e.weak);
+                    e.weak = nullptr;
+                }
+                note = true;
+            }
+        }
+        if (note) {
+            if (_Py_IsImmortal(type)) {
+                e.immortal = true;
+            } else {
+                n->unsettled.push_back(type);
+                e.strong = Py_NewRef(type);
+            }
+        }
+    } catch (...) {
+        // (no memory to note it in: the entry, if made, is empty, and the word reads back unresolved)
+    }
+    PyMutex_Unlock(&n->mutex);
+}
+
+
+// A compile thread's part (see above), at rest: each type noted since the last call gets its weak reference and
+// loses the registry's strong one - possibly the last, so outside the mutex - and what the recording threads set
+// aside is let go of. Now and then, the entries of types that have died are dropped.
+void
+paal_noted_types_settle(void)
+{
+    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    if (n == nullptr) {
+        return;
+    }
+    std::vector<PyObject *> todo;
+    std::vector<PyObject *> garbage;
+    PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+    todo.swap(n->unsettled);
+    garbage.swap(n->garbage);
+    bool sweep = n->types.size() >= n->sweep_at;
+    PyMutex_Unlock(&n->mutex);
+
+    for (PyObject *type : todo) {
+        // (alive: its entry's strong reference is let go of only below - each address is in one thread's `todo`)
+        PyObject *weak = PyWeakref_NewRef(type, nullptr);
+        if (weak == nullptr) {
+            PyErr_Clear();  // (the entry is left empty: unresolved, and noted again when a word next first sees it)
+        }
+        PyObject *strong = nullptr;
+        PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+        auto it = n->types.find(type);
+        if (it != n->types.end() && it->second.strong != nullptr) {
+            strong = it->second.strong;
+            it->second.strong = nullptr;
+            it->second.weak = weak;
+            weak = nullptr;
+        }
+        PyMutex_Unlock(&n->mutex);
+        Py_XDECREF(weak);
+        Py_XDECREF(strong);
+    }
+    for (PyObject *weak : garbage) {
+        Py_DECREF(weak);
+    }
+
+    if (sweep) {
+        // (no reference is taken to look, and the dead weak references are let go of after the mutex)
+        std::vector<PyObject *> release;
+        PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+        try {
+            release.reserve(n->types.size());
+            for (auto it = n->types.begin(); it != n->types.end();) {
+                PaalNotedType &e = it->second;
+                bool dead = !e.immortal && e.strong == nullptr;
+                if (dead && e.weak != nullptr) {
+                    if (PyWeakref_IsDead(e.weak) == 0) {
+                        dead = false;
+                    } else {
+                        release.push_back(e.weak);  // (reserved above: cannot fail)
+                    }
+                }
+                if (dead) {
+                    it = n->types.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        } catch (...) {
+            // (no memory to set the references aside in: the dead entries wait for the next sweep)
+        }
+        size_t twice = n->types.size() * 2;
+        n->sweep_at = twice > PAAL_NOTED_TYPES_SWEEP_MIN ? twice : PAAL_NOTED_TYPES_SWEEP_MIN;
+        PyMutex_Unlock(&n->mutex);
+        for (PyObject *o : release) {
+            Py_DECREF(o);
+        }
+    }
+}
+
+
+// The live type noted at `addr`, a new reference - or null, no error set: never noted, or gone.
+PyObject *
+paal_noted_type(uintptr_t addr)
+{
+    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    if (n == nullptr) {
+        return nullptr;
+    }
+    PyObject *key = reinterpret_cast<PyObject *>(addr);
+    PyObject *result = nullptr;
+    PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+    auto it = n->types.find(key);
+    if (it != n->types.end()) {
+        PaalNotedType &e = it->second;
+        if (e.immortal) {
+            result = Py_NewRef(key);
+        } else if (e.strong != nullptr) {
+            result = Py_NewRef(e.strong);
+        } else if (e.weak != nullptr && PyWeakref_GetRef(e.weak, &result) < 0) {
+            PyErr_Clear();
+            result = nullptr;
+        }
+    }
+    PyMutex_Unlock(&n->mutex);
+    return result;
+}
+
+
+// How many types are noted (entries, dead or alive): observability, and the tests'.
+size_t
+paal_noted_types_count(void)
+{
+    PaalNotedTypes *n = static_cast<PaalNotedTypes *>(_Py_atomic_load_ptr_acquire(&paal_noted_types));
+    if (n == nullptr) {
+        return 0;
+    }
+    PyMutex_LockFlags(&n->mutex, _Py_LOCK_DONT_DETACH);
+    size_t count = n->types.size();
+    PyMutex_Unlock(&n->mutex);
+    return count;
+}
+

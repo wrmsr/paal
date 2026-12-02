@@ -6,17 +6,17 @@ import collections
 
 from ... import _rt
 from ...cpy.layout import object_layout
-from ...ll import emit_inline
-from ...ll.builtins import ord_fast_inline as _ll_ord_fast_inline
-from ...ll.ints import i64_bit_count as _ll_i64_bit_count
-from ...ll.ints import i64_bit_length as _ll_i64_bit_length
-from ...ll.seqs import bytes_item_inline as _ll_bytes_item_inline
-from ...ll.seqs import list_append_local_inline as _ll_list_append_local_inline
-from ...ll.seqs import list_item_fast_inline as _ll_list_item_fast_inline
-from ...ll.seqs import list_store_local_inline as _ll_list_store_local_inline
-from ...ll.seqs import str_item_fast_inline as _ll_str_item_fast_inline
-from ...ll.seqs import tuple_item_inline as _ll_tuple_item_inline
-from ...ll.types import MTYPES as _LL_MTYPES
+from ...llpy import emit_inline
+from ...llpy.builtins import ord_fast_inline as _ll_ord_fast_inline
+from ...llpy.ints import i64_bit_count as _ll_i64_bit_count
+from ...llpy.ints import i64_bit_length as _ll_i64_bit_length
+from ...llpy.seqs import bytes_item_inline as _ll_bytes_item_inline
+from ...llpy.seqs import list_append_local_inline as _ll_list_append_local_inline
+from ...llpy.seqs import list_item_fast_inline as _ll_list_item_fast_inline
+from ...llpy.seqs import list_store_local_inline as _ll_list_store_local_inline
+from ...llpy.seqs import str_item_fast_inline as _ll_str_item_fast_inline
+from ...llpy.seqs import tuple_item_inline as _ll_tuple_item_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ty

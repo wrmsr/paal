@@ -29,7 +29,7 @@ _PAAL_SUBDIRS: tuple[str, ...] = (
     'bytecode',
     'cpy',
     'hir',
-    'll',
+    'llpy',
     'mir',
     'opinfo',
     'qbe',
@@ -128,7 +128,7 @@ def compute_epoch(*, extra_salt: str = '') -> str:
     _hash_mapping_structural(h, 'float_layout', _rt.get_float_layout())
     _hash_mapping_structural(h, 'll_layout', _rt.get_ll_layout())
 
-    # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/ll/`).
+    # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/llpy/`).
     paal_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
     files: list[tuple[str, str]] = []
     if os.path.isdir(paal_root):

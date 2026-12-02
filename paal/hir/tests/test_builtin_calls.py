@@ -296,7 +296,7 @@ def test_a_call_whose_argument_a_branch_chooses_still_knows_what_it_calls() -> N
 
 def test_wave2_inline_scalar_and_ll_builtins() -> None:
     """
-    Wave 2A inline scalar builtins (`abs`, 2-arg `min`/`max`, `ord`, `chr`) and Wave 2B pure-Python `paal/ll`
+    Wave 2A inline scalar builtins (`abs`, 2-arg `min`/`max`, `ord`, `chr`) and Wave 2B pure-Python `paal/llpy`
     builtins (`all`, `any`, `sum`, `list`, `tuple`, `set`, 1-arg/`key=` `min`/`max`, `map`/`filter` stepping).
     """
 

@@ -1,4 +1,4 @@
-"""Tests for `paal.ll` AST -> MIR compiler, `cpy.expand` Phi predecessor rewriting, and all registered `STUBS`."""
+"""Tests for `paal.llpy` AST -> MIR compiler, `cpy.expand` Phi predecessor rewriting, and all registered `STUBS`."""
 import array
 import ctypes
 import math
@@ -495,7 +495,7 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_store_attr_values_keep', 'paal_isinstance_site',
             'paal_sr_xnew', 'paal_sr_xclose', 'paal_contains_frozenset_pure',
             'paal_weakref_new', 'paal_alloc_instance', 'paal_deque_len', 'paal_set_update',
-            # Wave 3 migrated to paal/ll (ints, seqs, containers):
+            # Wave 3 migrated to paal/llpy (ints, seqs, containers):
             'paal_int_arith', 'paal_int_bitop', 'paal_int_unary', 'paal_int_cmp',
             'paal_int_bit_length', 'paal_int_bit_count', 'paal_i64_bit_length', 'paal_i64_bit_count',
             'paal_is_plain_int_index', 'paal_tuple_item', 'paal_list_item', 'paal_str_item',
@@ -512,7 +512,7 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_close_sr_check_nofin', 'paal_float_pow', 'paal_binary_slice', 'paal_store_slice',
             'paal_format_simple', 'paal_weakref_call', 'paal_unary_not', 'paal_small_int',
             'paal_setitem', 'paal_set_add', 'paal_init_non_none_error',
-            # Wave 4 migrated to paal/ll/mappings.py (dicts, sets, membership, tuple eq, managed dicts, store_attr):
+            # Wave 4 migrated to paal/llpy/mappings.py (dicts, sets, membership, tuple eq, managed dicts, store_attr):
             'paal_dict_get_exact', 'paal_dict_get_status', 'paal_dict_get_default_exact',
             'paal_dict_pop_pure', 'paal_contains_dict_exact', 'paal_contains_str', 'paal_contains_pure',
             'paal_set_add_pure', 'paal_set_discard_pure', 'paal_set_binop_pure', 'paal_set_isdisjoint_pure',
@@ -521,7 +521,7 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_store_attr_values', 'paal_store_attr_values_fresh',
             'paal_store_attr_values_named', 'paal_store_attr_values_keep_named',
             'paal_store_attr_slot', 'paal_store_attr_slot_keep',
-            # Wave 5A migrated to paal/ll/runtime.py (frames, scopes, closures, spreads, async, exceptions, profiling):
+            # Wave 5A migrated to paal/llpy/runtime.py (frames, scopes, closures, spreads, async, exc, profiling):
             'paal_frame_const', 'paal_frame_name', 'paal_common_constant', 'paal_unbound_local',
             'paal_unpack_sequence', 'paal_convert_value', 'paal_call_intrinsic_1',
             'paal_make_cell', 'paal_copy_free_vars', 'paal_load_deref', 'paal_store_deref',
@@ -536,11 +536,11 @@ def test_migrated_helpers_removed_from_rt() -> None:
             'paal_raise', 'paal_profile_seen', 'paal_profile_seen_six', 'paal_profile_callee', 'paal_profile_owner',
             # Wave 5B replaced by inline MIR/QBE atomic instructions (`ldarl`, `stlrl`, `casb`):
             'paal_mutex_trylock', 'paal_atomic_load_ptr_acquire', 'paal_atomic_store_ptr_release',
-            # Wave 5C-2 migrated to paal/ll/runtime.py & paal/ll/mappings.py:
+            # Wave 5C-2 migrated to paal/llpy/runtime.py & paal/llpy/mappings.py:
             'paal_sr_dup', 'paal_sr_new', 'paal_sr_close', 'paal_sr_as_object_steal',
             'paal_call_vectorcall', 'paal_isinstance_site4', 'paal_isinstance_abc_site',
             'paal_new_tuple_record', 'paal_new_dataclass', 'paal_resolve_method',
-            # Wave 5 (docs/97) migrated to paal/ll/calls.py & paal/ll/typechecks.py:
+            # Wave 5 (docs/97) migrated to paal/llpy/calls.py & paal/llpy/typechecks.py:
             'paal_call', 'paal_call_known', 'paal_call_known_defaults', 'paal_call_bound',
             'paal_call_getter', 'paal_make_gen1', 'paal_getattr', 'paal_getattr_site',
             'paal_load_class', 'paal_load_special', 'paal_isinstance', 'paal_isinstance_remembered',
@@ -585,7 +585,7 @@ def test_emit_inline_label_prefix_collision_free() -> None:
 
 
 def test_wave5_typechecks_and_calls_stubs() -> None:
-    """Direct ABI + edge-case tests for Wave 5 `paal/ll/typechecks.py` stubs (plain, ABC, SGA, custom `__class__`)."""
+    """Direct ABI + edge-case tests for Wave 5 `paal/llpy/typechecks.py` stubs (plain, ABC, SGA, custom `__class__`)."""
     import abc  # noqa: PLC0415
     import collections.abc  # noqa: PLC0415
     import typing as ta  # noqa: PLC0415

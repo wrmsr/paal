@@ -1,0 +1,717 @@
+// Per-code runtime state (co_extra), runtime lock, active session list, fast-entry registry, single-threaded
+// fast-path head, and compile/tier-up request queues.
+
+#include <stdint.h>
+
+#include "codestate.hh"
+#include "python.hh"
+#include "raii.hh"
+#include "rt.hh"
+
+#include "internal/pycore_lock.h"
+
+
+static PyThread_type_lock paal_rt_lock = nullptr;
+PaalRtState *paal_rt_active_states = nullptr;
+static PyMutex paal_fast_list_mutex;
+static PaalCodeState *paal_fast_states_head = nullptr;
+uint64_t paal_rt_live_generation = 0;
+
+uintptr_t paal_st_head = 0;
+uintptr_t paal_st_expected_head = 0;
+Py_ssize_t paal_st_worker_count = 0;
+
+// A per-code-object slot (co_extra) holds this code's PaalCodeState - the PEP 523 companion mechanism for hanging JIT
+// data off a code object with no co_consts pollution and no side registry. The index is registered once per process;
+// the freefunc below reaps the state when the code object is collected. `generation` distinguishes install sessions.
+Py_ssize_t paal_rt_extra_index = -1;
+uint64_t paal_rt_generation_counter = 0;
+
+
+// === Runtime lock & active session list ===
+
+int
+paal_rt_ensure_lock()
+{
+    if (paal_rt_lock == nullptr) {
+        paal_rt_lock = PyThread_allocate_lock();
+        if (paal_rt_lock == nullptr) {
+            PyErr_SetString(PyExc_RuntimeError, "failed to allocate paal runtime lock");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+
+void
+paal_rt_lock_runtime()
+{
+    PyThread_acquire_lock(paal_rt_lock, WAIT_LOCK);
+}
+
+
+void
+paal_rt_unlock_runtime()
+{
+    PyThread_release_lock(paal_rt_lock);
+}
+
+
+PaalRtState *
+paal_rt_find_active_state(PyInterpreterState *interp)
+{
+    PaalRtState *state = paal_rt_active_states;
+    while (state != nullptr) {
+        if (state->installed && state->interp == interp) {
+            return state;
+        }
+        state = state->next_active;
+    }
+    return nullptr;
+}
+
+
+// === Fast-entry linked list ===
+
+void
+paal_fast_list_link(PaalCodeState *cs)
+{
+    paal::PyMutexNoDetachGuard guard(&paal_fast_list_mutex);
+    if (!cs->fast_linked) {
+        cs->fast_prev = nullptr;
+        cs->fast_next = paal_fast_states_head;
+        if (paal_fast_states_head != nullptr) {
+            paal_fast_states_head->fast_prev = cs;
+        }
+        paal_fast_states_head = cs;
+        cs->fast_linked = 1;
+    }
+}
+
+
+void
+paal_fast_list_unlink(PaalCodeState *cs)
+{
+    paal::PyMutexNoDetachGuard guard(&paal_fast_list_mutex);
+    if (cs->fast_linked) {
+        if (cs->fast_prev != nullptr) {
+            cs->fast_prev->fast_next = cs->fast_next;
+        }
+        else if (paal_fast_states_head == cs) {
+            paal_fast_states_head = cs->fast_next;
+        }
+        if (cs->fast_next != nullptr) {
+            cs->fast_next->fast_prev = cs->fast_prev;
+        }
+        cs->fast_prev = nullptr;
+        cs->fast_next = nullptr;
+        cs->fast_linked = 0;
+    }
+}
+
+
+void
+paal_fast_list_clear_all()
+{
+    paal::PyMutexNoDetachGuard guard(&paal_fast_list_mutex);
+    PaalCodeState *cur = paal_fast_states_head;
+    paal_fast_states_head = nullptr;
+    while (cur != nullptr) {
+        PaalCodeState *nxt = cur->fast_next;
+        _Py_atomic_store_ptr_release(&cur->fast_gen_entry, nullptr);
+        _Py_atomic_store_ptr_release(&cur->fast_direct_entry, nullptr);
+        _Py_atomic_store_ptr_release(&cur->fast_frameless_entry, nullptr);
+        cur->fast_prev = nullptr;
+        cur->fast_next = nullptr;
+        cur->fast_linked = 0;
+        cur = nxt;
+    }
+}
+
+
+// === Per-code co_extra state ===
+
+// The freefunc registered with the co_extra index: reap a code's PaalCodeState when the code object is collected. Runs
+// on whatever thread drops the code's last reference; the code is being torn down, so nothing else references its state
+// concurrently and no runtime lock is needed. `code` is borrowed (do not decref); we own code_mem/metadata/reason.
+static void
+paal_rt_free_code_state(void *ptr)
+{
+    PaalCodeState *code_state = static_cast<PaalCodeState *>(ptr);
+    if (code_state == nullptr) {
+        return;
+    }
+    paal_fast_list_unlink(code_state);
+    Py_XDECREF(code_state->failure_reason);
+    Py_XDECREF(code_state->code_mem);
+    for (Py_ssize_t i = 0; i < code_state->retired_code_mem_len; i++) {
+        Py_XDECREF(code_state->retired_code_mem[i]);
+    }
+    PyMem_RawFree(code_state->retired_code_mem);
+    Py_XDECREF(code_state->metadata);
+    for (Py_ssize_t i = 0; i < code_state->retired_metadata_len; i++) {
+        Py_XDECREF(code_state->retired_metadata[i]);
+    }
+    PyMem_RawFree(code_state->retired_metadata);
+    PyMem_RawFree(code_state);
+}
+
+
+// Reserve our per-code co_extra slot, once per process (indices are not reclaimable). Called wherever a code state can
+// be created - not only by install(): the queue / disable / attach entry points work before any install too, and with
+// no index they handed CPython -1 (a SystemError) - which a test order that always installed first had hidden.
+int
+paal_rt_ensure_extra_index()
+{
+    if (paal_rt_extra_index < 0) {
+        paal_rt_extra_index = PyUnstable_Eval_RequestCodeExtraIndex(paal_rt_free_code_state);
+        if (paal_rt_extra_index < 0) {
+            PyErr_SetString(PyExc_RuntimeError, "could not reserve a code-extra index");
+            return -1;
+        }
+    }
+    return 0;
+}
+
+
+void
+paal_cs_refresh_fast(PaalCodeState *cs)
+{
+    uint64_t live = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
+    uint64_t gen = _Py_atomic_load_uint64_relaxed(&cs->generation);
+    int status = _Py_atomic_load_int_acquire(&cs->status);
+    void *entry = _Py_atomic_load_ptr_acquire(&cs->entry);
+    void *direct = _Py_atomic_load_ptr_acquire(&cs->direct);
+    void *frameless = _Py_atomic_load_ptr_acquire(&cs->frameless);
+    uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
+    bool ok = (live != 0 && gen == live && status == PAAL_CODE_READY && entry != nullptr && tier_up_at == 0);
+    void *fg = ok ? entry : nullptr;
+    void *fd = (ok && direct != nullptr) ? entry : nullptr;
+    void *ff = (ok && frameless != nullptr) ? frameless : nullptr;
+    _Py_atomic_store_ptr_release(&cs->fast_gen_entry, fg);
+    _Py_atomic_store_ptr_release(&cs->fast_direct_entry, fd);
+    _Py_atomic_store_ptr_release(&cs->fast_frameless_entry, ff);
+    if (fg != nullptr || fd != nullptr || ff != nullptr) {
+        paal_fast_list_link(cs);
+    }
+    else {
+        paal_fast_list_unlink(cs);
+    }
+}
+
+
+PaalCodeState *
+paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
+{
+    PaalCodeState *code_state = paal_rt_find_code_state(state, code);
+    if (code_state != nullptr) {
+        // A state from a previous install session: an already-compiled (READY) or already-failed result is
+        // session-independent and reused as-is (no recompile churn). But a QUEUED state is stale - its request was
+        // dropped when the prior session's queue was released - so re-count it. Adopt the current generation either way.
+        uint64_t want_gen = state->generation != 0 ? state->generation : UINT64_MAX;
+        uint64_t generation = _Py_atomic_load_uint64_relaxed(&code_state->generation);
+        if (generation != want_gen) {
+            int status = _Py_atomic_load_int_acquire(&code_state->status);
+            if (generation < state->reuse_from && (status == PAAL_CODE_READY || status == PAAL_CODE_FAILED)) {
+                // ... unless the session was another engine's (install's `fresh`): its code is not what this engine
+                // would have made, nor its failure this engine's. Counted again, and compiled again by the engine
+                // there is now. The old code stays attached until then - a frame may be running it - and is retired
+                // when the new code is attached, as on any recompile; the hook enters native code only when READY.
+                _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
+                _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
+                code_state->tier_up_queued = 0;
+                _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
+                _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+                _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
+            }
+            else if (status == PAAL_CODE_QUEUED) {
+                _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
+                _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
+            }
+            // ... and so is a tier-up request that was still waiting (docs/63): it went with the prior session's
+            // queue, its flag left set - holding off every later request - and its count zeroed when it was queued.
+            // The code would stay at the tier it had for good. Armed again, for its next native call.
+            if (code_state->tier_up_queued) {
+                code_state->tier_up_queued = 0;
+                _Py_atomic_store_uint64_relaxed(
+                    &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
+            }
+            _Py_atomic_store_uint32_relaxed(&code_state->hookless_queued, 0);
+            _Py_atomic_store_uint64_relaxed(&code_state->generation, want_gen);
+            paal_cs_refresh_fast(code_state);
+        }
+        return code_state;
+    }
+
+    if (paal_rt_ensure_extra_index() < 0) {
+        return nullptr;
+    }
+
+    code_state = static_cast<PaalCodeState *>(PyMem_RawMalloc(sizeof(*code_state)));
+    if (code_state == nullptr) {
+        PyErr_NoMemory();
+        return nullptr;
+    }
+
+    code_state->code = code;  // borrowed: the state lives on this code's co_extra and is freed with it
+    code_state->framesize = code->co_framesize;
+    code_state->nlocalsplus = code->co_nlocalsplus;
+    code_state->exact_args =
+        ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) == CO_OPTIMIZED &&
+            code->co_kwonlyargcount == 0) ? code->co_argcount : -1;
+    code_state->direct_args =
+        ((code->co_flags & (CO_VARARGS | CO_VARKEYWORDS | CO_OPTIMIZED)) == CO_OPTIMIZED)
+            ? (code->co_argcount + code->co_kwonlyargcount) : -1;
+    code_state->counter = 0;
+    code_state->status = PAAL_CODE_COUNTING;
+    code_state->failure_reason = nullptr;
+    code_state->entry = nullptr;
+    code_state->direct = nullptr;
+    code_state->frameless = nullptr;
+    code_state->fast_direct_entry = nullptr;
+    code_state->fast_gen_entry = nullptr;
+    code_state->fast_frameless_entry = nullptr;
+    code_state->fast_prev = nullptr;
+    code_state->fast_next = nullptr;
+    code_state->fast_linked = 0;
+    code_state->code_mem = nullptr;
+    code_state->metadata = nullptr;
+    code_state->native_calls = 0;
+    code_state->deopts = 0;
+    code_state->generation = state->generation != 0 ? state->generation : UINT64_MAX;
+    code_state->tier_up_at = 0;
+    code_state->tier_up_queued = 0;
+    code_state->run_under_monitoring = 0;
+    code_state->hookless_queued = 0;
+    code_state->retired_code_mem = nullptr;
+    code_state->retired_code_mem_len = 0;
+    code_state->retired_code_mem_cap = 0;
+    code_state->retired_metadata = nullptr;
+    code_state->retired_metadata_len = 0;
+    code_state->retired_metadata_cap = 0;
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        code_state->deopt_site_off[i] = UINT32_MAX;
+        code_state->deopt_site_n[i] = 0;
+    }
+
+    if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
+        PyMem_RawFree(code_state);
+        return nullptr;
+    }
+    return code_state;
+}
+
+
+// Count a deopt at `off` in the code state's small site table (docs/53): the slot holding `off`, else an empty one
+// claimed by compare-exchange (a racing claim of the same offset is seen as the hit it is). Beyond PAAL_DEOPT_SITES
+// distinct sites the rest go unrecorded; the counts are relaxed - advisory to the runtime's storm policy, never
+// load-bearing.
+void
+paal_cs_note_deopt_site(PaalCodeState *code_state, uint32_t off)
+{
+    for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
+        uint32_t cur = _Py_atomic_load_uint32_relaxed(&code_state->deopt_site_off[i]);
+        if (cur == UINT32_MAX) {
+            if (!_Py_atomic_compare_exchange_uint32(&code_state->deopt_site_off[i], &cur, off) && cur != off) {
+                continue;  // another thread claimed this slot for a different site
+            }
+            cur = off;
+        }
+        if (cur == off) {
+            _Py_atomic_add_uint32(&code_state->deopt_site_n[i], 1);
+            return;
+        }
+    }
+}
+
+
+const char *
+paal_rt_code_status_name(PaalCodeStatus status)
+{
+    switch (status) {
+        case PAAL_CODE_COUNTING:
+            return "COUNTING";
+        case PAAL_CODE_QUEUED:
+            return "QUEUED";
+        case PAAL_CODE_DISABLED:
+            return "DISABLED";
+        case PAAL_CODE_FAILED:
+            return "FAILED";
+        case PAAL_CODE_READY:
+            return "READY";
+    }
+    return "UNKNOWN";
+}
+
+
+// === Compile & tier-up queues ===
+//
+// FIFOs of requests awaiting a compile (ring buffers of strong references). Two of them (docs/49): tier-ups -
+// functions already compiled at baseline that have run hot - are served before first compiles, so a hot function's
+// optimizing compile does not wait behind every function the program touched once. (A caller tiered up before its
+// callees have compiled inlines nothing of them; the bounded re-tier, docs/33, recompiles it once they have recorded
+// feedback.)
+
+// What a request takes from the frame it is made for (docs/63; see PaalRequestOrigin), before the runtime lock: two
+// pointers read and a weak reference made - nothing that waits on anything, the frame being one the hook has not
+// linked into the thread's chain yet. A frame resumed with an exception - throw() into a generator - arrives with
+// that exception set, and then nothing is done that could fail, or would have to clear it: the addresses only.
+PaalRequestOrigin
+paal_rt_origin_of_frame(_PyInterpreterFrame *frame)
+{
+    PaalRequestOrigin origin = {nullptr, 0, 0};
+    if (frame == nullptr || frame->f_globals == nullptr || frame->f_builtins == nullptr) {
+        return origin;
+    }
+    origin.globals_addr = reinterpret_cast<uintptr_t>(frame->f_globals);
+    origin.builtins_addr = reinterpret_cast<uintptr_t>(frame->f_builtins);
+    if (!PyErr_Occurred() && PyStackRef_FunctionCheck(frame->f_funcobj)) {
+        origin.function_ref = PyWeakref_NewRef(PyStackRef_AsPyObjectBorrow(frame->f_funcobj), nullptr);
+        if (origin.function_ref == nullptr) {
+            PyErr_Clear();
+        }
+    }
+    return origin;
+}
+
+
+void
+paal_rt_origin_clear(PaalRequestOrigin *origin)
+{
+    Py_CLEAR(origin->function_ref);
+    origin->globals_addr = 0;
+    origin->builtins_addr = 0;
+}
+
+
+// `origin`'s references move into the queue (it is left empty); null, a request from outside the hook.
+static int
+paal_rt_queue_push(PaalCodeQueue *q, PyCodeObject *code, PaalRequestOrigin *origin)
+{
+    if (q->len == q->cap) {
+        Py_ssize_t new_cap = q->cap == 0 ? 16 : q->cap * 2;
+        PaalCompileRequest *buf = static_cast<PaalCompileRequest *>(PyMem_RawMalloc(
+            static_cast<size_t>(new_cap) * sizeof(*buf)
+        ));
+        if (buf == nullptr) {
+            PyErr_NoMemory();
+            return -1;
+        }
+
+        for (Py_ssize_t i = 0; i < q->len; i++) {
+            Py_ssize_t old_index = q->head + i;
+            if (old_index >= q->cap) {
+                old_index -= q->cap;
+            }
+            buf[i] = q->buf[old_index];
+        }
+
+        PyMem_RawFree(q->buf);
+        q->buf = buf;
+        q->head = 0;
+        q->cap = new_cap;
+    }
+
+    Py_ssize_t index = q->head + q->len;
+    if (index >= q->cap) {
+        index -= q->cap;
+    }
+
+    Py_INCREF(code);
+    q->buf[index].code = code;
+    if (origin != nullptr) {
+        q->buf[index].origin = *origin;
+        *origin = PaalRequestOrigin{nullptr, 0, 0};
+    }
+    else {
+        q->buf[index].origin = PaalRequestOrigin{nullptr, 0, 0};
+    }
+    q->len++;
+    return 0;
+}
+
+
+// The hottest entry first (docs/54): a queued first compile keeps counting its calls (the hook bumps a QUEUED code's
+// counter too), a queued tier-up has its native_calls; the entry with the largest count is swapped to the head and
+// taken. A scan of the ring per take - a few hundred loads against a compile of hundreds of milliseconds - so the
+// program's hot path compiles before the functions it touched once, and the request time falls sooner.
+// ... but only by a clear margin: an entry jumps the queue when it has been called PAAL_PRIORITY_MARGIN times more
+// than the head, else the order stays first-come - a function called once is not starved by the dozen a test's
+// machinery touched a few times, while a serving program's hot path (thousands of calls while it waits) goes first.
+#define PAAL_PRIORITY_MARGIN 64
+
+static void
+paal_rt_queue_hottest_to_head(PaalCodeQueue *q, PaalRtState *state, bool tier_up)
+{
+    Py_ssize_t best = 0;
+    uint64_t best_count = 0;
+    uint64_t head_count = 0;
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
+        }
+        PaalCodeState *code_state = paal_rt_find_code_state(state, q->buf[index].code);
+        uint64_t count = code_state == nullptr ? 0 : _Py_atomic_load_uint64_relaxed(
+            tier_up ? &code_state->native_calls : &code_state->counter);
+        if (i == 0) {
+            head_count = count;
+        }
+        if (i == 0 || count > best_count) {
+            best = index;
+            best_count = count;
+        }
+    }
+    if (best != q->head && best_count >= head_count + PAAL_PRIORITY_MARGIN) {
+        PaalCompileRequest tmp = q->buf[q->head];
+        q->buf[q->head] = q->buf[best];
+        q->buf[best] = tmp;
+    }
+}
+
+
+// The head request, its references the caller's now; `code` null when the queue is empty.
+static PaalCompileRequest
+paal_rt_queue_take(PaalCodeQueue *q)
+{
+    PaalCompileRequest request = {nullptr, {nullptr, 0, 0}};
+    if (q->len == 0) {
+        return request;
+    }
+
+    request = q->buf[q->head];
+    q->buf[q->head] = PaalCompileRequest{nullptr, {nullptr, 0, 0}};
+    q->head++;
+    if (q->head == q->cap) {
+        q->head = 0;
+    }
+    q->len--;
+
+    if (q->len == 0) {
+        q->head = 0;
+    }
+
+    return request;
+}
+
+
+// Emptying a queue is two steps (docs/63): detached under the runtime lock - the queue left empty, what it held
+// handed to the caller - and released after it. A request's reference may be the last to its code object, and what
+// runs when that goes (its co_extra reaped, whatever its constants' going sets off) is not for under the lock.
+static PaalCodeQueue
+paal_rt_queue_detach(PaalCodeQueue *q)
+{
+    PaalCodeQueue detached = *q;
+    q->buf = nullptr;
+    q->head = 0;
+    q->len = 0;
+    q->cap = 0;
+    return detached;
+}
+
+
+static void
+paal_rt_queue_release(PaalCodeQueue *q)
+{
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
+        }
+        Py_CLEAR(q->buf[index].code);
+        paal_rt_origin_clear(&q->buf[index].origin);
+    }
+
+    PyMem_RawFree(q->buf);
+    q->buf = nullptr;
+    q->head = 0;
+    q->len = 0;
+    q->cap = 0;
+}
+
+
+int
+paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
+{
+    for (Py_ssize_t i = 0; i < q->len; i++) {
+        Py_ssize_t index = q->head + i;
+        if (index >= q->cap) {
+            index -= q->cap;
+        }
+        Py_VISIT(q->buf[index].code);
+        Py_VISIT(q->buf[index].origin.function_ref);
+    }
+    return 0;
+}
+
+
+// A tier-up is requested from several places (the call count, a callee landing, a deopt storm; docs/50): while one
+// request waits in the queue or is actively compiling on a worker thread, duplicate storm enqueues are dropped so
+// multiple compile workers never race to compile stale copies of the same code object. Explicit wakeups
+// (`request_tier_up`) and newly-armed `tier_up_at` thresholds arriving while in-flight transition to REQUEUE so they
+// are re-enqueued atomically once the active compile finishes. The flag is read and written under the runtime lock.
+// `origin` (see paal_rt_queue_push): moved into the queue when the request is queued, the caller's still when not.
+int
+paal_rt_enqueue_code_locked(
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin,
+    bool requeue_if_in_flight)
+{
+    if (!tier_up) {
+        return paal_rt_queue_push(&state->compile_queue, code, origin);
+    }
+    if (code_state->tier_up_queued != PAAL_TIER_UP_IDLE) {
+        if (requeue_if_in_flight && code_state->tier_up_queued == PAAL_TIER_UP_IN_FLIGHT) {
+            code_state->tier_up_queued = PAAL_TIER_UP_REQUEUE;
+        }
+        return 0;
+    }
+    int rc = paal_rt_queue_push(&state->tier_up_queue, code, origin);
+    if (rc == 0) {
+        code_state->tier_up_queued = PAAL_TIER_UP_QUEUED;
+    }
+    return rc;
+}
+
+
+// Tier-ups first (docs/49), but not forever: after three in a row with a first compile waiting, the first compile
+// goes - a program's hot path recompiles promptly, and nothing starves behind it (docs/50).
+#define PAAL_TIER_UP_STREAK 3
+
+PaalCompileRequest
+paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight, bool *was_tier_up)
+{
+    if (state->tier_up_queue.len != 0 &&
+            (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
+        state->tier_up_streak++;
+        paal_rt_queue_hottest_to_head(&state->tier_up_queue, state, true);
+        PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
+        PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
+        if (code_state != nullptr) {
+            code_state->tier_up_queued = mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE;
+        }
+        if (was_tier_up != nullptr) {
+            *was_tier_up = true;
+        }
+        return request;
+    }
+    state->tier_up_streak = 0;
+    paal_rt_queue_hottest_to_head(&state->compile_queue, state, false);
+    if (was_tier_up != nullptr) {
+        *was_tier_up = false;
+    }
+    return paal_rt_queue_take(&state->compile_queue);
+}
+
+
+// Both queues, emptied: under the runtime lock, into `detached` (two queues), which the caller releases with
+// paal_rt_release_detached_queues once the lock is dropped.
+void
+paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[2])
+{
+    detached[0] = paal_rt_queue_detach(&state->tier_up_queue);
+    detached[1] = paal_rt_queue_detach(&state->compile_queue);
+}
+
+
+void
+paal_rt_release_detached_queues(PaalCodeQueue detached[2])
+{
+    paal_rt_queue_release(&detached[0]);
+    paal_rt_queue_release(&detached[1]);
+}
+
+
+// Enqueue under the runtime lock, after this caller claimed the transition. A session that was uninstalled meanwhile
+// has released its queue: hand the state back to COUNTING rather than enqueue into a dead session.
+// `frame` is the frame the request is made for: the request carries where it came from (docs/63), taken before the
+// lock and - when the request was not queued after all - let go of after it.
+// A request that could not be queued for want of memory is simply not made (docs/63, docs/68): a first compile's is
+// asked for again by a later call - the state goes back to `revert_status` - and a tier-up's is not. Nothing here
+// fails: the callers are the eval-frame hook, which goes on to run the frame, and the JIT being unable to queue a
+// compile is no reason for a call to raise MemoryError where the interpreter would have run the function (nor may the
+// frame be abandoned unrun: it owns its arguments). And the exception state is left as it was found - a frame being
+// resumed by gen.throw() arrives with its exception set, which a MemoryError raised here would have replaced.
+void
+paal_rt_enqueue_claimed(
+    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
+    _PyInterpreterFrame *frame, bool requeue_if_in_flight)
+{
+    PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
+    PyObject *resumed_with = PyErr_GetRaisedException();
+    int rc = 0;
+    {
+        paal::RuntimeLockGuard guard;
+        if (state->installed) {
+            rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin, requeue_if_in_flight);
+        }
+        if ((rc < 0 || !state->installed) && revert_status >= 0) {
+            paal_cs_set_status(code_state, revert_status);
+        }
+        paal_cs_refresh_fast(code_state);
+    }
+    paal_rt_origin_clear(&origin);
+    if (rc < 0) {
+        PyErr_Clear();
+    }
+    PyErr_SetRaisedException(resumed_with);
+}
+
+
+// === Single-threaded fast-path head ===
+
+static inline uintptr_t
+paal_rt_compute_st_head(Py_ssize_t worker_count)
+{
+    if (worker_count <= 0) {
+        return 0;
+    }
+    PyInterpreterState *interp = PyInterpreterState_Get();
+    Py_ssize_t n = 0;
+    PyThreadState *head = interp->threads.head;
+    for (PyThreadState *ts = head; ts != nullptr && n <= worker_count + 2; ts = ts->next) {
+        n++;
+    }
+    return (n == 1 + worker_count) ? reinterpret_cast<uintptr_t>(head) : 0;
+}
+
+
+PyObject *
+paal_rt_refresh_st_head(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    Py_ssize_t worker_count = PyLong_AsSsize_t(arg);
+    if (worker_count < 0 && PyErr_Occurred()) {
+        return nullptr;
+    }
+    _Py_atomic_store_ssize_relaxed(&paal_st_worker_count, worker_count);
+    uintptr_t expected = paal_rt_compute_st_head(worker_count);
+    _Py_atomic_store_uintptr_release(&paal_st_expected_head, expected);
+    _Py_atomic_store_uintptr_release(&paal_st_head, expected);
+    Py_RETURN_NONE;
+}
+
+
+PyObject *
+paal_rt_set_workers_busy(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    int busy = PyObject_IsTrue(arg);
+    if (busy < 0) {
+        return nullptr;
+    }
+    if (busy) {
+        _Py_atomic_store_uintptr_release(&paal_st_head, 0);
+        Py_RETURN_NONE;
+    }
+    uintptr_t val = _Py_atomic_load_uintptr_acquire(&paal_st_expected_head);
+    if (val == 0) {
+        Py_ssize_t wc = _Py_atomic_load_ssize_relaxed(&paal_st_worker_count);
+        if (wc > 0) {
+            val = paal_rt_compute_st_head(wc);
+            if (val != 0) {
+                _Py_atomic_store_uintptr_release(&paal_st_expected_head, val);
+            }
+        }
+    }
+    _Py_atomic_store_uintptr_release(&paal_st_head, val);
+    Py_RETURN_NONE;
+}

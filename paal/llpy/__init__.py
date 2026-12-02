@@ -1,5 +1,5 @@
 """
-Low-level pure-Python AST -> MIR intrinsic compiler and immortal stub library (`paal/ll`).
+Low-level pure-Python AST -> MIR intrinsic compiler and immortal stub library (`paal/llpy`).
 
 Replaces hand-written C++ helpers in `paal/_rt/helpers.cc` with readable, type-checked Python functions compiled
 strictly from AST into `paal.mir.Function` SSA IR — emitting either immortal shared native stubs in `CodeMemory`
