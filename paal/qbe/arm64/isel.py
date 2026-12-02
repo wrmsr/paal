@@ -370,7 +370,7 @@ class _Arm64Isel:
         arg[1] = r if n == bits else get_con(n, fn)
         return True
 
-    def _sel(self, i: Ins, fn: Fn) -> None:
+    def _sel(self, i: Ins, fn: Fn, b: Blk, idx: int) -> None:
         """
         qbe sel(), of an instruction the caller gives up (qbe passes a copy): where it is emitted, it is the instruction
         itself that goes to the buffer, its arguments fixed in place.
@@ -389,6 +389,14 @@ class _Arm64Isel:
             _, ck, cc = ISCMP[i.op]
             emit(ctx, OFLAG, i.cls, i.to, R, R)
             i0 = ctx.insb[ctx.curi]
+            if cc in (CIEQ, CINE) and ck in (KW, KL) and (x := self._zerocmp(i.arg, ck, fn)) is not None:
+                if (ta_res := self._find_and_test(b, x, ck, idx, fn)) is not None:
+                    and_def, test_k, test_arg = ta_res
+                    i0.op = OFLAG + cc
+                    emit(ctx, O.xtest, test_k, R, test_arg[0], test_arg[1])
+                    nopify(and_def)
+                    return
+
             if self._selcmp(i.arg, ck, fn):
                 i0.op = OFLAG + cmpop(cc)
             else:
@@ -921,7 +929,7 @@ class _Arm64Isel:
                 if op == O.sel1:
                     idx = self._selsel(fn, b, idx)
                 else:
-                    sel(i, fn)
+                    sel(i, fn, b, idx)
 
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
             b.ins = ctx.get_ins()

@@ -152,6 +152,8 @@ class Driver:
         cfg.fill_cfg(fn)
         if not fast:
             remat.rematerialize(ctx, fn, parameters)
+            remat.share_wide_consts(ctx, fn)
+            remat.sink_cold_uses(ctx, fn)
             ssa.fill_use(fn)
             ifopt.place_compares(fn)
         else:
@@ -164,6 +166,7 @@ class Driver:
         cfg.fill_loop(fn)
         spill.fill_cost(ctx, fn)
         first_spill_slot = fn.slot
+        fn.first_spill_slot = first_spill_slot
         spill.spill(ctx, fn)
         cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot)
         rega.rega(ctx, fn, cold_spills=cold_spills)

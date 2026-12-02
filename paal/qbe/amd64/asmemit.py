@@ -531,14 +531,28 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
 
         if i.op == O.xtest and rtype(i.arg[0]) == RCON:
             c = e.fn.con[i.arg[0].val]
-            if c.type == CBITS and 0 <= c.bits <= 127:
-                if is_reg(i.arg[1]):
-                    self._emitf('testb %0, %B1', i, e)
-                    return
+            if c.type == CBITS:
+                if 0 <= c.bits <= 127:
+                    if is_reg(i.arg[1]):
+                        self._emitf('testb %0, %B1', i, e)
+                        return
 
-                if rtype(i.arg[1]) in (RSLOT, RMEM):
-                    self._emitf('testb %0, %M1', i, e)
-                    return
+                    if rtype(i.arg[1]) in (RSLOT, RMEM):
+                        self._emitf('testb %0, %M1', i, e)
+                        return
+
+                elif c.bits == 0xFF:
+                    if is_reg(i.arg[1]):
+                        self._emit('cmpb', 0, _reg(i.arg[1].val, _SBYTE))
+                        return
+
+                    if rtype(i.arg[1]) == RSLOT:
+                        self._emit('cmpb', 0, self._slot_mem(i.arg[1], e))
+                        return
+
+                    if rtype(i.arg[1]) == RMEM:
+                        self._emit('cmpb', 0, self._mem(i.arg[1], e))
+                        return
 
         self._emit_table(i, e)
 

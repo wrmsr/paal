@@ -514,8 +514,14 @@ class _Spill:
                 if to.type != RTMP:  # check(rtype(i.to) == RTMP), of a result that is not R
                     check(False)
 
+                keep_to = tv >= TMP0 and arg[1].type == RMEM
                 if tv != 0:  # not req(i.to, R)
-                    if v.has(tv):
+                    if keep_to:
+                        # 2-addr ALU with RMEM in arg[1] may emit `mov arg[0], to` before reading arg[1];
+                        # reserve a register for `to` alongside arg[1]'s base/index so rega keeps them disjoint.
+                        v.set(tv)
+                        w.set(tv)
+                    elif v.has(tv):
                         v.clr(tv)
                     else:
                         # make sure we have a reg for the result
@@ -557,6 +563,9 @@ class _Spill:
 
                 u.copy(v)
                 self._limit2(v, 0, 0, w)
+                if keep_to:
+                    v.clr(tv)
+                    u.clr(tv)
                 for n in range(2):
                     a = arg[n]
                     if a.type == RTMP and a.val != 0:

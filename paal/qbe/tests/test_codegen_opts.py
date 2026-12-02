@@ -1,0 +1,430 @@
+"""Tests for QBE backend optimizations and the amd64 64-bit flag-reuse bugfix."""
+import io
+import os.path
+import platform
+import shutil
+import subprocess
+import tempfile
+
+import pytest
+
+from ...asm.arches import Arch
+from ...asm.dialects import AsmDialect
+from ...asm.sections import SectionKind
+from ...asm.text.parsing import assemble_text
+from .. import util
+from ..amd64 import targ as amd64_targ
+from ..arm64 import targ as arm64_targ
+from ..asmemit import AsmOut
+from ..driver import Driver
+
+
+##
+
+
+def _compile_asm(il: str, arch: str, *, textonly: bool = True) -> str:
+    ctx = util.Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
+    ctx.options['textonly'] = textonly
+    buf = io.StringIO()
+    Driver(ctx, buf).parse(io.StringIO(il), '<test>')
+    return buf.getvalue()
+
+
+def _compile_both_and_check_parity(il: str, arch: str, *, textonly: bool = True) -> str:
+    """Compile via both text emitter and direct AsmOut emitter and assert byte-identical .text."""
+
+    asm_text = _compile_asm(il, arch, textonly=textonly)
+    ctx = util.Context()
+    util.set_target(ctx, amd64_targ.t_amd64_sysv() if arch == 'amd64' else arm64_targ.t_arm64())
+    ctx.options['textonly'] = textonly
+    asm_arch = Arch.AMD64 if arch == 'amd64' else Arch.ARM64
+    out = AsmOut(asm_arch)
+    Driver(ctx, None, asm=out).parse(io.StringIO(il), '<test>')
+    mod_direct = out.finish(ctx)
+    mod_text = assemble_text(asm_text, asm_arch, dialect=AsmDialect.ELF)
+    b_direct = next(s.data for s in mod_direct.sections if s.kind == SectionKind.TEXT)
+    b_text = next(s.data for s in mod_text.sections if s.kind == SectionKind.TEXT)
+    assert b_direct == b_text, f'{arch} direct vs text mismatch:\n{asm_text}'
+    return asm_text
+
+
+def _run_native_amd64(il: str, c_driver: str) -> str:
+    if platform.machine() not in ('x86_64', 'AMD64'):
+        pytest.skip('native amd64 execution requires x86_64 host')
+    cc = shutil.which('cc') or shutil.which('gcc') or shutil.which('clang')
+    if cc is None:
+        pytest.skip('no native C compiler')
+    asm = _compile_asm(il, 'amd64', textonly=False)
+    with tempfile.TemporaryDirectory() as d:
+        s_path = os.path.join(d, 't.s')
+        c_path = os.path.join(d, 'main.c')
+        bin_path = os.path.join(d, 't')
+        with open(s_path, 'w') as f:
+            f.write(asm)
+        with open(c_path, 'w') as f:
+            f.write(c_driver)
+        subprocess.run([cc, s_path, c_path, '-o', bin_path], check=True)
+        return subprocess.check_output([bin_path], text=True)
+
+
+##
+
+
+def test_amd64_jnz_on_64bit_non_compare_tests_low_32_bits():
+    il = """
+export function l $f(l %a) {
+@start
+    %m =l and %a, -2147483648
+    jnz %m, @nonzero, @zero
+@nonzero
+    ret 1
+@zero
+    ret 0
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert 'testl' in asm or 'cmpl' in asm, asm
+    out = _run_native_amd64(
+        il,
+        '#include <stdio.h>\n'
+        'extern long f(long);\n'
+        'int main(void) {\n'
+        '  printf("%ld %ld %ld\\n", f(0x100000000L), f(0x80000000L), f(0L));\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == '0 1 0'
+
+
+def test_amd64_load_fold_cmp_test_alu_and_store_barrier():
+    il = """
+export function l $fold_cmp(l %p, l %k) {
+@start
+    %a1 =l add %p, 24
+    %v1 =l loadl %a1
+    %c1 =w ceql %v1, %k
+    jnz %c1, @next, @fail
+@next
+    %a2 =l add %p, 400
+    %v2 =l loaduw %a2
+    %c2 =w ceqw %v2, 137456
+    jnz %c2, @next2, @fail
+@next2
+    %a3 =l add %p, 35
+    %v3 =w loadub %a3
+    %c3 =w cnew %v3, 0
+    jnz %c3, @ok, @fail
+@ok
+    %a4 =l add %p, 16
+    %v4 =l loadl %a4
+    %sum =l add %k, %v4
+    ret %sum
+@fail
+    ret 0
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert 'cmpq 24(' in asm or ', 24(' in asm, asm
+    assert 'cmpl $137456, 400(' in asm, asm
+    assert 'cmpb $0, 35(' in asm, asm
+    assert 'addq 16(' in asm, asm
+
+    # Must NOT fold a load past an intervening store to possibly-aliasing memory.
+    il_barrier = """
+export function w $barrier(l %p, l %q) {
+@start
+    %v =l loadl %p
+    storel 99, %q
+    %c =w ceql %v, 0
+    jnz %c, @yes, @no
+@yes
+    ret 1
+@no
+    ret 0
+}
+"""
+    _compile_both_and_check_parity(il_barrier, 'amd64')
+    out = _run_native_amd64(
+        il_barrier,
+        '#include <stdio.h>\n'
+        'extern int barrier(long*, long*);\n'
+        'int main(void) {\n'
+        '  long x = 0;\n'
+        '  printf("%d\\n", barrier(&x, &x));\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == '1'
+
+
+def test_amd64_load_fold_2addr_disjoint_base():
+    # Stress case: 2-addr add with folded memory operand where base dies at the add;
+    # rega must not overwrite base before reading memory.
+    il = """
+export function l $f(l %p, l %a, l %b) {
+@start
+    %pa =l add %p, 32
+    %v =l loadl %pa
+    %s1 =l add %a, %v
+    %s2 =l add %s1, %b
+    ret %s2
+}
+"""
+    _compile_both_and_check_parity(il, 'amd64')
+    out = _run_native_amd64(
+        il,
+        '#include <stdio.h>\n'
+        'extern long f(long*, long, long);\n'
+        'int main(void) {\n'
+        '  long buf[8] = {0, 0, 0, 0, 42, 0, 0, 0};\n'
+        '  printf("%ld\\n", f(buf, 10, 5));\n'
+        '  return 0;\n'
+        '}\n',
+    )
+    assert out.strip() == '57'
+
+
+def test_scmp_and_cmp0_fusion_amd64_and_arm64():
+    il = """
+export function l $f(l %p) {
+@start
+    %a =l add %p, 11
+    %b =w loadub %a
+    %m =w and %b, 64
+    %c =w cnew %m, 0
+    jnz %c, @t, @f
+@t
+    %ce =l extuw %c
+    %r =l or %p, %ce
+    ret %r
+@f
+    ret 0
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert 'testb $64, 11(' in asm_x, asm_x
+    assert 'andl' not in asm_x, asm_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    assert 'tst\t' in asm_a, asm_a
+    assert '\tand\t' not in asm_a, asm_a
+
+
+def test_share_wide_consts_across_call_free_chain():
+    il = """
+export function w $probe(l %v) {
+@start
+    %p0 =l copy 6118317214080
+    %x0 =l loadl %p0
+    %c0 =w ceql %x0, %v
+    jnz %c0, @hit, @b1
+@b1
+    %p1 =l add %p0, 8
+    %x1 =l loadl %p1
+    %c1 =w ceql %x1, %v
+    jnz %c1, @hit, @b2
+@b2
+    %p2 =l add %p0, 16
+    %x2 =l loadl %p2
+    %c2 =w ceql %x2, %v
+    jnz %c2, @hit, @miss
+@hit
+    ret 1
+@miss
+    ret 0
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    assert '6118317214088' not in asm_x and '6118317214096' not in asm_x, asm_x
+    assert '8(' in asm_x and '16(' in asm_x, asm_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    assert asm_a.count('.Llit') == 2, asm_a  # 1 load + 1 pool entry (not 3!)
+    assert '#8]' in asm_a and '#16]' in asm_a, asm_a
+
+
+def test_amd64_cross_block_addressing():
+    il = """
+export function l $idx_load(l %seq, l %i, w %flag) {
+@start
+    %items =l add %seq, 48
+    %off =l shl %i, 3
+    jnz %flag, @use, @ret0
+@use
+    %ptr =l add %items, %off
+    %v =l loadl %ptr
+    ret %v
+@ret0
+    ret 0
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert '48(' in asm and ', 8)' in asm, asm
+    assert 'leaq' not in asm, asm
+
+
+def test_sink_cold_uses_removes_cold_only_and_mixed_addr_from_hot():
+    il = """
+export function l $f(l %obj, l %flag) {
+@start
+    %addr =l add %obj, 112
+    %v =l loadl %addr
+    jnz %flag, @ok, @slow.cold
+@ok
+    ret %v
+@slow.cold
+    %r =l call $helper(l %addr)
+    ret %r
+}
+"""
+    asm_x = _compile_both_and_check_parity(il, 'amd64')
+    # Hot path before the first jump should not compute leaq 112(...)
+    hot_x = asm_x.split('ret')[0]
+    assert 'leaq 112(' not in hot_x, asm_x
+    assert '112(' in hot_x, asm_x
+
+    asm_a = _compile_both_and_check_parity(il, 'arm64')
+    hot_a = asm_a.split('\tret')[0]
+    assert '#112]' in hot_a, asm_a
+    assert '\tadd\t' not in hot_a, asm_a
+
+
+def test_amd64_mul_3_5_9_to_lea():
+    il = """
+export function l $m9(l %x) {
+@start
+    %r =l mul %x, 9
+    ret %r
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert 'leaq (' in asm and ', 8)' in asm, asm
+    assert 'imul' not in asm, asm
+
+
+def test_arm64_pair_across_disjoint_same_base_and_spill():
+    il = """
+export function l $f(l %p, l %a, l %b, l %c, l %d) {
+@start
+    %s =l call $ext(l %a)
+    %p0 =l add %p, 16
+    %p1 =l add %p, 24
+    %p2 =l add %p, 40
+    storel %b, %p0
+    storel %d, %p2
+    storel %c, %p1
+    ret %s
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'arm64')
+    assert '\tstp\t' in asm, asm
+
+
+def test_amd64_shift_out_of_range_const():
+    il = """
+export function w $sar_huge(w %x) {
+@start
+    %z =w xor %x, %x
+    %c =w add %z, 2147483647
+    %r =w sar %x, %c
+    ret %r
+}
+export function w $shl_zero_mod(w %x) {
+@start
+    %r =w shl %x, 32
+    ret %r
+}
+export function l $shr_65(l %x) {
+@start
+    %r =l shr %x, 65
+    ret %r
+}
+"""
+    asm = _compile_both_and_check_parity(il, 'amd64')
+    assert '$2147483647' not in asm, asm
+    assert 'sarl $31,' in asm, asm
+    assert 'shrq $1,' in asm, asm
+    # shl %x, 32 masks to 0 and folds to copy (no shift emitted)
+    shl_fn = asm[asm.index('shl_zero_mod:'):asm.index('shr_65:')]
+    assert '\tshl' not in shl_fn, shl_fn
+
+
+def test_phicopyref_does_not_substitute_narrower_class():
+    # Regression for phicopyref dominating-jnz rule (and _phieq): a 4-byte KW temp must not replace an 8-byte KL phi
+    # (otherwise spilling the KW temp yields a 4-byte slot that KL uses read as 8 bytes, pulling adjacent stack bits).
+    il = """
+export function l $jnz_phi_wide(l %x, l %y) {
+@start
+    %f =w cnel %x, 0
+    %a =l add %y, 1
+    %b =l add %y, 2
+    %c =l add %y, 3
+    %d =l add %y, 4
+    %e =l add %y, 5
+    %g =l add %y, 6
+    %h =l add %y, 7
+    %k =l add %y, 8
+    jnz %f, @t, @fa
+@t
+    jmp @m
+@fa
+    jmp @m
+@m
+    %pl =l phi @t 1, @fa 0
+    %pw =w phi @t %x, @fa %y
+    %pl2 =l phi @t %x, @fa %y
+    %s0 =l call $clobber(l %a)
+    %s1 =l add %s0, %b
+    %s2 =l add %s1, %c
+    %s3 =l add %s2, %d
+    %s4 =l add %s3, %e
+    %s5 =l add %s4, %g
+    %s6 =l add %s5, %h
+    %s7 =l add %s6, %k
+    %s8 =l add %s7, %pl
+    %s9 =l add %s8, %pl2
+    %pw_ext =l extuw %pw
+    %r =l xor %s9, %pw_ext
+    ret %r
+}
+"""
+    _compile_both_and_check_parity(il, 'amd64')
+    _compile_both_and_check_parity(il, 'arm64')
+
+    if platform.machine() not in ('x86_64', 'AMD64') or shutil.which('cc') is None:
+        return
+    asm = _compile_asm(il, 'amd64', textonly=False)
+    harness = """
+#include <stdint.h>
+#include <stdio.h>
+extern uint64_t jnz_phi_wide(uint64_t x, uint64_t y);
+uint64_t clobber(uint64_t a) { return a ^ 0xdeadbeef12345678ULL; }
+int main(void) {
+    uint64_t x = 0x1122334455667788ULL;
+    uint64_t y = 0x0102030405060708ULL;
+    uint64_t got1 = jnz_phi_wide(x, y);
+    uint64_t got0 = jnz_phi_wide(0, y);
+    uint64_t base = ((y + 1) ^ 0xdeadbeef12345678ULL) + (y + 2) + (y + 3) + (y + 4)
+                  + (y + 5) + (y + 6) + (y + 7) + (y + 8);
+    uint64_t exp1 = (base + 1 + x) ^ (uint32_t)x;
+    uint64_t exp0 = (base + 0 + y) ^ (uint32_t)y;
+    if (got1 != exp1 || got0 != exp0) {
+        fprintf(stderr, "got=(%llx, %llx) exp=(%llx, %llx)\\n",
+                (unsigned long long)got1, (unsigned long long)got0,
+                (unsigned long long)exp1, (unsigned long long)exp0);
+        return 1;
+    }
+    return 0;
+}
+"""
+    with tempfile.TemporaryDirectory() as td:
+        s_path = os.path.join(td, 't.s')
+        c_path = os.path.join(td, 'main.c')
+        exe = os.path.join(td, 't')
+        with open(s_path, 'w') as f:
+            f.write(asm)
+        with open(c_path, 'w') as f:
+            f.write(harness)
+        subprocess.run(['cc', s_path, c_path, '-o', exe], check=True)
+        subprocess.run([exe], check=True)

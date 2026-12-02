@@ -47,8 +47,8 @@ qbeprint0:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb6
 .Lbb5:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb6:
@@ -66,8 +66,8 @@ qbeprint0:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb10
 .Lbb9:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb10:
@@ -171,8 +171,8 @@ qbeprint1:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb19
 .Lbb18:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb19:
@@ -190,8 +190,8 @@ qbeprint1:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb23
 .Lbb22:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb23:
@@ -296,8 +296,8 @@ qbeprint2:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb32
 .Lbb31:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb32:
@@ -315,8 +315,8 @@ qbeprint2:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb36
 .Lbb35:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb36:
@@ -420,8 +420,8 @@ qbeprint3:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb45
 .Lbb44:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb45:
@@ -439,8 +439,8 @@ qbeprint3:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb49
 .Lbb48:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb49:
@@ -545,8 +545,8 @@ qbeprint4:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb58
 .Lbb57:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb58:
@@ -564,8 +564,8 @@ qbeprint4:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb62
 .Lbb61:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb62:
@@ -669,8 +669,8 @@ qbeprint5:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb71
 .Lbb70:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb71:
@@ -688,8 +688,8 @@ qbeprint5:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb75
 .Lbb74:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb75:
@@ -795,8 +795,8 @@ qbeprint6:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb84
 .Lbb83:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb84:
@@ -814,8 +814,8 @@ qbeprint6:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb88
 .Lbb87:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb88:
@@ -922,8 +922,8 @@ qbeprint7:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb97
 .Lbb96:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb97:
@@ -941,8 +941,8 @@ qbeprint7:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb101
 .Lbb100:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb101:

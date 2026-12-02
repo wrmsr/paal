@@ -57,6 +57,7 @@ def lea_adds(fn: Fn) -> int:
     add = O.add
     sub = O.sub
     shl = O.shl
+    mul = O.mul
     and_ = O.and_
     copy = O.copy
     xcmp = O.xcmp
@@ -93,6 +94,21 @@ def lea_adds(fn: Fn) -> int:
                         c = con[rc.val]
                         if c.type == CBITS and 0 <= c.bits <= 0x7FFFFFFF:
                             i.cls = KW
+                            n += 1
+
+                read = False
+
+            elif op == mul:
+                if not read and kbase(i.cls) == 0 and is_reg(i.to):
+                    a0, a1 = i.arg
+                    if a0.type == RCON:
+                        a0, a1 = a1, a0
+                    if a0.type == RTMP and is_reg(a0) and a0.val != RSP and a1.type == RCON:
+                        c = con[a1.val]
+                        if c.type == CBITS and c.bits in (3, 5, 9):
+                            mem.append(Addr(Con(), a0, a0, c.bits - 1))
+                            i.op = O.addr
+                            i.arg = [MEM(len(mem) - 1), R]
                             n += 1
 
                 read = False

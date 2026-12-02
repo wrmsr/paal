@@ -377,6 +377,8 @@ def copyref(
 
 
 def _phieq(pa: Phi, pb: Phi) -> bool:
+    if pa.cls != pb.cls:
+        return False
     check(pa.narg == pb.narg)
     for n in range(pa.narg):
         r = phiarg(pb, pa.blk[n])
@@ -413,7 +415,13 @@ def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
 
     # can be replaced by a dominating jnz arg
     d = nn(b.idom)
-    if p.narg != 2 or d.jmp.type != J.jnz or not _isw1(fn, d.jmp.arg):
+    if (
+            p.narg != 2
+            or d.jmp.type != J.jnz
+            or kbase(p.cls) != 0
+            or _narrower(fn, d.jmp.arg, p.cls)
+            or not _isw1(fn, d.jmp.arg)
+    ):
         return R
 
     s: list[Blk | None] = [None, None]

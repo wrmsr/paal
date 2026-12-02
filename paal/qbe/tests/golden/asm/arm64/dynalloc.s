@@ -18,10 +18,7 @@ f:
 	bl	g
 	movz	x0, #42
 	movk	x0, #0x2a, lsl #32
-	str	x0, [x29, 16]
-	movz	x0, #42
-	movk	x0, #0x2a, lsl #32
-	str	x0, [x29, 24]
+	stp	x0, x0, [x29, #16]
 	mov	w0, w19
 	ldr	x19, [x29, 40]
 	ldp	x29, x30, [sp], 48

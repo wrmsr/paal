@@ -8,8 +8,7 @@ main:
 	movl $5, 4(%rsp)
 	leaq 0(%rsp), %rax
 Lbb1:
-	movl (%rax), %eax
-	cmpl $5, %eax
+	cmpl $5, (%rax)
 	leaq 4(%rsp), %rax
 	jnz Lbb1
 	xorl %eax, %eax

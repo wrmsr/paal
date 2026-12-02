@@ -745,6 +745,7 @@ class Fn:
     rpo: list[Blk] = dc.field(default_factory=list)
     reg: int = 0  # bits
     slot: int = 0
+    first_spill_slot: int = -1
     salign: int = 0
     vararg: bool = False
     dynalloc: bool = False

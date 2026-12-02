@@ -24,8 +24,7 @@ main:
 	subq $16, %rsp
 	callq func
 	movq %rax, -8(%rbp)
-	movl -4(%rbp), %eax
-	cmpl $1, %eax
+	cmpl $1, -4(%rbp)
 	jz .Lbb3
 	callq abort
 .Lbb3:

@@ -185,6 +185,8 @@ class _Gcm:
 
         while curb is not earlyb:
             curb = nn(curb.idom)
+            if bestb.name.endswith('.cold') and not curb.name.endswith('.cold'):
+                continue
             if curb.loop < bestb.loop:
                 bestb = curb
 

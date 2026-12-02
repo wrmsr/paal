@@ -25,9 +25,8 @@ f:
 	call g
 	li t0, 180388626474
 	sd t0, -16(fp)
-	add t0, fp, -16
-	add t1, t0, 8
-	li t0, 180388626474
+	add t1, fp, -16
+	add t1, t1, 8
 	sd t0, 0(t1)
 	mv a0, s1
 	ld s1, 0(sp)

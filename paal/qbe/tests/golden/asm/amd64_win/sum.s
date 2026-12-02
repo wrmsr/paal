@@ -10,8 +10,7 @@ Lbb1:
 	jle Lbb3
 	subl $1, %edx
 	movslq %edx, %rsi
-	movl (%rcx, %rsi, 4), %esi
-	addl %esi, %eax
+	addl (%rcx, %rsi, 4), %eax
 	jmp Lbb1
 Lbb3:
 	popq %rsi

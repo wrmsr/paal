@@ -12,11 +12,13 @@ f:
 	testl %eax, %eax
 	jnz .Lbb4
 	subq $1, %rcx
+	testl %ecx, %ecx
 	jz .Lbb6
 	movq %rdi, %rcx
 	jmp .Lbb1
 .Lbb4:
 	subq $1, %rcx
+	testl %ecx, %ecx
 	jz .Lbb6
 	movq %rdi, %rcx
 	jmp .Lbb1

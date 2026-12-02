@@ -10,53 +10,44 @@ chk:
 	pushq %rsi
 	pushq %rdi
 	movslq %ecx, %rdi
-	shlq $3, %rdi
 	movslq %edx, %r8
-	shlq $2, %r8
 	xorl %esi, %esi
 	xorl %eax, %eax
 Lbb1:
 	movl glo1(%rip), %ebx
 	cmpl %ebx, %esi
 	jge Lbb11
-	movq glo3(%rip), %r10
-	movq (%r10, %rdi, 1), %r11
-	movslq %esi, %r9
-	movl (%r11, %r9, 4), %r11d
-	addl %r11d, %eax
-	movq (%r10, %r9, 8), %r9
-	movl (%r9, %r8, 1), %r9d
-	addl %r9d, %eax
+	movq glo3(%rip), %r9
+	movq (%r9, %rdi, 8), %r11
+	movslq %esi, %r10
+	addl (%r11, %r10, 4), %eax
+	movq (%r9, %r10, 8), %r10
+	addl (%r10, %r8, 4), %eax
 	leal (%rcx, %rsi, 1), %r11d
 	cmpl %ebx, %r11d
 	setl %r12b
 	movzbl %r12b, %r12d
-	leal (%rdx, %rsi, 1), %r9d
-	cmpl %ebx, %r9d
-	setl %r14b
-	movzbl %r14b, %r14d
+	leal (%rdx, %rsi, 1), %r10d
+	cmpl %ebx, %r10d
+	setl %r13b
+	movzbl %r13b, %r13d
 	movslq %r11d, %r11
-	shlq $3, %r11
-	movslq %r9d, %r13
-	shlq $2, %r13
-	testl %r12d, %r14d
+	movslq %r10d, %r14
+	testl %r12d, %r13d
 	jz Lbb4
-	movq (%r10, %r11, 1), %r9
-	movl (%r9, %r13, 1), %r9d
-	addl %r9d, %eax
+	movq (%r9, %r11, 8), %r10
+	addl (%r10, %r14, 4), %eax
 Lbb4:
-	movl %edx, %r9d
-	subl %esi, %r9d
-	testl %r9d, %r9d
+	movl %edx, %r10d
+	subl %esi, %r10d
+	testl %r10d, %r10d
 	setge %bl
 	movzbl %bl, %ebx
-	movslq %r9d, %r9
-	shlq $2, %r9
+	movslq %r10d, %r10
 	testl %r12d, %ebx
 	jz Lbb6
-	movq (%r10, %r11, 1), %r11
-	movl (%r11, %r9, 1), %r11d
-	addl %r11d, %eax
+	movq (%r9, %r11, 8), %r11
+	addl (%r11, %r10, 4), %eax
 Lbb6:
 	movl %ecx, %r11d
 	subl %esi, %r11d
@@ -64,18 +55,15 @@ Lbb6:
 	setge %r12b
 	movzbl %r12b, %r12d
 	movslq %r11d, %r11
-	shlq $3, %r11
-	testl %r14d, %r12d
+	testl %r13d, %r12d
 	jz Lbb8
-	movq (%r10, %r11, 1), %r14
-	movl (%r13, %r14, 1), %r13d
-	addl %r13d, %eax
+	movq (%r9, %r11, 8), %r13
+	addl (%r13, %r14, 4), %eax
 Lbb8:
 	testl %ebx, %r12d
 	jz Lbb10
-	movq (%r10, %r11, 1), %r10
-	movl (%r9, %r10, 1), %r9d
-	addl %r9d, %eax
+	movq (%r9, %r11, 8), %r9
+	addl (%r9, %r10, 4), %eax
 Lbb10:
 	addl $1, %esi
 	jmp Lbb1
@@ -107,7 +95,6 @@ go:
 	cmpl %eax, %esi
 	jz Lbb19
 	movslq %esi, %rdi
-	shlq $2, %rdi
 	leal 1(%rsi), %r12d
 	xorl %ebx, %ebx
 Lbb14:
@@ -124,18 +111,18 @@ Lbb14:
 	movq glo3(%rip), %rax
 	movslq %ebx, %r13
 	movq (%rax, %r13, 8), %rcx
-	movl (%rcx, %rdi, 1), %eax
+	movl (%rcx, %rdi, 4), %eax
 	addl $1, %eax
-	movl %eax, (%rcx, %rdi, 1)
+	movl %eax, (%rcx, %rdi, 4)
 	subq $32, %rsp
 	movl %r12d, %ecx
 	callq go
 	subq $-32, %rsp
 	movq glo3(%rip), %rax
 	movq (%rax, %r13, 8), %rcx
-	movl (%rdi, %rcx, 1), %eax
+	movl (%rcx, %rdi, 4), %eax
 	subl $1, %eax
-	movl %eax, (%rdi, %rcx, 1)
+	movl %eax, (%rcx, %rdi, 4)
 Lbb17:
 	addl $1, %ebx
 	jmp Lbb14

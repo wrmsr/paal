@@ -32,8 +32,7 @@ main:
 	leaq -24(%rbp), %rcx
 	callq func
 	subq $-32, %rsp
-	movq 16(%rax), %rax
-	cmpq $2, %rax
+	cmpq $2, 16(%rax)
 	jz Lbb3
 	subq $32, %rsp
 	callq abort

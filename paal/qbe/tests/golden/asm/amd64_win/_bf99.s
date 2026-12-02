@@ -1115,8 +1115,7 @@ Lbb192:
 	addq $13, %rcx
 	movq %rcx, (%rax)
 Lbb193:
-	movq (%rax), %rcx
-	testl %ecx, %ecx
+	cmpl $0, (%rax)
 	jz Lbb195
 	addq $-8, %rax
 	jmp Lbb193
@@ -1132,8 +1131,7 @@ Lbb197:
 	testl %eax, %eax
 	jz Lbb213
 Lbb198:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb200
 	addq $8, %rsi
 	jmp Lbb198
@@ -1149,8 +1147,7 @@ Lbb200:
 	callq putchar
 	subq $-32, %rsp
 Lbb201:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb203
 	addq $-8, %rsi
 	jmp Lbb201
@@ -1282,8 +1279,7 @@ Lbb203:
 	callq putchar
 	subq $-32, %rsp
 Lbb204:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb206
 	addq $-8, %rsi
 	jmp Lbb204
@@ -1499,8 +1495,7 @@ Lbb206:
 	callq putchar
 	subq $-32, %rsp
 Lbb207:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb209
 	addq $-8, %rsi
 	jmp Lbb207
@@ -1631,8 +1626,7 @@ Lbb209:
 	callq putchar
 	subq $-32, %rsp
 Lbb210:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb212
 	addq $-8, %rsi
 	jmp Lbb210
@@ -1654,8 +1648,7 @@ Lbb213:
 	addq $-1, %rcx
 	movq %rcx, -16(%rsi)
 Lbb214:
-	movq (%rax), %rcx
-	testl %ecx, %ecx
+	cmpl $0, (%rax)
 	jz Lbb216
 	addq $8, %rax
 	jmp Lbb214
@@ -1666,8 +1659,7 @@ Lbb216:
 	callq putchar
 	subq $-32, %rsp
 Lbb217:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb219
 	addq $-8, %rsi
 	jmp Lbb217
@@ -1795,8 +1787,7 @@ Lbb219:
 	callq putchar
 	subq $-32, %rsp
 Lbb220:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb222
 	addq $-8, %rsi
 	jmp Lbb220
@@ -1817,8 +1808,7 @@ Lbb224:
 	testl %eax, %eax
 	jz Lbb240
 Lbb225:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb227
 	addq $8, %rsi
 	jmp Lbb225
@@ -1834,8 +1824,7 @@ Lbb227:
 	callq putchar
 	subq $-32, %rsp
 Lbb228:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb230
 	addq $-8, %rsi
 	jmp Lbb228
@@ -1963,8 +1952,7 @@ Lbb230:
 	callq putchar
 	subq $-32, %rsp
 Lbb231:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb233
 	addq $-8, %rsi
 	jmp Lbb231
@@ -2176,8 +2164,7 @@ Lbb233:
 	callq putchar
 	subq $-32, %rsp
 Lbb234:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb236
 	addq $-8, %rsi
 	jmp Lbb234
@@ -2303,8 +2290,7 @@ Lbb236:
 	callq putchar
 	subq $-32, %rsp
 Lbb237:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb239
 	addq $-8, %rsi
 	jmp Lbb237
@@ -2319,8 +2305,7 @@ Lbb240:
 	addq $1, %rax
 	movq %rax, (%rsi)
 Lbb241:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb243
 	addq $8, %rsi
 	jmp Lbb241
@@ -2332,8 +2317,7 @@ Lbb243:
 	callq putchar
 	subq $-32, %rsp
 Lbb244:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb246
 	addq $-8, %rsi
 	jmp Lbb244
@@ -2457,8 +2441,7 @@ Lbb246:
 	callq putchar
 	subq $-32, %rsp
 Lbb247:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb249
 	addq $8, %rsi
 	jmp Lbb247
@@ -2474,8 +2457,7 @@ Lbb249:
 	callq putchar
 	subq $-32, %rsp
 Lbb250:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb252
 	addq $-8, %rsi
 	jmp Lbb250
@@ -2599,8 +2581,7 @@ Lbb252:
 	callq putchar
 	subq $-32, %rsp
 Lbb253:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb255
 	addq $-8, %rsi
 	jmp Lbb253
@@ -2808,8 +2789,7 @@ Lbb255:
 	callq putchar
 	subq $-32, %rsp
 Lbb256:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb258
 	addq $8, %rsi
 	jmp Lbb256
@@ -2829,8 +2809,7 @@ Lbb258:
 	callq putchar
 	subq $-32, %rsp
 Lbb259:
-	movq (%rsi), %rax
-	testl %eax, %eax
+	cmpl $0, (%rsi)
 	jz Lbb261
 	addq $-8, %rsi
 	jmp Lbb259

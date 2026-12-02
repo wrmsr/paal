@@ -34,8 +34,8 @@ f:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb3
 .Lbb2:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $8, %ecx
 	movl %ecx, -208(%rbp)
 .Lbb3:
@@ -47,8 +47,8 @@ f:
 	movq %rcx, -200(%rbp)
 	jmp .Lbb6
 .Lbb5:
-	movq -192(%rbp), %rax
-	addq %rcx, %rax
+	movq %rcx, %rax
+	addq -192(%rbp), %rax
 	addl $16, %ecx
 	movl %ecx, -204(%rbp)
 .Lbb6:

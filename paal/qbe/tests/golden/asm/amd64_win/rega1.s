@@ -11,11 +11,13 @@ Lbb1:
 	testl %eax, %eax
 	jnz Lbb4
 	subq $1, %rdx
+	testl %edx, %edx
 	jz Lbb6
 	movq %rcx, %rdx
 	jmp Lbb1
 Lbb4:
 	subq $1, %rdx
+	testl %edx, %edx
 	jz Lbb6
 	movq %rcx, %rdx
 	jmp Lbb1

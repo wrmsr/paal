@@ -24,14 +24,13 @@ Lbb3:
 	shrl $1, %ecx
 	jmp Lbb3
 Lbb7:
-	imull $3, %ecx, %ecx
+	leal (%rcx, %rcx, 2), %ecx
 	addl $1, %ecx
 	jmp Lbb3
 Lbb8:
 	xchgl %ecx, %edx
 	movslq %edx, %rdx
-	movl 0(%rsp, %rdx, 4), %edx
-	addl %edx, %eax
+	addl 0(%rsp, %rdx, 4), %eax
 	jmp Lbb10
 Lbb9:
 	movl %edx, %ecx

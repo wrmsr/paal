@@ -7,8 +7,7 @@ sum:
 	movq %rdi, 0(%rsp)
 	movq %xmm0, 8(%rsp)
 	movss 0(%rsp), %xmm0
-	movss 8(%rsp), %xmm1
-	addss %xmm1, %xmm0
+	addss 8(%rsp), %xmm0
 	addq $16, %rsp
 	ret
 .type sum, @function

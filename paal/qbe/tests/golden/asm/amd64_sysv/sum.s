@@ -10,8 +10,7 @@ sum:
 	jle .Lbb3
 	subl $1, %esi
 	movslq %esi, %rcx
-	movl (%rdi, %rcx, 4), %ecx
-	addl %ecx, %eax
+	addl (%rdi, %rcx, 4), %eax
 	jmp .Lbb1
 .Lbb3:
 	ret

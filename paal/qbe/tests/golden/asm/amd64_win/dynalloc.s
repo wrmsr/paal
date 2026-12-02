@@ -19,7 +19,6 @@ f:
 	subq $-32, %rsp
 	movq $180388626474, %rax
 	movq %rax, -16(%rbp)
-	movq $180388626474, %rax
 	movq %rax, -8(%rbp)
 	movl %esi, %eax
 	popq %rsi

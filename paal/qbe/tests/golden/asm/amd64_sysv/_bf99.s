@@ -1178,8 +1178,7 @@ main:
 	movq %rcx, (%rax)
 .p2align 4
 .Lbb193:
-	movq (%rax), %rcx
-	testl %ecx, %ecx
+	cmpl $0, (%rax)
 	jz .Lbb195
 	addq $-8, %rax
 	jmp .Lbb193
@@ -1198,8 +1197,7 @@ main:
 	jz .Lbb213
 .p2align 4
 .Lbb198:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb200
 	addq $8, %rbx
 	jmp .Lbb198
@@ -1212,8 +1210,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb201:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb203
 	addq $-8, %rbx
 	jmp .Lbb201
@@ -1284,8 +1281,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb204:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb206
 	addq $-8, %rbx
 	jmp .Lbb204
@@ -1398,8 +1394,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb207:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb209
 	addq $-8, %rbx
 	jmp .Lbb207
@@ -1471,8 +1466,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb210:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb212
 	addq $-8, %rbx
 	jmp .Lbb210
@@ -1495,8 +1489,7 @@ main:
 	movq %rcx, -16(%rbx)
 .p2align 4
 .Lbb214:
-	movq (%rax), %rcx
-	testl %ecx, %ecx
+	cmpl $0, (%rax)
 	jz .Lbb216
 	addq $8, %rax
 	jmp .Lbb214
@@ -1506,8 +1499,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb217:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb219
 	addq $-8, %rbx
 	jmp .Lbb217
@@ -1576,8 +1568,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb220:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb222
 	addq $-8, %rbx
 	jmp .Lbb220
@@ -1600,8 +1591,7 @@ main:
 	jz .Lbb240
 .p2align 4
 .Lbb225:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb227
 	addq $8, %rbx
 	jmp .Lbb225
@@ -1614,8 +1604,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb228:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb230
 	addq $-8, %rbx
 	jmp .Lbb228
@@ -1684,8 +1673,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb231:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb233
 	addq $-8, %rbx
 	jmp .Lbb231
@@ -1796,8 +1784,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb234:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb236
 	addq $-8, %rbx
 	jmp .Lbb234
@@ -1866,8 +1853,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb237:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb239
 	addq $-8, %rbx
 	jmp .Lbb237
@@ -1883,8 +1869,7 @@ main:
 	movq %rax, (%rbx)
 .p2align 4
 .Lbb241:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb243
 	addq $8, %rbx
 	jmp .Lbb241
@@ -1895,8 +1880,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb244:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb246
 	addq $-8, %rbx
 	jmp .Lbb244
@@ -1963,8 +1947,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb247:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb249
 	addq $8, %rbx
 	jmp .Lbb247
@@ -1977,8 +1960,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb250:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb252
 	addq $-8, %rbx
 	jmp .Lbb250
@@ -2045,8 +2027,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb253:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb255
 	addq $-8, %rbx
 	jmp .Lbb253
@@ -2155,8 +2136,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb256:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb258
 	addq $8, %rbx
 	jmp .Lbb256
@@ -2171,8 +2151,7 @@ main:
 	callq putchar
 .p2align 4
 .Lbb259:
-	movq (%rbx), %rax
-	testl %eax, %eax
+	cmpl $0, (%rbx)
 	jz .Lbb261
 	addq $-8, %rbx
 	jmp .Lbb259

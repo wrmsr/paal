@@ -443,11 +443,10 @@ class _Rega:
             rs[i - 1] = r
             i -= 1
 
-    def _carve(self, b: Blk) -> tuple[int, int]:
-        """Sort key to peel loop nests from inside out (qbe's carve qsort comparator)."""
+    def _carve(self, b: Blk) -> tuple[bool, int, int]:
+        """Sort key to peel hot loop nests inside out before `.cold` blocks so cold hints don't pollute hot code."""
 
-        # TODO, evaluate if this order is really better than the simple postorder
-        return (-b.loop, -b.id)
+        return (b.name.endswith('.cold'), -b.loop, -b.id)
 
     def _seed(self, b: Blk, cur: _RMap, beg: list[_RMap], done: list[bool]) -> None:
         """
@@ -493,15 +492,6 @@ class _Rega:
                     self._radd(cur, t, r)
                     tmp[t].visit = r
 
-    def _prio2(self, t1: int, t2: int) -> int:
-        """Comparison to order temporaries for allocation at the end of blocks."""
-
-        if (self._tmp[t1].visit ^ self._tmp[t2].visit) < 0:  # != signs
-            return +1 if self._tmp[t1].visit != -1 else -1
-        if (self._hint(t1) ^ self._hint(t2)) < 0:
-            return +1 if self._hint(t1) != -1 else -1
-        return self._tmp[t1].cost - self._tmp[t2].cost
-
     def rega(self, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
         """Register allocation; depends on rpo, phi, cost, (and obviously spill)."""
 
@@ -531,6 +521,12 @@ class _Rega:
             self._sethint(i.to.val, i.arg[0].val)
 
         # 2. assign registers
+        tmp = self._tmp
+        hint = self._hint
+
+        def prio2_key(t: int) -> tuple[bool, bool, int]:
+            return (tmp[t].visit == -1, hint(t) == -1, -tmp[t].cost)
+
         for b in blk:
             n = b.id
             self._loop = b.loop
@@ -538,19 +534,56 @@ class _Rega:
             cur.rt = [0] * TMP0
             cur.w = [0] * TMP0
             cur.rmask = 0
-            rl: list[int] = []
-            for t in b.out.iter_from(TMP0):
-                j = len(rl)
-                rl.append(t)
-                while j > 0 and self._prio2(t, rl[j - 1]) > 0:
-                    rl[j] = rl[j - 1]
-                    rl[j - 1] = t
-                    j -= 1
+            rl = list(b.out.iter_from(TMP0))
+            if len(rl) > 1:
+                rl.sort(key=prio2_key)
 
             for r in b.out:
                 if r >= TMP0:
                     break
                 self._radd(cur, r, r)
+
+            if b.name.endswith('.cold') and b.npred > 0:
+                # All hot blocks are already allocated; seed visit from already-allocated predecessors so
+                # `.cold` blocks keep incoming values in their hot registers and avoid hot->cold edge-copy blocks.
+                hot_preds = [p for p in b.pred if done[p.id] and not p.name.endswith('.cold')]
+                preds_done = hot_preds or [p for p in b.pred if done[p.id]]
+                if len(preds_done) == 1:
+                    for t_p, r_p in end[preds_done[0].id].tr.items():
+                        if t_p >= TMP0:
+                            self._tmp[t_p].visit = r_p
+                elif preds_done:
+                    # Majority vote per temp across done predecessors.
+                    votes: dict[int, dict[int, int]] = {}
+                    for pb in preds_done:
+                        for t_p, r_p in end[pb.id].tr.items():
+                            if t_p >= TMP0:
+                                vt = votes.get(t_p)
+                                if vt is None:
+                                    votes[t_p] = {r_p: 1}
+                                else:
+                                    vt[r_p] = vt.get(r_p, 0) + 1
+                    for t_p, vt in votes.items():
+                        self._tmp[t_p].visit = max(vt, key=vt.__getitem__)
+            elif b.npred > 1:
+                # For loop headers whose back-edge predecessor is already allocated (inner-out carve order),
+                # seed visit from the back-edge before `_seed` so loop-carried values avoid back-edge copies.
+                back = next((p for p in b.pred if p.id >= b.id and done[p.id] and not p.name.endswith('.cold')), None)
+                if back is not None:
+                    bm = end[back.id].tr
+                    for t_p, r_p in bm.items():
+                        if t_p >= TMP0:
+                            self._tmp[t_p].visit = r_p
+                    p_phi = b.phi
+                    while p_phi is not None:
+                        if rtype(p_phi.to) == RTMP and p_phi.to.val >= TMP0:
+                            for u in range(p_phi.narg):
+                                if p_phi.blk[u] is back:
+                                    src = p_phi.arg[u]
+                                    if rtype(src) == RTMP and (r_p := bm.get(src.val, -1)) != -1:
+                                        self._tmp[p_phi.to.val].visit = r_p
+                                    break
+                        p_phi = p_phi.link
 
             self._seed(b, cur, beg, done)
             for t in rl:
@@ -866,30 +899,52 @@ class _Rega:
 
             ra: list[_RefSlot] = []
             nr = 0
-            for x in range(2):
-                a = arg[x]
-                rt = a.type
-                if rt == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
-                    m = mem[a.val]
-                    if m.base.type == RTMP and m.base.val != 0:
-                        self._insert(_RefSlot(m, 'base'), ra, nr)
-                        nr += 1
-
-                    if m.index.type == RTMP and m.index.val != 0:
-                        self._insert(_RefSlot(m, 'index'), ra, nr)
-                        nr += 1
-
-                elif rt == RTMP and a.val != 0:
-                    self._insert(_RefSlot(i, x), ra, nr)
+            need_disjoint = rf != -1 and self._two_addr and arg[1].type == RMEM
+            if need_disjoint:
+                if arg[0].type == RTMP and arg[0].val != 0:
+                    arg[0] = self._ralloc(cur, arg[0].val)
+                need_disjoint = not req(arg[0], TMP(rf))
+                m = mem[arg[1].val]
+                if m.base.type == RTMP and m.base.val != 0:
+                    self._insert(_RefSlot(m, 'base'), ra, nr)
                     nr += 1
+                if m.index.type == RTMP and m.index.val != 0:
+                    self._insert(_RefSlot(m, 'index'), ra, nr)
+                    nr += 1
+                if need_disjoint:
+                    cur.rmask |= bit(rf)
+                try:
+                    for x in range(nr):
+                        ra[x].set(self._ralloc(cur, ra[x].get().val))
+                finally:
+                    if need_disjoint:
+                        cur.rmask &= ~bit(rf)
+            else:
+                for x in range(2):
+                    a = arg[x]
+                    rt = a.type
+                    if rt == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
+                        m = mem[a.val]
+                        if m.base.type == RTMP and m.base.val != 0:
+                            self._insert(_RefSlot(m, 'base'), ra, nr)
+                            nr += 1
 
-            for x in range(nr):
-                ra[x].set(self._ralloc(cur, ra[x].get().val))
+                        if m.index.type == RTMP and m.index.val != 0:
+                            self._insert(_RefSlot(m, 'index'), ra, nr)
+                            nr += 1
+
+                    elif rt == RTMP and a.val != 0:
+                        self._insert(_RefSlot(i, x), ra, nr)
+                        nr += 1
+
+                for x in range(nr):
+                    ra[x].set(self._ralloc(cur, ra[x].get().val))
+
             if op == copy and req(i.to, arg[0]):
                 ctx.curi += 1
 
             # try to change the register of a hinted temporary if rf is available
-            if rf != -1 and (t := cur.w[rf]) != 0:
+            if not need_disjoint and rf != -1 and (t := cur.w[rf]) != 0:
                 if not ((cur.rmask >> rf) & 1) and self._hint(t) == rf and (rt2 := self._rfree(cur, t)) != -1:
                     self._tmp[t].visit = -1
                     self._ralloc(cur, t)

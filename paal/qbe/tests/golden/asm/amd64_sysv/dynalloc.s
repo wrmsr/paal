@@ -19,7 +19,6 @@ f:
 	callq g
 	movq $180388626474, %rax
 	movq %rax, -16(%rbp)
-	movq $180388626474, %rax
 	movq %rax, -8(%rbp)
 	movl %ebx, %eax
 	popq %rbx

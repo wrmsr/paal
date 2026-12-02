@@ -9,8 +9,7 @@ main:
 	leaq 0(%rsp), %rax
 .p2align 4
 .Lbb1:
-	movl (%rax), %eax
-	cmpl $5, %eax
+	cmpl $5, (%rax)
 	leaq 4(%rsp), %rax
 	jnz .Lbb1
 	xorl %eax, %eax
