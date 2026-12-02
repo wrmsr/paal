@@ -1,4 +1,3 @@
-# ruff: noqa: UP037 UP045
 import dataclasses as dc
 import typing as ta
 
@@ -25,7 +24,7 @@ class Args:
     def __bool__(self) -> bool:
         return bool(self.args) or bool(self.kwargs)
 
-    def update(self, *args: ta.Any, **kwargs: ta.Any) -> 'Args':
+    def update(self, *args: ta.Any, **kwargs: ta.Any) -> Args:
         return Args(
             *self.args,
             *args,
@@ -35,13 +34,13 @@ class Args:
             },
         )
 
-    def map(self, fn: ta.Callable[[ta.Any], ta.Any]) -> 'Args':
+    def map(self, fn: ta.Callable[[ta.Any], ta.Any]) -> Args:
         return Args(
             *[fn(a) for a in self.args],
             **{k: fn(v) for k, v in self.kwargs.items()},
         )
 
-    def map_maybe(self, fn: ta.Callable[[ta.Any], Maybe[ta.Any]]) -> 'Args':
+    def map_maybe(self, fn: ta.Callable[[ta.Any], Maybe[ta.Any]]) -> Args:
         return Args(
             *[n.must() for a in self.args if (n := fn(a)).present],
             **{k: n.must() for k, v in self.kwargs.items() if (n := fn(v)).present},
@@ -51,13 +50,13 @@ class Args:
         return fn(*self.args, **self.kwargs)
 
     @staticmethod
-    def call(fn: ta.Callable[..., T], args: ta.Optional['Args']) -> T:
+    def call(fn: ta.Callable[..., T], args: Args | None) -> T:
         if args is not None:
             return args(fn)
         else:
             return fn()
 
-    EMPTY: ta.ClassVar['Args']
+    EMPTY: ta.ClassVar[Args]
 
 
 Args.EMPTY = Args()

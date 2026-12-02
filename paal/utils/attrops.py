@@ -1,4 +1,4 @@
-# ruff: noqa: UP006 UP007 UP037 UP045
+# ruff: noqa: UP007
 """
 TODO:
  - dotted paths!
@@ -26,10 +26,10 @@ class AttrOps(ta.Generic[T]):
                 self,
                 name: str,
                 *,
-                display: ta.Optional[str] = None,
+                display: str | None = None,
 
                 repr: bool = True,  # noqa
-                repr_fn: ta.Optional[ta.Callable[[ta.Any], ta.Optional[str]]] = None,
+                repr_fn: ta.Callable[[ta.Any], str | None] | None = None,
 
                 hash: bool = True,  # noqa
                 eq: bool = True,
@@ -54,12 +54,12 @@ class AttrOps(ta.Generic[T]):
         def of(
                 cls,
                 o: ta.Union[
-                    'AttrOps.Attr',
+                    AttrOps.Attr,
                     str,
-                    ta.Tuple[str, ta.Union[str, ta.Mapping[str, ta.Any]]],
+                    tuple[str, str | ta.Mapping[str, ta.Any]],
                     ta.Mapping[str, ta.Any],
                 ],
-        ) -> 'AttrOps.Attr':
+        ) -> AttrOps.Attr:
             if isinstance(o, AttrOps.Attr):
                 return o
             elif isinstance(o, str):
@@ -96,11 +96,11 @@ class AttrOps(ta.Generic[T]):
             return self._eq
 
     @staticmethod
-    def opt_repr(o: ta.Any) -> ta.Optional[str]:
+    def opt_repr(o: ta.Any) -> str | None:
         return repr(o) if o is not None else None
 
     @staticmethod
-    def truthy_repr(o: ta.Any) -> ta.Optional[str]:
+    def truthy_repr(o: ta.Any) -> str | None:
         return repr(o) if o else None
 
     #
@@ -110,7 +110,7 @@ class AttrOps(ta.Generic[T]):
             self,
             *attrs: ta.Sequence[ta.Union[
                 str,
-                ta.Tuple[str, ta.Union[str, ta.Mapping[str, ta.Any]]],
+                tuple[str, str | ta.Mapping[str, ta.Any]],
                 ta.Mapping[str, ta.Any],
                 Attr,
             ]],
@@ -119,10 +119,10 @@ class AttrOps(ta.Generic[T]):
             use_qualname: bool = False,
             with_id: bool = False,
             terse: bool = False,
-            repr_filter: ta.Optional[ta.Callable[[ta.Any], bool]] = None,
+            repr_filter: ta.Callable[[ta.Any], bool] | None = None,
             recursive: bool = False,
 
-            cache_hash: ta.Union[bool, str] = False,
+            cache_hash: bool | str = False,
             subtypes_eq: bool = False,
     ) -> None:
         ...
@@ -130,9 +130,9 @@ class AttrOps(ta.Generic[T]):
     @ta.overload
     def __init__(
             self,
-            attrs_fn: ta.Callable[[T], ta.Tuple[ta.Union[
+            attrs_fn: ta.Callable[[T], tuple[ta.Union[
                 ta.Any,
-                ta.Tuple[ta.Any, ta.Union[str, ta.Mapping[str, ta.Any]]],
+                tuple[ta.Any, str | ta.Mapping[str, ta.Any]],
                 Attr,
             ], ...]],
             /,
@@ -142,10 +142,10 @@ class AttrOps(ta.Generic[T]):
             use_qualname: bool = False,
             with_id: bool = False,
             terse: bool = False,
-            repr_filter: ta.Optional[ta.Callable[[ta.Any], bool]] = None,
+            repr_filter: ta.Callable[[ta.Any], bool] | None = None,
             recursive: bool = False,
 
-            cache_hash: ta.Union[bool, str] = False,
+            cache_hash: bool | str = False,
             subtypes_eq: bool = False,
     ) -> None:
         ...
@@ -173,10 +173,10 @@ class AttrOps(ta.Generic[T]):
         self._use_qualname: bool = use_qualname
         self._with_id: bool = with_id
         self._terse: bool = terse
-        self._repr_filter: ta.Optional[ta.Callable[[ta.Any], bool]] = repr_filter
+        self._repr_filter: ta.Callable[[ta.Any], bool] | None = repr_filter
         self._recursive: bool = recursive
 
-        self._cache_hash: ta.Union[bool, str] = cache_hash
+        self._cache_hash: bool | str = cache_hash
         self._subtypes_eq: bool = subtypes_eq
 
     @property
@@ -209,7 +209,7 @@ class AttrOps(ta.Generic[T]):
             yield from rec(parent)
             yield attr
 
-        attrs: ta.List[AttrOps.Attr] = []
+        attrs: list[AttrOps.Attr] = []
         for o in raw:
             if isinstance(o, (AttrOps.Attr, ta.Mapping)):
                 attrs.append(AttrOps.Attr.of(o))
@@ -248,7 +248,7 @@ class AttrOps(ta.Generic[T]):
             pass
 
         def _repr(o: T) -> str:
-            vs: ta.List[str] = []
+            vs: list[str] = []
             for a in self._attrs:
                 if not a._repr:  # noqa
                     continue
@@ -336,16 +336,16 @@ class AttrOps(ta.Generic[T]):
 
     #
 
-    _eq: ta.Callable[[T, ta.Any], ta.Union[bool, 'types.NotImplementedType']]
+    _eq: ta.Callable[[T, ta.Any], bool | types.NotImplementedType]
 
     @property
-    def eq(self) -> ta.Callable[[T, ta.Any], ta.Union[bool, 'types.NotImplementedType']]:
+    def eq(self) -> ta.Callable[[T, ta.Any], bool | types.NotImplementedType]:
         try:
             return self._eq
         except AttributeError:
             pass
 
-        def _eq(o: T, x: ta.Any) -> 'ta.Union[bool, types.NotImplementedType]':
+        def _eq(o: T, x: ta.Any) -> bool | types.NotImplementedType:
             if self._subtypes_eq:
                 if not isinstance(x, type(o)):
                     return NotImplemented
@@ -363,19 +363,19 @@ class AttrOps(ta.Generic[T]):
         return _eq
 
     @property
-    def hash_eq(self) -> ta.Tuple[
+    def hash_eq(self) -> tuple[
         ta.Callable[[T], int],
-        ta.Callable[[T, ta.Any], ta.Union[bool, 'types.NotImplementedType']],
+        ta.Callable[[T, ta.Any], bool | types.NotImplementedType],
     ]:
         return (self.hash, self.eq)
 
     #
 
     @property
-    def repr_hash_eq(self) -> ta.Tuple[
+    def repr_hash_eq(self) -> tuple[
         ta.Callable[[T], str],
         ta.Callable[[T], int],
-        ta.Callable[[T, ta.Any], ta.Union[bool, 'types.NotImplementedType']],
+        ta.Callable[[T, ta.Any], bool | types.NotImplementedType],
     ]:
         return (self.repr, self.hash, self.eq)
 
@@ -389,10 +389,10 @@ class AttrOps(ta.Generic[T]):
             self,
             locals_dct: ta.MutableMapping[str, ta.Any],
             *,
-            repr: ta.Union[bool, ta.Type[NOT_SET]] = NOT_SET,  # noqa
-            hash: ta.Union[bool, ta.Type[NOT_SET]] = NOT_SET,  # noqa
-            eq: ta.Union[bool, ta.Type[NOT_SET]] = NOT_SET,
-    ) -> 'AttrOps[T]':
+            repr: bool | type[NOT_SET] = NOT_SET,  # noqa
+            hash: bool | type[NOT_SET] = NOT_SET,  # noqa
+            eq: bool | type[NOT_SET] = NOT_SET,
+    ) -> AttrOps[T]:
         if all(a is self.NOT_SET for a in (repr, hash, eq)):
             repr = hash = eq = True  # noqa
         if repr is not self.NOT_SET and repr:

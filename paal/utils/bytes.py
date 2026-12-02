@@ -1,21 +1,20 @@
-# ruff: noqa: UP006 UP007 UP045
 import typing as ta
 
 
-Bytes = ta.Union[bytes, bytearray]  # ta.TypeAlias
+Bytes: ta.TypeAlias = bytes | bytearray
 
-BytesLike = ta.Union[Bytes, memoryview]  # ta.TypeAlias
+BytesLike: ta.TypeAlias = Bytes | memoryview
 
 
 ##
 
 
-BYTES_TYPES: ta.Tuple[ta.Union[ta.Type[bytes], ta.Type[bytearray]], ...] = (
+BYTES_TYPES: tuple[type[bytes | bytearray], ...] = (
     bytes,
     bytearray,
 )
 
-BYTES_LIKE_TYPES: ta.Tuple[ta.Union[ta.Type[bytes], ta.Type[bytearray], ta.Type[memoryview]], ...] = (
+BYTES_LIKE_TYPES: tuple[type[bytes | bytearray | memoryview], ...] = (
     *BYTES_TYPES,
     memoryview,
 )
