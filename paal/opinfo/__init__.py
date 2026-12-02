@@ -19,19 +19,6 @@ from .opinfo import (
 ##
 
 
-__all__ = [  # noqa: RUF022
-    'OP_INFOS',
-    'OP_INFO_BY_NAME',
-    'PURE_OP_INFOS',
-    'OpInfo',
-    'Slot',
-    'StackSlot',
-    'eval_size',
-    'slot_name',
-    'slot_size_expr',
-]
-
-
 OP_INFO_BY_NAME: dict[str, OpInfo] = {oi.name: oi for oi in OP_INFOS}
 
 PURE_OP_INFOS: list[OpInfo] = [oi for oi in OP_INFOS if oi.pure]
