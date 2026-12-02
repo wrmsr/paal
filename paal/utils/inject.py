@@ -1,4 +1,3 @@
-# ruff: noqa: UP006 UP007 UP043 UP037 UP045
 import abc
 import contextlib
 import contextvars
@@ -21,12 +20,12 @@ T = ta.TypeVar('T')
 U = ta.TypeVar('U')
 
 
-InjectorKeyCls = ta.Union[type, ta.NewType]  # ta.TypeAlias
+type InjectorKeyCls = type | ta.NewType
 
-InjectorProviderFn = ta.Callable[['Injector'], ta.Any]  # ta.TypeAlias
-InjectorProviderFnMap = ta.Mapping['InjectorKey', 'InjectorProviderFn']  # ta.TypeAlias
+type InjectorProviderFn = ta.Callable[[Injector], ta.Any]
+type InjectorProviderFnMap = ta.Mapping[InjectorKey, InjectorProviderFn]
 
-InjectorBindingOrBindings = ta.Union['InjectorBinding', 'InjectorBindings']  # ta.TypeAlias
+type InjectorBindingOrBindings = InjectorBinding | InjectorBindings
 
 
 ###
@@ -101,7 +100,7 @@ class Injector(Abstract):
             obj: ta.Any,
             *,
             skip_args: int = 0,
-            skip_kwargs: ta.Optional[ta.Iterable[ta.Any]] = None,
+            skip_kwargs: ta.Iterable[ta.Any] | None = None,
     ) -> ta.Mapping[str, ta.Any]:
         raise NotImplementedError
 
@@ -110,14 +109,14 @@ class Injector(Abstract):
             self,
             obj: ta.Any,
             *,
-            args: ta.Optional[ta.Sequence[ta.Any]] = None,
-            kwargs: ta.Optional[ta.Mapping[str, ta.Any]] = None,
+            args: ta.Sequence[ta.Any] | None = None,
+            kwargs: ta.Mapping[str, ta.Any] | None = None,
     ) -> ta.Any:
         raise NotImplementedError
 
     def __getitem__(
             self,
-            target: ta.Union[InjectorKey[T], ta.Type[T]],
+            target: InjectorKey[T] | type[T],
     ) -> T:
         return self.provide(target)
 
@@ -135,7 +134,7 @@ class InjectorKeyError(InjectorError):
     key: InjectorKey
 
     source: ta.Any = None
-    name: ta.Optional[str] = None
+    name: str | None = None
 
 
 class UnboundInjectorKeyError(InjectorKeyError):
@@ -261,8 +260,8 @@ class ArrayInjectorProvider(InjectorProvider):
 
 @dc.dataclass(frozen=True)
 class _InjectorBindings(InjectorBindings):
-    bs: ta.Optional[ta.Sequence[InjectorBinding]] = None
-    ps: ta.Optional[ta.Sequence[InjectorBindings]] = None
+    bs: ta.Sequence[InjectorBinding] | None = None
+    ps: ta.Sequence[InjectorBindings] | None = None
 
     def bindings(self) -> ta.Iterator[InjectorBinding]:
         if self.bs is not None:
@@ -273,8 +272,8 @@ class _InjectorBindings(InjectorBindings):
 
 
 def as_injector_bindings(*args: InjectorBindingOrBindings) -> InjectorBindings:
-    bs: ta.List[InjectorBinding] = []
-    ps: ta.List[InjectorBindings] = []
+    bs: list[InjectorBinding] = []
+    ps: list[InjectorBindings] = []
 
     for a in args:
         if isinstance(a, InjectorBindings):
@@ -294,8 +293,8 @@ def as_injector_bindings(*args: InjectorBindingOrBindings) -> InjectorBindings:
 
 
 def build_injector_provider_map(bs: InjectorBindings) -> ta.Mapping[InjectorKey, InjectorProvider]:
-    pm: ta.Dict[InjectorKey, InjectorProvider] = {}
-    am: ta.Dict[InjectorKey, ta.List[InjectorProvider]] = {}
+    pm: dict[InjectorKey, InjectorProvider] = {}
+    am: dict[InjectorKey, list[InjectorProvider]] = {}
 
     for b in bs.bindings():
         if b.key.array:
@@ -326,7 +325,7 @@ class OverridesInjectorBindings(InjectorBindings):
     m: ta.Mapping[InjectorKey, InjectorBinding]
 
     def bindings(self) -> ta.Iterator[InjectorBinding]:
-        seen: ta.Set[InjectorKey] = set()
+        seen: set[InjectorKey] = set()
         for b in self.p.bindings():
             if (o := self.m.get(b.key)) is not None:
                 # All of an overridden key's base bindings are replaced by the override exactly once - yielding it once
@@ -339,7 +338,7 @@ class OverridesInjectorBindings(InjectorBindings):
 
 
 def injector_override(p: InjectorBindings, *args: InjectorBindingOrBindings) -> InjectorBindings:
-    m: ta.Dict[InjectorKey, InjectorBinding] = {}
+    m: dict[InjectorKey, InjectorBinding] = {}
 
     for b in as_injector_bindings(*args).bindings():
         if b.key in m:
@@ -370,8 +369,8 @@ class InjectorScope(Abstract):
 
     @dc.dataclass(frozen=True)
     class State:
-        seeds: ta.Dict[InjectorKey, ta.Any]
-        provisions: ta.Dict[InjectorKey, ta.Any] = dc.field(default_factory=dict)
+        seeds: dict[InjectorKey, ta.Any]
+        provisions: dict[InjectorKey, ta.Any] = dc.field(default_factory=dict)
 
     def new_state(self, vs: ta.Mapping[InjectorKey, ta.Any]) -> State:
         vs = dict(vs)
@@ -390,7 +389,7 @@ class InjectorScope(Abstract):
 
 
 class ExclusiveInjectorScope(InjectorScope, Abstract):
-    _st: ta.Optional[InjectorScope.State] = None
+    _st: InjectorScope.State | None = None
 
     def state(self) -> InjectorScope.State:
         return check.not_none(self._st)
@@ -442,7 +441,7 @@ class ContextvarInjectorScope(InjectorScope, Abstract):
 class ScopedInjectorProvider(InjectorProvider):
     p: InjectorProvider
     k: InjectorKey
-    sc: ta.Type[InjectorScope]
+    sc: type[InjectorScope]
 
     def __post_init__(self) -> None:
         check.isinstance(self.p, InjectorProvider)
@@ -467,7 +466,7 @@ class ScopedInjectorProvider(InjectorProvider):
 @dc.dataclass(frozen=True)
 class _ScopeSeedInjectorProvider(InjectorProvider):
     k: InjectorKey
-    sc: ta.Type[InjectorScope]
+    sc: type[InjectorScope]
 
     def __post_init__(self) -> None:
         check.isinstance(self.k, InjectorKey)
@@ -480,7 +479,7 @@ class _ScopeSeedInjectorProvider(InjectorProvider):
         return pfn
 
 
-def bind_injector_scope(sc: ta.Type[InjectorScope]) -> InjectorBindingOrBindings:
+def bind_injector_scope(sc: type[InjectorScope]) -> InjectorBindingOrBindings:
     return InjectorBinder.bind(sc, singleton=True)
 
 
@@ -489,7 +488,7 @@ def bind_injector_scope(sc: ta.Type[InjectorScope]) -> InjectorBindingOrBindings
 
 @dc.dataclass(frozen=True)
 class _InjectorScopeSeed:
-    sc: ta.Type['InjectorScope']
+    sc: type[InjectorScope]
     k: InjectorKey
 
     def __post_init__(self) -> None:
@@ -497,7 +496,7 @@ class _InjectorScopeSeed:
         check.isinstance(self.k, InjectorKey)
 
 
-def bind_injector_scope_seed(k: ta.Any, sc: ta.Type[InjectorScope]) -> InjectorBindingOrBindings:
+def bind_injector_scope_seed(k: ta.Any, sc: type[InjectorScope]) -> InjectorBindingOrBindings:
     kk = as_injector_key(k)
     return as_injector_bindings(
         InjectorBinding(kk, _ScopeSeedInjectorProvider(kk, sc)),
@@ -524,19 +523,19 @@ def build_injection_kwargs_target(
         obj: ta.Any,
         *,
         skip_args: int = 0,
-        skip_kwargs: ta.Optional[ta.Iterable[str]] = None,
+        skip_kwargs: ta.Iterable[str] | None = None,
         raw_optional: bool = False,
 ) -> InjectionKwargsTarget:
     insp = injection_inspect(obj)
 
     params = list(insp.signature.parameters.values())
 
-    skip_names: ta.Set[str] = set()
+    skip_names: set[str] = set()
     if skip_kwargs is not None:
         skip_names.update(check.not_isinstance(skip_kwargs, str))
 
-    seen: ta.Set[InjectorKey] = set()
-    kws: ta.List[InjectionKwarg] = []
+    seen: set[InjectorKey] = set()
+    kws: list[InjectionKwarg] = []
     for p in params[insp.args_offset + skip_args:]:
         if p.name in skip_names:
             continue
@@ -592,17 +591,17 @@ _INJECTOR_EAGER_ARRAY_KEY: InjectorKey[_InjectorEager] = InjectorKey(_InjectorEa
 
 
 class _Injector(Injector):
-    _DEFAULT_BINDINGS: ta.ClassVar[ta.List[InjectorBinding]] = [
+    _DEFAULT_BINDINGS: ta.ClassVar[list[InjectorBinding]] = [
         # Scopes with no bound seeds must still be constructible - InjectorScope.__init__ unconditionally provides the
         # seed array key. Array bindings merge, so bound seeds simply extend this empty default.
         InjectorBinding(InjectorKey(_InjectorScopeSeed, array=True), ArrayInjectorProvider([])),
     ]
 
-    def __init__(self, bs: InjectorBindings, p: ta.Optional[Injector] = None) -> None:
+    def __init__(self, bs: InjectorBindings, p: Injector | None = None) -> None:
         super().__init__()
 
         self._bs = check.isinstance(bs, InjectorBindings)
-        self._p: ta.Optional[Injector] = check.isinstance(p, (Injector, type(None)))
+        self._p: Injector | None = check.isinstance(p, (Injector, type(None)))
 
         self._pfm = {
             k: v.provider_fn()
@@ -615,19 +614,19 @@ class _Injector(Injector):
         if _INJECTOR_INJECTOR_KEY in self._pfm:
             raise DuplicateInjectorKeyError(_INJECTOR_INJECTOR_KEY)
 
-        self.__cur_req: ta.Optional[_Injector._Request] = None
+        self.__cur_req: _Injector._Request | None = None
 
         if _INJECTOR_EAGER_ARRAY_KEY in self._pfm:
             for e in self.provide(_INJECTOR_EAGER_ARRAY_KEY):
                 self.provide(e.key)
 
     class _Request:
-        def __init__(self, injector: '_Injector') -> None:
+        def __init__(self, injector: _Injector) -> None:
             super().__init__()
 
             self._injector = injector
-            self._provisions: ta.Dict[InjectorKey, Maybe] = {}
-            self._seen_keys: ta.Set[InjectorKey] = set()
+            self._provisions: dict[InjectorKey, Maybe] = {}
+            self._seen_keys: set[InjectorKey] = set()
 
         def handle_key(self, key: InjectorKey) -> Maybe[Maybe]:
             try:
@@ -646,7 +645,7 @@ class _Injector(Injector):
             return mv
 
     @contextlib.contextmanager
-    def _current_request(self) -> ta.Generator[_Request, None, None]:
+    def _current_request(self) -> ta.Generator[_Request]:
         if (cr := self.__cur_req) is not None:
             yield cr
             return
@@ -691,7 +690,7 @@ class _Injector(Injector):
             obj: ta.Any,
             *,
             skip_args: int = 0,
-            skip_kwargs: ta.Optional[ta.Iterable[ta.Any]] = None,
+            skip_kwargs: ta.Iterable[ta.Any] | None = None,
     ) -> ta.Mapping[str, ta.Any]:
         kt = build_injection_kwargs_target(
             obj,
@@ -699,7 +698,7 @@ class _Injector(Injector):
             skip_kwargs=skip_kwargs,
         )
 
-        ret: ta.Dict[str, ta.Any] = {}
+        ret: dict[str, ta.Any] = {}
         for kw in kt.kwargs:
             if kw.has_default:
                 if not (mv := self.try_provide(kw.key)).present:
@@ -714,8 +713,8 @@ class _Injector(Injector):
             self,
             obj: ta.Any,
             *,
-            args: ta.Optional[ta.Sequence[ta.Any]] = None,
-            kwargs: ta.Optional[ta.Mapping[str, ta.Any]] = None,
+            args: ta.Sequence[ta.Any] | None = None,
+            kwargs: ta.Mapping[str, ta.Any] | None = None,
     ) -> ta.Any:
         provided = self.provide_kwargs(
             obj,
@@ -738,7 +737,7 @@ class InjectorBinder:
     def __new__(cls, *args, **kwargs):  # noqa
         raise TypeError
 
-    _FN_TYPES: ta.ClassVar[ta.Tuple[type, ...]] = (
+    _FN_TYPES: ta.ClassVar[tuple[type, ...]] = (
         types.FunctionType,
         types.MethodType,
 
@@ -754,13 +753,13 @@ class InjectorBinder:
         return isinstance(obj, cls._FN_TYPES)
 
     @classmethod
-    def bind_as_fn(cls, icls: ta.Type[T]) -> ta.Type[T]:
+    def bind_as_fn(cls, icls: type[T]) -> type[T]:
         check.isinstance(icls, type)
         if icls not in cls._FN_TYPES:
             cls._FN_TYPES = (*cls._FN_TYPES, icls)
         return icls
 
-    _BANNED_BIND_TYPES: ta.ClassVar[ta.Tuple[type, ...]] = (
+    _BANNED_BIND_TYPES: ta.ClassVar[tuple[type, ...]] = (
         InjectorProvider,
     )
 
@@ -771,14 +770,14 @@ class InjectorBinder:
             *,
             key: ta.Any = None,
             tag: ta.Any = None,
-            array: ta.Optional[bool] = None,  # noqa
+            array: bool | None = None,  # noqa
 
             to_fn: ta.Any = None,
             to_ctor: ta.Any = None,
             to_const: ta.Any = None,
             to_key: ta.Any = None,
 
-            in_: ta.Optional[ta.Type[InjectorScope]] = None,
+            in_: type[InjectorScope] | None = None,
             singleton: bool = False,
 
             eager: bool = False,
@@ -835,7 +834,7 @@ class InjectorBinder:
 
         #
 
-        providers: ta.List[InjectorProvider] = []
+        providers: list[InjectorProvider] = []
         if to_fn is not None:
             providers.append(FnInjectorProvider(to_fn))
         if to_ctor is not None:
@@ -852,7 +851,7 @@ class InjectorBinder:
 
         #
 
-        pws: ta.List[ta.Any] = []
+        pws: list[ta.Any] = []
         if in_ is not None:
             check.issubclass(in_, InjectorScope)
             check.not_in(Abstract, in_.__bases__)
@@ -870,7 +869,7 @@ class InjectorBinder:
 
         #
 
-        extras: ta.List[InjectorBinding] = []
+        extras: list[InjectorBinding] = []
 
         if eager:
             extras.append(bind_injector_eager_key(key))
@@ -895,7 +894,7 @@ def make_injector_factory(
     if ann is None:
         ann = cls
 
-    def outer(injector: Injector) -> ann:
+    def outer(injector: Injector) -> ann:  # noqa
         def inner(*args, **kwargs):
             return injector.inject(fn, args=args, kwargs=kwargs)
         return cls(inner)  # type: ignore
@@ -924,7 +923,7 @@ def bind_injector_array(
 
 
 def make_injector_array_type(
-        ele: ta.Union[InjectorKey, InjectorKeyCls],
+        ele: InjectorKey | InjectorKeyCls,
         cls: U,
         ann: ta.Any = None,
 ) -> ta.Callable[..., U]:
@@ -976,15 +975,15 @@ class InjectionApi:
 
     # scopes
 
-    def bind_scope(self, sc: ta.Type[InjectorScope]) -> InjectorBindingOrBindings:
+    def bind_scope(self, sc: type[InjectorScope]) -> InjectorBindingOrBindings:
         return bind_injector_scope(sc)
 
-    def bind_scope_seed(self, k: ta.Any, sc: ta.Type[InjectorScope]) -> InjectorBindingOrBindings:
+    def bind_scope_seed(self, k: ta.Any, sc: type[InjectorScope]) -> InjectorBindingOrBindings:
         return bind_injector_scope_seed(k, sc)
 
     # injector
 
-    def create_injector(self, *args: InjectorBindingOrBindings, parent: ta.Optional[Injector] = None) -> Injector:
+    def create_injector(self, *args: InjectorBindingOrBindings, parent: Injector | None = None) -> Injector:
         return _Injector(as_injector_bindings(*args), parent)
 
     # binder
@@ -995,14 +994,14 @@ class InjectionApi:
             *,
             key: ta.Any = None,
             tag: ta.Any = None,
-            array: ta.Optional[bool] = None,  # noqa
+            array: bool | None = None,  # noqa
 
             to_fn: ta.Any = None,
             to_ctor: ta.Any = None,
             to_const: ta.Any = None,
             to_key: ta.Any = None,
 
-            in_: ta.Optional[ta.Type[InjectorScope]] = None,
+            in_: type[InjectorScope] | None = None,
             singleton: bool = False,
 
             eager: bool = False,
@@ -1045,7 +1044,7 @@ class InjectionApi:
 
     def bind_array_type(
             self,
-            ele: ta.Union[InjectorKey, InjectorKeyCls],
+            ele: InjectorKey | InjectorKeyCls,
             cls_: U,
             ann: ta.Any = None,
     ) -> InjectorBindingOrBindings:
