@@ -1,6 +1,7 @@
 # ruff: noqa: SLF001 I001
 import abc
 import annotationlib
+import dataclasses as dc
 import inspect
 import reprlib
 import sys
@@ -49,6 +50,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _add_slots,  # noqa
 
     fields,
+    _is_dataclass_instance,  # noqa
     is_dataclass,
     asdict,
     astuple,
@@ -379,12 +381,11 @@ class _ClassProcessor:
         # Get a reference to this module for the _is_kw_only() test.
         kw_only = self._params.kw_only
         kw_only_seen = False
-        dataclasses = sys.modules[__name__]
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
             if (
-                    _is_kw_only(ty, dataclasses) or
-                    (isinstance(ty, str) and _is_type(ty, cls, dataclasses, dataclasses.KW_ONLY, _is_kw_only))
+                    _is_kw_only(ty, dc) or
+                    (isinstance(ty, str) and _is_type(ty, cls, dc, KW_ONLY, _is_kw_only))
             ):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
@@ -637,8 +638,8 @@ globals()['dataclass'] = _dataclass
 
 
 ##
-# `dataclasses.fields` and `dataclasses.replace` without their per-call work (each walks and checks every Field
-# object, in Python): the field names of a class are worked out once.
+# `dataclasses.fields` and `dataclasses.replace` without their per-call work (each walks and checks every Field object,
+# in Python): the field names of a class are worked out once.
 
 
 class _FieldNames(ta.NamedTuple):
@@ -650,43 +651,54 @@ class _FieldNames(ta.NamedTuple):
 _FIELD_NAMES: dict[type, _FieldNames] = {}
 
 
-def _fields_of(cls: type) -> _FieldNames:
+def _fields_names(cls: type) -> _FieldNames:
     try:
         return _FIELD_NAMES[cls]
     except KeyError:
         pass
+
     init: list[str] = []
     no_init: list[str] = []
-    names: list[str] = []
+    all_names: list[str] = []
+
     for f in cls.__dataclass_fields__.values():  # type: ignore[attr-defined]
         kind = f._field_type  # noqa: SLF001
         if kind is _FIELD_CLASSVAR:
             continue
-        if kind is _FIELD_INITVAR:
-            raise TypeError(f'{cls.__qualname__} has an InitVar: not a record `replace` can copy')
-        names.append(f.name)
         (init if f.init else no_init).append(f.name)
-    out = _FIELD_NAMES[cls] = _FieldNames(tuple(init), frozenset(no_init), tuple(names))
+        all_names.append(f.name)
+
+    out = _FIELD_NAMES[cls] = _FieldNames(
+        init=tuple(init),
+        no_init=frozenset(no_init),
+        all=tuple(all_names),
+    )
     return out
 
 
 def field_names(cls: type) -> tuple[str, ...]:
     """The names of a dataclass's fields, in order (`dataclasses.fields`, less the Field objects)."""
 
-    return _fields_of(cls).all
+    return _fields_names(cls).all
 
 
 def _replace(obj: T, /, **changes: ta.Any) -> T:
     """`dataclasses.replace`: a new object of the same class, the named fields changed."""
 
+    if not _is_dataclass_instance(obj):
+        raise TypeError('replace() should be called on dataclass instances')
+
     cls = type(obj)
-    fields = _fields_of(cls)
-    if fields.no_init:
+    fns = _fields_names(cls)
+    if fns.no_init:
         for name in changes:
-            if name in fields.no_init:
+            if name in fns.no_init:
                 raise TypeError(f'field {name} is declared with init=False, it cannot be specified with replace()')
-    for name in fields.init:
+    for name in fns.init:
         if name not in changes:
+            f = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]
+            if f._field_type is _FIELD_INITVAR and f.default is MISSING:
+                raise TypeError(f'InitVar {name!r} must be specified with replace()')
             changes[name] = getattr(obj, name)
     return cls(**changes)
 
