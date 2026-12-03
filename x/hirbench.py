@@ -65,7 +65,7 @@ def _facts() -> dict:
     return facts
 
 
-def column(name: str, workloads: dict, *, own_process: bool) -> dict[str, float]:
+def column(name: str, workloads: dict, *, own_process: bool, wait_s: float | None = None) -> dict[str, float]:
     if name == 'ceval':
         return bench._bench_ceval(workloads)
     if own_process:
@@ -74,7 +74,11 @@ def column(name: str, workloads: dict, *, own_process: bool) -> dict[str, float]
             first, second = fn(a), fn(a)
             if first == second:
                 bench._EXPECTED[wname] = first
-    kw = dict(wait_s=bench._OWN_PROCESS_WAIT_S, progress=True) if own_process else {}
+    kw: dict = {}
+    if own_process:
+        kw = dict(wait_s=bench._OWN_PROCESS_WAIT_S if wait_s is None else wait_s, progress=True)
+    elif wait_s is not None:
+        kw = dict(wait_s=wait_s)
     if name == 'hir':
         return bench._bench_jit(workloads, kind='hir', engine='hir', direct_entries=False, **kw)
     if name == 'hir direct':  # (compiled functions entered directly: docs/80)
@@ -89,6 +93,11 @@ def main() -> None:
         at = args.index('--column')
         one = args[at + 1]
         del args[at:at + 2]
+    wait_s: float | None = None
+    if '--wait-s' in args:
+        at = args.index('--wait-s')
+        wait_s = float(args[at + 1])
+        del args[at:at + 2]
     chosen = COLUMNS
     if '--columns' in args:
         at = args.index('--columns')
@@ -102,22 +111,23 @@ def main() -> None:
         workloads = {name: w for name, w in workloads.items() if name in args[1:]}
     own_process = suite in bench._OWN_PROCESS
     if one is not None:
-        ns = column(one, workloads, own_process=own_process)
+        ns = column(one, workloads, own_process=own_process, wait_s=wait_s)
         print(json.dumps({'ns': ns, 'facts': _facts() if one != 'ceval' else {}}), flush=True)
         return
     columns: dict[str, dict[str, float]] = {}
     facts: dict[str, dict] = {}
     for name in chosen:
         if own_process:
+            extra = ['--wait-s', str(wait_s)] if wait_s is not None else []
             proc = subprocess.run(
-                [sys.executable, __file__, suite, '--column', name, *args[1:]],
+                [sys.executable, __file__, suite, '--column', name, *extra, *args[1:]],
                 stdout=subprocess.PIPE, check=False, text=True)
             if proc.returncode != 0:
                 raise SystemExit(f'the {name!r} column failed (exit status {proc.returncode})')
             got = json.loads(proc.stdout.strip().splitlines()[-1])
             columns[name], facts[name] = got['ns'], got['facts']
         else:
-            columns[name] = column(name, workloads, own_process=False)
+            columns[name] = column(name, workloads, own_process=False, wait_s=wait_s)
     print(interpreter_build())
     print(f'{"workload":16}' + ''.join(f'{n + " ns":>18}' for n in chosen) +
           ''.join(f'{n + "/ceval":>20}' for n in chosen[1:]))

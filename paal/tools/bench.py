@@ -564,14 +564,14 @@ def _bench_jit(
             # every JIT column before this (docs/40). Run the helper once, then wait for the JIT thread to go idle.
             _time_call(fn, a, rounds=1, calls=1)
             _settle(fn, a)
-            wait_jit_idle()
+            wait_jit_idle(timeout=wait_s)
             # ... and until a whole settle pass compiles nothing: `work` being optimized no longer means its callees
             # are - their tier-ups need their own native calls after their (now later) first compiles (docs/50)
             for _ in range(20):
                 before = _RUNTIME.compiles
                 _settle(fn, a)
-                wait_jit_idle()
-                if _RUNTIME.compiles == before:
+                idle = wait_jit_idle(timeout=wait_s)
+                if idle and _RUNTIME.compiles == before:
                     break
             _SETTLED_S[name] = time.monotonic() - started
             if not is_runtime_idle():
