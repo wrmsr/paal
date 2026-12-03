@@ -70,8 +70,10 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArrayExtend
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
+from ..ir.ops import BytesSlice
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
@@ -145,6 +147,7 @@ from ..ir.states import FrameState
 from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..profiling.kinds.branches import Branches
 from ..profiling.kinds.callees import Callees
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
@@ -290,6 +293,30 @@ _ZERO = 0.0  # (a float object to read a number that means nothing out of)
 # the interpreter's (docs/61).
 _INTERPRETED = frozenset({
     'CLEANUP_THROW',
+})
+
+_COLD_BRANCH_MIN = 8
+_COLD_HARMFUL_OPS = frozenset({
+    'CALL',
+    'CALL_KW',
+    'CALL_EX',
+    'CALL_FUNCTION_EX',
+    'CALL_INTRINSIC_1',
+    'CALL_INTRINSIC_2',
+    'RAISE_VARARGS',
+    'RERAISE',
+    'FOR_ITER',
+    'GET_ITER',
+    'YIELD_VALUE',
+    'SEND',
+    'BUILD_LIST',
+    'BUILD_MAP',
+    'BUILD_SET',
+})
+_COLD_CONST_RET_PRE = frozenset({
+    'LOAD_CONST',
+    'LOAD_SMALL_INT',
+    'POP_TOP',
 })
 
 # the instructions whose typed forms stand behind guards on what the profile or a plan said - the ones a storm can
@@ -2221,6 +2248,35 @@ class Lifter(Lifting):
             return
 
         elif (
+                instr.oparg == 13 and lt is bytearray and rt is bytes and not self._observed and
+                left.value.rep is Rep.REF and left.local is None and
+                right.value.rep is Rep.REF and right.local is None and
+                not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            ba_ver = _rt.type_version(bytearray)
+            b_ver = _rt.type_version(bytes)
+            if (self._type_of(left) is bytearray or ba_ver) and (self._type_of(right) is bytes or b_ver):
+                if self._type_of(left) is not bytearray:
+                    self._guard_type(left.value, bytearray, ba_ver, state)
+                if self._type_of(right) is not bytes:
+                    self._guard_type(right.value, bytes, b_ver, state)
+                self._emit(ByteArrayExtend(args=[left.value, right.value], state=state))
+                del st.stack[-2:]
+                if right.owned:
+                    self._release(instr, [right.value])
+                if left.owned:
+                    st.stack.append(Entry(left.value, owned=True))
+                else:
+                    st.stack.append(Entry(self._emit(Dup(args=[left.value], type=bytearray)), owned=True))
+                if self._inline is not None:
+                    self._inline.done = True
+                return
+
+            self._as_itself(instr)
+            return
+
+        elif (
                 (nums := self._profile.operand_numbers(instr.offset)) is not None and
                 len(nums) == 2 and
                 (lt in (int, float) or nums[0]) and (rt in (int, float) or nums[1]) and
@@ -2296,7 +2352,7 @@ class Lifter(Lifting):
 
         profiled = self._profile.operand_types(instr.offset) or (None, None, None)
         cls = self._guess(container, profiled[0])
-        if cls not in (str, list):
+        if cls not in (str, list, bytes):
             return False
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
@@ -2317,6 +2373,12 @@ class Lifter(Lifting):
                 if stop_none else self._int_of(stop, state)
             )
             res: Value = self._emit(StrSlice(args=[container.value, start_v, stop_v]))
+
+        elif cls is bytes:
+            stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+            none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+            res = self._emit(BytesSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
         else:
             stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
             none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
@@ -2345,14 +2407,19 @@ class Lifter(Lifting):
         ):
             return False
 
+        profiled = self._profile.operand_types(instr.offset)
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
-        st_t = None if start_none else self._guess(start, None)
-        sp_t = None if stop_none else self._guess(stop, None)
+        st_t = None if start_none else self._guess(start, profiled[2] if profiled else None)
+        sp_t = None if stop_none else self._guess(stop, profiled[3] if profiled else None)
         if (not start_none and st_t not in (None, int)) or (not stop_none and sp_t not in (None, int)):
             return False
+
         cls = self._type_of(container)
         if cls is not None and cls is not list:
+            return False
+
+        if cls is None and profiled is not None and profiled[1] is not None and profiled[1] is not list:
             return False
         ver = _rt.type_version(list)
         if not ver:
@@ -3712,6 +3779,25 @@ class Lifter(Lifting):
             kinds = {v.type for v in phi.incoming}
             if len(kinds) == 1:
                 phi.type = next(iter(kinds))
+
+            if phi.rep is Rep.REF:
+                inc_tfs: list[TypeFact | None] = []
+                for (_, s), e, inc_v in zip(ends, entries, phi.incoming):
+                    tf = s.types.get(e.value) or s.types.get(inc_v)
+                    if tf is None:
+                        t_cls = inc_v.type or e.value.type
+                        if t_cls is not None and t_cls in IMMUTABLE_TYPES:
+                            t_ver = _rt.type_version(t_cls)
+                            if t_ver:
+                                tf = TypeFact(t_cls, t_ver)
+
+                    inc_tfs.append(tf)
+
+                head_tf = inc_tfs[0]
+                if head_tf is not None and head_tf.version and all(t == head_tf for t in inc_tfs):
+                    st.types[phi] = head_tf
+                    phi.type = head_tf.cls
+
             block.phis.append(phi)
 
         for end, _ in ends:
@@ -3886,8 +3972,14 @@ class Lifter(Lifting):
 
         join = self._joins[block.label]
         target = self._blocks[block.label]
+        looping = block.label in self._loops
+        if not looping and len(join.arrivals) == 1:
+            a = join.arrivals[0]
+            target.preds = [a.block]
+            join.opened = True
+            return a.state.copy()
+
         first = join.arrivals[0].state
-        looping = len(join.arrivals) < self._preds[block.label]
         stores = self._loops.get(block.label, {}) if looping else {}
         st = State(
             [],
@@ -4251,6 +4343,118 @@ class Lifter(Lifting):
 
         self._cur.term = term
 
+    def _is_const_return_block(self, blk: DecodedBlock) -> bool:
+        if not blk.instrs:
+            return False
+        last = blk.instrs[-1]
+        if last.opinfo.control != 'return':
+            return False
+        return all(i.opinfo.name in _COLD_CONST_RET_PRE for i in blk.instrs[:-1])
+
+    def _cold_arm_worth_pruning(
+            self,
+            cold_lbl: str,
+            hot_lbl: str,
+            by_label: ta.Mapping[str, DecodedBlock],
+            *,
+            in_inline: bool,
+    ) -> bool:
+        if cold_lbl == hot_lbl:
+            return False
+        blk = by_label.get(cold_lbl)
+        if blk is None:
+            return False
+
+        if (
+                len(blk.instrs) == 1 and
+                blk.instrs[0].opinfo.control == 'jump' and
+                len(blk.successors) == 1 and
+                blk.successors[0] != hot_lbl
+        ):
+            nxt = by_label.get(blk.successors[0])
+            if nxt is not None:
+                blk = nxt
+
+        for instr in blk.instrs:
+            name = instr.opinfo.name
+            if name in _COLD_HARMFUL_OPS or name in _INTERPRETED:
+                return True
+
+            if name in ('LOAD_ATTR', 'STORE_ATTR') and self._profile.read(Receivers, instr.offset) is None:
+                return True
+
+            if name in ('BINARY_OP', 'BINARY_SUBSCR', 'STORE_SUBSCR') and \
+                    self._profile.read(OperandTypes, instr.offset) is None:
+                return True
+
+        if in_inline and self._is_const_return_block(blk):
+            hot_blk = by_label.get(hot_lbl)
+            if hot_blk is not None and not self._is_const_return_block(hot_blk):
+                return True
+
+        return False
+
+    def cold_branch_way(
+            self,
+            last: DecodedInstr,
+            when_set: str,
+            when_clear: str,
+            by_label: ta.Mapping[str, DecodedBlock],
+            *,
+            in_inline: bool,
+    ) -> int | None:
+        if self._recorder is not None or self._observed:
+            return None
+        if not in_inline and last.offset in self._despecialized:
+            return None
+        counts = self._profile.read(Branches, last.offset)
+        if counts is None:
+            return None
+
+        name = last.opinfo.name
+        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
+            if counts[0] != 0 or counts[3] != 0:
+                return None
+            c0, c1 = counts[2], counts[1]
+
+        elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE'):
+            c0, c1 = counts[0], counts[1] + counts[2] + counts[3]
+
+        else:
+            return None
+
+        if c0 == 0 and c1 >= _COLD_BRANCH_MIN:
+            cold, cold_lbl, hot_lbl = 0, when_set, when_clear
+
+        elif c1 == 0 and c0 >= _COLD_BRANCH_MIN:
+            cold, cold_lbl, hot_lbl = 1, when_clear, when_set
+
+        else:
+            return None
+
+        if not self._cold_arm_worth_pruning(cold_lbl, hot_lbl, by_label, in_inline=in_inline):
+            return None
+
+        if not in_inline:
+            # Never prune a top-level branch arm that can reach a loop header or exception handler, since a
+            # dispatch-entered handler or back-edge later in RPO could still target a skipped loop header.
+            seen: set[str] = set()
+            work = [cold_lbl]
+            while work:
+                lbl = work.pop()
+                if lbl in seen or lbl == hot_lbl:
+                    continue
+                seen.add(lbl)
+                if lbl in self._loops or lbl in self._handlers or lbl in self._landing_entries:
+                    return None
+                blk = by_label.get(lbl)
+                if blk is not None:
+                    for s in self._ways(blk):
+                        if s not in seen:
+                            work.append(s)
+
+        return cold
+
     def _branch(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         st = self._state
         taken, fall = block.successors
@@ -4260,29 +4464,43 @@ class Lifter(Lifting):
         when_set, when_clear = taken, fall
         ran = False
         given_up: Value | None = None
+        close_on_hot: Value | None = None
+        cold_way: int | None = None
+        pre_state: FrameState | None = None
         if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
             # What these two pop is True or False itself: the compiler puts a TO_BOOL before them unless the
             # instruction before makes one of the two (a comparison, `in`, `is`, `not`), and the interpreter's own
             # test is which of the two objects it is. So is this one, whatever is known of the value's type; and
             # the reference, to an object nobody counts, is simply dropped.
-            st.stack.pop()
-            cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
             if name == 'POP_JUMP_IF_FALSE':
                 when_set, when_clear = fall, taken
+            if not isinstance(top.value, (Const, ConstBool)):
+                cold_way = self.cold_branch_way(last, when_set, when_clear, self._by_label, in_inline=False)
+                if cold_way is not None:
+                    pre_state = self._frame_state(last)
+            st.stack.pop()
+            cond = top.value if top.value.rep is Rep.BOOL else self._emit(IsTrue(args=[top.value]))
 
         elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF:
             # Which object it is, asked; then the reference given up. None is nobody's to count: only on the way
             # where the value is something else is there anything to give up - there, on that edge, where it is a
             # reference of the stack's own to an object whose release may run something.
+            if name == 'POP_JUMP_IF_NOT_NONE':
+                when_set, when_clear = fall, taken
+            if not isinstance(top.value, (Const, ConstBool, VirtualTuple, VirtualEmptyDict)):
+                cold_way = self.cold_branch_way(last, when_set, when_clear, self._by_label, in_inline=False)
+                if cold_way is not None:
+                    pre_state = self._frame_state(last)
             st.stack.pop()
             cond = self._emit(IsNone(args=[top.value]))
             if top.owned and self._type_of(top) not in NO_FINALIZER:
                 given_up = top.value
+
+            elif cold_way is not None and top.owned and top.value.rep is Rep.REF:
+                close_on_hot = top.value
+
             else:
                 self._release_number(top)
-
-            if name == 'POP_JUMP_IF_NOT_NONE':
-                when_set, when_clear = fall, taken
 
         else:
             cond = self._generic(last)
@@ -4295,11 +4513,26 @@ class Lifter(Lifting):
             ran = False
 
         for way, label in enumerate((when_set, when_clear)):
-            if ran:
+            if way == cold_way and pre_state is not None:
+                cold_blk = self._graph.new_block('cold branch')
+                cold_blk.preds = [source]
+                cold_blk.loop = source.loop
+                cold_blk.term = Leave(state=pre_state)
+                ways.append(cold_blk)
+
+            elif ran:
                 ways.append(self._guarded_edge(source, label, st.copy()))
 
             elif given_up is not None and way == 1:
                 ways.append(self._releasing_edge(source, label, st.copy(), last, given_up))
+
+            elif close_on_hot is not None and way == 1:
+                edge = self._graph.new_block('edge')
+                edge.preds = [source]
+                edge.loop = source.loop
+                self._emit(Close(args=[close_on_hot]), block=edge)
+                edge.term = Jump(target=self._edge(edge, label, st.copy(), two_way=False))
+                ways.append(edge)
 
             else:
                 ways.append(self._edge(source, label, st.copy(), two_way=True))

@@ -228,6 +228,12 @@ class FunctionBuilder:
         self._emit(Conv(d, Ty.D, 'sltof', as_value(src)))
         return d
 
+    def dtosi(self, src: Value) -> Temp:
+        # IEEE double -> signed 64-bit int truncating toward zero (amd64 cvttsd2si, arm64 fcvtzs).
+        d = self.tmp()
+        self._emit(Conv(d, Ty.L, 'dtosi', as_value(src)))
+        return d
+
     def sqrtd(self, src: Value) -> Temp:
         # IEEE double square root (amd64 sqrtsd, arm64 fsqrt).
         d = self.tmp()

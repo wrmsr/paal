@@ -1119,6 +1119,21 @@ def paal_profile_owner(words: ptr, owner: ptr) -> None:
     store_u64(words, 40, u64(1))
 
 
+@mir_fn
+def paal_profile_branch(words: ptr, val: ptr) -> None:
+    if val == NONE_ADDR:
+        store_u64(words, 0, load_u64(words, 0) + u64(1))
+
+    elif val == FALSE_ADDR:
+        store_u64(words, 8, load_u64(words, 8) + u64(1))
+
+    elif val == TRUE_ADDR:
+        store_u64(words, 16, load_u64(words, 16) + u64(1))
+
+    else:
+        store_u64(words, 24, load_u64(words, 24) + u64(1))
+
+
 ##
 # Direct vectorcall, isinstance site caches & record constructors
 
@@ -1429,6 +1444,7 @@ def register(reg: StubRegistry) -> None:
             paal_profile_callee_ex,
             paal_profile_callee_arg0,
             paal_profile_owner,
+            paal_profile_branch,
             paal_call_vectorcall,
             paal_new_tuple_record,
             paal_new_dataclass,

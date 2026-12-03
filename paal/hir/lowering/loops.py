@@ -256,6 +256,36 @@ def _viter_list_step(
     b.jmp(exhausted)
 
 
+def _viter_bytes_step(
+        e: Emitter,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        enum_idx_home: Temp | None,
+        reverse: bool,
+        end_home: Temp | None = None,
+) -> None:
+    b = e.b
+    size = b.load(end_home, ty=Ty.L) if end_home is not None else b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+    more, done = e.cont(), e.cont()
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), more, done)
+    b.block(more)
+    ch = b.load(b.add(b.add(seq_obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
+    item_obj = b.add(b.copy(_OBJ.small_int_zero_addr), b.mul(ch, _OBJ.small_int_stride))
+    ref = b.or_(item_obj, _OBJ.stackref_tag_deferred)
+    if enum_idx_home is not None:
+        b.store(idx, enum_idx_home, ty=Ty.L)
+    b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(ref, next_slot, ty=Ty.L)
+    b.jmp(body)
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
 def for_iter_virtual(
         e: Emitter,
         kind: type | None,
@@ -270,8 +300,8 @@ def for_iter_virtual(
         end_home: Temp | None = None,
 ) -> None:
     """
-    Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, or
-    polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances `idx_home` (promotable to a
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, `bytes`,
+    or polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances `idx_home` (promotable to a
     register by QBE — never address-taken!) and writes the next item directly to `next_slot` without syncing the
     frame or checking iterator uniqueness.
     """
@@ -284,6 +314,10 @@ def for_iter_virtual(
 
     if kind is list:
         _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
+        return
+
+    if kind is bytes:
+        _viter_bytes_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
         return
 
     check.state(kind is None, kind)

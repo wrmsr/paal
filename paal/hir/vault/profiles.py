@@ -29,6 +29,7 @@ from paal.cpy.layout import object_layout
 from paal.hir.profiling.emitting import BIG_INT
 from paal.hir.profiling.emitting import NUMBER
 from paal.hir.profiling.emitting import SEVERAL
+from paal.hir.profiling.kinds.branches import Branches
 from paal.hir.profiling.kinds.callees import _BOUND
 from paal.hir.profiling.kinds.callees import _BUILTIN
 from paal.hir.profiling.kinds.callees import _INSTANCE
@@ -265,7 +266,7 @@ def serialize_profile(
     sym = RefSymbolizer(code, own_globals=own_globals, own_builtins=own_builtins)
     entries: list[tuple[str, int, tuple[tuple[str, ta.Any], ...]]] = []
 
-    for probe in (OperandTypes.name, Receivers.name, Callees.name, Executions.name):
+    for probe in (OperandTypes.name, Receivers.name, Callees.name, Executions.name, Branches.name):
         for off in sorted(store.offsets(probe)):
             raw_words = store.read(probe, off)
             if not raw_words or all(w == 0 for w in raw_words):

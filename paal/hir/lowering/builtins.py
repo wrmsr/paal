@@ -3,18 +3,30 @@ Instructions on objects of the builtin types: strs compared, a dict known to be 
 an item of a sequence by a machine int, a cell that holds what it held.
 """
 import collections
+import ctypes
 
 from ... import _rt
+from ...cpy.layout import array_layout
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.builtins import ord_fast_inline as _ll_ord_fast_inline
 from ...llpy.ints import i64_bit_count as _ll_i64_bit_count
 from ...llpy.ints import i64_bit_length as _ll_i64_bit_length
+from ...llpy.mappings import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
+from ...llpy.mappings import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
+from ...llpy.mappings import dict_probe0_gen_inline as _ll_dict_probe0_gen_inline
+from ...llpy.mappings import dict_probe0_str_inline as _ll_dict_probe0_str_inline
+from ...llpy.mappings import int_hash_inline as _ll_int_hash_inline
+from ...llpy.mappings import ptr_hash_inline as _ll_ptr_hash_inline
+from ...llpy.mappings import str_hash_inline as _ll_str_hash_inline
 from ...llpy.seqs import bytes_item_inline as _ll_bytes_item_inline
+from ...llpy.seqs import bytes_slice_to_int_inline as _ll_bytes_slice_to_int_inline
+from ...llpy.seqs import bytes_to_int_inline as _ll_bytes_to_int_inline
 from ...llpy.seqs import list_append_local_inline as _ll_list_append_local_inline
 from ...llpy.seqs import list_item_fast_inline as _ll_list_item_fast_inline
 from ...llpy.seqs import list_store_local_inline as _ll_list_store_local_inline
 from ...llpy.seqs import str_item_fast_inline as _ll_str_item_fast_inline
+from ...llpy.seqs import str_ord_item_inline as _ll_str_ord_item_inline
 from ...llpy.seqs import tuple_item_inline as _ll_tuple_item_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
@@ -24,17 +36,23 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
+from ..ir.ops import ArrayLen
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArrayExtend
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
+from ..ir.ops import BytesSlice
+from ..ir.ops import BytesSliceToInt
+from ..ir.ops import BytesToInt
 from ..ir.ops import Chr
 from ..ir.ops import Const
 from ..ir.ops import Contains
@@ -46,6 +64,7 @@ from ..ir.ops import DictPop
 from ..ir.ops import FloatAbs
 from ..ir.ops import FloatNeg
 from ..ir.ops import GuardCell
+from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardListOrTuple
@@ -82,6 +101,7 @@ from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
+from ..ir.ops import StrOrdItem
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
@@ -191,15 +211,117 @@ def _int_to_str(e: Emitter, op: IntToStr) -> MirValue | None:
 @lowers(BytesConcat)
 def _bytes_concat(e: Emitter, op: BytesConcat) -> MirValue | None:
     b = e.b
+    n = len(op.args)
+    if n == 2:
+        res = check.not_none(b.call(
+            e.helper('paal_bytes_concat'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+            ty=Ty.L,
+        ))
+
+    elif n == 3:
+        res = check.not_none(b.call(
+            e.helper('paal_bytes_concat3'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2]))],
+            ty=Ty.L,
+        ))
+
+    else:
+        scratch = e.scratch
+        for k, a in enumerate(op.args):
+            b.store(e.obj(a), b.add(scratch, 8 * k), ty=Ty.L)
+        res = check.not_none(b.call(
+            e.helper('paal_bytes_join_arr'),
+            [(Ty.L, scratch), (Ty.L, MirConst(n))],
+            ty=Ty.L,
+        ))
+
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
+
+
+@lowers(BytesSlice)
+def _bytes_slice(e: Emitter, op: BytesSlice) -> MirValue | None:
+    b = e.b
     res = check.not_none(b.call(
-        e.helper('paal_bytes_concat'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        e.helper('paal_bytes_slice'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.W, MirConst(op.none_mask)),
+        ],
         ty=Ty.L,
     ))
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.oom())
     b.block(ok)
     return b.sr_steal(res)
+
+
+@lowers(ByteArrayExtend)
+def _bytearray_extend(e: Emitter, op: ByteArrayExtend) -> MirValue | None:
+    b = e.b
+    ok = check.not_none(b.call(
+        e.helper('paal_bytearray_iadd_bytes'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+        ty=Ty.W,
+    ))
+    e.must(ok, check.not_none(op.state))
+    return None
+
+
+@lowers(BytesToInt)
+def _bytes_to_int(e: Emitter, op: BytesToInt) -> MirValue | None:
+    b = e.b
+    val = check.not_none(emit_inline(
+        _ll_bytes_to_int_inline,
+        b,
+        {},
+        [(e.obj(op.args[0]), _LL_MTYPES['ptr'])],
+        spec={'big_endian': op.big_endian},
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+    return val
+
+
+@lowers(BytesSliceToInt)
+def _bytes_slice_to_int(e: Emitter, op: BytesSliceToInt) -> MirValue | None:
+    b = e.b
+    val = check.not_none(emit_inline(
+        _ll_bytes_slice_to_int_inline,
+        b,
+        {},
+        [
+            (e.obj(op.args[0]), _LL_MTYPES['ptr']),
+            (e.val(op.args[1]), _LL_MTYPES['i64']),
+            (e.val(op.args[2]), _LL_MTYPES['i64']),
+        ],
+        spec={'none_mask': op.none_mask, 'big_endian': op.big_endian},
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+    return val
+
+
+@lowers(StrOrdItem)
+def _str_ord_item(e: Emitter, op: StrOrdItem) -> MirValue | None:
+    b = e.b
+    ch = check.not_none(emit_inline(
+        _ll_str_ord_item_inline,
+        b,
+        {},
+        [(e.obj(op.args[0]), _LL_MTYPES['ptr']), (e.val(op.args[1]), _LL_MTYPES['i64'])],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    e.must(b.cmp('csgel', ch, 0, ty=Ty.W), check.not_none(op.state))
+    return ch
 
 
 @lowers(BytesEqual)
@@ -398,6 +520,20 @@ def _guard_field_is(e: Emitter, op: GuardFieldIs) -> MirValue | None:
     return None
 
 
+@lowers(GuardCFunction)
+def _guard_cfunction(e: Emitter, op: GuardCFunction) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    obj = e.obj(op.args[0])
+    tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+    e.must(b.cmp('ceql', tp, b.copy(_OBJ.builtin_function_type_addr), ty=Ty.W), state)
+    ml = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
+    cself = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
+    e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.cfunction_ml_offset), ty=Ty.L), b.copy(ml), ty=Ty.W), state)
+    e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.cfunction_self_offset), ty=Ty.L), b.copy(cself), ty=Ty.W), state)
+    return None
+
+
 @lowers(GuardEmptyDict)
 def _guard_empty_dict(e: Emitter, op: GuardEmptyDict) -> MirValue | None:
     # exactly a dict (a subclass may say anything of its keys), holding nothing - read as the interpreter's own
@@ -487,29 +623,220 @@ def _key_suffix(v: object, key_type: type | None = None) -> str:
     return ''
 
 
-def _const_key_hash(v: object) -> tuple[str, int] | None:
+def _const_key_hash(e: Emitter, v: object) -> tuple[str, int] | None:
     if isinstance(v, Const):
         tp = type(v.obj)
         if tp is str:
-            return ('_str_kh', hash(v.obj))
+            if not e.relocating:
+                return ('_str_kh', hash(v.obj))
+            return None
+
         if tp is int:
-            return ('_int_kh', hash(v.obj))
+            h = hash(v.obj)
+            if not e.relocating or abs(h) <= 0x10000:
+                return ('_int_kh', h)
+            return None
 
     return None
+
+
+def _inline_dict_hash(
+        e: Emitter,
+        key_v: object,
+        key_obj: MirValue,
+        key_type: type | None,
+) -> tuple[MirValue, bool, bool] | None:
+    """Return `(hash_mir, is_str, is_int)` for inline probe-0 dict lookup, or `None` if unsupported."""
+
+    ktp: type | None
+    if isinstance(key_v, Const):
+        tp = type(key_v.obj)
+        if tp is str:
+            if not e.relocating:
+                return MirConst(hash(key_v.obj)), True, False
+            ktp = str
+
+        elif tp is int:
+            h_int = hash(key_v.obj)
+            if not e.relocating or abs(h_int) <= 0x10000:
+                return MirConst(h_int), False, True
+            ktp = int
+
+        elif tp is type:
+            if not e.relocating:
+                return MirConst(hash(key_v.obj)), False, False
+            ktp = type
+
+        else:
+            return None
+    else:
+        ktp = key_type or getattr(key_v, 'type', None)
+    if ktp is str:
+        h = check.not_none(emit_inline(
+            _ll_str_hash_inline,
+            e.b,
+            {},
+            [(key_obj, _LL_MTYPES['ptr'])],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+        return h, True, False
+
+    if ktp is int:
+        h = check.not_none(emit_inline(
+            _ll_int_hash_inline,
+            e.b,
+            {},
+            [(key_obj, _LL_MTYPES['ptr'])],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+        return h, False, True
+
+    if ktp is type:
+        h = check.not_none(emit_inline(
+            _ll_ptr_hash_inline,
+            e.b,
+            {},
+            [(key_obj, _LL_MTYPES['ptr'])],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+        return h, False, False
+
+    return None
+
+
+def _emit_dict_probe0_ref(
+        e: Emitter,
+        dict_obj: MirValue,
+        key_obj: MirValue,
+        h: MirValue,
+        is_str: bool,
+        is_int: bool,
+) -> MirValue:
+    if is_str:
+        return check.not_none(emit_inline(
+            _ll_dict_probe0_str_inline,
+            e.b,
+            {},
+            [
+                (dict_obj, _LL_MTYPES['ptr']),
+                (key_obj, _LL_MTYPES['ptr']),
+                (h, _LL_MTYPES['i64']),
+                (e.tid, _LL_MTYPES['u64']),
+            ],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+
+    return check.not_none(emit_inline(
+        _ll_dict_probe0_gen_inline,
+        e.b,
+        {},
+        [
+            (dict_obj, _LL_MTYPES['ptr']),
+            (key_obj, _LL_MTYPES['ptr']),
+            (h, _LL_MTYPES['i64']),
+            (MirConst(1 if is_int else 0), _LL_MTYPES['i32']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+
+
+def _emit_dict_probe0_contains(
+        e: Emitter,
+        dict_obj: MirValue,
+        key_obj: MirValue,
+        h: MirValue,
+        is_str: bool,
+        is_int: bool,
+) -> MirValue:
+    if is_str:
+        return check.not_none(emit_inline(
+            _ll_dict_probe0_contains_str_inline,
+            e.b,
+            {},
+            [
+                (dict_obj, _LL_MTYPES['ptr']),
+                (key_obj, _LL_MTYPES['ptr']),
+                (h, _LL_MTYPES['i64']),
+                (e.tid, _LL_MTYPES['u64']),
+            ],
+            arch=e.arch,
+            label_prefix=e.cont(),
+        ))
+
+    return check.not_none(emit_inline(
+        _ll_dict_probe0_contains_gen_inline,
+        e.b,
+        {},
+        [
+            (dict_obj, _LL_MTYPES['ptr']),
+            (key_obj, _LL_MTYPES['ptr']),
+            (h, _LL_MTYPES['i64']),
+            (MirConst(1 if is_int else 0), _LL_MTYPES['i32']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
 
 
 @lowers(DictItem)
 def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
-    kh = _const_key_hash(op.args[1])
+    dict_obj = e.obj(op.args[0])
+    key_obj = e.obj(op.args[1])
+    kh = _const_key_hash(e, op.args[1])
 
     if op.landing is not None:
+        if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+            fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+            fast_sr = b.sr_steal(fast)
+            fast_blk = check.not_none(b.cur_block).label
+            not_hit, slow, absent, done = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True), e.cont()
+            b.jnz(b.cmp('cugtl', fast, 1, ty=Ty.W), done, not_hit)
+            b.block(not_hit, cold=True)
+            b.jnz_nonnull(fast, slow, absent)
+            b.block(slow, cold=True)
+            if kh is not None:
+                suf, h = kh
+                item = check.not_none(b.call(
+                    e.helper(f'll_dict_get_status{suf}'),
+                    [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+                    ty=Ty.L,
+                ))
+            else:
+                suf = _key_suffix(op.args[1], op.key_type)
+                item = check.not_none(b.call(
+                    e.helper(f'll_dict_get_status{suf}'),
+                    [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, e.tid)],
+                    ty=Ty.L,
+                ))
+
+            e.must(b.cmp('cnel', item, 1, ty=Ty.W), state)
+            slow_hit = e.cont(cold=True)
+            b.jnz_nonnull(item, slow_hit, absent)
+            b.block(slow_hit, cold=True)
+            slow_sr = b.sr_steal(item)
+            slow_blk = check.not_none(b.cur_block).label
+            b.jmp(done)
+            b.block(absent, cold=True)
+            e.land(op.landing, state)
+            b.block(done)
+            out = b.tmp()
+            b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+            return out
+
         if kh is not None:
             suf, h = kh
             item = check.not_none(b.call(
                 e.helper(f'll_dict_get_status{suf}'),
-                [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
                 ty=Ty.L,
             ))
 
@@ -517,7 +844,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
             suf = _key_suffix(op.args[1], op.key_type)
             item = check.not_none(b.call(
                 e.helper(f'll_dict_get_status{suf}'),
-                [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, e.tid)],
                 ty=Ty.L,
             ))
 
@@ -529,11 +856,43 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
         b.block(there)
         return b.sr_steal(item)
 
+    if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+        fast_sr = b.sr_steal(fast)
+        fast_blk = check.not_none(b.cur_block).label
+        done, slow = e.cont(), e.cont(cold=True)
+        b.jnz(b.cmp('cugtl', fast, 1, ty=Ty.W), done, slow)
+        b.block(slow, cold=True)
+        e.must(b.cmp('cnel', fast, 0, ty=Ty.W), state)
+        if kh is not None:
+            suf, h = kh
+            item = check.not_none(b.call(
+                e.helper(f'll_dict_get_exact{suf}'),
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+                ty=Ty.L,
+            ))
+        else:
+            suf = _key_suffix(op.args[1], op.key_type)
+            item = check.not_none(b.call(
+                e.helper(f'll_dict_get_exact{suf}'),
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, e.tid)],
+                ty=Ty.L,
+            ))
+
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
+        slow_sr = b.sr_steal(item)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+        return out
+
     if kh is not None:
         suf, h = kh
         item = check.not_none(b.call(
             e.helper(f'll_dict_get_exact{suf}'),
-            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+            [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
 
@@ -541,7 +900,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
         suf = _key_suffix(op.args[1], op.key_type)
         item = check.not_none(b.call(
             e.helper(f'll_dict_get_exact{suf}'),
-            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+            [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
 
@@ -552,16 +911,57 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
 @lowers(DictGet)
 def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
     b = e.b
-    kh = _const_key_hash(op.args[1])
+    dict_obj = e.obj(op.args[0])
+    key_obj = e.obj(op.args[1])
+    def_obj = e.obj(op.args[2])
+    kh = _const_key_hash(e, op.args[1])
+
+    if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+        fast_sr = b.sr_steal(fast)
+        fast_blk = check.not_none(b.cur_block).label
+        not_hit, miss, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cugtl', fast, 1, ty=Ty.W), done, not_hit)
+        b.block(not_hit)
+        b.jnz_nonnull(fast, slow, miss)
+        b.block(miss)
+        miss_sr = b.sr_new(def_obj)
+        miss_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(slow, cold=True)
+        if kh is not None:
+            suf, h = kh
+            item = check.not_none(b.call(
+                e.helper(f'll_dict_get_default{suf}'),
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, MirConst(h)), (Ty.L, def_obj), (Ty.L, e.tid)],
+                ty=Ty.L,
+            ))
+        else:
+            suf = _key_suffix(op.args[1], op.key_type)
+            item = check.not_none(b.call(
+                e.helper(f'll_dict_get_default{suf}'),
+                [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, def_obj), (Ty.L, e.tid)],
+                ty=Ty.L,
+            ))
+
+        e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
+        slow_sr = b.sr_steal(item)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (miss_blk, miss_sr), (slow_blk, slow_sr))))
+        return out
+
     if kh is not None:
         suf, h = kh
         item = check.not_none(b.call(
             e.helper(f'll_dict_get_default{suf}'),
             [
-                (Ty.L, e.obj(op.args[0])),
-                (Ty.L, e.obj(op.args[1])),
+                (Ty.L, dict_obj),
+                (Ty.L, key_obj),
                 (Ty.L, MirConst(h)),
-                (Ty.L, e.obj(op.args[2])),
+                (Ty.L, def_obj),
                 (Ty.L, e.tid),
             ],
             ty=Ty.L,
@@ -570,7 +970,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
         suf = _key_suffix(op.args[1], op.key_type)
         item = check.not_none(b.call(
             e.helper(f'll_dict_get_default{suf}'),
-            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2])), (Ty.L, e.tid)],
+            [(Ty.L, dict_obj), (Ty.L, key_obj), (Ty.L, def_obj), (Ty.L, e.tid)],
             ty=Ty.L,
         ))
 
@@ -582,7 +982,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
 def _dict_pop(e: Emitter, op: DictPop) -> MirValue | None:
     b = e.b
     def_arg: MirValue = e.obj(op.args[2]) if op.has_default else MirConst(0)
-    kh = _const_key_hash(op.args[1])
+    kh = _const_key_hash(e, op.args[1])
     if kh is not None:
         suf, h = kh
         val = check.not_none(b.call(
@@ -759,23 +1159,52 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
 
     elif op.kind is dict:
-        kh = _const_key_hash(needle_v)
-        if kh is not None:
-            suf, h = kh
-            rc = check.not_none(b.call(
-                e.helper(f'll_contains_dict_exact{suf}'),
-                [(Ty.L, haystack), (Ty.L, needle), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
-                ty=Ty.W,
-            ))
-        else:
-            suf = _key_suffix(needle_v, op.key_type)
-            rc = check.not_none(b.call(
-                e.helper(f'll_contains_dict_exact{suf}'),
-                [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)],
-                ty=Ty.W,
-            ))
+        kh = _const_key_hash(e, needle_v)
+        if e.inline_fast and (ih := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None:
+            fast_rc = _emit_dict_probe0_contains(e, haystack, needle, *ih)
+            fast_blk = check.not_none(b.cur_block).label
+            done, slow = e.cont(), e.cont(cold=True)
+            b.jnz(b.cmp('csgew', fast_rc, 0, ty=Ty.W), done, slow)
+            b.block(slow, cold=True)
+            if kh is not None:
+                suf, h = kh
+                slow_rc = check.not_none(b.call(
+                    e.helper(f'll_contains_dict_exact{suf}'),
+                    [(Ty.L, haystack), (Ty.L, needle), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+                    ty=Ty.W,
+                ))
+            else:
+                suf = _key_suffix(needle_v, op.key_type)
+                slow_rc = check.not_none(b.call(
+                    e.helper(f'll_contains_dict_exact{suf}'),
+                    [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)],
+                    ty=Ty.W,
+                ))
 
-        e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+            e.must(b.cmp('csgew', slow_rc, 0, ty=Ty.W), check.not_none(op.state))
+            slow_blk = check.not_none(b.cur_block).label
+            b.jmp(done)
+            b.block(done)
+            rc = b.tmp()
+            b.emit(MirPhi(rc, Ty.W, ((fast_blk, fast_rc), (slow_blk, slow_rc))))
+
+        else:
+            if kh is not None:
+                suf, h = kh
+                rc = check.not_none(b.call(
+                    e.helper(f'll_contains_dict_exact{suf}'),
+                    [(Ty.L, haystack), (Ty.L, needle), (Ty.L, MirConst(h)), (Ty.L, e.tid)],
+                    ty=Ty.W,
+                ))
+            else:
+                suf = _key_suffix(needle_v, op.key_type)
+                rc = check.not_none(b.call(
+                    e.helper(f'll_contains_dict_exact{suf}'),
+                    [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)],
+                    ty=Ty.W,
+                ))
+
+            e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
 
     else:
         check.state(op.kind is None)
@@ -891,51 +1320,316 @@ def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
     return val
 
 
+_ARR = array_layout()
+
+
+def _emit_array_st_and_tc(
+        e: Emitter,
+        arr: MirValue,
+        want_tc: str,
+        ok_lbl: str,
+        fail_lbl: str,
+) -> None:
+    b = e.b
+    chk_st, chk_tc = e.cont(), e.cont()
+    mtx = b.load(b.add(arr, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, fail_lbl)
+    b.block(chk_st)
+    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
+    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), chk_tc, fail_lbl)
+    b.block(chk_tc)
+    descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+    tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', tc, ord(want_tc), ty=Ty.W), ok_lbl, fail_lbl)
+
+
+@lowers(ArrayBuf)
+def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
+    b = e.b
+    if not _ARR.valid or op.typecode not in ('d', 'i') or (op.typecode == 'i' and _ARR.sizeof_c_int != 4):
+        return b.copy(0)
+
+    arr = e.obj(op.args[0])
+    ok_lbl, fail_lbl, done = e.cont(), e.cont(cold=True), e.cont()
+    _emit_array_st_and_tc(e, arr, op.typecode, ok_lbl, fail_lbl)
+    b.block(ok_lbl)
+    buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+    b.jmp(done)
+    b.block(fail_lbl, cold=True)
+    zero = b.copy(0)
+    b.jmp(done)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((ok_lbl, buf), (fail_lbl, zero))))
+    return out
+
+
+@lowers(ArrayLen)
+def _array_len(e: Emitter, op: ArrayLen) -> MirValue | None:
+    b = e.b
+    if not _ARR.valid:
+        return b.copy(0)
+
+    arr = e.obj(op.args[0])
+    buf = e.val(op.args[1])
+    ok_lbl, fail_lbl, done = e.cont(), e.cont(cold=True), e.cont()
+    b.jnz_nonnull(buf, ok_lbl, fail_lbl)
+    b.block(ok_lbl)
+    n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+    b.jmp(done)
+    b.block(fail_lbl, cold=True)
+    zero = b.copy(0)
+    b.jmp(done)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((ok_lbl, n), (fail_lbl, zero))))
+    return out
+
+
 @lowers(ArrayDoubleItem)
 def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
     b = e.b
+    arr = e.obj(op.args[0])
+    idx = e.val(op.args[1])
+    state = check.not_none(op.state)
+
+    if _ARR.valid and len(op.args) == 4:
+        buf = e.val(op.args[2])
+        eff_len = e.val(op.args[3])
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_get_double'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.D)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.D, ((fast, fval), (slow_blk, sval))))
+        return out
+
+    if _ARR.valid:
+        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_st_and_tc(e, arr, 'd', chk_b, slow)
+        b.block(chk_b)
+        n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
+        b.block(fast)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_get_double'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.D)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.D, ((fast, fval), (slow_blk, sval))))
+        return out
+
     ok = check.not_none(b.call(
         e.helper('paal_array_get_double'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.scratch)],
+        [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
         ty=Ty.W,
     ))
-    e.must(ok, check.not_none(op.state))
+    e.must(ok, state)
     return b.load(e.scratch, ty=Ty.D)
 
 
 @lowers(StoreArrayDouble)
 def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
     b = e.b
+    arr = e.obj(op.args[0])
+    idx = e.val(op.args[1])
+    val = e.val(op.args[2])
+    state = check.not_none(op.state)
+
+    if _ARR.valid and len(op.args) == 5:
+        buf = e.val(op.args[3])
+        eff_len = e.val(op.args[4])
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_set_double'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
+    if _ARR.valid:
+        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_st_and_tc(e, arr, 'd', chk_b, slow)
+        b.block(chk_b)
+        n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
+        b.block(fast)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_set_double'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
     ok = check.not_none(b.call(
         e.helper('paal_array_set_double'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.D, e.val(op.args[2]))],
+        [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
         ty=Ty.W,
     ))
-    e.must(ok, check.not_none(op.state))
+    e.must(ok, state)
     return None
 
 
 @lowers(ArrayIntItem)
 def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
     b = e.b
+    arr = e.obj(op.args[0])
+    idx = e.val(op.args[1])
+    state = check.not_none(op.state)
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4 and len(op.args) == 4:
+        buf = e.val(op.args[2])
+        eff_len = e.val(op.args[3])
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        ival = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_get_int'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.L)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast, ival), (slow_blk, sval))))
+        return out
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4:
+        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_st_and_tc(e, arr, 'i', chk_b, slow)
+        b.block(chk_b)
+        n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
+        b.block(fast)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        ival = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_get_int'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.L)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast, ival), (slow_blk, sval))))
+        return out
+
     ok = check.not_none(b.call(
         e.helper('paal_array_get_int'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.scratch)],
+        [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
         ty=Ty.W,
     ))
-    e.must(ok, check.not_none(op.state))
+    e.must(ok, state)
     return b.load(e.scratch, ty=Ty.L)
 
 
 @lowers(StoreArrayInt)
 def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
     b = e.b
+    arr = e.obj(op.args[0])
+    idx = e.val(op.args[1])
+    val = e.val(op.args[2])
+    state = check.not_none(op.state)
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4 and len(op.args) == 5:
+        buf = e.val(op.args[3])
+        eff_len = e.val(op.args[4])
+        chk_r, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), chk_r, slow)
+        b.block(chk_r)
+        b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast, slow)
+        b.block(fast)
+        b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_set_int'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4:
+        chk_b, chk_r, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_st_and_tc(e, arr, 'i', chk_b, slow)
+        b.block(chk_b)
+        n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), chk_r, slow)
+        b.block(chk_r)
+        b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast, slow)
+        b.block(fast)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('paal_array_set_int'),
+            [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
     ok = check.not_none(b.call(
         e.helper('paal_array_set_int'),
-        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1])), (Ty.L, e.val(op.args[2]))],
+        [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
         ty=Ty.W,
     ))
-    e.must(ok, check.not_none(op.state))
+    e.must(ok, state)
     return None
 
 
@@ -1038,7 +1732,7 @@ def _int_bit_count(e: Emitter, op: IntBitCount) -> MirValue | None:
 @lowers(SetAdd)
 def _set_add(e: Emitter, op: SetAdd) -> MirValue | None:
     b = e.b
-    kh = _const_key_hash(op.args[1])
+    kh = _const_key_hash(e, op.args[1])
     if kh is not None:
         suf, h = kh
         ok = check.not_none(b.call(
@@ -1061,7 +1755,7 @@ def _set_add(e: Emitter, op: SetAdd) -> MirValue | None:
 @lowers(SetDiscard)
 def _set_discard(e: Emitter, op: SetDiscard) -> MirValue | None:
     b = e.b
-    kh = _const_key_hash(op.args[1])
+    kh = _const_key_hash(e, op.args[1])
     if kh is not None:
         suf, h = kh
         ok = check.not_none(b.call(
@@ -1490,7 +2184,7 @@ def _store_list_int(e: Emitter, op: StoreListInt) -> MirValue | None:
 def _store_dict_item(e: Emitter, op: StoreDictItem) -> MirValue | None:
     b = e.b
     dct, key, val = op.args
-    kh = _const_key_hash(key)
+    kh = _const_key_hash(e, key)
     if kh is not None:
         suf, h = kh
         ok = check.not_none(b.call(

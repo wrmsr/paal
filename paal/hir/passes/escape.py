@@ -42,6 +42,7 @@ from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesSlice
 from ..ir.ops import Call
 from ..ir.ops import CallC
 from ..ir.ops import CallMapCtor
@@ -359,6 +360,10 @@ class EscapeAnalysis(Pass):
         if changed:
             order = graph.reachable()
 
+        if self._elide_dead_box_locals(graph, order):
+            changed = True
+            order = graph.reachable()
+
         if self._virtualize_tuples(graph, order):
             changed = True
             if self._virtualize_records(graph):
@@ -454,6 +459,234 @@ class EscapeAnalysis(Pass):
         return changed
 
     @staticmethod
+    def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
+        """
+        Elide `BoxInt`/`BoxFloat` -> `SwapLocal`/`StoreLocal` into a never-loaded non-argument local whose post-store
+        region is strictly cold-state-only, moving `(local_idx, raw)` into cold `FrameState.pending` and unboxing
+        borrowed `&box` stack entries in `FrameState`.
+        """
+
+        idom = dominators(order)
+
+        def _doms(a: Block, x: Block) -> bool:
+            at: Block | None = x
+            while at is not None:
+                if at is a:
+                    return True
+                at = idom.get(at)
+
+            return False
+
+        def _add_pending_unboxed(st: FrameState, box: Value, raw: Value, idx: int) -> FrameState:
+            st2 = _replace_state_unboxed(st, {box: raw})
+            if any(pi == idx for pi, _ in st2.pending):
+                return st2
+
+            new_pend = tuple(sorted((*st2.pending, (idx, raw)), key=lambda p: p[0]))
+            return FrameState(st2.instr, st2.stack, new_pend, st2.live, st2.drops, st2.callee)
+
+        changed = False
+        for b_sw in order:
+            i_sw = 0
+            while i_sw < len(b_sw.ops):
+                sw = b_sw.ops[i_sw]
+                if (
+                        not isinstance(sw, (SwapLocal, StoreLocal)) or
+                        not (graph.argcount <= sw.index < graph.nlocalsplus)
+                ):
+                    i_sw += 1
+                    continue
+
+                box = sw.args[0]
+                if not isinstance(box, (BoxInt, BoxFloat)):
+                    i_sw += 1
+                    continue
+
+                raw = box.args[0]
+                if raw.rep not in (Rep.INT, Rep.FLOAT):
+                    i_sw += 1
+                    continue
+
+                i_box = -1
+                for m in range(i_sw):
+                    if b_sw.ops[m] is box:
+                        i_box = m
+                        break
+
+                if i_box < 0 or any(any(v is box for v in b_sw.ops[m].operands()) for m in range(i_box + 1, i_sw)):
+                    i_sw += 1
+                    continue
+
+                # Collect acyclic post-store blocks, requiring every block reachable after `b_sw` to be dominated
+                # by `b_sw` (so `raw` dominates all cold states and no external edge bypasses the store).
+                post_blocks: set[Block] = set()
+                pw = list(b_sw.term.successors()) if b_sw.term is not None else []
+                post_ok = True
+                while pw:
+                    nb = pw.pop()
+                    if nb is b_sw:
+                        post_ok = False
+                        break
+
+                    if nb in post_blocks:
+                        continue
+
+                    if not _doms(b_sw, nb):
+                        post_ok = False
+                        break
+
+                    post_blocks.add(nb)
+                    if nb.term is not None:
+                        pw.extend(nb.term.successors())
+
+                if not post_ok:
+                    i_sw += 1
+                    continue
+
+                idx = sw.index
+                box_kills: set[Op] = set()
+                swap_kill: Op | None = None
+                ok = True
+                for b in order:
+                    for phi in b.phis:
+                        if any(v is box or v is sw for v in phi.incoming):
+                            ok = False
+                            break
+
+                    if not ok:
+                        break
+
+                    for j, op in enumerate(b.ops):
+                        if op is box or op is sw:
+                            continue
+
+                        if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == idx:
+                            ok = False
+                            break
+
+                        if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                            ok = False
+                            break
+
+                        if op.state is not None:
+                            if (
+                                    any(e.local == idx for e in op.state.stack) or
+                                    any(pi == idx for pi, _ in op.state.pending) or
+                                    any(li == idx for li, _ in op.state.live)
+                            ):
+                                ok = False
+                                break
+
+                        if any(a is box for a in op.args):
+                            if _is_single_kill(op, box):
+                                box_kills.add(op)
+                            else:
+                                ok = False
+                                break
+
+                        elif op.state is not None and any(v is box for v in op.state.values()):
+                            in_post = b in post_blocks or (b is b_sw and j > i_sw)
+                            if (
+                                    not in_post or
+                                    not _is_cold_state_op(op) or
+                                    _state_has_ctor_inst(op.state, box) or
+                                    any(pv is box for _, pv in op.state.pending) or
+                                    any(lv is box for _, lv in op.state.live)
+                            ):
+                                ok = False
+                                break
+
+                        if isinstance(sw, SwapLocal) and any(v is sw for v in op.operands()):
+                            if swap_kill is None and _is_single_kill(op, sw):
+                                swap_kill = op
+                            else:
+                                ok = False
+                                break
+
+                    if not ok:
+                        break
+
+                    term = b.term
+                    if term is not None:
+                        if isinstance(term, (Leave, Raise, ForIter, Yield, Send)) and term.state is not None:
+                            if (
+                                    any(e.local == idx for e in term.state.stack) or
+                                    any(pi == idx for pi, _ in term.state.pending) or
+                                    any(li == idx for li, _ in term.state.live)
+                            ):
+                                ok = False
+                                break
+
+                        if any(v is sw for v in term.operands()):
+                            ok = False
+                            break
+
+                        if any(v is box for v in term.operands()):
+                            if (
+                                    not isinstance(term, Leave) or
+                                    term.state is None or
+                                    (b is not b_sw and b not in post_blocks) or
+                                    _state_has_ctor_inst(term.state, box) or
+                                    any(pv is box for _, pv in term.state.pending) or
+                                    any(lv is box for _, lv in term.state.live)
+                            ):
+                                ok = False
+                                break
+
+                if not ok:
+                    i_sw += 1
+                    continue
+
+                # Verify every op & terminator in `b_sw[i_sw+1:]` and `post_blocks` is cold-state-safe.
+                del_set: set[Op] = {box, sw, *box_kills}
+                if swap_kill is not None:
+                    del_set.add(swap_kill)
+
+                def _post_region_ok(blk: Block, start: int) -> bool:
+                    for m in range(start, len(blk.ops)):
+                        pop = blk.ops[m]
+                        if pop in del_set:
+                            continue
+
+                        if isinstance(pop, Generic) or (isinstance(pop, Release) and pop.observed):
+                            return False
+
+                        if pop.state is not None and not _is_cold_state_op(pop):
+                            return False
+
+                    return blk.term is None or isinstance(blk.term, (Jump, Branch, Return, Leave))
+
+                if not _post_region_ok(b_sw, i_sw + 1) or not all(_post_region_ok(pb, 0) for pb in post_blocks):
+                    i_sw += 1
+                    continue
+
+                # Commit: delete box/swap/kills and move `(idx, raw)` into cold post-store FrameStates.
+                for m in range(i_sw + 1, len(b_sw.ops)):
+                    pop = b_sw.ops[m]
+                    if pop not in del_set and pop.state is not None:
+                        pop.state = _add_pending_unboxed(pop.state, box, raw, idx)
+
+                if isinstance(b_sw.term, Leave) and b_sw.term.state is not None:
+                    b_sw.term.state = _add_pending_unboxed(b_sw.term.state, box, raw, idx)
+
+                for pb in post_blocks:
+                    for pop in pb.ops:
+                        if pop not in del_set and pop.state is not None:
+                            pop.state = _add_pending_unboxed(pop.state, box, raw, idx)
+
+                    if isinstance(pb.term, Leave) and pb.term.state is not None:
+                        pb.term.state = _add_pending_unboxed(pb.term.state, box, raw, idx)
+
+                for b in order:
+                    if any(op in del_set for op in b.ops):
+                        b.ops = [op for op in b.ops if op not in del_set]
+
+                changed = True
+                i_sw = 0
+
+        return changed
+
+    @staticmethod
     def _try_virtualize_record(graph: Graph, order: list[Block], b_def: Block, i_def: int, cr: CallRecord) -> bool:
         ctor = cr.ctor
         if (
@@ -476,14 +709,15 @@ class EscapeAnalysis(Pass):
             return False
 
         # Detect optional spliced-call join `phi(cr, Resumed)` whose cold `resumed` predecessor can be redirected
-        # straight to `Leave(CheckBreaker.state)` so `cr` stays non-escaping past the spliced call boundary.
+        # straight to `Leave(state)` (at `CheckBreaker` or trailing `GuardType`) so `cr` stays non-escaping past
+        # the spliced call or property boundary.
         phi_uses: list[tuple[Block, Phi]] = [
             (b, phi)
             for b in order
             for phi in b.phis
             if any(v is cr for v in phi.incoming)
         ]
-        join_info: tuple[Block, int, Block, Phi] | None = None
+        join_info: tuple[Block, int, Block, Phi, int] | None = None
         primary_targets: set[Value] = {cr}
         if len(phi_uses) == 1:
             b_join, join_phi = phi_uses[0]
@@ -495,17 +729,31 @@ class EscapeAnalysis(Pass):
                 cold_idx = 1 - hot_idx
                 p_cold = b_join.preds[cold_idx]
                 cold_v = join_phi.incoming[cold_idx]
+                cut_idx = -1
                 if (
                         join_phi.incoming[hot_idx] is cr and
                         isinstance(cold_v, Resumed) and
                         isinstance(p_cold.term, Jump) and p_cold.term.target is b_join and
                         len(p_cold.ops) >= 2 and
-                        any(op is cold_v for op in p_cold.ops) and
-                        isinstance(p_cold.ops[-1], CheckBreaker) and
-                        p_cold.ops[-1].state is not None and
+                        p_cold.ops[0] is cold_v and
                         not any(v is join_phi for b in order for p in b.phis for v in p.incoming)
                 ):
-                    join_info = (b_join, hot_idx, p_cold, join_phi)
+                    for k_c in range(1, len(p_cold.ops)):
+                        cop = p_cold.ops[k_c]
+                        if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
+                            if cop.state is not None and all(
+                                    isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
+                                    (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
+                                    for tail_op in p_cold.ops[k_c:]
+                            ):
+                                cut_idx = k_c
+                            break
+
+                        if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                            break
+
+                if cut_idx >= 1:
+                    join_info = (b_join, hot_idx, p_cold, join_phi, cut_idx)
                     primary_targets.add(join_phi)
                 else:
                     return False
@@ -544,16 +792,26 @@ class EscapeAnalysis(Pass):
         stolen_release_strip: dict[tuple[Block, int], list[Value]] = {}
         has_borrowed_ref_fields = False
 
-        # Reachable blocks from `b_def` (used to verify stolen REF fields have no uses after their original Close).
-        reach_from_def: set[Block] = set()
-        rw = list(b_def.term.successors()) if b_def.term is not None else []
-        while rw:
-            rb = rw.pop()
-            if rb in reach_from_def:
-                continue
-            reach_from_def.add(rb)
-            if rb.term is not None:
-                rw.extend(rb.term.successors())
+        # Map every SSA value to its defining block so post-Close reachability stops on redefinition across loop edges.
+        def_block: dict[Value, Block] = {}
+        for db in order:
+            for dp in db.phis:
+                def_block[dp] = db
+            for dop in db.ops:
+                def_block[dop] = db
+
+        def _reach_until_redef(stop_blk: Block | None) -> set[Block]:
+            reached: set[Block] = set()
+            rw = list(b_def.term.successors()) if b_def.term is not None else []
+            while rw:
+                rb = rw.pop()
+                if rb in reached or rb is stop_blk:
+                    continue
+                reached.add(rb)
+                if rb.term is not None:
+                    rw.extend(rb.term.successors())
+
+            return reached
 
         for k_f, a in enumerate(cr.args[2:]):
             if isinstance(a, (BoxFloat, BoxInt, BoxBool)):
@@ -599,6 +857,7 @@ class EscapeAnalysis(Pass):
                         bad_use = True
 
                     if not bad_use:
+                        reach_a = _reach_until_redef(def_block.get(a))
                         for b in order:
                             for j, op in enumerate(b.ops):
                                 if op is close_op:
@@ -616,7 +875,7 @@ class EscapeAnalysis(Pass):
                                     bad_use = True
                                     break
 
-                                if b in reach_from_def and b is not b_def and any(v is a for v in op.operands()):
+                                if b in reach_a and b is not b_def and any(v is a for v in op.operands()):
                                     bad_use = True
                                     break
 
@@ -624,7 +883,7 @@ class EscapeAnalysis(Pass):
                                 break
 
                             if b.term is not None and any(v is a for v in b.term.operands()):
-                                if b is b_def or b in reach_from_def or isinstance(b.term, Return):
+                                if b is b_def or b in reach_a or isinstance(b.term, Return):
                                     bad_use = True
                                     break
 
@@ -733,7 +992,7 @@ class EscapeAnalysis(Pass):
                         loop_info_for_def = best_loop
 
         local_load_aliases: set[Op] = set()
-        post_resumed_redirects: list[tuple[Block, Block, int]] = []  # (resumed_blk, join_blk, hot_idx)
+        post_resumed_redirects: list[tuple[Block, Block, int, int]] = []  # (resumed_blk, join_blk, hot_idx, cut_idx)
         if pre_st is not None:
             ps_blk, _, ps_idx, ps_op = pre_st
             if graph.argcount <= ps_idx < graph.nlocalsplus:
@@ -791,15 +1050,38 @@ class EscapeAnalysis(Pass):
                             resumed_blks: set[Block] = set()
                             for pb in ps_post:
                                 if any(isinstance(op, Resumed) for op in pb.ops):
+                                    cut_i = -1
                                     if (
                                             len(pb.ops) >= 2 and isinstance(pb.ops[0], Resumed) and
-                                            isinstance(pb.ops[1], CheckBreaker) and pb.ops[1].state is not None and
                                             isinstance(pb.term, Jump) and len(pb.term.target.preds) == 2 and
                                             pb in pb.term.target.preds
                                     ):
+                                        res_v = pb.ops[0]
+                                        for k_c in range(1, len(pb.ops)):
+                                            cop = pb.ops[k_c]
+                                            if (
+                                                    isinstance(cop, CheckBreaker) or
+                                                    (isinstance(cop, GuardType) and cop.args[0] is res_v)
+                                            ):
+                                                if (
+                                                        cop.state is not None and
+                                                        not any(v in targets for v in cop.state.values()) and
+                                                        not any(e.local == ps_idx for e in cop.state.stack)
+                                                ):
+                                                    cut_i = k_c
+                                                break
+
+                                            if (
+                                                    not (isinstance(cop, Close) or
+                                                         (isinstance(cop, Release) and not cop.observed)) or
+                                                    any(v in targets for v in cop.operands())
+                                            ):
+                                                break
+
+                                    if cut_i >= 1 and isinstance(pb.term, Jump):
                                         jb = pb.term.target
                                         c_i = jb.preds.index(pb)
-                                        post_resumed_redirects.append((pb, jb, 1 - c_i))
+                                        post_resumed_redirects.append((pb, jb, 1 - c_i, cut_i))
                                         resumed_blks.add(pb)
                                     else:
                                         redir_ok = False
@@ -837,7 +1119,7 @@ class EscapeAnalysis(Pass):
                                 ):
                                     return False
 
-        extra_skip_cold = {rb for rb, _, _ in post_resumed_redirects}
+        extra_skip_cold = {rb for rb, _, _, _ in post_resumed_redirects}
         real_kills: set[tuple[Block, int]] = set()
         alias_kills: set[tuple[Block, int]] = set()
         release_strip: set[tuple[Block, int]] = set()
@@ -1184,7 +1466,23 @@ class EscapeAnalysis(Pass):
                             if sn.term is not None:
                                 sw.extend(sn.term.successors())
 
-                    limit = max(sb_kills) if (sb_kills and store_local is None and not sb_has_succ_use) else len(sb.ops)
+                    if sb_kills and store_local is None and not sb_has_succ_use and sb not in state_leave_blocks:
+                        # Once every observable/non-kill use of `cr` in this terminal kill block has passed, trailing
+                        # `Release`/`Close` teardown only strips dead references to `cr` and never materializes it.
+                        fl_set = {fj for fb, fj, _, _ in field_loads if fb is sb}
+                        ovr_set_sb = set(outer_vrs)
+                        live_idxs = [
+                            j for j, sop in enumerate(sb.ops)
+                            if (
+                                (sb, j) in delete_ops or (sb, j) in guard_types or (sb, j) in const_bools or
+                                (sb, j) in state_ops or j in fl_set or sop in dup_aliases or
+                                sop in local_load_aliases or sop in ovr_set_sb
+                            )
+                        ]
+                        limit = (max(live_idxs) + 1) if live_idxs else 0
+                    else:
+                        limit = len(sb.ops)
+
                     for m in range(limit):
                         if not _check_borrowed_op(sb.ops[m]):
                             return False
@@ -1326,8 +1624,9 @@ class EscapeAnalysis(Pass):
 
         # Commit: redirect cold `resumed` predecessor(s) to `Leave` and collapse their join Phis.
         if join_info is not None:
-            b_join, hot_idx, p_cold, join_phi = join_info
-            cb_op = p_cold.ops.pop()
+            b_join, hot_idx, p_cold, join_phi, cut_idx = join_info
+            cb_op = p_cold.ops[cut_idx]
+            p_cold.ops = p_cold.ops[:cut_idx]
             p_cold.term = Leave(state=check.not_none(cb_op.state))
             b_join.preds = [b_def]
             for q in b_join.phis:
@@ -1336,9 +1635,9 @@ class EscapeAnalysis(Pass):
 
             b_join.phis = []
 
-        for rb, jb, h_idx in post_resumed_redirects:
-            cb_r = rb.ops[1]
-            rb.ops = rb.ops[:1]
+        for rb, jb, h_idx, cut_i in post_resumed_redirects:
+            cb_r = rb.ops[cut_i]
+            rb.ops = rb.ops[:cut_i]
             rb.term = Leave(state=check.not_none(cb_r.state))
             jb.preds = [jb.preds[h_idx]]
             for q in jb.phis:
@@ -1477,7 +1776,7 @@ class EscapeAnalysis(Pass):
 
         # Add pending `(local_idx, vr)` to redirected post-store `resumed` blocks' `Leave` terminators and ops.
         if add_pend is not None:
-            for rb, _, _ in post_resumed_redirects:
+            for rb, _, _, _ in post_resumed_redirects:
                 for op in rb.ops:
                     if op.state is not None:
                         op.state = _replace_virtual_record_state(op.state, targets, vr, add_pend)
@@ -2821,19 +3120,20 @@ class EscapeAnalysis(Pass):
             else:
                 return False
 
-        if gt_op is None or gtl_op is None or len({ti.index for ti in ti_ops}) != n:
+        if (gt_op is None and phi.type is not tuple) or gtl_op is None or len({ti.index for ti in ti_ops}) != n:
             return False
 
         # Require `gt_op` and `gtl_op` states to only reference values defined in `p_cold` (dominated) or `phi`.
         # The standard post-call unpack state has `stack = [StackEntry(phi, owned=True)]` (plus any earlier slots
         # dominating `b`, hence dominating `p_cold`). Verify nothing defined inside `b` is in their states!
         b_defs = set(b.phis) | set(b.ops)
-        gt_state, gtl_state = gt_op.state, gtl_op.state
-        if gt_state is None or gtl_state is None:
+        gt_state = gt_op.state if gt_op is not None else None
+        gtl_state = gtl_op.state
+        if (gt_op is not None and gt_state is None) or gtl_state is None:
             return False
 
         for st_check in (gt_state, gtl_state):
-            if any(v in b_defs and v is not phi for v in st_check.values()):
+            if st_check is not None and any(v in b_defs and v is not phi for v in st_check.values()):
                 return False
 
         kill_op = b.ops[i_kill]
@@ -2884,9 +3184,10 @@ class EscapeAnalysis(Pass):
 
         # 2. Sink unpack onto `p_cold` before `jump b`.
         cold_repl: dict[Value, Value] = {phi: v_other}
-        p_cold.ops.append(ta.cast(Op, graph.add(GuardType(
-            args=[v_other], cls=tuple, version=gt_op.version, state=gt_state.replaced(cold_repl),
-        ))))
+        if gt_op is not None and gt_state is not None:
+            p_cold.ops.append(ta.cast(Op, graph.add(GuardType(
+                args=[v_other], cls=tuple, version=gt_op.version, state=gt_state.replaced(cold_repl),
+            ))))
         p_cold.ops.append(ta.cast(Op, graph.add(GuardTupleLen(
             args=[v_other], size=n, state=gtl_state.replaced(cold_repl),
         ))))
@@ -2930,7 +3231,7 @@ class EscapeAnalysis(Pass):
             (b, op)
             for b in order
             for op in b.ops
-            if isinstance(op, GetIter) and op.kind in (tuple, list)
+            if isinstance(op, GetIter) and op.kind in (tuple, list, bytes)
         ]
         if not cands:
             return False
@@ -3110,8 +3411,10 @@ class EscapeAnalysis(Pass):
             for b in order
             for op in b.ops
             if (
-                isinstance(op, VirtualSeqIter) and op.kind is list and
-                not op.reverse and not op.sliced and isinstance(op.args[0], ListSlice)
+                isinstance(op, VirtualSeqIter) and not op.reverse and not op.sliced and (
+                    (op.kind is list and isinstance(op.args[0], ListSlice)) or
+                    (op.kind is bytes and isinstance(op.args[0], BytesSlice))
+                )
             )
         ]
         if not cands:
@@ -3134,8 +3437,9 @@ class EscapeAnalysis(Pass):
             if def_block not in index:
                 continue
             sl = vsi.args[0]
-            if not isinstance(sl, ListSlice):
+            if not isinstance(sl, (ListSlice, BytesSlice)):
                 continue
+            is_bytes_sl = isinstance(sl, BytesSlice)
 
             try:
                 i_sl = def_block.ops.index(sl)
@@ -3147,7 +3451,7 @@ class EscapeAnalysis(Pass):
                 continue
 
             if any(
-                not is_non_clobbering(mid) or isinstance(mid, list_mut_ops)
+                not is_non_clobbering(mid) or (not is_bytes_sl and isinstance(mid, list_mut_ops))
                 for mid in def_block.ops[i_sl + 1:i_vsi]
             ):
                 continue
@@ -3224,8 +3528,16 @@ class EscapeAnalysis(Pass):
             for b in body:
                 if any(isinstance(op, Resumed) for op in b.ops):
                     if (
-                            len(b.ops) == 2 and isinstance(b.ops[0], Resumed) and
-                            isinstance(b.ops[1], CheckBreaker) and b.ops[1].state is not None and
+                            len(b.ops) in (2, 3) and isinstance(b.ops[0], Resumed) and
+                            (
+                                isinstance(b.ops[1], CheckBreaker) or
+                                (isinstance(b.ops[1], GuardType) and b.ops[1].args[0] is b.ops[0])
+                            ) and
+                            b.ops[1].state is not None and
+                            (
+                                len(b.ops) == 2 or
+                                (isinstance(b.ops[2], GuardType) and b.ops[2].args[0] is b.ops[0])
+                            ) and
                             isinstance(b.term, Jump) and b in b.term.target.preds and
                             len(b.term.target.preds) >= 2
                     ):
@@ -3285,7 +3597,7 @@ class EscapeAnalysis(Pass):
 
                             quiet_rels.append(op)
 
-                    elif not is_non_clobbering(op) or isinstance(op, list_mut_ops):
+                    elif not is_non_clobbering(op) or (not is_bytes_sl and isinstance(op, list_mut_ops)):
                         loop_ok = False
                         break
 
@@ -3315,9 +3627,27 @@ class EscapeAnalysis(Pass):
             if not loop_ok:
                 continue
 
-            # Verify `vsi` is never held in any `FrameState` outside `body` (except cold `Leave` targets of `body`).
+            # Verify `vsi` is never held in any `FrameState` outside `body` (except cold `Leave` targets of `body`,
+            # or non-clobbering preheader ops hoisted into `def_block` after `vsi`).
             for b in order:
                 if b in body:
+                    continue
+
+                if b is def_block:
+                    if (
+                            any(v is vsi for op in b.ops[:i_vsi] for v in op.operands()) or
+                            any(
+                                (
+                                    any(v is vsi for v in op.args) or
+                                    not is_non_clobbering(op) or
+                                    (not is_bytes_sl and isinstance(op, list_mut_ops))
+                                )
+                                for op in b.ops[i_vsi + 1:]
+                            ) or
+                            (b.term is not None and any(v is vsi for v in b.term.operands()))
+                    ):
+                        loop_ok = False
+                        break
                     continue
 
                 if any(v is vsi for op in b.ops for v in op.operands()) or (
@@ -3331,7 +3661,7 @@ class EscapeAnalysis(Pass):
                 continue
 
             # Commit!
-            dup = ta.cast(Op, graph.add(Dup(args=[sl.args[0]], type=list)))
+            dup = ta.cast(Op, graph.add(Dup(args=[sl.args[0]], type=vsi.kind)))
             def_block.ops[i_sl] = dup
             vsi.sliced = True
             vsi.none_mask = sl.none_mask

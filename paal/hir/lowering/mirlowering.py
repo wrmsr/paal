@@ -63,6 +63,7 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BytesConcat
 from ..ir.ops import CallKnown
 from ..ir.ops import Close
 from ..ir.ops import Const
@@ -77,6 +78,8 @@ from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatSqrt
+from ..ir.ops import FloatToInt
+from ..ir.ops import FloatTrig
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
@@ -1089,8 +1092,11 @@ class Lowerer(Emitter):
                     b.jnz(b.cmp('cnel', idx, -2, ty=Ty.W), need_mat, skip_mat)
                     b.block(need_mat, cold=True)
                     end_v = b.load(self._viter_end[vsi], ty=Ty.L)
+                    sl_helper = (
+                        'paal_make_bytes_slice_iter_steal' if vsi.kind is bytes else 'paal_make_list_slice_iter_steal'
+                    )
                     it = check.not_none(b.call(
-                        self.helper('paal_make_list_slice_iter_steal'),
+                        self.helper(sl_helper),
                         [(Ty.L, self._val(vsi.args[0])), (Ty.L, idx), (Ty.L, end_v)],
                         ty=Ty.L,
                     ))
@@ -2297,6 +2303,15 @@ class Lowerer(Emitter):
             else:
                 out = b.sltof(self._val(arg))
 
+        elif isinstance(op, FloatToInt):
+            miss = self._leave(check.not_none(op.state))
+            arg_d = self._val(op.args[0])
+            abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+            ok = self._cont()
+            b.jnz(b.cmp('cultl', abs_bits, 0x43A0_0000_0000_0000, ty=Ty.W), ok, miss)
+            b.block(ok)
+            out = b.dtosi(arg_d)
+
         elif isinstance(op, BoxInt):
             out = self._box_int_sr(self._val(op.args[0]))
 
@@ -2322,6 +2337,15 @@ class Lowerer(Emitter):
             b.jnz(b.cmp('cged', arg_d, zero_d, ty=Ty.W), ok, miss)
             b.block(ok)
             out = b.sqrtd(arg_d)
+
+        elif isinstance(op, FloatTrig):
+            miss = self._leave(check.not_none(op.state))
+            arg_d = self._val(op.args[0])
+            abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+            ok = self._cont()
+            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
+            b.block(ok)
+            out = check.not_none(b.call(self.helper(op.op), [(Ty.D, arg_d)], ty=Ty.D))
 
         elif isinstance(op, IntCompare):
             out = b.cmp(_INT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
@@ -3448,7 +3472,7 @@ class Lowerer(Emitter):
                 len(op.args)
                 for block in order
                 for op in block.ops
-                if isinstance(op, VirtualTupleIter) or (isinstance(op, StrConcat) and len(op.args) > 3)
+                if isinstance(op, VirtualTupleIter) or (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
             ),
             default=0,
         )

@@ -7,6 +7,7 @@ import abc
 import types
 import typing as ta
 
+from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedInstr
 from ...utils.abstract import Abstract
 from ..ir.ops import Landing
@@ -303,6 +304,22 @@ class Lifting(Abstract):
         the dispatch chain; true enters that arm, false proceeds to the next check); the last arm's `make_cond` is
         None (the else branch). Merges all arm end states into a join block; rolls back completely and returns False
         if any arm fails.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def cold_branch_way(
+            self,
+            last: DecodedInstr,
+            when_set: str,
+            when_clear: str,
+            by_label: ta.Mapping[str, DecodedBlock],
+            *,
+            in_inline: bool,
+    ) -> int | None:
+        """
+        Return 0 (`when_set`) or 1 (`when_clear`) if that branch arm was never taken in profiling and should prune.
         """
 
         raise NotImplementedError

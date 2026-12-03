@@ -16,6 +16,8 @@ from .graphs import Yield
 from .graphs import dominates
 from .graphs import dominators
 from .ops import AllocInstance
+from .ops import ArrayDoubleItem
+from .ops import ArrayIntItem
 from .ops import BoolNot
 from .ops import BoolOf
 from .ops import BoxBool
@@ -24,6 +26,7 @@ from .ops import BoxInt
 from .ops import BuildEmptyDict
 from .ops import BuildList
 from .ops import BuildTuple
+from .ops import BytesConcat
 from .ops import Close
 from .ops import Compare
 from .ops import ConstInt
@@ -50,6 +53,8 @@ from .ops import MakeContainer
 from .ops import MaterializeLocal
 from .ops import Op
 from .ops import Release
+from .ops import StoreArrayDouble
+from .ops import StoreArrayInt
 from .ops import StoreLocal
 from .ops import StrConcat
 from .ops import SwapLocal
@@ -277,11 +282,33 @@ def verify(graph: Graph) -> None:
                     any(a.rep is not Rep.REF for a in op.args) or len(op.owned) != len(op.args)):
                 raise VerifyError(f'{what} takes references matching owned flags')
 
-            if isinstance(op, StrConcat) and (len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
+            if isinstance(op, (StrConcat, BytesConcat)) and (
+                    len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes >= 2 REF arguments')
 
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')
+
+            if isinstance(op, (ArrayDoubleItem, ArrayIntItem)):
+                want_a = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)
+                if len(op.args) not in (2, 4) or any(a.rep is not r for a, r in zip(op.args, want_a)):
+                    raise VerifyError(f'{what} takes (REF, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+
+            if isinstance(op, StoreArrayDouble):
+                want_sd = (
+                    (Rep.REF, Rep.INT, Rep.FLOAT) if len(op.args) == 3 else
+                    (Rep.REF, Rep.INT, Rep.FLOAT, Rep.INT, Rep.INT)
+                )
+                if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want_sd)):
+                    raise VerifyError(f'{what} takes (REF, INT, FLOAT[, INT, INT]), has {[a.rep for a in op.args]}')
+
+            if isinstance(op, StoreArrayInt):
+                want_si = (
+                    (Rep.REF, Rep.INT, Rep.INT) if len(op.args) == 3 else
+                    (Rep.REF, Rep.INT, Rep.INT, Rep.INT, Rep.INT)
+                )
+                if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want_si)):
+                    raise VerifyError(f'{what} takes (REF, INT, INT[, INT, INT]), has {[a.rep for a in op.args]}')
 
             if isinstance(op, (Compare, MakeContainer)) and op.state is None:
                 raise VerifyError(f'{what} has no frame state')

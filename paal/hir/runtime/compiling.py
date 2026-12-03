@@ -33,6 +33,9 @@ from ...targets import get_native_target
 from ...utils import check
 from ...utils import dataclasses as dc
 from ..ir.graphs import Graph
+from ..ir.graphs import Leave
+from ..ir.ops import Const
+from ..ir.ops import ConstFloat
 from ..ir.ops import Generic
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardUnshadowed
@@ -572,6 +575,18 @@ def compile_code(
                 ):
                     inline_attr_sites.add(op.state.instr.offset)
 
+        if isinstance(block.term, Leave) and block.term.state is not None:
+            if (
+                    block.term.state.callee is not None or
+                    block.term.state.instr.opinfo.name in (
+                        'POP_JUMP_IF_FALSE',
+                        'POP_JUMP_IF_TRUE',
+                        'POP_JUMP_IF_NONE',
+                        'POP_JUMP_IF_NOT_NONE',
+                    )
+            ):
+                site_leaves.add(block.term.state.instr.offset)
+
     fl_off: int | None = None
     if gen.frameless_machine is not None:
         fl_off = -(-len(gen.machine) // 16) * 16
@@ -616,6 +631,15 @@ def compile_code(
                 op_probe.watches(instr) is not None
         ):
             reprof.append((instr.offset << 1) | 1)
+
+    # Pin every `Const`/`ConstFloat` object embedded by raw address into native code: CPython's `code.replace()` can
+    # re-intern `co_consts` in place and drop an earlier float/const object that the code object used to hold.
+    seen_pins = {id(p) for p in gen.graph.pins}
+    for blk in gen.graph.blocks:
+        for op in blk.ops:
+            if isinstance(op, (Const, ConstFloat)) and id(op.obj) not in seen_pins:
+                seen_pins.add(id(op.obj))
+                gen.graph.pins.append(op.obj)
 
     pins = new_list_from(gen.graph.pins)
     _dispose_graph(gen.graph)

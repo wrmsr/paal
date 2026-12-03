@@ -6,6 +6,7 @@ checks, invariant loop phis (such as `for_iter` iterator phis `v = phi init v`),
 without disturbing the synthetic `Branch(ConstBool(True), spliced, resumed)` edges that keep resumed blocks
 reachable for the lowering.
 """
+import math
 import sys
 import typing as ta
 
@@ -18,6 +19,8 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayBuf
+from ..ir.ops import ArrayLen
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoolToInt
@@ -27,6 +30,12 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import BytesConcat
+from ..ir.ops import BytesSlice
+from ..ir.ops import BytesSliceToInt
+from ..ir.ops import BytesToInt
+from ..ir.ops import CallRecord
+from ..ir.ops import CheckBreaker
 from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
@@ -38,7 +47,11 @@ from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
 from ..ir.ops import FloatAbs
+from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
+from ..ir.ops import FloatToInt
+from ..ir.ops import Generic
+from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardType
@@ -51,6 +64,7 @@ from ..ir.ops import IsNone
 from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import IsTypeVersion
+from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import LoadField
@@ -66,6 +80,8 @@ from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
+from ..ir.ops import StrEqual
+from ..ir.ops import StrOrdItem
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
@@ -81,6 +97,11 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
+from ..ir.states import FrameState
+from ..ir.states import StackEntry
+from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from .base import Pass
@@ -139,6 +160,8 @@ _NEVER_NONE_OPS = (
     IntToStr,
     StrConcat,
     StrSlice,
+    BytesConcat,
+    BytesSlice,
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
@@ -191,6 +214,8 @@ _DEAD_PURE = (
     VirtualRecord,
     EnumIdx,
     RangeIdx,
+    ArrayBuf,
+    ArrayLen,
 )
 
 
@@ -251,10 +276,212 @@ class FoldConstants(Pass):
                 break
             changed = True
 
+        if self._fuse_strings_and_bytes(graph):
+            changed = True
         if self._dedup_consts(graph):
             changed = True
         if self._dce(graph):
             changed = True
+        return changed
+
+    @staticmethod
+    def _fuse_strings_and_bytes(graph: Graph) -> bool:
+        """
+        Wave 2 pure string/bytes fusions (100% FrameState-exact on all leave sites):
+        1. `BytesSlice(b, lo, hi, state=s0)` + optional `GuardCFunction` + `BytesToInt(big)` + kill ->
+           moved `GuardCFunction(..., state=s0)` + `BytesSliceToInt(b, lo, hi, state=s0)` (zero slice allocation!).
+        2. `Item('str', s, i, state=s0)` consumed solely by `Ord` and/or `StrEqual(..., Const(1-char))` + kills ->
+           single `StrOrdItem(s, i, state=s0)` + `IntCompare` (zero 1-char string singleton lookup or Close!).
+        """
+
+        if graph.observed:
+            return False
+
+        order = graph.reachable()
+        changed = False
+        repl: dict[Value, Value] = {}
+
+        # Count uses of every value outside `Close`/`Release(non-observed)` and check FrameState/Phi/Term mentions.
+        phi_or_term_used: set[Value] = set()
+        for b in order:
+            for phi in b.phis:
+                phi_or_term_used.update(phi.incoming)
+            if b.term is not None:
+                phi_or_term_used.update(b.term.operands())
+
+        for b in order:
+            # --- 1. Fuse `BytesSlice` -> `BytesToInt` into `BytesSliceToInt` ---
+            i = 0
+            while i < len(b.ops):
+                op = b.ops[i]
+                if not isinstance(op, BytesSlice) or op.state is None or op in phi_or_term_used:
+                    i += 1
+                    continue
+
+                # Scan forward in `b` for optional pure `GuardCFunction` (args independent of `op`) then `BytesToInt`.
+                j = i + 1
+                guards_between: list[GuardCFunction] = []
+                bti: BytesToInt | None = None
+                while j < len(b.ops):
+                    nxt = b.ops[j]
+                    if isinstance(nxt, GuardCFunction) and nxt.args[0] is not op:
+                        guards_between.append(nxt)
+                        j += 1
+                        continue
+
+                    if isinstance(nxt, BytesToInt) and nxt.args[0] is op:
+                        bti = nxt
+                        break
+
+                    break
+
+                if bti is None:
+                    i += 1
+                    continue
+
+                # Verify `op` is used nowhere else in the graph except `bti`, `guards_between` states, and kills.
+                allowed = {op, bti, *guards_between}
+                kills: list[Op] = []
+                bad = False
+                for ob in order:
+                    for o in ob.ops:
+                        if o in allowed:
+                            continue
+
+                        if any(a is op for a in o.args):
+                            if (
+                                    (isinstance(o, Close) and len(o.args) == 1) or
+                                    (
+                                        isinstance(o, Release) and not o.observed and len(o.args) == 1 and
+                                        (o.state is None or not any(sv is op for sv in o.state.values()))
+                                    )
+                            ):
+                                kills.append(o)
+                            else:
+                                bad = True
+                                break
+
+                        if o.state is not None and any(sv is op for sv in o.state.values()):
+                            bad = True
+                            break
+
+                    if bad:
+                        break
+
+                if bad:
+                    i += 1
+                    continue
+
+                # Commit: move `guards_between` to `op.state`, replace `op`+`bti` with `BytesSliceToInt`,
+                # and drop `kills`.
+                sl_state = op.state
+                for g in guards_between:
+                    g.state = sl_state
+
+                fused = ta.cast(Op, graph.add(BytesSliceToInt(
+                    big_endian=bti.big_endian,
+                    none_mask=op.none_mask,
+                    args=list(op.args),
+                    state=sl_state,
+                )))
+                repl[bti] = fused
+                b.ops[i:j + 1] = [*guards_between, fused]
+                kill_set = set(kills)
+                for ob in order:
+                    if any(o in kill_set for o in ob.ops):
+                        ob.ops = [o for o in ob.ops if o not in kill_set]
+
+                changed = True
+                i += len(guards_between) + 1
+
+            # --- 2. Fuse `Item('str', s, idx)` consumed solely by `Ord` / `StrEqual(1-char)` into `StrOrdItem` ---
+            i = 0
+            while i < len(b.ops):
+                op = b.ops[i]
+                if not (isinstance(op, Item) and op.kind is str and op.state is not None) or op in phi_or_term_used:
+                    i += 1
+                    continue
+
+                consumers: list[tuple[Block, Op]] = []
+                kills2: list[Op] = []
+                bad2 = False
+                for ob in order:
+                    for o in ob.ops:
+                        if o is op:
+                            continue
+
+                        if any(a is op for a in o.args):
+                            if isinstance(o, Ord) and o.args[0] is op:
+                                consumers.append((ob, o))
+
+                            elif isinstance(o, StrEqual):
+                                a0, a1 = o.args[0], o.args[1]
+                                other = a1 if a0 is op else a0
+                                if (
+                                        a0 is not a1 and isinstance(other, Const) and
+                                        type(other.obj) is str and len(other.obj) == 1
+                                ):
+                                    consumers.append((ob, o))
+                                else:
+                                    bad2 = True
+                                    break
+
+                            elif (
+                                    (isinstance(o, Close) and len(o.args) == 1) or
+                                    (
+                                        isinstance(o, Release) and not o.observed and len(o.args) == 1 and
+                                        (o.state is None or not any(sv is op for sv in o.state.values()))
+                                    )
+                            ):
+                                kills2.append(o)
+
+                            else:
+                                bad2 = True
+                                break
+
+                        if o.state is not None and any(sv is op for sv in o.state.values()):
+                            # Only allow `Ord` consumer's own FrameState (which is being deleted!).
+                            if not (isinstance(o, Ord) and o.args[0] is op):
+                                bad2 = True
+                                break
+
+                    if bad2:
+                        break
+
+                if bad2 or not consumers:
+                    i += 1
+                    continue
+
+                ord_op = ta.cast(Op, graph.add(StrOrdItem(args=list(op.args), state=op.state)))
+                b.ops[i] = ord_op
+                kill_set2 = set(kills2)
+                for ob, cons in consumers:
+                    if isinstance(cons, Ord):
+                        repl[cons] = ord_op
+                        kill_set2.add(cons)
+
+                    elif isinstance(cons, StrEqual):
+                        other = cons.args[1] if cons.args[0] is op else cons.args[0]
+                        if not isinstance(other, Const) or not isinstance(other.obj, str):
+                            continue
+                        ci = ta.cast(Op, graph.add(ConstInt(value=ord(other.obj))))
+                        cmp_op = ta.cast(Op, graph.add(IntCompare(
+                            cond='ne' if cons.negate else 'eq',
+                            args=[ord_op, ci],
+                        )))
+                        c_idx = ob.ops.index(cons)
+                        ob.ops[c_idx:c_idx + 1] = [ci, cmp_op]
+                        repl[cons] = cmp_op
+
+                for ob in order:
+                    if any(o in kill_set2 for o in ob.ops):
+                        ob.ops = [o for o in ob.ops if o not in kill_set2]
+
+                changed = True
+                i += 1
+
+        if repl:
+            graph.replace(repl)
         return changed
 
     @staticmethod
@@ -392,6 +619,16 @@ class FoldConstants(Pass):
                             joined = ''.join(parts)
                             graph.pins.append(joined)
                             folded = graph.add(Const(obj=joined, type=str))
+                            new_ops.append(ta.cast(Op, folded))
+
+                elif isinstance(op, BytesConcat):
+                    stripped_b = [_strip_dup(a) for a in op.args]
+                    if all(isinstance(a, Const) and type(a.obj) is bytes for a in stripped_b):
+                        bparts = [ta.cast(bytes, ta.cast(Const, a).obj) for a in stripped_b]
+                        if sum(len(p) for p in bparts) <= 64:
+                            bjoined = b''.join(bparts)
+                            graph.pins.append(bjoined)
+                            folded = graph.add(Const(obj=bjoined, type=bytes))
                             new_ops.append(ta.cast(Op, folded))
 
                 elif isinstance(op, IntToStr):
@@ -561,6 +798,12 @@ class FoldConstants(Pass):
                         folded = graph.add(ConstFloat(obj=fobj))
                         new_ops.append(ta.cast(Op, folded))
 
+                elif isinstance(op, FloatToInt):
+                    a = op.args[0]
+                    if isinstance(a, ConstFloat) and math.isfinite(a.obj) and abs(a.obj) < (1 << 59):
+                        folded = graph.add(ConstInt(value=int(a.obj)))
+                        new_ops.append(ta.cast(Op, folded))
+
                 elif isinstance(op, UnboxFloat) and not op.maybe_null:
                     a = op.args[0]
                     if isinstance(a, BoxFloat):
@@ -680,9 +923,90 @@ class FoldConstants(Pass):
             _prune_dead_preds(graph)
             order = graph.reachable()
 
+        if self._fold_dominated_branches(graph, order, resumed):
+            changed = True
+            order = graph.reachable()
+
         if self._thread_bool_phis(graph, order, resumed):
             changed = True
+            order = graph.reachable()
 
+        if self._thread_const_is_same_phis(graph, order, resumed):
+            changed = True
+            order = graph.reachable()
+
+        if not graph.observed and self._unbox_number_phis(graph, order):
+            changed = True
+
+        return changed
+
+    @staticmethod
+    def _fold_dominated_branches(graph: Graph, order: list[Block], resumed: set[Block]) -> bool:
+        """
+        Propagate `Branch(cond)` truthiness down exclusively-dominated `then`/`orelse` subtrees so repeated
+        branches on the same SSA `Rep.BOOL` condition (e.g. hoisted checks across unrolled/inlined calls) fold to
+        unconditional `Jump`s.
+        """
+
+        idom = dominators(order)
+        children: dict[Block, list[Block]] = {b: [] for b in order}
+        for b in order[1:]:
+            parent = idom.get(b)
+            if parent is not None:
+                children[parent].append(b)
+
+        known: dict[Value, bool] = {}
+        changed = False
+        stack: list[tuple[Block, tuple[Value, bool] | None, Value | None]] = [(order[0], None, None)]
+        while stack:
+            b, enter_kv, undo_v = stack.pop()
+            if undo_v is not None:
+                known.pop(undo_v, None)
+                continue
+
+            if enter_kv is not None:
+                ek, ev = enter_kv
+                known[ek] = ev
+                stack.append((b, None, ek))
+
+            term = b.term
+            if isinstance(term, Branch) and term.cond in known:
+                val = known[term.cond]
+                live = term.then if val else term.orelse
+                dead = term.orelse if val else term.then
+                if dead not in resumed:
+                    b.term = Jump(target=live)
+                    if dead is not live:
+                        _remove_pred(dead, b)
+                    changed = True
+                    term = b.term
+
+            branch_cond: Value | None = None
+            then_blk: Block | None = None
+            orelse_blk: Block | None = None
+            if (
+                    isinstance(term, Branch) and
+                    term.then is not term.orelse and
+                    not isinstance(term.cond, ConstBool) and
+                    term.cond not in known
+            ):
+                branch_cond = term.cond
+                then_blk = term.then
+                orelse_blk = term.orelse
+
+            for child in reversed(children[b]):
+                edge_kv: tuple[Value, bool] | None = None
+                if branch_cond is not None and child.preds == [b]:
+                    if child is then_blk:
+                        edge_kv = (branch_cond, True)
+
+                    elif child is orelse_blk:
+                        edge_kv = (branch_cond, False)
+
+                stack.append((child, edge_kv, None))
+
+        if changed:
+            _prune_dead_preds(graph)
         return changed
 
     @staticmethod
@@ -768,6 +1092,535 @@ class FoldConstants(Pass):
         return threaded
 
     @staticmethod
+    def _thread_const_is_same_phis(graph: Graph, order: list[Block], resumed: set[Block]) -> bool:
+        """
+        Thread `Jump -> phi(Const, ...) -> Branch(IsSame(phi, Const))` dispatch ladders (e.g. polymorphic
+        `LOAD_ATTR` method lookup followed by `CALL` PIC) directly from each producer arm to its matching target,
+        exposing exact receiver types to `EliminateGuards` and eliminating redundant `IsSame` checks.
+        """
+
+        protected: set[Block] = set(resumed)
+        protected.add(graph.entry)
+        for b in order:
+            if isinstance(b.term, Dispatch):
+                protected.add(b.term.start)
+                protected.update(r.block for r in b.term.resumes)
+                protected.update(r.block for r in b.term.handlers)
+
+            for op in b.ops:
+                if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                    protected.add(op.landing.entry)
+
+        def _match_is_same(blk: Block, phi: Phi) -> tuple[IsSame, Const, Block, Block] | None:
+            term = blk.term
+            if not isinstance(term, Branch):
+                return None
+
+            cond = term.cond
+            if not isinstance(cond, IsSame) or cond not in blk.ops:
+                return None
+
+            if term.then is blk or term.orelse is blk or term.then is term.orelse:
+                return None
+
+            if term.then in resumed or term.orelse in resumed:
+                return None
+
+            a0, a1 = cond.args
+            if a0 is phi and isinstance(a1, Const):
+                c_op = a1
+
+            elif a1 is phi and isinstance(a0, Const):
+                c_op = a0
+
+            else:
+                return None
+
+            for op in blk.ops:
+                if op is not cond and not isinstance(op, (Const, Null, LoadLocal)):
+                    return None
+
+            return cond, c_op, term.then, term.orelse
+
+        def _clone_pure(op: Op) -> Op:
+            if isinstance(op, Const):
+                return ta.cast(Op, graph.add(Const(obj=op.obj, type=op.type)))
+
+            if isinstance(op, Null):
+                return ta.cast(Op, graph.add(Null()))
+
+            return ta.cast(Op, graph.add(LoadLocal(index=ta.cast(LoadLocal, op).index)))
+
+        idom_cache: dict[Block, Block | None] | None = None
+
+        def _doms(a: Block, x: Block) -> bool:
+            nonlocal idom_cache
+            if idom_cache is None:
+                idom_cache = dominators(order)
+
+            at: Block | None = x
+            while at is not None:
+                if at is a:
+                    return True
+                at = idom_cache.get(at)
+
+            return False
+
+        threaded = False
+        dead_ladders: set[Block] = set()
+        for b in order:
+            if b in protected or b in dead_ladders or len(b.phis) != 1:
+                continue
+
+            phi = b.phis[0]
+            if len(b.preds) != len(phi.incoming) or not b.preds:
+                continue
+
+            if not all(
+                    isinstance(p.term, Jump) and p.term.target is b and isinstance(inc, Const)
+                    for p, inc in zip(b.preds, phi.incoming)
+            ):
+                continue
+
+            first = _match_is_same(b, phi)
+            if first is None:
+                continue
+
+            # Walk a 1..N-way `IsSame(phi, Const)` dispatch ladder along `orelse` edges.
+            steps: list[tuple[Block, IsSame, object, Block, Block]] = []
+            ladder_blks: set[Block] = set()
+            ladder_cmps: set[Op] = set()
+            cur: Block | None = b
+            default_blk = first[3]
+            while cur is not None:
+                m = _match_is_same(cur, phi)
+                if m is None:
+                    break
+
+                cmp_op, c_op, t_blk, f_blk = m
+                steps.append((cur, cmp_op, c_op.obj, t_blk, f_blk))
+                ladder_blks.add(cur)
+                ladder_cmps.add(cmp_op)
+                default_blk = f_blk
+
+                if (
+                        f_blk not in protected and
+                        f_blk not in dead_ladders and
+                        f_blk not in ladder_blks and
+                        not f_blk.phis and
+                        len(f_blk.preds) == 1 and
+                        f_blk.preds[0] is cur and
+                        _match_is_same(f_blk, phi) is not None
+                ):
+                    cur = f_blk
+                else:
+                    cur = None
+
+            exit_pairs: list[tuple[Block, Block]] = [(s[0], s[3]) for s in steps]
+            exit_pairs.append((steps[-1][0], default_blk))
+            exit_blks = [ex for _, ex in exit_pairs]
+            if any(ex in ladder_blks or ex in resumed for ex in exit_blks):
+                continue
+
+            # Ensure `phi` is used solely by the ladder's `IsSame` ops.
+            phi_outside = False
+            for ub in order:
+                for up in ub.phis:
+                    if any(v is phi for v in up.incoming):
+                        phi_outside = True
+                        break
+
+                if phi_outside:
+                    break
+
+                for uop in ub.ops:
+                    if uop not in ladder_cmps and any(v is phi for v in uop.operands()):
+                        phi_outside = True
+                        break
+
+                if phi_outside:
+                    break
+
+                if ub.term is not None and any(v is phi for v in ub.term.operands()):
+                    phi_outside = True
+                    break
+
+            if phi_outside:
+                continue
+
+            # Check if any pure op (`Const`, `Null`, `LoadLocal`) defined in the ladder is used outside it; if so,
+            # verify every external use is dominated by a single-pred exit block where we can clone the op cleanly.
+            ladder_pure = [
+                op for lb in ladder_blks for op in lb.ops
+                if op not in ladder_cmps
+            ]
+            pure_uses: dict[Op, set[Block]] = {}
+            for op in ladder_pure:
+                pure_uses[op] = set()
+
+            if pure_uses:
+                for ub in order:
+                    if ub in ladder_blks:
+                        continue
+
+                    for up in ub.phis:
+                        for v in up.incoming:
+                            if isinstance(v, Op) and v in pure_uses:
+                                pure_uses[v].add(ub)
+
+                    for uop in ub.ops:
+                        for v in uop.operands():
+                            if isinstance(v, Op) and v in pure_uses:
+                                pure_uses[v].add(ub)
+
+                    if ub.term is not None:
+                        for v in ub.term.operands():
+                            if isinstance(v, Op) and v in pure_uses:
+                                pure_uses[v].add(ub)
+
+            ext_pure = {op: ubs for op, ubs in pure_uses.items() if ubs}
+            clone_plan: dict[Block, list[Op]] = {}
+            pure_ok = True
+            for op, ubs in ext_pure.items():
+                for ub in ubs:
+                    owners = [
+                        ex for src_lb, ex in exit_pairs
+                        if len(ex.preds) == 1 and ex.preds[0] is src_lb and _doms(ex, ub)
+                    ]
+                    if len(owners) != 1:
+                        pure_ok = False
+                        break
+
+                    ex_owner = owners[0]
+                    lst = clone_plan.setdefault(ex_owner, [])
+                    if op not in lst:
+                        lst.append(op)
+
+                if not pure_ok:
+                    break
+
+            if not pure_ok:
+                continue
+
+            # Check predecessor redirections for duplicate edges before mutating.
+            pred_targets: list[tuple[Block, Block, Block]] = []
+            redir_ok = True
+            seen_edges: set[tuple[Block, Block]] = set()
+            for pred, inc in zip(b.preds, phi.incoming):
+                c_val = ta.cast(Const, inc).obj
+                src_lb, tgt = steps[-1][0], default_blk
+                for s_blk, _, s_obj, t_blk, _ in steps:
+                    if c_val is s_obj:
+                        src_lb, tgt = s_blk, t_blk
+                        break
+
+                if pred in tgt.preds or src_lb not in tgt.preds or (pred, tgt) in seen_edges:
+                    redir_ok = False
+                    break
+
+                seen_edges.add((pred, tgt))
+                pred_targets.append((pred, src_lb, tgt))
+
+            if not redir_ok:
+                continue
+
+            # Commit: clone externally-used pure ops into their owning exit blocks and replace in dominated regions.
+            for ex_owner, ops_to_clone in clone_plan.items():
+                ex_repl: dict[Value, Value] = {}
+                clones: list[Op] = []
+                for op in ops_to_clone:
+                    cl = _clone_pure(op)
+                    clones.append(cl)
+                    ex_repl[op] = cl
+
+                ex_owner.ops = [*clones, *ex_owner.ops]
+                for ub in order:
+                    if ub in ladder_blks or not _doms(ex_owner, ub):
+                        continue
+
+                    for up in ub.phis:
+                        up.replace_operands(ex_repl)
+                    for uop in ub.ops:
+                        uop.replace_operands(ex_repl)
+                    if ub.term is not None:
+                        ub.term.replace_operands(ex_repl)
+
+            # Redirect every predecessor straight to its matched exit arm.
+            for pred, src_lb, tgt in pred_targets:
+                bi = tgt.preds.index(src_lb)
+                pred.term = Jump(target=tgt)
+                tgt.preds.append(pred)
+                for tphi in tgt.phis:
+                    tphi.incoming.append(tphi.incoming[bi])
+
+            b.preds = []
+            phi.incoming = []
+            for s_blk, _, _, t_blk, f_blk in steps:
+                _remove_pred(t_blk, s_blk)
+                _remove_pred(f_blk, s_blk)
+
+            dead_ladders.update(ladder_blks)
+            idom_cache = None
+            threaded = True
+
+        if threaded:
+            _prune_dead_preds(graph)
+        return threaded
+
+    @staticmethod
+    def _unbox_number_phis(graph: Graph, order: list[Block]) -> bool:
+        """
+        Replace `phi(BoxFloat | BoxInt | Const(float|int))` whose only runtime consumers are `UnboxFloat`/`UnboxInt`/
+        `UnboxNumber` and `Close`/`Release` with an unboxed `Rep.FLOAT`/`Rep.INT` Phi, eliminating heap boxing on
+        polymorphic numeric joins (e.g. `int`/`float` `BINARY_OP` diamonds).
+        """
+
+        def _state_has_ctor_inst(st: FrameState, v: Value) -> bool:
+            cf: CalleeFrame | None = st.callee
+            while cf is not None:
+                if cf.ctor_inst is v:
+                    return True
+                cf = cf.parent
+
+            return False
+
+        def _replace_callee_val(cf: CalleeFrame, old: Value, new: Value) -> CalleeFrame:
+            return CalleeFrame(
+                cf.func,
+                cf.instr,
+                tuple(new if v is old else v for v in cf.locals),
+                tuple(
+                    StackEntry(new, False, None, False) if e.value is old else e
+                    for e in cf.stack
+                ),
+                cf.resumed,
+                cf.done,
+                cf.window,
+                cf.quiet,
+                _replace_callee_val(cf.parent, old, new) if cf.parent is not None else None,
+                cf.next_offset,
+                cf.push_null,
+                cf.ctor_inst,
+                cf.discard_result,
+            )
+
+        def _replace_state_val(st: FrameState, old: Value, new: Value) -> FrameState:
+            if not any(v is old for v in st.values()):
+                return st
+
+            return FrameState(
+                st.instr,
+                tuple(
+                    StackEntry(new, False, None, False) if e.value is old else e
+                    for e in st.stack
+                ),
+                st.pending,
+                st.live,
+                tuple(v for v in st.drops if v is not old),
+                _replace_callee_val(st.callee, old, new) if st.callee is not None else None,
+            )
+
+        # Count uses of every value once so we can verify incoming BoxFloat/BoxInt ops have `phi` as their sole use.
+        use_counts: dict[Value, int] = {}
+        for ub in order:
+            for up in ub.phis:
+                for v in up.incoming:
+                    use_counts[v] = use_counts.get(v, 0) + 1
+
+            for uop in ub.ops:
+                for v in uop.operands():
+                    use_counts[v] = use_counts.get(v, 0) + 1
+
+            if ub.term is not None:
+                for v in ub.term.operands():
+                    use_counts[v] = use_counts.get(v, 0) + 1
+
+        changed = False
+        for b in order:
+            for phi in list(b.phis):
+                if phi.rep is not Rep.REF or len(b.preds) != len(phi.incoming) or len(phi.incoming) < 2:
+                    continue
+
+                if any(v is phi for v in phi.incoming):
+                    continue
+
+                kinds: list[tuple[str, ta.Any]] = []
+                inc_ok = True
+                for pred, inc in zip(b.preds, phi.incoming):
+                    if not (isinstance(pred.term, Jump) and pred.term.target is b):
+                        inc_ok = False
+                        break
+
+                    if isinstance(inc, BoxFloat) and use_counts.get(inc, 0) == 1:
+                        kinds.append(('float', inc.args[0]))
+
+                    elif isinstance(inc, BoxInt) and use_counts.get(inc, 0) == 1:
+                        kinds.append(('int', inc.args[0]))
+
+                    elif isinstance(inc, Const) and type(inc.obj) is float and _is_immortal(inc.obj):
+                        kinds.append(('cfloat', inc.obj))
+
+                    elif (
+                            isinstance(inc, Const) and type(inc.obj) is int and
+                            _is_immortal(inc.obj) and -_COMPACT_LIMIT < inc.obj < _COMPACT_LIMIT
+                    ):
+                        kinds.append(('cint', inc.obj))
+
+                    else:
+                        inc_ok = False
+                        break
+
+                if not inc_ok:
+                    continue
+
+                all_float = all(k in ('float', 'cfloat') for k, _ in kinds)
+                all_int = all(k in ('int', 'cint') for k, _ in kinds)
+                mixed = not all_float and not all_int
+
+                unbox_ops: list[Op] = []
+                kill_ops: set[Op] = set()
+                state_ops: list[Op] = []
+                state_leaves: list[Leave] = []
+                uses_ok = True
+
+                for ub in order:
+                    for up in ub.phis:
+                        if any(v is phi for v in up.incoming):
+                            uses_ok = False
+                            break
+
+                    if not uses_ok:
+                        break
+
+                    for uop in ub.ops:
+                        if any(a is phi for a in uop.args):
+                            if (
+                                    all_float and isinstance(uop, (UnboxFloat, UnboxNumber)) and
+                                    not getattr(uop, 'maybe_null', False)
+                            ):
+                                unbox_ops.append(uop)
+
+                            elif (
+                                    all_int and isinstance(uop, UnboxInt) and
+                                    not getattr(uop, 'maybe_null', False)
+                            ):
+                                unbox_ops.append(uop)
+
+                            elif mixed and isinstance(uop, UnboxNumber):
+                                unbox_ops.append(uop)
+
+                            elif isinstance(uop, Close) and uop.args[0] is phi:
+                                kill_ops.add(uop)
+
+                            elif (
+                                    isinstance(uop, Release) and not uop.observed and
+                                    len(uop.args) == 1 and uop.args[0] is phi and
+                                    (uop.state is None or not any(sv is phi for sv in uop.state.values()))
+                            ):
+                                kill_ops.add(uop)
+
+                            else:
+                                uses_ok = False
+                                break
+
+                        elif uop.state is not None and any(v is phi for v in uop.state.values()):
+                            never_leaves = (
+                                isinstance(uop, FloatBinary) and
+                                uop.op in ('add', 'sub', 'mul', 'min', 'max')
+                            )
+                            if (
+                                    (mixed and not never_leaves) or
+                                    isinstance(uop, Generic) or
+                                    (isinstance(uop, Release) and uop.observed) or
+                                    not (
+                                        is_non_clobbering(uop) or
+                                        isinstance(uop, (CheckBreaker, Release)) or
+                                        (isinstance(uop, CallRecord) and uop.pure)
+                                    ) or
+                                    _state_has_ctor_inst(uop.state, phi) or
+                                    any(pv is phi for _, pv in uop.state.pending) or
+                                    any(lv is phi for _, lv in uop.state.live)
+                            ):
+                                uses_ok = False
+                                break
+
+                            state_ops.append(uop)
+
+                    if not uses_ok:
+                        break
+
+                    if ub.term is not None and any(v is phi for v in ub.term.operands()):
+                        if (
+                                not mixed and
+                                isinstance(ub.term, Leave) and
+                                ub.term.state is not None and
+                                not _state_has_ctor_inst(ub.term.state, phi) and
+                                not any(pv is phi for _, pv in ub.term.state.pending) and
+                                not any(lv is phi for _, lv in ub.term.state.live)
+                        ):
+                            state_leaves.append(ub.term)
+                        else:
+                            uses_ok = False
+                            break
+
+                if not uses_ok or not unbox_ops:
+                    continue
+
+                # Commit: build unboxed incoming values in predecessors, rewrite phi to Rep.FLOAT or Rep.INT.
+                target_rep = Rep.INT if all_int else Rep.FLOAT
+                new_inc: list[Value] = []
+                dead_box_ops: set[Op] = set()
+                for pred, inc, (k, payload) in zip(b.preds, phi.incoming, kinds):
+                    if isinstance(inc, (BoxFloat, BoxInt)):
+                        dead_box_ops.add(inc)
+
+                    if target_rep is Rep.INT:
+                        if k == 'int':
+                            new_inc.append(payload)
+                        else:
+                            ci = ta.cast(Op, graph.add(ConstInt(value=int(payload))))
+                            pred.ops.append(ci)
+                            new_inc.append(ci)
+
+                    else:
+                        if k == 'float':
+                            new_inc.append(payload)
+
+                        elif k == 'int':
+                            itf = ta.cast(Op, graph.add(IntToFloat(args=[payload])))
+                            pred.ops.append(itf)
+                            new_inc.append(itf)
+
+                        else:
+                            fobj = float(payload)
+                            graph.pins.append(fobj)
+                            cf = ta.cast(Op, graph.add(ConstFloat(obj=fobj)))
+                            pred.ops.append(cf)
+                            new_inc.append(cf)
+
+                phi.rep = target_rep
+                phi.type = None
+                phi.incoming = new_inc
+
+                for sop in state_ops:
+                    if sop.state is not None:
+                        sop.state = _replace_state_val(sop.state, phi, phi)
+
+                for lv in state_leaves:
+                    if lv.state is not None:
+                        lv.state = _replace_state_val(lv.state, phi, phi)
+
+                del_ops: set[Op] = set(unbox_ops) | kill_ops | dead_box_ops
+                repl: dict[Value, Value] = {u: phi for u in unbox_ops}
+                for ub in order:
+                    ub.ops = [op for op in ub.ops if op not in del_ops]
+
+                graph.replace(repl)
+                changed = True
+
+        return changed
+
+    @staticmethod
     def _dce(graph: Graph) -> bool:
         changed = False
         while True:
@@ -794,7 +1647,7 @@ class FoldConstants(Pass):
                 op
                 for b in order
                 for op in b.ops
-                if isinstance(op, (BoxInt, BoxFloat)) and op not in non_close_used
+                if isinstance(op, (BoxInt, BoxFloat, BytesSlice, BytesConcat, StrConcat)) and op not in non_close_used
             }
             step = False
             for b in order:

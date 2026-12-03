@@ -161,6 +161,12 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    def relocating(self) -> bool:
+        """True when lowering for cross-process vault relocation (never bake `PYTHONHASHSEED`-dependent hashes)."""
+
+        return False
+
     @abc.abstractmethod
     def site_words(self, count: int = 1, initial: int = 0) -> int:
         """

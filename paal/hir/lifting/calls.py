@@ -32,6 +32,7 @@ from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
 from ..ir.ops import AbcToken
 from ..ir.ops import BoxBool
+from ..ir.ops import BytesToInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
@@ -50,6 +51,9 @@ from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatSqrt
+from ..ir.ops import FloatToInt
+from ..ir.ops import FloatTrig
+from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
@@ -109,6 +113,8 @@ from .tracking import may_be_null
 
 _OBJ = object_layout()
 _GETATTR_ML = ctypes.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction_ml_offset).value or 0
+_INT_FROM_BYTES_REF = int.from_bytes
+_INT_FROM_BYTES_ML = ctypes.c_void_p.from_address(id(_INT_FROM_BYTES_REF) + _OBJ.cfunction_ml_offset).value or 0
 
 # the builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is)
@@ -352,6 +358,20 @@ _PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
     (str.upper, 0): 'paal_str_upper',
     (str.startswith, 1): 'paal_str_startswith1',
     (str.endswith, 1): 'paal_str_endswith1',
+    (str.join, 1): 'paal_str_join',
+    (str.isdigit, 0): 'paal_str_isdigit',
+    (str.isalpha, 0): 'paal_str_isalpha',
+    (str.isalnum, 0): 'paal_str_isalnum',
+    (str.isspace, 0): 'paal_str_isspace',
+    (str.find, 1): 'paal_str_find1',
+    (str.find, 2): 'paal_str_find2',
+    (str.split, 1): 'paal_str_split1',
+    (int.to_bytes, 1): 'paal_int_to_bytes1',
+}
+
+_NONPURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
+    (str.join, 1): 'paal_str_join',
+    (bytes.join, 1): 'paal_bytes_join',
 }
 
 
@@ -494,6 +514,12 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
 
     if obj in _STR_ONE_STR:
         return (False, tuple if obj in (str.partition, str.rpartition) else str) if n == 1 else None
+
+    if obj is str.join:
+        return (False, str) if n == 1 and arg_types[0] in (list, tuple) else None
+
+    if obj is int.to_bytes:
+        return (False, bytes) if n == 1 and arg_types[0] is int else None
 
     if obj in _BYTES_STRIP:
         return (False, bytes) if n == 0 or (n == 1 and arg_types[0] in (bytes, _NONE_TYPE)) else None
@@ -708,6 +734,10 @@ class CallRules:
             if self._math_sqrt(instr):
                 return True
 
+        if nargs == 1 and isinstance(callee, Const) and callee.obj in (math.sin, math.cos) and not self._l.observed:
+            if self._math_trig(instr, 'sin' if callee.obj is math.sin else 'cos'):
+                return True
+
         if nargs == 1 and isinstance(callee, Const) and callee.obj is builtins.abs and not self._l.observed:
             if self._abs_of(instr):
                 return True
@@ -746,6 +776,12 @@ class CallRules:
                 ):
                     return self._object_setattr(instr, guard_callee=(held, object.__setattr__))
 
+            if nargs in (1, 2) and not self._l.observed:
+                seen_callee = self._l.profile.read(Callees, instr.offset)
+                if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _INT_FROM_BYTES_ML:
+                    if self._int_from_bytes(instr, guard_callee=(held, _INT_FROM_BYTES_REF)):
+                        return True
+
             if nargs == 2 and not self._l.observed:
                 seen_callee = self._l.profile.read(Callees, instr.offset)
                 if seen_callee is not None and seen_callee.kind == 'builtin' and seen_callee.addr == _GETATTR_ML:
@@ -778,6 +814,15 @@ class CallRules:
 
         if callee.obj is builtins.ord and nargs == 1 and not self._l.observed:
             if self._ord_of(instr):
+                return True
+
+        if (
+                nargs in (1, 2) and not self._l.observed and
+                type(callee.obj) is types.BuiltinFunctionType and
+                getattr(callee.obj, '__self__', None) is int and
+                getattr(callee.obj, '__name__', None) == 'from_bytes'
+        ):
+            if self._int_from_bytes(instr):
                 return True
 
         if callee.obj is weakref.ref and nargs == 1 and not self._l.observed and \
@@ -813,6 +858,27 @@ class CallRules:
         state = lf.frame_state(instr)
         fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
         res = lf.emit(FloatSqrt(args=[fval], state=state))
+        del st.stack[-3:]
+        st.stack.append(Entry(res))
+        if arg.owned and arg.value.rep is Rep.REF:
+            lf.release(instr, [arg.value])
+        return True
+
+    def _math_trig(self, instr: DecodedInstr, op_name: str) -> bool:
+        """Direct unboxed libm `sin`/`cos` for `math.sin(x)` / `math.cos(x)` on float, int, or int|float inputs."""
+
+        lf = self._l
+        st = lf.state
+        arg = st.stack[-1]
+        seen = lf.profile.operand_types(instr.offset)
+        at = lf.taken_for(arg, seen[0] if seen else None)
+        nums = lf.profile.operand_numbers(instr.offset)
+        is_num = bool(nums and nums[0])
+        if arg.value.rep not in (Rep.FLOAT, Rep.INT) and at not in (float, int) and not is_num:
+            return False
+        state = lf.frame_state(instr)
+        fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
+        res = lf.emit(FloatTrig(op=op_name, args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -899,6 +965,58 @@ class CallRules:
             lf.release(instr, [arg.value])
         return True
 
+    def _int_from_bytes(
+            self,
+            instr: DecodedInstr,
+            *,
+            guard_callee: tuple[Entry, object] | None = None,
+    ) -> bool:
+        """Unsigned `int.from_bytes(b[, 'big'|'little'])` on exact `bytes` -> unboxed `Rep.INT` (`BytesToInt`)."""
+
+        lf = self._l
+        st = lf.state
+        nargs = instr.oparg
+        b_e = st.stack[-nargs]
+        if (
+                b_e.value.rep is not Rep.REF or b_e.local is not None or
+                isinstance(b_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            return False
+
+        big_endian = True
+        if nargs == 2:
+            ord_e = st.stack[-1]
+            if not (isinstance(ord_e.value, Const) and ord_e.value.obj in ('big', 'little')):
+                return False
+            big_endian = ord_e.value.obj == 'big'
+
+        seen = lf.profile.operand_types(instr.offset)
+        bt = lf.taken_for(b_e, seen[0] if seen else None)
+        if bt is not bytes:
+            return False
+
+        ver = _rt.type_version(bytes)
+        if lf.known_type(b_e.value) is not bytes and not ver:
+            return False
+
+        state = lf.frame_state(instr)
+        if guard_callee is not None:
+            lf.pin(guard_callee[1])
+            lf.emit(GuardCFunction(args=[guard_callee[0].value], func=guard_callee[1], state=state))
+
+        if lf.known_type(b_e.value) is not bytes:
+            lf.guard_type(b_e.value, bytes, ver, state)
+
+        res = lf.emit(BytesToInt(big_endian=big_endian, args=[b_e.value], state=state))
+        n_in = nargs + 2
+        popped = st.stack[len(st.stack) - n_in:]
+        del st.stack[len(st.stack) - n_in:]
+        st.stack.append(Entry(res))
+        rels = [e.value for e in popped if e.owned and e.value.rep is Rep.REF]
+        if rels:
+            lf.release(instr, rels)
+        return True
+
     def _chr_of(self, instr: DecodedInstr) -> bool:
         """Inline `chr(i)` returning immortal ASCII singleton for `0 <= i < 128`."""
 
@@ -954,6 +1072,12 @@ class CallRules:
                 st.stack.append(arg)
                 return True
 
+            if cls is int:
+                iv = lf.emit(FloatToInt(args=[v], state=lf.frame_state(instr)))
+                del st.stack[-3:]
+                st.stack.append(Entry(iv))
+                return True
+
             return False
 
         if v.rep is not Rep.REF or isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
@@ -985,6 +1109,16 @@ class CallRules:
             f = lf.emit(IntToFloat(args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
+            if arg.owned:
+                lf.release(instr, [v])
+            return True
+
+        if cls is int and seen_cls is float:
+            state = lf.frame_state(instr)
+            fv = lf.float_of(arg, float, state)
+            iv = lf.emit(FloatToInt(args=[fv], state=state))
+            del st.stack[-3:]
+            st.stack.append(Entry(iv))
             if arg.owned:
                 lf.release(instr, [v])
             return True
@@ -1418,16 +1552,28 @@ class CallRules:
             st.stack.append(Entry(lf.emit(ConstInt(value=0))))
             return True
 
+        def _len_kind(c: type | None) -> type | None:
+            if c is None:
+                return None
+            if c in _LENGTHS:
+                return c
+            if issubclass(c, list) and getattr(c, '__len__', None) is list.__len__:
+                return list
+            if issubclass(c, tuple) and getattr(c, '__len__', None) is tuple.__len__:
+                return tuple
+            return None
+
         cls = lf.known_type(x.value)
-        kind = cls if cls in _LENGTHS else None
+        kind = _len_kind(cls)
         if kind is None and lf.inline is None and not lf.observed:
             cal = lf.profile.read(Callees, instr.offset)
             arg_cls = cal.arg0_cls if cal is not None else None
-            if arg_cls is not None and arg_cls in _LENGTHS:
+            arg_kind = _len_kind(arg_cls)
+            if arg_cls is not None and arg_kind is not None:
                 ver = _rt.type_version(arg_cls)
                 if ver:
                     lf.guard_type(x.value, arg_cls, ver, lf.frame_state(instr))
-                    kind = arg_cls
+                    kind = arg_kind
 
         if kind is None and lf.inline is None:
             return False  # (at top level, let CallBuiltin len keep its profiled plan when type is unknown)
@@ -1878,7 +2024,11 @@ class CallRules:
             )
 
         elif target is not None:
-            op = CallC(method=target.self_addr is None, target=target, **common)
+            np_helper = (
+                _NONPURE_C_LL_HELPERS.get((callee.obj, nargs))
+                if (not lf.observed and isinstance(callee, Const) and target.self_addr is None) else None
+            )
+            op = CallC(method=target.self_addr is None, target=target, ll_helper=np_helper, **common)
 
         elif known is not None:
             op = self._known(known, callee, has_self, common, force_is_function=known_fn is not None)

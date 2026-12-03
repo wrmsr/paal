@@ -1,6 +1,8 @@
 """Tests for HIR middle-end optimization passes: FoldConstants and EliminateGuards."""
 import types
 
+import pytest
+
 from ... import get_code_state
 from ...testing import wait_jit_idle
 from .. import testing
@@ -478,3 +480,820 @@ def call_create_task(x, loop):
         for i in range(100):
             assert ct_f(i, 'L') == (i, 'L', None)
         assert get_code_state(ct_f)['deopts'] == 0
+
+
+def test_wave1_array_buf_range_idx_and_resumed_hoisting() -> None:
+    """
+    Wave 1: inline + loop-hoisted `ArrayBuf`/`ArrayLen` for `array.array('d'|'i')`, unboxed `RangeIdx` local
+    elision, loop-invariant `LoadLocal`/`LoadField`/`IntBinary` hoisting, and cold spliced-call `resumed`
+    block detachment (`Leave` on cold resume).
+    """
+
+    src = """
+import array
+
+
+def sparse_dot(val, col, x, n):
+    s = 0.0
+    for j in range(n):
+        s += val[j] * x[col[j]]
+    return s
+
+
+def fill_and_sum_i(a, n):
+    for i in range(n):
+        a[i] = i * 2 - 1
+    s = 0
+    for i in range(n):
+        s += a[i]
+    return s
+
+
+def range_last_and_break(n, stop):
+    last = -99
+    for i in range(n):
+        last = i
+        if i == stop:
+            break
+    return i if n > 0 else -1, last
+
+
+class Grid2D:
+    def __init__(self, h, w):
+        self.h = h
+        self.w = w
+        self.data = array.array('d', [float(k + 1) for k in range(h * w)])
+
+    def _idx(self, r, c):
+        if r < 0 or r >= self.h or c < 0 or c >= self.w:
+            raise IndexError('oob')
+        return r * self.w + c
+
+    def __getitem__(self, pos):
+        r, c = pos
+        return self.data[self._idx(r, c)]
+
+    def __setitem__(self, pos, v):
+        r, c = pos
+        self.data[self._idx(r, c)] = v
+
+
+def scale_row(g, omega):
+    for c in range(g.w):
+        g[0, c] = g[0, c] * omega
+    return g[0, 0]
+
+
+def relax_grid(g, omega):
+    h = g.h
+    w = g.w
+    for r in range(1, h - 1):
+        for c in range(1, w - 1):
+            g[r, c] = omega * g[r - 1, c] + (1.0 - omega) * g[r, c]
+    return g[1, 1]
+"""
+    ns: dict = {'__name__': 'paal_hir_wave1_arrays'}
+    exec(compile(src, '<hir-wave1-arrays>', 'exec'), ns)  # noqa: S102
+
+    import array as _array
+
+    sparse_dot = ns['sparse_dot']
+    fill_and_sum_i = ns['fill_and_sum_i']
+    range_last_and_break = ns['range_last_and_break']
+    grid_cls = ns['Grid2D']
+    scale_row = ns['scale_row']
+    relax_grid = ns['relax_grid']
+
+    val_d = _array.array('d', [1.5, 2.5, 3.5, 4.5, 5.5])
+    col_i = _array.array('i', [4, 3, 2, 1, 0])
+    col_l = _array.array('l', [4, 3, 2, 1, 0])
+    x_d = _array.array('d', [10.0, 20.0, 30.0, 40.0, 50.0])
+
+    check(
+        sparse_dot,
+        [(val_d, col_i, x_d, 5), (val_d, col_i, x_d, 3)],
+        [
+            (val_d, col_i, x_d, 0),
+            (val_d, col_l, x_d, 5),
+            (val_d, _array.array('i', [-1, -2, 0, 1, 2]), x_d, 5),
+            (val_d, col_i, x_d, 9),
+        ],
+    )
+
+    def _run_fill(n: int, tc: str = 'i') -> int:
+        return fill_and_sum_i(_array.array(tc, [0] * max(n, 0)), n)
+
+    check(
+        fill_and_sum_i,
+        [
+            lambda: (_array.array('i', [0] * 10), 10),
+            lambda: (_array.array('i', [0] * 5), 5),
+        ],
+        [
+            lambda: (_array.array('i', []), 0),
+            lambda: (_array.array('l', [0] * 6), 6),
+            lambda: (_array.array('d', [0.0] * 4), 4),
+            lambda: (_array.array('i', [0] * 3), 5),
+        ],
+    )
+    assert _run_fill(10) == sum(i * 2 - 1 for i in range(10))
+
+    check(
+        range_last_and_break,
+        [(10, 100), (10, 4)],
+        [(0, 0), (1, 0), (300, 295), (300, 500)],
+    )
+
+    def _run_grid(h: int, w: int, omega: float) -> float:
+        return relax_grid(grid_cls(h, w), omega)
+
+    check(
+        scale_row,
+        [
+            lambda: (grid_cls(2, 4), 0.5),
+        ],
+        [
+            lambda: (grid_cls(1, 2), 2.0),
+        ],
+    )
+
+    check(
+        relax_grid,
+        [
+            lambda: (grid_cls(4, 4), 0.25),
+        ],
+        [
+            lambda: (grid_cls(2, 2), 0.25),
+            lambda: (grid_cls(3, 3), 0.5),
+        ],
+        leaves=False,
+    )
+    assert _run_grid(5, 5, 0.25) == pytest.approx(relax_grid(grid_cls(5, 5), 0.25))
+
+    with hir_session(direct_entries=True):
+        sd_f = types.FunctionType(sparse_dot.__code__.replace(), sparse_dot.__globals__, 'sparse_dot')
+        rg_f = types.FunctionType(relax_grid.__code__.replace(), relax_grid.__globals__, 'relax_grid')
+
+        drive(sd_f, [(val_d, col_i, x_d, 5)])
+        g_sd = graph_of(sd_f)
+        assert "ArrayBuf 'd'" in g_sd and "ArrayBuf 'i'" in g_sd and 'ArrayLen' in g_sd, g_sd
+        assert 'BoxInt' not in g_sd, g_sd
+        for _ in range(50):
+            assert sd_f(val_d, col_i, x_d, 5) == pytest.approx(425.0)
+        assert get_code_state(sd_f)['deopts'] == 0
+
+        # Cold fallback for other typecode ('l') and negative indices still works without error.
+        assert sd_f(val_d, col_l, x_d, 5) == pytest.approx(425.0)
+        assert sd_f(val_d, _array.array('i', [-1, -2, -3, -4, -5]), x_d, 5) == pytest.approx(425.0)
+
+        g_in = grid_cls(6, 6)
+        drive(rg_f, [(g_in, 0.25)])
+        g_rg = graph_of(rg_f)
+        assert "ArrayBuf 'd'" in g_rg and 'ArrayLen' in g_rg, g_rg
+        deopts_before = get_code_state(rg_f)['deopts']
+        for _ in range(20):
+            rg_f(grid_cls(6, 6), 0.25)
+        assert get_code_state(rg_f)['deopts'] == deopts_before
+
+        # Trigger a cold resumed-block exit inside the hoisted loop (mutated `.h` causes oob in `_idx`).
+        g_bad = grid_cls(5, 5)
+        g_bad.data = _array.array('d', [1.0, 2.0])
+        with pytest.raises(IndexError):
+            rg_f(g_bad, 0.25)
+
+
+def test_wave3_poly_dispatch_threading_istypever_cse_virtual_records_and_unboxed_phis() -> None:
+    """
+    Wave 3:
+    - `_thread_const_is_same_phis` threads 2..3-way polymorphic `LOAD_ATTR` -> `CALL` `Phi(Const)` + `IsSame` ladders
+      directly into each spliced/known target arm, eliminating `IsSame` chains.
+    - `EliminateGuards` CSEs `IsTypeVersion` across non-clobbering spans and folds edge-known `IsTypeVersion` checks
+      (pruning redundant `num op rf` arms on `x * x`).
+    - Spliced callees propagate exact `TypeFact` across `after call` joins.
+    - `EscapeAnalysis` virtualizes spliced-call `CallRecord`s past `Resumed` blocks containing `Release`, steals
+      loop-local `Phi` fields via SSA redef-bounded reachability, and elides dead `BoxFloat`/`BoxInt` locals.
+    - `_unbox_number_phis` unboxes `Phi(BoxFloat | BoxInt)` consumed by `UnboxNumber` across non-leaving `FloatBinary`.
+    """
+
+    src = """
+class Base:
+    def __init__(self, a, b, flag):
+        self.a = a
+        self.b = b
+        self.flag = flag
+
+
+class SubA(Base):
+    def step(self, k):
+        return self.a + k
+
+
+class SubB(Base):
+    def step(self, k):
+        return self.b * k
+
+
+class SubC(Base):
+    def step(self, k):
+        return self.a - self.b + k
+
+
+class SubD(Base):
+    def step(self, k):
+        return (self.a + self.b) * k
+
+
+def dispatch_all(items, k):
+    tot = 0
+    for it in items:
+        tot += it.step(k)
+    return tot
+
+
+def pick_field(obj):
+    if obj.flag == 1:
+        return obj.a
+    return obj.b
+
+
+class Vec:
+    def __init__(self, x, y, z):
+        self.x = x
+        self.y = y
+        self.z = z
+
+    def dot(self, other):
+        return self.x * other.x + self.y * other.y + self.z * other.z
+
+
+class Pt:
+    def __init__(self, x, y, z):
+        self.x = x
+        self.y = y
+        self.z = z
+
+    def __sub__(self, other):
+        return Vec(self.x - other.x, self.y - other.y, self.z - other.z)
+
+
+def ray_sphere_like(c, p, d, r):
+    cp = c - p
+    v = cp.dot(d)
+    disc = (r * r) - (cp.dot(cp) - v * v)
+    if disc < 0.0:
+        return -1.0
+    return v - disc
+
+
+def loop_vec_sum(pts, origin, d):
+    acc = 0.0
+    for p in pts:
+        acc += (p - origin).dot(d)
+    return acc
+"""
+    ns: dict = {'__name__': 'paal_hir_wave3'}
+    exec(compile(src, '<hir-wave3>', 'exec'), ns)  # noqa: S102
+
+    sub_a = ns['SubA']
+    sub_b = ns['SubB']
+    sub_c = ns['SubC']
+    sub_d = ns['SubD']
+    vec_cls = ns['Vec']
+    pt_cls = ns['Pt']
+
+    dispatch_all = ns['dispatch_all']
+    pick_field = ns['pick_field']
+    ray_sphere_like = ns['ray_sphere_like']
+    loop_vec_sum = ns['loop_vec_sum']
+
+    items3 = [sub_a(2, 3, 1), sub_b(4, 5, 0), sub_c(9, 1, 1)]
+    items4 = [sub_a(1, 2, 1), sub_b(3, 4, 0), sub_c(5, 6, 1), sub_d(7, 8, 0)]
+    check(dispatch_all, [(items3, 3)], [(items4, 2), ([], 5)])
+    check(
+        pick_field,
+        [(sub_a(10, 20, 1),), (sub_b(30, 40, 0),), (sub_a(1, 2, 0),), (sub_b(3, 4, 1),)],
+        [(sub_c(5, 6, 1),), (sub_d(7, 8, 0),)],
+    )
+
+    c_int = pt_cls(0, 0, -5)
+    p_int = pt_cls(0, 0, 5)
+    p_flt = pt_cls(0.5, 1.25, 2.5)
+    d_vec = vec_cls(0.1, 0.2, -0.9)
+    check(
+        ray_sphere_like,
+        [
+            (c_int, p_int, d_vec, 1),
+            (c_int, p_flt, d_vec, 1.5),
+            (c_int, p_flt, d_vec, 10.0),
+        ],
+        [
+            (pt_cls(1.0, 2.0, 3.0), pt_cls(0.25, 0.5, 0.75), d_vec, 2.5),
+            (c_int, p_int, vec_cls(1, 2, 3), 2),
+        ],
+        leaves=False,
+    )
+
+    pts_mix = [pt_cls(1, 2, 3), pt_cls(1.5, 2.5, 3.5), pt_cls(0, 4, -2)]
+    check(
+        loop_vec_sum,
+        [(pts_mix, p_int, d_vec), (pts_mix, p_flt, d_vec)],
+        [([], p_int, d_vec), ([pt_cls(2.0, 3.0, 4.0)], pt_cls(1, 1, 1), d_vec)],
+        leaves=False,
+    )
+
+    with hir_session(direct_entries=True):
+        da_f = types.FunctionType(dispatch_all.__code__.replace(), dispatch_all.__globals__, 'dispatch_all')
+        pf_f = types.FunctionType(pick_field.__code__.replace(), pick_field.__globals__, 'pick_field')
+        rs_f = types.FunctionType(ray_sphere_like.__code__.replace(), ray_sphere_like.__globals__, 'ray_sphere_like')
+        lv_f = types.FunctionType(loop_vec_sum.__code__.replace(), loop_vec_sum.__globals__, 'loop_vec_sum')
+
+        drive(da_f, [(items3, 3)])
+        g_da = graph_of(da_f)
+        assert 'IsSame' not in g_da, g_da
+        assert da_f(items3, 3) == dispatch_all(items3, 3)
+        assert da_f(items4, 2) == dispatch_all(items4, 2)
+
+        drive(pf_f, [(sub_a(10, 20, 1),), (sub_a(1, 2, 0),), (sub_b(30, 40, 0),), (sub_b(3, 4, 1),)])
+        g_pf = graph_of(pf_f)
+        assert g_pf.count('IsTypeVersion') == 1, g_pf
+        assert pf_f(sub_a(10, 20, 1)) == 10
+        assert pf_f(sub_b(30, 40, 0)) == 40
+        assert pf_f(sub_c(5, 6, 1)) == 5
+
+        drive(rs_f, [(c_int, p_int, d_vec, 1), (c_int, p_flt, d_vec, 1.5), (c_int, p_flt, d_vec, 10.0)])
+        g_rs = graph_of(rs_f)
+        assert 'CallRecord' not in g_rs and 'VirtualRecord Vec' in g_rs, g_rs
+        assert rs_f(c_int, p_flt, d_vec, 10.0) == pytest.approx(ray_sphere_like(c_int, p_flt, d_vec, 10.0))
+
+        drive(lv_f, [(pts_mix, p_int, d_vec), (pts_mix, p_flt, d_vec)])
+        g_lv = graph_of(lv_f)
+        assert 'CallRecord' not in g_lv and 'VirtualRecord Vec' in g_lv, g_lv
+        assert lv_f(pts_mix, p_flt, d_vec) == pytest.approx(loop_vec_sum(pts_mix, p_flt, d_vec))
+
+
+def test_wave4_cold_branch_pruning_dict_cse_hoisting_and_inline_probe0() -> None:
+    """
+    Wave 4: `Branches` probe + cold-branch pruning (top-level and spliced callees), `ForwardLoads` dict CSE,
+    `HoistInvariants` dict/global/bool hoisting + `GetIter(range)` non-clobbering loops + dominated-branch folding,
+    and inline probe-0 dict fast paths (str, 1/2-digit int, type, shared/concurrent dicts).
+    """
+
+    src = """
+import threading
+
+DEBUG_LEVEL = 10
+
+
+class BoxWithFin:
+    def __init__(self, v):
+        self.v = v
+
+    def __del__(self):
+        pass
+
+
+class FakeLogger:
+    def __init__(self, enabled=False):
+        self.disabled = False
+        self._cache = {10: enabled}
+        self.logged = []
+
+    def is_enabled(self, level):
+        if self.disabled:
+            return False
+        return self._cache[level]
+
+    def _log(self, msg):
+        self.logged.append(msg)
+
+    def debug(self, msg):
+        if self.is_enabled(DEBUG_LEVEL):
+            self._log(msg)
+
+
+def silent_loop(n, logger, msg):
+    it = range(n)
+    for _ in it:
+        logger.debug(msg)
+        logger.debug(msg)
+        logger.debug(msg)
+        logger.debug(msg)
+    return len(logger.logged)
+
+
+def cold_none_branch(x, make_fin):
+    obj = BoxWithFin(x) if make_fin else (x + 1 if x >= 0 else None)
+    if obj is None:
+        return len(str(x)) + 100
+    return x * 2
+
+
+def dict_cse_and_invalidation(d, k):
+    a = d[k]
+    b = d[k]
+    c = d.get(k, -1)
+    h1 = k in d
+    h2 = k in d
+    d[k] = a + b + 1
+    e = d[k]
+    return (a, b, c, h1, h2, e)
+
+
+def dict_hoist_loop(n, d, k):
+    acc = 0
+    for i in range(n):
+        if k in d:
+            acc += d[k] + d.get(k, 0) + i
+    return acc
+
+
+def probe0_str_ops(d, k, default):
+    present = k in d
+    g = d.get(k, default)
+    try:
+        it = d[k]
+    except KeyError:
+        it = default
+    return (present, g, it)
+
+
+def probe0_int_ops(d, k, default):
+    present = k in d
+    g = d.get(k, default)
+    if present:
+        it = d[k]
+    else:
+        it = default
+    return (present, g, it)
+
+
+def probe0_type_ops(d, x, default):
+    cls = type(x)
+    return (cls in d, d.get(cls, default))
+
+
+def whichmodule_like(flag, items):
+    if flag is None:
+        for k, v in items:
+            try:
+                if v == 999:
+                    return k
+            except KeyError:
+                pass
+        return 'fallback'
+    return flag
+"""
+    ns: dict = {'__name__': 'paal_hir_wave4'}
+    exec(compile(src, '<hir-wave4>', 'exec'), ns)  # noqa: S102
+
+    fake_logger = ns['FakeLogger']
+    silent_loop = ns['silent_loop']
+    cold_none_branch = ns['cold_none_branch']
+    dict_cse_and_invalidation = ns['dict_cse_and_invalidation']
+    dict_hoist_loop = ns['dict_hoist_loop']
+    probe0_str_ops = ns['probe0_str_ops']
+    probe0_int_ops = ns['probe0_int_ops']
+    probe0_type_ops = ns['probe0_type_ops']
+    whichmodule_like = ns['whichmodule_like']
+
+    def mk_silent() -> tuple[int, object, str]:
+        return (5, fake_logger(False), 'hi')
+
+    def mk_enabled() -> tuple[int, object, str]:
+        return (3, fake_logger(True), 'hi')
+
+    def mk_disabled() -> tuple[int, object, str]:
+        lg = fake_logger(True)
+        lg.disabled = True
+        return (3, lg, 'hi')
+
+    check(
+        silent_loop,
+        [mk_silent],
+        [mk_enabled, mk_disabled, lambda: (0, fake_logger(False), 'hi'), lambda: (0, None, 'hi')],
+    )
+    check(
+        cold_none_branch,
+        [(1, False), (2, False), (3, True), (4, True)],
+        [(-1, False), (-5, False), (0, False)],
+    )
+    check(
+        dict_cse_and_invalidation,
+        [lambda: ({'a': 3, 'b': 7}, 'a'), lambda: ({'a': 10, 'b': 2}, 'b')],
+        [lambda: ({'x': 5}, 'x')],
+    )
+    check(
+        dict_hoist_loop,
+        [(4, {'k': 7}, 'k'), (6, {'k': 3, 'm': 9}, 'm')],
+        [(0, {'k': 7}, 'missing'), (3, {'k': 7}, 'missing'), (0, 'not_a_dict', 'k')],
+    )
+
+    # Probe-0 str: hit, miss, non-interned equal str, empty dict, 2-byte (>128) and 4-byte (>32768) tables
+    big2 = {f'k{i}': i for i in range(200)}
+    big4 = {f'k{i}': i for i in range(40000)}
+    non_interned = ''.join(['k', '4', '2'])
+    check(
+        probe0_str_ops,
+        [({'a': 1, 'b': 2}, 'a', -1), ({'a': 1, 'b': 2}, 'z', -1), (big2, 'k42', -1)],
+        [({}, 'a', -1), (big2, non_interned, -1), (big4, 'k12345', -1), (big4, 'nope', -1)],
+    )
+
+    # Probe-0 int: small ints, 1-digit, 2-digit 48-bit id(x), negative 2-digit, 3-digit bigint, bool/float keys
+    id_obj = object()
+    id_k1 = id(id_obj)
+    id_k2 = int(str(id_k1))  # distinct PyLong instance with same 48-bit value
+    neg2 = -((1 << 40) + 17)
+    neg2_b = int(str(neg2))
+    big_int = (1 << 70) + 5
+    check(
+        probe0_int_ops,
+        [({1: 'one', id_k1: 'obj', neg2: 'neg'}, 1, None), ({1: 'one', id_k1: 'obj'}, 999, None)],
+        [
+            ({1: 'one', id_k1: 'obj', neg2: 'neg'}, id_k2, None),
+            ({1: 'one', id_k1: 'obj', neg2: 'neg'}, neg2_b, None),
+            ({big_int: 'big'}, int(str(big_int)), None),
+            ({True: 'bool_one', 2.0: 'flt_two'}, 1, None),
+            ({True: 'bool_one', 2.0: 'flt_two'}, 2, None),
+            ({}, 1, None),
+            ({'only_str': 1}, 1, None),
+        ],
+    )
+
+    # Probe-0 type keys (`type(x) in d`, `d.get(cls, default)`)
+    dispatch_map = {int: 'I', str: 'S', list: 'L'}
+    check(
+        probe0_type_ops,
+        [(dispatch_map, 1, None), (dispatch_map, 'x', None), (dispatch_map, 1.5, 'D')],
+        [({}, 1, 'E'), ({'s': 1}, 1, 'U'), (dispatch_map, [1], None)],
+    )
+
+    # Top-level cold branch leading to loop + try/except handler must never raise VerifyError
+    check(
+        whichmodule_like,
+        [('mod', [('a', 1)])],
+        [(None, [('a', 1), ('b', 999)]), (None, [('a', 1)])],
+    )
+
+    # Structural IR assertions + multi-threaded shared-dict stress test for inline probe-0
+    with hir_session(direct_entries=True):
+        sl_f = types.FunctionType(silent_loop.__code__.replace(), silent_loop.__globals__, 'silent_loop')
+        drive(sl_f, [mk_silent])
+        g_sl = graph_of(sl_f)
+        # All 4 logger.debug() calls hoisted to 1 DictItem + 2 BoolOf in preheader, 0 CheckBreaker in loop.
+        assert g_sl.count('DictItem') == 1, g_sl
+        assert g_sl.count('BoolOf') == 2, g_sl
+        assert g_sl.count('CheckBreaker') == 1, g_sl  # only `range(n)` before the loop, 0 inside the loop
+
+        # Dynamically flipping enabled & disabled must still produce exact results.
+        lg_on = fake_logger(True)
+        assert sl_f(3, lg_on, 'hello') == 12
+        lg_dis = fake_logger(True)
+        lg_dis.disabled = True
+        assert sl_f(3, lg_dis, 'hello') == 0
+
+        dc_f = types.FunctionType(
+            dict_cse_and_invalidation.__code__.replace(), dict_cse_and_invalidation.__globals__, 'dc')
+        drive(dc_f, [lambda: ({'a': 3, 'b': 7}, 'a')])
+        g_dc = graph_of(dc_f)
+        assert g_dc.count('= DictItem ') == 2, g_dc  # 1 before store (b & c CSE'd), 1 after store
+        assert 'DictGet' not in g_dc, g_dc
+        assert g_dc.count('Contains') == 1, g_dc
+        assert dc_f({'a': 3}, 'a') == (3, 3, 3, True, True, 7)
+
+        # Multi-threaded shared-dict concurrent reader/writer stress test on inline probe-0.
+        import threading as _threading  # noqa: PLC0415
+
+        p_str = types.FunctionType(probe0_str_ops.__code__.replace(), probe0_str_ops.__globals__, 'p_str')
+        p_int = types.FunctionType(probe0_int_ops.__code__.replace(), probe0_int_ops.__globals__, 'p_int')
+        shared_s: dict[str, int] = {f's{i}': i for i in range(64)}
+        shared_i: dict[int, int] = {i: i * 2 for i in range(64)}
+        drive(p_str, [(shared_s, 's1', -1), (shared_s, 'miss', -1)])
+        drive(p_int, [(shared_i, 1, -1), (shared_i, 9999, -1)])
+
+        stop = _threading.Event()
+        errs: list[BaseException] = []
+
+        def writer() -> None:
+            try:
+                step = 0
+                while not stop.is_set():
+                    for j in range(64, 160):
+                        shared_s[f's{j}'] = j + step
+                        shared_i[j] = j + step
+                    for j in range(64, 160):
+                        shared_s.pop(f's{j}', None)
+                        shared_i.pop(j, None)
+                    step += 1
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        th = _threading.Thread(target=writer)
+        th.start()
+        try:
+            for i in range(300):
+                k = f's{i % 64}'
+                assert p_str(shared_s, k, -1) == (True, i % 64, i % 64)
+                assert p_str(shared_s, 'never_there', -1) == (False, -1, -1)
+                ik = i % 64
+                assert p_int(shared_i, ik, -1) == (True, ik * 2, ik * 2)
+                assert p_int(shared_i, 999999, -1) == (False, -1, -1)
+        finally:
+            stop.set()
+            th.join()
+
+        assert not errs, errs
+
+
+def test_wave5_seq_subclasses_trig_refcount_and_scalar_cse() -> None:
+    """
+    Wave 5 optimizations:
+    1. `list`/`tuple` subclasses inheriting `__iter__`/`__len__`/`__getitem__`/`__bool__` lower to `GetIter`,
+       `Length`, `Item`, and `Truth` guarded by exact `GuardType(cls, version)` (invalidated on monkey-patch).
+    2. `math.sin`/`math.cos` lower to `FloatTrig` (exact libm call on finite doubles, leaves on `+-inf`/`NaN`)
+       and hoist out of loops when loop-invariant.
+    3. `LOAD_FAST_AND_CLEAR` / dead-exit `SwapLocal` provenance + loop-backed `Release(quiet=True)` + nested
+       container owner re-parenting unlock `RangeIdx` box elision and loop-invariant hoisting.
+    4. Dominator-tree pure scalar CSE deduplicates `IntBinary`/`FloatBinary`/`FloatTrig`/comparisons without
+       commuting IEEE-754 `min`/`max` (`-0.0` vs `+0.0`).
+    5. Non-loop callers decline splicing a `FOR_ITER` + `BINARY_SLICE` callee so the callee keeps top-level
+       `VirtualSeqIter` slice fusion.
+    """
+
+    import math as _math  # noqa: PLC0415
+    import typing as _ta  # noqa: PLC0415
+
+    ns: dict[str, _ta.Any] = {}
+    exec(
+        """
+import math
+
+class MyList(list):
+    pass
+
+class MyTuple(tuple):
+    __slots__ = ()
+
+class CustomLenList(list):
+    def __len__(self):
+        return super().__len__() + 100
+
+class Pt:
+    def __init__(self, i):
+        self.x = math.sin(i)
+        self.y = math.cos(i)
+
+    def norm(self):
+        n = math.sqrt(self.x * self.x + self.y * self.y)
+        self.x = self.x / n
+        self.y = self.y / n
+
+class Grid:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def sum_row(self, r, n):
+        _ = [i * 4 + 4 * i for i in range(4)]
+        acc = 0
+        for i in range(n):
+            acc += self.rows[r][i]
+        return acc
+
+def use_subseq(xs, ts):
+    if not xs or not ts:
+        return 0
+    total = len(xs) + len(ts) + xs[0] + ts[0]
+    for x in xs:
+        total += x
+    for t in ts:
+        total += t
+    return total
+
+def use_trig(x, n):
+    acc = 0.0
+    for _ in range(n):
+        acc += math.sin(x) + math.sin(x) + math.cos(x)
+    return acc
+
+def trig_single(x):
+    return (math.sin(x), math.cos(x))
+
+def two_loops_pts(n):
+    pts = [None] * n
+    for i in range(n):
+        pts[i] = Pt(i)
+    for p in pts:
+        p.norm()
+    last = pts[-1]
+    return last.x + last.y
+
+def slice_loop_callee(xs):
+    acc = xs[0]
+    for x in xs[1:]:
+        acc += x
+    return acc
+
+def call_slice_loop(xs):
+    return slice_loop_callee(xs)
+
+def signed_zero_minmax(a, b):
+    return (min(a, b), min(b, a))
+""",
+        ns,
+    )
+
+    my_list = ns['MyList']
+    my_tuple = ns['MyTuple']
+    custom_len_list = ns['CustomLenList']
+    grid_cls = ns['Grid']
+
+    with hir_session():
+        # 1. list/tuple subclasses + custom override + dynamic monkey-patch invalidation
+        sub_f = ns['use_subseq']
+        ml = my_list([1, 2, 3])
+        mt = my_tuple((10, 20))
+        drive(sub_f, [(ml, mt), (my_list([]), mt)])
+        g_sub = graph_of(sub_f)
+        assert g_sub.count('VirtualSeqIter') == 2, g_sub
+        assert 'Length list' in g_sub and 'Length tuple' in g_sub, g_sub
+        assert sub_f(ml, mt) == 3 + 2 + 1 + 10 + 6 + 30
+        assert sub_f(custom_len_list([1, 2]), mt) == 102 + 2 + 1 + 10 + 3 + 30
+
+        my_list.__len__ = lambda self: 999
+        try:
+            assert sub_f(ml, mt) == 999 + 2 + 1 + 10 + 6 + 30
+        finally:
+            del my_list.__len__
+
+        # 2. FloatTrig + scalar CSE + loop hoisting + edge cases (inf, -inf, nan, -0.0)
+        tr_f = ns['use_trig']
+        drive(tr_f, [(0.5, 5), (1.0, 3)])
+        g_tr = graph_of(tr_f)
+        assert g_tr.count('FloatTrig sin') == 1, g_tr
+        assert g_tr.count('FloatTrig cos') == 1, g_tr
+        assert _math.isclose(tr_f(0.5, 4), 4 * (2 * _math.sin(0.5) + _math.cos(0.5)))
+
+        ts_f = ns['trig_single']
+        drive(ts_f, [(0.0,), (1.25,), (3,)])
+        assert repr(ts_f(-0.0)) == repr((_math.sin(-0.0), _math.cos(-0.0)))
+        nan_r = ts_f(float('nan'))
+        assert _math.isnan(nan_r[0]) and _math.isnan(nan_r[1])
+        for bad in (float('inf'), float('-inf')):
+            try:
+                ts_f(bad)
+                raise AssertionError('expected ValueError')
+            except ValueError:
+                pass
+
+        # 3. LOAD_FAST_AND_CLEAR + dead handler SwapLocal + nested container owner re-parenting
+        grid = grid_cls([[1, 2, 3, 4], [10, 20, 30, 40]])
+        sr_f = grid_cls.sum_row
+        drive(sr_f, [(grid, 0, 4), (grid, 1, 4)])
+        g_sr = graph_of(sr_f)
+        assert 'RangeIdx' in g_sr, g_sr
+        assert g_sr.count('IntBinary mul') == 1, g_sr
+        assert sr_f(grid, 1, 4) == 100
+
+        # 4. Two-loop points: FloatTrig in Pt.__init__ + loop-backed quiet Releases in Loop 2
+        tl_f = ns['two_loops_pts']
+        drive(tl_f, [(8,), (12,)])
+        assert _math.isclose(tl_f(10), _math.sin(9) + _math.cos(9))
+
+        # 5. Non-loop caller does not splice FOR_ITER + BINARY_SLICE callee; callee gets VirtualSeqIter slice
+        sl_caller = ns['call_slice_loop']
+        drive(sl_caller, [([1, 2, 3, 4],), ([10, 20, 30],)])
+        g_callee = graph_of(ns['slice_loop_callee'])
+        assert 'VirtualSeqIter' in g_callee and 'slice' in g_callee, g_callee
+        assert sl_caller([5, 6, 7]) == 18
+
+        # 6. IEEE-754 min/max must not be commuted across -0.0 / +0.0
+        zm_f = ns['signed_zero_minmax']
+        drive(zm_f, [(1.0, 2.0), (2.0, 1.0)])
+        r0, r1 = zm_f(0.0, -0.0)
+        assert _math.copysign(1.0, r0) == 1.0 and _math.copysign(1.0, r1) == -1.0
+
+        # 7. FloatToInt (`int(float)` via dtosi): finite, negative, -0.0, large bigint, inf/nan leaves
+        fti_ns: dict[str, _ta.Any] = {}
+        exec(
+            """
+def fti_direct(x):
+    return int(x * 1.5)
+
+def fti_ref(x):
+    return int(x)
+""",
+            fti_ns,
+        )
+        fd = fti_ns['fti_direct']
+        fr = fti_ns['fti_ref']
+        drive(fd, [(2.5,), (-3.5,)])
+        drive(fr, [(1.9,), (-2.7,)])
+        assert 'FloatToInt' in graph_of(fd), graph_of(fd)
+        assert 'FloatToInt' in graph_of(fr), graph_of(fr)
+        assert fd(2.5) == 3 and fd(-3.5) == -5 and fr(-0.0) == 0 and fr(1.9) == 1 and fr(-1.9) == -1
+        assert fr(2.0 ** 60) == 1 << 60 and fr(-(2.0 ** 60)) == -(1 << 60)
+        for bad_v, exc_t in ((float('inf'), OverflowError), (float('-inf'), OverflowError), (float('nan'), ValueError)):
+            try:
+                fr(bad_v)
+                raise AssertionError(f'expected {exc_t}')
+            except exc_t:
+                pass

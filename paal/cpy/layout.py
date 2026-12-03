@@ -3,6 +3,8 @@ The memory layout of this exact CPython build, as the inlined internals need it:
 is computed with offsetof/sizeof against the real headers. Nothing here is hard-coded, so a layout change on a pin bump
 surfaces as different numbers here rather than as a silent miscompile.
 """
+import array
+import ctypes
 import functools
 
 from .. import _rt
@@ -179,3 +181,239 @@ class ObjectLayout:
 def object_layout() -> ObjectLayout:
     raw = _rt.get_object_layout()
     return ObjectLayout(**{f.name: raw[f.name] for f in dc.fields(ObjectLayout)})
+
+
+@dc.dataclass(frozen=True)
+class ArrayLayout:
+    """
+    Runtime-probed memory layout of CPython's `array.array` object (`arrayobject`) and `struct arraydescr`, for
+    direct single-threaded element access without per-element `PyObject_GetBuffer`/`PyBuffer_Release`. `valid` is
+    False if any invariant does not verify on this interpreter build (callers fall back to the buffer protocol).
+    """
+
+    valid: bool
+    ob_size_offset: int
+    ob_item_offset: int
+    ob_descr_offset: int
+    descr_typecode_offset: int
+    descr_itemsize_offset: int
+    sizeof_c_int: int
+    sizeof_c_long: int
+
+
+@functools.cache
+def array_layout() -> ArrayLayout:
+    obj_lay = object_layout()
+    size_off = obj_lay.var_size_offset
+    invalid = ArrayLayout(
+        valid=False,
+        ob_size_offset=size_off,
+        ob_item_offset=0,
+        ob_descr_offset=0,
+        descr_typecode_offset=0,
+        descr_itemsize_offset=0,
+        sizeof_c_int=array.array('i').itemsize,
+        sizeof_c_long=array.array('l').itemsize,
+    )
+
+    try:
+        a_d = array.array('d', [1.25, 2.5, 3.75])
+        a_i = array.array('i', [10, 20, 30, 40])
+        a_l = array.array('l', [1, 2, 3, 4, 5])
+        a_q = array.array('q', [1, 2])
+
+        if (
+                ctypes.c_ssize_t.from_address(id(a_d) + size_off).value != 3 or
+                ctypes.c_ssize_t.from_address(id(a_i) + size_off).value != 4
+        ):
+            return invalid
+
+        buf_d = ctypes.addressof(ctypes.c_char.from_buffer(a_d))
+        buf_i = ctypes.addressof(ctypes.c_char.from_buffer(a_i))
+        item_off = -1
+        for off in range(size_off + 8, size_off + 64, 8):
+            vd = ctypes.c_uint64.from_address(id(a_d) + off).value
+            vi = ctypes.c_uint64.from_address(id(a_i) + off).value
+            if vd == buf_d and vi == buf_i:
+                item_off = off
+                break
+
+        if item_off < 0:
+            return invalid
+
+        # Force buffer reallocation and verify `ob_item_offset` tracks the new buffer and `ob_size_offset` tracks len.
+        a_d.extend([0.0] * 64)
+        a_i.extend([0] * 64)
+        if (
+                ctypes.c_uint64.from_address(id(a_d) + item_off).value !=
+                ctypes.addressof(ctypes.c_char.from_buffer(a_d)) or
+                ctypes.c_uint64.from_address(id(a_i) + item_off).value !=
+                ctypes.addressof(ctypes.c_char.from_buffer(a_i)) or
+                ctypes.c_ssize_t.from_address(id(a_d) + size_off).value != len(a_d) or
+                ctypes.c_ssize_t.from_address(id(a_i) + size_off).value != len(a_i)
+        ):
+            return invalid
+
+        # Locate `ob_descr` (static `const struct arraydescr *`): first byte is ASCII typecode, itemsize follows.
+        samples = (
+            (a_d, ord('d'), a_d.itemsize),
+            (a_i, ord('i'), a_i.itemsize),
+            (a_l, ord('l'), a_l.itemsize),
+            (a_q, ord('q'), a_q.itemsize),
+        )
+        descr_off = -1
+        isz_off = -1
+        for off in range(size_off + 8, size_off + 64, 8):
+            if off == item_off:
+                continue
+
+            ptrs = [ctypes.c_uint64.from_address(id(a) + off).value for a, _, _ in samples]
+            if any(p < 0x10000 for p in ptrs) or len(set(ptrs)) != len(samples):
+                continue
+
+            if not all(ctypes.c_ubyte.from_address(p).value == tc for p, (_, tc, _) in zip(ptrs, samples)):
+                continue
+
+            for cand_isz in (4, 8):
+                if all(
+                        ctypes.c_int32.from_address(p + cand_isz).value == isz
+                        for p, (_, _, isz) in zip(ptrs, samples)
+                ):
+                    descr_off = off
+                    isz_off = cand_isz
+                    break
+
+            if descr_off >= 0:
+                break
+
+        if descr_off < 0:
+            return invalid
+
+        return ArrayLayout(
+            valid=True,
+            ob_size_offset=size_off,
+            ob_item_offset=item_off,
+            ob_descr_offset=descr_off,
+            descr_typecode_offset=0,
+            descr_itemsize_offset=isz_off,
+            sizeof_c_int=a_i.itemsize,
+            sizeof_c_long=a_l.itemsize,
+        )
+
+    except Exception:  # noqa: BLE001
+        return invalid
+
+
+@dc.dataclass(frozen=True)
+class ByteArrayLayout:
+    """
+    Runtime-probed memory layout of CPython's `bytearray` object (`PyByteArrayObject`), for fast in-place
+    single-threaded / lock-held appends when capacity permits (`ob_exports == 0` and room before `ob_alloc`).
+    """
+
+    valid: bool
+    ob_size_offset: int
+    ob_alloc_offset: int
+    ob_bytes_offset: int
+    ob_start_offset: int
+    ob_exports_offset: int
+
+
+@functools.cache
+def bytearray_layout() -> ByteArrayLayout:
+    obj_lay = object_layout()
+    size_off = obj_lay.var_size_offset
+    invalid = ByteArrayLayout(
+        valid=False,
+        ob_size_offset=size_off,
+        ob_alloc_offset=0,
+        ob_bytes_offset=0,
+        ob_start_offset=0,
+        ob_exports_offset=0,
+    )
+
+    try:
+        ba = bytearray(b'a' * 64)
+        if ctypes.c_ssize_t.from_address(id(ba) + size_off).value != 64:
+            return invalid
+
+        # Find `ob_exports` by toggling a live memoryview.
+        snap_before = [ctypes.c_int64.from_address(id(ba) + off).value for off in range(size_off + 8, size_off + 64, 8)]
+        mv = memoryview(ba)
+        try:
+            snap_during = [
+                ctypes.c_int64.from_address(id(ba) + off).value
+                for off in range(size_off + 8, size_off + 64, 8)
+            ]
+        finally:
+            mv.release()
+
+        exports_off = -1
+        for k, (v0, v1) in enumerate(zip(snap_before, snap_during)):
+            if v0 == 0 and v1 == 1:
+                exports_off = size_off + 8 + 8 * k
+                break
+
+        if exports_off < 0:
+            return invalid
+
+        # Find `ob_bytes` and `ob_start`: both initially point to the buffer, then `del ba[:3]` shifts `ob_start`
+        # forward by 3 while `ob_bytes` stays at the base allocation.
+        buf0 = ctypes.addressof(ctypes.c_char.from_buffer(ba))
+        ptr_offs = [
+            off
+            for off in range(size_off + 8, size_off + 64, 8)
+            if off != exports_off and ctypes.c_uint64.from_address(id(ba) + off).value == buf0
+        ]
+        if len(ptr_offs) != 2:
+            return invalid
+
+        del ba[:3]
+        buf1 = ctypes.addressof(ctypes.c_char.from_buffer(ba))
+        p0 = ctypes.c_uint64.from_address(id(ba) + ptr_offs[0]).value
+        p1 = ctypes.c_uint64.from_address(id(ba) + ptr_offs[1]).value
+        if p0 == buf0 and p1 == buf1 and buf1 == buf0 + 3:
+            bytes_off, start_off = ptr_offs[0], ptr_offs[1]
+
+        elif p1 == buf0 and p0 == buf1 and buf1 == buf0 + 3:
+            bytes_off, start_off = ptr_offs[1], ptr_offs[0]
+
+        else:
+            return invalid
+
+        # Find `ob_alloc`: >= 65 before growth, increases when extending past initial allocation.
+        alloc_off = -1
+        alloc_before = {
+            off: ctypes.c_ssize_t.from_address(id(ba) + off).value
+            for off in range(size_off + 8, size_off + 64, 8)
+            if off not in (exports_off, bytes_off, start_off)
+        }
+        ba.extend(b'b' * 256)
+        for off, v0 in alloc_before.items():
+            v1 = ctypes.c_ssize_t.from_address(id(ba) + off).value
+            if 65 <= v0 <= 128 and v1 >= len(ba) + 1 and v1 > v0:
+                alloc_off = off
+                break
+
+        if alloc_off < 0:
+            return invalid
+
+        # Final sanity check: `ob_start` tracks `from_buffer(ba)` after resize too.
+        if (
+                ctypes.c_uint64.from_address(id(ba) + start_off).value !=
+                ctypes.addressof(ctypes.c_char.from_buffer(ba)) or
+                ctypes.c_ssize_t.from_address(id(ba) + size_off).value != len(ba)
+        ):
+            return invalid
+
+        return ByteArrayLayout(
+            valid=True,
+            ob_size_offset=size_off,
+            ob_alloc_offset=alloc_off,
+            ob_bytes_offset=bytes_off,
+            ob_start_offset=start_off,
+            ob_exports_offset=exports_off,
+        )
+
+    except Exception:  # noqa: BLE001
+        return invalid

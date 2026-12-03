@@ -62,6 +62,8 @@ _TYPED_CALL_NAMES: frozenset[str] = frozenset({
     'min',
     'max',
     'sqrt',
+    'sin',
+    'cos',
     'ord',
     'chr',
 })
@@ -70,6 +72,8 @@ _TYPED_CALL_OBJS: tuple[object, ...] = (
     builtins.min,
     builtins.max,
     math.sqrt,
+    math.sin,
+    math.cos,
     builtins.ord,
     builtins.chr,
 )

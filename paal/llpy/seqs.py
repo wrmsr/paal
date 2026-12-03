@@ -7,6 +7,7 @@ Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`
 `paal_array_set_int`, `paal_store_subscr_list_int`, `paal_store_subscr_list_int_keep`, and `paal_unpack_list` from
 `helpers.cc`.
 """
+from ..cpy.layout import bytearray_layout
 from .compiler import StubRegistry
 from .layouts import LL
 from .layouts import LONG
@@ -39,6 +40,7 @@ from .types import i16
 from .types import i32
 from .types import i64
 from .types import incref
+from .types import likely
 from .types import load_f64
 from .types import load_i8
 from .types import load_i16
@@ -114,9 +116,18 @@ UNICODE_KIND_1BYTE: int = LL['unicode_kind_1byte']
 UNICODE_KIND_2BYTE: int = LL['unicode_kind_2byte']
 UNICODE_KIND_4BYTE: int = LL['unicode_kind_4byte']
 EMPTY_STR_ADDR: int = id('')
+EMPTY_BYTES_ADDR: int = id(b'')
 
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 PY_SSIZE_T_MAX: int = (1 << 63) - 1
+
+_BA_LAY = bytearray_layout()
+BA_VALID: int = 1 if _BA_LAY.valid else 0
+BA_SIZE_OFF: int = _BA_LAY.ob_size_offset
+BA_ALLOC_OFF: int = _BA_LAY.ob_alloc_offset
+BA_BYTES_OFF: int = _BA_LAY.ob_bytes_offset
+BA_START_OFF: int = _BA_LAY.ob_start_offset
+BA_EXPORTS_OFF: int = _BA_LAY.ob_exports_offset
 
 PYBUFFER_SIZE: int = LL['pybuffer_size']
 PYBUF_FORMAT: int = LL['pybuf_format']
@@ -196,6 +207,96 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
     if unlikely(u64(idx) >= u64(sz)):
         return -1
     return i64(b.ob_sval[idx])
+
+
+@mir_inline
+def str_ord_item_inline(s: ptr, idx: i64) -> i64:
+    u = PyUnicode(s)
+    sz: i64 = u.length
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        return -1
+
+    st: u32 = u.state
+    if likely((st & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE):
+        return i64(load_u8(s + ASCII_OBJECT_SIZE, idx))
+
+    data: ptr = (s + UNICODE_COMPACT_SIZE) if (st & UNICODE_COMPACT_BIT) != u32(0) else u.data_any
+    kind: u32 = st & UNICODE_KIND_MASK
+    if kind == UNICODE_KIND_1BYTE:
+        return i64(load_u8(data, idx))
+
+    if kind == UNICODE_KIND_2BYTE:
+        return i64(load_u16(data, idx * 2))
+
+    return i64(load_u32(data, idx * 4))
+
+
+@mir_inline
+def bytes_to_int_inline(b_obj: ptr, big_endian: bool_) -> i64:
+    n: i64 = PyBytes(b_obj).ob_size
+    if unlikely(u64(n) > u64(7)):
+        return -1
+
+    data: ptr = b_obj + BYTES_SVAL_OFF
+    acc: i64 = 0
+    if big_endian:
+        i: i64 = 0
+        while i < n:
+            acc = (acc << 8) | i64(load_u8(data, i))
+            i += 1
+    else:
+        i2: i64 = n - 1
+        while i2 >= 0:
+            acc = (acc << 8) | i64(load_u8(data, i2))
+            i2 -= 1
+
+    return acc
+
+
+@mir_inline
+def bytes_slice_to_int_inline(b_obj: ptr, start: i64, stop: i64, none_mask: i32, big_endian: bool_) -> i64:
+    n: i64 = PyBytes(b_obj).ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+
+    elif lo > n:
+        lo = n
+
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+
+    elif hi > n:
+        hi = n
+
+    cnt: i64 = hi - lo
+    if cnt <= 0:
+        return 0
+    if unlikely(cnt > 7):
+        return -1
+
+    data: ptr = b_obj + BYTES_SVAL_OFF + lo
+    acc: i64 = 0
+    if big_endian:
+        i: i64 = 0
+        while i < cnt:
+            acc = (acc << 8) | i64(load_u8(data, i))
+            i += 1
+    else:
+        i2: i64 = cnt - 1
+        while i2 >= 0:
+            acc = (acc << 8) | i64(load_u8(data, i2))
+            i2 -= 1
+
+    return acc
 
 
 @mir_inline
@@ -363,7 +464,8 @@ def paal_str_item(s: ptr, idx: i64) -> ptr:
 
 @mir_fn
 def paal_str_slice(s: ptr, start: i64, stop: i64) -> ptr:
-    n: i64 = PyUnicode(s).length
+    u = PyUnicode(s)
+    n: i64 = u.length
     if start < 0:
         start += n
         if start < 0:
@@ -382,7 +484,63 @@ def paal_str_slice(s: ptr, start: i64, stop: i64) -> ptr:
 
     if stop <= start:
         return EMPTY_STR_ADDR
+
+    if start == 0 and stop == n:
+        cpy.Py_IncRef(s)
+        return s
+
+    if likely((u.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+        src: ptr = s + ASCII_OBJECT_SIZE + start
+        nlen: i64 = stop - start
+        if nlen == 1:
+            return ASCII_STRINGS_ADDR + i64(load_u8(src, 0)) * ASCII_STRINGS_STRIDE
+
+        out: ptr = cpy.PyUnicode_New(nlen, i32(127))
+        if unlikely(out == NULL):
+            return NULL
+        dst: ptr = out + ASCII_OBJECT_SIZE
+        if nlen <= 16:
+            j: i64 = 0
+            while j < nlen:
+                store_u8(dst, j, load_u8(src, j))
+                j += 1
+        else:
+            cpy.memcpy(dst, src, u64(nlen))
+        return out
+
     return cpy.PyUnicode_Substring(s, start, stop)
+
+
+@mir_fn
+def paal_bytes_slice(b: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
+    n: i64 = PyBytes(b).ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+
+    elif lo > n:
+        lo = n
+
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+
+    elif hi > n:
+        hi = n
+
+    if hi <= lo:
+        return EMPTY_BYTES_ADDR
+
+    if lo == 0 and hi == n:
+        cpy.Py_IncRef(b)
+        return b
+
+    return cpy.PyBytes_FromStringAndSize(b + BYTES_SVAL_OFF + lo, hi - lo)
 
 
 @mir_fn
@@ -418,6 +576,116 @@ def paal_bytes_concat(a: ptr, b: ptr) -> ptr:
     cpy.memcpy(dst, a + BYTES_SVAL_OFF, u64(na))
     cpy.memcpy(dst + na, b + BYTES_SVAL_OFF, u64(nb))
     return out
+
+
+@mir_fn
+def paal_bytes_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
+    na: i64 = PyBytes(a).ob_size
+    nb: i64 = PyBytes(b).ob_size
+    nc: i64 = PyBytes(c).ob_size
+    if unlikely(na > PY_SSIZE_T_MAX - nb):
+        return NULL
+    nab: i64 = na + nb
+    if unlikely(nab > PY_SSIZE_T_MAX - nc):
+        return NULL
+    total: i64 = nab + nc
+    if total == 0:
+        return EMPTY_BYTES_ADDR
+
+    out: ptr = cpy.PyBytes_FromStringAndSize(NULL, total)
+    if unlikely(out == NULL):
+        return NULL
+    dst: ptr = out + BYTES_SVAL_OFF
+    if na > 0:
+        cpy.memcpy(dst, a + BYTES_SVAL_OFF, u64(na))
+    if nb > 0:
+        cpy.memcpy(dst + na, b + BYTES_SVAL_OFF, u64(nb))
+    if nc > 0:
+        cpy.memcpy(dst + nab, c + BYTES_SVAL_OFF, u64(nc))
+    return out
+
+
+@mir_fn
+def paal_bytes_join_arr(items: ptr, n: i64) -> ptr:
+    total: i64 = 0
+    i: i64 = 0
+    while i < n:
+        it: ptr = load_ptr(items, i * 8)
+        sz: i64 = PyBytes(it).ob_size
+        if unlikely(sz > PY_SSIZE_T_MAX - total):
+            return NULL
+        total += sz
+        i += 1
+
+    if total == 0:
+        return EMPTY_BYTES_ADDR
+
+    out: ptr = cpy.PyBytes_FromStringAndSize(NULL, total)
+    if unlikely(out == NULL):
+        return NULL
+
+    dst: ptr = out + BYTES_SVAL_OFF
+    i = 0
+    while i < n:
+        it2: ptr = load_ptr(items, i * 8)
+        sz2: i64 = PyBytes(it2).ob_size
+        if sz2 > 0:
+            if sz2 <= 8:
+                k: i64 = 0
+                src: ptr = it2 + BYTES_SVAL_OFF
+                while k < sz2:
+                    store_u8(dst, k, load_u8(src, k))
+                    k += 1
+            else:
+                cpy.memcpy(dst, it2 + BYTES_SVAL_OFF, u64(sz2))
+            dst += sz2
+        i += 1
+
+    return out
+
+
+@mir_fn
+def paal_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
+    nb: i64 = PyBytes(b).ob_size
+    if nb == 0:
+        return 1
+
+    if BA_VALID != 0:
+        cs: ptr = stack_alloc(CS_SIZE)
+        cpy.PyCriticalSection_Begin(cs, ba)
+        exports: i64 = load_i64(ba, BA_EXPORTS_OFF)
+        if likely(exports == 0):
+            old: i64 = load_i64(ba, BA_SIZE_OFF)
+            alloc: i64 = load_i64(ba, BA_ALLOC_OFF)
+            base: ptr = load_ptr(ba, BA_BYTES_OFF)
+            start: ptr = load_ptr(ba, BA_START_OFF)
+            if likely(base != NULL and start != NULL):
+                head: i64 = i64(start) - i64(base)
+                avail: i64 = alloc - head
+                if likely(head >= 0 and nb < avail - old):
+                    dst: ptr = start + old
+                    src: ptr = b + BYTES_SVAL_OFF
+                    if likely(nb <= 16):
+                        j: i64 = 0
+                        while j < nb:
+                            store_u8(dst, j, load_u8(src, j))
+                            j += 1
+                    else:
+                        cpy.memcpy(dst, src, u64(nb))
+
+                    new_sz: i64 = old + nb
+                    store_u8(start, new_sz, u8(0))
+                    store_i64(ba, BA_SIZE_OFF, new_sz)
+                    cpy.PyCriticalSection_End(cs)
+                    return 1
+
+        cpy.PyCriticalSection_End(cs)
+
+    res: ptr = cpy.PyNumber_InPlaceAdd(ba, b)
+    if unlikely(res == NULL):
+        return 0
+    cpy.Py_DecRef(res)
+    return 1
 
 
 @mir_fn
@@ -1144,8 +1412,12 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_list_item', ll_list_item)
     reg.register('paal_str_item', paal_str_item)
     reg.register('paal_str_slice', paal_str_slice)
+    reg.register('paal_bytes_slice', paal_bytes_slice)
     reg.register('paal_bytes_eq', paal_bytes_eq)
     reg.register('paal_bytes_concat', paal_bytes_concat)
+    reg.register('paal_bytes_concat3', paal_bytes_concat3)
+    reg.register('paal_bytes_join_arr', paal_bytes_join_arr)
+    reg.register('paal_bytearray_iadd_bytes', paal_bytearray_iadd_bytes)
     reg.register('paal_list_slice', paal_list_slice)
     reg.register('ll_list_slice', ll_list_slice)
     reg.register('ll_list_slice_step', ll_list_slice_step)

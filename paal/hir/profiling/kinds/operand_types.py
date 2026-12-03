@@ -50,6 +50,7 @@ WATCHED: frozenset[str] = frozenset({
     'DELETE_ATTR',  # (owner)
     'LOAD_SUPER_ATTR',  # (the global `super`, the class, self)
     'STORE_SUBSCR',  # (value, container, key)
+    'STORE_SLICE',  # (value, container, start, stop)
     'GET_ITER',  # (iterable)
     'UNPACK_SEQUENCE',  # (sequence)
     'FORMAT_SIMPLE',  # (value)

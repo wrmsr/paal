@@ -12,6 +12,7 @@ Two sound analyses (skipped for `graph.observed` so observed frames stay verbati
    eliminating `valid_offset` checks, `sr_try_new_compare` CAS/helper calls, leave sites, and cold deopt blocks.
 """
 import ctypes
+import struct
 import typing as ta
 
 from ..ir.graphs import Block
@@ -24,22 +25,40 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArrayExtend
 from ..ir.ops import BytesConcat
+from ..ir.ops import BytesItem
+from ..ir.ops import BytesSlice
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
 from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import Contains
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
+from ..ir.ops import FloatAbs
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
+from ..ir.ops import FloatNeg
+from ..ir.ops import FloatSqrt
+from ..ir.ops import FloatToInt
+from ..ir.ops import FloatTrig
+from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardType
+from ..ir.ops import IntAbs
 from ..ir.ops import IntArithObj
+from ..ir.ops import IntBinary
 from ..ir.ops import IntBitop
+from ..ir.ops import IntCompare
+from ..ir.ops import IntToFloat
 from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
 from ..ir.ops import Item
@@ -71,10 +90,13 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
+from ..ir.ops import StrOrdItem
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import TupleItem
 from ..ir.ops import TypeOf
+from ..ir.ops import UnboxFloat
+from ..ir.ops import UnboxInt
 from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
@@ -84,6 +106,9 @@ from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
+from ..ir.states import CalleeFrame
+from ..ir.states import FrameState
+from ..ir.states import StackEntry
 from ..ir.values import Value
 from .base import Pass
 from .guards import NON_CLOBBERING_TERMS
@@ -110,6 +135,7 @@ _FRESH_OWNED_OPS = (
     BuildList,
     BuildTuple,
     BytesConcat,
+    BytesSlice,
     CallC,
     CallRecord,
     Chr,
@@ -160,7 +186,152 @@ _GlobalMap: ta.TypeAlias = dict[tuple[int, int, str], Value]
 _TupleItemMap: ta.TypeAlias = dict[tuple[Value, int], Value]
 _TypeOfMap: ta.TypeAlias = dict[Value, Value]
 _MutLenMap: ta.TypeAlias = dict[Value, Value]
-_BlockState: ta.TypeAlias = tuple[_AliveMap, _FieldMap, _GlobalMap, _TupleItemMap, _TypeOfMap, _MutLenMap]
+_ScalarFieldMap: ta.TypeAlias = dict[tuple[Value, int, bool], tuple[Rep, Value]]
+_DictKeySig: ta.TypeAlias = tuple[ta.Any, ...]
+_DictItemMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig], Value]
+_DictGetMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig, Value], Value]
+_DictContainsMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig], tuple[Value, bool]]
+_BlockState: ta.TypeAlias = tuple[
+    _AliveMap,
+    _FieldMap,
+    _GlobalMap,
+    _TupleItemMap,
+    _TypeOfMap,
+    _MutLenMap,
+    _ScalarFieldMap,
+    _DictItemMap,
+    _DictGetMap,
+    _DictContainsMap,
+]
+
+
+def _dict_key_sig(k: Value, key_type: type | None) -> _DictKeySig | None:
+    k = _strip_dup(k)
+    if isinstance(k, Const):
+        if type(k.obj) in (str, int, bytes, bool):
+            return ('const', type(k.obj), k.obj)
+        return ('const_id', id(k.obj))
+
+    if key_type in (str, int) or k.type in (str, int, bytes, bool):
+        return ('val', k)
+    return None
+
+
+def _replace_callee_unboxed(cf: CalleeFrame, target: Value, unboxed: Value) -> CalleeFrame:
+    return CalleeFrame(
+        cf.func,
+        cf.instr,
+        tuple(unboxed if v is target else v for v in cf.locals),
+        tuple(
+            StackEntry(unboxed, False, None, False) if e.value is target else e
+            for e in cf.stack
+        ),
+        cf.resumed,
+        cf.done,
+        cf.window,
+        cf.quiet,
+        _replace_callee_unboxed(cf.parent, target, unboxed) if cf.parent is not None else None,
+        cf.next_offset,
+        cf.push_null,
+        cf.ctor_inst,
+        cf.discard_result,
+    )
+
+
+def _replace_state_unboxed(state: FrameState, target: Value, unboxed: Value) -> FrameState:
+    return FrameState(
+        state.instr,
+        tuple(StackEntry(unboxed, False, None, False) if e.value is target else e for e in state.stack),
+        state.pending,
+        state.live,
+        tuple(v for v in state.drops if v is not target),
+        _replace_callee_unboxed(state.callee, target, unboxed) if state.callee is not None else None,
+    )
+
+
+def _state_has_ctor_inst(state: FrameState, v: Value) -> bool:
+    cf = state.callee
+    while cf is not None:
+        if cf.ctor_inst is v:
+            return True
+        cf = cf.parent
+    return False
+
+
+def _find_scalar_unbox_kill(
+        b: Block,
+        idx: int,
+        lf: LoadField,
+        want_rep: Rep,
+        order: list[Block],
+) -> tuple[Op, Op, list[Op]] | None:
+    """
+    If `lf` (`LoadField`) is consumed solely by a matching `UnboxInt`/`UnboxFloat` + `Close`/`Release(quiet)` in the
+    same block `b` (with no escaping uses elsewhere in the graph), return `(unbox_op, kill_op, state_ops)` so all
+    three ops can be replaced by an already-live unboxed scalar value.
+    """
+
+    unbox_cls = UnboxInt if want_rep is Rep.INT else UnboxFloat if want_rep is Rep.FLOAT else None
+    if unbox_cls is None:
+        return None
+
+    u_op: Op | None = None
+    cl_op: Op | None = None
+    i_cl = -1
+    state_ops: list[Op] = []
+    for j in range(idx + 1, len(b.ops)):
+        op = b.ops[j]
+        if any(a is lf for a in op.args):
+            if u_op is None and isinstance(op, unbox_cls) and not getattr(op, 'maybe_null', False):
+                u_op = op
+
+            elif (
+                    u_op is not None and cl_op is None and (
+                        isinstance(op, Close) or
+                        (
+                            isinstance(op, Release) and not op.observed and len(op.args) == 1 and
+                            (op.state is None or not any(sv is lf for sv in op.state.values()))
+                        )
+                    )
+            ):
+                cl_op = op
+                i_cl = j
+                break
+
+            else:
+                return None
+
+        if op.state is not None and any(sv is lf for sv in op.state.values()):
+            if (
+                    isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
+                    _state_has_ctor_inst(op.state, lf) or
+                    any(pv is lf for _, pv in op.state.pending) or
+                    any(lv is lf for _, lv in op.state.live) or
+                    any(e.value is lf and e.local is not None for e in op.state.stack)
+            ):
+                return None
+            state_ops.append(op)
+
+    if u_op is None or cl_op is None:
+        return None
+
+    span_ops = set(b.ops[idx:i_cl + 1])
+    for ob in order:
+        if any(v is lf for phi in ob.phis for v in phi.incoming):
+            return None
+
+        for op in ob.ops:
+            if op in span_ops:
+                continue
+            if any(a is lf for a in op.args):
+                return None
+            if op.state is not None and any(sv is lf for sv in op.state.values()):
+                return None
+
+        if ob.term is not None and any(v is lf for v in ob.term.operands()):
+            return None
+
+    return u_op, cl_op, state_ops
 
 
 def _strip_dup(v: Value) -> Value:
@@ -218,31 +389,78 @@ class ForwardLoads(Pass):
             if parent is not None:
                 children[parent].append(b)
 
-        seen: dict[Value, Value] = {}
+        seen: dict[tuple[ta.Any, ...], Value] = {}
         repl: dict[Value, Value] = {}
         changed = False
 
-        stack: list[tuple[Block, list[Value] | None]] = [(order[0], None)]
+        comm_int = frozenset(('add', 'mul', 'and', 'or', 'xor', 'min', 'max'))
+        comm_float = frozenset(('add', 'mul'))
+
+        def norm_val(v: Value) -> ta.Any:
+            while v in repl:
+                v = repl[v]
+            if isinstance(v, ConstInt):
+                return (ConstInt, v.value)
+            if isinstance(v, ConstFloat):
+                return (ConstFloat, struct.pack('<d', v.obj))
+            if isinstance(v, ConstBool):
+                return (ConstBool, v.value)
+            return v
+
+        def norm_pair(a: Value, b: Value) -> tuple[ta.Any, ta.Any]:
+            ka, kb = norm_val(a), norm_val(b)
+            oa = (0, ka[0].__name__, ka[1]) if isinstance(ka, tuple) else (1, '', id(ka))
+            ob = (0, kb[0].__name__, kb[1]) if isinstance(kb, tuple) else (1, '', id(kb))
+            return (ka, kb) if oa <= ob else (kb, ka)
+
+        stack: list[tuple[Block, list[tuple[ta.Any, ...]] | None]] = [(order[0], None)]
         while stack:
             b, undo = stack.pop()
             if undo is not None:
-                for obj in undo:
-                    seen.pop(obj, None)
+                for ck in undo:
+                    seen.pop(ck, None)
                 continue
 
-            added: list[Value] = []
+            added: list[tuple[ta.Any, ...]] = []
             kept: list[Op] = []
             for op in b.ops:
+                ckey: tuple[ta.Any, ...] | None = None
                 if isinstance(op, Length) and op.kind in _IMMUTABLE_LEN_KINDS:
-                    obj = _strip_dup(op.args[0])
-                    prev = seen.get(obj)
+                    ckey = (Length, _strip_dup(op.args[0]))
+
+                elif isinstance(op, (StrOrdItem, BytesItem)):
+                    ckey = (type(op), _strip_dup(op.args[0]), norm_val(op.args[1]))
+
+                elif isinstance(op, IntBinary):
+                    if op.op in comm_int:
+                        ckey = (IntBinary, op.op, *norm_pair(op.args[0], op.args[1]))
+                    else:
+                        ckey = (IntBinary, op.op, norm_val(op.args[0]), norm_val(op.args[1]))
+
+                elif isinstance(op, FloatBinary):
+                    if op.op in comm_float:
+                        ckey = (FloatBinary, op.op, *norm_pair(op.args[0], op.args[1]))
+                    else:
+                        ckey = (FloatBinary, op.op, norm_val(op.args[0]), norm_val(op.args[1]))
+
+                elif isinstance(op, (IntCompare, FloatCompare)):
+                    ckey = (type(op), op.cond, norm_val(op.args[0]), norm_val(op.args[1]))
+
+                elif isinstance(op, (IntToFloat, FloatToInt, FloatNeg, FloatAbs, IntAbs, FloatSqrt)):
+                    ckey = (type(op), norm_val(op.args[0]))
+
+                elif isinstance(op, FloatTrig):
+                    ckey = (FloatTrig, op.op, norm_val(op.args[0]))
+
+                if ckey is not None:
+                    prev = seen.get(ckey)
                     if prev is not None:
                         repl[op] = prev
                         changed = True
                         continue
 
-                    seen[obj] = op
-                    added.append(obj)
+                    seen[ckey] = op
+                    added.append(ckey)
 
                 kept.append(op)
 
@@ -272,6 +490,10 @@ class ForwardLoads(Pass):
                 titems: _TupleItemMap = {}
                 typeofs: _TypeOfMap = {}
                 mlens: _MutLenMap = {}
+                sfields: _ScalarFieldMap = {}
+                ditems: _DictItemMap = {}
+                dgets: _DictGetMap = {}
+                dcontains: _DictContainsMap = {}
             else:
                 pstates = [out_state[p] for p in preds]
                 alive = _intersect_dict([s[0] for s in pstates])
@@ -280,12 +502,35 @@ class ForwardLoads(Pass):
                 titems = _intersect_dict([s[3] for s in pstates])
                 typeofs = _intersect_dict([s[4] for s in pstates])
                 mlens = _intersect_dict([s[5] for s in pstates])
+                sfields = _intersect_dict([s[6] for s in pstates])
+                ditems = _intersect_dict([s[7] for s in pstates])
+                dgets = _intersect_dict([s[8] for s in pstates])
+                dcontains = _intersect_dict([s[9] for s in pstates])
 
             kept: list[Op] = []
-            for op in b.ops:
+            skip_ops: set[Op] = set()
+            for j, op in enumerate(b.ops):
+                if op in skip_ops:
+                    continue
+
                 # 1. Try forwarding reads
                 if isinstance(op, LoadField) and op.landing is None and not op.cold_attr and not op.keys_version:
                     fkey = (_strip_dup(op.args[0]), op.offset, op.valid_offset == 0)
+                    if not op.has_default and (sfent := sfields.get(fkey)) is not None:
+                        s_rep, s_val = sfent
+                        while s_val in repl:
+                            s_val = repl[s_val]
+                        if (found := _find_scalar_unbox_kill(b, j, op, s_rep, order)) is not None:
+                            u_op, cl_op, sops = found
+                            for sop in sops:
+                                if sop.state is not None:
+                                    sop.state = _replace_state_unboxed(sop.state, op, s_val)
+                            repl[u_op] = s_val
+                            skip_ops.add(u_op)
+                            skip_ops.add(cl_op)
+                            changed = True
+                            continue
+
                     fent = fields.get(fkey)
                     if fent is not None:
                         src, non_null, def_id = fent
@@ -362,6 +607,67 @@ class ForwardLoads(Pass):
                     kept.append(op)
                     continue
 
+                if isinstance(op, DictItem):
+                    ksig = _dict_key_sig(op.args[1], op.key_type)
+                    if ksig is not None:
+                        dkey = (_strip_dup(op.args[0]), ksig)
+                        dsrc = ditems.get(dkey)
+                        if dsrc is not None and _is_alive(dsrc, alive):
+                            dup = ta.cast(Op, graph.add(Dup(args=[dsrc], type=op.type or dsrc.type)))
+                            kept.append(dup)
+                            repl[op] = dup
+                            alive[dup] = -1
+                            changed = True
+                            continue
+
+                        alive[op] = -1
+                        ditems[dkey] = op
+                        kept.append(op)
+                        continue
+
+                if isinstance(op, DictGet):
+                    ksig = _dict_key_sig(op.args[1], op.key_type)
+                    if ksig is not None:
+                        d_v = _strip_dup(op.args[0])
+                        dkey = (d_v, ksig)
+                        dsrc = ditems.get(dkey)
+                        if dsrc is not None and _is_alive(dsrc, alive):
+                            dup = ta.cast(Op, graph.add(Dup(args=[dsrc], type=op.type or dsrc.type)))
+                            kept.append(dup)
+                            repl[op] = dup
+                            alive[dup] = -1
+                            changed = True
+                            continue
+
+                        dgkey = (d_v, ksig, _strip_dup(op.args[2]))
+                        dgsrc = dgets.get(dgkey)
+                        if dgsrc is not None and _is_alive(dgsrc, alive):
+                            dup = ta.cast(Op, graph.add(Dup(args=[dgsrc], type=op.type or dgsrc.type)))
+                            kept.append(dup)
+                            repl[op] = dup
+                            alive[dup] = -1
+                            changed = True
+                            continue
+
+                        alive[op] = -1
+                        dgets[dgkey] = op
+                        kept.append(op)
+                        continue
+
+                if isinstance(op, Contains) and op.kind is dict:
+                    ksig = _dict_key_sig(op.args[0], op.key_type)
+                    if ksig is not None:
+                        dkey = (_strip_dup(op.args[1]), ksig)
+                        prev_c = dcontains.get(dkey)
+                        if prev_c is not None and prev_c[1] == op.negate:
+                            repl[op] = prev_c[0]
+                            changed = True
+                            continue
+
+                        dcontains[dkey] = (op, op.negate)
+                        kept.append(op)
+                        continue
+
                 # 2. Update liveness and mutable maps for all other ops
                 kept.append(op)
 
@@ -372,6 +678,10 @@ class ForwardLoads(Pass):
                     titems.clear()
                     typeofs.clear()
                     mlens.clear()
+                    sfields.clear()
+                    ditems.clear()
+                    dgets.clear()
+                    dcontains.clear()
                     continue
 
                 if isinstance(op, StoreField):
@@ -380,13 +690,31 @@ class ForwardLoads(Pass):
                     dead_keys = [k for k in fields if k[1] == off]
                     for k in dead_keys:
                         del fields[k]
+                    dead_skeys = [k for k in sfields if k[1] == off]
+                    for k in dead_skeys:
+                        del sfields[k]
                     val = op.args[1]
                     if op.owned:
                         _kill_val(alive, val)
+                    fkey_st = (_strip_dup(op.args[0]), off, op.slot)
                     if _is_alive(val, alive):
-                        fields[(_strip_dup(op.args[0]), off, op.slot)] = (val, True, 0)
+                        fields[fkey_st] = (val, True, 0)
+                    if isinstance(val, BoxInt):
+                        sfields[fkey_st] = (Rep.INT, val.args[0])
+
+                    elif isinstance(val, BoxFloat):
+                        sfields[fkey_st] = (Rep.FLOAT, val.args[0])
+
                     if op.rep is Rep.REF:
                         alive[op] = -1
+
+                elif isinstance(op, (UnboxInt, UnboxFloat)) and not getattr(op, 'maybe_null', False):
+                    src_u = _strip_dup(op.args[0])
+                    if isinstance(src_u, LoadField) and src_u.landing is None and not src_u.has_default:
+                        ufkey = (_strip_dup(src_u.args[0]), src_u.offset, src_u.valid_offset == 0)
+                        cur_f = fields.get(ufkey)
+                        if cur_f is not None and cur_f[0] is src_u and op.rep is not None:
+                            sfields[ufkey] = (op.rep, op)
 
                 elif isinstance(op, Close):
                     _kill_val(alive, op.args[0])
@@ -472,7 +800,7 @@ class ForwardLoads(Pass):
                     if op.owned:
                         _kill_val(alive, op.args[1])
 
-                elif isinstance(op, (ListExtend, SetAdd, SetDiscard)):
+                elif isinstance(op, (ListExtend, ByteArrayExtend, SetAdd, SetDiscard)):
                     mlens.clear()
 
                 elif isinstance(op, SetBinop):
@@ -489,15 +817,30 @@ class ForwardLoads(Pass):
                     if op.owned:
                         _kill_val(alive, op.args[2])
                     mlens.clear()
+                    globs.clear()
+                    ditems.clear()
+                    dgets.clear()
+                    dcontains.clear()
+                    ksig_s = _dict_key_sig(op.args[1], op.key_type)
+                    if ksig_s is not None and _is_alive(op.args[2], alive):
+                        ditems[(_strip_dup(op.args[0]), ksig_s)] = op.args[2]
                     alive[op] = -1
 
                 elif isinstance(op, DictPop):
                     mlens.clear()
+                    globs.clear()
+                    ditems.clear()
+                    dgets.clear()
+                    dcontains.clear()
                     alive[op] = -1
 
                 elif isinstance(op, CallC):
-                    # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths.
+                    # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths/dicts.
                     mlens.clear()
+                    globs.clear()
+                    ditems.clear()
+                    dgets.clear()
+                    dcontains.clear()
                     if op.rep is Rep.REF:
                         alive[op] = -1
 
@@ -511,9 +854,9 @@ class ForwardLoads(Pass):
 
             b.ops = kept
             if isinstance(b.term, NON_CLOBBERING_TERMS):
-                out_state[b] = (alive, fields, globs, titems, typeofs, mlens)
+                out_state[b] = (alive, fields, globs, titems, typeofs, mlens, sfields, ditems, dgets, dcontains)
             else:
-                out_state[b] = ({}, {}, {}, {}, {}, {})
+                out_state[b] = ({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
         if repl:
             graph.replace(repl)

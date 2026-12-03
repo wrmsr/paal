@@ -122,6 +122,7 @@ STOP_ITER_ADDR: int = id(StopIteration)
 BUILTIN_SUM_ADDR: int = id(builtins.sum)
 LIST_SORT_ADDR: int = id(list.sort)
 EMPTY_STR_ADDR: int = id('')
+EMPTY_BYTES_ADDR: int = id(b'')
 STR_STRIP_ADDR: int = id(str.strip)
 STR_LSTRIP_ADDR: int = id(str.lstrip)
 STR_RSTRIP_ADDR: int = id(str.rstrip)
@@ -129,6 +130,14 @@ STR_LOWER_ADDR: int = id(str.lower)
 STR_UPPER_ADDR: int = id(str.upper)
 STR_STARTSWITH_ADDR: int = id(str.startswith)
 STR_ENDSWITH_ADDR: int = id(str.endswith)
+STR_FIND_ADDR: int = id(str.find)
+STR_SPLIT_ADDR: int = id(str.split)
+STR_ISDIGIT_ADDR: int = id(str.isdigit)
+STR_ISALPHA_ADDR: int = id(str.isalpha)
+STR_ISALNUM_ADDR: int = id(str.isalnum)
+STR_ISSPACE_ADDR: int = id(str.isspace)
+BYTES_JOIN_ADDR: int = id(bytes.join)
+INT_TO_BYTES_ADDR: int = id(int.to_bytes)
 _KW_KEY: tuple[str, ...] = ('key',)
 _KW_REV: tuple[str, ...] = ('reverse',)
 _KW_KEY_REV: tuple[str, ...] = ('key', 'reverse')
@@ -171,6 +180,11 @@ SMALL_INT_NEG: int = OBJ.small_int_neg_count
 SMALL_INT_SPAN: int = SMALL_INT_NEG + OBJ.small_int_pos_count
 
 ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
+ASCII_STRINGS_ADDR: int = OBJ.ascii_strings_addr
+ASCII_STRINGS_STRIDE: int = OBJ.ascii_strings_stride
+BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
+CS_SIZE: int = LL['critical_section_size']
+PY_SSIZE_T_MAX: int = (1 << 63) - 1
 UNICODE_COMPACT_SIZE: int = LL['unicode_compact_size']
 UNICODE_COMPACT_BIT: int = LL['unicode_compact_bit']
 UNICODE_KIND_MASK: int = LL['unicode_kind_mask']
@@ -1719,10 +1733,12 @@ def _ll_str_strip0(s: ptr, do_left: bool_, do_right: bool_) -> ptr:
             return s
 
         if lo >= hi:
-            cpy.Py_IncRef(ptr(EMPTY_STR_ADDR))
             return ptr(EMPTY_STR_ADDR)
 
         nlen: i64 = hi - lo
+        if nlen == 1:
+            return ptr(ASCII_STRINGS_ADDR) + i64(load_u8(data, lo)) * ASCII_STRINGS_STRIDE
+
         out: ptr = cpy.PyUnicode_New(nlen, i32(127))
         if unlikely(out == NULL):
             return NULL
@@ -1753,6 +1769,10 @@ def _ll_str_case(s: ptr, to_upper: bool_) -> ptr:
         if first == n:
             cpy.Py_IncRef(s)
             return s
+
+        if n == 1:
+            c1: u8 = load_u8(data, 0) ^ u8(32)
+            return ptr(ASCII_STRINGS_ADDR) + i64(c1) * ASCII_STRINGS_STRIDE
 
         out: ptr = cpy.PyUnicode_New(n, i32(127))
         if unlikely(out == NULL):
@@ -1807,6 +1827,444 @@ def _ll_str_affix1(s: ptr, sub: ptr, is_end: bool_) -> ptr:
     )
 
 
+@mir_fn
+def paal_str_join(sep: ptr, seq: ptr) -> ptr:
+    us = PyUnicode(sep)
+    if likely((us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+        tp: ptr = PyObj(seq).ob_type
+        is_list: bool_ = tp == LIST_TYPE_ADDR
+        if likely(is_list or tp == TUPLE_TYPE_ADDR):
+            cs: ptr = stack_alloc(CS_SIZE)
+            if is_list:
+                cpy.PyCriticalSection_Begin(cs, seq)
+
+            cnt: i64 = PyVarObj(seq).ob_size
+            if cnt == 0:
+                if is_list:
+                    cpy.PyCriticalSection_End(cs)
+                return ptr(EMPTY_STR_ADDR)
+
+            items: ptr = PyList(seq).ob_item if is_list else (seq + TUPLE_ITEMS_OFF)
+            if cnt == 1:
+                it0: ptr = load_ptr(items, 0)
+                if likely(PyObj(it0).ob_type == UNICODE_TYPE_ADDR):
+                    cpy.Py_IncRef(it0)
+                    if is_list:
+                        cpy.PyCriticalSection_End(cs)
+                    return it0
+
+                if is_list:
+                    cpy.PyCriticalSection_End(cs)
+                return cpy.PyUnicode_Join(sep, seq)
+
+            sep_len: i64 = us.length
+            total: i64 = 0
+            ok: i32 = 1
+            i: i64 = 0
+            while i < cnt:
+                it: ptr = load_ptr(items, i * 8)
+                if unlikely(PyObj(it).ob_type != UNICODE_TYPE_ADDR):
+                    ok = 0
+                    break
+                ui = PyUnicode(it)
+                if unlikely((ui.state & u32(UNICODE_COMPACT_ASCII_MASK)) != u32(UNICODE_COMPACT_ASCII_VALUE)):
+                    ok = 0
+                    break
+                ilen: i64 = ui.length
+                if unlikely(ilen > PY_SSIZE_T_MAX - total):
+                    ok = 0
+                    break
+                total += ilen
+                i += 1
+
+            if likely(ok != 0):
+                sep_total: i64 = sep_len * (cnt - 1) if sep_len > 0 else 0
+                if likely(sep_len == 0 or (sep_total >= 0 and sep_total <= PY_SSIZE_T_MAX - total)):
+                    total_out: i64 = total + sep_total
+                    if total_out == 0:
+                        if is_list:
+                            cpy.PyCriticalSection_End(cs)
+                        return ptr(EMPTY_STR_ADDR)
+
+                    out: ptr = cpy.PyUnicode_New(total_out, i32(127))
+                    if unlikely(out == NULL):
+                        if is_list:
+                            cpy.PyCriticalSection_End(cs)
+                        return NULL
+
+                    dst: ptr = out + ASCII_OBJECT_SIZE
+                    sep_data: ptr = sep + ASCII_OBJECT_SIZE
+                    i = 0
+                    while i < cnt:
+                        if i > 0 and sep_len > 0:
+                            _copy_ascii_bytes(dst, sep_data, sep_len)
+                            dst += sep_len
+                        it2: ptr = load_ptr(items, i * 8)
+                        ilen2: i64 = PyUnicode(it2).length
+                        if ilen2 > 0:
+                            _copy_ascii_bytes(dst, it2 + ASCII_OBJECT_SIZE, ilen2)
+                            dst += ilen2
+                        i += 1
+
+                    if is_list:
+                        cpy.PyCriticalSection_End(cs)
+                    return out
+
+            if is_list:
+                cpy.PyCriticalSection_End(cs)
+
+    return cpy.PyUnicode_Join(sep, seq)
+
+
+@mir_fn
+def paal_bytes_join(sep: ptr, seq: ptr) -> ptr:
+    tp: ptr = PyObj(seq).ob_type
+    is_list: bool_ = tp == LIST_TYPE_ADDR
+    if likely(is_list or tp == TUPLE_TYPE_ADDR):
+        cs: ptr = stack_alloc(CS_SIZE)
+        if is_list:
+            cpy.PyCriticalSection_Begin(cs, seq)
+
+        cnt: i64 = PyVarObj(seq).ob_size
+        if cnt == 0:
+            if is_list:
+                cpy.PyCriticalSection_End(cs)
+            return ptr(EMPTY_BYTES_ADDR)
+
+        items: ptr = PyList(seq).ob_item if is_list else (seq + TUPLE_ITEMS_OFF)
+        if cnt == 1:
+            it0: ptr = load_ptr(items, 0)
+            if likely(PyObj(it0).ob_type == BYTES_TYPE_ADDR):
+                cpy.Py_IncRef(it0)
+                if is_list:
+                    cpy.PyCriticalSection_End(cs)
+                return it0
+
+            if is_list:
+                cpy.PyCriticalSection_End(cs)
+            args1: ptr = stack_alloc(16)
+            store_ptr(args1, 0, sep)
+            store_ptr(args1, 8, seq)
+            return cpy.PyObject_Vectorcall(ptr(BYTES_JOIN_ADDR), args1, u64(2), NULL)
+
+        sep_len: i64 = PyBytes(sep).ob_size
+        total: i64 = 0
+        ok: i32 = 1
+        i: i64 = 0
+        while i < cnt:
+            it: ptr = load_ptr(items, i * 8)
+            if unlikely(PyObj(it).ob_type != BYTES_TYPE_ADDR):
+                ok = 0
+                break
+            ilen: i64 = PyBytes(it).ob_size
+            if unlikely(ilen > PY_SSIZE_T_MAX - total):
+                ok = 0
+                break
+            total += ilen
+            i += 1
+
+        if likely(ok != 0):
+            sep_total: i64 = sep_len * (cnt - 1) if sep_len > 0 else 0
+            if likely(sep_len == 0 or (sep_total >= 0 and sep_total <= PY_SSIZE_T_MAX - total)):
+                total_out: i64 = total + sep_total
+                if total_out == 0:
+                    if is_list:
+                        cpy.PyCriticalSection_End(cs)
+                    return ptr(EMPTY_BYTES_ADDR)
+
+                out: ptr = cpy.PyBytes_FromStringAndSize(NULL, total_out)
+                if unlikely(out == NULL):
+                    if is_list:
+                        cpy.PyCriticalSection_End(cs)
+                    return NULL
+
+                dst: ptr = out + BYTES_SVAL_OFF
+                sep_data: ptr = sep + BYTES_SVAL_OFF
+                i = 0
+                while i < cnt:
+                    if i > 0 and sep_len > 0:
+                        _copy_ascii_bytes(dst, sep_data, sep_len)
+                        dst += sep_len
+                    it2: ptr = load_ptr(items, i * 8)
+                    ilen2: i64 = PyBytes(it2).ob_size
+                    if ilen2 > 0:
+                        _copy_ascii_bytes(dst, it2 + BYTES_SVAL_OFF, ilen2)
+                        dst += ilen2
+                    i += 1
+
+                if is_list:
+                    cpy.PyCriticalSection_End(cs)
+                return out
+
+        if is_list:
+            cpy.PyCriticalSection_End(cs)
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, sep)
+    store_ptr(args, 8, seq)
+    return cpy.PyObject_Vectorcall(ptr(BYTES_JOIN_ADDR), args, u64(2), NULL)
+
+
+@mir_fn
+def _ll_str_ctype(s: ptr, mode: i32) -> ptr:
+    u = PyUnicode(s)
+    if likely((u.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE)):
+        n: i64 = u.length
+        if n == 0:
+            return ptr(FALSE_ADDR)
+        data: ptr = s + ASCII_OBJECT_SIZE
+        i: i64 = 0
+        while i < n:
+            c: u8 = load_u8(data, i)
+            if mode == 0:
+                if c < u8(48) or c > u8(57):
+                    return ptr(FALSE_ADDR)
+
+            elif mode == 1:
+                lc: u8 = c | u8(32)
+                if lc < u8(97) or lc > u8(122):
+                    return ptr(FALSE_ADDR)
+
+            elif mode == 2:
+                lc2: u8 = c | u8(32)
+                if not ((lc2 >= u8(97) and lc2 <= u8(122)) or (c >= u8(48) and c <= u8(57))):
+                    return ptr(FALSE_ADDR)
+
+            else:
+                if not _is_ascii_space(c):
+                    return ptr(FALSE_ADDR)
+
+            i += 1
+
+        return ptr(TRUE_ADDR)
+
+    return cpy.PyObject_CallOneArg(
+        ptr(
+            STR_ISDIGIT_ADDR if mode == 0 else
+            STR_ISALPHA_ADDR if mode == 1 else
+            STR_ISALNUM_ADDR if mode == 2 else
+            STR_ISSPACE_ADDR,
+        ),
+        s,
+    )
+
+
+@mir_inline
+def _box_small_or_long(v: i64) -> ptr:
+    shifted: u64 = u64(v + SMALL_INT_NEG)
+    if likely(shifted < u64(SMALL_INT_SPAN)):
+        return ptr(SMALL_INT_ZERO_ADDR) + v * SMALL_INT_STRIDE
+    return cpy.PyLong_FromLongLong(v)
+
+
+@mir_inline
+def _ascii_find_core(sdata: ptr, slen: i64, pdata: ptr, plen: i64, start: i64) -> i64:
+    lo: i64 = start
+    if lo < 0:
+        lo += slen
+        if lo < 0:
+            lo = 0
+
+    if plen == 0:
+        return lo if lo <= slen else -1
+
+    if lo > slen - plen:
+        return -1
+
+    first: i32 = i32(load_u8(pdata, 0))
+    if plen == 1:
+        hit: ptr = cpy.memchr(sdata + lo, first, u64(slen - lo))
+        if hit == NULL:
+            return -1
+        return i64(hit) - i64(sdata)
+
+    limit: i64 = slen - plen + 1
+    pos: i64 = lo
+    while pos < limit:
+        hit2: ptr = cpy.memchr(sdata + pos, first, u64(limit - pos))
+        if hit2 == NULL:
+            return -1
+        idx: i64 = i64(hit2) - i64(sdata)
+        if cpy.memcmp(hit2 + 1, pdata + 1, u64(plen - 1)) == 0:
+            return idx
+        pos = idx + 1
+
+    return -1
+
+
+@mir_fn
+def paal_str_find1(s: ptr, sub: ptr) -> ptr:
+    if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
+        us = PyUnicode(s)
+        up = PyUnicode(sub)
+        if likely(
+                (us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+                (up.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE),
+        ):
+            idx: i64 = _ascii_find_core(
+                s + ASCII_OBJECT_SIZE, us.length,
+                sub + ASCII_OBJECT_SIZE, up.length,
+                0,
+            )
+            return _box_small_or_long(idx)
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, s)
+    store_ptr(args, 8, sub)
+    return cpy.PyObject_Vectorcall(ptr(STR_FIND_ADDR), args, u64(2), NULL)
+
+
+@mir_fn
+def paal_str_find2(s: ptr, sub: ptr, start_obj: ptr) -> ptr:
+    if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
+        us = PyUnicode(s)
+        up = PyUnicode(sub)
+        if likely(
+                (us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+                (up.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE),
+        ):
+            ok_slot: ptr = stack_alloc(8)
+            start: i64 = 0
+            start_ok: bool_ = start_obj == ptr(NONE_ADDR)
+            if not start_ok:
+                start = _unbox_compact_int(start_obj, ok_slot)
+                start_ok = load_ptr(ok_slot, 0) != NULL
+
+            if likely(start_ok):
+                idx: i64 = _ascii_find_core(
+                    s + ASCII_OBJECT_SIZE, us.length,
+                    sub + ASCII_OBJECT_SIZE, up.length,
+                    start,
+                )
+                return _box_small_or_long(idx)
+
+    args: ptr = stack_alloc(24)
+    store_ptr(args, 0, s)
+    store_ptr(args, 8, sub)
+    store_ptr(args, 16, start_obj)
+    return cpy.PyObject_Vectorcall(ptr(STR_FIND_ADDR), args, u64(3), NULL)
+
+
+@mir_fn
+def paal_str_split1(s: ptr, sep: ptr) -> ptr:
+    if likely(PyObj(sep).ob_type == UNICODE_TYPE_ADDR):
+        us = PyUnicode(s)
+        up = PyUnicode(sep)
+        if likely(
+                (us.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+                (up.state & u32(UNICODE_COMPACT_ASCII_MASK)) == u32(UNICODE_COMPACT_ASCII_VALUE) and
+                up.length == 1,
+        ):
+            slen: i64 = us.length
+            sdata: ptr = s + ASCII_OBJECT_SIZE
+            delim: i32 = i32(load_u8(sep + ASCII_OBJECT_SIZE, 0))
+
+            # Pass 1: count delimiter occurrences.
+            cnt: i64 = 0
+            pos: i64 = 0
+            while pos < slen:
+                hit: ptr = cpy.memchr(sdata + pos, delim, u64(slen - pos))
+                if hit == NULL:
+                    break
+                cnt += 1
+                pos = i64(hit) - i64(sdata) + 1
+
+            res: ptr = cpy.PyList_New(cnt + 1)
+            if unlikely(res == NULL):
+                return NULL
+            out_items: ptr = PyList(res).ob_item
+
+            if cnt == 0:
+                cpy.Py_IncRef(s)
+                store_ptr(out_items, 0, s)
+                return res
+
+            # Pass 2: materialize substrings.
+            idx: i64 = 0
+            pos = 0
+            while idx < cnt:
+                hit2: ptr = cpy.memchr(sdata + pos, delim, u64(slen - pos))
+                end: i64 = i64(hit2) - i64(sdata)
+                plen: i64 = end - pos
+                part: ptr = NULL
+                if plen == 0:
+                    part = ptr(EMPTY_STR_ADDR)
+
+                elif plen == 1:
+                    part = ptr(ASCII_STRINGS_ADDR) + i64(load_u8(sdata, pos)) * ASCII_STRINGS_STRIDE
+
+                else:
+                    part = cpy.PyUnicode_New(plen, i32(127))
+                    if unlikely(part == NULL):
+                        cpy.Py_DecRef(res)
+                        return NULL
+                    _copy_ascii_bytes(part + ASCII_OBJECT_SIZE, sdata + pos, plen)
+
+                store_ptr(out_items, idx * 8, part)
+                idx += 1
+                pos = end + 1
+
+            tail_len: i64 = slen - pos
+            tail: ptr = NULL
+            if tail_len == 0:
+                tail = ptr(EMPTY_STR_ADDR)
+
+            elif tail_len == 1:
+                tail = ptr(ASCII_STRINGS_ADDR) + i64(load_u8(sdata, pos)) * ASCII_STRINGS_STRIDE
+
+            else:
+                tail = cpy.PyUnicode_New(tail_len, i32(127))
+                if unlikely(tail == NULL):
+                    cpy.Py_DecRef(res)
+                    return NULL
+                _copy_ascii_bytes(tail + ASCII_OBJECT_SIZE, sdata + pos, tail_len)
+
+            store_ptr(out_items, cnt * 8, tail)
+            return res
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, s)
+    store_ptr(args, 8, sep)
+    return cpy.PyObject_Vectorcall(ptr(STR_SPLIT_ADDR), args, u64(2), NULL)
+
+
+@mir_fn
+def paal_int_to_bytes1(val_obj: ptr, len_obj: ptr) -> ptr:
+    ok_slot: ptr = stack_alloc(8)
+    length: i64 = _unbox_compact_int(len_obj, ok_slot)
+    if likely(load_ptr(ok_slot, 0) != NULL and length >= 0 and length <= 8):
+        tag: u64 = PyLong(val_obj).lv_tag
+        nd: u64 = tag >> u64(3)
+        if likely((tag & u64(2)) == u64(0) and nd <= u64(2)):
+            uval: u64 = u64(0)
+            if nd == u64(1):
+                uval = u64(PyLong(val_obj).ob_digit[0])
+
+            elif nd == u64(2):
+                uval = u64(PyLong(val_obj).ob_digit[0]) | (u64(PyLong(val_obj).ob_digit[1]) << u64(30))
+
+            if length == 0:
+                if uval == u64(0):
+                    return ptr(EMPTY_BYTES_ADDR)
+
+            elif length == 8 or uval < (u64(1) << u64(length * 8)):
+                out: ptr = cpy.PyBytes_FromStringAndSize(NULL, length)
+                if unlikely(out == NULL):
+                    return NULL
+                dst: ptr = out + BYTES_SVAL_OFF
+                k: i64 = length - 1
+                while k >= 0:
+                    store_u8(dst, k, u8(uval & u64(255)))
+                    uval = uval >> u64(8)
+                    k -= 1
+                return out
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, val_obj)
+    store_ptr(args, 8, len_obj)
+    return cpy.PyObject_Vectorcall(ptr(INT_TO_BYTES_ADDR), args, u64(2), NULL)
+
+
 ##
 
 
@@ -1837,3 +2295,13 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_str_upper', _ll_str_case, spec={'to_upper': True})
     reg.register('paal_str_startswith1', _ll_str_affix1, spec={'is_end': False})
     reg.register('paal_str_endswith1', _ll_str_affix1, spec={'is_end': True})
+    reg.register('paal_str_join', paal_str_join)
+    reg.register('paal_bytes_join', paal_bytes_join)
+    reg.register('paal_str_isdigit', _ll_str_ctype, spec={'mode': 0})
+    reg.register('paal_str_isalpha', _ll_str_ctype, spec={'mode': 1})
+    reg.register('paal_str_isalnum', _ll_str_ctype, spec={'mode': 2})
+    reg.register('paal_str_isspace', _ll_str_ctype, spec={'mode': 3})
+    reg.register('paal_str_find1', paal_str_find1)
+    reg.register('paal_str_find2', paal_str_find2)
+    reg.register('paal_str_split1', paal_str_split1)
+    reg.register('paal_int_to_bytes1', paal_int_to_bytes1)

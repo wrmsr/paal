@@ -375,3 +375,100 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
         assert list(_entries._STUBS) == before  # noqa: SLF001
     finally:
         paal.shutdown()
+
+
+def test_waves1_to_5_ops_cached_cross_process() -> None:
+    """
+    Verify all Waves 1-5.5 HIR ops (`ArrayBuf`/`ArrayLen`, `BytesSliceToInt`, `StrOrdItem`, `FloatTrig`,
+    `FloatToInt`, `GuardCFunction`, inline probe-0 dict, `Branches` cold-branch pruning) persist to disk
+    and reload cleanly across processes with `from_cache=True` and 0 deopts.
+    """
+
+    mod_src = textwrap.dedent("""
+        import array
+        import math
+
+        def apply_cfunc(fn, x):
+            return fn(x)
+
+        def waves_kernel(arr, raw, s, d, flag):
+            if flag:
+                return -999
+            acc = 0.0
+            for i in range(len(arr)):
+                acc += arr[i]
+            bi = int.from_bytes(raw[1:3], 'big')
+            so = ord(s[0]) + ord(s[1])
+            dv = d['a'] + d.get('b', 0)
+            tr = math.sin(acc) + math.cos(acc) + apply_cfunc(math.sin, 0.5)
+            return int(acc * 2.0) + bi + so + dv + int(tr * 100.0)
+    """)
+
+    runner = textwrap.dedent("""
+        import array, json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import waves_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir-waves-cc')
+        paal.install(engine='hir-waves-cc', threshold=4, direct_entries=True, call_stats=True)
+        try:
+            arr = array.array('d', [1.25, 2.5, 3.75, 4.0])
+            raw = b'\\x00\\x01\\x02\\x03'
+            d = {'a': 10, 'b': 20}
+            rounds = 16 if phase == 'train' else 6
+            res = None
+            for _ in range(rounds):
+                res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+            md = paal.get_compiled_metadata(waves_mod.waves_kernel.__code__) or {}
+            st = _rt.get_code_state(waves_mod.waves_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        import os  # noqa: PLC0415
+
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/waves_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        def run(phase: str) -> dict:
+            p = subprocess.run(
+                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+            )
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['deopts'] == 0, rl

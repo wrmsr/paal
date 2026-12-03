@@ -343,7 +343,48 @@ def compact_int_hash_fast(key: ptr) -> i64:
             return -2 if d0 == 1 else -d0
         return d0
 
+    if nd == 2:
+        d01: i64 = i64(v.ob_digit[0]) | (i64(v.ob_digit[1]) << 30)
+        if (tag & LONG_SIGN_MASK) == 2:
+            return -d01
+        return d01
+
     return cpy.PyObject_Hash(key)
+
+
+@mir_inline
+def str_hash_inline(key: ptr) -> i64:
+    return PyUnicode(key).hash
+
+
+@mir_inline
+def int_hash_inline(key: ptr) -> i64:
+    v = PyLong(key)
+    tag: u64 = v.lv_tag
+    nd: u64 = tag >> LONG_NON_SIZE_BITS
+    if nd == 0:
+        return 0
+
+    if nd == 1:
+        d0: i64 = i64(v.ob_digit[0])
+        if (tag & LONG_SIGN_MASK) == 2:
+            return -2 if d0 == 1 else -d0
+        return d0
+
+    if nd == 2:
+        d01: i64 = i64(v.ob_digit[0]) | (i64(v.ob_digit[1]) << 30)
+        if (tag & LONG_SIGN_MASK) == 2:
+            return -d01
+        return d01
+
+    return -1
+
+
+@mir_inline
+def ptr_hash_inline(key: ptr) -> i64:
+    p: u64 = u64(key)
+    ph: i64 = i64((p >> 4) | (p << 60))
+    return -2 if ph == -1 else ph
 
 
 @mir_inline
@@ -359,7 +400,11 @@ def pure_key_hash_any(key: ptr, out_hash: ptr, out_is_str: ptr) -> bool_:
         store_i64(out_hash, compact_int_hash_fast(key))
         return True
 
-    if tp == BYTES_TYPE_ADDR or key == NONE_ADDR or is_plain_int_key(key) or is_identity_key(key):
+    if is_identity_key(key):
+        store_i64(out_hash, ptr_hash_inline(key))
+        return True
+
+    if tp == BYTES_TYPE_ADDR or key == NONE_ADDR or is_plain_int_key(key):
         store_i64(out_hash, cpy.PyObject_Hash(key))
         return True
 
@@ -901,6 +946,254 @@ def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: 
             return rc
 
     return stub_call(ll_dict_probe_locked, dict_obj, key, h, is_str, out_val, tid)
+
+
+@mir_inline
+def dict_probe0_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
+    # Fast inline probe-0 lookup for exact `str` keys: returns owned `v`, `NULL` (guaranteed miss), or `ptr(1)` (slow).
+    if unlikely(h == -1):
+        return ptr(1)
+
+    mp = PyDict(dict_obj)
+    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    if owned:
+        if mp.ma_used == 0:
+            return NULL
+    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+        return ptr(1)
+
+    dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
+    if unlikely(PyDictKeys(dk).dk_kind != DICT_KEYS_UNICODE):
+        return ptr(1)
+
+    log2: u8 = PyDictKeys(dk).dk_log2_size
+    if unlikely(log2 >= 16):
+        return ptr(1)
+
+    i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
+    idx_base: ptr = dk + DICTKEYS_INDICES_OFF
+    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    if ix < 0:
+        if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+            return NULL
+        return ptr(1)
+
+    ep: ptr = dictkeys_entries(dk) + ix * DICT_UNICODE_ENTRY_SIZE
+    ek: ptr = atomic_load_ptr_acquire(ep + DICT_UNICODE_ENTRY_KEY_OFF)
+    if ek != key:
+        return ptr(1)
+
+    vslot: ptr = ep + DICT_UNICODE_ENTRY_VAL_OFF
+    if owned:
+        vo: ptr = load_ptr(vslot)
+        if vo == NULL:
+            return NULL
+        incref(vo, tid)
+        return vo
+
+    vraw: ptr = atomic_load_ptr_acquire(vslot)
+    if vraw == NULL:
+        return NULL if dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF) else ptr(1)
+    v: ptr = sr_try_new_compare_strong(vslot, vraw, tid)
+    if unlikely(v == NULL):
+        return ptr(1)
+    if unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+        decref(v, tid)
+        return ptr(1)
+    return v
+
+
+@mir_inline
+def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u64) -> ptr:
+    # Fast inline probe-0 lookup for non-str (`int`/`type`) keys: owned `v`, `NULL` (miss), or `ptr(1)` (slow).
+    if unlikely(h == -1):
+        return ptr(1)
+
+    mp = PyDict(dict_obj)
+    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    if owned:
+        if mp.ma_used == 0:
+            return NULL
+    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+        return ptr(1)
+
+    dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
+    kind: u8 = PyDictKeys(dk).dk_kind
+    if kind == DICT_KEYS_UNICODE:
+        if owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF):
+            return NULL
+        return ptr(1)
+
+    if unlikely(kind != DICT_KEYS_GENERAL):
+        return ptr(1)
+
+    log2: u8 = PyDictKeys(dk).dk_log2_size
+    if unlikely(log2 >= 16):
+        return ptr(1)
+
+    i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
+    idx_base: ptr = dk + DICTKEYS_INDICES_OFF
+    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    if ix < 0:
+        if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+            return NULL
+        return ptr(1)
+
+    gep: ptr = dictkeys_entries(dk) + ix * DICT_KEY_ENTRY_SIZE
+    gek: ptr = atomic_load_ptr_acquire(gep + DICT_KEY_ENTRY_KEY_OFF)
+    if gek != key:
+        if (
+                not owned or is_int == 0 or gek == NULL or
+                load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) != h or
+                PyObj(gek).ob_type != INT_TYPE_ADDR
+        ):
+            return ptr(1)
+
+        tk: u64 = PyLong(key).lv_tag
+        if PyLong(gek).lv_tag != tk:
+            return ptr(1)
+        nd: u64 = tk >> LONG_NON_SIZE_BITS
+        if nd == 1:
+            if PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0]:
+                return ptr(1)
+
+        elif nd == 2:
+            if (
+                    PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0] or
+                    PyLong(gek).ob_digit[1] != PyLong(key).ob_digit[1]
+            ):
+                return ptr(1)
+
+        elif nd != 0:
+            return ptr(1)
+
+    vslot: ptr = gep + DICT_KEY_ENTRY_VAL_OFF
+    if owned:
+        vo: ptr = load_ptr(vslot)
+        if vo == NULL:
+            return NULL
+        incref(vo, tid)
+        return vo
+
+    vraw: ptr = atomic_load_ptr_acquire(vslot)
+    if vraw == NULL:
+        return NULL if dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF) else ptr(1)
+    v: ptr = sr_try_new_compare_strong(vslot, vraw, tid)
+    if unlikely(v == NULL):
+        return ptr(1)
+    if unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+        decref(v, tid)
+        return ptr(1)
+    return v
+
+
+@mir_inline
+def dict_probe0_contains_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> i32:
+    if unlikely(h == -1):
+        return -1
+
+    mp = PyDict(dict_obj)
+    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    if owned:
+        if mp.ma_used == 0:
+            return 0
+    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+        return -1
+
+    dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
+    if unlikely(PyDictKeys(dk).dk_kind != DICT_KEYS_UNICODE):
+        return -1
+
+    log2: u8 = PyDictKeys(dk).dk_log2_size
+    if unlikely(log2 >= 16):
+        return -1
+
+    i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
+    idx_base: ptr = dk + DICTKEYS_INDICES_OFF
+    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    if ix < 0:
+        if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+            return 0
+        return -1
+
+    ep: ptr = dictkeys_entries(dk) + ix * DICT_UNICODE_ENTRY_SIZE
+    ek: ptr = atomic_load_ptr_acquire(ep + DICT_UNICODE_ENTRY_KEY_OFF)
+    if ek != key:
+        return -1
+
+    vraw: ptr = atomic_load_ptr_acquire(ep + DICT_UNICODE_ENTRY_VAL_OFF)
+    if not owned and unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+        return -1
+    return 1 if vraw != NULL else 0
+
+
+@mir_inline
+def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u64) -> i32:
+    if unlikely(h == -1):
+        return -1
+
+    mp = PyDict(dict_obj)
+    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    if owned:
+        if mp.ma_used == 0:
+            return 0
+    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+        return -1
+
+    dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
+    kind: u8 = PyDictKeys(dk).dk_kind
+    if kind == DICT_KEYS_UNICODE:
+        if owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF):
+            return 0
+        return -1
+
+    if unlikely(kind != DICT_KEYS_GENERAL):
+        return -1
+
+    log2: u8 = PyDictKeys(dk).dk_log2_size
+    if unlikely(log2 >= 16):
+        return -1
+
+    i: u64 = u64(h) & ((u64(1) << u64(log2)) - 1)
+    idx_base: ptr = dk + DICTKEYS_INDICES_OFF
+    ix: i64 = i64(load_i8(idx_base, i64(i))) if log2 < 8 else i64(load_i16(idx_base, i64(i) * 2))
+    if ix < 0:
+        if ix == DKIX_EMPTY and (owned or dk == atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+            return 0
+        return -1
+
+    gep: ptr = dictkeys_entries(dk) + ix * DICT_KEY_ENTRY_SIZE
+    gek: ptr = atomic_load_ptr_acquire(gep + DICT_KEY_ENTRY_KEY_OFF)
+    if gek != key:
+        if (
+                not owned or is_int == 0 or gek == NULL or
+                load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) != h or
+                PyObj(gek).ob_type != INT_TYPE_ADDR
+        ):
+            return -1
+
+        tk: u64 = PyLong(key).lv_tag
+        if PyLong(gek).lv_tag != tk:
+            return -1
+        nd: u64 = tk >> LONG_NON_SIZE_BITS
+        if nd == 1:
+            if PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0]:
+                return -1
+
+        elif nd == 2:
+            if (
+                    PyLong(gek).ob_digit[0] != PyLong(key).ob_digit[0] or
+                    PyLong(gek).ob_digit[1] != PyLong(key).ob_digit[1]
+            ):
+                return -1
+
+        elif nd != 0:
+            return -1
+
+    vraw: ptr = atomic_load_ptr_acquire(gep + DICT_KEY_ENTRY_VAL_OFF)
+    if not owned and unlikely(dk != atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)):
+        return -1
+    return 1 if vraw != NULL else 0
 
 
 @mir_fn

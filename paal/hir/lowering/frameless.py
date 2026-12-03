@@ -46,6 +46,7 @@ from ..ir.graphs import Leave
 from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.ops import BoxBool
+from ..ir.ops import ByteArrayExtend
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
@@ -138,6 +139,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     StoreArrayDouble,
     ListAppend,
     ListExtend,
+    ByteArrayExtend,
     ListReversePrefix,
     DictPop,
     SetAdd,
@@ -629,8 +631,11 @@ class FramelessHelper:
             idx = b.load(lo._viter_idx[v], ty=Ty.L)  # noqa: SLF001
             if v.sliced:
                 end_v = b.load(lo._viter_end[v], ty=Ty.L)  # noqa: SLF001
+                sl_helper = (
+                    'paal_make_bytes_slice_iter_steal' if v.kind is bytes else 'paal_make_list_slice_iter_steal'
+                )
                 it = check.not_none(b.call(
-                    lo.helper('paal_make_list_slice_iter_steal'),
+                    lo.helper(sl_helper),
                     [(Ty.L, b.sr_borrow(raw_seq)), (Ty.L, idx), (Ty.L, end_v)],
                     ty=Ty.L,
                 ))

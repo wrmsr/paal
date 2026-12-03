@@ -21,6 +21,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolOf
 from ..ir.ops import BytesItem
+from ..ir.ops import BytesSlice
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -170,6 +171,18 @@ def _is_always_true(cls: type) -> bool:
             return False
 
     return False
+
+
+def _seq_subclass_base(cls: type | None, dunder: str) -> type | None:
+    """Return `list` or `tuple` if `cls` is a strict subclass inheriting `base.<dunder>` unmodified."""
+
+    if cls is None or cls in (list, tuple):
+        return None
+    if issubclass(cls, list) and getattr(cls, dunder, None) is getattr(list, dunder):
+        return list
+    if issubclass(cls, tuple) and getattr(cls, dunder, None) is getattr(tuple, dunder):
+        return tuple
+    return None
 
 
 # built-in iterable types whose tp_iter is pure C and never runs Python
@@ -324,6 +337,14 @@ class BuiltinRules:
         elif cls in TRUTHS and self._exactly(v, cls, state):
             flag = lf.emit(Truth(kind=cls, args=[v]))
 
+        elif (
+                cls is not None and
+                getattr(cls, '__bool__', None) is None and
+                (sub_t := _seq_subclass_base(cls, '__len__')) is not None and
+                self._exactly(v, cls, state)
+        ):
+            flag = lf.emit(Truth(kind=sub_t, args=[v]))
+
         elif cls is not None and _is_always_true(cls) and self._exactly(v, cls, state):
             flag = lf.emit(ConstBool(value=True))
 
@@ -452,7 +473,8 @@ class BuiltinRules:
         cls = lf.taken_for(top, seen[0] if seen else None)
         if cls is None:
             return False
-        if cls not in _PURE_ITERS:
+        iter_kind: type | None = cls if cls in _PURE_ITERS else _seq_subclass_base(cls, '__iter__')
+        if iter_kind is None:
             return self._make_gen_iter(instr, top, cls)
         state = lf.frame_state(instr)
         if not self._exactly(v, cls, state):
@@ -463,7 +485,7 @@ class BuiltinRules:
                 st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
             return True
 
-        it = lf.emit(GetIter(kind=cls, args=[v], type=_ITER_TYPES[cls]))
+        it = lf.emit(GetIter(kind=iter_kind, args=[v], type=_ITER_TYPES[iter_kind]))
         st.stack[-1] = Entry(it, owned=True)
         if top.owned:
             lf.release(instr, [v])
@@ -600,7 +622,7 @@ class BuiltinRules:
                 return True
 
         if (
-                kind in (list, str) and not lf.observed and
+                kind in (list, str, bytes) and not lf.observed and
                 isinstance(index.value, Const) and type(index.value.obj) is slice and
                 index.value.obj.step is None
         ):
@@ -620,6 +642,13 @@ class BuiltinRules:
                         if s_hi is None else lf.emit(ConstInt(value=s_hi))
                     )
                     res_s: Value = lf.emit(StrSlice(args=[container.value, start_v, stop_v]))
+
+                elif kind is bytes:
+                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
+                    res_s = lf.emit(
+                        BytesSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
                 else:
                     stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
@@ -630,7 +659,8 @@ class BuiltinRules:
                 lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
                 return True
 
-        if kind not in ITEMS:
+        item_kind: type | None = kind if kind in ITEMS else _seq_subclass_base(kind, '__getitem__')
+        if kind is None or item_kind is None:
             return False
         idx_cls = lf.taken_for(index, seen[1])
         idx_val: Value
@@ -651,7 +681,7 @@ class BuiltinRules:
             idx_val = lf.emit(UnboxIntIndex(cls=idx_cls, args=[index.value], state=state))
 
         elif (
-                kind in (list, tuple) and idx_cls is None and
+                item_kind in (list, tuple) and idx_cls is None and
                 index.value.rep is Rep.REF and index.local is None and
                 not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
                 (ot_raw := lf.profile.read(OperandTypes, instr.offset)) is not None and
@@ -665,9 +695,9 @@ class BuiltinRules:
             return False
 
         item = lf.emit(Item(
-            kind=kind,
+            kind=item_kind,
             args=[container.value, idx_val],
-            type=str if kind is str else None,
+            type=str if item_kind is str else None,
             state=state,
         ))
         del st.stack[-2:]

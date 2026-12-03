@@ -23,8 +23,10 @@ from ..ir.graphs import Return
 from ..ir.graphs import dominators
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
+from ..ir.ops import ArrayLen
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
@@ -35,9 +37,13 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArrayExtend
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
+from ..ir.ops import BytesSlice
+from ..ir.ops import BytesSliceToInt
+from ..ir.ops import BytesToInt
 from ..ir.ops import CallC
 from ..ir.ops import CallRecord
 from ..ir.ops import Chr
@@ -60,8 +66,11 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import FloatNeg
 from ..ir.ops import FloatSqrt
+from ..ir.ops import FloatToInt
+from ..ir.ops import FloatTrig
 from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
+from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFieldIs
@@ -131,6 +140,7 @@ from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
+from ..ir.ops import StrOrdItem
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
@@ -197,6 +207,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     FloatBinary,
     FloatNeg,
     FloatSqrt,
+    FloatToInt,
+    FloatTrig,
     Ord,
     Chr,
     BoolBitop,
@@ -213,9 +225,14 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IntToStr,
     StrConcat,
     StrEqual,
+    StrOrdItem,
     StrSlice,
+    ByteArrayExtend,
     BytesConcat,
     BytesEqual,
+    BytesSlice,
+    BytesSliceToInt,
+    BytesToInt,
     TupleEqual,
     Tuple2Eq,
     ListSlice,
@@ -229,6 +246,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Length,
     Item,
     BytesItem,
+    ArrayBuf,
+    ArrayLen,
     ArrayDoubleItem,
     StoreArrayDouble,
     ArrayIntItem,
@@ -291,6 +310,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     GuardGlobal,
     GuardFunction,
     GuardCell,
+    GuardCFunction,
     GuardFieldIs,
     GuardEmptyDict,
     GuardNoFrameObject,
@@ -344,6 +364,8 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
         return ('cell', id(op.cell), id(op.obj))
     if isinstance(op, GuardFieldIs):
         return ('fieldis', _strip_dup(op.args[0]), op.offset, op.valid_offset, id(op.obj))
+    if isinstance(op, GuardCFunction):
+        return ('cfunc', _strip_dup(op.args[0]), id(op.func))
     if isinstance(op, GuardEmptyDict):
         return ('emptydict', _strip_dup(op.args[0]))
     return None
@@ -364,6 +386,7 @@ _DEFINITELY_NON_NULL = (
     IntToStr,
     StrConcat,
     BytesConcat,
+    BytesSlice,
     ListSlice,
     ListRepeat,
     StrSlice,
@@ -382,6 +405,7 @@ _NON_ESCAPING_USES = (
     GuardNoDict,
     GuardNonNull,
     GuardIs,
+    GuardCFunction,
     GuardFieldIs,
     IsTypeVersion,
     IsSame,
@@ -551,21 +575,55 @@ class EliminateGuards(Pass):
     def _eliminate_mutable(graph: Graph, order: list[Block]) -> bool:
         in_graph = set(order)
         out_facts: dict[Block, set[_GuardKey]] = {}
+        out_itv_vals: dict[Block, dict[tuple[Value, int, int], Value]] = {}
+        out_itv_bools: dict[Block, dict[tuple[Value, int, int], bool]] = {}
         repl: dict[Value, Value] = {}
         changed = False
 
+        def _edge_state(
+                pred: Block,
+                succ: Block,
+        ) -> tuple[set[_GuardKey], dict[tuple[Value, int, int], Value], dict[tuple[Value, int, int], bool]]:
+            pf = out_facts[pred]
+            piv = out_itv_vals[pred]
+            pib = out_itv_bools[pred]
+            term = pred.term
+            if (
+                    isinstance(term, Branch) and
+                    term.then is not term.orelse and
+                    isinstance(term.cond, IsTypeVersion)
+            ):
+                itv = term.cond
+                ik = (_strip_dup(itv.args[0]), id(itv.cls), itv.version)
+                if piv.get(ik) is itv:
+                    if succ is term.then:
+                        pf = pf | {('type', ik[0], ik[1], ik[2])}
+                        pib = {**pib, ik: True}
+
+                    elif succ is term.orelse:
+                        pib = {**pib, ik: False}
+
+            return pf, piv, pib
+
         for b in order:
             preds = [p for p in b.preds if p in in_graph]
-            if not preds:
+            if not preds or any(p not in out_facts for p in preds):
                 facts: set[_GuardKey] = set()
-
-            elif any(p not in out_facts for p in preds):
-                facts = set()
+                itv_vals: dict[tuple[Value, int, int], Value] = {}
+                itv_bools: dict[tuple[Value, int, int], bool] = {}
 
             else:
-                facts = set(out_facts[preds[0]])
+                pf0, piv0, pib0 = _edge_state(preds[0], b)
+                facts = set(pf0)
+                itv_vals = dict(piv0)
+                itv_bools = dict(pib0)
                 for p in preds[1:]:
-                    facts.intersection_update(out_facts[p])
+                    pf, piv, pib = _edge_state(p, b)
+                    facts.intersection_update(pf)
+                    if itv_vals:
+                        itv_vals = {k: v for k, v in itv_vals.items() if piv.get(k) is v}
+                    if itv_bools:
+                        itv_bools = {k: bv for k, bv in itv_bools.items() if pib.get(k) is bv}
 
             known_types: dict[Value, tuple[int, int]] = {}
             fresh_unshadowed: dict[Value, tuple[int, frozenset[str]]] = {}
@@ -601,7 +659,8 @@ class EliminateGuards(Pass):
                     kept.append(op)
 
                 elif isinstance(op, IsTypeVersion):
-                    kt = known_types.get(_strip_dup(op.args[0]))
+                    arg = _strip_dup(op.args[0])
+                    kt = known_types.get(arg)
                     if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
                         folded = ta.cast(Op, graph.add(ConstBool(value=(kt[0] == id(op.cls)))))
                         kept.append(folded)
@@ -609,6 +668,20 @@ class EliminateGuards(Pass):
                         changed = True
                         continue
 
+                    ik = (arg, id(op.cls), op.version)
+                    if (kb := itv_bools.get(ik)) is not None:
+                        folded = ta.cast(Op, graph.add(ConstBool(value=kb)))
+                        kept.append(folded)
+                        repl[op] = folded
+                        changed = True
+                        continue
+
+                    if (prev_itv := itv_vals.get(ik)) is not None:
+                        repl[op] = prev_itv
+                        changed = True
+                        continue
+
+                    itv_vals[ik] = op
                     kept.append(op)
 
                 else:
@@ -616,6 +689,8 @@ class EliminateGuards(Pass):
                         facts.clear()
                         known_types.clear()
                         fresh_unshadowed.clear()
+                        itv_vals.clear()
+                        itv_bools.clear()
 
                     elif isinstance(op, StoreField):
                         # A field store at `op.offset` may overwrite a guarded field value (or cell) at that offset.
@@ -656,7 +731,14 @@ class EliminateGuards(Pass):
                     kept.append(op)
 
             b.ops = kept
-            out_facts[b] = facts if isinstance(b.term, _NON_CLOBBERING_TERMS) else set()
+            if isinstance(b.term, _NON_CLOBBERING_TERMS):
+                out_facts[b] = facts
+                out_itv_vals[b] = itv_vals
+                out_itv_bools[b] = itv_bools
+            else:
+                out_facts[b] = set()
+                out_itv_vals[b] = {}
+                out_itv_bools[b] = {}
 
         if repl:
             graph.replace(repl)

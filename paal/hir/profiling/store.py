@@ -25,6 +25,7 @@ _PROBE_IDS: dict[str, int] = {
     'operand_types': 1,
     'callees': 2,
     'executions': 3,
+    'branches': 4,
 }
 
 

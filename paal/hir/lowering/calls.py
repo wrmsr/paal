@@ -1127,6 +1127,17 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
 
     if target is not None:
         cself = e.obj(op.args[1]) if target.self_addr is None else MirConst(target.self_addr)
+        if op.ll_helper is not None:
+            res = check.not_none(b.call(
+                e.helper(op.ll_helper),
+                [(Ty.L, cself), *[(Ty.L, a) for a in args]],
+                ty=Ty.L,
+            ))
+            ok = e.cont()
+            b.jnz_nonnull(res, ok, e.raised(op.instr, state))
+            b.block(ok)
+            return _result(e, op, state, n_in, b.sr_steal(res), lent=True)
+
         if target.flags not in (_OBJ.meth_o, _OBJ.meth_noargs):
             # METH_FASTCALL / METH_METHOD direct C call never falls back to `vectorcall`: skip dead arm and `e.meet`.
             res = _c_convention(e, target.flags, e.fn(target.meth), cself, args, vectorcall, cls_addr=target.cls_addr)

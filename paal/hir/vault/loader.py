@@ -652,6 +652,22 @@ def _resolve_patch_slot(
     if isinstance(slot, CTargetSlot):
         obj = resolve_ref(slot.callable_ref, ctx)
         extra_pins.append(obj)
+        if slot.field == 'ml':
+            if type(obj) is not types.BuiltinFunctionType:
+                raise LoadError(f'CTargetSlot ml target is not BuiltinFunctionType: {type(obj)}')
+            val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
+            if not val:
+                raise LoadError('CTargetSlot ml is 0')
+            return val
+
+        if slot.field == 'cself':
+            if type(obj) is not types.BuiltinFunctionType:
+                raise LoadError(f'CTargetSlot cself target is not BuiltinFunctionType: {type(obj)}')
+            val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_self_offset).value or 0
+            if not val:
+                raise LoadError('CTargetSlot cself is 0')
+            return val
+
         extracted = extract_c_target(obj, is_method=slot.is_method)
         if extracted is None:
             raise LoadError(f'CTargetSlot extract failed for {type(obj)}')

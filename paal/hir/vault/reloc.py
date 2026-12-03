@@ -68,6 +68,7 @@ from paal.hir.ir.ops import ConstInt
 from paal.hir.ir.ops import DeleteField
 from paal.hir.ir.ops import Generic
 from paal.hir.ir.ops import GuardCell
+from paal.hir.ir.ops import GuardCFunction
 from paal.hir.ir.ops import GuardClassVersion
 from paal.hir.ir.ops import GuardFieldIs
 from paal.hir.ir.ops import GuardFunction
@@ -387,6 +388,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         0x7FFF_FFFF_FFFF_FFFF,
         0x7FEF_FFFF_FFFF_FFFF,
         0x7FF0_0000_0000_0000,
+        0x43A0_0000_0000_0000,  # 2.0**59 IEEE-754 double bit bound for FloatToInt (dtosi)
         0x5555_5555_5555_5555,
         0x3333_3333_3333_3333,
         0x0F0F_0F0F_0F0F_0F0F,
@@ -603,6 +605,9 @@ def _analyze_graph(
                 if issubclass(type(op.obj), type) and op.obj not in pins_types:
                     pins_types.append(op.obj)
 
+            elif isinstance(op, GuardCFunction) and op.func is not None:
+                pins_by_id.setdefault(id(op.func), op.func)
+
     type_by_version: dict[int, type] = {}
     for tcls in pins_types:
         v = _rt.type_version(tcls)
@@ -811,6 +816,18 @@ def _analyze_graph(
             elif isinstance(op, GuardIs):
                 ref = register_obj(op.obj)
                 add_pin(ref)
+
+            elif isinstance(op, GuardCFunction):
+                if op.func is None:
+                    raise UncacheableError('guard_cfunction_none')
+                fref = register_obj(op.func)
+                add_pin(fref)
+                ml = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
+                cself = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
+                if ml:
+                    addr_map.setdefault(ml, CTargetSlot(fref, False, 'ml'))
+                if cself:
+                    addr_map.setdefault(cself, CTargetSlot(fref, False, 'cself'))
 
             elif isinstance(op, GuardType):
                 cls_ref = register_obj(op.cls)
@@ -1818,6 +1835,10 @@ def _tag_inst_versions(inst: Inst, ver_map: ta.Mapping[int, PatchSlot], op: Op) 
 
 class RelocatingLowerer(Lowerer):
     """Thin subclass of `Lowerer` capturing `site_words`, `IntToFloat` floats, and per-op version provenance."""
+
+    @property
+    def relocating(self) -> bool:
+        return True
 
     def __init__(self, *args: ta.Any, analysis: _Analysis, **kwargs: ta.Any) -> None:
         self._analysis = analysis

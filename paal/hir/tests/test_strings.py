@@ -286,3 +286,140 @@ def test_compact_ascii_str_methods_and_unicode_fallbacks() -> None:
         [('  abc  ',), ('ALREADY_UPPER',), ('\t\nhello_world_0123456789\r\n',)],
         [('\u00a0café\u3000',), ('ß',), ('   \x1c\x1d\x1e\x1f  ',)],
     )
+
+
+def test_wave2_bytes_bytearray_str_ord_and_ll_methods() -> None:
+    """
+    Wave 2: `BytesSlice`, `BytesToInt`/`BytesSliceToInt` (`GuardCFunction`), `ByteArrayExtend` + `STORE_SLICE`
+    type guard, `VirtualSeqIter(bytes)` + slice elision, `StrOrdItem` fusion + CSE, compact-ASCII `paal_str_*`/
+    `paal_bytes_join`/`paal_int_to_bytes1`, and `ForwardLoads` unboxed scalar field forwarding.
+    """
+
+    import types
+
+    def b32_like(s, step):
+        from_bytes = int.from_bytes
+        ba = bytearray()
+        total = 0
+        for i in range(0, len(s), step):
+            v = from_bytes(s[i:i + step])
+            total += v
+            ba += v.to_bytes(step)
+        if len(ba) >= 2:
+            ba[-2:] = b'=='
+        return total, bytes(ba)
+
+    def bytes_iter_sum(s, step):
+        total = 0
+        for i in range(0, len(s), step):
+            for c in s[i:i + step]:
+                total += c
+        return total
+
+    def str_scan(s):
+        spaces = 0
+        acc = 0
+        for i in range(len(s)):
+            if s[i] == ' ' or s[i] == '\t':
+                spaces += 1
+            else:
+                acc += ord(s[i])
+        return spaces, acc
+
+    def str_bytes_methods(parts, bparts, text, sep):
+        j1 = sep.join(parts)
+        j2 = b','.join(bparts)
+        p1 = text.find(sep)
+        p2 = text.find(sep, 2)
+        sp = text.split(sep)
+        flags = (
+            text.isdigit(),
+            text.isalpha(),
+            text.isalnum(),
+            text.isspace(),
+        )
+        return j1, j2, p1, p2, sp, flags
+
+    class Cursor:
+        def __init__(self, n):
+            self.cur = 0
+            self.end = n
+
+        def advance(self, step):
+            self.cur += step
+            done = self.cur >= self.end
+            return done, self.cur - 1
+
+    check(
+        b32_like,
+        [(b'hello world 123', 5), (b'abcdef', 3)],
+        [(b'', 5), (b'0123456789abcdef', 8), (b'ab', 1)],
+    )
+    check(
+        bytes_iter_sum,
+        [(b'hello world 1234', 8), (b'abc', 2)],
+        [(b'', 4), (b'x', 8)],
+    )
+    check(
+        str_scan,
+        [('a b\tc',), ('hello world',)],
+        [('',), ('  \t\t',), ('café 🚀\t!',)],
+    )
+    check(
+        str_bytes_methods,
+        [
+            (['aa', 'bb', 'cc'], [b'x', b'yy', b'zzz'], 'a:b:cd:e', ':'),
+            (('1', '2'), (b'1',), '12345', ','),
+        ],
+        [
+            ([], [], '', ':'),
+            (['single'], [b'only'], '   \t\n', ' '),
+            (['café', 'naïve'], [b'a', b'b'], 'alpha123', 'a'),
+            (['a', 'b'], [b'a'], 'héllo:wörld', ':'),
+        ],
+    )
+    check(
+        lambda n, step: Cursor(n).advance(step),
+        [(10, 3), (5, 5)],
+        [(1, 2)],
+    )
+
+    with hir_session(direct_entries=True):
+        f_b32 = types.FunctionType(b32_like.__code__.replace(), b32_like.__globals__, 'b32_like')
+        drive(f_b32, [(b'hello world 123', 5)])
+        g_b32 = graph_of(f_b32)
+        assert 'BytesSliceToInt' in g_b32 and 'ByteArrayExtend' in g_b32, g_b32
+        assert 'GuardCFunction' in g_b32 and 'paal_int_to_bytes1' in g_b32, g_b32
+
+        f_bi = types.FunctionType(bytes_iter_sum.__code__.replace(), bytes_iter_sum.__globals__, 'bytes_iter_sum')
+        drive(f_bi, [(b'hello world 1234', 8)])
+        g_bi = graph_of(f_bi)
+        assert 'VirtualSeqIter slice bytes' in g_bi, g_bi
+
+        f_sc = types.FunctionType(str_scan.__code__.replace(), str_scan.__globals__, 'str_scan')
+        drive(f_sc, [('a b\tc',)])
+        g_sc = graph_of(f_sc)
+        assert g_sc.count('StrOrdItem') == 1 and 'Item str' not in g_sc, g_sc
+
+        f_sm = types.FunctionType(
+            str_bytes_methods.__code__.replace(), str_bytes_methods.__globals__, 'str_bytes_methods')
+        drive(f_sm, [(['aa', 'bb'], [b'x', b'y'], 'a:b:c', ':')])
+        g_sm = graph_of(f_sm)
+        for hname in (
+                'paal_str_join',
+                'paal_bytes_join',
+                'paal_str_find1',
+                'paal_str_find2',
+                'paal_str_split1',
+                'paal_str_isdigit',
+                'paal_str_isalpha',
+                'paal_str_isalnum',
+                'paal_str_isspace',
+        ):
+            assert hname in g_sm, (hname, g_sm)
+
+        c0 = Cursor(10)
+        drive(Cursor.advance, [(c0, 2)])
+        g_adv = graph_of(Cursor.advance)
+        # Only 1 LoadField of `self.cur` (+ 1 of `self.end`), not 3!
+        assert g_adv.count('LoadField') == 2, g_adv

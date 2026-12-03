@@ -2258,6 +2258,14 @@ class Inliner:
         order = self._body_of(decoded, handlers=True, max_instrs=max_instrs)
         if order is None:
             return False
+
+        if (
+                self._lf.inline is None and not self._lf.cur.loop and
+                any(b.instrs[-1].opinfo.control == 'for_iter' for b in order) and
+                any(i.opinfo.name == 'BINARY_SLICE' for b in order for i in b.instrs)
+        ):
+            return False
+
         raw_instrs = sum(len(b.instrs) for b in order)
 
         # everything below is undone if the body turns out not to be one to splice
@@ -2637,6 +2645,27 @@ class Inliner:
 
                     st.stack[-1] = Entry(number)
                     self._lf.release_number(top)
+
+                elif ends and not is_await_coro and self._lf.speculates and not self._lf.observed:
+                    exit_tfs: list[TypeFact | None] = []
+                    for _, end_st in ends:
+                        ev = end_st.stack[-1].value
+                        tf = end_st.types.get(ev)
+                        if tf is None and ev.type is not None and ev.type in IMMUTABLE_TYPES and \
+                                ev.type is not type(None):
+                            iv = _rt.type_version(ev.type)
+                            if iv:
+                                tf = TypeFact(ev.type, iv)
+                        exit_tfs.append(tf)
+
+                    head_tf = exit_tfs[0]
+                    if (
+                            head_tf is not None and
+                            head_tf.version and
+                            head_tf.cls is not type(None) and
+                            all(t == head_tf for t in exit_tfs)
+                    ):
+                        self._lf.guard_type(result, head_tf.cls, head_tf.version, self._lf.frame_state(then))
 
             ends.append((self._lf.cur, self._lf.state))
 
@@ -3285,7 +3314,16 @@ class Inliner:
                 cond: Value
                 ways = (taken, fall)
                 given_up: Value | None = None
+                close_on_hot: Value | None = None
+                cold_way: int | None = None
+                pre_state: FrameState | None = None
                 if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
+                    if name == 'POP_JUMP_IF_FALSE':
+                        ways = (fall, taken)
+                    if resumable and not isinstance(top.value, (Const, ConstBool)):
+                        cold_way = self._lf.cold_branch_way(last, ways[0], ways[1], by_label, in_inline=True)
+                        if cold_way is not None:
+                            pre_state = self._lf.frame_state(last)
                     st.stack.pop()
                     if top.value.rep is Rep.BOOL:
                         cond = top.value
@@ -3296,11 +3334,14 @@ class Inliner:
                     else:
                         cond = self._lf.emit_at(IsTrue(args=[top.value]))
 
-                    if name == 'POP_JUMP_IF_FALSE':
-                        ways = (fall, taken)
-
                 elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and \
                         top.local is None:
+                    if name == 'POP_JUMP_IF_NOT_NONE':
+                        ways = (fall, taken)
+                    if resumable and not isinstance(top.value, (Const, VirtualTuple, VirtualEmptyDict)):
+                        cold_way = self._lf.cold_branch_way(last, ways[0], ways[1], by_label, in_inline=True)
+                        if cold_way is not None:
+                            pre_state = self._lf.frame_state(last)
                     st.stack.pop()
                     if isinstance(top.value, Const):
                         cond = self._lf.emit_at(ConstBool(value=top.value.obj is None))
@@ -3313,12 +3354,12 @@ class Inliner:
 
                     if top.owned:
                         if self._lf.type_of(top) in NO_FINALIZER:
-                            self._lf.emit_at(Close(args=[top.value]))
+                            if cold_way is not None:
+                                close_on_hot = top.value
+                            else:
+                                self._lf.emit_at(Close(args=[top.value]))
                         else:
                             given_up = top.value
-
-                    if name == 'POP_JUMP_IF_NOT_NONE':
-                        ways = (fall, taken)
 
                 elif resumable:
                     self._lf.cur.term = Leave(state=self._lf.frame_state(last))
@@ -3337,7 +3378,14 @@ class Inliner:
                 else:
                     targets: list[Block] = []
                     for way_i, label in enumerate(ways):
-                        if given_up is not None and way_i == 1:
+                        if way_i == cold_way and pre_state is not None:
+                            cold_blk = self._lf.graph.new_block('cold branch')
+                            cold_blk.preds = [source]
+                            cold_blk.loop = source.loop
+                            cold_blk.term = Leave(state=pre_state)
+                            targets.append(cold_blk)
+
+                        elif given_up is not None and way_i == 1:
                             edge = self._lf.graph.new_block('edge')
                             edge.preds = [source]
                             edge.loop = source.loop
@@ -3353,6 +3401,15 @@ class Inliner:
                                 self._lf.cur, self._lf.state, self._lf.inline = saved
 
                             targets.append(edge)
+
+                        elif close_on_hot is not None and way_i == 1:
+                            edge = self._lf.graph.new_block('edge')
+                            edge.preds = [source]
+                            edge.loop = source.loop
+                            self._lf.emit_at(Close(args=[close_on_hot]), block=edge)
+                            edge.term = Jump(target=body_edge(edge, label, st, ctx, two_way=False))
+                            targets.append(edge)
+
                         else:
                             targets.append(body_edge(source, label, st, ctx, two_way=True))
 

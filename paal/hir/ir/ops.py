@@ -505,6 +505,22 @@ class GuardFieldIs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class GuardCFunction(Op):
+    """
+    `args[0]` is a `builtin_function_or_method` (`PyCFunctionObject`) bound to the same C `PyMethodDef` and `__self__`
+    as `func` (e.g. a local `from_bytes = int.from_bytes`); else leave through `state`. Immutable once created.
+    """
+
+    func: ta.Any = None
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return describe(self.func)
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class GuardCell(Op):
     """
     The cell `cell` holds the very object `obj` (both kept alive by the graph); else leave through `state`. A free
@@ -622,6 +638,16 @@ class UnboxNumber(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class IntToFloat(Op):
     rep: Rep | None = Rep.FLOAT
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class FloatToInt(Op):
+    """Truncate finite double with `|x| < 2**59` toward zero (`int(float)`); leaves for large/`inf`/`NaN`."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.FLOAT,)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -940,6 +966,20 @@ class FloatSqrt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class FloatTrig(Op):
+    """Direct libm IEEE-754 double trig (`sin`/`cos`); leaves to `math.<op>` for `+-inf` or `NaN`."""
+
+    op: str
+    rep: Rep | None = Rep.FLOAT
+
+    ARG_REPS = (Rep.FLOAT,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class IntCompare(Op):
     """`cond` ('lt', 'le', 'eq', 'ne', 'gt', 'ge') of two machine ints."""
 
@@ -999,12 +1039,86 @@ class IntToStr(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class BytesConcat(Op):
-    """`args[0] + args[1]` of two exact `bytes` objects via `paal_bytes_concat`. Pure C; runs no Python."""
+    """Concatenation of 2..16 exact `bytes` via `paal_bytes_concat`/`concat3`/`join_arr`. Pure C; runs no Python."""
 
     rep: Rep | None = Rep.REF
     type: type | None = bytes
 
+
+@dc.dataclass(eq=False, kw_only=True)
+class BytesSlice(Op):
+    """
+    `args[0][args[1]:args[2]]` for exact `bytes` and machine ints (step 1); `none_mask` bits: 1=start is None,
+    2=stop is None. Allocates no `PySliceObject` and runs no Python.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = bytes
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ByteArrayExtend(Op):
+    """In-place `args[0] += args[1]` for exact `bytearray` and exact `bytes` via `paal_bytearray_iadd_bytes`."""
+
+    rep: Rep | None = None
+
     ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BytesToInt(Op):
+    """
+    Unsigned `int.from_bytes(args[0], 'big'|'little')` for exact `bytes`: inline fast path for `0 <= len <= 7`
+    returning an unboxed `Rep.INT`, leaving through `state` on `len >= 8`. Runs no Python.
+    """
+
+    big_endian: bool = True
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'big' if self.big_endian else 'little'
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class BytesSliceToInt(Op):
+    """
+    Fused `int.from_bytes(args[0][args[1]:args[2]], 'big'|'little')` for exact `bytes`: reads `0..7` bytes directly
+    from the source `bytes` buffer with zero slice allocation and zero `PyLong` boxing; leaves on `cnt >= 8`.
+    """
+
+    big_endian: bool = True
+    none_mask: int = 0
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        en = 'big' if self.big_endian else 'little'
+        return f'{en} mask={self.none_mask}' if self.none_mask else en
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class StrOrdItem(Op):
+    """
+    Fused `ord(args[0][args[1]])` for exact `str` and a machine int: returns the Unicode codepoint (`0..0x10FFFF`)
+    as an unboxed `Rep.INT` with zero 1-char string lookup or allocation; leaves through `state` on out-of-bounds.
+    """
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1171,15 +1285,43 @@ class BytesItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True)
+class ArrayBuf(Op):
+    """
+    Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded and matching
+    `typecode` (`'d'` or `'i'`), else `0`. Pure within a non-clobbering loop that cannot resize the array.
+    """
+
+    typecode: str
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return repr(self.typecode)
+
+
+@dc.dataclass(eq=False, kw_only=True)
+class ArrayLen(Op):
+    """
+    Effective element count of a guarded `array.array` `args[0]` paired with `ArrayBuf` `args[1]`: returns
+    `ob_size` when `args[1] != 0`, else `0` (forcing the cold fallback path without an extra branch).
+    """
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+
+
+@dc.dataclass(eq=False, kw_only=True)
 class ArrayDoubleItem(Op):
     """
-    `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via the
-    buffer protocol, or leaves through `state` on non-'d' format or out-of-bounds. Runs no Python.
+    `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
+    inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`), falling back to
+    `paal_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds. Runs no Python.
     """
 
     rep: Rep | None = Rep.FLOAT
 
-    ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
     SCRATCH = 1
 
@@ -1187,11 +1329,11 @@ class ArrayDoubleItem(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class StoreArrayDouble(Op):
     """
-    `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes directly
-    through the buffer protocol, or leaves through `state` on non-'d' format, read-only buffer, or out-of-bounds.
+    `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
+    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`), falling back to
+    `paal_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
     """
 
-    ARG_REPS = (Rep.REF, Rep.INT, Rep.FLOAT)
     LEAVES = True
 
 
@@ -1199,12 +1341,12 @@ class StoreArrayDouble(Op):
 class ArrayIntItem(Op):
     """
     `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
-    `Rep.INT` via the buffer protocol, or leaves through `state` on non-integer format, overflow, or out-of-bounds.
+    `Rep.INT` via an inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len` for `'i'`),
+    falling back to `paal_array_get_int` on multi-threaded access, other formats, overflow, or out-of-bounds.
     """
 
     rep: Rep | None = Rep.INT
 
-    ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
     SCRATCH = 1
 
@@ -1212,11 +1354,11 @@ class ArrayIntItem(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class StoreArrayInt(Op):
     """
-    `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes
-    directly through the buffer protocol, or leaves through `state` on incompatible format, range, or out-of-bounds.
+    `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes via an
+    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len` for `'i'`), falling back to
+    `paal_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
     """
 
-    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
     LEAVES = True
 
 

@@ -12,6 +12,7 @@ from .layouts import FLOAT
 from .layouts import LL
 from .layouts import LONG
 from .layouts import OBJ
+from .layouts import PyBytes
 from .layouts import PyFloat
 from .layouts import PyList
 from .layouts import PyListIter
@@ -86,6 +87,7 @@ INT_TYPE_ADDR: int = LONG['int_type_addr']
 FLOAT_TYPE_ADDR: int = id(float)
 UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
+BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 BYTEARRAY_TYPE_ADDR: int = OBJ.bytearray_type_addr
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
 NONE_TYPE_ADDR: int = OBJ.none_type_addr
@@ -595,6 +597,19 @@ def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
 @mir_fn
 def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+    if PyObj(seq).ob_type == BYTES_TYPE_ADDR:
+        sz_b: i64 = PyBytes(seq).ob_size
+        rem: ptr = (
+            cpy.PyBytes_FromStringAndSize(seq + BYTES_SVAL_OFF + idx, sz_b - idx)
+            if (idx >= 0 and idx < sz_b) else cpy.PyBytes_FromStringAndSize(NULL, 0)
+        )
+        cpy.Py_DecRef(seq)
+        if unlikely(rem == NULL):
+            return NULL
+        it_b: ptr = cpy.PyObject_GetIter(rem)
+        cpy.Py_DecRef(rem)
+        return it_b
+
     it: ptr = cpy.PyObject_GetIter(seq)
     cpy.Py_DecRef(seq)
     if unlikely(it == NULL):
@@ -616,6 +631,21 @@ def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
     sliced: ptr = cpy.PyList_GetSlice(seq, idx, end) if (idx >= 0 and idx < end) else cpy.PyList_New(0)
+    cpy.Py_DecRef(seq)
+    if unlikely(sliced == NULL):
+        return NULL
+    it: ptr = cpy.PyObject_GetIter(sliced)
+    cpy.Py_DecRef(sliced)
+    return it
+
+
+@mir_fn
+def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+    sliced: ptr = (
+        cpy.PyBytes_FromStringAndSize(seq + BYTES_SVAL_OFF + idx, end - idx)
+        if (idx >= 0 and idx < end) else cpy.PyBytes_FromStringAndSize(NULL, 0)
+    )
     cpy.Py_DecRef(seq)
     if unlikely(sliced == NULL):
         return NULL
@@ -1075,6 +1105,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_build_string', paal_build_string)
     reg.register('paal_make_seq_iter_steal', paal_make_seq_iter_steal)
     reg.register('paal_make_list_slice_iter_steal', paal_make_list_slice_iter_steal)
+    reg.register('paal_make_bytes_slice_iter_steal', paal_make_bytes_slice_iter_steal)
     reg.register('paal_make_enum_iter_steal', paal_make_enum_iter_steal)
     reg.register('paal_make_dict_iter_steal', paal_make_dict_iter_steal)
     reg.register('paal_make_range_iter', paal_make_range_iter)

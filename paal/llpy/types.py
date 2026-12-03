@@ -179,8 +179,10 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyUnicode_FromOrdinal': (ptr, (i32,)),
     'PyUnicode_FromString': (ptr, (ptr,)),
     'PyUnicode_Concat': (ptr, (ptr, ptr)),
+    'PyUnicode_Join': (ptr, (ptr, ptr)),
     '_PyUnicode_JoinArray': (ptr, (ptr, ptr, i64)),
     'PyUnicode_JoinArray': (ptr, (ptr, ptr, i64)),
+    'PyByteArray_Resize': (i32, (ptr, i64)),
     # Tuples, Lists, Dicts, Sets, Slices
     'PyTuple_New': (ptr, (i64,)),
     'PyList_New': (ptr, (i64,)),
@@ -256,6 +258,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PySequence_List': (ptr, (ptr,)),
     'PySequence_Tuple': (ptr, (ptr,)),
     'PyNumber_Add': (ptr, (ptr, ptr)),
+    'PyNumber_InPlaceAdd': (ptr, (ptr, ptr)),
     'PyObject_RichCompareBool': (i32, (ptr, ptr, i32)),
     'PyMapping_GetOptionalItem': (i32, (ptr, ptr, ptr)),
     'PyObject_GetBuffer': (i32, (ptr, ptr, i32)),
