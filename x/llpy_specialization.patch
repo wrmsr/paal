@@ -1,8 +1,281 @@
+diff --git a/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md b/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md
+new file mode 100644
+index 0000000..fc7970a
+--- /dev/null
++++ b/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md
+@@ -0,0 +1,267 @@
++# 102 - Telling an inlined llpy helper the types its site knows
++
++2026-12-03, on `70d570a` (docs/101). A question from the owner, its answer, and the missing piece built and measured.
++Two commits: `edbb983` (the channel, the sites that use it, and the switch that measures it - every table below that
++compares "not told" with "told" runs there) and the one this document is in (the switch out).
++
++Interpreter: CPython 3.15.2t built with PGO and LTO (`~/.pyenv/versions/3.15.2t-pgo-lto`, built in this block;
++`.venv` is made from it and the plain build's is kept as `.venv-plain`). amd64, a Zen 2. Every timing and footprint
++was run on four logical CPUs (`taskset -c 3-5,27`), compile threads included, on a machine with other users.
++
++## 1. The question and the answer
++
++`paal/llpy` writes CPython's internals as Python that compiles to MIR - called (a stub, compiled once at boot) or
++inlined at a site. One of its points was that an inlined helper could be compiled for what its site knows: always
++handed a `tuple`, it would lose its type check and its other arms. Does it?
++
++`./python x/llpyfacts.py` prints the evidence (tables 0 to 2; amd64 instructions; `generic_item` is a helper written
++in the script for the purpose - a `tuple` arm, a `list` arm, a call for the rest):
++
++1. **For what the site passes as a constant: yes, and it is in use.** The compiler tracks constants while it lowers
++   the AST (`Val.cval`) and never lowers the arm a decided test does not take. `tuple_item_inline` with a runtime
++   index is 14 instructions, with `Const(0)` 7; `dict_probe0_gen_inline` with `is_int` a runtime value is 241, with
++   `Const(0)` - as hir's lowering passes it - 201; `generic_item_tp`, handed the type as an argument, is 36 with a
++   loaded type and 7 with `Const(tuple)`. The same mechanism makes the stubs: 81 of the 285 registered are one of 27
++   functions compiled for a `spec`. And types are specialized by hand, above llpy: there is a `tuple_item_inline`
++   and a `list_item_fast_inline`, and hir picks.
++2. **For what the helper reads from memory - an object's `ob_type` - no.** It was a load like any other. hir guards
++   `GuardType frozendict`, then inlines a probe that loads `ob_type` again, compares it with `frozendict` again, and
++   carries the whole exact-`dict` arm (the ownership tests, the fallback) that can never run.
++3. **The backend does not make up for it.** Its load forwarding and value numbering remove the helper's test only
++   when guard and helper read through the same temporary, nothing that may write memory lies between, and both
++   spell the test `==`: a guard and `generic_item` (36 instructions by itself) are then 15 together. With the test
++   spelled `!=` on either side they are 40; with a call between, 46; a store between, 41. And in the shape hir
++   really emits - every instruction untags the object pointer again for itself (`_obj` -> `sr_as_obj_borrow`) -
++   41: it never fires. (`load.load_opt` also runs before `gvn.gvn`, `paal/qbe/driver.py`.)
++
++So: possible, not happening, and what was missing was what the owner guessed - a way for the site to say "this
++object is exactly an X" to the compiler that lowers the helper.
++
++How much there is to say (table 0): of 120 `@mir_inline` functions, 24 are named in `paal/hir` (inlined by its
++lowering), and 8 of those read an `ob_type` in the code they inline: the four dict probes (through
++`is_dict_lockfree`; the generic two the key's as well), `ord_fast_inline`, and three `store_attr_*` helpers, which
++read the type of an instance of a class statement's class. The first five are told now; the last three are heap
++types (section 6).
++
++## 2. What was built
++
++### llpy: `emit_inline(..., exact={'dict_obj': frozendict})`
++
++`paal/llpy/compiler.py`. `exact` names runtime parameters and the type their object is exactly of. The compiler
++keeps `MIR value -> the type's address` (`_Compiler._exact`) - by the value and not the name, so the fact follows
++the object through a cast (`PyDict(dict_obj)`), another name, and into a helper inlined in turn
++(`is_dict_lockfree`). Any `X.ob_type` whose `X` is such a value evaluates to a constant, `Val(Const(tp), _PTR, tp)`,
++and from there nothing is new: the comparison folds, `_lower_branch` lowers only the arm taken, `in (A, B)` and
++`!=` fold the same way. No new IR, no pass, nothing in the backend; some forty lines.
++
++Only for types of which it can be said for good (`exact_type_addr`): the interpreter's static, immutable types.
++Refused with a `TypeError`: a heap type (a class statement's, a namedtuple's: `__class__` may be assigned, and the
++type may die), a type without `Py_TPFLAGS_IMMUTABLETYPE`, a module type (the one static type whose objects may
++change class), a name that is not a runtime parameter of the helper, a parameter that is not a pointer, and one
++value said to be of two types.
++
++### hir: who says it, and on what ground
++
++`paal/hir/lowering/builtins.py`, `_exact(...)`, at the five helpers:
++
++| instruction | helper | told | the ground |
++|---|---|---|---|
++| `DictItem`, `DictGet` | `dict_probe0_str_inline`, `dict_probe0_gen_inline` | `dict_obj`: `frozendict` where `op.frozen`, else `dict` | the instruction's contract: the lifter makes it only for an object it guarded to be, or made as, exactly that |
++| `Contains` (kinds `dict`, `frozendict`) | `dict_probe0_contains_str_inline`, `dict_probe0_contains_gen_inline` | `dict_obj`: `op.kind` | the same |
++| `Ord` | `ord_fast_inline` | `obj`: `op.kind` - `str`, `bytes`, or nothing | `Ord.kind`, new: written by `EliminateGuards` |
++
++`Ord` had no such contract (it takes anything and leaves on a miss), so the guard pass writes one where it can: in
++`_eliminate_immutable`'s dominator walk, beside the `key_type` it already writes on dict instructions, an `Ord`
++whose argument is a `str` or `bytes` by its making (`Value.type`) or by a guard that dominates it (`seen_imm_cls`)
++gets `kind`. The graph prints it: `Ord str v4`.
++
++### Why it is sound
++
++A dict instruction's type is its contract, established where it is made. `Ord.kind` stands on its guard exactly as
++a guard taken out for repeating an earlier one stands on that one - the same walk, the same table - and on the same
++condition: the instruction stays after the guard. No pass moves an `Ord` (`HoistInvariants` names the instructions
++it moves, and `Ord` is not among them; guards themselves only move earlier). A pass that would move one has `kind`
++to drop.
++
++### Tests
++
++- `paal/llpy/tests/test_llpy.py::test_emit_inline_compiles_for_the_types_the_site_says`: a helper with a `tuple`
++  arm and a `list` arm that reads the type through a nested helper and through a struct alias: told, its type tests
++  go from 2 to 0 and its loads from 6 to 2 (`tuple`) or 3 (`list`), and it runs natively to the same answers; every
++  refusal above; `dict_probe0_str_inline` told `dict` and told `frozendict` answers as untold over 128 keys.
++- `paal/hir/tests/test_site_types.py`: what the lowering tells each probe, for a `dict` and a `frozendict` with str
++  and with int keys, and `Ord` with and without a known type - each then run against the interpreter on the types
++  it was compiled for and on the ones it was not (the other dict type, a dict subclass that overrides the methods,
++  missing keys, things that are not keys; `bytes` for `str`, empty and two-character strings, an int).
++
++## 3. What it does
++
++### To the code
++
++`./python x/llpyfacts.py` (tables 3 and 4; amd64 instructions - arm64's are beside them in the output):
++
++| | not told | told |
++|---|---|---|
++| `d[k]`, the whole compiled function, exact `dict` | 321 | 316 |
++| `d[k]`, the whole compiled function, `frozendict` | 320 | 209 |
++| `dict_probe0_str_inline`: `dict` / `frozendict` | 199 / 198 | 194 / 85 |
++| `dict_probe0_gen_inline`: `dict` / `frozendict` | 246 / 245 | 241 / 123 |
++| `dict_probe0_contains_str_inline`: `dict` / `frozendict` | 131 / 130 | 126 / 67 |
++| `dict_probe0_contains_gen_inline`: `dict` / `frozendict` | 178 / 177 | 173 / 105 |
++| `ord_fast_inline`: `str` / `bytes` | 55 / 55 | 40 / 15 |
++
++A `frozendict`'s probe loses more than half of itself - everything a `dict` another thread may be writing needs.
++An exact `dict`'s loses the one question "or is it a frozendict".
++
++### To the instructions and the time of a lookup
++
++Small loops over the instructions concerned, each key found at its first probe (`x/sitetypes.py`, at `edbb983`):
++
++    taskset -c 3-5,27 ./python x/sitetypes.py steps                      # one call single-stepped: exact
++    taskset -c 3-5,27 ./python x/sitetypes.py time --repeat 3 --pads 8   # and --pads 4, an earlier run
++
++Instructions: generated code's, a trip of the loop (the list's iteration, the guards, the lookup, the add). Time:
++told over not told - the geometric mean, over 8 (and 4) layouts of the loop, of the ratio of the medians of three
++processes a setting; in brackets the least and the greatest of the 8 layouts' ratios.
++
++| loop | instructions, not told -> told | | time, 8 layouts | 4 layouts |
++|---|---|---|---|---|
++| `frozendict`, `d[k]`, str keys | 155.31 -> 146.58 | -5.6% | 0.896 (0.876 .. 0.910) | 0.904 |
++| `frozendict`, `k in d`, str keys | 143.16 -> 128.28 | -10.4% | 0.850 (0.792 .. 0.900) | 0.854 |
++| `frozendict`, `d[k]`, int keys | 157.30 -> 146.58 | -6.8% | 0.900 (0.890 .. 0.911) | 0.894 |
++| `frozendict`, `k in d`, int keys | 142.16 -> 130.54 | -8.2% | 0.875 (0.792 .. 0.938) | 0.862 |
++| `dict`, `d[k]`, str keys | 172.31 -> 168.31 | -2.3% | 0.910 (0.881 .. 0.931) | 0.907 |
++| `dict`, `k in d`, str keys | 160.16 -> 156.16 | -2.5% | 0.872 (0.816 .. 0.920) | 0.868 |
++| `dict`, `d[k]`, int keys | 174.30 -> 170.30 | -2.3% | 0.963 (0.928 .. 1.000) | 0.966 |
++| `dict`, `k in d`, int keys | 159.16 -> 155.16 | -2.5% | 0.945 (0.914 .. 0.996) | 0.969 |
++| `ord(c)`, `c` an item of a str | 73.07 -> 69.07 | -5.5% | 0.981 (0.828 .. 1.054) | 0.934 |
++
++The exact `dict` loses four instructions a lookup (the test's three and a jump) and, with str keys, 9 to 13% of its
++time - in every one of the twelve layouts, and far more than four instructions in 170 account for. Why is not
++known: this container gives no hardware counters (`perf_event_open`: not permitted). `ord`'s 2% is inside what
++its layouts differ by.
++
++### To the real programs
++
++`taskset -c 3-5,27 ./python x/sitetypes.py sites` - of the helpers hir's lowering inlines, how many are told
++something (any commit from `edbb983`):
++
++| program | helpers inlined | told | which |
++|---|---|---|---|
++| http_ping | 172 | 30 | every one a probe of an exact `dict` |
++| marshal | 188 | 25 | the same |
++| json_stream | 100 | 1 | the same |
++| sql_render | 108 | 12 | the same |
++
++No `frozendict` and no `ord` of a known type in any of the four: what the real suite gets is the four
++instructions, at 1 to 30 sites.
++
++`taskset -c 3-5,27 ./python x/hirvary.py http_ping,marshal,json_stream,sql_render --foot
++was=hir.lowering.builtins:SITE_TYPES=False now=` at `edbb983`, one process a variant:
++
++| program | ms a call, not told -> told | | instructions a request | generated code's |
++|---|---|---|---|---|
++| http_ping | 5.389 -> 5.276 | 0.979x | 729439 -> 724979 | 295095 -> 295001 |
++| marshal | 1.750 -> 1.750 | 1.000x | 286604 -> 286104 | 114686 -> 114206 |
++| json_stream | 2.856 -> 2.926 | 1.024x | 10122381 -> 10163953 | 4664946 -> 4663152 |
++| sql_render | 1.841 -> 1.829 | 0.993x | 780219 -> 791600 | 343928 -> 346469 |
++
++Nothing here is a difference: one process a variant says nothing under 2.7% of time (docs/81), and sql_render's
++request steps at either 780 or 792 thousand instructions from one process to the next whatever the setting (told,
++both: 780145 and 791824 in two runs of the stepping `x/hirfootup.py sql_render` does first). Six processes a variant
++(`--jobs 6 --repeat 6`, the form DEVELOPING.md gives) was not run: it needs more than the four CPUs this block was
++kept to.
++
++## 4. Reading
++
++- **The idea holds, and it was cheap.** What the helper needed was not a pass or a smarter backend but one more
++  kind of constant: a read of memory whose answer the site already has. The compiler's folding did the rest.
++- **It pays by what the type decides.** Where a type selects a large arm - a `frozendict` needs none of a `dict`'s
++  ownership and locking, a `bytes` none of a str's kinds - the helper halves and the loop gains 10 to 15%. Where it
++  only spares a test - an exact `dict` - it is four instructions.
++- **The real suite has only the second kind today**, and so shows nothing. There was less to tell than the idea
++  suggests because hir already specializes above llpy: its instructions carry their types (`DictItem.frozen`,
++  `Item`'s kinds) and pick a helper written for one type, so only 8 of the 24 inlined helpers look at a type at
++  all.
++- **So its use is mostly ahead of it**: a helper can now be written once with its arms and told at the site,
++  instead of once a type by hand; and the same table can hold any "this load yields this constant" fact, not only
++  `ob_type`.
++
++## 5. Found on the way
++
++1. **The first timing of this said the opposite for exact dicts** (told 5 to 8% slower), and was wrong three ways
++   at once. The processes ran wherever the four CPUs' scheduler put them; the governor here is `schedutil`, and a
++   CPU that has been idle runs at 2.2 GHz of its 3.8 for a while, so the same loop read 2.7 ms or 1.4 ms by the
++   process; and each setting had one layout of its loop, when the two settings never have the same one.
++   `x/sitetypes.py time` keeps the timed thread to one CPU, runs the loop 0.3 s before timing it, and times each
++   loop at several offsets. One layout still reads as it likes (`ord`: 0.83 and 1.05 among eight).
++2. **A request single-stepped after `shutdown_runtime()` is not the request a single-threaded program runs.**
++   `x/hirvary.py --foot`, `x/hirdiff.py`, `x/hirlines.py`, `x/hirowners.py` and `x/hirperf.py` stop the compile
++   threads before they measure (DEVELOPING.md says to). Shutting down also clears `paal_st_head`
++   (`paal/_rt/rt.cc`), and with it every "this process has one thread" test in generated code - the dict, set and
++   list fast paths of `paal/llpy`, hir's loops - which then take their longer ways. `taskset -c 3-5,27 ./python
++   x/hirfootup.py` steps one request both ways:
++
++   | program | shut down: instructions (generated code's) | session up | |
++   |---|---|---|---|
++   | http_ping | 724966 (295168) | 688553 (263108) | +5.3% (+12.2%) |
++   | marshal | 291364 (117080) | 271965 (106464) | +7.1% (+10.0%) |
++   | sql_render | 780145 (343775) | 778868 (333035) | +0.2% (+3.2%) |
++
++   So what those five tools step or count is the request of a program with other threads. Two variants compared
++   with them are compared like for like; a change to the one-thread paths they do not see at all, and their
++   absolute numbers are up to 7% high (generated code's, up to 12%) for a program with one thread.
++   `footprint.measure` forks before `prepare()` runs, so the session can stay up while it steps: `x/sitetypes.py
++   steps` and `x/hirfootup.py` leave it up. The five tools were left as they are: what they measure is the owner's
++   to change.
++3. **A worktree has `ref/cpython` empty** (a submodule), and `paal/tests/test_pin.py`'s two tests that read it skip
++   there: a snapshot's whole-tree run shows two skips more than the checkout's (169 for 167). Linking the
++   checkout's `ref/cpython` into the snapshot runs them.
++
++## 6. Not done
++
++- **Heap types**: a namedtuple, a class statement's class - the three `store_attr_*` helpers read one. They need
++  what the type guards have for such classes (a version, a watch), not an address that is good for ever. Left out
++  on the owner's word.
++- **The key's type by the same channel.** `dict_probe0_gen_inline` and its `contains` twin take `is_int`, a
++  constant flag the lowering computes from the key's type; told the key's type instead (`exact`), the helper
++  could ask `PyObj(key).ob_type` itself and the flag would go. Prepared (a script that makes the edit, the
++  generated code of 24 configurations to compare against), not applied: by construction it changes no code.
++- **One helper for several types.** Nothing was merged: `tuple_item_inline` and `list_item_fast_inline`, the str
++  and the generic probes stay separate functions.
++- **Other facts.** Only `ob_type`. A length, a field known not to be null, "this dict is this thread's own" would
++  go through the same table.
++- **Types on other instructions.** Only `Ord` got a `kind` from the guard pass: no other inlined helper reads a
++  builtin's type today (the census).
++- **Stubs** (called, not inlined) are untouched; `spec` already makes them by kind.
++- **The backend** - `load_opt` before `gvn`, the pointer untagged again for every instruction - is as it was: with
++  the site telling, nothing here depends on it.
++- **arm64**: the helpers told are compiled and assembled for arm64 (table 4; the cross-architecture tests) and
++  were run on amd64 only.
++- **Why the exact-dict str loops gain a tenth** (section 3): needs counters.
++- **The real programs, six processes a variant**, and anything on more than four CPUs.
++
++## 7. What was run
++
++At `edbb983` (with the switch on, the code generated is the same as at this commit):
++
++    make fix; make check                                                     # clean
++    ./python -m pytest -n 32 paal                                            # 3966 passed, 169 skipped, 8 xfailed
++    ./python -m pytest paal/tests --engine hir -q -n 32                      # 497 passed, 2 skipped
++    ./python -m pytest paal/hir/tests/test_site_types.py paal/hir/tests/test_frozendict_and_sentinel.py \
++        paal/hir/tests/test_builtin_calls.py --hir-refs 8                    # 22 passed
++
++At this commit, from a snapshot with `ref/cpython` linked in:
++
++@@VALIDATION@@
++
++The measurements:
++
++    ./python x/llpyfacts.py                                    # sections 1 and 3: tables 0 to 4 (any commit from edbb983;
++                                                               #   table 3's "not told" rows need edbb983)
++    taskset -c 3-5,27 ./python x/sitetypes.py steps            # at edbb983
++    taskset -c 3-5,27 ./python x/sitetypes.py time --repeat 3 --pads 8       # at edbb983; 15 minutes
++    taskset -c 3-5,27 ./python x/sitetypes.py sites            # any commit from edbb983
++    taskset -c 3-5,27 ./python x/hirvary.py http_ping,marshal,json_stream,sql_render --foot \
++        was=hir.lowering.builtins:SITE_TYPES=False now=        # at edbb983
++    taskset -c 3-5,27 ./python x/hirfootup.py                  # section 5
 diff --git a/paal/hir/ir/ops.py b/paal/hir/ir/ops.py
-index a53a570..383eaf2 100644
+index a53a570..355d1e6 100644
 --- a/paal/hir/ir/ops.py
 +++ b/paal/hir/ir/ops.py
-@@ -759,13 +759,21 @@ class FloatAbs(Op):
+@@ -759,13 +759,22 @@ class FloatAbs(Op):
  
  @dc.dataclass(eq=False, kw_only=True)
  class Ord(Op):
@@ -10,7 +283,8 @@ index a53a570..383eaf2 100644
 +    """
 +    Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss. `kind`: which
 +    of the two `args[0]` is exactly, where the graph has it (a guard before, how the value was made) - the code then
-+    does not look.
++    does not look. It stands on that guard as a guard taken out for being a repeat stands on the first: by coming
++    after it. No pass moves an `Ord` (hoisting names the instructions it moves); one that would has `kind` to drop.
 +    """
  
 +    kind: type | None = None
@@ -26,35 +300,28 @@ index a53a570..383eaf2 100644
  @dc.dataclass(eq=False, kw_only=True)
  class Chr(Op):
 diff --git a/paal/hir/lowering/builtins.py b/paal/hir/lowering/builtins.py
-index c847322..42bbdd9 100644
+index c847322..c9df99c 100644
 --- a/paal/hir/lowering/builtins.py
 +++ b/paal/hir/lowering/builtins.py
-@@ -123,6 +123,24 @@ _LONG = _rt.get_long_layout()
+@@ -123,6 +123,17 @@ _LONG = _rt.get_long_layout()
  _LL = _rt.get_ll_layout()
  
  
-+# A switch for one measurement (`x/hirvary.py ... was=paal.hir.lowering.builtins:SITE_TYPES=False now=`), taken out
-+# after it: whether an inlined helper is told what the graph knows of the types of the objects it is handed.
-+SITE_TYPES = True
-+
-+
 +def _exact(**types: type | None) -> dict[str, type] | None:
 +    """
 +    `emit_inline`'s `exact`: the helper's parameters whose objects are exactly of a type the graph has established -
 +    by the instruction's own contract (`DictItem`: a dict, or a frozendict where `frozen`) or by what a pass wrote on
 +    it (`Ord.kind`). The helper is then compiled knowing it: its own look at `ob_type`, and whatever only another
-+    type would need, is not emitted.
++    type would need, is not emitted (docs/102).
 +    """
 +
-+    if not SITE_TYPES:
-+        return None
 +    return {name: cls for name, cls in types.items() if cls is not None} or None
 +
 +
  def _deque_len_call(e: Emitter, obj: MirValue) -> MirValue:
      b = e.b
      seq_methods = b.load(MirConst(id(collections.deque) + _LL['type_as_sequence_offset']), ty=Ty.L)
-@@ -710,12 +728,15 @@ def _inline_dict_hash(
+@@ -710,12 +721,15 @@ def _inline_dict_hash(
  
  def _emit_dict_probe0_ref(
          e: Emitter,
@@ -70,7 +337,7 @@ index c847322..42bbdd9 100644
      if is_str:
          return check.not_none(emit_inline(
              _ll_dict_probe0_str_inline,
-@@ -729,6 +750,7 @@ def _emit_dict_probe0_ref(
+@@ -729,6 +743,7 @@ def _emit_dict_probe0_ref(
              ],
              arch=e.arch,
              label_prefix=e.cont(),
@@ -78,7 +345,7 @@ index c847322..42bbdd9 100644
          ))
  
      return check.not_none(emit_inline(
-@@ -744,17 +766,21 @@ def _emit_dict_probe0_ref(
+@@ -744,17 +759,21 @@ def _emit_dict_probe0_ref(
          ],
          arch=e.arch,
          label_prefix=e.cont(),
@@ -100,7 +367,7 @@ index c847322..42bbdd9 100644
      if is_str:
          return check.not_none(emit_inline(
              _ll_dict_probe0_contains_str_inline,
-@@ -768,6 +794,7 @@ def _emit_dict_probe0_contains(
+@@ -768,6 +787,7 @@ def _emit_dict_probe0_contains(
              ],
              arch=e.arch,
              label_prefix=e.cont(),
@@ -108,7 +375,7 @@ index c847322..42bbdd9 100644
          ))
  
      return check.not_none(emit_inline(
-@@ -783,6 +810,7 @@ def _emit_dict_probe0_contains(
+@@ -783,6 +803,7 @@ def _emit_dict_probe0_contains(
          ],
          arch=e.arch,
          label_prefix=e.cont(),
@@ -116,7 +383,7 @@ index c847322..42bbdd9 100644
      ))
  
  
-@@ -796,7 +824,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
+@@ -796,7 +817,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
  
      if op.landing is not None:
          if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
@@ -125,7 +392,7 @@ index c847322..42bbdd9 100644
              fast_sr = b.sr_steal(fast)
              fast_blk = check.not_none(b.cur_block).label
              not_hit, slow, absent, done = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True), e.cont()
-@@ -858,7 +886,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
+@@ -858,7 +879,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
          return b.sr_steal(item)
  
      if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
@@ -134,7 +401,7 @@ index c847322..42bbdd9 100644
          fast_sr = b.sr_steal(fast)
          fast_blk = check.not_none(b.cur_block).label
          done, slow = e.cont(), e.cont(cold=True)
-@@ -918,7 +946,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
+@@ -918,7 +939,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
      kh = _const_key_hash(e, op.args[1])
  
      if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
@@ -143,7 +410,7 @@ index c847322..42bbdd9 100644
          fast_sr = b.sr_steal(fast)
          fast_blk = check.not_none(b.cur_block).label
          not_hit, miss, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-@@ -1162,7 +1190,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
+@@ -1162,7 +1183,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
      elif op.kind in (dict, frozendict):
          kh = _const_key_hash(e, needle_v)
          if e.inline_fast and (ih := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None:
@@ -152,7 +419,7 @@ index c847322..42bbdd9 100644
              fast_blk = check.not_none(b.cur_block).label
              done, slow = e.cont(), e.cont(cold=True)
              b.jnz(b.cmp('csgew', fast_rc, 0, ty=Ty.W), done, slow)
-@@ -1863,6 +1891,7 @@ def _ord(e: Emitter, op: Ord) -> MirValue | None:
+@@ -1863,6 +1884,7 @@ def _ord(e: Emitter, op: Ord) -> MirValue | None:
          [(e.obj(op.args[0]), _LL_MTYPES['ptr'])],
          arch=e.arch,
          label_prefix=e.cont(),
@@ -358,7 +625,7 @@ index 0000000..4287b03
 +    ns = _fresh(_ORD_SRC)
 +    check(ns['after_guard'], [(b'b',), (b'c',)], [('b',), (b'',), (b'bc',), (7,), (b'a',)])
 diff --git a/paal/llpy/compiler.py b/paal/llpy/compiler.py
-index 68e22cf..27ca995 100644
+index 68e22cf..d39bcaf 100644
 --- a/paal/llpy/compiler.py
 +++ b/paal/llpy/compiler.py
 @@ -16,6 +16,7 @@ import types
@@ -422,7 +689,7 @@ index 68e22cf..27ca995 100644
              addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
              return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op), fld.mtype)
  
-@@ -1688,16 +1721,27 @@ class _Compiler:
+@@ -1688,16 +1721,28 @@ class _Compiler:
              ns: dict[str, ta.Any],
              args: ta.Sequence[tuple[Value, MType]],
              spec_keys: set[str],
@@ -437,12 +704,14 @@ index 68e22cf..27ca995 100644
          for p, (av, amt) in zip(rt_params, args):
              pmt = self._resolve_mtype(p.annotation, ns)
              cv = av.value if isinstance(av, Const) else None
-             self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
+-            self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
++            pv = self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
 +            if (cls := exact_left.pop(p.arg, None)) is not None:
 +                if pmt is not _PTR and pmt.struct is None:
 +                    raise TypeError(f'{fn.__name__}: `exact` is of an object, and {p.arg!r} is a {pmt.name}')
 +                tp = exact_type_addr(cls)
-+                if self._exact.setdefault(av, tp) != tp:
++                # (by the parameter's own value - what its reads go through, whatever the cast made of the argument)
++                if self._exact.setdefault(pv.v, tp) != tp:
 +                    raise TypeError(f'{fn.__name__}: {p.arg!r} is said to be exactly of two types')
 +
 +        if exact_left:
@@ -450,7 +719,7 @@ index 68e22cf..27ca995 100644
  
          declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
          ctx = _FnCtx(ret_mt=ret_mt, inline_exit=exit_lbl, inline_returns=[], ns=ns, declared=declared)
-@@ -1774,8 +1818,19 @@ def emit_inline(
+@@ -1774,8 +1819,19 @@ def emit_inline(
          arch: str | None = None,
          label_prefix: str = 'inl',
          stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
@@ -471,7 +740,7 @@ index 68e22cf..27ca995 100644
  
      fn_obj = check.isinstance(fn, types.FunctionType)
      fdef = _parse_inline_fn(fn_obj)
-@@ -1784,7 +1839,7 @@ def emit_inline(
+@@ -1784,7 +1840,7 @@ def emit_inline(
          ns.update(spec)
      a = arch or get_native_target().arch
      cc = _Compiler(b, syms, arch=a, label_prefix=label_prefix, alloc_block=b.fn.blocks[0], stub_resolver=stub_resolver)
@@ -662,19 +931,98 @@ index b11aa4d..3a3ddf3 100644
 +
 +        assert (found > 0) == (kind is frozendict)
 +        del m0, m1
+diff --git a/x/hirfootup.py b/x/hirfootup.py
+new file mode 100644
+index 0000000..a941a43
+--- /dev/null
++++ b/x/hirfootup.py
+@@ -0,0 +1,72 @@
++"""hirfootup.py [PROGRAM ...] : one request single-stepped with the JIT session up, and after `shutdown_runtime()`.
++
++The tools that step a request (x/hirvary.py --foot, x/hirdiff.py, x/hirlines.py, x/hirowners.py) and the one that
++counts its cycles (x/hirperf.py) stop the compile threads first. Shutting the runtime down also clears what tells
++generated code that the process has one thread of its own (`paal_st_head`, `paal/_rt/rt.cc`): from then on every
++test of it fails - in the dict, set and list fast paths of `paal/llpy`, in hir's loops - and the code takes its
++longer ways (ownership by reference counts; for a dict others hold references to, the call). So what those tools
++step is the request of a program with other threads: more instructions, most of them in generated code, than the
++one a single-threaded program runs (docs/102, section 5).
++
++    taskset -c 3-5,27 ./python x/hirfootup.py                  # http_ping marshal sql_render
++    taskset -c 3-5,27 ./python x/hirfootup.py json_stream      # (ten million instructions: minutes)
++
++Each line: a process of its own that warms the program up under the hir engine as x/hirvary.py --foot does, then
++steps one request (paal.tools.footprint) - its instructions, those in generated code, the 64-byte lines it ran from,
++and the C functions that ran the most.
++"""
++import json
++import subprocess
++import sys
++
++
++def one(program: str, shut: bool) -> None:
++    from paal.tools import bench
++    from paal.tools import footprint
++
++    def prepare():
++        import gc
++
++        import paal
++        from paal.runtime import shutdown_runtime
++        from paal.testing import wait_jit_idle
++
++        src, arg = bench.SUITES['real'][program]
++        fn, a = bench._make(src, arg)
++        paal.install(threshold=20, compile_workers=4, engine='hir')
++        for _ in range(30):
++            for _ in range(5):
++                fn(a)
++            wait_jit_idle(timeout=120.0)
++        for _ in range(20):
++            fn(1)
++        wait_jit_idle(timeout=120.0)
++        if shut:
++            shutdown_runtime()
++        gc.collect()
++        for _ in range(3):
++            fn(1)
++        return lambda: fn(1)
++
++    fp = footprint.measure(prepare)
++    gen = fp.region('generated code')
++    top = [(c.name, c.instructions) for c in fp.c_functions[:4]]
++    print('JSON ' + json.dumps(dict(all=fp.instructions, gen=gen.instructions, lines=fp.lines, top=top)), flush=True)
++
++
++def main() -> None:
++    args = sys.argv[1:]
++    if args[:1] == ['--one']:
++        one(args[1], args[2] == 'shut')
++        return
++    for program in args or ['http_ping', 'marshal', 'sql_render']:
++        for state in ('shut', 'up'):
++            proc = subprocess.run(
++                [sys.executable, __file__, '--one', program, state], stdout=subprocess.PIPE, check=True, text=True)
++            r = json.loads([line for line in proc.stdout.splitlines() if line.startswith('JSON ')][-1][5:])
++            print(f'{program:12} runtime {state:4}: {r["all"]:9d} instructions, {r["gen"]:9d} in generated code, '
++                  f'{r["lines"]:6d} lines; in C, most: {", ".join(f"{n} {i}" for n, i in r["top"])}', flush=True)
++
++
++if __name__ == '__main__':
++    main()
 diff --git a/x/llpyfacts.py b/x/llpyfacts.py
 new file mode 100644
-index 0000000..061513d
+index 0000000..2ef9c2c
 --- /dev/null
 +++ b/x/llpyfacts.py
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,394 @@
 +"""
 +What an inlined `paal/llpy` helper is told about its inline site, and what becomes of what it is not told (docs/102).
 +
 +    ./python x/llpyfacts.py            # every table, amd64 and arm64
 +    ./python x/llpyfacts.py --real     # only the part that compiles real functions with the hir engine
 +
-+Four questions, one table each:
++A census first (0.): the stubs made from one source by `spec`, and the helpers hir's lowering inlines that read an
++`ob_type` - their own parameter's or, through a helper they inline, anything's. Then four questions, a table each:
 +
 + 1. Does the llpy compiler remove branches on what the site passes as a constant (a MIR `Const` argument, `spec=`)?
 + 2. A helper that reads `ob_type` out of its argument and dispatches on it, inlined after a guard of that type: does
@@ -690,27 +1038,31 @@ index 0000000..061513d
 +Sizes are of the code qbe makes for a function holding only the guard (where one is named) and the helper.
 +"""
 +import ast
-+import ctypes
++import importlib
 +import json
 +import os
++import pathlib
++import pkgutil
 +import re
 +import sys
 +import tempfile
-+import threading
++import types
 +import typing as ta
 +
++import paal.llpy as llpy_pkg
 +from paal import _rt
 +from paal.cpy.pipeline import legalize
 +from paal.llpy import compiler as llc
++from paal.llpy.builtins import ord_fast_inline
 +from paal.llpy.layouts import PyList
 +from paal.llpy.layouts import PyObj
 +from paal.llpy.layouts import PyTuple
-+from paal.llpy.builtins import ord_fast_inline
 +from paal.llpy.mappings import dict_probe0_contains_gen_inline
 +from paal.llpy.mappings import dict_probe0_contains_str_inline
 +from paal.llpy.mappings import dict_probe0_gen_inline
 +from paal.llpy.mappings import dict_probe0_str_inline
 +from paal.llpy.seqs import tuple_item_inline
++from paal.llpy.stubs import ensure_loaded
 +from paal.llpy.types import MTYPES
 +from paal.llpy.types import NULL
 +from paal.llpy.types import cpy
@@ -841,6 +1193,52 @@ index 0000000..061513d
 +
 +def _probe_args(b: FunctionBuilder, obj: Value) -> list[tuple[Value, ta.Any]]:
 +    return [(obj, P), (b.param('key'), P), (b.param('h'), I), (b.param('tid'), U)]
++
++
++def _inlined_closure(fn: ta.Any, seen: dict[str, int] | None = None) -> dict[str, int]:
++    """`fn` and the `@mir_inline` helpers it inlines, each with the reads of an `ob_type` in its own source."""
++
++    seen = {} if seen is None else seen
++    if fn.__name__ in seen:
++        return seen
++    fdef = llc._parse_inline_fn(fn)  # noqa: SLF001
++    seen[fn.__name__] = sum(isinstance(n, ast.Attribute) and n.attr == 'ob_type' for n in ast.walk(fdef))
++    for node in ast.walk(fdef):
++        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
++            callee = fn.__globals__.get(node.func.id)
++            if isinstance(callee, types.FunctionType) and callee.__dict__.get('_ll_kind') == 'inline':
++                _inlined_closure(callee, seen)
++    return seen
++
++
++def table_census() -> None:
++    print('0. Census:')
++    reg = ensure_loaded()
++    names = reg.names()
++    cloned = [n for n in names if reg.get_def(n)[1]]
++    sources = {reg.get_def(n)[0].__name__ for n in cloned}
++    print(f'  {len(names)} registered stubs, {len(cloned)} of them one of {len(sources)} functions compiled for a '
++          f'`spec` (keys: {", ".join(sorted({k for n in cloned for k in reg.get_def(n)[1] or ()}))})')
++
++    inline: dict[str, ta.Any] = {}
++    for m in pkgutil.iter_modules(llpy_pkg.__path__):
++        if m.name != 'tests':
++            mod = importlib.import_module(f'paal.llpy.{m.name}')
++            for v in vars(mod).values():
++                if isinstance(v, types.FunctionType) and v.__dict__.get('_ll_kind') == 'inline' and \
++                        v.__module__ == mod.__name__:
++                    inline[v.__name__] = v
++    hir_src = '\n'.join(
++        f.read_text() for f in (pathlib.Path(llpy_pkg.__path__[0]).parent / 'hir').rglob('*.py')
++        if 'tests' not in f.parts
++    )
++    used = sorted(n for n in inline if re.search(rf'\b{re.escape(n)}\b', hir_src))
++    print(f'  {len(inline)} `@mir_inline` functions, {len(used)} of them named in paal/hir (inlined by its lowering); '
++          f'those whose inlined code reads an `ob_type`:')
++    for n in used:
++        reads = {k: v for k, v in _inlined_closure(inline[n]).items() if v}
++        if reads:
++            print(f'    {n}: ' + ', '.join(f'{v} in {k}' for k, v in sorted(reads.items())))
 +
 +
 +def table_constants(archs: ta.Sequence[str]) -> None:
@@ -993,13 +1391,15 @@ index 0000000..061513d
 +        tests = ['dict' if str(id(dict)) in ln else 'frozendict' for ln in body if type_pat.search(ln)]
 +        ops = [ln.strip().split('  @')[0] for ln in graph.splitlines() if 'GuardType' in ln or 'Dict' in ln]
 +        il = sum(1 for ln in body if ln.startswith('\t') and not ln.strip().startswith('#'))
-+        print(f'  {name[:-3]:13} {label:9} {il:4d} IL instructions, {_asm_insts(qbe_to_asm(chr(10).join(body) + chr(10), arch)):4d} '
-+              f'{arch} instructions; tests of the dict\'s type against: {", ".join(tests)}   [{" / ".join(ops)}]')
++        asm = _asm_insts(qbe_to_asm('\n'.join(body) + '\n', arch))
++        print(f'  {name[:-3]:13} {label:9} {il:4d} IL instructions, {asm:4d} {arch} instructions; '
++              f'tests of the dict\'s type against: {", ".join(tests)}   [{" / ".join(ops)}]')
 +
 +
 +def _main() -> None:
 +    archs = ('amd64', 'arm64')
 +    if '--real' not in sys.argv:
++        table_census()
 +        table_constants(archs)
 +        table_backend(archs)
 +    table_real()
@@ -1011,33 +1411,44 @@ index 0000000..061513d
 +    _main()
 diff --git a/x/sitetypes.py b/x/sitetypes.py
 new file mode 100644
-index 0000000..813e10d
+index 0000000..1b57c2c
 --- /dev/null
 +++ b/x/sitetypes.py
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,295 @@
 +"""
 +What it changes to tell an inlined `paal/llpy` helper the types the graph knows (docs/102) - with the switch that
 +turns the telling off, `paal.hir.lowering.builtins.SITE_TYPES`, at the commit that has it.
 +
-+    taskset -c 3-5,27 ./python x/sitetypes.py time [--repeat 5]       # small loops, timed told and not told
-+    taskset -c 3-5,27 ./python x/sitetypes.py sites [program ...]     # the real programs: the helpers they inline
++    taskset -c 3-5,27 ./python x/sitetypes.py time [--repeat 3] [--pads 4]   # small loops, timed told and not
++    taskset -c 3-5,27 ./python x/sitetypes.py steps                           # ... and their instructions, exactly
++    taskset -c 3-5,27 ./python x/sitetypes.py sites [program ...]             # the real programs' inlined helpers
 +
-+`time`: loops over the instructions whose helpers are told something - a dict's and a frozendict's `d[k]` and
-+`k in d` with str and int keys, `ord(c)` of a str known to be one - each compiled by the hir engine with the switch
-+off (`was`) and on (`now`). (`d.get(k)` is inlined by the same code as `d[k]`; in a loop this small the graph's own
-+passes take it out - hoisted where the key is a constant, forwarded from a `d[k]` beside it - so it is not timed.)
-+A process a setting, the two taking turns, `--repeat` of each: in each the least of several rounds of one call of
-+a workload, and the medians of those beside each other, with the bytes of the workload's compiled function. Keys
-+are picked so that each is found at its first probe: what is timed is the inlined code, not the call it falls back
-+on.
++The loops are over the instructions whose helpers are told something: a dict's and a frozendict's `d[k]` and
++`k in d` with str and int keys, `ord(c)` of a str known to be one. (`d.get(k)` is inlined by the same code as
++`d[k]`; in a loop this small the graph's own passes take it out - hoisted where the key is a constant, forwarded from
++a `d[k]` beside it - so it is not timed.) Keys are picked so that each is found at its first probe: what runs is
++the inlined code, not the call it falls back on. `was`: compiled by the hir engine with the switch off; `now`: on.
++
++`time`: a process a setting, the two taking turns, `--repeat` of each. In each, every loop is compiled `--pads`
++times over, with 0, 1, 2 ... tests of nothing before it - the same code some bytes further along, a layout of its
++own: one layout says how that layout runs, and the two settings never have the same one (the helper told is
++shorter). A loop is timed by a thread kept to one CPU, after 0.3 s of running it (the clock of a CPU that has
++been idle is its lowest: 2.2 GHz for 3.8 here), as the least of 40 calls. Printed: for each layout the median of
++the processes, `was` and `now`, and the geometric mean of their ratios over the layouts.
++
++`steps`: one call of each loop single-stepped (paal.tools.footprint) - the instructions it runs, in all and in
++generated code, and the 64-byte lines of generated code it runs from. Exact; a machine's load does not move it.
++(The JIT session stays up while it is stepped, as it is while the loops are timed.)
 +
 +`sites`: one process a program of the `real` suite (the four unless named), run until it is compiled, counting
 +every helper the lowering inlined and whether it was told a type.
 +
-+Both keep to the CPUs they are started on (`taskset`), compile threads and all.
++All keep to the CPUs they are started on (`taskset`), compile threads and all.
 +"""
 +import collections
 +import json
++import math
++import os
 +import statistics
 +import subprocess
 +import sys
@@ -1050,13 +1461,6 @@ index 0000000..813e10d
 +    for _ in range(n):
 +        for k in keys:
 +            t += d[k]
-+    return t
-+
-+def get(d, keys, n):
-+    t = 0
-+    for _ in range(n):
-+        for k in keys:
-+            t += d.get(k)
 +    return t
 +
 +def has(d, keys, n):
@@ -1077,6 +1481,7 @@ index 0000000..813e10d
 +'''
 +
 +_N = 20_000
++_STEPPED_N = 250
 +
 +
 +def _first_probe_keys(count: int = 8) -> list[str]:
@@ -1107,7 +1512,28 @@ index 0000000..813e10d
 +    return out
 +
 +
-+def one_time(setting: str) -> None:
++def _compiled(name: str, op: str, args: tuple, pad: int = 0):
++    """The workload's function, of code of its own, run until the optimizing tier's code for it is attached."""
++
++    from paal import get_compiled_metadata
++    from paal.testing import wait_jit_idle
++
++    # (`pad` tests that never hold, before the loop: the same loop, `pad` compares further along)
++    tests = ''.join(f'    if n == -{k + 1}:\n        return -1\n' for k in range(pad))
++    ns: dict = {}
++    exec(compile(_SRC.replace('    t = 0\n', tests + '    t = 0\n'), f'<{name} {pad}>', 'exec'), ns)
++    fn = ns[op]
++    small = (*args[:-1], 40)
++    want = fn(*small)
++    for _ in range(60):
++        assert fn(*small) == want
++        wait_jit_idle(timeout=120.0)
++    md = get_compiled_metadata(fn)
++    assert md is not None and md.get('tier') == 'optimizing', (name, md and md.get('tier'))
++    return fn
++
++
++def one_time(setting: str, pads: int) -> None:
 +    import paal
 +    from paal import get_compiled_metadata
 +    from paal.hir.lowering import builtins as lowering_builtins
@@ -1115,28 +1541,62 @@ index 0000000..813e10d
 +
 +    lowering_builtins.SITE_TYPES = setting == 'now'
 +    paal.install(threshold=20, compile_workers=4, engine='hir')
++    cpus = sorted(os.sched_getaffinity(0))
 +    out: dict = {}
 +    for name, (op, args) in _workloads().items():
-+        ns: dict = {}
-+        exec(compile(_SRC, f'<{name}>', 'exec'), ns)  # (code of its own for every workload: its own profile)
-+        fn = ns[op]
-+        small = (*args[:-1], 40)
-+        want = fn(*small)
-+        for _ in range(80):
-+            assert fn(*small) == want
-+            wait_jit_idle(timeout=120.0)
-+        md = get_compiled_metadata(fn)
-+        assert md is not None and md.get('tier') == 'optimizing', (name, md and md.get('tier'))
-+        fn(*args)
-+        wait_jit_idle(timeout=120.0)
-+        best = None
-+        for _ in range(15):
-+            t0 = time.perf_counter_ns()
++        for pad in range(pads):
++            fn = _compiled(name, op, args, pad)
 +            fn(*args)
-+            dt = time.perf_counter_ns() - t0
-+            best = dt if best is None or dt < best else best
-+        md = get_compiled_metadata(fn)
-+        out[name] = {'ns': best, 'bytes': md['code_bytes'], 'tier': md.get('tier')}
++            wait_jit_idle(timeout=120.0)
++            os.sched_setaffinity(0, {cpus[len(cpus) // 2]})  # (this thread only: the compile threads keep theirs)
++            try:
++                end = time.perf_counter() + 0.3
++                while time.perf_counter() < end:
++                    fn(*args)
++                best = None
++                for _ in range(40):
++                    t0 = time.perf_counter_ns()
++                    fn(*args)
++                    dt = time.perf_counter_ns() - t0
++                    best = dt if best is None or dt < best else best
++            finally:
++                os.sched_setaffinity(0, set(cpus))
++            md = get_compiled_metadata(fn)
++            assert md.get('tier') == 'optimizing'
++            out[f'{name}|{pad}'] = {'ns': best, 'bytes': md['code_bytes']}
++    print('JSON ' + json.dumps(out), flush=True)
++
++
++def one_steps(setting: str) -> None:
++    from paal.tools import footprint
++
++    out: dict = {}
++    for name, (op, args) in _workloads().items():
++        few = (*args[:-1], _STEPPED_N)
++
++        def prepare(name=name, op=op, args=args, few=few):
++            import paal
++            from paal.hir.lowering import builtins as lowering_builtins
++            from paal.testing import wait_jit_idle
++
++            lowering_builtins.SITE_TYPES = setting == 'now'
++            paal.install(threshold=20, compile_workers=4, engine='hir')
++            fn = _compiled(name, op, args)
++            for _ in range(5):
++                fn(*few)
++            wait_jit_idle(timeout=120.0)
++            # (the session is left running, its compile threads idle: shut down, the runtime no longer says "one
++            # thread", and a dict that is not this thread's alone is looked up by a call - not what is timed)
++            return lambda: fn(*few)
++
++        fp = footprint.measure(prepare)
++        gen = fp.region('generated code')
++        out[name] = {
++            'instructions': fp.instructions,
++            'generated': gen.instructions,
++            'lines': gen.lines,
++            'ops': _STEPPED_N * len(args[0] if op == 'ords' else args[1]),
++        }
 +    print('JSON ' + json.dumps(out), flush=True)
 +
 +
@@ -1178,33 +1638,59 @@ index 0000000..813e10d
 +    return json.loads([line for line in proc.stdout.splitlines() if line.startswith('JSON ')][-1][5:])
 +
 +
++def _flag(args: list[str], name: str, default: int) -> int:
++    return int(args[args.index(name) + 1]) if name in args else default
++
++
 +def main() -> None:
 +    args = sys.argv[1:]
 +    if args[:1] == ['--one-time']:
-+        one_time(args[1])
++        one_time(args[1], int(args[2]))
++        return
++    if args[:1] == ['--one-steps']:
++        one_steps(args[1])
 +        return
 +    if args[:1] == ['--one-sites']:
 +        one_sites(args[1])
 +        return
 +
++    from paal.hir.lowering import builtins as lowering_builtins
 +    from paal.tools.interpreter import interpreter_build
 +
++    if args[:1] in (['time'], ['steps']) and not hasattr(lowering_builtins, 'SITE_TYPES'):
++        raise SystemExit('`time` and `steps` set the switch `paal.hir.lowering.builtins.SITE_TYPES`: run them at the '
++                         'commit that has it (docs/102 names it)')
 +    print(interpreter_build())
 +    if args[:1] == ['time']:
-+        repeat = int(args[args.index('--repeat') + 1]) if '--repeat' in args else 5
++        repeat, pads = _flag(args, '--repeat', 3), _flag(args, '--pads', 4)
 +        runs: dict = {'was': [], 'now': []}
 +        for _ in range(repeat):
 +            for setting in ('was', 'now'):
-+                runs[setting].append(_child('--one-time', setting))
-+        print(f'ms a call, the median of {repeat} processes (and each); bytes of the compiled function')
-+        print(f'  {"":24} {"was":>8} {"now":>8} {"now/was":>8}   {"bytes was":>9} {"now":>6}')
-+        for name in runs['was'][0]:
-+            ms = {s: sorted(r[name]['ns'] / 1e6 for r in runs[s]) for s in runs}
-+            med = {s: statistics.median(ms[s]) for s in runs}
-+            size = {s: runs[s][0][name]['bytes'] for s in runs}
-+            each = '   '.join(f'{s}: ' + ' '.join(f'{t:.3f}' for t in ms[s]) for s in runs)
-+            print(f'  {name:24} {med["was"]:8.3f} {med["now"]:8.3f} {med["now"] / med["was"]:8.3f}   '
-+                  f'{size["was"]:9d} {size["now"]:6d}   {each}', flush=True)
++                runs[setting].append(_child('--one-time', setting, str(pads)))
++        print(f'ms a call: the median of {repeat} processes, for each of {pads} layouts, was/now; the geometric '
++              f'mean over the layouts of now/was; bytes of the compiled function (the first layout\'s)')
++        for name in dict.fromkeys(k.partition('|')[0] for k in runs['was'][0]):
++            ratios, cells = [], []
++            for pad in range(pads):
++                med = {s: statistics.median(r[f'{name}|{pad}']['ns'] / 1e6 for r in runs[s]) for s in runs}
++                ratios.append(med['now'] / med['was'])
++                cells.append(f'{med["was"]:.3f}/{med["now"]:.3f}')
++            geo = math.exp(sum(map(math.log, ratios)) / len(ratios))
++            size = {s: runs[s][0][f'{name}|0']['bytes'] for s in runs}
++            print(f'  {name:22} now/was {geo:5.3f}  (by layout: {" ".join(f"{r:.3f}" for r in ratios)})   '
++                  f'ms {"  ".join(cells)}   bytes {size["was"]} -> {size["now"]}', flush=True)
++        return
++
++    if args[:1] == ['steps']:
++        was, now = _child('--one-steps', 'was'), _child('--one-steps', 'now')
++        print('one call single-stepped: instructions in all and in generated code, generated instructions a lookup '
++              '(or an ord); 64-byte lines of generated code executed from')
++        for name in was:
++            w, n = was[name], now[name]
++            print(f'  {name:22} all {w["instructions"]:8d} -> {n["instructions"]:8d}   generated '
++                  f'{w["generated"]:8d} -> {n["generated"]:8d}   '
++                  f'an operation {w["generated"] / w["ops"]:6.2f} -> {n["generated"] / n["ops"]:6.2f}   '
++                  f'lines {w["lines"]:3d} -> {n["lines"]:3d}', flush=True)
 +        return
 +
 +    if args[:1] == ['sites']:
