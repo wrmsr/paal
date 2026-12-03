@@ -1,8 +1,4 @@
-"""
-Real code under the JIT (docs/48): x/http_server_ping_sync.py's per-connection path - omcore's pipeline driver,
-HTTP decoder, the ping handler, the encoder - run until the hot parts of it are compiled, every response equal to
-the interpreter's. Skipped without the omcore dev dependency.
-"""
+"""Differential checks for the real workloads and their benchmark harness."""
 import time
 
 import pytest
@@ -86,3 +82,19 @@ def test_each_column_of_a_real_program_runs_in_its_own_process(monkeypatch, caps
     out = capsys.readouterr().out
     assert '0.70x' in out
     assert 'hir measured 12 s after install - STILL COMPILING' in out
+
+
+def test_streamed_markdown_matches_whole_document() -> None:
+    pytest.importorskip('omdev.minitui.text.markdown.pdcmark')
+    from omdev.minitui.text.markdown.backends import get_markdown_stream
+    from omdev.minitui.text.markdown.backends import parse_markdown_with
+
+    from ..tools.bench_real.workloads import minitui_pdcmark
+
+    chunks = minitui_pdcmark._chunks(32 * 1024)
+    document = ''.join(chunks)
+    assert len(document.encode('ascii')) == 32 * 1024
+    assert len({len(c) for c in chunks}) > 1
+    assert chunks == minitui_pdcmark._chunks(32 * 1024)
+    expected = parse_markdown_with(get_markdown_stream('pdcmark'), document)
+    assert minitui_pdcmark.make_work()(1) == [expected]

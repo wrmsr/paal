@@ -311,7 +311,7 @@ import, its stderr is discarded, and the whole run dies (docs/84). `"after=@$S/w
 
 | | |
 | --- | --- |
-| `./python x/hirbench.py real` | the four real programs: interpreter, built-in tier, hir, hir with no hook. A column per process, ~15 min. Compare engines within one run: the interpreter's column moves 1-3% between runs. |
+| `./python x/hirbench.py real` | the real workloads from `omcore` and `omdev`. Pass workload names to select a subset. Each column runs in its own process. Compare engines within one run: the interpreter's column moves 1-3% between runs. |
 | `./python x/hirwarm.py <program> [--repeat 3] ["LABEL=@TREE;settings" ...]` | what warming up costs: cumulative seconds after 1 to 300 calls from a cold process - interpreter, built-in engine, hir (docs/84). Settled time says nothing of this |
 | `./python x/hirvary.py <program>[,...] [--foot] [--jobs 6 --repeat 6] LABEL=module:NAME=<literal> ...` | variants of the hir engine - a module attribute or an `install` argument set otherwise - each timed in a process of its own; `--foot` adds one stepped request (instructions, lines of generated code). **`--jobs 6 --repeat 6`: six processes a variant, six at a time, each kept to the cores of one last-level cache, medians printed** - ten minutes for three variants of one program. Two processes of one configuration differ by up to 4.5%; two a variant cannot show a 3% change, six can (docs/81 section 10). A variant `LABEL=@TREE;...` is run from another checkout (a `git worktree` with the built `_rt` copied in): one commit against another in one run (docs/82) |
 | `./python x/calltime.py` | calls timed in small loops (one callee, 64 callees, callees found at the call, a method of 8 classes). A microbenchmark: it cannot see what large code costs |

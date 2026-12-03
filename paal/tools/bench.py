@@ -3,15 +3,14 @@
 A benchmark harness: time hot workloads under the interpreter (ceval) and JIT tiers (hir, rote) to see where we
 actually stand. It measures the *steady-state* speed of the generated code, not compile time.
 
-    python -m paal.tools.bench [glue|glue2|game|numeric|all] [workload ...]     (default: glue)
+    python -m paal.tools.bench [glue|glue2|game|numeric|real|all] [workload ...]     (default: glue)
 
-Two suites. `glue` is the scoreboard (docs/37): ordinary object/dispatch code - attribute reads, method calls, dict
+`glue` is the scoreboard (docs/37): ordinary object/dispatch code - attribute reads, method calls, dict
 lookups, small-function call chains - which is what paal is for. `numeric` is the original set of numeric loops (docs
 24-33), kept as a regression check for the unboxing/loop-carry machinery.
 
-Each (workload, mode) runs on a FRESH code object under a FRESH install session, so JIT state never carries between
-modes. For each we warm the function to its target tier, then take the min wall-time over several rounds of a tight call
-loop (min = least noise). The table prints ns/call and the speedup vs ceval.
+The source-string suites build fresh code objects for each mode. Each column warms the function to its target tier
+and takes the minimum wall time over several rounds. The table prints ns/call and the speedup vs ceval.
 
 `real` runs each column in a process of its own (docs/59). Its programs import a library, and the library's code objects
 outlive a session: what one session compiled the next reuses as it is (rt.cc: a READY result is session-independent), so
@@ -38,6 +37,7 @@ from ..utils import dataclasses as dc
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
 from .bench_real import REAL_WORKLOADS
+from .bench_real.registry import WorkloadModule
 from .interpreter import interpreter_build
 
 
@@ -400,7 +400,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
 }
 
 
-SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
+WorkloadSource: ta.TypeAlias = str | WorkloadModule
+
+
+SUITES: dict[str, ta.Mapping[str, tuple[WorkloadSource, ta.Any]]] = {
     'glue': GLUE_WORKLOADS,
     'glue2': GLUE2_WORKLOADS,
     'game': GAME_WORKLOADS,
@@ -410,7 +413,9 @@ SUITES: dict[str, dict[str, tuple[str, ta.Any]]] = {
 }
 
 
-def _make(src: str, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]:
+def _make(src: WorkloadSource, arg: ta.Any) -> tuple[ta.Callable[[ta.Any], ta.Any], ta.Any]:
+    if isinstance(src, WorkloadModule):
+        return src.load(), arg
     ns: dict = {}
     exec(src, ns)  # noqa: S102
     if isinstance(arg, Expr):
@@ -528,7 +533,7 @@ _SETTLED_S: dict[str, float] = {}
 _STILL_COMPILING: set[str] = set()
 
 
-def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, float]:
+def _bench_ceval(workloads: ta.Mapping[str, tuple[WorkloadSource, ta.Any]]) -> dict[str, float]:
     out: dict[str, float] = {}
     for name, (src, arg) in workloads.items():
         fn, a = _make(src, arg)
@@ -541,7 +546,7 @@ def _bench_ceval(workloads: ta.Mapping[str, tuple[str, ta.Any]]) -> dict[str, fl
 
 
 def _bench_jit(
-        workloads: ta.Mapping[str, tuple[str, ta.Any]],
+        workloads: ta.Mapping[str, tuple[WorkloadSource, ta.Any]],
         kind: str | None,
         *,
         wait_s: float = 60.0,
@@ -594,7 +599,12 @@ class _Column:
     still_compiling: list[str] = dc.field(default_factory=list)         # ... those measured with the JIT not idle
 
 
-def _run_column(column: str, workloads: ta.Mapping[str, tuple[str, ta.Any]], *, own_process: bool) -> _Column:
+def _run_column(
+        column: str,
+        workloads: ta.Mapping[str, tuple[WorkloadSource, ta.Any]],
+        *,
+        own_process: bool,
+) -> _Column:
     if column == 'ceval':
         return _Column(_bench_ceval(workloads))
     if own_process:

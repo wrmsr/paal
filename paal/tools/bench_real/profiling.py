@@ -1,168 +1,4 @@
-"""
-Real code (docs/48): programs paal does not shape, run as written. The first is x/http_server_ping_sync.py - a
-synchronous HTTP server on omcore's pipeline I/O stack (a dev dependency, for these targets only: paal itself has none).
-Its workload drives the server's own pipeline over in-process socket pairs: each request is written to one end, the
-other end's driver decodes it, routes it, encodes the response and closes - the server's whole per-connection path,
-without a listening socket or another thread.
-
-    python -m paal.tools.bench real [workload ...]
-
-Empty when omcore is not installed (the suite and its test skip).
-"""
-import importlib.util
-import typing as ta
-
-
-##
-
-
-_HTTP_PING = """
-import socket
-
-from x import http_server_ping_sync as server
-
-REQUESTS = (
-    b'GET /ping HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n',
-    b'GET /nope HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n',
-    b'POST /ping HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 3\\r\\n\\r\\nabc',
-)
-
-def one(request):
-    client, conn = socket.socketpair()
-    try:
-        client.sendall(request)
-        client.shutdown(socket.SHUT_WR)
-        server.SocketSyncIoPipelineDriver(server.build_http_ping_spec(), conn).loop_until_done()
-        conn.close()
-        out = []
-        while chunk := client.recv(65536):
-            out.append(chunk)
-        return b''.join(out)
-    finally:
-        client.close()
-        conn.close()
-
-def work(n):
-    responses = []
-    for i in range(n):
-        responses.append(one(REQUESTS[i % len(REQUESTS)]))
-    return responses
-"""
-
-
-# Three more of omcore's subsystems (docs/61), each a different kind of code: marshaling is reflection-built object
-# graphs walked by type (isinstance, dispatch on classes, dataclass construction); the JSON stream package is
-# generator state machines - a lexer, a parser, a builder, a renderer, each a coroutine pipeline over the last; the
-# SQL builder and renderer are small immutable node classes, method dispatch by node type, and string assembly.
-
-_MARSHAL = """
-import dataclasses as dc
-import enum
-import typing as ta
-
-from omcore import marshal as msh
-
-class Kind(enum.Enum):
-    A = 'a'
-    B = 'b'
-
-@dc.dataclass(frozen=True)
-class Item:
-    sku: str
-    qty: int
-    price: float
-    kind: Kind = Kind.A
-    tags: ta.Sequence[str] = ()
-
-@dc.dataclass(frozen=True)
-class Order:
-    id: int
-    customer: str
-    items: ta.Sequence[Item]
-    notes: ta.Optional[str] = None
-    meta: ta.Mapping[str, int] = dc.field(default_factory=dict)
-
-ORDERS = [
-    Order(
-        i,
-        'customer%d' % i,
-        [Item('sku%d' % j, j, j * 1.5, Kind.B if j % 2 else Kind.A, ('t', 'u')) for j in range(5)],
-        'note' if i % 2 else None,
-        {'a': i},
-    )
-    for i in range(12)
-]
-
-def work(n):
-    out = []
-    for i in range(n):
-        o = ORDERS[i % len(ORDERS)]
-        m = msh.marshal(o)
-        u = msh.unmarshal(m, Order)
-        out.append((m['id'], len(m['items']), u.customer, u.items[-1].price, u.items[0].kind.name))
-    return out
-"""
-
-_JSON_STREAM = """
-import json
-
-from omcore.formats.json import stream
-
-DOCS = [
-    json.dumps({'orders': [
-        {
-            'id': i + k,
-            'customer': 'c%d' % i,
-            'items': [{'sku': 'x%d' % j, 'qty': j, 'price': j * 1.5, 'tags': ['t', 'u']} for j in range(4)],
-            'notes': None,
-            'ok': True,
-        }
-        for i in range(6)
-    ]})
-    for k in range(3)
-]
-
-def work(n):
-    out = []
-    for i in range(n):
-        v = stream.stream_parse_one_value(DOCS[i % len(DOCS)])
-        out.append(stream.StreamJsonRenderer.render_str(stream.yield_events(v)))
-    return out
-"""
-
-_SQL_RENDER = """
-from omcore.sql import queries as sq
-from omcore.sql.params import ParamStyle
-
-Q = sq.Q
-
-def one(k):
-    q = Q.select(
-        [Q.i.id, Q.i.name, Q.i.total],
-        Q.n.orders,
-        Q.and_(Q.eq(Q.i.customer, 'bob%d' % k), Q.gt(Q.i.total, 100 + k), Q.in_(Q.i.status, ['new', 'paid'])),
-    )
-    r = sq.render(q, param_style=ParamStyle.QMARK)
-    return r.s, len(r.params)
-
-def work(n):
-    return [one(k) for k in range(n)]
-"""
-
-
-def _available() -> bool:
-    try:
-        return importlib.util.find_spec('omcore') is not None and importlib.util.find_spec('x') is not None
-    except (ImportError, ValueError):
-        return False
-
-
-REAL_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
-    'http_ping': (_HTTP_PING, 30),
-    'marshal': (_MARSHAL, 60),
-    'json_stream': (_JSON_STREAM, 3),
-    'sql_render': (_SQL_RENDER, 20),
-} if _available() else {}
+from .registry import REAL_WORKLOADS
 
 
 ##
@@ -180,12 +16,12 @@ def picture(name: str = 'http_ping', *, rounds: int = 20, warm_s: float = 60.0, 
     import pstats  # noqa: PLC0415
     import time  # noqa: PLC0415
 
-    from .. import diag  # noqa: PLC0415
-    from ..api import get_code_state  # noqa: PLC0415
-    from ..runtime import _RUNTIME  # noqa: PLC0415
-    from ..testing import jit_session  # noqa: PLC0415
-    from ..testing import wait_jit_idle  # noqa: PLC0415
-    from .bench import _make  # noqa: PLC0415
+    from ... import diag  # noqa: PLC0415
+    from ...api import get_code_state  # noqa: PLC0415
+    from ...runtime import _RUNTIME  # noqa: PLC0415
+    from ...testing import jit_session  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+    from ..bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
@@ -265,14 +101,14 @@ def warmup(
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
-    from ..api import disable_code  # noqa: PLC0415
-    from ..api import install  # noqa: PLC0415
-    from ..api import shutdown  # noqa: PLC0415
-    from ..runtime import _RUNTIME  # noqa: PLC0415
-    from ..runtime import is_runtime_idle  # noqa: PLC0415
-    from .bench import _make  # noqa: PLC0415
-    from .bench import _settle  # noqa: PLC0415
-    from .bench import _time_call  # noqa: PLC0415
+    from ...api import disable_code  # noqa: PLC0415
+    from ...api import install  # noqa: PLC0415
+    from ...api import shutdown  # noqa: PLC0415
+    from ...runtime import _RUNTIME  # noqa: PLC0415
+    from ...runtime import is_runtime_idle  # noqa: PLC0415
+    from ..bench import _make  # noqa: PLC0415
+    from ..bench import _settle  # noqa: PLC0415
+    from ..bench import _time_call  # noqa: PLC0415
 
     ballast: list[object] = []
     if ballast_objects or ballast_classes:
@@ -373,10 +209,10 @@ def calls(name: str = 'http_ping', *, warm_s: float = 150.0, top: int = 30) -> N
     import time  # noqa: PLC0415
     import types  # noqa: PLC0415
 
-    from ..api import get_code_state  # noqa: PLC0415
-    from ..testing import jit_session  # noqa: PLC0415
-    from ..testing import wait_jit_idle  # noqa: PLC0415
-    from .bench import _make  # noqa: PLC0415
+    from ...api import get_code_state  # noqa: PLC0415
+    from ...testing import jit_session  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+    from ..bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
@@ -426,11 +262,11 @@ def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> No
     import time  # noqa: PLC0415
     import types  # noqa: PLC0415
 
-    from ..api import get_code_state  # noqa: PLC0415
-    from ..api import get_compiled_metadata  # noqa: PLC0415
-    from ..testing import jit_session  # noqa: PLC0415
-    from ..testing import wait_jit_idle  # noqa: PLC0415
-    from .bench import _make  # noqa: PLC0415
+    from ...api import get_code_state  # noqa: PLC0415
+    from ...api import get_compiled_metadata  # noqa: PLC0415
+    from ...testing import jit_session  # noqa: PLC0415
+    from ...testing import wait_jit_idle  # noqa: PLC0415
+    from ..bench import _make  # noqa: PLC0415
 
     src, arg = REAL_WORKLOADS[name]
     fn, a = _make(src, arg)
@@ -480,37 +316,3 @@ def sites(name: str, callee: str, *, warm_s: float = 150.0, top: int = 30) -> No
         state = f'spliced at {spliced}' if spliced else f'a call ({md.get("kind") or "not compiled"})'
         storms = f', {md["storms"]} storms, dropped {md.get("despecialized")}' if md.get('storms') else ''
         print(f'{n:7d}  {where}: {state}{storms}')
-
-
-if __name__ == '__main__':
-    import sys  # noqa: PLC0415
-
-    def _main(argv: list[str]) -> None:
-        usage = ('usage: python -m paal.tools.bench_real picture [workload]\n'
-                 '       python -m paal.tools.bench_real warmup [workload] [--threshold N] [--workers N]\n'
-                 '           [--ballast-objects N] [--ballast-classes N]\n'
-                 '       python -m paal.tools.bench_real calls [workload]\n'
-                 '       python -m paal.tools.bench_real sites <workload> <callee qualname>')
-        if len(argv) >= 1 and argv[0] == 'picture':
-            picture(*argv[1:2])
-        elif len(argv) >= 1 and argv[0] == 'calls':
-            calls(*argv[1:2])
-        elif len(argv) == 3 and argv[0] == 'sites' and argv[1] in REAL_WORKLOADS:
-            sites(argv[1], argv[2])
-        elif len(argv) >= 1 and argv[0] == 'warmup':
-            rest = argv[1:]
-            opts = {'--threshold': 1, '--workers': 0, '--ballast-objects': 0, '--ballast-classes': 0}
-            for flag in opts:
-                if flag in rest:
-                    at = rest.index(flag)
-                    opts[flag] = int(rest[at + 1])
-                    del rest[at:at + 2]
-            if len(rest) > 1 or (rest and rest[0] not in REAL_WORKLOADS):
-                raise SystemExit(usage)
-            warmup(
-                *rest, threshold=opts['--threshold'], workers=opts['--workers'],
-                ballast_objects=opts['--ballast-objects'], ballast_classes=opts['--ballast-classes'])
-        else:
-            raise SystemExit(usage)
-
-    _main(sys.argv[1:])

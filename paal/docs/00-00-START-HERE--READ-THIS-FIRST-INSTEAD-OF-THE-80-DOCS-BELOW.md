@@ -707,7 +707,7 @@ make fix && make check                                     # ruff fix, then flak
 ./python -m pytest --hir-refs 8 -n 32 paal/hir/tests paal/llpy/tests  # strict refcount check
 ./python -m pytest --hookless -n 16 paal/tests             # hookless vectorcall suite
 ./python -m paal.tools.soak [--hookless] [--full]          # differential soak vs CPython stdlib tests
-./python x/hirbench.py real                                # four real workloads (quiet machine)
+./python x/hirbench.py real                                # real workloads (quiet machine)
 ./python x/hirvary.py http_ping --foot --jobs 6 --repeat 6 # LLC-pinned A/B timing + 64B lines
 ./python x/pyperfbench.py --columns "ceval,hir direct"     # upstream pyperformance suite
 ./python x/selfcompile.py --arch both --jobs 16            # offline self-compile census (amd64+arm64)
