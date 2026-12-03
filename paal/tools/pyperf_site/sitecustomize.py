@@ -3,15 +3,19 @@ Site hook for paal.tools.bench_pyperf worker subprocesses.
 
 Prepended to PYTHONPATH only when bench_pyperf spawns a pyperformance benchmark script so the benchmark runs as its own
 `__main__` module (preserving multiprocessing/pickling semantics) while bench_pyperf either:
-  - installs and settles a paal JIT engine (`mode='inprocess'` / `mode='command_child'`), or
+  - installs and settles a paal JIT engine (`mode='inprocess'` / `mode='command_child'`),
+  - enables CinderX's JIT (`cinderx.jit.auto()`) and warms/drains background compiles (`mode='cinderx_inprocess'` /
+    `mode='cinderx_command_child'`), or
   - runs a time-bounded pre-calibration warmup for external JIT runtimes (`mode='external_inprocess'`, e.g. PyPy or
     GraalPy) without importing `paal`, so pyperf calibrates `loops` and measures at steady-state JIT speed.
 
-Deliberately avoids importing `paal` (or stdlib modules like `pickle`) at startup for in-process benchmarks: benchmarks
-like `pickle_pure_python` block `_pickle` before importing `pickle` inside `__main__`, so `paal` is only imported
-lazily once the benchmark calls `InProcessManager.create_bench()`.
+Deliberately avoids importing `paal` or `cinderx` (or stdlib modules like `pickle`) at startup for in-process
+benchmarks: benchmarks like `pickle_pure_python` block `_pickle` before importing `pickle` inside `__main__`, so the
+JIT extension is only imported lazily once the benchmark calls `InProcessManager.create_bench()`.
 """
+import atexit
 import importlib
+import json
 import os
 import time
 import typing as ta
@@ -56,6 +60,55 @@ def _warmup_external_task(
             batch = min(65536, batch * 2)
 
 
+def _activate_cinderx_inprocess() -> None:
+    os.environ.pop('PAAL_PYPERF_ENGINE', None)
+    os.environ.pop('PAAL_PYPERF_MODE', None)
+    warmup_s = float(os.environ.pop('PAAL_PYPERF_EXT_WARMUP', '2.0'))
+    facts_out = os.environ.pop('PAAL_PYPERF_FACTS_OUT', '')
+
+    inproc_mod = importlib.import_module('pyperf._inprocess_manager')
+    worker_mod = importlib.import_module('pyperf._worker')
+    inproc_cls = inproc_mod.InProcessManager
+    orig_create_bench = inproc_cls.create_bench
+    state: dict[str, ta.Any] = {'installed': False}
+
+    def _dump_cinderx_facts(cj: ta.Any) -> None:
+        if not facts_out:
+            return
+        try:
+            funcs = cj.get_compiled_functions()
+            code_bytes = sum(int(cj.get_compiled_size(fn)) for fn in funcs)
+            facts = {
+                'compiles': len(funcs),
+                'code_kb': code_bytes // 1024,
+                'compile_time_ms': int(cj.get_compilation_time()),
+            }
+            with open(facts_out, 'w', encoding='utf-8') as f:
+                json.dump(facts, f)
+        except Exception:  # noqa: BLE001
+            return
+
+    def patched_cinderx_create_bench(self: ta.Any) -> ta.Any:
+        cj = importlib.import_module('cinderx.jit')
+        if not state['installed']:
+            cj.auto()
+            state['installed'] = True
+            atexit.register(_dump_cinderx_facts, cj)
+
+        task_name = str(getattr(self, '_task_name'))
+        orig_task_func = getattr(self, '_task_func')
+        func_meta = getattr(self, '_func_metadata')
+        dummy_task = worker_mod.WorkerProcessTask(self.runner, task_name, orig_task_func, func_meta)
+        _warmup_external_task(orig_task_func, dummy_task, warmup_s)
+        cj.wait_for_background_compiles()
+        # One follow-up pass after background compiles drain in case newly compiled callers trigger further compiles.
+        orig_task_func(dummy_task, 1)
+        cj.wait_for_background_compiles()
+        return orig_create_bench(self)
+
+    inproc_cls.create_bench = patched_cinderx_create_bench
+
+
 def _activate() -> None:
     engine = os.environ.get('PAAL_PYPERF_ENGINE', '')
     if not engine or engine == 'ceval':
@@ -65,6 +118,15 @@ def _activate() -> None:
         from ..bench_pyperf import activate_command_child
 
         activate_command_child()
+        return
+
+    if mode == 'cinderx_command_child':
+        cj = importlib.import_module('cinderx.jit')
+        cj.auto()
+        return
+
+    if mode == 'cinderx_inprocess':
+        _activate_cinderx_inprocess()
         return
 
     if mode == 'external_inprocess':

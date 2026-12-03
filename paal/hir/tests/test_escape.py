@@ -1710,3 +1710,41 @@ def test_wave5_virtual_dict_iter_keys_values_items_split_and_mutations(monkeypat
     check(sum_keys_view, [(d_int,), (d_tomb,)], [({},)])
     check(sum_vals, [(d_int,), (d_tomb,)], [({},), (box.__dict__,)])
     check(sum_str_items, [(d_str,), (box.__dict__,)], [({},), ({'a': 1, 'b': 2.5},)])
+
+
+def test_virtual_seq_iter_subclass_deopt() -> None:
+    """
+    CPython 3.15's `_tp_iteritem` is only populated on exact builtin sequence types, not subclasses. Mid-loop deopt
+    from a frame-backed `VirtualSeqIter` over a `list`/`tuple` subclass (e.g. Django's `NodeList`) must materialize a
+    real iterator via `paal_make_seq_iter_steal` instead of writing `(seq, TagInt(idx))` onto the interpreter stack.
+    """
+
+    class NodeList(list):
+        pass
+
+    class MyTuple(tuple):
+        __slots__ = ()
+
+    def sum_nodes(nodes: list[ta.Any]) -> ta.Any:
+        total: ta.Any = 0
+        for x in nodes:
+            total = total + x
+        return total
+
+    def sum_tup(items: tuple[ta.Any, ...]) -> ta.Any:
+        total: ta.Any = 0
+        for x in items:
+            total = total + x
+        return total
+
+    for hookless in (True, False):
+        with hir_session(hookless=hookless, direct_entries=True):
+            drive(sum_nodes, [(NodeList([1, 2, 3, 4]),)] * 4)
+            assert 'VirtualSeqIter list' in graph_of(sum_nodes)
+            # Trigger mid-loop int-add guard deopt at index 2 on a list subclass.
+            assert sum_nodes(NodeList([1, 2, 3.5, 4])) == 10.5
+
+            drive(sum_tup, [(MyTuple((1, 2, 3, 4)),)] * 4)
+            assert 'VirtualSeqIter tuple' in graph_of(sum_tup)
+            # Trigger mid-loop int-add guard deopt at index 2 on a tuple subclass.
+            assert sum_tup(MyTuple((1, 2, 3.5, 4))) == 10.5

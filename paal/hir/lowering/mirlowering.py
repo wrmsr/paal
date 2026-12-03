@@ -1113,21 +1113,10 @@ class Lowerer(Emitter):
                     b.block(skip_mat, cold=True)
                     continue
 
-                if (
-                        isinstance(vsi, VirtualSeqIter) and
-                        not vsi.reverse and
-                        depth + 1 < len(stack) and
-                        isinstance(stack[depth + 1].value, Null)
-                ):
-                    # 3.15 zero-allocation 2-slot virtual iterator deopt: (seq, TagInt(idx)).
-                    b.store(self._val(vsi.args[0]), self._slot(self._nlp + depth), ty=Ty.L)
-                    b.store(
-                        b.or_(b.shl(idx, _OBJ.stackref_int_shift), _OBJ.stackref_int_tag),
-                        self._slot(self._nlp + depth + 1),
-                        ty=Ty.L,
-                    )
-                    continue
-
+                # Always materialize a real iterator object (not 3.15's `(seq, TagInt(idx))` virtual-iterator pair):
+                # `VirtualSeqIter` accepts `list`/`tuple` subclasses whose `_tp_iteritem` is NULL (e.g. Django
+                # `NodeList`), and exhausted iterators carry `idx < 0`, either of which crashes
+                # `_PyForIter_VirtualIteratorNext` on resume.
                 if isinstance(vsi, VirtualEnumIter):
                     helper_name = 'paal_make_enum_iter_steal'
 

@@ -1,12 +1,12 @@
 """
 Run the upstream `pyperformance` suite (`ref/pyperformance`) under CPython's interpreter, paal's JIT engines, and
-(optionally) the latest PyPy and GraalPy releases installed via `~/.pyenv`.
+(optionally) CinderX, PyPy, and GraalPy.
 
-    ./python -m paal.tools.bench_pyperf --setup-venv                 # create .venv-pyperf (+ pypy/graalpy venvs)
-    ./python -m paal.tools.bench_pyperf                              # run MANIFEST across all 6 columns
+    ./python -m paal.tools.bench_pyperf --setup-venv                 # create .venv-pyperf (+ cinderx/pypy/graalpy)
+    ./python -m paal.tools.bench_pyperf --jobs 8                     # run MANIFEST across all 7 columns in parallel
     ./python -m paal.tools.bench_pyperf richards nbody deltablue     # run selected benchmarks
     ./python -m paal.tools.bench_pyperf --group math --fast          # run a group/tag quickly
-    ./python -m paal.tools.bench_pyperf --columns 'ceval,hir direct,pypy,graalpy'
+    ./python -m paal.tools.bench_pyperf --columns 'ceval,hir direct,cinderx,pypy,graalpy'
     ./python -m paal.tools.bench_pyperf --compare a.json b.json      # diff two saved JSON runs
 
 Engines (columns):
@@ -14,36 +14,50 @@ Engines (columns):
     rote           paal.install(engine='rote')
     hir hookless   paal.install(engine='hir', hookless=True, direct_entries=True)
     hir direct     paal.install(engine='hir', hookless=False, direct_entries=True)
+    cinderx        Meta's CinderX JIT extension (`cinderx.jit.auto()`) on GIL CPython (PGO+LTO 3.15/3.14)
     pypy           Latest PyPy 3 binary release auto-resolved & installed via ~/.pyenv
     graalpy        Latest GraalPy release auto-resolved & installed via ~/.pyenv
 
 Execution model:
   Each (MANIFEST benchmark, engine) runs in its own fresh OS process. CPython/paal columns use `.venv-pyperf/bin/python`
-  (built from the same interpreter binary as `.venv/bin/python`); `pypy` and `graalpy` auto-resolve the latest stable
-  releases from `~/.pyenv`, install them via `pyenv install -s` if absent, and bootstrap dedicated venvs
-  (`.venv-pyperf-pypy`, `.venv-pyperf-graalpy`).
+  (built from the same interpreter binary as `.venv/bin/python`); `cinderx` uses a dedicated venv
+  (`.venv-pyperf-cinderx`) built on a GIL-enabled CPython 3.15/3.14 from `~/.pyenv` (or `--cinderx-python`); `pypy`
+  and `graalpy` auto-resolve the latest stable releases from `~/.pyenv`, install them via `pyenv install -s` if absent,
+  and bootstrap dedicated venvs (`.venv-pyperf-pypy`, `.venv-pyperf-graalpy`).
+
+  With `--jobs N` (N > 1), MANIFEST benchmarks run across N worker threads, each pinned via `taskset` to its own
+  dedicated last-level (L3) cache domain when available so all columns of a given benchmark share identical hardware
+  with minimal cross-worker cache contention. Benchmarks that share hardcoded localhost ports (e.g. `asyncio_tcp` and
+  `asyncio_tcp_ssl`) are serialized within the same worker unit.
 
   For in-process benchmarks (95 of 99 MANIFEST entries), `run_benchmark.py` runs as `__main__` with `--in-process`:
   module imports and setup run first, then right before each `pyperf` benchmark calibrates loops or records values,
-  paal installs & settles its JIT (or external JITs run a time-bounded pre-calibration warmup without importing `paal`).
-  This measures steady-state compiled execution with warm loop calibration and zero cross-engine contamination.
+  paal installs & settles its JIT (or CinderX/PyPy/GraalPy run a time-bounded pre-calibration warmup without importing
+  `paal`). This measures steady-state compiled execution with warm loop calibration and zero cross-engine contamination.
 
   The 4 subprocess command benchmarks (`2to3`, `python_startup`, `python_startup_no_site`, `stdlib_startup`) spawn
   nested Python processes via `runner.bench_command` and measure cold subprocess execution.
 """
 import argparse
 import atexit
+import concurrent.futures
+import datetime
 import gc
+import glob
 import importlib
 import json
 import math
 import os
+import platform
+import queue
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tomllib
 import types
@@ -62,7 +76,7 @@ from .interpreter import interpreter_build
 
 
 PAAL_COLUMNS: tuple[str, ...] = ('ceval', 'rote', 'hir hookless', 'hir direct')
-EXTERNAL_COLUMNS: tuple[str, ...] = ('pypy', 'graalpy')
+EXTERNAL_COLUMNS: tuple[str, ...] = ('cinderx', 'pypy', 'graalpy')
 COLUMNS: tuple[str, ...] = (*PAAL_COLUMNS, *EXTERNAL_COLUMNS)
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
@@ -74,9 +88,19 @@ _HOOK_DIR = os.path.join(os.path.dirname(__file__), 'pyperf_site')
 _VENV_VERSION_MARKER = '.paal-pyperf-version'
 
 _DEFAULT_EXTERNAL_WARMUP: dict[str, float] = {
+    'cinderx': 2.0,
     'pypy': 2.0,
     'graalpy': 5.0,
 }
+
+# GC-only benchmarks excluded alongside tag='startup' in the ex-gc/startup summary row (all raw data is still recorded).
+_GC_BENCHMARKS: frozenset[str] = frozenset({'btree_gc_only', 'gc_collect', 'gc_traversal'})
+
+# Benchmarks that share hardcoded OS resources (bm_asyncio_tcp/run_benchmark.py binds 127.0.0.1:8882) and must not run
+# concurrently under --jobs > 1.
+_SERIAL_GROUPS: tuple[tuple[str, ...], ...] = (
+    ('asyncio_tcp', 'asyncio_tcp_ssl'),
+)
 
 _ENV_ENGINE = 'PAAL_PYPERF_ENGINE'
 _ENV_MODE = 'PAAL_PYPERF_MODE'
@@ -88,6 +112,7 @@ _ENV_EXT_WARMUP = 'PAAL_PYPERF_EXT_WARMUP'
 
 _PYPY_VER_RE = re.compile(r'^pypy(\d+)\.(\d+)-(\d+(?:\.\d+)*)$')
 _GRAALPY_VER_RE = re.compile(r'^graalpy(?:(\d+)\.(\d+))?(-community)?-(\d+(?:\.\d+)*)$')
+_CINDERX_PY_RE = re.compile(r'^3\.(14|15)\.(\d+)(-pgo-lto)?$')
 
 
 @dc.dataclass(frozen=True)
@@ -372,7 +397,7 @@ def _python_version_pair(python: str) -> tuple[int, int]:
         parts = proc.stdout.strip().split()
         if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
             return int(parts[0]), int(parts[1])
-    return (3, 14)
+    return (3, 15)
 
 
 def setup_venv(
@@ -381,6 +406,7 @@ def setup_venv(
         *,
         use_uv: bool = True,
         impl_name: str | None = None,
+        extra_packages: ta.Sequence[str] = (),
         marker_version: str | None = None,
         pip_timeout_s: float = 300.0,
 ) -> str:
@@ -414,6 +440,10 @@ def setup_venv(
     elif _pip_install('pyperf', 'psutil', 'packaging') != 0:
         raise RuntimeError('failed to install pyperf/psutil/packaging')
 
+    if extra_packages:
+        if _pip_install(*extra_packages) != 0:
+            raise RuntimeError(f'failed to install extra packages: {", ".join(extra_packages)}')
+
     py_ver = _python_version_pair(venv_py)
     vendor_2to3 = os.path.join(_BENCH_ROOT, 'bm_2to3', 'vendor')
     if py_ver >= (3, 13) and os.path.isdir(vendor_2to3):
@@ -439,6 +469,78 @@ def setup_venv(
         with open(os.path.join(venv_dir, _VENV_VERSION_MARKER), 'w', encoding='utf-8') as f:
             f.write(marker_version + '\n')
     return venv_py
+
+
+def find_cinderx_base_python(pyenv_root: str = _DEFAULT_PYENV_ROOT) -> str:
+    """
+    Locate a GIL-enabled CPython 3.15/3.14 interpreter in `~/.pyenv/versions` for CinderX.
+
+    Prefers PGO+LTO builds and higher minor/patch versions (e.g. `3.15.2-pgo-lto`). Excludes free-threaded (`*t`)
+    builds by default because CinderX's free-threaded JIT currently serializes JIT entrypoints behind a global guard
+    lock and runs 2-3x slower than GIL CinderX; pass `--cinderx-python` to override explicitly.
+    """
+
+    versions_dir = os.path.join(os.path.expanduser(pyenv_root), 'versions')
+    candidates: list[tuple[tuple[int, int, int], str]] = []
+    if os.path.isdir(versions_dir):
+        for name in os.listdir(versions_dir):
+            m = _CINDERX_PY_RE.match(name)
+            if m is None:
+                continue
+            minor = int(m.group(1))
+            patch = int(m.group(2))
+            is_pgo = 1 if m.group(3) else 0
+            bin_dir = os.path.join(versions_dir, name, 'bin')
+            for exe_name in ('python3', 'python'):
+                exe = os.path.join(bin_dir, exe_name)
+                if os.path.isfile(exe) and os.access(exe, os.X_OK):
+                    candidates.append(((is_pgo, minor, patch), exe))
+                    break
+    if candidates:
+        candidates.sort(key=lambda item: item[0])
+        return candidates[-1][1]
+    raise RuntimeError(
+        f'no GIL CPython 3.14/3.15 found under {versions_dir}; '
+        f'install one in pyenv or pass --cinderx-python PATH',
+    )
+
+
+def ensure_cinderx_python(
+        *,
+        pyenv_root: str = _DEFAULT_PYENV_ROOT,
+        venv_base: str = _DEFAULT_VENV,
+        python: str | None = None,
+        force_setup: bool = False,
+) -> tuple[str, str]:
+    """Ensure `.venv-pyperf-cinderx` exists with `cinderx` and pyperformance requirements installed."""
+
+    base_py = os.path.realpath(python or find_cinderx_base_python(pyenv_root))
+    venv_dir = f'{venv_base}-cinderx'
+    venv_py = os.path.join(venv_dir, 'bin', 'python')
+    marker_path = os.path.join(venv_dir, _VENV_VERSION_MARKER)
+    marker = f'cinderx:{base_py}'
+    recorded = ''
+    if os.path.isfile(marker_path):
+        try:
+            with open(marker_path, encoding='utf-8') as f:
+                recorded = f.read().strip()
+        except OSError:
+            recorded = ''
+
+    if force_setup or not os.path.isfile(venv_py) or recorded != marker:
+        if os.path.isdir(venv_dir) and recorded and recorded != marker:
+            print(f'Replacing stale cinderx venv {venv_dir} ({recorded} -> {marker})', file=sys.stderr, flush=True)
+            shutil.rmtree(venv_dir)
+        setup_venv(
+            venv_dir,
+            base_py,
+            use_uv=True,
+            impl_name='cpython',
+            extra_packages=('cinderx',),
+            marker_version=marker,
+        )
+
+    return 'cinderx', venv_py
 
 
 def ensure_external_python(
@@ -757,6 +859,66 @@ def _parse_pyperf_json(path: str, entry: BenchmarkEntry) -> list[SubBenchResult]
     return results
 
 
+def _cache_groups() -> list[list[int]]:
+    """The CPUs of each last-level (L3) cache on Linux, with CPU 0's group last (interrupts land there)."""
+
+    groups: dict[str, list[int]] = {}
+    for path in glob.glob('/sys/devices/system/cpu/cpu[0-9]*/cache/index3/shared_cpu_list'):
+        try:
+            with open(path, encoding='utf-8') as f:
+                text = f.read().strip()
+        except OSError:
+            continue
+        cpus: list[int] = []
+        for part in text.split(','):
+            lo, _, hi = part.partition('-')
+            cpus.extend(range(int(lo), int(hi or lo) + 1))
+        groups[text] = cpus
+    allowed = os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else set()
+    return sorted((g for g in groups.values() if set(g) <= allowed), key=lambda g: (min(g) == 0, min(g)))
+
+
+def _build_cpu_slots(jobs: int) -> list[list[int] | None]:
+    """Allocate dedicated L3 cache domain(s) per parallel worker when available."""
+
+    if jobs <= 1 or shutil.which('taskset') is None:
+        return [None] * max(1, jobs)
+    groups = _cache_groups()
+    if len(groups) >= jobs:
+        per_slot = len(groups) // jobs
+        return [
+            [cpu for g in groups[i * per_slot:(i + 1) * per_slot] for cpu in g]
+            for i in range(jobs)
+        ]
+    if hasattr(os, 'sched_getaffinity'):
+        allowed = sorted(os.sched_getaffinity(0))
+        if len(allowed) >= jobs:
+            return [allowed[i::jobs] for i in range(jobs)]
+    return [None] * jobs
+
+
+def _group_work_units(entries: ta.Sequence[BenchmarkEntry]) -> list[list[BenchmarkEntry]]:
+    """Group benchmarks that must not run concurrently (shared hardcoded ports) into sequential units."""
+
+    group_by_name: dict[str, int] = {}
+    for gid, grp in enumerate(_SERIAL_GROUPS):
+        for name in grp:
+            group_by_name[name] = gid
+
+    units: list[list[BenchmarkEntry]] = []
+    unit_idx_for_gid: dict[int, int] = {}
+    for entry in entries:
+        entry_gid = group_by_name.get(entry.name)
+        if entry_gid is None:
+            units.append([entry])
+        elif entry_gid not in unit_idx_for_gid:
+            unit_idx_for_gid[entry_gid] = len(units)
+            units.append([entry])
+        else:
+            units[unit_idx_for_gid[entry_gid]].append(entry)
+    return units
+
+
 def run_one(
         entry: BenchmarkEntry,
         engine: str,
@@ -771,10 +933,12 @@ def run_one(
         timeout_s: float,
         hash_seed: str | None,
         external_warmup_s: float = 0.0,
+        cpu_affinity: ta.Sequence[int] | None = None,
 ) -> EngineRunResult:
     started = time.monotonic()
     is_external = engine in EXTERNAL_COLUMNS
-    if is_external and engine in entry.unsupported_implementations:
+    is_cinderx = engine == 'cinderx'
+    if is_external and not is_cinderx and engine in entry.unsupported_implementations:
         return EngineRunResult(
             manifest_name=entry.name,
             engine=engine,
@@ -793,8 +957,8 @@ def run_one(
             if existing := env.get('PYTHONPATH'):
                 py_parts.append(existing)
             env['PYTHONPATH'] = os.pathsep.join(py_parts)
-        elif not entry.is_command and external_warmup_s > 0.0:
-            # External in-process JITs get only `_HOOK_DIR` (stdlib-only warmup hook, never imports `paal`).
+        elif is_cinderx or (not entry.is_command and external_warmup_s > 0.0):
+            # External JITs get only `_HOOK_DIR` (stdlib-only hook, never imports `paal`).
             py_parts = [_HOOK_DIR]
             if existing := env.get('PYTHONPATH'):
                 py_parts.append(existing)
@@ -815,7 +979,19 @@ def run_one(
                 '--min-time', str(min_time),
                 '--output', out_json,
             ]
-            if not is_external and engine != 'ceval':
+            if is_cinderx:
+                env[_ENV_ENGINE] = engine
+                env[_ENV_MODE] = 'cinderx_command_child'
+                cmd.extend([
+                    '--inherit-environ',
+                    ','.join([
+                        'PYTHONPATH',
+                        'PYTHONHASHSEED',
+                        _ENV_ENGINE,
+                        _ENV_MODE,
+                    ]),
+                ])
+            elif not is_external and engine != 'ceval':
                 env[_ENV_ENGINE] = engine
                 env[_ENV_MODE] = 'command_child'
                 env[_ENV_THRESHOLD] = str(threshold)
@@ -845,7 +1021,12 @@ def run_one(
                 '--min-time', str(min_time),
                 '--output', out_json,
             ]
-            if is_external:
+            if is_cinderx:
+                env[_ENV_ENGINE] = engine
+                env[_ENV_MODE] = 'cinderx_inprocess'
+                env[_ENV_EXT_WARMUP] = str(external_warmup_s)
+                env[_ENV_FACTS_OUT] = facts_json
+            elif is_external:
                 if external_warmup_s > 0.0:
                     env[_ENV_ENGINE] = engine
                     env[_ENV_MODE] = 'external_inprocess'
@@ -857,6 +1038,9 @@ def run_one(
                 env[_ENV_WORKERS] = str(compile_workers)
                 env[_ENV_SETTLE_TIMEOUT] = str(settle_timeout_s)
                 env[_ENV_FACTS_OUT] = facts_json
+
+        if cpu_affinity and (taskset := shutil.which('taskset')):
+            cmd = [taskset, '-c', ','.join(str(c) for c in cpu_affinity), *cmd]
 
         try:
             proc = subprocess.run(
@@ -1004,12 +1188,15 @@ def _print_report(
 
     inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
     common_inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
+    ex_gc_inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
+    common_ex_gc_inproc_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
     all_ratios: dict[str, list[float]] = {c: [] for c in other_cols}
     tag_ratios: dict[str, dict[str, list[float]]] = {}
     per_col_ratios: dict[str, list[tuple[float, str]]] = {c: [] for c in other_cols}
 
     for sname in sub_order:
         mname, tags, is_cmd = sub_meta[sname]
+        is_gc_or_startup = mname in _GC_BENCHMARKS or 'startup' in tags
         label = f'{sname} [cmd]' if is_cmd else sname
         base_sr = by_col_sub[base_col].get(sname)
         base_v = _stat_value(base_sr, stat) if base_sr is not None else None
@@ -1038,7 +1225,11 @@ def _print_report(
                     all_ratios[col].append(ratio)
                     if not is_cmd:
                         inproc_ratios[col].append(ratio)
-                        per_col_ratios[col].append((ratio, sname))
+                        if not is_gc_or_startup:
+                            ex_gc_inproc_ratios[col].append(ratio)
+                            per_col_ratios[col].append((ratio, sname))
+                            if all_cols_ok:
+                                common_ex_gc_inproc_ratios[col].append(ratio)
                         if all_cols_ok:
                             common_inproc_ratios[col].append(ratio)
                     for tag in (tags or ('other',)):
@@ -1062,6 +1253,10 @@ def _print_report(
                 rcells.append(f'{"-":>{ratio_w}}')
         print(f'{title:<{name_w}}{cells}' + ''.join(rcells))
 
+    if any(ex_gc_inproc_ratios[c] for c in other_cols):
+        _print_geomean_row('geomean (ex-gc/startup)', ex_gc_inproc_ratios)
+        if other_cols and len({len(ex_gc_inproc_ratios[c]) for c in other_cols}) > 1:
+            _print_geomean_row('geomean (common ex-gc)', common_ex_gc_inproc_ratios)
     _print_geomean_row('geomean (in-process)', inproc_ratios)
     if other_cols and len({len(inproc_ratios[c]) for c in other_cols}) > 1:
         _print_geomean_row('geomean (common in-proc)', common_inproc_ratios)
@@ -1108,6 +1303,8 @@ def _print_report(
             summary += f' ({skips} skipped)'
         if col in PAAL_COLUMNS and col != 'ceval':
             summary += f'; {tot_compiles} compiles ({tot_opt} opt), {tot_kb} KB code, {tot_deopts} deopts'
+        elif col == 'cinderx' and tot_compiles:
+            summary += f'; {tot_compiles} compiles, {tot_kb} KB code'
         print(summary)
         if fails:
             for fname, fr in fails:
@@ -1122,10 +1319,10 @@ def _print_report(
         if still_list:
             print(f'  still_compiling ({len(still_list)}): {", ".join(still_list[:10])}')
 
-    # Highlight best & worst vs base_col for key JIT columns
+    # Highlight best & worst vs base_col for key JIT columns (ex-gc/startup)
     if other_cols:
         focus_cols: list[str] = []
-        for candidate in ('hir direct', 'pypy', 'graalpy'):
+        for candidate in ('hir direct', 'cinderx', 'pypy', 'graalpy'):
             if candidate in other_cols:
                 focus_cols.append(candidate)
         if not focus_cols:
@@ -1133,8 +1330,45 @@ def _print_report(
         for focus in focus_cols:
             ranked = sorted(per_col_ratios[focus])
             if len(ranked) >= 6:
-                print(f'\nFastest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[:8]))
-                print(f'Slowest {focus} vs {base_col}: ' + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[-8:][::-1]))
+                print(
+                    f'\nFastest {focus} vs {base_col} (ex-gc/startup): '
+                    + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[:8]),
+                )
+                print(
+                    f'Slowest {focus} vs {base_col} (ex-gc/startup): '
+                    + ', '.join(f'{n}={r:.2f}x' for r, n in ranked[-8:][::-1]),
+                )
+
+
+def _git_rev_parse(repo_dir: str) -> str:
+    proc = subprocess.run(
+        ['git', '-C', repo_dir, 'rev-parse', 'HEAD'],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else ''
+
+
+def _host_info() -> dict[str, ta.Any]:
+    cpu_model = platform.processor()
+    if os.path.isfile('/proc/cpuinfo'):
+        try:
+            with open('/proc/cpuinfo', encoding='utf-8') as f:
+                for line in f:
+                    if line.startswith('model name'):
+                        cpu_model = line.split(':', 1)[1].strip()
+                        break
+        except OSError:
+            pass
+    uname = platform.uname()
+    os_desc = f'{uname.system} {uname.release} {uname.version}'.strip()
+    return {
+        'arch': platform.machine(),
+        'os': os_desc,
+        'cpu_model': cpu_model,
+        'logical_cpus': os.cpu_count() or 1,
+    }
 
 
 def _save_json(
@@ -1144,19 +1378,42 @@ def _save_json(
         interp_line: str,
         runs: ta.Mapping[str, ta.Mapping[str, EngineRunResult]],
         interp_lines: ta.Mapping[str, str] | None = None,
+        entry_order: ta.Sequence[str] | None = None,
+        run_config: ta.Mapping[str, ta.Any] | None = None,
+        git_commit: str | None = None,
+        ref_pyperf_commit: str | None = None,
+        host: ta.Mapping[str, ta.Any] | None = None,
 ) -> None:
+    if entry_order is not None:
+        ordered_names = [n for n in entry_order if n in runs]
+        ordered_names.extend(n for n in runs if n not in ordered_names)
+    else:
+        ordered_names = list(runs)
+
     payload: dict[str, ta.Any] = {
+        'schema_version': 1,
+        'captured_at': datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%dT%H:%M:%SZ'),
+        'git_commit': git_commit if git_commit is not None else _git_rev_parse(_REPO_ROOT),
+        'ref_pyperformance_commit': (
+            ref_pyperf_commit if ref_pyperf_commit is not None
+            else _git_rev_parse(os.path.join(_REPO_ROOT, 'ref', 'pyperformance'))
+        ),
+        'host': dict(host) if host is not None else _host_info(),
+        'run_config': dict(run_config) if run_config is not None else {},
         'interpreter': interp_line,
         'interpreters': dict(interp_lines) if interp_lines else {},
         'columns': list(columns),
         'runs': {
-            mname: {col: dc.asdict(res) for col, res in col_map.items()}
-            for mname, col_map in runs.items()
+            mname: {col: dc.asdict(runs[mname][col]) for col in columns if col in runs[mname]}
+            for mname in ordered_names
         },
     }
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as f:
+    abs_path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    tmp_path = f'{abs_path}.tmp'
+    with open(tmp_path, 'w', encoding='utf-8') as f:
         json.dump(payload, f, indent=2)
+    os.replace(tmp_path, abs_path)
 
 
 def _compare_json(path_a: str, path_b: str, *, column: str | None, stat: str) -> None:
@@ -1242,12 +1499,35 @@ def _external_interpreter_line(version: str, python: str) -> str:
     return version
 
 
+def _cinderx_interpreter_line(python: str) -> str:
+    proc = subprocess.run(
+        [
+            python,
+            '-c',
+            (
+                'import importlib.metadata; '
+                'from paal.tools.interpreter import interpreter_build; '
+                'v = importlib.metadata.version("cinderx"); '
+                'b = interpreter_build().removeprefix("interpreter: "); '
+                'print(f"cinderx {v} ({b})")'
+            ),
+        ],
+        env={**os.environ, 'PYTHONPATH': _REPO_ROOT},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        return proc.stdout.strip()
+    return _external_interpreter_line('cinderx', python)
+
+
 def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog='python -m paal.tools.bench_pyperf',
         description=(
             'Run upstream pyperformance benchmarks across ceval (PGO+LTO), rote, hir hookless, hir direct, '
-            'pypy, and graalpy.'
+            'cinderx, pypy, and graalpy.'
         ),
     )
     p.add_argument('benchmarks', nargs='*', help='Specific MANIFEST benchmark names to run (default: all).')
@@ -1255,14 +1535,19 @@ def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument(
         '--setup-venv',
         action='store_true',
-        help='Create/update .venv-pyperf and external pypy/graalpy venvs for selected --columns.',
+        help='Create/update .venv-pyperf and external cinderx/pypy/graalpy venvs for selected --columns.',
     )
     p.add_argument('--venv', default=_DEFAULT_VENV, help=f'Path to pyperformance venv (default: {_DEFAULT_VENV}).')
     p.add_argument('--python', default=None, help='Explicit CPython executable for ceval/rote/hir columns.')
     p.add_argument(
+        '--cinderx-python',
+        default=None,
+        help='Explicit CPython executable for cinderx (default: auto-detect GIL PGO+LTO 3.15/3.14 in pyenv).',
+    )
+    p.add_argument(
         '--pyenv-root',
         default=_DEFAULT_PYENV_ROOT,
-        help=f'Path to pyenv clone used to auto-lookup/install pypy & graalpy (default: {_DEFAULT_PYENV_ROOT}).',
+        help=f'Path to pyenv clone used to auto-lookup/install cinderx/pypy/graalpy (default: {_DEFAULT_PYENV_ROOT}).',
     )
     p.add_argument('--pypy-version', default=None, help='Explicit pyenv PyPy version (default: auto-latest).')
     p.add_argument('--graalpy-version', default=None, help='Explicit pyenv GraalPy version (default: auto-latest).')
@@ -1278,6 +1563,13 @@ def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
         default=','.join(COLUMNS),
         help=f'Comma-separated engines to run (default: {",".join(COLUMNS)}).',
     )
+    p.add_argument(
+        '-j',
+        '--jobs',
+        type=int,
+        default=1,
+        help='Parallel benchmark workers, each pinned to its own L3 cache domain when available (default: 1).',
+    )
     p.add_argument('--fast', action='store_true', help='Faster, rougher run (values=3, warmups=1, min-time=0.05).')
     p.add_argument('--rigorous', action='store_true', help='More samples per benchmark (values=10, warmups=3).')
     p.add_argument('--values', type=int, default=None, help='Number of timed pyperf values per benchmark (default: 5).')
@@ -1287,15 +1579,14 @@ def _parse_args(argv: ta.Sequence[str] | None = None) -> argparse.Namespace:
         '--external-warmup',
         type=float,
         default=None,
-        help='Seconds of pre-calibration warmup for pypy/graalpy in-process benchmarks (default: 2s pypy, 5s graalpy).',
+        help='Seconds of pre-calibration warmup for cinderx/pypy/graalpy (default: 2s cinderx/pypy, 5s graalpy).',
     )
-    default_workers = min(8, max(1, (os.cpu_count() or 2) // 4))
     p.add_argument('--threshold', type=int, default=2, help='paal.install(threshold=...) (default: 2).')
     p.add_argument(
         '--compile-workers',
         type=int,
-        default=default_workers,
-        help=f'paal.install(compile_workers=...) for in-process warmup (default: {default_workers}).',
+        default=None,
+        help='paal.install(compile_workers=...) for in-process warmup (default: auto-sized to available cores/CCX).',
     )
     p.add_argument('--settle-timeout', type=float, default=60.0, help='Max seconds to settle JIT per sub-benchmark.')
     p.add_argument('--timeout', type=float, default=180.0, help='Max seconds per (benchmark, engine) subprocess.')
@@ -1315,6 +1606,9 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         _compare_json(args.compare[0], args.compare[1], column=args.compare_column, stat=args.stat)
         return
 
+    if args.jobs < 1:
+        raise SystemExit('--jobs must be >= 1')
+
     columns = tuple(c.strip() for c in args.columns.split(',') if c.strip())
     if not columns or not set(columns) <= set(COLUMNS):
         raise SystemExit(f'--columns must be a subset of: {", ".join(COLUMNS)}')
@@ -1327,15 +1621,23 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         if need_cpython:
             setup_venv(args.venv, args.python)
         for ext in need_external:
-            ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
-            ensure_external_python(
-                ext,
-                pyenv_root=args.pyenv_root,
-                venv_base=args.venv,
-                version=ext_ver,
-                community=(args.graalpy_community if ext == 'graalpy' else False),
-                force_setup=True,
-            )
+            if ext == 'cinderx':
+                ensure_cinderx_python(
+                    pyenv_root=args.pyenv_root,
+                    venv_base=args.venv,
+                    python=args.cinderx_python,
+                    force_setup=True,
+                )
+            else:
+                ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
+                ensure_external_python(
+                    ext,
+                    pyenv_root=args.pyenv_root,
+                    venv_base=args.venv,
+                    version=ext_ver,
+                    community=(args.graalpy_community if ext == 'graalpy' else False),
+                    force_setup=True,
+                )
         if not args.benchmarks and not args.group and not args.list:
             return
 
@@ -1369,16 +1671,25 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
                 interp_lines[c] = interp_line
 
     for ext in need_external:
-        ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
-        ver, ext_py = ensure_external_python(
-            ext,
-            pyenv_root=args.pyenv_root,
-            venv_base=args.venv,
-            version=ext_ver,
-            community=(args.graalpy_community if ext == 'graalpy' else False),
-        )
-        col_python[ext] = ext_py
-        interp_lines[ext] = _external_interpreter_line(ver, ext_py)
+        if ext == 'cinderx':
+            _, ext_py = ensure_cinderx_python(
+                pyenv_root=args.pyenv_root,
+                venv_base=args.venv,
+                python=args.cinderx_python,
+            )
+            col_python[ext] = ext_py
+            interp_lines[ext] = _cinderx_interpreter_line(ext_py)
+        else:
+            ext_ver = args.pypy_version if ext == 'pypy' else args.graalpy_version
+            ver, ext_py = ensure_external_python(
+                ext,
+                pyenv_root=args.pyenv_root,
+                venv_base=args.venv,
+                version=ext_ver,
+                community=(args.graalpy_community if ext == 'graalpy' else False),
+            )
+            col_python[ext] = ext_py
+            interp_lines[ext] = _external_interpreter_line(ver, ext_py)
 
     selected = filter_benchmarks(entries, names=args.benchmarks, groups=args.group, excludes=args.exclude)
     if not selected:
@@ -1397,31 +1708,102 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
         warmups = args.warmups if args.warmups is not None else 2
         min_time = args.min_time if args.min_time is not None else 0.1
 
+    jobs = min(args.jobs, len(selected))
+    cpu_slots = _build_cpu_slots(jobs)
+    if args.compile_workers is not None:
+        compile_workers = args.compile_workers
+    elif jobs == 1:
+        compile_workers = min(8, max(1, (os.cpu_count() or 2) // 4))
+    else:
+        slot_cpus = len(cpu_slots[0]) if cpu_slots[0] else max(1, (os.cpu_count() or 2) // jobs)
+        # During wait_jit_idle the main thread sleeps; size compile workers to the slot's physical cores.
+        compile_workers = min(8, max(1, slot_cpus // 2))
+
     hash_seed = None if args.hash_seed == 'random' else str(args.hash_seed)
+    ext_warmup_map = {
+        ext: (
+            args.external_warmup
+            if args.external_warmup is not None
+            else _DEFAULT_EXTERNAL_WARMUP[ext] * (0.5 if args.fast else 1.0)
+        )
+        for ext in need_external
+    }
+
+    git_commit = _git_rev_parse(_REPO_ROOT)
+    ref_pyperf_commit = _git_rev_parse(os.path.join(_REPO_ROOT, 'ref', 'pyperformance'))
+    host = _host_info()
+    entry_order = [e.name for e in selected]
+    cmd_str = ' '.join(shlex.quote(a) for a in (argv if argv is not None else sys.argv))
+    base_run_config: dict[str, ta.Any] = {
+        'command': cmd_str,
+        'values': values,
+        'warmups': warmups,
+        'min_time_s': min_time,
+        'threshold': args.threshold,
+        'compile_workers': compile_workers,
+        'settle_timeout_s': args.settle_timeout,
+        'timeout_s': args.timeout,
+        'hash_seed': args.hash_seed,
+        'external_warmup_s': ext_warmup_map,
+        'jobs': jobs,
+    }
+
+    if not args.quiet and jobs > 1:
+        pinned_desc = (
+            f'L3-pinned ({len(cpu_slots[0])} CPUs/slot)'
+            if cpu_slots[0] is not None
+            else 'unpinned'
+        )
+        print(
+            f'Running {len(selected)} benchmarks x {len(columns)} columns with --jobs {jobs} '
+            f'({pinned_desc}, compile_workers={compile_workers})',
+            file=sys.stderr,
+            flush=True,
+        )
 
     runs: dict[str, dict[str, EngineRunResult]] = {}
     t_suite = time.monotonic()
     total_jobs = len(selected) * len(columns)
     done = 0
+    done_benches = 0
+    lock = threading.Lock()
 
-    for idx, entry in enumerate(selected, 1):
-        runs[entry.name] = {}
+    def _format_run_tail(
+            res: EngineRunResult,
+            col: str,
+            base_sub: ta.Mapping[str, float],
+    ) -> str:
+        if res.status != 'ok':
+            return f'{res.status.upper()} ({res.elapsed_s:.1f}s): {res.error}'
+        if len(res.sub_results) == 1:
+            sr = res.sub_results[0]
+            v = _stat_value(sr, args.stat)
+            ratio_s = ''
+            if col != columns[0] and sr.name in base_sub and base_sub[sr.name] > 0:
+                ratio_s = f' ({v / base_sub[sr.name]:.2f}x)'
+            extra = ''
+            if res.facts:
+                if 'deopts' in res.facts:
+                    extra = f' [{res.facts.get("compiles", 0)}c, {res.facts.get("deopts", 0)}d]'
+                elif 'compiles' in res.facts:
+                    extra = f' [{res.facts.get("compiles", 0)}c]'
+            return f'{_format_time(v).strip()}{ratio_s} in {res.elapsed_s:.1f}s{extra}'
+        return f'{len(res.sub_results)} sub-benches in {res.elapsed_s:.1f}s'
+
+    def _run_entry(entry: BenchmarkEntry, cpus: list[int] | None, bench_idx: int) -> None:
+        nonlocal done, done_benches
+        entry_runs: dict[str, EngineRunResult] = {}
         base_sub: dict[str, float] = {}
         for col in columns:
-            done += 1
-            if not args.quiet:
+            if jobs == 1 and not args.quiet:
+                done += 1
                 print(
-                    f'[{idx}/{len(selected)} {done}/{total_jobs}] {entry.name} ({col}) ... ',
+                    f'[{bench_idx}/{len(selected)} {done}/{total_jobs}] {entry.name} ({col}) ... ',
                     end='',
                     file=sys.stderr,
                     flush=True,
                 )
-            ext_warmup_s = 0.0
-            if col in EXTERNAL_COLUMNS:
-                if args.external_warmup is not None:
-                    ext_warmup_s = args.external_warmup
-                else:
-                    ext_warmup_s = _DEFAULT_EXTERNAL_WARMUP[col] * (0.5 if args.fast else 1.0)
+            ext_warmup_s = ext_warmup_map.get(col, 0.0)
             res = run_one(
                 entry,
                 col,
@@ -1430,48 +1812,86 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
                 warmups=warmups,
                 min_time=min_time,
                 threshold=args.threshold,
-                compile_workers=args.compile_workers,
+                compile_workers=compile_workers,
                 settle_timeout_s=args.settle_timeout,
                 timeout_s=args.timeout,
                 hash_seed=hash_seed,
                 external_warmup_s=ext_warmup_s,
+                cpu_affinity=cpus,
             )
-            runs[entry.name][col] = res
+            entry_runs[col] = res
             if col == columns[0] and res.status == 'ok':
                 for sr in res.sub_results:
                     base_sub[sr.name] = _stat_value(sr, args.stat)
-            if not args.quiet:
-                if res.status == 'ok':
-                    if len(res.sub_results) == 1:
-                        sr = res.sub_results[0]
-                        v = _stat_value(sr, args.stat)
-                        ratio_s = ''
-                        if col != columns[0] and sr.name in base_sub and base_sub[sr.name] > 0:
-                            ratio_s = f' ({v / base_sub[sr.name]:.2f}x)'
-                        extra = ''
-                        if res.facts:
-                            extra = f' [{res.facts.get("compiles", 0)}c, {res.facts.get("deopts", 0)}d]'
-                        print(f'{_format_time(v).strip()}{ratio_s} in {res.elapsed_s:.1f}s{extra}',
-                              file=sys.stderr, flush=True)
-                    else:
-                        print(f'{len(res.sub_results)} sub-benches in {res.elapsed_s:.1f}s',
-                              file=sys.stderr, flush=True)
-                else:
-                    print(f'{res.status.upper()} ({res.elapsed_s:.1f}s): {res.error}',
-                          file=sys.stderr, flush=True)
+            tail = _format_run_tail(res, col, base_sub)
+            with lock:
+                if jobs > 1:
+                    done += 1
+                    if not args.quiet:
+                        print(
+                            f'[{done}/{total_jobs}] {entry.name} ({col}): {tail}',
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                elif not args.quiet:
+                    print(tail, file=sys.stderr, flush=True)
 
-        # Checkpoint JSON incrementally after every benchmark so partial runs are never lost.
-        if args.json_out:
-            _save_json(
-                args.json_out,
-                columns=columns,
-                interp_line=interp_line,
-                interp_lines=interp_lines,
-                runs=runs,
-            )
+        with lock:
+            runs[entry.name] = entry_runs
+            done_benches += 1
+            if args.json_out:
+                _save_json(
+                    args.json_out,
+                    columns=columns,
+                    interp_line=interp_line,
+                    interp_lines=interp_lines,
+                    runs=runs,
+                    entry_order=entry_order,
+                    run_config={**base_run_config, 'total_elapsed_s': round(time.monotonic() - t_suite, 1)},
+                    git_commit=git_commit,
+                    ref_pyperf_commit=ref_pyperf_commit,
+                    host=host,
+                )
+
+    if jobs == 1:
+        for idx, entry in enumerate(selected, 1):
+            _run_entry(entry, None, idx)
+    else:
+        slot_queue: queue.SimpleQueue[list[int] | None] = queue.SimpleQueue()
+        for slot in cpu_slots:
+            slot_queue.put(slot)
+        units = _group_work_units(selected)
+
+        def _worker(unit: list[BenchmarkEntry]) -> None:
+            cpus = slot_queue.get()
+            try:
+                for entry in unit:
+                    _run_entry(entry, cpus, 0)
+            finally:
+                slot_queue.put(cpus)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            futs = [pool.submit(_worker, unit) for unit in units]
+            for fut in concurrent.futures.as_completed(futs):
+                fut.result()
+
+    total_elapsed = time.monotonic() - t_suite
+    if args.json_out:
+        _save_json(
+            args.json_out,
+            columns=columns,
+            interp_line=interp_line,
+            interp_lines=interp_lines,
+            runs=runs,
+            entry_order=entry_order,
+            run_config={**base_run_config, 'total_elapsed_s': round(total_elapsed, 1)},
+            git_commit=git_commit,
+            ref_pyperf_commit=ref_pyperf_commit,
+            host=host,
+        )
 
     if not args.quiet:
-        print(f'\nCompleted {total_jobs} runs in {time.monotonic() - t_suite:.1f}s', file=sys.stderr, flush=True)
+        print(f'\nCompleted {total_jobs} runs in {total_elapsed:.1f}s', file=sys.stderr, flush=True)
 
     _print_report(
         columns,
