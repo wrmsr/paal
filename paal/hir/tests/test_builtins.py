@@ -988,7 +988,7 @@ def test_wave3b_dict_pop_set_isdisjoint_and_big_const_cmp() -> None:
         # 59-bit 2-digit Rep.INT handles 2**31 - 2 completely unboxed with zero deopts!
         assert 'IntBinary sub' in gsb and 'IntArithObj' not in gsb, gsb
         # Zero deopts on the saturated > 0x7FFFFFFF comparison and big loop counter!
-        from paal import _rt  # noqa: PLC0415
+        from ... import _rt  # noqa: PLC0415
         d0 = _rt.get_code_state(saturate_and_big_loop.__code__)['deopts']
         assert saturate_and_big_loop(5, 100) == (500, (1 << 31) - 7)
         assert _rt.get_code_state(saturate_and_big_loop.__code__)['deopts'] == d0
@@ -1080,7 +1080,7 @@ def test_wave5d1_s59_int_and_inline_list_ops() -> None:
         return (tot, out)
 
     with hir_session():
-        from paal import _rt  # noqa: PLC0415
+        from ... import _rt  # noqa: PLC0415
 
         drive(s59_ops, [(100, 7, 4), (1 << 40, 3, 20)])
         d0 = _rt.get_code_state(s59_ops.__code__)['deopts']
@@ -1171,7 +1171,7 @@ def test_wave5d2_unboxed_bitops_big_int_promotion_and_callee_propagation() -> No
         return ~x
 
     with hir_session():
-        from paal import _rt  # noqa: PLC0415
+        from ... import _rt  # noqa: PLC0415
 
         drive(reg_mask_ops, [(16,), (32,), (58,)])
         grm = graph_of(reg_mask_ops)

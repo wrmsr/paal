@@ -13,10 +13,9 @@ import sys
 import time
 import typing as ta
 
-import paal
-from paal import _rt
-from paal.runtime import is_runtime_idle
-
+from .. import _rt
+from .. import api
+from ..runtime import is_runtime_idle
 from .capture import FunctionView
 from .capture import capture_function
 from .html import write_report
@@ -71,9 +70,9 @@ def _run_demo(arch: str | None) -> tuple[list[FunctionView], JitTrace]:
             acc += v.dot(i, i + 1)
         return acc
 
-    installed = paal.is_installed()
+    installed = api.is_installed()
     if not installed:
-        paal.install(threshold=2)
+        api.install(threshold=2)
     try:
         with JitTrace() as trace:
             for _ in range(16):
@@ -91,7 +90,7 @@ def _run_demo(arch: str | None) -> tuple[list[FunctionView], JitTrace]:
         return views, trace
     finally:
         if not installed:
-            paal.shutdown()
+            api.shutdown()
 
 
 def main(argv: ta.Sequence[str] | None = None) -> int:

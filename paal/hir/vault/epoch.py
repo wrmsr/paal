@@ -12,11 +12,10 @@ import struct
 import sys
 import typing as ta
 
-from paal import _rt
-from paal.cpy.layout import object_layout
-from paal.hir.lowering.entries import layout as entry_layout
-
+from ... import _rt
+from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
+from ..lowering.entries import layout as entry_layout
 
 
 ##

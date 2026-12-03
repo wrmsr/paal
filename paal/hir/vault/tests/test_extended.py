@@ -13,10 +13,10 @@ import sys
 import tempfile
 import textwrap
 
-import paal
-from paal.symbols import SymbolTable
-from paal.targets import Target
-
+from .... import _rt
+from .... import api
+from ....symbols import SymbolTable
+from ....targets import Target
 from ..loader import patch_arm64_raw
 from ..stubs_cache import build_relocatable_stubs
 from ..stubs_cache import decode_stub_bundle
@@ -105,10 +105,10 @@ def test_stubs_cache_amd64_and_arm64() -> None:
         assert rl['outer_from_cache']
 
     # Cross-arch arm64 stub build, binary round-trip, and multi-base Arm64Linker patching!
-    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    api.install(engine='hir', threshold=10**9, compile_workers=0)
     try:
         arm_tgt = Target('arm64', 'linux')
-        helpers = SymbolTable(paal._rt.get_helper_addrs())  # noqa: SLF001
+        helpers = SymbolTable(_rt.get_helper_addrs())  # noqa: SLF001
         bundle = build_relocatable_stubs(helpers, arm_tgt)
         raw = encode_stub_bundle(bundle)
         dec = decode_stub_bundle(raw)
@@ -125,7 +125,7 @@ def test_stubs_cache_amd64_and_arm64() -> None:
             assert len(p1) == len(part.text) == len(p2)
             assert p1 != p2  # Page-offset ADRP / ADD:lo12 differ across 4KB page offsets!
     finally:
-        paal.shutdown()
+        api.shutdown()
 
 
 def test_standalone_main_script_and_exec_cross_process() -> None:
@@ -544,15 +544,14 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
 
     import builtins
 
-    from paal.hir.profiling.profile import EmptyProfile
-    from paal.hir.runtime.compiling import Inputs
-    from paal.hir.runtime.tiers import OPTIMIZING
-
+    from ....hir.profiling.profile import EmptyProfile
+    from ....hir.runtime.compiling import Inputs
+    from ....hir.runtime.tiers import OPTIMIZING
     from ..reloc import compile_relocatable
     from ..worker import create_worker_pool
     from . import _fixtures
 
-    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    api.install(engine='hir', threshold=10**9, compile_workers=0)
     pool = create_worker_pool()
     try:
         made = Inputs(tier=OPTIMIZING, profile=EmptyProfile(), dicts=(_fixtures.__dict__, builtins.__dict__))
@@ -581,7 +580,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         assert cli.starts == 2 or cli.fallbacks >= 1
     finally:
         pool.close_all()
-        paal.shutdown()
+        api.shutdown()
 
     # Live end-to-end CachingHirEngine with `use_reloc_worker=True` and `compile_workers=2`!
     runner = textwrap.dedent("""

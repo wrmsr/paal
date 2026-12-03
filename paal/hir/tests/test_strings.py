@@ -190,7 +190,7 @@ def test_fstring_int_to_str_and_variadic_str_concat() -> None:
     (2/3/N-arg compact ASCII + Unicode/long fallback) + `str(int)` -> pure, zero Generic, frameless.
     """
 
-    import paal
+    from ... import api
 
     def fmt3(sku, qty):
         return f'{sku}:{qty}'
@@ -205,14 +205,14 @@ def test_fstring_int_to_str_and_variadic_str_concat() -> None:
         drive(fmt3, [('s1', 1), ('s2', 2)])
         g3 = graph_of(fmt3)
         assert 'IntToStr' in g3 and 'StrConcat' in g3 and 'FORMAT_SIMPLE' not in g3 and 'BUILD_STRING' not in g3, g3
-        assert (paal.get_compiled_metadata(fmt3.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(fmt3.__code__) or {}).get('frameless_offset') is not None
         assert fmt3('abc', 10**15) == f'abc:{10**15}'
         assert fmt3('hé', 10**30) == f'hé:{10**30}'
 
         drive(fmt5, [('k', 10, 'ok'), ('m', 20, 'go')])
         g5 = graph_of(fmt5)
         assert 'IntToStr' in g5 and 'StrConcat' in g5 and 'BUILD_STRING' not in g5, g5
-        assert (paal.get_compiled_metadata(fmt5.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(fmt5.__code__) or {}).get('frameless_offset') is not None
         assert fmt5('a', 999999, 'b') == '[a]=1000000(b)'
 
         drive(int_str, [(1,), (2,)])
@@ -247,7 +247,7 @@ def test_fstring_int_to_str_and_variadic_str_concat() -> None:
 def test_compact_ascii_str_methods_and_unicode_fallbacks() -> None:
     """Wave 5: `paal_str_{strip0,lstrip0,rstrip0,lower,upper,startswith1,endswith1}` ASCII fast paths & fallbacks."""
 
-    import paal
+    from ... import api
 
     def clean_match(w, pre, suf):
         s = w.strip().lower()
@@ -261,7 +261,7 @@ def test_compact_ascii_str_methods_and_unicode_fallbacks() -> None:
         g = graph_of(clean_match)
         assert 'paal_str_strip0' in g and 'paal_str_lower' in g, g
         assert 'paal_str_startswith1' in g and 'paal_str_endswith1' in g, g
-        assert (paal.get_compiled_metadata(clean_match.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(clean_match.__code__) or {}).get('frameless_offset') is not None
         assert clean_match('\u00a0Straße\u3000', 'stra', 'ße') is True
         assert clean_match('  Alpha  ', ('al', 'be'), ('ha', 'zz')) is True
 

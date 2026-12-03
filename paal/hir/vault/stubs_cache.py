@@ -19,17 +19,16 @@ import types
 import typing as ta
 import zlib
 
-from paal import _rt
-from paal.hir.lowering import entries as _entries
-from paal.llpy.compiler import CompiledStub
-from paal.llpy.compiler import compile_ast
-from paal.llpy.stubs import ensure_loaded as ensure_ll_loaded
-from paal.symbols import SymbolTable
-from paal.symbols import cpython_symbol_addr
-from paal.targets import Target
-from paal.targets import get_native_target
-
+from ... import _rt
+from ...llpy.compiler import CompiledStub
+from ...llpy.compiler import compile_ast
+from ...llpy.stubs import ensure_loaded as ensure_ll_loaded
+from ...symbols import SymbolTable
+from ...symbols import cpython_symbol_addr
+from ...targets import Target
+from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ..lowering import entries as _entries
 from .artifact import Arm64RelocSpec
 from .artifact import CStrSlot
 from .artifact import FloatBitsSlot
@@ -419,13 +418,13 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
             pt_words.append(_resolve_runtime_addr(s) & 0xFFFF_FFFF_FFFF_FFFF)
 
         elif isinstance(s, FloatBitsSlot):
-            from paal.llpy.compiler import _pin_float  # noqa: PLC0415
+            from ...llpy.compiler import _pin_float  # noqa: PLC0415
 
             fval = struct.unpack('<d', s.bits.to_bytes(8, 'little'))[0]
             pt_words.append(_pin_float(fval) & 0xFFFF_FFFF_FFFF_FFFF)
 
         elif isinstance(s, CStrSlot):
-            from paal.llpy.compiler import _pin_cstr  # noqa: PLC0415
+            from ...llpy.compiler import _pin_cstr  # noqa: PLC0415
 
             pt_words.append(_pin_cstr(s.text) & 0xFFFF_FFFF_FFFF_FFFF)
 

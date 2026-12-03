@@ -7,13 +7,12 @@ import sys
 import tempfile
 import textwrap
 
-from paal.hir.profiling.reading import RecordedProfile
-from paal.hir.profiling.store import ProfileStore
-from paal.hir.runtime.compiling import Inputs
-from paal.hir.runtime.compiling import plan_sites
-from paal.hir.runtime.tiers import TIERS
-from paal.targets import Target
-
+from ....targets import Target
+from ...profiling.reading import RecordedProfile
+from ...profiling.store import ProfileStore
+from ...runtime.compiling import Inputs
+from ...runtime.compiling import plan_sites
+from ...runtime.tiers import TIERS
 from ..loader import patch_arm64_text
 from ..reloc import compile_relocatable
 from . import _fixtures

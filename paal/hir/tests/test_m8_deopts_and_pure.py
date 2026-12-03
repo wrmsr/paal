@@ -13,8 +13,7 @@ Tests for M8:
 import types
 import typing as ta
 
-import paal
-
+from ... import api
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -237,13 +236,13 @@ def test_m8_shapes_and_zero_deopts() -> None:
         drive(ns['check_sub_abc_helper'], [(c_inst,), (v_inst,), (42,)])
         drive(ns['call_check_sub_abc'], [(c_inst,), (v_inst,), (42,)])
         assert 'IsInstanceKnown' in graph_of(ns['call_check_sub_abc'])
-        st = paal.get_code_state(ns['call_check_sub_abc'])
+        st = api.get_code_state(ns['call_check_sub_abc'])
         before = st['deopts'] if st else 0
         for _ in range(20):
             assert ns['call_check_sub_abc'](c_inst) is True
             assert ns['call_check_sub_abc'](v_inst) is True
             assert ns['call_check_sub_abc'](42) is False
-        after = (paal.get_code_state(ns['call_check_sub_abc']) or {}).get('deopts', 0)
+        after = (api.get_code_state(ns['call_check_sub_abc']) or {}).get('deopts', 0)
         assert after == before, f'unexpected deopts on SubAbcMeta: {after - before}'
 
         # 2. Pure id(x) + exact int equality in general dict -> 0 deopts inside spliced lookup_by_id!
@@ -254,10 +253,10 @@ def test_m8_shapes_and_zero_deopts() -> None:
         drive(ns['call_lookup_by_id'], [(d_id, objs[0]), (d_id, objs[1])])
         g_id = graph_of(ns['call_lookup_by_id'])
         assert 'CallC 1' in g_id and 'pure' in g_id and 'DictItem' in g_id, g_id
-        before = (paal.get_code_state(ns['call_lookup_by_id']) or {}).get('deopts', 0)
+        before = (api.get_code_state(ns['call_lookup_by_id']) or {}).get('deopts', 0)
         for i, o in enumerate(objs):
             assert ns['call_lookup_by_id'](d_id, o) == i
-        after = (paal.get_code_state(ns['call_lookup_by_id']) or {}).get('deopts', 0)
+        after = (api.get_code_state(ns['call_lookup_by_id']) or {}).get('deopts', 0)
         assert after == before, f'unexpected deopts on id(obj) dict lookup: {after - before}'
 
         # 3. Polymorphic Contains in spliced check_not_in across str, dict, set -> 0 deopts!
@@ -268,16 +267,16 @@ def test_m8_shapes_and_zero_deopts() -> None:
         for fn_name in ('call_not_in_str', 'call_not_in_dict', 'call_not_in_set'):
             g = graph_of(ns[fn_name])
             assert ' in check_not_in@' in g and 'Contains any' in g, g
-        before = (paal.get_code_state(ns['call_not_in_str']) or {}).get('deopts', 0)
+        before = (api.get_code_state(ns['call_not_in_str']) or {}).get('deopts', 0)
         for _ in range(20):
             assert ns['call_not_in_str']('plain') == '\n'
-        assert (paal.get_code_state(ns['call_not_in_str']) or {}).get('deopts', 0) == before
+        assert (api.get_code_state(ns['call_not_in_str']) or {}).get('deopts', 0) == before
 
         # 4. _no_keywords does NOT emit GuardEmptyDict for non-**kwargs local dict `factory(**kw)`.
         drive(ns['make_with_kw'], [(ns['target_kw'], 2, 3)])
         g_kw = graph_of(ns['make_with_kw'])
         assert 'GuardEmptyDict' not in g_kw, g_kw
-        assert (paal.get_code_state(ns['make_with_kw']) or {}).get('deopts', 0) == 0
+        assert (api.get_code_state(ns['make_with_kw']) or {}).get('deopts', 0) == 0
 
         # 5. Managed-dict method caching on list subclass SubList.append -> GuardUnshadowed + ListAppend,
         #    and lazy managed-dict (no inline values) on tuple subclass SubTuple.count -> GuardNoDict + CallC!
@@ -296,10 +295,10 @@ def test_m8_shapes_and_zero_deopts() -> None:
         drive(ns['try_dict_elide'], [({'a': 1}, 'a'), ({'a': 1}, 'missing')])
         g_te = graph_of(ns['try_dict_elide'])
         assert 'DictItem or land in ' in g_te, g_te
-        before = (paal.get_code_state(ns['try_dict_elide']) or {}).get('deopts', 0)
+        before = (api.get_code_state(ns['try_dict_elide']) or {}).get('deopts', 0)
         for _ in range(20):
             assert ns['try_dict_elide']({'a': 1}, 'missing') == 'miss'
-        assert (paal.get_code_state(ns['try_dict_elide']) or {}).get('deopts', 0) == before
+        assert (api.get_code_state(ns['try_dict_elide']) or {}).get('deopts', 0) == before
 
         drive(ns['try_dict_bound_exc'], [({'a': 1}, 'a'), ({'a': 1}, 'missing')])
         assert 'DictItem' not in graph_of(ns['try_dict_bound_exc'])

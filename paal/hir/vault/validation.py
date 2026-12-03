@@ -14,21 +14,20 @@ import sys
 import types
 import typing as ta
 
-from paal import _rt
-from paal.cpy.layout import object_layout
-from paal.hir.lifting.plans import plan_delete
-from paal.hir.lifting.plans import plan_delete_via_object
-from paal.hir.lifting.plans import plan_method_behind_dict
-from paal.hir.lowering.entries import layout as entry_layout
-from paal.sites.caches import GlobalCacheCells
-from paal.sites.caches import RecordCtor
-from paal.sites.calls import _abc_shortcut
-from paal.sites.records import _called_as_type
-from paal.sites.records import _dataclass_init
-from paal.sites.records import _dict_store_init
-from paal.sites.records import _namedtuple_new
-
+from ... import _rt
+from ...cpy.layout import object_layout
+from ...sites.caches import GlobalCacheCells
+from ...sites.caches import RecordCtor
+from ...sites.calls import _abc_shortcut
+from ...sites.records import _called_as_type
+from ...sites.records import _dataclass_init
+from ...sites.records import _dict_store_init
+from ...sites.records import _namedtuple_new
 from ...utils import dataclasses as dc
+from ..lifting.plans import plan_delete
+from ..lifting.plans import plan_delete_via_object
+from ..lifting.plans import plan_method_behind_dict
+from ..lowering.entries import layout as entry_layout
 from .keys import code_digest
 from .refs import ObjRef
 from .refs import ResolveContext

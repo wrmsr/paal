@@ -11,8 +11,7 @@ import sys
 
 import pytest
 
-import paal
-
+from ... import api
 from ...testing import wait_jit_idle
 from .. import testing
 from ..testing import check
@@ -147,7 +146,7 @@ def test_the_callers_code_goes_on_and_what_the_body_did_is_done_once() -> None:
         drive(lazy, [(warm,)])
         graph = graph_of(lazy)
         assert ' in value@' in graph and 'Resumed' in graph and 'CallKnown' not in graph, graph
-        before = paal.get_code_state(lazy)['deopts']
+        before = api.get_code_state(lazy)['deopts']
         made = ns['MADE']
         del made[:]
         fresh = [lz(n) for n in range(1, 30)]
@@ -157,8 +156,8 @@ def test_the_callers_code_goes_on_and_what_the_body_did_is_done_once() -> None:
         assert [lazy(o) for o in fresh] == values and all(a is b._value for a, b in zip(values, fresh))
         assert made == list(range(1, 30))
         # ... and the caller never left its own code for it (each such ending is counted, as a leave is)
-        assert paal.get_code_state(lazy)['deopts'] == before + 29
-        assert (paal.get_compiled_metadata(lazy) or {})['kind'] == 'hir'
+        assert api.get_code_state(lazy)['deopts'] == before + 29
+        assert (api.get_compiled_metadata(lazy) or {})['kind'] == 'hir'
 
 
 def test_a_callee_run_after_all_has_a_frame_of_its_own() -> None:
@@ -235,7 +234,7 @@ def test_a_body_that_never_goes_on_stops_being_spliced() -> None:
             for _ in range(200):
                 cold_call(empty, 1)
             assert wait_jit_idle()
-            md = dict(paal.get_compiled_metadata(cold_call) or {})
+            md = dict(api.get_compiled_metadata(cold_call) or {})
             if md.get('despecialized'):
                 break
         assert md['kind'] == 'hir' and md['despecialized'], md
@@ -368,7 +367,7 @@ def test_a_store_in_a_body_is_one_instruction_and_what_follows_it_goes_on_from_t
         graph = graph_of(use_add)
         # the store, then the arithmetic's guards - which say the callee's frame: the store is not made again
         assert 'StoreField' in graph and ' in add@' in graph and 'CallKnown' not in graph, graph
-        before = paal.get_code_state(use_add)['deopts']
+        before = api.get_code_state(use_add)['deopts']
         a = acc()
         assert use_add(a, True) == (2, True) and a.last is True  # (a bool: the body cannot go on after its store)
         b = acc()
@@ -376,8 +375,8 @@ def test_a_store_in_a_body_is_one_instruction_and_what_follows_it_goes_on_from_t
             use_add(b, 'ab')
         assert b.last == 'ab'
         # (each such ending is counted as a leave of the caller's code is - it is dear - though the code went on)
-        assert paal.get_code_state(use_add)['deopts'] == before + 2
-        assert (paal.get_compiled_metadata(use_add) or {})['kind'] == 'hir'
+        assert api.get_code_state(use_add)['deopts'] == before + 2
+        assert (api.get_compiled_metadata(use_add) or {})['kind'] == 'hir'
 
 
 def test_what_a_store_in_a_body_replaces_is_given_up_after_the_body_in_the_caller() -> None:
@@ -450,7 +449,7 @@ def test_a_way_out_seldom_taken_is_counted_once_and_the_splice_kept() -> None:
             for i in range(400):
                 cold_call(empty if i % 20 == 0 else full, 1)  # one in twenty
             assert wait_jit_idle()
-            md = dict(paal.get_compiled_metadata(cold_call) or {})
+            md = dict(api.get_compiled_metadata(cold_call) or {})
             counting += bool(md.get('counted_sites'))
             if md.get('quiet_sites'):
                 break
@@ -459,12 +458,12 @@ def test_a_way_out_seldom_taken_is_counted_once_and_the_splice_kept() -> None:
         graph = graph_of(cold_call)
         assert ' in get@' in graph and 'Record executions' not in graph and 'CallKnown' not in graph, graph
         # ... not counted: no more leaves of this code, however many take the way out
-        before = paal.get_code_state(cold_call)['deopts']
+        before = api.get_code_state(cold_call)['deopts']
         for _ in range(300):
             assert cold_call(empty, 3) == [0, 1, 2]
         assert wait_jit_idle()
-        assert paal.get_code_state(cold_call)['deopts'] == before
-        assert dict(paal.get_compiled_metadata(cold_call) or {}).get('quiet_sites') == md['quiet_sites']
+        assert api.get_code_state(cold_call)['deopts'] == before
+        assert dict(api.get_compiled_metadata(cold_call) or {}).get('quiet_sites') == md['quiet_sites']
         assert cold_call(full, 3) == 7 and cold_call(empty, 2) == [0, 1]
 
 
@@ -480,7 +479,7 @@ def test_a_body_the_interpreter_keeps_finishing_stops_being_spliced() -> None:
             for _ in range(200):
                 assert use_push(acc(), None) == ([0, 1, 2], None)
             assert wait_jit_idle()
-            md = dict(paal.get_compiled_metadata(use_push) or {})
+            md = dict(api.get_compiled_metadata(use_push) or {})
             if md.get('despecialized'):
                 break
         assert md['kind'] == 'hir' and md['despecialized'], md
@@ -592,10 +591,10 @@ def test_a_property_read_is_spliced_and_seen_when_the_class_changes() -> None:
         drive(read_items, [(warm,)])
         graph = graph_of(read_items)
         assert 'GuardFunction Node.items' in graph and 'Resumed' in graph, graph
-        before = paal.get_code_state(read_items)['deopts']
+        before = api.get_code_state(read_items)['deopts']
         assert [read_items(node(n)) for n in range(1, 20)] == list(range(1, 20))  # (each a first use)
-        assert paal.get_code_state(read_items)['deopts'] == before + 19  # (counted; the code was not left)
-        assert (paal.get_compiled_metadata(read_items) or {})['kind'] == 'hir'
+        assert api.get_code_state(read_items)['deopts'] == before + 19  # (counted; the code was not left)
+        assert (api.get_compiled_metadata(read_items) or {})['kind'] == 'hir'
         # the property replaced on the class: the guard on the class's version sees it
         node.value = property(lambda self: 100)
         assert read(node(3)) == 101

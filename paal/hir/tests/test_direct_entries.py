@@ -11,8 +11,7 @@ import typing as ta
 
 import pytest
 
-import paal
-
+from ... import api
 from ...testing import recursion_limit
 from ...testing import wait_jit_idle
 from ..testing import check
@@ -196,9 +195,9 @@ def test_a_compiled_function_has_a_direct_entry_and_a_generator_none(name) -> No
         for _ in range(50):
             ns[caller](*typical[0])
         assert wait_jit_idle()
-        assert paal.get_code_state(ns[name])['direct'], paal.get_code_state(ns[name])
+        assert api.get_code_state(ns[name])['direct'], api.get_code_state(ns[name])
         drive(ns['generated'], [([1, 2],)])
-        assert not paal.get_code_state(ns['gen'])['direct']
+        assert not api.get_code_state(ns['gen'])['direct']
     # (the session over: the entry answers that it is not taken, and the call is made the old way)
     assert ns[caller](*typical[0]) == {'total': 7, 'picky': 2, 'fib': 144}[name]
 
@@ -210,7 +209,7 @@ def test_a_session_without_them_makes_none() -> None:
         for _ in range(50):
             ns['plain']([1, 2, 3])
         assert wait_jit_idle()
-        assert not paal.get_code_state(ns['total'])['direct']
+        assert not api.get_code_state(ns['total'])['direct']
 
 
 def test_the_frame_a_direct_entry_makes_is_the_one_the_interpreter_makes() -> None:
@@ -223,7 +222,7 @@ def test_the_frame_a_direct_entry_makes_is_the_one_the_interpreter_makes() -> No
         for _ in range(50):
             assert seen([1]) == want
         assert wait_jit_idle()
-        assert paal.get_code_state(ns['frames'])['direct']
+        assert api.get_code_state(ns['frames'])['direct']
         assert seen([1]) == want and seen([1, 2]) == want
 
 
@@ -249,7 +248,7 @@ def test_a_traceback_through_directly_entered_frames_is_the_interpreters() -> No
         for _ in range(50):
             raises([1, 2])
         assert wait_jit_idle()
-        assert paal.get_code_state(ns['picky'])['direct']
+        assert api.get_code_state(ns['picky'])['direct']
         assert frames(raises, [1, -2]) == want
     assert [name for name, _ in want] == ['raises', 'picky']
 
@@ -267,7 +266,7 @@ def test_a_callee_a_tool_watches_runs_where_the_tool_sees_it() -> None:
         for _ in range(50):
             plain([1, 2, 3])
         assert wait_jit_idle()
-        assert paal.get_code_state(total)['direct']
+        assert api.get_code_state(total)['direct']
         mon.use_tool_id(tool, 'paal-direct-entries-test')
         try:
             mon.register_callback(tool, mon.events.PY_START, lambda code, offset: seen.append(code.co_name))
@@ -300,7 +299,7 @@ def test_recursion_through_direct_entries_ends_as_the_interpreters_does() -> Non
             for _ in range(50):
                 assert deep(50) == 50
             assert wait_jit_idle()
-            assert paal.get_code_state(ns['depth'])['direct']
+            assert api.get_code_state(ns['depth'])['direct']
             assert deep(limit // 2) == limit // 2
             assert deep(limit * 3) == 'too deep'
             assert deep(50) == 50  # (the depth given back at every level)
@@ -317,7 +316,7 @@ def test_threads_enter_directly_each_on_its_own_bytecode() -> None:
         for _ in range(50):
             plain([1, 2, 3])
         assert wait_jit_idle()
-        assert paal.get_code_state(ns['total'])['direct']
+        assert api.get_code_state(ns['total'])['direct']
         wrong: list = []
 
         def work(k):
@@ -344,13 +343,13 @@ def test_a_callee_made_again_is_entered_through_its_new_entry() -> None:
         for _ in range(50):
             plain([1, 2, 3])
         assert wait_jit_idle()
-        assert paal.get_code_state(total)['direct']
+        assert api.get_code_state(total)['direct']
         for _ in range(40):
             for _ in range(20):
                 assert plain([1.5, 2]) == 4.5  # (floats: the callee's int arithmetic leaves, a storm)
             assert wait_jit_idle()
         assert plain([1.5, 2]) == 4.5 and plain([1, 2, 3]) == 7
-        assert (paal.get_compiled_metadata(total) or {})['kind'] in ('hir', 'hir_first')
+        assert (api.get_compiled_metadata(total) or {})['kind'] in ('hir', 'hir_first')
 
 
 ##
@@ -893,8 +892,8 @@ def caller_fn(n):
             assert sum_gen_defaults(12) == want_gen
             assert caller_fn(10) == want_call
         assert wait_jit_idle()
-        assert paal.get_code_state(callee_fn)['direct']
-        assert paal.get_code_state(gen_with_defaults)['state'] == 'READY'
+        assert api.get_code_state(callee_fn)['direct']
+        assert api.get_code_state(gen_with_defaults)['state'] == 'READY'
 
         # 1. Global sys.monitoring enable & disable invalidates paal_rt_clean_ivers cleanly.
         mon = sys.monitoring
@@ -1063,7 +1062,7 @@ def overwrite_rec(b, x, n):
         assert wait_jit_idle()
 
         for fn in (fact, checked_add, overwrite_rec):
-            md = paal.get_compiled_metadata(fn.__code__)
+            md = api.get_compiled_metadata(fn.__code__)
             assert md is not None and md.get('frameless_offset') is not None, (fn.__name__, md)
 
         # 1. Hot path + default-arg CallBound + recursive guard-miss deopt (float acc).
@@ -1178,7 +1177,7 @@ def test_frameless_raise_bail_and_error_trampoline() -> None:
         drive(handle, [(p, None, 'ok')])
         drive(call_handle, [(p, 'ok')])
         assert wait_jit_idle()
-        md = paal.get_compiled_metadata(handle.__code__)
+        md = api.get_compiled_metadata(handle.__code__)
         assert md is not None and md.get('frameless_offset') is not None, md
         assert call_handle(p, 'ok') is None
 
@@ -1225,8 +1224,8 @@ def test_frameless_closure_and_store_deref() -> None:
             got.append(call_both(f_jit, kf_jit, xs))
             assert wait_jit_idle()
         assert got == want
-        md_f = paal.get_compiled_metadata(f_jit.__code__)
-        md_k = paal.get_compiled_metadata(kf_jit.__code__)
+        md_f = api.get_compiled_metadata(f_jit.__code__)
+        md_k = api.get_compiled_metadata(kf_jit.__code__)
         assert md_f is not None and md_f.get('frameless_offset') is not None, md_f
         assert md_k is not None and md_k.get('frameless_offset') is not None, md_k
         # Deopt inside frameless closure (non-int triggers guard miss & resumes cleanly)
@@ -1303,7 +1302,7 @@ def test_frameless_viter_loadstack_seven_args_and_zero_refcount_leak() -> None:
         drive(_drive_all, [([1, 2, 3], 10, 20, 30, sub_inst)], until=_drive_all)
         assert wait_jit_idle()
         for fn in (_sum_list, _sum_vtuple, _seven, _check_sub_and_len, _owned_stack_deopt):
-            md = paal.get_compiled_metadata(fn.__code__)
+            md = api.get_compiled_metadata(fn.__code__)
             assert md is not None and (md.get('frameless_offset') or 0) > 0, (fn.__name__, md)
 
         assert _drive_all([1, 2, 3], 10, 20, 30, sub_inst) == want_sub
@@ -1363,6 +1362,6 @@ def test_dynamic_callee_polymorphic_pic_and_fallback() -> None:
         g = graph_of(_dispatch)
         assert 'callee pic 1' in g and 'callee pic 2' in g and 'callee pic 3' in g, g
         assert _dispatch([_f1, _f2, _f3], xs) == want3
-        d0 = paal.get_code_state(_dispatch.__code__)['deopts']
+        d0 = api.get_code_state(_dispatch.__code__)['deopts']
         assert _dispatch([_f1, _f2, _f3, _f4], xs) == want4
-        assert paal.get_code_state(_dispatch.__code__)['deopts'] == d0
+        assert api.get_code_state(_dispatch.__code__)['deopts'] == d0

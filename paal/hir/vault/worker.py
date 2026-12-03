@@ -20,15 +20,14 @@ import sys
 import threading
 import typing as ta
 
-from paal.asm.arches import Arch
-from paal.asm.bits import align_up
-from paal.asm.linking import Amd64Linker
-from paal.asm.linking import link_module
-from paal.asm.sections import SectionKind
-from paal.qbe import driver as _qbe_driver
-from paal.qbe import util as _qbe_util
-from paal.qbe.asmemit import AsmOut
-
+from ...asm.arches import Arch
+from ...asm.bits import align_up
+from ...asm.linking import Amd64Linker
+from ...asm.linking import link_module
+from ...asm.sections import SectionKind
+from ...qbe import driver as _qbe_driver
+from ...qbe import util as _qbe_util
+from ...qbe.asmemit import AsmOut
 from .artifact import Arm64RelocSpec
 
 
@@ -46,12 +45,12 @@ _ASM_ARCHES = {
 
 def _make_qbe_target(arch: str) -> ta.Any:
     if arch == 'amd64':
-        from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
+        from ...qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
         return amd64_targ.t_amd64_sysv()
 
     if arch == 'arm64':
-        from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+        from ...qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
         return arm64_targ.t_arm64()
 
@@ -269,6 +268,7 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
     installed_jit = False
     if preload_cache_dir and os.path.isdir(preload_cache_dir):
         try:
+            # FIXME
             import paal  # noqa: PLC0415
             import paal.qbe.parse  # noqa: F401, PLC0415
 

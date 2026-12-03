@@ -7,17 +7,16 @@ import typing as ta
 
 import pytest
 
-from paal import _rt
-from paal.hir.profiling.emitting import NUMBER
-from paal.hir.profiling.emitting import SEVERAL
-from paal.hir.profiling.kinds.callees import Callees
-from paal.hir.profiling.kinds.executions import Executions
-from paal.hir.profiling.kinds.operand_types import OperandTypes
-from paal.hir.profiling.kinds.receivers import _ITSELF
-from paal.hir.profiling.kinds.receivers import Receivers
-from paal.hir.profiling.store import ProfileStore
-
+from .... import _rt
 from ....utils import dataclasses as dc
+from ...profiling.emitting import NUMBER
+from ...profiling.emitting import SEVERAL
+from ...profiling.kinds.callees import Callees
+from ...profiling.kinds.executions import Executions
+from ...profiling.kinds.operand_types import OperandTypes
+from ...profiling.kinds.receivers import _ITSELF
+from ...profiling.kinds.receivers import Receivers
+from ...profiling.store import ProfileStore
 from ..artifact import ArtifactFormatError
 from ..artifact import CachedArtifact
 from ..artifact import HelperSlot

@@ -30,24 +30,23 @@ import time
 import types
 import typing as ta
 
-from paal import _rt
-from paal import engines as _paal_engines
-from paal.hir.lowering.entries import has_direct_entry
-from paal.hir.lowering.entries import stubs as entry_stubs
-from paal.hir.profiling.reading import RecordedProfile
-from paal.hir.profiling.store import ProfileStore
-from paal.hir.runtime.compiling import Inputs
-from paal.hir.runtime.compiling import made_from
-from paal.hir.runtime.compiling import plan_sites
-from paal.hir.runtime.engine import HirEngine
-from paal.hir.runtime.engine import Plan
-from paal.hir.runtime.tiers import BY_KIND
-from paal.hir.runtime.tiers import TIERS
-from paal.runtime import JitRuntime
-from paal.symbols import SymbolTable
-from paal.targets import get_native_target
-
+from ... import _rt
+from ... import engines as _paal_engines
+from ...runtime import JitRuntime
+from ...symbols import SymbolTable
+from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ..lowering.entries import has_direct_entry
+from ..lowering.entries import stubs as entry_stubs
+from ..profiling.reading import RecordedProfile
+from ..profiling.store import ProfileStore
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import made_from
+from ..runtime.compiling import plan_sites
+from ..runtime.engine import HirEngine
+from ..runtime.engine import Plan
+from ..runtime.tiers import BY_KIND
+from ..runtime.tiers import TIERS
 from .keys import code_digest
 from .keys import code_key_hex
 from .loader import LoadError
@@ -414,7 +413,7 @@ class CachingHirEngine(HirEngine):
                 callee_big_ints[callee] = tuple(sorted(c_big))
             return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
 
-        from paal.hir.lifting.tracking import SplicedSites  # noqa: PLC0415
+        from ..lifting.tracking import SplicedSites  # noqa: PLC0415
 
         site_plans = plan_sites(
             code,
@@ -513,8 +512,8 @@ class CachingHirEngine(HirEngine):
         self.compiled += 1
         runtime.engine_compiled(code, md, optimizing=True)
 
-        from paal.hir.runtime.engine import MAX_RETIERS  # noqa: PLC0415
-        from paal.hir.runtime.engine import RETIER_AFTER  # noqa: PLC0415
+        from ..runtime.engine import MAX_RETIERS  # noqa: PLC0415
+        from ..runtime.engine import RETIER_AFTER  # noqa: PLC0415
 
         again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
         watched = runtime.runs_under_monitoring(code)
@@ -805,7 +804,7 @@ def preload_modules(
     """
 
     if runtime is None:
-        from paal import runtime as _paal_runtime  # noqa: PLC0415
+        from ... import runtime as _paal_runtime  # noqa: PLC0415
 
         runtime = _paal_runtime._RUNTIME  # noqa: SLF001
 

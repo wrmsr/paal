@@ -13,8 +13,7 @@ import types
 import typing as ta
 import weakref
 
-import paal
-
+from ... import api
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -238,16 +237,16 @@ def test_m9_shapes_direct_entries_and_zero_deopts() -> None:
         drive(ns['call_mv_len'], [(mv,)])
         g_mv = graph_of(ns['call_mv_len'])
         assert ' in mv_len_body@' in g_mv and 'Length' in g_mv, g_mv
-        before = (paal.get_code_state(ns['call_mv_len']) or {}).get('deopts', 0)
+        before = (api.get_code_state(ns['call_mv_len']) or {}).get('deopts', 0)
         for _ in range(20):
             assert ns['call_mv_len'](mv) is True
-        assert (paal.get_code_state(ns['call_mv_len']) or {}).get('deopts', 0) == before
+        assert (api.get_code_state(ns['call_mv_len']) or {}).get('deopts', 0) == before
 
         # 2. kwonlyargcount > 0 gets direct entry; CallBound emits on CALL_KW, CALL with defaults, and BigBox ctor.
         drive(ns['big_kw_fn'], [(1, 2)])
-        assert (paal.get_code_state(ns['big_kw_fn']) or {}).get('direct') is True
+        assert (api.get_code_state(ns['big_kw_fn']) or {}).get('direct') is True
         drive(lambda x: ns['big_kw_only'](x, k=2), [(1,)], until=ns['big_kw_only'])
-        assert (paal.get_code_state(ns['big_kw_only']) or {}).get('direct') is True
+        assert (api.get_code_state(ns['big_kw_only']) or {}).get('direct') is True
         drive(ns['call_big_kw'], [(1, 2), (3, 4)])
         drive(ns['call_big_defaults'], [(1,), (2,)])
         assert 'CallBound 4' in graph_of(ns['call_big_kw'])
@@ -255,7 +254,7 @@ def test_m9_shapes_direct_entries_and_zero_deopts() -> None:
 
         # 3. Un-spliced heap-class constructor -> AllocInstance + CallBound ctor!
         drive(ns['BigBox'].__init__, [lambda: (object.__new__(ns['BigBox']), 1)])
-        assert (paal.get_code_state(ns['BigBox'].__init__) or {}).get('direct') is True
+        assert (api.get_code_state(ns['BigBox'].__init__) or {}).get('direct') is True
         drive(ns['make_big_box'], [(1,), (2, 'x')])
         g_bb = graph_of(ns['make_big_box'])
         assert 'AllocInstance BigBox' in g_bb and 'CallBound 5' in g_bb and 'ctor' in g_bb, g_bb

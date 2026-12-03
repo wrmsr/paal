@@ -21,31 +21,30 @@ import threading
 import types
 import typing as ta
 
-from paal import _rt
-from paal.asm.arm64.fields import Arm64RelocationKind
-from paal.asm.linking import Arm64Linker
-from paal.asm.relocations import Relocation
-from paal.cpy.conventions import DEOPT_SENTINEL
-from paal.cpy.layout import object_layout
-from paal.hir.lowering import mirlowering as _mirlowering
-from paal.hir.lowering.deps import DepSet
-from paal.hir.lowering.entries import CALL_BOUND
-from paal.hir.lowering.entries import CALL_FOUND
-from paal.hir.lowering.entries import CALL_KNOWN
-from paal.hir.lowering.entries import CALL_VEC
-from paal.hir.lowering.entries import FOR_ITER_STUB
-from paal.hir.lowering.entries import SEND_STUB
-from paal.hir.lowering.entries import layout as entry_layout
-from paal.hir.lowering.entries import stubs as entry_stubs
-from paal.hir.lowering.sitewords import SiteWords
-from paal.hir.profiling.store import ProfileStore
-from paal.sites.caches import GlobalCacheCells
-from paal.sites.caches import RecordCtor
-from paal.symbols import SymbolTable
-from paal.targets import Target
-from paal.targets import get_native_target
-
+from ... import _rt
+from ...asm.arm64.fields import Arm64RelocationKind
+from ...asm.linking import Arm64Linker
+from ...asm.relocations import Relocation
+from ...cpy.conventions import DEOPT_SENTINEL
+from ...cpy.layout import object_layout
+from ...sites.caches import GlobalCacheCells
+from ...sites.caches import RecordCtor
+from ...symbols import SymbolTable
+from ...targets import Target
+from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ..lowering import mirlowering as _mirlowering
+from ..lowering.deps import DepSet
+from ..lowering.entries import CALL_BOUND
+from ..lowering.entries import CALL_FOUND
+from ..lowering.entries import CALL_KNOWN
+from ..lowering.entries import CALL_VEC
+from ..lowering.entries import FOR_ITER_STUB
+from ..lowering.entries import SEND_STUB
+from ..lowering.entries import layout as entry_layout
+from ..lowering.entries import stubs as entry_stubs
+from ..lowering.sitewords import SiteWords
+from ..profiling.store import ProfileStore
 from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
 from .artifact import CachedArtifact
@@ -605,7 +604,7 @@ def _resolve_patch_slot(
         return id(fobj) + _FLOAT['fval_offset']
 
     if isinstance(slot, CStrSlot):
-        from paal.llpy.compiler import _pin_cstr  # noqa: PLC0415
+        from ...llpy.compiler import _pin_cstr  # noqa: PLC0415
 
         return _pin_cstr(slot.text)
 

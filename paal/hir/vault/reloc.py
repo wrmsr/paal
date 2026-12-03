@@ -37,138 +37,137 @@ import sys
 import types
 import typing as ta
 
-from paal import _rt
-from paal.asm.arches import Arch
-from paal.asm.bits import align_up
-from paal.asm.linking import Amd64Linker
-from paal.asm.linking import link_module
-from paal.asm.sections import SectionKind
-from paal.bytecode.decoding import UnsupportedError
-from paal.cpy.conventions import DEOPT_SENTINEL
-from paal.cpy.layout import object_layout
-from paal.cpy.pipeline import legalize
-from paal.hir.ir.graphs import Block as HirBlock
-from paal.hir.ir.graphs import Branch
-from paal.hir.ir.graphs import ForIter
-from paal.hir.ir.graphs import Graph
-from paal.hir.ir.graphs import Leave
-from paal.hir.ir.ops import AbcToken
-from paal.hir.ir.ops import AllocInstance
-from paal.hir.ir.ops import Call
-from paal.hir.ir.ops import CallBound
-from paal.hir.ir.ops import CallBuiltin
-from paal.hir.ir.ops import CallC
-from paal.hir.ir.ops import CallGetter
-from paal.hir.ir.ops import CallKnown
-from paal.hir.ir.ops import CallMapCtor
-from paal.hir.ir.ops import CallRecord
-from paal.hir.ir.ops import Const
-from paal.hir.ir.ops import ConstFloat
-from paal.hir.ir.ops import ConstInt
-from paal.hir.ir.ops import DeleteField
-from paal.hir.ir.ops import Generic
-from paal.hir.ir.ops import GuardCell
-from paal.hir.ir.ops import GuardCFunction
-from paal.hir.ir.ops import GuardClassVersion
-from paal.hir.ir.ops import GuardFieldIs
-from paal.hir.ir.ops import GuardFunction
-from paal.hir.ir.ops import GuardGlobal
-from paal.hir.ir.ops import GuardIs
-from paal.hir.ir.ops import GuardNoDict
-from paal.hir.ir.ops import GuardNoFrameObject
-from paal.hir.ir.ops import GuardType
-from paal.hir.ir.ops import GuardUnshadowed
-from paal.hir.ir.ops import IntBinary
-from paal.hir.ir.ops import IntCompareObj
-from paal.hir.ir.ops import IntToFloat
-from paal.hir.ir.ops import IntUnary
-from paal.hir.ir.ops import IsInstance
-from paal.hir.ir.ops import IsInstanceKnown
-from paal.hir.ir.ops import IsSame
-from paal.hir.ir.ops import IsTypeVersion
-from paal.hir.ir.ops import Leaf
-from paal.hir.ir.ops import LoadField
-from paal.hir.ir.ops import LoadGetSet
-from paal.hir.ir.ops import LoadTupleItem
-from paal.hir.ir.ops import MakeBoundMethod
-from paal.hir.ir.ops import MakeGen1
-from paal.hir.ir.ops import Op
-from paal.hir.ir.ops import ReadGlobal
-from paal.hir.ir.ops import Release
-from paal.hir.ir.ops import StoreField
-from paal.hir.ir.ops import UnboxInt
-from paal.hir.ir.ops import UnboxIntIndex
-from paal.hir.ir.ops import VirtualRecord
-from paal.hir.ir.values import Phi as HirPhi
-from paal.hir.lifting.plans import plan_delete
-from paal.hir.lifting.plans import plan_delete_via_object
-from paal.hir.lifting.plans import plan_method_behind_dict
-from paal.hir.lifting.tracking import IMMUTABLE_TYPES
-from paal.hir.lowering import mirlowering as _mirlowering
-from paal.hir.lowering import resuming as _resuming
-from paal.hir.lowering.entries import CALL_BOUND
-from paal.hir.lowering.entries import CALL_FOUND
-from paal.hir.lowering.entries import CALL_KNOWN
-from paal.hir.lowering.entries import CALL_VEC
-from paal.hir.lowering.entries import FOR_ITER_STUB
-from paal.hir.lowering.entries import SEND_STUB
-from paal.hir.lowering.entries import has_direct_entry
-from paal.hir.lowering.entries import layout as entry_layout
-from paal.hir.lowering.entries import stubs as entry_stubs
-from paal.hir.lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
-from paal.hir.lowering.frameless import can_frameless
-from paal.hir.lowering.frameless import can_frameless_coro
-from paal.hir.lowering.mirlowering import Lowerer
-from paal.hir.profiling.kinds.operand_types import OperandTypes
-from paal.hir.profiling.kinds.receivers import Receivers
-from paal.hir.profiling.probes import the
-from paal.hir.runtime.compiling import INLINE_REFCOUNTS
-from paal.hir.runtime.compiling import Inputs
-from paal.hir.runtime.compiling import build_graph
-from paal.hir.runtime.compiling import sym_name
-from paal.mir.nodes import Add
-from paal.mir.nodes import Alloc
-from paal.mir.nodes import Arg
-from paal.mir.nodes import Bin
-from paal.mir.nodes import Block as MirBlock
-from paal.mir.nodes import Call as MirCall
-from paal.mir.nodes import CasB
-from paal.mir.nodes import Cmp
-from paal.mir.nodes import Comment
-from paal.mir.nodes import Const as MirConst
-from paal.mir.nodes import Conv
-from paal.mir.nodes import Copy
-from paal.mir.nodes import Function as MirFunction
-from paal.mir.nodes import Inst
-from paal.mir.nodes import Jmp
-from paal.mir.nodes import Jnz
-from paal.mir.nodes import Load
-from paal.mir.nodes import Macro
-from paal.mir.nodes import Phi as MirPhi
-from paal.mir.nodes import Ret
-from paal.mir.nodes import Store
-from paal.mir.nodes import Temp
-from paal.mir.nodes import Ty
-from paal.mir.nodes import Value as MirValue
-from paal.mir.render import block_name
-from paal.mir.render import comment_text
-from paal.mir.render import layout as mir_layout
-from paal.opinfo.intrinsics import LeafCallTable
-from paal.opinfo.intrinsics import Oparg
-from paal.opinfo.intrinsics import OpargHi
-from paal.opinfo.intrinsics import OpargLo
-from paal.qbe import driver as _qbe_driver
-from paal.qbe import il as _qbe_il
-from paal.qbe import util as _qbe_util
-from paal.qbe.asmemit import AsmOut
-from paal.qbe.bits import wrap64
-from paal.qbe.ops import O
-from paal.symbols import SymbolTable
-from paal.targets import Target
-from paal.targets import get_native_target
-from paal.utils import check
-
+from ... import _rt
+from ...asm.arches import Arch
+from ...asm.bits import align_up
+from ...asm.linking import Amd64Linker
+from ...asm.linking import link_module
+from ...asm.sections import SectionKind
+from ...bytecode.decoding import UnsupportedError
+from ...cpy.conventions import DEOPT_SENTINEL
+from ...cpy.layout import object_layout
+from ...cpy.pipeline import legalize
+from ...mir.nodes import Add
+from ...mir.nodes import Alloc
+from ...mir.nodes import Arg
+from ...mir.nodes import Bin
+from ...mir.nodes import Block as MirBlock
+from ...mir.nodes import Call as MirCall
+from ...mir.nodes import CasB
+from ...mir.nodes import Cmp
+from ...mir.nodes import Comment
+from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Conv
+from ...mir.nodes import Copy
+from ...mir.nodes import Function as MirFunction
+from ...mir.nodes import Inst
+from ...mir.nodes import Jmp
+from ...mir.nodes import Jnz
+from ...mir.nodes import Load
+from ...mir.nodes import Macro
+from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import Ret
+from ...mir.nodes import Store
+from ...mir.nodes import Temp
+from ...mir.nodes import Ty
+from ...mir.nodes import Value as MirValue
+from ...mir.render import block_name
+from ...mir.render import comment_text
+from ...mir.render import layout as mir_layout
+from ...opinfo.intrinsics import LeafCallTable
+from ...opinfo.intrinsics import Oparg
+from ...opinfo.intrinsics import OpargHi
+from ...opinfo.intrinsics import OpargLo
+from ...qbe import driver as _qbe_driver
+from ...qbe import il as _qbe_il
+from ...qbe import util as _qbe_util
+from ...qbe.asmemit import AsmOut
+from ...qbe.bits import wrap64
+from ...qbe.ops import O
+from ...symbols import SymbolTable
+from ...targets import Target
+from ...targets import get_native_target
+from ...utils import check
 from ...utils import dataclasses as dc
+from ..ir.graphs import Block as HirBlock
+from ..ir.graphs import Branch
+from ..ir.graphs import ForIter
+from ..ir.graphs import Graph
+from ..ir.graphs import Leave
+from ..ir.ops import AbcToken
+from ..ir.ops import AllocInstance
+from ..ir.ops import Call
+from ..ir.ops import CallBound
+from ..ir.ops import CallBuiltin
+from ..ir.ops import CallC
+from ..ir.ops import CallGetter
+from ..ir.ops import CallKnown
+from ..ir.ops import CallMapCtor
+from ..ir.ops import CallRecord
+from ..ir.ops import Const
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
+from ..ir.ops import DeleteField
+from ..ir.ops import Generic
+from ..ir.ops import GuardCell
+from ..ir.ops import GuardCFunction
+from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardFieldIs
+from ..ir.ops import GuardFunction
+from ..ir.ops import GuardGlobal
+from ..ir.ops import GuardIs
+from ..ir.ops import GuardNoDict
+from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBinary
+from ..ir.ops import IntCompareObj
+from ..ir.ops import IntToFloat
+from ..ir.ops import IntUnary
+from ..ir.ops import IsInstance
+from ..ir.ops import IsInstanceKnown
+from ..ir.ops import IsSame
+from ..ir.ops import IsTypeVersion
+from ..ir.ops import Leaf
+from ..ir.ops import LoadField
+from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadTupleItem
+from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MakeGen1
+from ..ir.ops import Op
+from ..ir.ops import ReadGlobal
+from ..ir.ops import Release
+from ..ir.ops import StoreField
+from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
+from ..ir.ops import VirtualRecord
+from ..ir.values import Phi as HirPhi
+from ..lifting.plans import plan_delete
+from ..lifting.plans import plan_delete_via_object
+from ..lifting.plans import plan_method_behind_dict
+from ..lifting.tracking import IMMUTABLE_TYPES
+from ..lowering import mirlowering as _mirlowering
+from ..lowering import resuming as _resuming
+from ..lowering.entries import CALL_BOUND
+from ..lowering.entries import CALL_FOUND
+from ..lowering.entries import CALL_KNOWN
+from ..lowering.entries import CALL_VEC
+from ..lowering.entries import FOR_ITER_STUB
+from ..lowering.entries import SEND_STUB
+from ..lowering.entries import has_direct_entry
+from ..lowering.entries import layout as entry_layout
+from ..lowering.entries import stubs as entry_stubs
+from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
+from ..lowering.frameless import can_frameless
+from ..lowering.frameless import can_frameless_coro
+from ..lowering.mirlowering import Lowerer
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.receivers import Receivers
+from ..profiling.probes import the
+from ..runtime.compiling import INLINE_REFCOUNTS
+from ..runtime.compiling import Inputs
+from ..runtime.compiling import build_graph
+from ..runtime.compiling import sym_name
 from .artifact import Arm64RelocSpec
 from .artifact import BodyCellSlot
 from .artifact import BodyCellSpec
@@ -2326,12 +2325,12 @@ _ASM_ARCHES = {
 
 def _make_qbe_target(arch: str) -> ta.Any:
     if arch == 'amd64':
-        from paal.qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
+        from ...qbe.amd64 import targ as amd64_targ  # noqa: PLC0415
 
         return amd64_targ.t_amd64_sysv()
 
     if arch == 'arm64':
-        from paal.qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
+        from ...qbe.arm64 import targ as arm64_targ  # noqa: PLC0415
 
         return arm64_targ.t_arm64()
 

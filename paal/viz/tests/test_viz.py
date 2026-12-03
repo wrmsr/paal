@@ -5,20 +5,20 @@ import subprocess
 import sys
 import time
 
-import paal
-from paal import _rt
-from paal.compiler import CompileFailure
-from paal.runtime import _RUNTIME
-from paal.runtime import add_runtime_trace_listener
-from paal.runtime import is_runtime_idle
-from paal.runtime import remove_runtime_trace_listener
-from paal.viz import FunctionView
-from paal.viz import JitTrace
-from paal.viz import capture_function
-from paal.viz import capture_session
-from paal.viz import render_html
-from paal.viz import write_report
-from paal.viz.__main__ import main as viz_main
+from ... import _rt
+from ... import api
+from ...compiler import CompileFailure
+from ...runtime import _RUNTIME
+from ...runtime import add_runtime_trace_listener
+from ...runtime import is_runtime_idle
+from ...runtime import remove_runtime_trace_listener
+from .. import FunctionView
+from .. import JitTrace
+from .. import capture_function
+from .. import capture_session
+from .. import render_html
+from .. import write_report
+from ..__main__ import main as viz_main
 
 
 ##
@@ -124,9 +124,9 @@ def test_live_trace_capture_and_roundtrip(tmp_path: pathlib.Path) -> None:
             acc += _local_leaf(i)
         return acc
 
-    was_installed = paal.is_installed()
+    was_installed = api.is_installed()
     if not was_installed:
-        paal.install(threshold=2)
+        api.install(threshold=2)
     try:
         before_listeners = len(_RUNTIME._trace_listeners)  # noqa: SLF001
         with JitTrace() as trace:
@@ -188,7 +188,7 @@ def test_live_trace_capture_and_roundtrip(tmp_path: pathlib.Path) -> None:
         assert len(parsed['trace']['events']) == len(loaded.events)
     finally:
         if not was_installed:
-            paal.shutdown()
+            api.shutdown()
 
 
 def test_render_html_edge_cases_and_escaping() -> None:

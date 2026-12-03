@@ -6,8 +6,7 @@ import builtins
 import sys
 import threading
 
-import paal
-
+from ... import api
 from ...testing import wait_jit_idle
 from ..testing import drive
 from ..testing import graph_of
@@ -61,7 +60,7 @@ def run(items):
         for _ in range(120):
             assert run(items) == sum(i * 3 + 3 for i in range(10))
         assert wait_jit_idle()
-        md2 = paal.get_compiled_metadata(run)
+        md2 = api.get_compiled_metadata(run)
         assert md2 is not None and md2['kind'] == 'hir' and not md2['observed'], md2
         assert run(items) == sum(i * 3 + 3 for i in range(10))
 

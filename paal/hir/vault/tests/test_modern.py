@@ -325,19 +325,18 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
     relying on `/proc/self/maps`, and pass the fail-closed constant auditor on both `amd64` and `arm64`.
     """
 
-    import paal
-    from paal import _rt
-    from paal.hir.lowering import entries as _entries
-    from paal.llpy.stubs import ensure_loaded
-    from paal.symbols import SymbolTable
-    from paal.targets import Target
-    from paal.targets import get_native_target
-
+    from .... import _rt
+    from .... import api
+    from ....hir.lowering import entries as _entries
+    from ....llpy.stubs import ensure_loaded
+    from ....symbols import SymbolTable
+    from ....targets import Target
+    from ....targets import get_native_target
     from ..artifact import RuntimeAddrSlot
     from ..stubs_cache import _build_ll_stub_part
 
     reg = ensure_loaded()
-    paal.install(engine='hir', threshold=10**9, compile_workers=0)
+    api.install(engine='hir', threshold=10**9, compile_workers=0)
     try:
         helpers = SymbolTable(_rt.get_helper_addrs())
 
@@ -374,7 +373,7 @@ def test_ll_stubs_relocate_all_pointers_os_independently() -> None:
         _entries.stubs(helpers, Target(other_arch, 'linux'))
         assert list(_entries._STUBS) == before  # noqa: SLF001
     finally:
-        paal.shutdown()
+        api.shutdown()
 
 
 def test_waves1_to_5_ops_cached_cross_process() -> None:

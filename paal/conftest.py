@@ -69,19 +69,19 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     engine = config.getoption('--engine')
     if engine is not None:
-        from paal.api import set_default_engine  # noqa: PLC0415
+        from .api import set_default_engine  # noqa: PLC0415
 
         set_default_engine(engine)
     if config.getoption('--hookless'):
-        from paal.api import set_default_hookless  # noqa: PLC0415
+        from .api import set_default_hookless  # noqa: PLC0415
 
         set_default_hookless(True)
     if config.getoption('--direct-entries'):
-        from paal.api import set_default_direct_entries  # noqa: PLC0415
+        from .api import set_default_direct_entries  # noqa: PLC0415
 
         set_default_direct_entries(True)
     if config.getoption('--hir-refs'):
-        from paal.hir import testing as hir_testing  # noqa: PLC0415
+        from .hir import testing as hir_testing  # noqa: PLC0415
 
         hir_testing.REFS_CALLS = config.getoption('--hir-refs')
 

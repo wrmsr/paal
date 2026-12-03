@@ -24,23 +24,22 @@ import types
 import typing as ta
 import zlib
 
-from paal import _rt
-from paal.cpy.layout import object_layout
-from paal.hir.profiling.emitting import BIG_INT
-from paal.hir.profiling.emitting import NUMBER
-from paal.hir.profiling.emitting import SEVERAL
-from paal.hir.profiling.kinds.branches import Branches
-from paal.hir.profiling.kinds.callees import _BOUND
-from paal.hir.profiling.kinds.callees import _BUILTIN
-from paal.hir.profiling.kinds.callees import _INSTANCE
-from paal.hir.profiling.kinds.callees import _KIND
-from paal.hir.profiling.kinds.callees import Callees
-from paal.hir.profiling.kinds.executions import Executions
-from paal.hir.profiling.kinds.operand_types import OperandTypes
-from paal.hir.profiling.kinds.receivers import _ITSELF
-from paal.hir.profiling.kinds.receivers import Receivers
-from paal.hir.profiling.store import ProfileStore
-
+from ... import _rt
+from ...cpy.layout import object_layout
+from ..profiling.emitting import BIG_INT
+from ..profiling.emitting import NUMBER
+from ..profiling.emitting import SEVERAL
+from ..profiling.kinds.branches import Branches
+from ..profiling.kinds.callees import _BOUND
+from ..profiling.kinds.callees import _BUILTIN
+from ..profiling.kinds.callees import _INSTANCE
+from ..profiling.kinds.callees import _KIND
+from ..profiling.kinds.callees import Callees
+from ..profiling.kinds.executions import Executions
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.receivers import _ITSELF
+from ..profiling.kinds.receivers import Receivers
+from ..profiling.store import ProfileStore
 from .artifact import ArtifactFormatError
 from .artifact import _from_tree
 from .artifact import _to_tree

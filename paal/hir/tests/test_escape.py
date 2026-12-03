@@ -1608,7 +1608,7 @@ def test_wave5_virtual_dict_iter_keys_values_items_split_and_mutations(monkeypat
       mid-loop cold deopts with zero refcount leaks.
     """
 
-    import paal
+    from ... import api
 
     monkeypatch.setattr(testing, 'REFS_CALLS', 4)
 
@@ -1682,7 +1682,7 @@ def test_wave5_virtual_dict_iter_keys_values_items_split_and_mutations(monkeypat
             assert 'VirtualDictIter' in g, g
             if fn in (sum_items, sum_str_items):
                 assert 'DictIterVal' in g, g
-            assert (paal.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None
+            assert (api.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None
 
         # Combined unicode, tombstones, split-table __dict__, empty dict, and mid-loop frameless deopt (float value).
         assert sum_items(d_tomb) == sum(k * v for k, v in d_tomb.items())
