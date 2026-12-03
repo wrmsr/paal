@@ -1,3 +1,5 @@
+#include "python.hh"
+
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -10,7 +12,6 @@
 #include <vector>
 
 #include "codememory.hh"
-#include "python.hh"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags (the code arena)
 

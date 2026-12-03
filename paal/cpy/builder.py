@@ -85,7 +85,7 @@ class FrameFunctionBuilder(FunctionBuilder):
         """PyStackRef_FromPyObjectImmortal of a compile-time-known immortal object: a constant."""
 
         self.note_immortal(addr)
-        return Const(addr | self._lay.stackref_tag_deferred)
+        return Const(addr | self._lay.stackref_tag_refcnt)
 
     def sr_pinned(self, addr: int, *, immortal: bool = False) -> Const:
         """
@@ -100,7 +100,7 @@ class FrameFunctionBuilder(FunctionBuilder):
 
         if immortal:
             self.note_immortal(addr)
-        return Const(addr | self._lay.stackref_tag_deferred)
+        return Const(addr | self._lay.stackref_tag_refcnt)
 
     def note_immortal(self, addr: int) -> None:
         """

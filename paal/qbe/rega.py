@@ -780,6 +780,8 @@ class _Rega:
         mem = self._mem
         call = O.call
         copy = O.copy
+        casb = O.casb
+        xcasb = O.xcasb
         if rtype(b.jmp.arg) == RTMP:
             b.jmp.arg = self._ralloc(cur, b.jmp.arg.val)
         ctx.curi = 0
@@ -817,45 +819,48 @@ class _Rega:
                         rf = self._rfree(cur, r)
                         if rf == -1:
                             check(not r < TMP0)  # not is_reg(i.to)
-                            ctx.curi += 1
-                            continue
+                            if op in (casb, xcasb):
+                                i.to = R
+                            else:
+                                ctx.curi += 1
+                                continue
+                        else:
+                            i.to = TMP(rf)
+                            if op == copy:
+                                if (
+                                        a0.type == RTMP
+                                        and a0.val >= TMP0
+                                        and a0.val not in cur.tr
+                                        and self._tmp[a0.val].visit == -1
+                                        and self._hint(a0.val) == -1
+                                        and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
+                                        and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
+                                ):
+                                    self._tmp[a0.val].visit = rf
 
-                        i.to = TMP(rf)
-                        if op == copy:
-                            if (
-                                    a0.type == RTMP
-                                    and a0.val >= TMP0
-                                    and a0.val not in cur.tr
-                                    and self._tmp[a0.val].visit == -1
-                                    and self._hint(a0.val) == -1
-                                    and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
-                                    and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
-                            ):
-                                self._tmp[a0.val].visit = rf
+                            elif self._two_addr and _TWO_ADDR[op]:
+                                if (
+                                        a0.type == RTMP
+                                        and a0.val >= TMP0
+                                        and a0.val not in cur.tr
+                                        and self._tmp[a0.val].visit == -1
+                                        and self._hint(a0.val) == -1
+                                        and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
+                                        and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
+                                ):
+                                    self._tmp[a0.val].visit = rf
 
-                        elif self._two_addr and _TWO_ADDR[op]:
-                            if (
-                                    a0.type == RTMP
-                                    and a0.val >= TMP0
-                                    and a0.val not in cur.tr
-                                    and self._tmp[a0.val].visit == -1
-                                    and self._hint(a0.val) == -1
-                                    and kbase(self._tmp[a0.val].cls) == kbase(i.cls)
-                                    and not ((self._tmp[phicls(a0.val, self._tmp)].hint.m >> rf) & 1)
-                            ):
-                                self._tmp[a0.val].visit = rf
-
-                            elif (
-                                    _COMMUTES[op]
-                                    and arg[1].type == RTMP
-                                    and arg[1].val >= TMP0
-                                    and arg[1].val not in cur.tr
-                                    and self._tmp[arg[1].val].visit == -1
-                                    and self._hint(arg[1].val) == -1
-                                    and kbase(self._tmp[arg[1].val].cls) == kbase(i.cls)
-                                    and not ((self._tmp[phicls(arg[1].val, self._tmp)].hint.m >> rf) & 1)
-                            ):
-                                self._tmp[arg[1].val].visit = rf
+                                elif (
+                                        _COMMUTES[op]
+                                        and arg[1].type == RTMP
+                                        and arg[1].val >= TMP0
+                                        and arg[1].val not in cur.tr
+                                        and self._tmp[arg[1].val].visit == -1
+                                        and self._hint(arg[1].val) == -1
+                                        and kbase(self._tmp[arg[1].val].cls) == kbase(i.cls)
+                                        and not ((self._tmp[phicls(arg[1].val, self._tmp)].hint.m >> rf) & 1)
+                                ):
+                                    self._tmp[arg[1].val].visit = rf
                 else:
                     check(False)  # check(rtype(i.to) == RTMP), of a result that is not R
 

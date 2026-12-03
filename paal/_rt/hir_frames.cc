@@ -1,6 +1,8 @@
 // HIR direct-entry helpers, lazy spliced-callee frame materialization / teardown / interpreter completion,
 // frameless register-passing deopt stack, and FOR_ITER / SEND generator-ending helpers.
 
+#include "python.hh"
+
 #include <stdint.h>
 
 #include <utility>
@@ -8,7 +10,6 @@
 
 #include "codestate.hh"
 #include "eval.hh"
-#include "python.hh"
 #include "rt.hh"
 #include "virtpool.hh"
 
@@ -102,16 +103,16 @@ paal_hir_push_callee(
         if (!has_virt) {
             for (int i = 0; i < nlocals; i++) {
                 _PyStackRef v = values[i];
-                frame->localsplus[i] = PyStackRef_IsNull(v)
-                    ? PyStackRef_NULL
+                frame->localsplus[i] = PyStackRef_IsNullOrInt(v)
+                    ? v
                     : PyStackRef_FromPyObjectBorrow(PyStackRef_AsPyObjectBorrow(v));
             }
         }
         else {
             for (int i = 0; i < nlocals; i++) {
                 _PyStackRef v = values[i];
-                if (PyStackRef_IsNull(v)) {
-                    frame->localsplus[i] = PyStackRef_NULL;
+                if (PyStackRef_IsNullOrInt(v)) {
+                    frame->localsplus[i] = v;
                 }
                 else if (paal_is_virt_tag(v)) {
                     PyObject *vo = paal_virt_alloc(
@@ -162,6 +163,9 @@ paal_hir_push_callee(
             if (PyStackRef_IsNull(v)) {
                 argbuf[i] = PyStackRef_None;
             }
+            else if (PyStackRef_IsTaggedInt(v)) {
+                argbuf[i] = v;
+            }
             else if (paal_is_virt_tag(v)) {
                 PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
                 if (vo == nullptr) {
@@ -197,8 +201,8 @@ paal_hir_push_callee(
         }
         for (int i = argcount; i < nlocals; i++) {
             _PyStackRef v = values[i];
-            if (PyStackRef_IsNull(v)) {
-                frame->localsplus[i] = PyStackRef_NULL;
+            if (PyStackRef_IsNullOrInt(v)) {
+                frame->localsplus[i] = v;
             }
             else if (paal_is_virt_tag(v)) {
                 PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
@@ -220,8 +224,8 @@ paal_hir_push_callee(
     int borrow_end = borrowed ? (nstack - take) : 0;
     for (int i = 0; i < borrow_end; i++) {
         _PyStackRef v = values[nlocals + i];
-        if (PyStackRef_IsNull(v)) {
-            stack[i] = PyStackRef_NULL;
+        if (PyStackRef_IsNullOrInt(v)) {
+            stack[i] = v;
         }
         else if (paal_is_virt_tag(v)) {
             PyObject *vo = paal_virt_alloc(tstate, pool, frame, values, extra_idx, v.bits, true, pushed_active);
@@ -239,8 +243,8 @@ paal_hir_push_callee(
     }
     for (int i = borrow_end; i < nstack; i++) {
         _PyStackRef v = values[nlocals + i];
-        if (PyStackRef_IsNull(v)) {
-            stack[i] = PyStackRef_NULL;
+        if (PyStackRef_IsNullOrInt(v)) {
+            stack[i] = v;
         }
         else if (paal_is_virt_tag(v)) {
             PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
@@ -321,6 +325,11 @@ paal_hir_leave_callee(
         reinterpret_cast<PyObject **>(callee) >= reinterpret_cast<PyObject **>(outermost) &&
         reinterpret_cast<PyObject **>(callee) < tstate->datastack_top;
     if (same_chunk) {
+        if (__builtin_expect(tstate->last_profiled_frame != nullptr, 0)) {
+            for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
+                _PyThreadState_UpdateLastProfiledFrame(tstate, f, f->previous);
+            }
+        }
         if (pool != nullptr && !pool->active_empty()) {
             for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
                 paal_virt_recycle_frame(pool, f);
@@ -337,6 +346,7 @@ paal_hir_leave_callee(
         paal_rt_leave_recursive_py(tstate);
         tstate->current_frame = prev;
         if (reinterpret_cast<PyObject **>(f) > tstate->datastack_chunk->data) {
+            _PyThreadState_UpdateLastProfiledFrame(tstate, f, prev);
             tstate->datastack_top = reinterpret_cast<PyObject **>(f);
         }
         else {
@@ -371,13 +381,13 @@ paal_hir_own_pushed(
         f->f_executable = PyStackRef_MakeHeapSafe(f->f_executable);
         PyCodeObject *fcode = _PyFrame_GetCode(f);
         for (int i = 0; i < fcode->co_nlocalsplus; i++) {
-            if (!PyStackRef_IsNull(f->localsplus[i])) {
+            if (!PyStackRef_IsNullOrInt(f->localsplus[i])) {
                 f->localsplus[i] = PyStackRef_MakeHeapSafe(f->localsplus[i]);
             }
         }
         _PyStackRef *stk = f->localsplus + fcode->co_nlocalsplus;
         for (_PyStackRef *p = stk; p < f->stackpointer; p++) {
-            if (!PyStackRef_IsNull(*p)) {
+            if (!PyStackRef_IsNullOrInt(*p)) {
                 *p = PyStackRef_MakeHeapSafe(*p);
             }
         }
@@ -528,8 +538,8 @@ paal_hir_frameless_push_deopt(
     sf.slots.resize(static_cast<size_t>(total));
     for (int i = 0; i < total; i++) {
         _PyStackRef v = vals[i];
-        sf.slots[static_cast<size_t>(i)] = PyStackRef_IsNull(v)
-            ? PyStackRef_NULL
+        sf.slots[static_cast<size_t>(i)] = PyStackRef_IsNullOrInt(v)
+            ? v
             : PyStackRef_FromPyObjectNew(PyStackRef_AsPyObjectBorrow(v));
     }
     paal_tls_frameless_deopt.push_back(std::move(sf));
@@ -662,7 +672,8 @@ paal_hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_
         tstate->current_frame = frame->previous;
         _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
     }
-    if (result == nullptr || FRAME_STATE_SUSPENDED(gen->gi_frame_state)) {
+    if (result == nullptr ||
+            reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD) {
         return result;
     }
     Py_DECREF(result);
@@ -692,5 +703,6 @@ paal_hir_send_ended(
     if (result == nullptr) {
         return -1;
     }
-    return FRAME_STATE_SUSPENDED(gen->gi_frame_state) ? 0 : 1;
+    return reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD
+        ? 0 : 1;
 }

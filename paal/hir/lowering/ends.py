@@ -101,23 +101,28 @@ def yield_value(e: Emitter, instr: DecodedInstr, state: FrameState) -> None:
 
 def send(e: Emitter, instr: DecodedInstr, state: FrameState, finished: str, yielded: str) -> None:
     """
-    SEND (receiver, v -- receiver, retval), as the interpreter makes it under an eval-frame hook: the runtime gives
-    the receiver the value - its tp_iternext for None on an iterator, else its `send` - and says how that ended.
-    Yielded: the value replaces `v`, and the block goes on to the YIELD_VALUE. Finished: its return value does, and
-    SEND jumps to its target. Raised: `v` is given up and the unwinding sees the receiver alone.
+    SEND (receiver, null_or_index, v -- receiver, null_or_index, retval), as the interpreter makes it under an
+    eval-frame hook: the runtime gives the receiver the value (or steps a 3.15 virtual iterator when `null_or_index`
+    is a tagged int and `v` is `None`) and says how that ended. Yielded: the value replaces `v`, and the block goes
+    on to the YIELD_VALUE. Finished: its return value does, and SEND jumps to its target. Raised: `v` is given up
+    and the unwinding sees `(receiver, null_or_index)`.
     """
 
     b = e.b
     depth = len(state.stack)
     top = e.stack_slot(depth - 1)
-    receiver = b.sr_as_obj_borrow(b.load(e.stack_slot(depth - 2), ty=Ty.L))
+    idx_slot = e.stack_slot(depth - 2)
+    receiver_sr = b.load(e.stack_slot(depth - 3), ty=Ty.L)
     v = b.sr_as_obj_borrow(b.load(top, ty=Ty.L))
-    e.set_sp(depth)  # (the receiver's code is any Python: both operands are the frame's meanwhile)
+    e.set_sp(depth)  # (the receiver's code is any Python: all operands are the frame's meanwhile)
     b.set_instr_ptr(instr.offset)
     out = e.send_home
     helper = SEND_STUB if e.has_helper(SEND_STUB) else 'paal_send'
     how = check.not_none(b.call(
-        e.helper(helper), [(Ty.L, e.tstate), (Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
+        e.helper(helper),
+        [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, receiver_sr), (Ty.L, idx_slot), (Ty.L, v), (Ty.L, out)],
+        ty=Ty.W,
+    ))
     # (the slot emptied, then what it held given up: docs/42)
     sent = b.load(top, ty=Ty.L)
     b.store(b.sr_null(), top, ty=Ty.L)

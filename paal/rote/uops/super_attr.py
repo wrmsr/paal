@@ -35,19 +35,24 @@ def _load_super_attr_attr(s: Site) -> None:
     s.push(s.b.sr_steal(attr_o))
 
 
-@uop('_LOAD_SUPER_ATTR_METHOD')
-def _load_super_attr_method(s: Site) -> None:
-    # (global_super, class, self -- attr, self_or_null): `super().name(...)`. The lookup as above, but told to say
-    # whether what it found is a method not yet bound (`method_found`: only asked of a self whose type reads
-    # attributes the generic way). If so, self stays on the stack as the method's - its reference moved, not closed;
-    # if not, self is closed and NULL is in its place.
-    self_ = s.peek(0)
+@uop('_GUARD_LOAD_SUPER_ATTR_METHOD')
+def _guard_load_super_attr_method(s: Site) -> None:
+    # (global_super, class, unused -- global_super, class, unused)
     class_ = s.peek(1)
     global_super = s.peek(2)
     s.exit_if(s.b.cmp('cnel', s.obj(global_super), L.super_type_addr, ty=Ty.W))
     class_o = s.obj(class_)
     flags = s.b.load(s.b.add(s.type_of(class_o), L.type_flags_offset), ty=Ty.L)
     s.exit_if(s.b.cmp('ceql', s.b.and_(flags, L.tpflags_type_subclass), 0, ty=Ty.W))
+
+
+@uop('_LOAD_SUPER_ATTR_METHOD')
+def _load_super_attr_method(s: Site) -> None:
+    # (global_super, class, self -- attr, self_or_null): `super().name(...)`. global_super and class already guarded.
+    self_ = s.peek(0)
+    class_ = s.peek(1)
+    global_super = s.peek(2)
+    class_o = s.obj(class_)
     name = frame_name(s, s.oparg >> 2)
     self_o = s.obj(self_)
     # int method_found = 0; ... tp_getattro == PyObject_GenericGetAttr ? &method_found : NULL

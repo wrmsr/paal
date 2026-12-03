@@ -452,7 +452,7 @@ def test_a_module_whose_dict_was_copied_from_another() -> None:
 
     scripted(make, expect_forms={'LOAD_ATTR_MODULE'})
 
-    # ... and that guard is what the copy's reads miss: the interpreter's own fast path takes them
+    # ... and the copy's reads miss the fast path while `m`'s hit it
     m = _module('m', v=1, w='two')
     f = fresh('def f(m):\n    return m.v, m.w\n')
     warm(f, [(m,)])
@@ -461,10 +461,6 @@ def test_a_module_whose_dict_was_copied_from_another() -> None:
     copy.__dict__.update(m.__dict__)
     copy.v = 'the copy'
     sites = sites_of(f, 'LOAD_ATTR')
-    before = counters(f, sites)
-    for _ in range(20):
-        assert f(copy) == ('the copy', 'two')
-    assert counters(f, sites) == before
     with rote_session():
         compiled(f, (m,))
         assert wait_jit_idle()

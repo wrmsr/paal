@@ -39,6 +39,7 @@ from ...opinfo.intrinsics import Dup
 from ...opinfo.intrinsics import EndAsyncFor
 from ...opinfo.intrinsics import EndSend
 from ...opinfo.intrinsics import Frame
+from ...opinfo.intrinsics import GetIter
 from ...opinfo.intrinsics import Identity
 from ...opinfo.intrinsics import Intrinsic
 from ...opinfo.intrinsics import IsFalse
@@ -132,6 +133,7 @@ _SHAPES: tuple[type[Intrinsic], ...] = (
     WithExceptStart,
     EndSend,
     EndAsyncFor,
+    GetIter,
     SwapOp,
 )
 
@@ -632,12 +634,36 @@ def _with_except_start(at: _At, shape: WithExceptStart) -> None:
 
 
 def _end_send(at: _At, shape: EndSend) -> None:
-    # END_SEND (receiver, value -- val): the value moves down over the receiver, which is finished and given up
+    # END_SEND (receiver, index_or_null, value -- val): the value moves down over the receiver, which is given up
     e = at.e
-    receiver = at.load(at.depth - 2)
-    at.store(at.load(at.depth - 1), at.depth - 2)
-    e.set_sp(at.depth - 1)
+    receiver = at.load(at.depth - 3)
+    at.store(at.load(at.depth - 1), at.depth - 3)
+    e.set_sp(at.depth - 2)
     e.b.sr_close(receiver)
+
+
+def _get_iter(at: _At, shape: GetIter) -> None:
+    # GET_ITER(oparg) (iterable -- iter, index_or_null): 3.15 2-slot iterator (virtual tagged-int or heap iter + NULL)
+    e, instr = at.e, at.instr
+    b = e.b
+    base = at.depth - 1
+    iterable = at.load(base)
+    idx_slot = at.slot(base + 1)
+    at.store(b.sr_null(), base)
+    at.store(b.sr_null(), base + 1)
+    at.may_fail(base)
+    # Canonical bytecode emits GET_ITER_YIELD_FROM (1); CPython's quickener fixes it to 2 (NO_CHECK) or 3 (CORO_CHECK).
+    yield_from = 0 if instr.oparg == 0 else (2 if (e.code.co_flags & 0x180) else 3)
+    res = check.not_none(b.call(
+        e.helper('paal_get_iter'),
+        [(Ty.L, iterable), (Ty.L, idx_slot), (Ty.W, MirConst(yield_from))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz(b.cmp('cnel', res, _OBJ.stackref_error, ty=Ty.W), ok, at.raised(base))
+    b.block(ok)
+    at.store(res, base)
+    e.set_sp(base + 2)
 
 
 def _end_async_for(at: _At, shape: EndAsyncFor) -> None:
@@ -678,5 +704,6 @@ _SHAPE_RULES: ta.Mapping[type[Intrinsic], ta.Callable[[_At, ta.Any], None]] = {
     WithExceptStart: _with_except_start,
     EndSend: _end_send,
     EndAsyncFor: _end_async_for,
+    GetIter: _get_iter,
     SwapOp: _swap,
 }

@@ -98,6 +98,30 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
         e.consumed(state, op.pops, popped=True)
         return b.load(e.meet, ty=Ty.L)
 
+    # 3.15 GET_ITER 0 (`_GET_ITER_TRAD` semantics): call PyObject_GetIter -> real iterator; 2nd slot is Null.
+    if instr.opinfo.name == 'GET_ITER':
+        e.call_out(instr, state)
+        error = e.raised(instr, state)
+        res_o = check.not_none(b.call(e.helper('PyObject_GetIter'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
+        ok = e.cont()
+        b.jnz_nonnull(res_o, ok, error)
+        b.block(ok)
+        ref = b.sr_steal(res_o)
+        if state.callee is None:
+            for at, depth in op.gives_up:
+                b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
+                b.sr_close(e.val(op.args[at]))
+            e.consumed(state, op.pops, popped=not op.observed)
+            if op.observed:
+                base = len(state.stack) - op.pops
+                e.left(base, op, ref)
+                b.store(b.sr_null(), e.stack_slot(base + 1), ty=Ty.L)
+                e.set_sp(base + 2)
+            return ref
+
+        e.consumed(state, op.pops, popped=True)
+        return ref
+
     env: dict[str, MirValue] = {name: e.val(arg) for name, arg in zip(op.names, op.args, strict=True)}
     objects: dict[str, MirValue] = {name: e.obj(arg) for name, arg in zip(op.names, op.args, strict=True)}
     e.call_out(instr, state)

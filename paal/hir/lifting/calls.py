@@ -179,6 +179,7 @@ _LENGTHS: frozenset[type] = frozenset({
     bytes,
     bytearray,
     dict,
+    frozendict,
     set,
     frozenset,
     collections.deque,
@@ -251,6 +252,10 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({
     dict.values,
     dict.items,
     dict.copy,
+    frozendict.keys,
+    frozendict.values,
+    frozendict.items,
+    frozendict.copy,
 })
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({
     re.Pattern.match,
@@ -481,7 +486,8 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
         return (True, None) if n == 0 else None
 
     if obj in _DICT_ZERO_ARG:
-        return (False, dict if obj is dict.copy else None) if n == 0 else None
+        ret = dict if obj is dict.copy else frozendict if obj is frozendict.copy else None
+        return (False, ret) if n == 0 else None
 
     if obj in _STR_ZERO_ARG:
         return (False, bool if obj in _STR_BOOL_ZERO else str) if n == 0 else None
@@ -623,10 +629,10 @@ class CallRules:
             return True
 
         if (
-                nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.get and
+                nargs in (1, 2) and isinstance(callee, Const) and callee.obj in (dict.get, frozendict.get) and
                 not may_be_null(nothing, st) and not self._l.observed
         ):
-            if self._dict_get(instr):
+            if self._dict_get(instr, frozen=callee.obj is frozendict.get):
                 return True
 
         if (
@@ -1227,7 +1233,7 @@ class CallRules:
 
                 rel += 2
 
-            elif opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'PUSH_NULL'):
+            elif opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'LOAD_COMMON_CONSTANT', 'PUSH_NULL'):
                 if opname == 'PUSH_NULL' and rel == 2:
                     saw_ex_kw = True
                 rel += 1
@@ -1265,14 +1271,15 @@ class CallRules:
             lf.release(instr, [name_e.value])
         return True
 
-    def _dict_get(self, instr: DecodedInstr) -> bool:
+    def _dict_get(self, instr: DecodedInstr, *, frozen: bool = False) -> bool:
         lf = self._l
         st = lf.state
         nargs = instr.oparg
         n_in = nargs + 2
         recv = st.stack[-n_in + 1]
         key_e = st.stack[-n_in + 2]
-        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not dict:
+        want_cls = frozendict if frozen else dict
+        if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not want_cls:
             return False
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
@@ -1287,7 +1294,11 @@ class CallRules:
         else:
             def_e = st.stack[-1] = lf.as_object(st.stack[-1])
 
-        val = lf.emit(DictGet(args=[recv.value, key_e.value, def_e.value], state=lf.frame_state(instr)))
+        val = lf.emit(DictGet(
+            args=[recv.value, key_e.value, def_e.value],
+            frozen=frozen,
+            state=lf.frame_state(instr),
+        ))
         del st.stack[-n_in:]
         st.stack.append(Entry(val, owned=True))
         lf.release(instr, [e.value for e in (recv, key_e, def_e) if e.owned and e.value.rep is Rep.REF])
@@ -2058,6 +2069,7 @@ class CallRules:
                     result = lf.emit(op)
                     del st.stack[len(st.stack) - n_in:]
                     st.stack.append(Entry(lf.emit(Const(obj=None, type=type(None))), owned=False))
+                    st.stack.append(Entry(lf.emit(Null()), owned=False))
                     st.stack.append(Entry(result, owned=True))
                     st.clear_types()
                     lf.await_done = True

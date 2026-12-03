@@ -93,6 +93,7 @@ FLOAT_TYPE_ADDR: int = LL['float_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
 NONE_ADDR: int = LL['none_addr']
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
 MEMORYVIEW_TYPE_ADDR: int = LL['memoryview_type_addr']
@@ -867,7 +868,8 @@ def ll_list_store_slice(
         and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
     )
     lst_local: bool_ = (
-        l_obj.ob_tid == tid
+        l_obj.ob_ref_local == u32(1)
+        and l_obj.ob_tid == tid
         and l_obj.ob_ref_shared == 0
         and load_u8(lst, OB_MUTEX_OFF) == u8(0)
     )
@@ -878,7 +880,12 @@ def ll_list_store_slice(
         v_obj = PyList(val)
         val_ok: bool_ = (
             (st_fast and load_u8(val, OB_MUTEX_OFF) == u8(0))
-            or (v_obj.ob_tid == tid and v_obj.ob_ref_shared == 0 and load_u8(val, OB_MUTEX_OFF) == u8(0))
+            or (
+                v_obj.ob_ref_local == u32(1)
+                and v_obj.ob_tid == tid
+                and v_obj.ob_ref_shared == 0
+                and load_u8(val, OB_MUTEX_OFF) == u8(0)
+            )
         )
         if unlikely(not val_ok):
             return 0
@@ -964,13 +971,22 @@ def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
     items: ptr = l_obj.ob_item
     lo: i64 = 0
     hi: i64 = k
-    while lo < hi:
-        a: ptr = load_ptr(items, lo * 8)
-        b_e: ptr = load_ptr(items, hi * 8)
-        store_ptr(items, lo * 8, b_e)
-        store_ptr(items, hi * 8, a)
-        lo += 1
-        hi -= 1
+    if st_fast:
+        while lo < hi:
+            a: ptr = load_ptr(items, lo * 8)
+            b_e: ptr = load_ptr(items, hi * 8)
+            store_ptr(items, lo * 8, b_e)
+            store_ptr(items, hi * 8, a)
+            lo += 1
+            hi -= 1
+    else:
+        while lo < hi:
+            a2: ptr = load_ptr(items, lo * 8)
+            b_e2: ptr = load_ptr(items, hi * 8)
+            atomic_store_ptr_release(items + lo * 8, b_e2)
+            atomic_store_ptr_release(items + hi * 8, a2)
+            lo += 1
+            hi -= 1
 
     if not st_fast:
         mutex_unlock(lst + OB_MUTEX_OFF)
@@ -989,7 +1005,15 @@ def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
             cpy.PyErr_Clear()
         return out0
 
-    owned: bool_ = l_obj.ob_tid == tid and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = (
+        l_obj.ob_tid == tid
+        and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0
+        and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and (
+            load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR)
+            or (l_obj.ob_ref_local == u32(1) and l_obj.ob_ref_shared == 0)
+        )
+    )
     if not owned:
         if unlikely(not mutex_trylock(lst)):
             return NULL
@@ -1098,7 +1122,10 @@ def paal_store_subscr_list_int(lst: ptr, idx: i64, val: ptr) -> i32:
     if unlikely(not mutex_trylock(lst)):
         return 0
     l_obj = PyList(lst)
-    if unlikely(u64(idx) >= u64(l_obj.ob_size)):
+    sz: i64 = l_obj.ob_size
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
         mutex_unlock(lst)
         return 0
 
@@ -1219,7 +1246,7 @@ def paal_fast_len(obj: ptr) -> i64:
         return PyVarObj(obj).ob_size
     if tp == UNICODE_TYPE_ADDR:
         return PyUnicode(obj).length
-    if tp == DICT_TYPE_ADDR:
+    if tp in (DICT_TYPE_ADDR, FROZENDICT_TYPE_ADDR):
         return PyDict(obj).ma_used
     if tp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
         return PySet(obj).used

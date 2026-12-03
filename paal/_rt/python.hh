@@ -8,11 +8,11 @@
 // generated code lean on internal structs whose layout is only promised for one release, so building against anything
 // else is an error here. Bumping the pin starts with these two lines; tests/test_pin.py checks that everything else
 // that names the version (pyproject, the cpython submodule, pyops' DSL copies, the wheel Dockerfile) agrees.
-#define PAAL_PY_VERSION "3.14.10"
-#define PAAL_PY_VERSION_HEX 0x030E0AF0  // PY_VERSION_HEX of PAAL_PY_VERSION, final release
+#define PAAL_PY_VERSION "3.15.2"
+#define PAAL_PY_VERSION_HEX 0x030F02F0  // PY_VERSION_HEX of PAAL_PY_VERSION, final release
 
 #ifndef Py_GIL_DISABLED
-#error "paal requires the free-threaded build of CPython (python3.14t) - the GIL build is not supported"
+#error "paal requires the free-threaded build of CPython (python3.15t) - the GIL build is not supported"
 #endif
 
 static_assert(

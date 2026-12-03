@@ -100,8 +100,8 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
     ins = [i for i in dis.get_instructions(code) if i.opname not in ('RESUME', 'NOP')]
     loads = ('LOAD_FAST', 'LOAD_FAST_BORROW')
     pairs = ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW')
-    if len(ins) < 5 or ins[-1].opname != 'RETURN_VALUE' or ins[-2].opname != 'LOAD_CONST' or \
-            ins[-2].argval is not None:
+    if len(ins) < 5 or ins[-1].opname != 'RETURN_VALUE' or \
+            ins[-2].opname not in ('LOAD_CONST', 'LOAD_COMMON_CONSTANT') or ins[-2].argval is not None:
         return None
 
     if (ins[0].opname not in loads or ins[0].argval != self_name or ins[1].opname != 'LOAD_ATTR' or
@@ -158,7 +158,8 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     if len(params) < 1 or code.co_nlocals != code.co_argcount:
         return None
     ins = [i for i in dis.get_instructions(code) if i.opname not in ('COPY_FREE_VARS', 'RESUME', 'NOP')]
-    if len(ins) < 2 or ins[-1].opname != 'RETURN_VALUE' or ins[-2].opname != 'LOAD_CONST':
+    if len(ins) < 2 or ins[-1].opname != 'RETURN_VALUE' or \
+            ins[-2].opname not in ('LOAD_CONST', 'LOAD_COMMON_CONSTANT'):
         return None
     if ins[-2].argval is not None:
         return None
@@ -182,7 +183,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
             if b[4].opname in loads and b[4].argval in args:
                 stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
 
-            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
+            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'LOAD_COMMON_CONSTANT'):
                 stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
 
             else:
@@ -202,7 +203,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
             if b[4].opname in loads and b[4].argval in args:
                 stores.append(_FieldStore(sys.intern(b[3].argval), args.index(b[4].argval)))
 
-            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT'):
+            elif b[4].opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'LOAD_COMMON_CONSTANT'):
                 stores.append(_FieldStore(sys.intern(b[3].argval), -1, b[4].argval))
 
             else:
@@ -222,10 +223,10 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
             stores.append(_FieldStore(sys.intern(b[1].argval), args.index(b[0].argval[0])))
             k += 2
 
-        elif (b[0].opname in ('LOAD_CONST', 'LOAD_SMALL_INT') and len(b) >= 3 and b[1].opname in loads and
-                b[1].argval == self_name and b[2].opname == 'STORE_ATTR'):
+        elif (b[0].opname in ('LOAD_CONST', 'LOAD_SMALL_INT', 'LOAD_COMMON_CONSTANT') and len(b) >= 3 and
+                b[1].opname in loads and b[1].argval == self_name and b[2].opname == 'STORE_ATTR'):
             frozen = 'plain'
-            # (LOAD_CONST's value is the code's own constant; LOAD_SMALL_INT's a small int - an immortal singleton)
+            # (LOAD_CONST's value is the code's own constant; LOAD_SMALL_INT / LOAD_COMMON_CONSTANT are immortal)
             stores.append(_FieldStore(sys.intern(b[2].argval), -1, b[0].argval))
             k += 3
 

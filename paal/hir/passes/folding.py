@@ -112,6 +112,7 @@ from .guards import is_non_clobbering
 
 
 _COMPACT_LIMIT = 1 << 59
+_EXACT_FLOAT_INT = 1 << 53
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 _INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
@@ -207,7 +208,6 @@ _DEAD_PURE = (
     BoolToInt,
     IntCompare,
     FloatCompare,
-    IntToFloat,
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,
@@ -791,7 +791,7 @@ class FoldConstants(Pass):
 
                 elif isinstance(op, IntToFloat):
                     a = op.args[0]
-                    if isinstance(a, ConstInt):
+                    if isinstance(a, ConstInt) and (not op.exact or abs(a.value) <= _EXACT_FLOAT_INT):
                         # Never let QBE see `sltof <immediate>` (amd64 emits a `.Lfp0` PC32 relocation).
                         fobj = float(a.value)
                         graph.pins.append(fobj)
@@ -819,19 +819,20 @@ class FoldConstants(Pass):
                     elif isinstance(a, BoxInt):
                         iv = a.args[0]
                         if isinstance(iv, ConstInt):
-                            fobj = float(iv.value)
-                            graph.pins.append(fobj)
-                            folded = graph.add(ConstFloat(obj=fobj))
+                            if abs(iv.value) <= _EXACT_FLOAT_INT:
+                                fobj = float(iv.value)
+                                graph.pins.append(fobj)
+                                folded = graph.add(ConstFloat(obj=fobj))
+                                new_ops.append(ta.cast(Op, folded))
                         else:
-                            folded = graph.add(IntToFloat(args=[iv]))
-
-                        new_ops.append(ta.cast(Op, folded))
+                            folded = graph.add(IntToFloat(args=[iv], exact=True, state=op.state))
+                            new_ops.append(ta.cast(Op, folded))
 
                     elif isinstance(a, Const) and type(a.obj) is float:
                         folded = graph.add(ConstFloat(obj=a.obj))
                         new_ops.append(ta.cast(Op, folded))
 
-                    elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
+                    elif isinstance(a, Const) and type(a.obj) is int and abs(a.obj) <= _EXACT_FLOAT_INT:
                         fobj = float(a.obj)
                         graph.pins.append(fobj)
                         folded = graph.add(ConstFloat(obj=fobj))
@@ -1566,6 +1567,33 @@ class FoldConstants(Pass):
                 if not uses_ok or not unbox_ops:
                     continue
 
+                if mixed and any(k == 'int' for k, _ in kinds):
+                    # A dynamic 59-bit int converted via non-exact `IntToFloat` can round if `|x| > 2**53`; only
+                    # allow lossy widening when every consumer of `unbox_ops` already converts `int -> double`
+                    # (`FloatBinary` add/sub/mul, never `div`, `FloatCompare`, `FloatToInt`, etc.).
+                    unbox_set = set(unbox_ops)
+                    lossy_ok = True
+                    for ub in order:
+                        for up in ub.phis:
+                            if any(v in unbox_set for v in up.incoming):
+                                lossy_ok = False
+                                break
+                        if not lossy_ok:
+                            break
+                        for uop in ub.ops:
+                            if any(a in unbox_set for a in uop.args) and not (
+                                    isinstance(uop, FloatBinary) and uop.op in ('add', 'sub', 'mul')
+                            ):
+                                lossy_ok = False
+                                break
+                        if not lossy_ok:
+                            break
+                        if ub.term is not None and any(v in unbox_set for v in ub.term.operands()):
+                            lossy_ok = False
+                            break
+                    if not lossy_ok:
+                        continue
+
                 # Commit: build unboxed incoming values in predecessors, rewrite phi to Rep.FLOAT or Rep.INT.
                 target_rep = Rep.INT if all_int else Rep.FLOAT
                 new_inc: list[Value] = []
@@ -1663,7 +1691,8 @@ class FoldConstants(Pass):
 
                 kept = [
                     op for op in b.ops
-                    if not (isinstance(op, _DEAD_PURE) and op not in used) and
+                    if not ((isinstance(op, _DEAD_PURE) or (isinstance(op, IntToFloat) and not op.exact))
+                            and op not in used) and
                     op not in dead_boxes and
                     not (isinstance(op, Close) and op.args[0] in dead_boxes)
                 ]

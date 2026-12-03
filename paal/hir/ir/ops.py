@@ -637,7 +637,13 @@ class UnboxNumber(Op):
 
 @dc.dataclass(eq=False, kw_only=True)
 class IntToFloat(Op):
+    """Convert a machine s59 int to f64; when `exact=True`, leave through `state` if `|x| > 2**53`."""
+
+    exact: bool = False
     rep: Rep | None = Rep.FLOAT
+
+    def attrs(self) -> str:
+        return 'exact' if self.exact else ''
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -1399,34 +1405,45 @@ class Length(Op):
 @dc.dataclass(eq=False, kw_only=True)
 class DictItem(Op):
     """
-    `args[0][args[1]]` where `args[0]` is guarded to be an exact `dict` and `args[1]` a pure built-in key type.
-    Pure C lookup (no Python `__hash__`/`__eq__`): leaves through `state` on uncertain hash collision or on KeyError
-    unless `landing` elides `except KeyError:`.
+    `args[0][args[1]]` where `args[0]` is guarded to be an exact `dict` (or `frozendict` when `frozen=True`) and
+    `args[1]` a pure built-in key type. Pure C lookup (no Python `__hash__`/`__eq__`): leaves through `state` on
+    uncertain hash collision or on KeyError unless `landing` elides `except KeyError:`.
     """
 
     landing: Landing | None = None
     key_type: type | None = None
+    frozen: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
 
     def attrs(self) -> str:
-        return f'or land in {self.landing.entry.name}' if self.landing is not None else ''
+        parts: list[str] = []
+        if self.frozen:
+            parts.append('frozen')
+        if self.landing is not None:
+            parts.append(f'or land in {self.landing.entry.name}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True)
 class DictGet(Op):
     """
-    `args[0].get(args[1], args[2])` where `args[0]` is an exact `dict`: pure C lookup returning a new ref to the
-    found value or `args[2]` on definite miss, leaving through `state` only on unsupported key type or hash collision.
+    `args[0].get(args[1], args[2])` where `args[0]` is an exact `dict` (or `frozendict` when `frozen=True`): pure C
+    lookup returning a new ref to the found value or `args[2]` on definite miss, leaving through `state` only on
+    unsupported key type or hash collision.
     """
 
     key_type: type | None = None
+    frozen: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return 'frozen' if self.frozen else ''
 
 
 @dc.dataclass(eq=False, kw_only=True)
@@ -2398,18 +2415,21 @@ class EnumIdx(Op):
 class VirtualDictIter(Op):
     """
     Escape-analyzed non-escaping top-level `for k in d`, `for k in d.keys()`, `for v in d.values()`, or
-    `for k, v in d.items()` (`mode`: 0=keys, 1=values, 2=unpacked items): steals an owned reference to exact `dict`
-    `args[0]`, walks `PyDictKeys` entries in line without allocating a view, iterator, or `(k, v)` 2-tuple, and
-    materializes a real `dict_*iterator` only on cold deopt (including mutation or cross-thread sharing).
+    `for k, v in d.items()` (`mode`: 0=keys, 1=values, 2=unpacked items) on `dict` or `frozendict` (`frozen=True`):
+    steals an owned reference to `args[0]`, walks `PyDictKeys` entries in line without allocating a view, iterator, or
+    `(k, v)` 2-tuple, and materializes a real `dict_*iterator` only on cold deopt (including mutation or cross-thread
+    sharing for mutable `dict`).
     """
 
     mode: int = 0
+    frozen: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
-        return ('keys', 'values', 'items')[self.mode]
+        m = ('keys', 'values', 'items')[self.mode]
+        return f'frozen {m}' if self.frozen else m
 
 
 @dc.dataclass(eq=False, kw_only=True)

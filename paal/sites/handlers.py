@@ -3,6 +3,7 @@ Exception handler shape detection: whether an `except <exc_name>:` handler canno
 allowing a raise to elide directly into its body (paal.hir.ir.ops.Landing).
 """
 import itertools
+import opcode
 
 from ..bytecode.decoding import DecodedCode
 from ..bytecode.decoding import HandlerInfo
@@ -11,6 +12,8 @@ from ..utils import dataclasses as dc
 
 ##
 
+
+_COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: ignore[attr-defined]  # noqa: SLF001
 
 # what a handler may run before its POP_EXCEPT without being able to see the exception it handles: locals and
 # constants loaded, the stack shuffled - `pass`, `return x`, `return None`
@@ -21,6 +24,7 @@ _UNSEEING = frozenset({
     'LOAD_FAST_BORROW_LOAD_FAST_BORROW',
     'LOAD_CONST',
     'LOAD_SMALL_INT',
+    'LOAD_COMMON_CONSTANT',
     'SWAP',
     'COPY',
 })
@@ -92,6 +96,11 @@ def handler_unseen_info(
 
         elif opname == 'LOAD_CONST':
             c = co_consts[ins.oparg] if ins.oparg < len(co_consts) else None
+            astack.append('int_const' if type(c) is int else None)
+            off = nxt.get(off)
+
+        elif opname == 'LOAD_COMMON_CONSTANT':
+            c = _COMMON_CONSTANTS[ins.oparg] if ins.oparg < len(_COMMON_CONSTANTS) else None
             astack.append('int_const' if type(c) is int else None)
             off = nxt.get(off)
 

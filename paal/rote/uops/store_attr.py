@@ -36,12 +36,18 @@ def _store(s: Site, helper: str, version: Temp, offset: Temp) -> None:
     s.exit_unless(stored)
     s.pop()
     s.pop()
+    s.push(owner)
     s.close(value)
-    s.close(owner)
 
 
-@uop('_GUARD_TYPE_VERSION_AND_LOCK')
-def _guard_type_version_and_lock(s: Site, type_version: Temp) -> None:
+@uop('_LOCK_OBJECT')
+def _lock_object(s: Site) -> None:
+    # (value -- value): the lock is taken inside paal_store_attr_values
+    pass
+
+
+@uop('_GUARD_TYPE_VERSION_LOCKED')
+def _guard_type_version_locked(s: Site, type_version: Temp) -> None:
     # (owner -- owner): the lock is taken, and the version compared under it, where the store is made. Here the
     # version is compared without it: an owner of another type leaves before anything is called.
     tp = s.type_of(s.obj(s.peek()))
@@ -57,7 +63,7 @@ def _guard_dorv_no_dict(s: Site) -> None:
 
 @uop('_STORE_ATTR_INSTANCE_VALUE')
 def _store_attr_instance_value(s: Site, offset: Temp) -> None:
-    _store(s, 'paal_store_attr_values', form_cache(s, '_GUARD_TYPE_VERSION_AND_LOCK', 'type_version'), offset)
+    _store(s, 'paal_store_attr_values', form_cache(s, '_GUARD_TYPE_VERSION_LOCKED', 'type_version'), offset)
 
 
 @uop('_STORE_ATTR_SLOT')

@@ -19,19 +19,18 @@ def _guard_tos_any_set(s: Site) -> None:
 
 
 def _contains(s: Site, sym: str) -> None:
-    # (left, right -- b): `sym`(right_o, left_o) - the key's __hash__ and __eq__: 1, 0, or negative with an error set -
-    # then b = (res ^ oparg) != 0
+    # (left, right -- b, l, r): `sym`(right_o, left_o) - 1, 0, or negative with an error set (ERROR_NO_POP);
+    # trailing _POP_TOPs close r and l
     right = s.peek(0)
     left = s.peek(1)
     s.sync()
     res = s.lo.call(sym, [(Ty.L, s.obj(right)), (Ty.L, s.obj(left))], ty=Ty.W)
-    s.pop()
-    s.pop()
-    s.close(right)
-    s.close(left)
-    s.settle()
     s.error_if_null(s.b.cmp('csgew', res, 0, ty=Ty.L))
+    s.pop()
+    s.pop()
     s.push(truth(s, s.b.cmp('cnew', res, s.oparg, ty=Ty.L)))
+    s.push(left)
+    s.push(right)
 
 
 @uop('_CONTAINS_OP_DICT')

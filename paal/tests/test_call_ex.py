@@ -101,9 +101,9 @@ def test_error_messages_match_ceval() -> None:
         assert _await_ready(star) == 'READY'
         assert _await_ready(starstar) == 'READY'
 
-        with pytest.raises(TypeError, match=r'argument after \* must be an iterable, not int'):
+        with pytest.raises(TypeError, match=r'Value after \* must be an iterable, not int'):
             star(_add3, 5)
-        with pytest.raises(TypeError, match=r'argument after \*\* must be a mapping, not list'):
+        with pytest.raises(TypeError, match=r'Value after \*\* must be a mapping, not list'):
             starstar(_collect, [1], [2])
     finally:
         shutdown()

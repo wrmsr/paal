@@ -178,6 +178,7 @@ class Site:
         self._dirty: set[int] = set()
         self._closes: list[Value] = []
         self._xcloses: list[Value] = []
+        self._on_settled: list[ta.Callable[[], None]] = []
         self._committed = False
 
     # the live inline cache
@@ -313,6 +314,20 @@ class Site:
             self.b.sr_xclose(ref)
         self._xcloses.clear()
 
+    def after_settle(self, fn: ta.Callable[[], None]) -> None:
+        """Run `fn` once the instruction's stack is settled at the end of the form."""
+
+        self._on_settled.append(fn)
+
+    def finish(self) -> None:
+        """Settle the stack and run any post-settle hooks (such as post-call monitoring checks)."""
+
+        self.settle()
+        hooks = self._on_settled[:]
+        self._on_settled.clear()
+        for fn in hooks:
+            fn()
+
     def error_if_null(self, ptr: Value) -> None:
         """ERROR_IF(ptr == NULL), the stack settled: the error leaves from the stack as it now is."""
 
@@ -434,7 +449,7 @@ def lower_site(
         site = Site(lo, instr, form, miss)
         for part in form.parts:
             UOPS[part.uop](site, **{c.name: site.cache(c) for c in part.caches if c.name != 'unused'})
-        site.settle()
+        site.finish()
         if site.depth != _expected_depth(instr):
             raise RuntimeError(f'{form.name}: leaves the stack at {site.depth}, not {_expected_depth(instr)}')
         b.jmp(done)

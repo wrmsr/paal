@@ -100,6 +100,7 @@ FLOAT_TYPE_ADDR: int = id(float)
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
 FUNCTION_TYPE_ADDR: int = OBJ.function_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
@@ -204,6 +205,30 @@ def dictkeys_set_index(keys: ptr, i: u64, ix: i64) -> None:
 @mir_inline
 def dictkeys_entries(keys: ptr) -> ptr:
     return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
+
+
+TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
+INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
+INTERP_THREADS_HEAD_ADDR: int = LL['interp_threads_head_addr']
+ST_HEAD_ADDR: int = LL['st_head_addr']
+
+
+@mir_inline
+def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
+    if unlikely(load_u8(obj, OB_MUTEX_OFF) != u8(0)):
+        return False
+    if load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR):
+        return True
+    o = PyObj(obj)
+    return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
+
+
+@mir_inline
+def is_dict_lockfree(dict_obj: ptr, tid: u64) -> bool_:
+    mp = PyDict(dict_obj)
+    if mp.ob_type == FROZENDICT_TYPE_ADDR:
+        return True
+    return mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(dict_obj, tid)
 
 
 @mir_inline
@@ -438,6 +463,7 @@ def pure_key_equal_non_tuple(a: ptr, b: ptr) -> i32:
             TUPLE_TYPE_ADDR,
             LIST_TYPE_ADDR,
             DICT_TYPE_ADDR,
+            FROZENDICT_TYPE_ADDR,
             SET_TYPE_ADDR,
             FROZENSET_TYPE_ADDR,
             FLOAT_TYPE_ADDR,
@@ -920,7 +946,7 @@ def ll_dict_probe_locked(dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: 
 @mir_inline
 def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i32, out_val: ptr, tid: u64) -> i32:
     mp = PyDict(dict_obj)
-    if mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    if is_dict_lockfree(dict_obj, tid):
         if mp.ma_used == 0:
             return 0
         keys: ptr = mp.ma_keys
@@ -933,9 +959,10 @@ def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: 
         if kind == DICT_KEYS_SPLIT:
             if is_str == 0:
                 return 0
-            vals: ptr = mp.ma_values
-            if vals != NULL:
-                return dict_probe_unicode_owned(keys, vals, key, h, out_val, tid)
+            if mp.ob_type != FROZENDICT_TYPE_ADDR:
+                vals: ptr = mp.ma_values
+                if vals != NULL:
+                    return dict_probe_unicode_owned(keys, vals, key, h, out_val, tid)
 
         elif kind == DICT_KEYS_GENERAL:
             return dict_probe_general_owned(key_kind, keys, key, h, out_val, tid)
@@ -955,7 +982,7 @@ def dict_probe0_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
         return ptr(1)
 
     mp = PyDict(dict_obj)
-    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = is_dict_lockfree(dict_obj, tid)
     if owned:
         if mp.ma_used == 0:
             return NULL
@@ -1010,7 +1037,7 @@ def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u6
         return ptr(1)
 
     mp = PyDict(dict_obj)
-    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = is_dict_lockfree(dict_obj, tid)
     if owned:
         if mp.ma_used == 0:
             return NULL
@@ -1093,7 +1120,7 @@ def dict_probe0_contains_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -
         return -1
 
     mp = PyDict(dict_obj)
-    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = is_dict_lockfree(dict_obj, tid)
     if owned:
         if mp.ma_used == 0:
             return 0
@@ -1133,7 +1160,7 @@ def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32
         return -1
 
     mp = PyDict(dict_obj)
-    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = is_dict_lockfree(dict_obj, tid)
     if owned:
         if mp.ma_used == 0:
             return 0
@@ -1423,7 +1450,12 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
 @mir_fn
 def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: u64) -> ptr:
     mp = PyDict(dict_obj)
-    if unlikely(mp.ob_type != DICT_TYPE_ADDR or mp.ob_tid != tid or (mp.ob_gc_bits & GC_BITS_SHARED) != 0):
+    if unlikely(
+            mp.ob_type != DICT_TYPE_ADDR
+            or mp.ob_tid != tid
+            or (mp.ob_gc_bits & GC_BITS_SHARED) != 0
+            or not is_unique_unlocked(dict_obj, tid),
+    ):
         return NULL
     if key_kind == KEY_STR:
         return dict_pop_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, default, tid)
@@ -1439,7 +1471,12 @@ def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: 
 @mir_fn
 def ll_dict_pop_pure_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, default: ptr, tid: u64) -> ptr:
     mp = PyDict(dict_obj)
-    if unlikely(mp.ob_type != DICT_TYPE_ADDR or mp.ob_tid != tid or (mp.ob_gc_bits & GC_BITS_SHARED) != 0):
+    if unlikely(
+            mp.ob_type != DICT_TYPE_ADDR
+            or mp.ob_tid != tid
+            or (mp.ob_gc_bits & GC_BITS_SHARED) != 0
+            or not is_unique_unlocked(dict_obj, tid),
+    ):
         return NULL
     return dict_pop_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, default, tid)
 
@@ -1633,7 +1670,7 @@ def dict_store_dispatch(
         tid: u64,
 ) -> i32:
     mp = PyDict(dict_obj)
-    if mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    if mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(dict_obj, tid):
         if unlikely((mp.ma_watcher_tag & DICT_WATCHER_MASK) != 0 or mp.ma_values != NULL):
             return 0
         rc: i32 = dict_store_probe_combined(
@@ -1768,15 +1805,15 @@ def set_add_owned_kh(so_ptr: ptr, key: ptr, h: i64, tid: u64) -> i32:
             if ek == NULL:
                 if freeslot != NULL:
                     incref(key, tid)
-                    store_ptr(freeslot, SETENTRY_KEY_OFF, key)
                     store_i64(freeslot, SETENTRY_HASH_OFF, h)
+                    atomic_store_ptr_release(freeslot + SETENTRY_KEY_OFF, key)
                     so.used = so.used + 1
                     return 1
 
                 if u64(so.fill) * 5 < mask * 3:
                     incref(key, tid)
-                    store_ptr(entry, SETENTRY_KEY_OFF, key)
                     store_i64(entry, SETENTRY_HASH_OFF, h)
+                    atomic_store_ptr_release(entry + SETENTRY_KEY_OFF, key)
                     so.fill = so.fill + 1
                     so.used = so.used + 1
                     return 1
@@ -1819,7 +1856,9 @@ def ll_set_probe_pure(anyset: ptr, key: ptr, tid: u64) -> i32:
     h: i64 = load_i64(hbuf)
     so = PySet(anyset)
     is_mut: bool_ = so.ob_type == SET_TYPE_ADDR
-    need_lock: bool_ = is_mut and not (so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0)
+    need_lock: bool_ = is_mut and not (
+        so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(anyset, tid)
+    )
     if need_lock:
         if unlikely(not mutex_trylock(anyset)):
             return -1
@@ -1833,7 +1872,7 @@ def ll_set_probe_pure(anyset: ptr, key: ptr, tid: u64) -> i32:
 @mir_inline
 def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i32:
     so = PySet(s_obj)
-    owned: bool_ = so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(s_obj, tid)
     if not owned:
         if unlikely(not mutex_trylock(s_obj)):
             return 0
@@ -1853,15 +1892,15 @@ def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i
             if ek == NULL:
                 if freeslot != NULL:
                     incref(key, tid)
-                    store_ptr(freeslot, SETENTRY_KEY_OFF, key)
                     store_i64(freeslot, SETENTRY_HASH_OFF, h)
+                    atomic_store_ptr_release(freeslot + SETENTRY_KEY_OFF, key)
                     so.used = so.used + 1
                     status = 1
 
                 elif u64(so.fill) * 5 < mask * 3:
                     incref(key, tid)
-                    store_ptr(entry, SETENTRY_KEY_OFF, key)
                     store_i64(entry, SETENTRY_HASH_OFF, h)
+                    atomic_store_ptr_release(entry + SETENTRY_KEY_OFF, key)
                     so.fill = so.fill + 1
                     so.used = so.used + 1
                     status = 1
@@ -1941,7 +1980,7 @@ def ll_set_add_pure_kh(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) ->
 @mir_inline
 def set_discard_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, old_out: ptr, tid: u64) -> i32:
     so = PySet(s_obj)
-    owned: bool_ = so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0
+    owned: bool_ = so.ob_tid == tid and (so.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(s_obj, tid)
     if not owned:
         if unlikely(not mutex_trylock(s_obj)):
             return 0
@@ -1953,9 +1992,9 @@ def set_discard_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, old_out: p
     if rc == 1:
         hit: ptr = load_ptr(hit_buf)
         old_key: ptr = load_ptr(hit, SETENTRY_KEY_OFF)
-        store_ptr(hit, SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
         store_i64(hit, SETENTRY_HASH_OFF, -1)
         so.used = so.used - 1
+        atomic_store_ptr_release(hit + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
         store_sr(old_out, sr_steal(old_key))
 
     elif rc < 0:
@@ -1998,8 +2037,10 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
     if unlikely(
             sa.ob_tid != tid
             or (sa.ob_gc_bits & GC_BITS_SHARED) != 0
+            or not is_unique_unlocked(a, tid)
             or sb.ob_tid != tid
-            or (sb.ob_gc_bits & GC_BITS_SHARED) != 0,
+            or (sb.ob_gc_bits & GC_BITS_SHARED) != 0
+            or not is_unique_unlocked(b, tid),
     ):
         return NULL
 
@@ -2116,9 +2157,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                     if found == 1:
                         hit: ptr = load_ptr(hit_buf)
                         old_k: ptr = load_ptr(hit, SETENTRY_KEY_OFF)
-                        store_ptr(hit, SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                         store_i64(hit, SETENTRY_HASH_OFF, -1)
                         sout.used = sout.used - 1
+                        atomic_store_ptr_release(hit + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                         decref(old_k, tid)
 
                 i += 1
@@ -2203,9 +2244,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if set_probe_owned_kh(KEY_ANY, b, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), NULL) == 0:
-                    store_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                     store_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF, -1)
                     sa.used = sa.used - 1
+                    atomic_store_ptr_release(tbl + i * SETENTRY_SIZE + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                     decref(k, tid)
 
             i += 1
@@ -2253,9 +2294,9 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                 ) == 1:
                     hit2: ptr = load_ptr(hit_buf2)
                     old_k2: ptr = load_ptr(hit2, SETENTRY_KEY_OFF)
-                    store_ptr(hit2, SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                     store_i64(hit2, SETENTRY_HASH_OFF, -1)
                     sa.used = sa.used - 1
+                    atomic_store_ptr_release(hit2 + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
                     decref(old_k2, tid)
 
             i += 1
@@ -2285,9 +2326,9 @@ def ll_set_isdisjoint_pure(a: ptr, b: ptr, tid: u64) -> i32:
     b_set: bool_ = tb == SET_TYPE_ADDR
     if unlikely((not a_set and ta != FROZENSET_TYPE_ADDR) or (not b_set and tb != FROZENSET_TYPE_ADDR)):
         return -1
-    if a_set and (sa.ob_tid != tid or (sa.ob_gc_bits & GC_BITS_SHARED) != 0):
+    if a_set and (sa.ob_tid != tid or (sa.ob_gc_bits & GC_BITS_SHARED) != 0 or not is_unique_unlocked(a, tid)):
         return -1
-    if b_set and (sb.ob_tid != tid or (sb.ob_gc_bits & GC_BITS_SHARED) != 0):
+    if b_set and (sb.ob_tid != tid or (sb.ob_gc_bits & GC_BITS_SHARED) != 0 or not is_unique_unlocked(b, tid)):
         return -1
     if sa.used == 0 or sb.used == 0:
         return 1
@@ -2349,7 +2390,7 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
     htp: ptr = PyObj(haystack).ob_type
     if htp == UNICODE_TYPE_ADDR:
         return contains_str_fast(haystack, needle) if PyObj(needle).ob_type == UNICODE_TYPE_ADDR else -1
-    if htp == DICT_TYPE_ADDR:
+    if htp in (DICT_TYPE_ADDR, FROZENDICT_TYPE_ADDR):
         return stub_call(ll_dict_probe_any_noout, haystack, needle, tid)
     if htp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
         return stub_call(ll_set_probe_pure, haystack, needle, tid)
@@ -2508,25 +2549,9 @@ def store_attr_values_fresh_inline(owner: ptr, stolen_value: ptr, offset: i64) -
     dictvalues_add_to_insertion_order(values, ix)
 
 
-TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
-INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
-INTERP_THREADS_HEAD_ADDR: int = LL['interp_threads_head_addr']
-ST_HEAD_ADDR: int = LL['st_head_addr']
-
-
-@mir_inline
-def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
-    if unlikely(load_u8(obj, OB_MUTEX_OFF) != u8(0)):
-        return False
-    if load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR):
-        return True
-    o = PyObj(obj)
-    return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
-
-
 @mir_fn
 def ll_load_managed_dict(owner: ptr, name: ptr, fallback: ptr, tid: u64) -> ptr:
-    owned: bool_ = PyObj(owner).ob_tid == tid
+    owned: bool_ = PyObj(owner).ob_tid == tid and is_unique_unlocked(owner, tid)
     dict_obj: ptr = NULL
     if owned:
         dict_obj = get_managed_dict(owner)
@@ -2562,7 +2587,7 @@ def ll_load_managed_dict(owner: ptr, name: ptr, fallback: ptr, tid: u64) -> ptr:
 
 @mir_fn
 def ll_managed_dict_lacks(owner: ptr, name: ptr, tid: u64) -> i32:
-    owned: bool_ = PyObj(owner).ob_tid == tid
+    owned: bool_ = PyObj(owner).ob_tid == tid and is_unique_unlocked(owner, tid)
     dict_obj: ptr = NULL
     if owned:
         dict_obj = get_managed_dict(owner)

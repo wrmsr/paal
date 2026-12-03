@@ -176,9 +176,9 @@ def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:
         isinstance(term, ForIter) and
         term.body is blk and
         term.state.callee is None and
-        bool(term.state.stack) and
+        len(term.state.stack) >= 2 and
         isinstance(
-            term.state.stack[-1].value,
+            term.state.stack[-2].value,
             (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
         ) and
         op.depth == term.instr.stack_depth
@@ -269,9 +269,9 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
         elif isinstance(term, ForIter):
             if (
                     term.state.callee is not None or
-                    not term.state.stack or
+                    len(term.state.stack) < 2 or
                     not isinstance(
-                        term.state.stack[-1].value,
+                        term.state.stack[-2].value,
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
                     )
             ):
@@ -504,8 +504,8 @@ class FramelessHelper:
                             max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
 
             term = blk.term
-            if isinstance(term, ForIter) and term.state.callee is None and term.state.stack and isinstance(
-                    term.state.stack[-1].value, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
+            if isinstance(term, ForIter) and term.state.callee is None and len(term.state.stack) >= 2 and isinstance(
+                    term.state.stack[-2].value, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
             ):
                 stack_depths.add(lo.nlp + term.instr.stack_depth)
 
@@ -560,7 +560,7 @@ class FramelessHelper:
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
         b.block(has_mon, cold=True)
         tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
-        b.jnz(b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L)), 0, ty=Ty.W), mon_ok, miss)
+        b.jnz(b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L)), 0, ty=Ty.W), mon_ok, miss)
         b.block(mon_ok)
 
         # 4. Watched globals/builtins match (checked on `func` directly, no `_PyInterpreterFrame`)
@@ -669,7 +669,7 @@ class FramelessHelper:
             rem = b.load(lo._vdict_rem[v], ty=Ty.L)  # noqa: SLF001
             it = check.not_none(b.call(
                 lo.helper('paal_make_dict_iter_steal'),
-                [(Ty.L, b.sr_borrow(raw_d)), (Ty.W, MirConst(v.mode)),
+                [(Ty.L, b.sr_borrow(raw_d)), (Ty.W, MirConst(v.mode | (4 if v.frozen else 0))),
                  (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
                 ty=Ty.L,
             ))

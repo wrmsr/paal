@@ -614,13 +614,15 @@ def ll_unbox_int_wide(obj: ptr) -> i64:
 
 @mir_fn
 def ll_unbox_number_wide(obj: ptr) -> f64:
-    """Cold 2-digit PyLong -> f64 unbox for `UnboxNumber`; returns `NaN` if > 2 digits."""
+    """Cold 2-digit PyLong -> f64 unbox for `UnboxNumber`; returns `NaN` if `|x| > 2**53`."""
 
     v = PyLong(obj)
     tag: u64 = v.lv_tag
     if tag >= u64(LONG_THREE_DIGIT_LIMIT):
         return NAN_F64
     mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
+    if mag > (i64(1) << 53):
+        return NAN_F64
     sign: i64 = 1 - i64(tag & LONG_SIGN_MASK)
     return f64(sign * mag)
 

@@ -308,8 +308,8 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             if isinstance(val, int) and val:
                 m.setdefault(val, RuntimeAddrSlot(f'obj_layout:{fname}'))
                 if fname.endswith('_addr'):
-                    m.setdefault(val | _OBJ.stackref_tag_deferred,
-                                 RuntimeAddrSlot(f'obj_layout:{fname}', tag_or=_OBJ.stackref_tag_deferred))
+                    m.setdefault(val | _OBJ.stackref_tag_refcnt,
+                                 RuntimeAddrSlot(f'obj_layout:{fname}', tag_or=_OBJ.stackref_tag_refcnt))
 
     # entry_layout() addresses
     ent_lay = entry_layout()
@@ -324,8 +324,8 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
         for k, v in d.items():
             if k.endswith('_addr') and isinstance(v, int) and v:
                 m.setdefault(v, RuntimeAddrSlot(f'{tag}:{k}'))
-                m.setdefault(v | _OBJ.stackref_tag_deferred,
-                             RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_deferred))
+                m.setdefault(v | _OBJ.stackref_tag_refcnt,
+                             RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_refcnt))
 
     # Pinned floats and C strings created by `@mir_inline` helpers in `paal.llpy.compiler` (if loaded)
     ll_comp = sys.modules.get('paal.llpy.compiler')
@@ -341,15 +341,15 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     for ki in range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count):
         a = _OBJ.small_int_addr(ki)
         m.setdefault(a, RuntimeAddrSlot('small_int', arg=ki, tag_or=0))
-        m.setdefault(a | _OBJ.stackref_tag_deferred,
-                     RuntimeAddrSlot('small_int', arg=ki, tag_or=_OBJ.stackref_tag_deferred))
+        m.setdefault(a | _OBJ.stackref_tag_refcnt,
+                     RuntimeAddrSlot('small_int', arg=ki, tag_or=_OBJ.stackref_tag_refcnt))
 
     # Booleans & None (raw + tagged stackref)
     for bkind, bobj in (('bool_false', False), ('bool_true', True), ('none', None)):
         a = id(bobj)
         m.setdefault(a, RuntimeAddrSlot(bkind, tag_or=0))
-        m.setdefault(a | _OBJ.stackref_tag_deferred,
-                     RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_deferred))
+        m.setdefault(a | _OBJ.stackref_tag_refcnt,
+                     RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_refcnt))
 
     return m
 
@@ -405,6 +405,8 @@ def _known_process_independent_imms() -> frozenset[int]:
         (1 << 31) - 2,
         1 << 32,
         1 << 40,
+        1 << 53,
+        (1 << 54) + 1,
         1 << 59,
         -(1 << 59),
         (1 << 59) - 1,
@@ -427,6 +429,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         _LONG.get('both_compact_limit', 0),
         _LONG.get('sign_mask', 0),
         entry_layout().interp_monitors_offset + 8,
+        _OBJ.monitoring_local_tools_offset + 8,
     }
 
     # Include all non-address structural offsets/flags/masks from layout tables (e.g. interp_monitors_offset 0x37ea8,
@@ -570,8 +573,8 @@ def _analyze_graph(
         oid = id(obj)
         obj_by_id[oid] = obj
         addr_map.setdefault(oid, ObjAddrSlot(ref, addend=0, tag_or=0))
-        addr_map.setdefault(oid | _OBJ.stackref_tag_deferred,
-                            ObjAddrSlot(ref, addend=0, tag_or=_OBJ.stackref_tag_deferred))
+        addr_map.setdefault(oid | _OBJ.stackref_tag_refcnt,
+                            ObjAddrSlot(ref, addend=0, tag_or=_OBJ.stackref_tag_refcnt))
         for off in extra_offsets:
             addr_map.setdefault(oid + off, ObjAddrSlot(ref, addend=off, tag_or=0))
         return ref
@@ -2627,7 +2630,10 @@ def compile_relocatable(
                     if imm_obj is None:
                         continue
                     imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
-                    if isinstance(imm_ref, PrimitiveRef) and not (imm_ref.kind == 'int' and -5 <= imm_ref.data <= 256):
+                    if isinstance(imm_ref, PrimitiveRef) and not (
+                            imm_ref.kind == 'int' and
+                            -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
+                    ):
                         drop_imm.add(imm_addr)
                         continue
 
@@ -2749,7 +2755,10 @@ def compile_relocatable(
                             imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
                             if (
                                     isinstance(imm_ref, PrimitiveRef) and
-                                    not (imm_ref.kind == 'int' and -5 <= imm_ref.data <= 256)
+                                    not (
+                                        imm_ref.kind == 'int' and
+                                        -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
+                                    )
                             ):
                                 drop_fl_imm.add(imm_addr)
                                 continue

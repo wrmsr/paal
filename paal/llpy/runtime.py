@@ -108,6 +108,8 @@ ERR_RAISE_CALL_PRE_ADDR: int = id(_ERR_RAISE_CALL_PRE)
 ERR_RAISE_CALL_SUF_ADDR: int = id(_ERR_RAISE_CALL_SUF)
 
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
+FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
+LAZY_IMPORT_TYPE_ADDR: int = OBJ.lazy_import_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 FUNCTION_TYPE_ADDR: int = OBJ.function_type_addr
 METHOD_TYPE_ADDR: int = OBJ.method_type_addr
@@ -148,9 +150,9 @@ CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
 MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
 
 STACKREF_NULL: int = OBJ.stackref_null
+STACKREF_ERROR: int = OBJ.stackref_error
 STACKREF_OBJ_MASK: int = OBJ.stackref_obj_mask
-STACKREF_TAG_BITS: int = OBJ.stackref_tag_bits
-STACKREF_TAG_DEFERRED: int = OBJ.stackref_tag_deferred
+STACKREF_TAG_REFCNT: int = OBJ.stackref_tag_refcnt
 GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
@@ -159,7 +161,6 @@ TPFLAGS_TYPE_SUBCLASS: int = LL['tpflags_type_subclass']
 TPFLAGS_BASE_EXC_SUBCLASS: int = LL['tpflags_base_exc_subclass']
 TPFLAGS_INLINE_VALUES: int = ROTE['tpflags_inline_values']
 MAKE_FUNCTION_ANNOTATE: int = LL['make_function_annotate']
-CO_CORO_MASK: int = LL['co_coro_mask']
 GEN_FRAME_STATE_OFF: int = ENTRY['gen_frame_state_offset']
 FRAME_CREATED: int = ENTRY['frame_created']
 
@@ -310,7 +311,7 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
 
 @mir_fn
 def paal_sr_dup(ref: sr) -> sr:
-    if (u64(ref) & u64(STACKREF_TAG_BITS)) == u64(0):
+    if (u64(ref) & u64(STACKREF_TAG_REFCNT)) == u64(0):
         if PyObj(ptr(ref)).ob_ref_local != u32(IMMORTAL_LOCAL):
             cpy.Py_IncRef(ptr(ref))
 
@@ -321,7 +322,7 @@ def paal_sr_dup(ref: sr) -> sr:
 def paal_sr_new(obj: ptr) -> sr:
     o = PyObj(obj)
     if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0) or o.ob_ref_local == u32(IMMORTAL_LOCAL):
-        return sr(u64(obj) | u64(STACKREF_TAG_DEFERRED))
+        return sr(u64(obj) | u64(STACKREF_TAG_REFCNT))
     cpy.Py_IncRef(obj)
     return sr(obj)
 
@@ -332,14 +333,14 @@ def ll_sr_new_nullable(obj: ptr) -> sr:
         return STACKREF_NULL
     o = PyObj(obj)
     if (o.ob_gc_bits & u8(GC_BITS_DEFERRED)) != u8(0) or o.ob_ref_local == u32(IMMORTAL_LOCAL):
-        return sr(u64(obj) | u64(STACKREF_TAG_DEFERRED))
+        return sr(u64(obj) | u64(STACKREF_TAG_REFCNT))
     cpy.Py_IncRef(obj)
     return sr(obj)
 
 
 @mir_fn
 def paal_sr_close(ref: sr) -> None:
-    if (u64(ref) & u64(STACKREF_TAG_BITS)) == u64(0):
+    if (u64(ref) & u64(STACKREF_TAG_REFCNT)) == u64(0):
         if PyObj(ptr(ref)).ob_ref_local != u32(IMMORTAL_LOCAL):
             cpy.Py_DecRef(ptr(ref))
 
@@ -347,7 +348,7 @@ def paal_sr_close(ref: sr) -> None:
 @mir_fn
 def paal_sr_as_object_steal(ref: sr) -> ptr:
     obj: ptr = ptr(u64(ref) & u64(STACKREF_OBJ_MASK))
-    if (u64(ref) & u64(STACKREF_TAG_BITS)) != u64(0):
+    if (u64(ref) & u64(STACKREF_TAG_REFCNT)) != u64(0):
         if PyObj(obj).ob_ref_local != u32(IMMORTAL_LOCAL):
             cpy.Py_IncRef(obj)
 
@@ -488,7 +489,7 @@ def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     name: ptr = frame_name(frame, oparg >> u32(1))
     globs: ptr = f.f_globals
     if (
-            PyObj(globs).ob_type == DICT_TYPE_ADDR
+            (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR)
             and load_u8(globs, OB_MUTEX_OFF) == u8(0)
             and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
     ):
@@ -512,7 +513,7 @@ def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
                             ent: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
                             if load_ptr(ent, DICT_UNICODE_ENTRY_KEY_OFF) == name:
                                 val: ptr = load_ptr(ent, DICT_UNICODE_ENTRY_VAL_OFF)
-                                if val != NULL:
+                                if val != NULL and PyObj(val).ob_type != LAZY_IMPORT_TYPE_ADDR:
                                     incref(val, load_u64(tstate, TSTATE_TID_OFF))
                                     return u64(val)
 
@@ -581,31 +582,19 @@ def paal_load_from_dict_or_globals(tstate: ptr, frame: ptr, oparg: u32, mapping:
         return NULL
     v: ptr = load_ptr(v_buf)
     if v != NULL:
+        if unlikely(PyObj(v).ob_type == LAZY_IMPORT_TYPE_ADDR):
+            reified: ptr = cpy.PyLazyImport_Reify(tstate, v, name, mapping)
+            cpy.Py_DecRef(v)
+            return reified
         return v
     f = PyFrame(frame)
-    globs: ptr = f.f_globals
-    blts: ptr = f.f_builtins
-    if PyObj(globs).ob_type == DICT_TYPE_ADDR and PyObj(blts).ob_type == DICT_TYPE_ADDR:
-        ref_buf: ptr = stack_alloc(8)
-        store_u64(ref_buf, u64(STACKREF_NULL))
-        cpy.PyEval_LoadGlobalStackRef(globs, blts, name, ref_buf)
-        ref: sr = load_sr(ref_buf)
-        if ref == STACKREF_NULL:
-            return NULL
-        return stub_call(paal_sr_as_object_steal, ref)
-
-    if cpy.PyMapping_GetOptionalItem(globs, name, v_buf) < 0:
+    ref_buf: ptr = stack_alloc(8)
+    store_u64(ref_buf, u64(STACKREF_NULL))
+    cpy.PyEval_LoadGlobalStackRef(f.f_globals, f.f_builtins, name, ref_buf)
+    ref: sr = load_sr(ref_buf)
+    if ref == STACKREF_NULL:
         return NULL
-    v = load_ptr(v_buf)
-    if v == NULL:
-        if cpy.PyMapping_GetOptionalItem(blts, name, v_buf) < 0:
-            return NULL
-        v = load_ptr(v_buf)
-        if v == NULL:
-            cpy.PyEval_FormatExcCheckArg(tstate, NAME_ERROR_ADDR, cstr("name '%.200s' is not defined"), name)
-            return NULL
-
-    return v
+    return stub_call(paal_sr_as_object_steal, ref)
 
 
 @mir_fn
@@ -623,6 +612,10 @@ def paal_load_from_dict_or_deref(tstate: ptr, frame: ptr, oparg: u32, class_dict
         if v == NULL:
             cpy.PyEval_FormatExcUnbound(tstate, co, i32(oparg))
             return NULL
+    elif unlikely(PyObj(v).ob_type == LAZY_IMPORT_TYPE_ADDR):
+        reified: ptr = cpy.PyLazyImport_Reify(tstate, v, name, class_dict)
+        cpy.Py_DecRef(v)
+        return reified
 
     return v
 
@@ -645,12 +638,21 @@ def paal_load_super_attr(tstate: ptr, frame: ptr, oparg: u32, global_super: ptr,
 
 @mir_fn
 def paal_import_name(tstate: ptr, frame: ptr, oparg: u32, fromlist: ptr, level: ptr) -> ptr:
-    return cpy.PyEval_ImportName(tstate, frame, frame_name(frame, oparg), fromlist, level)
+    name: ptr = frame_name(frame, oparg >> u32(2))
+    f = PyFrame(frame)
+    if (oparg & u32(2)) == u32(0):
+        return cpy.PyEval_LazyImportName(
+            tstate, f.f_builtins, f.f_globals, f.f_locals, name, fromlist, level, i32(oparg & u32(1)),
+        )
+    return cpy.PyEval_ImportName(tstate, f.f_builtins, f.f_globals, f.f_locals, name, fromlist, level)
 
 
 @mir_fn
 def paal_import_from(tstate: ptr, frame: ptr, oparg: u32, from_mod: ptr) -> ptr:
-    return cpy.PyEval_ImportFrom(tstate, from_mod, frame_name(frame, oparg))
+    name: ptr = frame_name(frame, oparg)
+    if unlikely(PyObj(from_mod).ob_type == LAZY_IMPORT_TYPE_ADDR):
+        return cpy.PyEval_LazyImportFrom(tstate, frame, from_mod, name)
+    return cpy.PyEval_ImportFrom(tstate, from_mod, name)
 
 
 ##
@@ -692,9 +694,14 @@ def paal_dict_update(tstate: ptr, dict_obj: ptr, update: ptr) -> i32:
 
 @mir_fn
 def paal_dict_merge(tstate: ptr, callable_obj: ptr, dict_obj: ptr, update: ptr) -> i32:
-    err: i32 = cpy.PyDict_MergeEx(dict_obj, update, 2)
+    dupkey_buf: ptr = stack_alloc(8)
+    store_ptr(dupkey_buf, NULL)
+    err: i32 = cpy.PyDict_MergeUniq(dict_obj, update, dupkey_buf)
     if unlikely(err < 0):
-        cpy.PyEval_FormatKwargsError(tstate, callable_obj, update)
+        dupkey: ptr = load_ptr(dupkey_buf)
+        cpy.PyEval_FormatKwargsError(tstate, callable_obj, update, dupkey)
+        if dupkey != NULL:
+            cpy.Py_DecRef(dupkey)
         return -1
 
     return 0
@@ -705,23 +712,8 @@ def paal_dict_merge(tstate: ptr, callable_obj: ptr, dict_obj: ptr, update: ptr) 
 
 
 @mir_fn
-def paal_get_yield_from_iter(frame: ptr, iterable: ptr) -> ptr:
-    tp: ptr = PyObj(iterable).ob_type
-    if tp == CORO_TYPE_ADDR:
-        if (PyCode(frame_code(frame)).co_flags & CO_CORO_MASK) == 0:
-            cpy.PyErr_SetString(
-                TYPE_ERROR_ADDR, cstr("cannot 'yield from' a coroutine object in a non-coroutine generator"),
-            )
-            return NULL
-
-        cpy.Py_IncRef(iterable)
-        return iterable
-
-    if tp == GEN_TYPE_ADDR:
-        cpy.Py_IncRef(iterable)
-        return iterable
-
-    return cpy.PyObject_GetIter(iterable)
+def paal_get_iter(iterable_sr: sr, idx_out: ptr, oparg: i32) -> sr:
+    return cpy.PyEval_GetIter(iterable_sr, idx_out, oparg)
 
 
 @mir_fn
@@ -1172,7 +1164,7 @@ def _code_monitored(tstate: ptr, code: ptr) -> bool_:
     mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
     if unlikely(mon != NULL):
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
-        if (load_u64(tools, 0) | load_u64(tools, 3)) != u64(0):
+        if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
             return True
 
     return False
@@ -1191,7 +1183,7 @@ def paal_call_vectorcall(tstate: ptr, caller: ptr, window: ptr, oparg: i32, vc: 
             store_ptr(args_o, j * 8, sr_as_obj_borrow(load_sr(window, (2 + j) * 8)))
             j += 1
     else:
-        args_o = cpy.PyObjectArray_FromStackRefArray(window + 16, n, temp + 8)
+        args_o = cpy.PyObjectArray_FromStackRefArray(window + 16, n, temp)
 
     res: ptr = NULL
     if args_o != NULL:
@@ -1242,7 +1234,12 @@ def paal_new_tuple_record(
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     d = PyDict(ns)
     ok_ns: bool_ = False
-    if d.ob_tid == tid and (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0):
+    if (
+            d.ob_tid == tid
+            and (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0)
+            and load_u8(ns, OB_MUTEX_OFF) == u8(0)
+            and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+    ):
         keys0: ptr = d.ma_keys
         if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):
             mask: u64 = (u64(1) << u64(PyDictKeys(keys0).dk_log2_size)) - u64(1)
@@ -1435,6 +1432,7 @@ def register(reg: StubRegistry) -> None:
             paal_store_deref,
             paal_store_global,
             paal_load_global,
+            paal_get_iter,
             paal_list_extend,
             paal_err_occurred,
             paal_profile_seen,
@@ -1470,7 +1468,6 @@ def register(reg: StubRegistry) -> None:
             paal_import_from,
             paal_dict_update,
             paal_dict_merge,
-            paal_get_yield_from_iter,
             paal_get_awaitable,
             paal_get_anext,
             paal_get_aiter,

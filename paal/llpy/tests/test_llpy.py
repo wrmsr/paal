@@ -82,6 +82,12 @@ def _atomic_and_mutex_exercise(slot: ptr, new_v: ptr, byte_slot: ptr, obj: ptr) 
     return i64(old) + i64(ok_cas) + (i64(10) if locked else i64(0))
 
 
+@mir_fn
+def _casb_discarded_result(b_nonzero: ptr, b_zero: ptr) -> None:
+    casb(b_nonzero, u8(3), u8(1))
+    casb(b_zero, u8(1), u8(0))
+
+
 def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
     assert LL['bytes_sval_offset'] > 0
     assert LL['critical_section_size'] > 0
@@ -302,8 +308,8 @@ def test_runtime_stubs_edge_cases() -> None:
     )
     xs: list[int] = []
     for i in range(40):
-        # Pass borrowed stackref bits (`id(i) | stackref_tag_deferred`) so stub takes its own ref.
-        assert lst_append(xs, id(i) | OBJ.stackref_tag_deferred, 0) == 0
+        # Pass borrowed stackref bits (`id(i) | stackref_tag_refcnt`) so stub takes its own ref.
+        assert lst_append(xs, id(i) | OBJ.stackref_tag_refcnt, 0) == 0
     assert xs == list(range(40))
 
     # paal_list_extend & paal_dict_update error messages (non-variadic)
@@ -351,8 +357,35 @@ def test_runtime_stubs_edge_cases() -> None:
     sr_close(r0)
     # Immortal / deferred stackref tagged path
     r_none = sr_new(None)
-    assert (r_none & OBJ.stackref_tag_bits) != 0
+    assert (r_none & OBJ.stackref_tag_refcnt) != 0
     sr_close(r_none)
+
+    # 3.15 paal_dict_merge (via _PyDict_MergeUniq + 4-arg _PyEval_FormatKwargsError)
+    tstate_get = ctypes.pythonapi._PyThreadState_GetCurrent
+    tstate_get.restype = ctypes.c_void_p
+    ts = tstate_get()
+    dict_merge = ctypes.PYFUNCTYPE(
+        ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.py_object,
+    )(_addr('paal_dict_merge'))
+    merged = {'a': 1}
+    assert dict_merge(ts, abs, merged, {'b': 2}) == 0 and merged == {'a': 1, 'b': 2}
+    with pytest.raises(TypeError, match="got multiple values for keyword argument 'a'"):
+        dict_merge(ts, abs, merged, {'a': 9})
+
+    # 3.15 paal_get_iter (2-slot virtual iterator vs self-iter)
+    get_iter = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32)(
+        _addr('paal_get_iter'),
+    )
+    idx_out = ctypes.c_uint64(0)
+    seq_l = [10, 20]
+    res_sr = get_iter(sr_new(seq_l), ctypes.addressof(idx_out), 0)
+    assert (res_sr & OBJ.stackref_obj_mask) == id(seq_l)
+    assert idx_out.value == 3  # PyStackRef_TagInt(0)
+    sr_close(res_sr)
+
+    # 3.15 frozendict fast len
+    fast_len = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('paal_fast_len'))
+    assert fast_len(frozendict(a=1, b=2, c=3)) == 3
 
     site4 = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_void_p)(
         _addr('paal_isinstance_site4'),
@@ -391,10 +424,18 @@ def test_runtime_stubs_edge_cases() -> None:
 def test_inline_atomics_and_mutex_ops() -> None:
     syms = SymbolTable(_rt.get_helper_addrs())
     for arch in ('amd64', 'arm64'):
-        m = compile_ast(_atomic_and_mutex_exercise, syms, arch=arch)
-        c1 = assemble(m, arch=arch, via_text=False)
-        c2 = assemble(m, arch=arch, via_text=True)
-        assert c1 == c2 and len(c1) > 0, arch
+        for ex_fn in (_atomic_and_mutex_exercise, _casb_discarded_result):
+            m = compile_ast(ex_fn, syms, arch=arch)
+            c1 = assemble(m, arch=arch, via_text=False)
+            c2 = assemble(m, arch=arch, via_text=True)
+            assert c1 == c2 and len(c1) > 0, (arch, ex_fn)
+
+    discard_stub = compile_stub(_casb_discarded_result, syms)
+    discard_fn = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(discard_stub.addr)
+    bnz = ctypes.c_uint8(3)
+    bz = ctypes.c_uint8(1)
+    discard_fn(ctypes.addressof(bnz), ctypes.addressof(bz))
+    assert bnz.value == 1 and bz.value == 0
 
     stub = compile_stub(_atomic_and_mutex_exercise, syms)
     fn = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.py_object)(
@@ -442,9 +483,9 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
         assert unbox_w(bad) == int64_min, bad
 
     unbox_nw = ctypes.PYFUNCTYPE(ctypes.c_double, ctypes.py_object)(_addr('ll_unbox_number_wide'))
-    for v in (1 << 30, -(1 << 30), 1 << 40, -(1 << 40), (1 << 59) - 1, -(1 << 59)):
+    for v in (1 << 30, -(1 << 30), 1 << 40, -(1 << 40), 1 << 53, -(1 << 53)):
         assert unbox_nw(v) == float(v), v
-    for bad in (1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
+    for bad in ((1 << 53) + 1, -((1 << 53) + 1), (1 << 59) - 1, -(1 << 59), 1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
         assert math.isnan(unbox_nw(bad)), bad
 
     mul_s59 = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(_addr('ll_mul_s59_checked'))
@@ -473,7 +514,7 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
     local_int(ctypes.addressof(slot), other_val, ts, 0)
     got_obj = ctypes.cast(slot.value & OBJ.stackref_obj_mask, ctypes.py_object).value
     assert got_obj == other_val
-    if (slot.value & OBJ.stackref_tag_bits) == 0:
+    if (slot.value & OBJ.stackref_tag_refcnt) == 0:
         ctypes.pythonapi.Py_DecRef(ctypes.py_object(got_obj))
 
     # ll_sr_new_nullable

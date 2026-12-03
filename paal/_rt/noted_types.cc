@@ -1,9 +1,10 @@
+#include "python.hh"
+
 #include <new>
 #include <unordered_map>
 #include <vector>
 
 #include "noted_types.hh"
-#include "python.hh"
 #include "raii.hh"
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags

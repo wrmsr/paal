@@ -7,15 +7,15 @@
 #
 # paal targets exactly one CPython - the free-threaded build of the release pinned by PAAL_PY_VERSION in
 # paal/_rt/python.hh (which refuses to build against anything else) - so this builds exactly one wheel per arch,
-# cp314-cp314t, and every interpreter involved is that exact release:
-#   - the manylinux bases are pinned by tag + digest to a build whose /opt/python/cp314-cp314t is PYTHON_VERSION (pypa
+# cp315-cp315t, and every interpreter involved is that exact release:
+#   - the manylinux bases are pinned by tag + digest to a build whose /opt/python/cp315-cp315t is PYTHON_VERSION (pypa
 #     publishes per-arch image repos - no multiarch manifests - so the base is selected via TARGETARCH);
 #   - the smoke test installs the same release, free-threaded, with a pinned uv (no official python image is
 #     free-threaded).
 # Bumping the pin: set PYTHON_VERSION, then move the manylinux tags/digests and uv to releases that ship it (uv's release
 # notes say "Add CPython X.Y.Z"). paal/tests/test_pin.py checks PYTHON_VERSION against the pin.
 
-ARG PYTHON_VERSION=3.14.10
+ARG PYTHON_VERSION=3.15.2
 
 ARG TEST_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
@@ -33,7 +33,7 @@ ARG TARGETARCH
 ARG PYTHON_VERSION
 
 # The one interpreter to wheel for, as its /opt/python/ dirname: the free-threaded build.
-ARG PY=cp314-cp314t
+ARG PY=cp315-cp315t
 
 WORKDIR /src
 COPY . .
@@ -109,7 +109,7 @@ RUN set -eux; \
 FROM ${TEST_IMAGE} AS test
 
 ARG PYTHON_VERSION
-ARG PY=cp314-cp314t
+ARG PY=cp315-cp315t
 
 COPY --from=uv /uv /usr/local/bin/uv
 COPY --from=build /check.py /check.py

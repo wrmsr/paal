@@ -26,12 +26,13 @@ class ObjectLayout:
     immortal_refcnt_local: int
     gc_bits_deferred: int
 
-    # _PyStackRef: a tagged PyObject*. Tag bit set = deferred/borrowed (closing it is a no-op); NULL is the bare tag.
+    # _PyStackRef: bit 0 set (Py_TAG_REFCNT) = borrowed/deferred/immortal/NULL/tagged-int (closing is a no-op).
     stackref_tag_bits: int
-    stackref_tag_deferred: int
+    stackref_tag_refcnt: int
     stackref_null: int
+    stackref_error: int
     stackref_size: int
-    # tagged ints (PyStackRef_TagInt - the exception unwinder's `lasti`): i encodes as int_tag + i * int_scale
+    # tagged ints (PyStackRef_TagInt - virtual iterator indices & exception `lasti`): int_tag + i * int_scale
     stackref_int_tag: int
     stackref_int_scale: int
 
@@ -58,6 +59,9 @@ class ObjectLayout:
     frame_builtins_offset: int
     dict_keys_offset: int
     dict_type_addr: int
+    frozendict_type_addr: int
+    lazy_import_type_addr: int
+    sentinel_type_addr: int
     bytes_type_addr: int
     bytearray_type_addr: int
     dict_used_offset: int  # PyDictObject.ma_used: len(d)
@@ -98,9 +102,10 @@ class ObjectLayout:
     function_globals_offset: int
     function_builtins_offset: int
     function_version_offset: int  # PyFunctionObject.func_version (32 bits): a spliced body's guard (docs/74)
-    # PyCodeObject._co_monitoring, and in that data the tools by local event (11 bytes): a spliced body's guard
+    # PyCodeObject._co_monitoring, and in that data the tools by local event (16 bytes): a spliced body's guard
     code_monitoring_offset: int
     monitoring_local_tools_offset: int
+    monitoring_local_size: int
     tstate_interp_offset: int
     interp_monitoring_tool_names_offset: int
     own_monitors_addr: int
@@ -172,9 +177,9 @@ class ObjectLayout:
 
     @property
     def stackref_obj_mask(self) -> int:
-        """AND mask recovering the PyObject* from a stackref (PyStackRef_AsPyObjectBorrow)."""
+        """AND mask recovering the PyObject* from a stackref (PyStackRef_AsPyObjectBorrow: ~Py_TAG_REFCNT)."""
 
-        return ~self.stackref_tag_bits
+        return ~self.stackref_tag_refcnt
 
 
 @functools.cache
@@ -381,7 +386,7 @@ def bytearray_layout() -> ByteArrayLayout:
         else:
             return invalid
 
-        # Find `ob_alloc`: >= 65 before growth, increases when extending past initial allocation.
+        # Find `ob_alloc`: >= 64 before growth (in 3.15 backed by PyBytesObject of size ob_alloc), increases on extend.
         alloc_off = -1
         alloc_before = {
             off: ctypes.c_ssize_t.from_address(id(ba) + off).value
@@ -391,7 +396,7 @@ def bytearray_layout() -> ByteArrayLayout:
         ba.extend(b'b' * 256)
         for off, v0 in alloc_before.items():
             v1 = ctypes.c_ssize_t.from_address(id(ba) + off).value
-            if 65 <= v0 <= 128 and v1 >= len(ba) + 1 and v1 > v0:
+            if 64 <= v0 <= 128 and v1 >= len(ba) and v1 > v0:
                 alloc_off = off
                 break
 

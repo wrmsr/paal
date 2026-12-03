@@ -123,6 +123,7 @@ _IMMUTABLE_LEN_KINDS = frozenset({
     str,
     bytes,
     frozenset,
+    frozendict,
     range,
 })
 
@@ -205,16 +206,26 @@ _BlockState: ta.TypeAlias = tuple[
 ]
 
 
-def _dict_key_sig(k: Value, key_type: type | None) -> _DictKeySig | None:
+def _dict_key_sig(k: Value, key_type: type | None, *, strict: bool = False) -> _DictKeySig | None:
     k = _strip_dup(k)
     if isinstance(k, Const):
         if type(k.obj) in (str, int, bytes, bool):
             return ('const', type(k.obj), k.obj)
-        return ('const_id', id(k.obj))
+        if not strict or type(k.obj) in (type(None), type, sentinel):
+            return ('const_id', id(k.obj))
+        return None
 
-    if key_type in (str, int) or k.type in (str, int, bytes, bool):
+    if key_type in (str, int, sentinel) or k.type in (str, int, bytes, bool, sentinel):
         return ('val', k)
     return None
+
+
+def _clear_mutable_dict_maps(ditems: _DictItemMap, dgets: _DictGetMap, dcontains: _DictContainsMap) -> None:
+    for dk in [k for k, v in ditems.items() if not (isinstance(v, DictItem) and v.frozen)]:
+        del ditems[dk]
+    for dgk in [k for k, v in dgets.items() if not (isinstance(v, DictGet) and v.frozen)]:
+        del dgets[dgk]
+    dcontains.clear()
 
 
 def _replace_callee_unboxed(cf: CalleeFrame, target: Value, unboxed: Value) -> CalleeFrame:
@@ -428,6 +439,11 @@ class ForwardLoads(Pass):
                 if isinstance(op, Length) and op.kind in _IMMUTABLE_LEN_KINDS:
                     ckey = (Length, _strip_dup(op.args[0]))
 
+                elif isinstance(op, Contains) and op.kind is frozendict:
+                    ksig = _dict_key_sig(op.args[0], op.key_type, strict=True)
+                    if ksig is not None:
+                        ckey = (Contains, frozendict, _strip_dup(op.args[1]), ksig, op.negate)
+
                 elif isinstance(op, (StrOrdItem, BytesItem)):
                     ckey = (type(op), _strip_dup(op.args[0]), norm_val(op.args[1]))
 
@@ -446,7 +462,10 @@ class ForwardLoads(Pass):
                 elif isinstance(op, (IntCompare, FloatCompare)):
                     ckey = (type(op), op.cond, norm_val(op.args[0]), norm_val(op.args[1]))
 
-                elif isinstance(op, (IntToFloat, FloatToInt, FloatNeg, FloatAbs, IntAbs, FloatSqrt)):
+                elif isinstance(op, IntToFloat):
+                    ckey = (IntToFloat, op.exact, norm_val(op.args[0]))
+
+                elif isinstance(op, (FloatToInt, FloatNeg, FloatAbs, IntAbs, FloatSqrt)):
                     ckey = (type(op), norm_val(op.args[0]))
 
                 elif isinstance(op, FloatTrig):
@@ -818,9 +837,7 @@ class ForwardLoads(Pass):
                         _kill_val(alive, op.args[2])
                     mlens.clear()
                     globs.clear()
-                    ditems.clear()
-                    dgets.clear()
-                    dcontains.clear()
+                    _clear_mutable_dict_maps(ditems, dgets, dcontains)
                     ksig_s = _dict_key_sig(op.args[1], op.key_type)
                     if ksig_s is not None and _is_alive(op.args[2], alive):
                         ditems[(_strip_dup(op.args[0]), ksig_s)] = op.args[2]
@@ -829,18 +846,14 @@ class ForwardLoads(Pass):
                 elif isinstance(op, DictPop):
                     mlens.clear()
                     globs.clear()
-                    ditems.clear()
-                    dgets.clear()
-                    dcontains.clear()
+                    _clear_mutable_dict_maps(ditems, dgets, dcontains)
                     alive[op] = -1
 
                 elif isinstance(op, CallC):
                     # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths/dicts.
                     mlens.clear()
                     globs.clear()
-                    ditems.clear()
-                    dgets.clear()
-                    dcontains.clear()
+                    _clear_mutable_dict_maps(ditems, dgets, dcontains)
                     if op.rep is Rep.REF:
                         alive[op] = -1
 

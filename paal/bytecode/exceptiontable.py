@@ -1,5 +1,5 @@
 """
-A parser for CPython 3.14's zero-cost exception table (`co_exceptiontable`).
+A parser for CPython 3.15's zero-cost exception table (`co_exceptiontable`).
 
 Since 3.11 exception handling has been table-driven rather than opcode-driven, so a CFG built only from visible jumps
 is incomplete - a protected bytecode range has an *invisible* edge to its handler. The decoder (paal.bytecode

@@ -39,15 +39,20 @@ def prepare(jit):
     def go():
         ns = {}
         exec(SRC, ns)
+        fn = lambda: ns['work'](40)  # noqa: E731
         if jit:
             from paal import install
             from paal.testing import drive_to_optimized, wait_jit_idle
             install(threshold=1)
             drive_to_optimized(ns['work'], 30)
+            for _ in range(30):
+                ns['work'](30)
+            fn()
             wait_jit_idle()
-        for _ in range(30):
-            ns['work'](30)
-        return lambda: ns['work'](40)
+        else:
+            for _ in range(30):
+                ns['work'](30)
+        return fn
     return go
 
 out = {}

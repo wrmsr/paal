@@ -1,10 +1,11 @@
 // Per-code runtime state (co_extra), runtime lock, active session list, fast-entry registry, single-threaded
 // fast-path head, and compile/tier-up request queues.
 
+#include "python.hh"
+
 #include <stdint.h>
 
 #include "codestate.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 

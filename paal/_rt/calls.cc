@@ -1,6 +1,8 @@
 // Direct native call dispatch (paal_rt_call_py / paal_rt_call_kw_py / paal_rt_call_vec / paal_rt_call_ex),
 // fused `ctor(map(fn, seq))`, direct generator creation, and direct generator resume.
 
+#include "python.hh"
+
 #include <stdint.h>
 
 #include <atomic>
@@ -10,7 +12,6 @@
 #include "codestate.hh"
 #include "eval.hh"
 #include "helpers.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 #include "virtpool.hh"
@@ -1426,8 +1427,9 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
 int
 paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObject **out)
 {
-    int8_t frame_state = gen->gi_frame_state;
-    if (frame_state >= FRAME_EXECUTING || (frame_state == FRAME_CREATED && arg != nullptr && arg != Py_None)) {
+    int8_t frame_state = FT_ATOMIC_LOAD_INT8_RELAXED(gen->gi_frame_state);
+    if (frame_state >= FRAME_SUSPENDED_YIELD_FROM_LOCKED ||
+            (frame_state == FRAME_CREATED && arg != nullptr && arg != Py_None)) {
         return PAAL_GEN_NOT_TAKEN;
     }
     _PyInterpreterFrame *frame = &gen->gi_iframe;
@@ -1450,12 +1452,16 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
         return PAAL_GEN_NOT_TAKEN;
     }
 
+    // Claim FRAME_EXECUTING atomically before touching the generator's frame or exception state.
+    if (!_Py_atomic_compare_exchange_int8(&gen->gi_frame_state, &frame_state, FRAME_EXECUTING)) {
+        return PAAL_GEN_NOT_TAKEN;
+    }
+
     // gen_send_ex2: the value pushed, the generator's exception state linked in above the thread's, the generator
     // running
     _PyFrame_StackPush(frame, PyStackRef_FromPyObjectNew(arg != nullptr ? arg : Py_None));
     gen->gi_exc_state.previous_item = tstate->exc_info;
     tstate->exc_info = &gen->gi_exc_state;
-    gen->gi_frame_state = FRAME_EXECUTING;
 
     // paal_rt_run_native, for a resume
     _Py_qsbr_quiescent_state(reinterpret_cast<_PyThreadStateImpl *>(tstate)->qsbr);
@@ -1476,11 +1482,11 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
         _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
     }
 
-    // gen_send_ex2 again: a value from a generator still suspended was yielded (the interpreter finished the resume);
-    // any other value is what it returned
+    // gen_send_ex2 again (3.15): distinguish yield from return via thread-local generator_return_kind.
     *out = result;
     if (result == nullptr) {
         return -1;
     }
-    return FRAME_STATE_SUSPENDED(gen->gi_frame_state) ? 0 : 1;
+    return reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD
+        ? 0 : 1;
 }

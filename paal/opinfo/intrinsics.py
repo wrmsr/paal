@@ -270,10 +270,21 @@ class CallFunctionEx(Intrinsic):
 
 
 @dc.dataclass(frozen=True)
+class GetIter(Intrinsic):
+    """
+    GET_ITER(oparg) (iterable -- iter, index_or_null): acquire an iterator (2-slot protocol in 3.15). For sequences
+    with `_tp_iteritem` (`list`, `tuple`, `str`, `bytes`), leaves the container on stack and pushes a tagged 0 index;
+    otherwise pushes `(iter, PyStackRef_NULL)`. `oparg` selects normal vs yield-from modes (replacing
+    `GET_YIELD_FROM_ITER`). A marker for the lowerer's bespoke 2-output path.
+    """
+
+
+@dc.dataclass(frozen=True)
 class ForIter(Intrinsic):
     """
-    FOR_ITER: advance the iterator (kept on the stack). On success pushes `out` (the next value) and falls through; on
-    clean exhaustion jumps to the loop-exit target; a real iterator error goes to the error exit.
+    FOR_ITER(iter, null_or_index -- iter, null_or_index, next): advance the 2-slot iterator (kept on the stack). On
+    success pushes `out` (the next value) and falls through; on clean exhaustion jumps to the loop-exit target; a real
+    iterator error goes to the error exit.
 
     A marker for the lowerer's bespoke FOR_ITER path: the two edges have different operand-stack depths (next is only
     present on fall-through) and exhaustion-vs-error is a runtime test, neither of which the fixed-slot recipe models.
@@ -321,18 +332,18 @@ class YieldValue(Intrinsic):
 @dc.dataclass(frozen=True)
 class Send(Intrinsic):
     """
-    SEND(receiver, v -- receiver, retval): a `yield from`'s step - the value sent to the receiver (its `__next__`
-    for None on an iterator, else its `send`). What it yields is `retval`, falling through to the YIELD_VALUE that
-    passes it on; when it finishes, `retval` is its return value and SEND jumps to its target. A marker for the
-    lowerer's bespoke terminator (paal_send; an error closes `v` and unwinds with the receiver).
+    SEND(receiver, null_or_index, v -- receiver, null_or_index, retval): a `yield from` / `await` step - the value sent
+    to the receiver (virtual iterator step when `null_or_index` is non-null and `v` is None, else `_PyIter_Send`). What
+    it yields is `retval`, falling through to the YIELD_VALUE that passes it on; when it finishes, `retval` is its
+    return value and SEND jumps to its target. A marker for the lowerer's bespoke terminator.
     """
 
 
 @dc.dataclass(frozen=True)
 class EndSend(Intrinsic):
     """
-    END_SEND(receiver, value -- val): the end of a `yield from` - the finished receiver closed, its return value
-    moved down into its slot. A marker for the lowerer's two-slot move.
+    END_SEND(receiver, index_or_null, value -- val): the end of a `yield from` / `await` - the finished receiver closed,
+    `index_or_null` dropped, its return value moved down into the receiver slot.
     """
 
 
@@ -348,9 +359,9 @@ class EndAsyncFor(Intrinsic):
 @dc.dataclass(frozen=True)
 class CleanupThrow(Intrinsic):
     """
-    CLEANUP_THROW(sub_iter, last_sent_val, exc -- none, value): the handler of an exception thrown into a generator
-    suspended in a `yield from`. Reached only by a throw() or close(), which the interpreter runs: a marker the
-    lowerer never lowers - the frame goes to the interpreter at this instruction.
+    CLEANUP_THROW(sub_iter, null_in, last_sent_val, exc -- none, null_out, value): the handler of an exception thrown
+    into a generator suspended in a `yield from`. Reached only by a throw() or close(), which the interpreter runs: a
+    marker the lowerer never lowers - the frame goes to the interpreter at this instruction.
     """
 
 

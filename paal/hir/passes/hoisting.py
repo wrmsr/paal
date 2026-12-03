@@ -381,6 +381,7 @@ def _is_single_kill(op: Op, v: Value) -> bool:
 # (e.g. `while i < len(s):` begins with `LOAD_FAST_BORROW i` before `LOAD_GLOBAL len`).
 _PURE_HEADER_PREFIX = frozenset({
     'CACHE',
+    'LOAD_COMMON_CONSTANT',
     'LOAD_CONST',
     'LOAD_FAST',
     'LOAD_FAST_BORROW',
@@ -420,7 +421,7 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
     return None
 
 
-_IMMUTABLE_LEN_KINDS = frozenset({tuple, str, bytes, frozenset})
+_IMMUTABLE_LEN_KINDS = frozenset({tuple, str, bytes, frozenset, frozendict})
 
 
 def _entry_facts(
@@ -695,15 +696,22 @@ def _find_fused_bool(
 
 
 def _dict_hoist_key(k: Value) -> tuple[ta.Any, ...]:
-    if isinstance(k, Const) and type(k.obj) in (str, int, bytes, bool):
-        return ('const', type(k.obj), k.obj)
+    if isinstance(k, Const):
+        if type(k.obj) in (str, int, bytes, bool):
+            return ('const', type(k.obj), k.obj)
+        if type(k.obj) is sentinel:
+            return ('const_id', id(k.obj))
     return ('val', k)
 
 
 def _is_pure_dict_key(k: Value, key_type: type | None, imm_types: dict[Value, type]) -> bool:
     if isinstance(k, Const):
-        return type(k.obj) in (str, int, bytes, bool)
-    return key_type in (str, int) or imm_types.get(k) in (str, int) or k.type in (str, int)
+        return type(k.obj) in (str, int, bytes, bool, sentinel)
+    return (
+        key_type in (str, int, sentinel) or
+        imm_types.get(k) in (str, int, sentinel) or
+        k.type in (str, int, sentinel)
+    )
 
 
 def _feeds_loop_exit(val: Value, body: set[Block]) -> bool:
@@ -779,9 +787,9 @@ def _is_non_clobbering_loop(
 
         if isinstance(term, ForIter):
             if (
-                    term.state.callee is None and bool(term.state.stack) and (
-                        isinstance(term.state.stack[-1].value, _VIRTUAL_ITERS) or (
-                            isinstance(it := term.state.stack[-1].value, GetIter) and
+                    term.state.callee is None and len(term.state.stack) >= 2 and (
+                        isinstance(term.state.stack[-2].value, _VIRTUAL_ITERS) or (
+                            isinstance(it := term.state.stack[-2].value, GetIter) and
                             it.kind in (range, list, tuple, str, bytes)
                         )
                     )
@@ -1675,8 +1683,8 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
 
         fi = header.term
         if (
-                fi.state.callee is not None or not fi.state.stack or
-                not isinstance(fi.state.stack[-1].value, VirtualRangeIter)
+                fi.state.callee is not None or len(fi.state.stack) < 2 or
+                not isinstance(fi.state.stack[-2].value, VirtualRangeIter)
         ):
             continue
 
@@ -2413,18 +2421,26 @@ class HoistInvariants(Pass):
                             changed = True
                             continue
 
-                    if nc_ok and doms_all_be and isinstance(op, (DictItem, DictGet)) and not has_dict_mut:
+                    if (
+                            doms_all_be and isinstance(op, (DictItem, DictGet)) and
+                            (op.frozen or (nc_ok and not has_dict_mut))
+                    ):
                         d_arg, k_arg = op.args[0], op.args[1]
                         gt_d = guarded_types.get(d_arg)
                         def_ok = (
                             isinstance(op, DictItem) or
                             (op.args[2] in where and where[op.args[2]] not in body)
                         )
+                        d_type_ok = (
+                            imm_types.get(d_arg) is frozendict
+                            if op.frozen else
+                            (gt_d is not None and gt_d[0] is dict and d_arg not in skipped_guard_types)
+                        )
                         dict_ok = (
                             (not isinstance(op, DictItem) or op.landing is None) and
                             d_arg in where and where[d_arg] not in body and
                             k_arg in where and where[k_arg] not in body and
-                            gt_d is not None and gt_d[0] is dict and d_arg not in skipped_guard_types and
+                            d_type_ok and
                             _is_pure_dict_key(k_arg, op.key_type, imm_types) and
                             def_ok
                         )
@@ -2460,7 +2476,8 @@ class HoistInvariants(Pass):
 
                                     skip_ops.add(u_op)
                                     skip_ops.add(cl_op)
-                                    used_nc_hoist = True
+                                    if not op.frozen:
+                                        used_nc_hoist = True
                                     changed = True
                                     continue
 
@@ -2486,12 +2503,13 @@ class HoistInvariants(Pass):
                                     skip_ops.add(b_op)
                                     if cl_b is not None:
                                         skip_ops.add(cl_b)
-                                    used_nc_hoist = True
+                                    if not op.frozen:
+                                        used_nc_hoist = True
                                     changed = True
                                     continue
 
                             if (
-                                    exits_ok and
+                                    nc_ok and exits_ok and
                                     (ref_kill := _can_hoist_owned_load_field(
                                         b, j, op, body, order, idom, back_edge_blks,
                                     )) is not None
@@ -2514,7 +2532,8 @@ class HoistInvariants(Pass):
                                             break
 
                                 skip_ops.add(ref_kill)
-                                used_nc_hoist = True
+                                if not op.frozen:
+                                    used_nc_hoist = True
                                 changed = True
                                 continue
 
@@ -2564,11 +2583,21 @@ class HoistInvariants(Pass):
                         if arg in where and where[arg] not in body and imm_types.get(arg) is op.kind:
                             key = (Length, arg, op.kind)
 
-                    elif isinstance(op, IntToFloat):
+                    elif doms_all_be and isinstance(op, Contains) and op.kind is frozendict:
+                        n_arg, h_arg = op.args[0], op.args[1]
+                        if (
+                                h_arg in where and where[h_arg] not in body and
+                                n_arg in where and where[n_arg] not in body and
+                                imm_types.get(h_arg) is frozendict and
+                                _is_pure_dict_key(n_arg, op.key_type, imm_types)
+                        ):
+                            key = (Contains, frozendict, h_arg, _dict_hoist_key(n_arg), op.negate)
+
+                    elif isinstance(op, IntToFloat) and (not op.exact or doms_all_be):
                         arg = op.args[0]
                         if arg in where and where[arg] not in body:
-                            key = (IntToFloat, arg)
-                            needs_state = False
+                            key = (IntToFloat, op.exact, arg)
+                            needs_state = op.exact
 
                     elif isinstance(op, (FloatNeg, FloatAbs)):
                         arg = op.args[0]

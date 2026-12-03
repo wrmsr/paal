@@ -109,6 +109,7 @@ def generate(
         ) if comments else None,
         consts=code.co_consts,
         names=code.co_names,
+        co_flags=code.co_flags,
         site_hook=hook,
     )
 

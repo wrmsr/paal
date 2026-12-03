@@ -661,7 +661,7 @@ class _Amd64Isel:
 
         to = i.to
         tmp = fn.tmp
-        if to.type == RTMP and to.val >= TMP0 and tmp[to.val].nuse == 0:
+        if to.type == RTMP and to.val >= TMP0 and tmp[to.val].nuse == 0 and i.op not in (O.casb, O.ldarl):
             # an unused result, and no register among the operands
             a0, a1 = i.arg
             if not (a0.type == RTMP and 0 < a0.val < TMP0) and not (a1.type == RTMP and 0 < a1.val < TMP0):

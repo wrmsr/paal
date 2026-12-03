@@ -1,3 +1,5 @@
+#include "python.hh"
+
 #include <cerrno>
 #include <iterator>
 #include <new>
@@ -5,7 +7,6 @@
 
 #include "helpers.hh"
 #include "noted_types.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 #include "watches.hh"
@@ -133,16 +134,15 @@ paal_close_shared_quiet(PyObject *o)
 
 
 // ceval's STACKREFS_TO_PYOBJECTS (Python/ceval_macros.h, not an installed header), transcribed exactly: a scratch of
-// MAX_STACKREF_SCRATCH + 1 entries passed from its second entry - _PyObjectArray_FromStackRefArray fills up to
-// MAX_STACKREF_SCRATCH of them in place and mallocs (returning the block + 1) beyond that - and freed from one before.
-// paal used a _PY_FASTCALL_SMALL_STACK (5) scratch and freed args_o itself: a 6-10 argument call overran the C stack,
-// and an 11+ argument call freed an interior pointer (docs/39).
+// MAX_STACKREF_SCRATCH + 1 entries passed directly to _PyObjectArray_FromStackRefArray, which reserves slot 0 (for
+// PY_VECTORCALL_ARGUMENTS_OFFSET), returns scratch + 1 (or malloc + 1 when count > MAX_STACKREF_SCRATCH), and is
+// freed from args_ - 1 against temp_.
 #define PAAL_MAX_STACKREF_SCRATCH 10
 
 class PaalStackRefArray {
 public:
     PaalStackRefArray(_PyStackRef *slots, int count) noexcept
-        : args_(_PyObjectArray_FromStackRefArray(slots, count, temp_ + 1))
+        : args_(_PyObjectArray_FromStackRefArray(slots, count, temp_))
     {
     }
 

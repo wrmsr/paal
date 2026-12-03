@@ -1,8 +1,9 @@
 // Per-thread scratch pool lifecycle for short-lived virtual dicts and tuples.
 
+#include "python.hh"
+
 #include <new>
 
-#include "python.hh"
 #include "raii.hh"
 #include "virtpool.hh"
 

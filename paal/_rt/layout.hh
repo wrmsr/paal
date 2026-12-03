@@ -1,7 +1,7 @@
 #pragma once
 
 // Compile-time CPython ABI layout tables, build metadata, code snapshots, and frame-stack inspection exposed on
-// `paal._rt`. Every struct offset and constant is derived via offsetof/sizeof against the pinned 3.14 headers.
+// `paal._rt`. Every struct offset and constant is derived via offsetof/sizeof against the pinned 3.15 headers.
 
 #include "python.hh"
 

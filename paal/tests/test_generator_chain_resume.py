@@ -50,7 +50,11 @@ _SCRIPT = textwrap.dedent("""
             break
     encoders = [
         o for o in gc.get_objects()
-        if isinstance(o, type(wait_compiled)) and o.__qualname__.startswith('_make_iterencode.<locals>._iterencode')
+        if isinstance(o, type(wait_compiled)) and o.__qualname__ in (
+            '_make_iterencode.<locals>._iterencode',
+            '_make_iterencode.<locals>._iterencode_dict',
+            '_make_iterencode.<locals>._iterencode_list',
+        )
     ]
     for f in encoders:
         paal.enqueue_compile_request(f)

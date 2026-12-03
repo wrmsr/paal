@@ -29,7 +29,7 @@ fgc: fix gen check
 .PHONY: venv
 venv:
 	if ! [ -d .venv ] ; then \
-		~/.pyenv/versions/3.14.10t/bin/python -mvenv .venv ; \
+		~/.pyenv/versions/3.15.2t/bin/python -mvenv .venv ; \
 		\
 		${MAKE} dep-refresh ; \
 		\
@@ -188,7 +188,7 @@ DOCKER_WHEEL_ARCHS?=\
 	arm64 \
 
 DOCKER_WHEEL_PYTHONS?=\
-	cp314-cp314t \
+	cp315-cp315t \
 
 .PHONY: docker-pull-wheel-builder
 docker-pull-wheel-builder:

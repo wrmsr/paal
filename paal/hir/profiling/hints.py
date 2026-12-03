@@ -60,6 +60,7 @@ _OPERANDS: ta.Mapping[str, tuple[type | None, ...]] = {
     'BINARY_OP_SUBSCR_LIST_INT': (list, int),
     'BINARY_OP_SUBSCR_TUPLE_INT': (tuple, int),
     'BINARY_OP_SUBSCR_STR_INT': (str, int),
+    'BINARY_OP_SUBSCR_USTR_INT': (str, int),
     'BINARY_OP_SUBSCR_DICT': (dict, None),
     'COMPARE_OP_INT': (int, int),
     'COMPARE_OP_FLOAT': (float, float),

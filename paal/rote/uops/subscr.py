@@ -11,10 +11,10 @@ from ..layout import L
 from ..site import Site
 from ..site import uop
 from .operands import WORD
+from .operands import compact_signed
 from .operands import frame_in_order
 from .operands import guard_exact
 from .operands import index
-from .operands import out_word
 
 
 ##
@@ -28,22 +28,19 @@ def _guard_tos_slice(s: Site) -> None:
 
 @uop('_BINARY_OP_SUBSCR_LIST_INT')
 def _binary_op_subscr_list_int(s: Site) -> None:
-    # (list_st, sub_st -- res): _PyList_GetItemRef as far as it goes without the list's lock (list_get_item_ref). The
-    # list is this thread's own, or marked as shared - its item arrays are then freed only once no thread can be
-    # reading them; the index is within the size and within the capacity of the array as loaded, each read once; and
-    # the item is taken so that it cannot be one another thread has just replaced. Where the function goes on to the
-    # lock - a list of another thread's not yet marked, a lost race - this misses: the instruction, run generically,
-    # takes it. (A race lost late gives back a reference it had taken - to what may be an object's last: the frame is
-    # in order for whatever that runs.)
+    # (list_st, sub_st -- res, ls, ss): _PyList_GetItemRef without lock, supporting negative compact indices
     b = s.b
     sub = s.peek(0)
     list_st = s.peek(1)
     list_o = s.obj(list_st)
-    i = index(s, 0)
+    raw_i = compact_signed(s, 0)
     owned = b.cmp('ceql', b.load(b.add(list_o, L.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
     gc_bits = b.load(b.add(list_o, L.ob_gc_bits_offset), ty=Ty.W, op='loadub')
     s.exit_unless(b.or_(owned, b.and_(gc_bits, L.gc_bits_shared, ty=Ty.W), ty=Ty.W))
     size = b.load(b.add(list_o, L.var_size_offset), ty=Ty.L)
+    # if raw_i < 0: i = raw_i + size (branchless via arithmetic shift)
+    neg = b.cmp('csltl', raw_i, 0)
+    i = b.add(raw_i, b.mul(neg, size))
     s.exit_unless(b.cmp('cultl', i, size, ty=Ty.W))
     items = b.load(b.add(list_o, L.list_items_offset), ty=Ty.L)
     s.exit_if_null(items)
@@ -58,34 +55,37 @@ def _binary_op_subscr_list_int(s: Site) -> None:
     s.pop()
     s.pop()
     s.push(res)
-    s.close(list_st)
-    s.close(sub)
+    s.push(list_st)
+    s.push(sub)
+
+
+@uop('_GUARD_BINARY_OP_SUBSCR_TUPLE_INT_BOUNDS')
+def _guard_binary_op_subscr_tuple_int_bounds(s: Site) -> None:
+    # (tuple_st, sub_st -- tuple_st, sub_st): non-negative compact int < PyTuple_GET_SIZE(tuple)
+    b = s.b
+    tuple_o = s.obj(s.peek(1))
+    i = index(s, 0)
+    size = b.load(b.add(tuple_o, L.var_size_offset), ty=Ty.L)
+    s.exit_unless(b.cmp('csltl', i, size, ty=Ty.W))
 
 
 @uop('_BINARY_OP_SUBSCR_TUPLE_INT')
 def _binary_op_subscr_tuple_int(s: Site) -> None:
-    # (tuple_st, sub_st -- res): DEOPT_IF(index >= PyTuple_GET_SIZE(tuple)); a tuple's items are its own for good
+    # (tuple_st, sub_st -- res, ts, ss): index already guarded non-negative compact & in bounds
     b = s.b
-    sub = s.peek(0)
-    tuple_st = s.peek(1)
+    sub = s.pop()
+    tuple_st = s.pop()
     tuple_o = s.obj(tuple_st)
-    i = index(s, 0)
-    size = b.load(b.add(tuple_o, L.var_size_offset), ty=Ty.L)
-    s.exit_unless(b.cmp('csltl', i, size, ty=Ty.W))
+    i = b.load_u32(b.add(s.obj(sub), L.digit_offset))
     item_o = b.load(b.add(b.add(tuple_o, L.tuple_items_offset), b.mul(i, WORD)), ty=Ty.L)
-    res = b.sr_new(item_o)
-    s.pop()
-    s.pop()
-    s.push(res)
-    s.close(sub)
-    s.close(tuple_st)
+    s.push(b.sr_new(item_o))
+    s.push(tuple_st)
+    s.push(sub)
 
 
 @uop('_BINARY_OP_SUBSCR_STR_INT')
 def _binary_op_subscr_str_int(s: Site) -> None:
-    # (str_st, sub_st -- res): a character of the ASCII range, as the one str there is of it. PyUnicode_READ_CHAR is
-    # PyUnicode_ReadChar here - the str's kind and where its data is are that function's to know; the index is in
-    # range, so it raises nothing.
+    # (str_st, sub_st -- res, s, i): compact ASCII str (guarded by _GUARD_NOS_COMPACT_ASCII), 1-byte direct read
     b = s.b
     sub = s.peek(0)
     str_st = s.peek(1)
@@ -93,70 +93,72 @@ def _binary_op_subscr_str_int(s: Site) -> None:
     i = index(s, 0)
     length = b.load(b.add(str_o, L.unicode_length_offset), ty=Ty.L)
     s.exit_if(b.cmp('cslel', length, i, ty=Ty.W))
-    # (a Py_UCS4: the low 32 bits of the result register, whatever is above them)
+    c = b.load(b.add(b.add(str_o, L.ascii_object_size), i), ty=Ty.L, op='loadub')
+    res_o = b.add(L.ascii_strings_addr, b.mul(c, L.ascii_strings_stride))
+    s.pop()
+    s.pop()
+    s.push(b.or_(res_o, L.stackref_tag_refcnt))
+    s.push(str_st)
+    s.push(sub)
+
+
+@uop('_BINARY_OP_SUBSCR_USTR_INT')
+def _binary_op_subscr_ustr_int(s: Site) -> None:
+    # (str_st, sub_st -- res, s, i): general unicode str whose indexed character is ASCII
+    b = s.b
+    sub = s.peek(0)
+    str_st = s.peek(1)
+    str_o = s.obj(str_st)
+    i = index(s, 0)
+    length = b.load(b.add(str_o, L.unicode_length_offset), ty=Ty.L)
+    s.exit_if(b.cmp('cslel', length, i, ty=Ty.W))
     c = b.and_(s.lo.call('PyUnicode_ReadChar', [(Ty.L, str_o), (Ty.L, i)]), 0xFFFF_FFFF)
     s.exit_if(b.cmp('cugel', c, L.ascii_strings_count, ty=Ty.W))
     res_o = b.add(L.ascii_strings_addr, b.mul(c, L.ascii_strings_stride))
     s.pop()
     s.pop()
-    s.push(b.or_(res_o, L.stackref_tag_deferred))  # PyStackRef_FromPyObjectImmortal
-    s.close(sub)
-    s.close(str_st)
+    s.push(b.or_(res_o, L.stackref_tag_refcnt))
+    s.push(str_st)
+    s.push(sub)
 
 
 @uop('_BINARY_OP_SUBSCR_LIST_SLICE')
 def _binary_op_subscr_list_slice(s: Site) -> None:
-    # (list_st, sub_st -- res): _PyList_SliceSubscript - which asks the slice's members for their __index__
+    # (list_st, sub_st -- res, ls, ss): _PyList_SliceSubscript (ERROR_NO_POP on failure)
     sub = s.peek(0)
     list_st = s.peek(1)
     s.sync()
     res_o = s.lo.call('_PyList_SliceSubscript', [(Ty.L, s.obj(list_st)), (Ty.L, s.obj(sub))])
-    s.pop()
-    s.pop()
-    s.close(sub)
-    s.close(list_st)
-    s.settle()
     s.error_if_null(res_o)
+    s.pop()
+    s.pop()
     s.push(s.b.sr_steal(res_o))
+    s.push(list_st)
+    s.push(sub)
 
 
 @uop('_BINARY_OP_SUBSCR_DICT')
 def _binary_op_subscr_dict(s: Site) -> None:
-    # (dict_st, sub_st -- res): PyDict_GetItemRef - the key's __hash__ and __eq__ - and a KeyError of the key when
-    # it is not there
-    b = s.b
+    # (dict_st, sub_st -- res, ds, ss): _PyDict_Subscript (handles dict, frozendict, and __missing__ subclasses)
     sub = s.peek(0)
     dict_st = s.peek(1)
-    res_at = out_word(s)
     s.sync()
-    rc = s.lo.call('PyDict_GetItemRef', [(Ty.L, s.obj(dict_st)), (Ty.L, s.obj(sub)), (Ty.L, res_at)], ty=Ty.W)
-    missing = s.lo.block(cold=True)
-    closing = s.lo.block()
-    b.jnz(rc, closing, missing)
-    b.block(missing)
-    s.lo.call_void('_PyErr_SetKeyError', [(Ty.L, s.obj(sub))])
-    b.jmp(closing)
-    b.block(closing)
-    res_o = b.load(res_at, ty=Ty.L)  # (NULL when rc <= 0)
+    res_o = s.lo.call('_PyDict_Subscript', [(Ty.L, s.obj(dict_st)), (Ty.L, s.obj(sub))])
+    s.error_if_null(res_o)
     s.pop()
     s.pop()
-    s.close(sub)
-    s.close(dict_st)
-    s.settle()
-    s.error_if_null(b.cmp('csgtw', rc, 0, ty=Ty.L))
-    s.push(b.sr_steal(res_o))
+    s.push(s.b.sr_steal(res_o))
+    s.push(dict_st)
+    s.push(sub)
 
 
 @uop('_STORE_SUBSCR_LIST_INT')
 def _store_subscr_list_int(s: Site) -> None:
-    # (value, list_st, sub_st -- ): the store is paal_store_subscr_list_int's - under the list's lock, taken without
-    # waiting; 0 when it could not have it or the index is past the end, and then nothing has happened. The list takes
-    # a reference of its own to the value, and the helper releases the item it replaces - which can run anything -
-    # with the three inputs still in the frame.
+    # (value, list_st, sub_st -- ls, ss): paal_store_subscr_list_int (handles negative indices; trailing pops close)
     sub = s.peek(0)
     list_st = s.peek(1)
     value = s.peek(2)
-    i = index(s, 0)
+    i = compact_signed(s, 0)
     frame_in_order(s)
     stored = s.lo.call(
         'paal_store_subscr_list_int', [(Ty.L, s.obj(list_st)), (Ty.L, i), (Ty.L, s.obj(value))], ty=Ty.W)
@@ -164,15 +166,15 @@ def _store_subscr_list_int(s: Site) -> None:
     s.pop()
     s.pop()
     s.pop()
-    s.close(sub)
-    s.close(list_st)
+    s.push(list_st)
+    s.push(sub)
     s.close(value)
 
 
 @uop('_STORE_SUBSCR_DICT')
 def _store_subscr_dict(s: Site) -> None:
-    # (value, dict_st, sub -- ): _PyDict_SetItem_Take2, which takes over the key's reference and the value's whether
-    # it succeeds or not - the frame shows them until it returns, as ceval's does
+    # (value, dict_st, sub -- st): _PyDict_SetItem_Take2 steals sub and value; on error closes dict_st and raises;
+    # on success leaves dict_st for trailing _POP_TOP
     b = s.b
     sub = s.peek(0)
     dict_st = s.peek(1)
@@ -183,9 +185,16 @@ def _store_subscr_dict(s: Site) -> None:
         [(Ty.L, s.obj(dict_st)), (Ty.L, b.sr_as_obj_steal(sub)), (Ty.L, b.sr_as_obj_steal(value))],
         ty=Ty.W,
     )
+    ok = s.lo.block()
+    fail = s.lo.block(cold=True)
+    b.jnz(err, fail, ok)
+    b.block(fail)
+    s.lo.sync_sp(s.depth - 3)
+    b.sr_close(dict_st)
+    s.lo.set_instr_ptr(s.instr)
+    b.jmp(s.lo.error_dest(s.instr, s.depth - 3))
+    b.block(ok)
     s.pop()
     s.pop()
     s.pop()
-    s.close(dict_st)
-    s.settle()
-    s.error_if_null(b.cmp('ceqw', err, 0, ty=Ty.L))
+    s.push(dict_st)

@@ -264,8 +264,15 @@ def measure(
                 os._exit(97)  # noqa: SLF001
             os.kill(os.getpid(), signal.SIGSTOP)
             run = prepare()
-            with open(table_path, 'wb') as f:
-                pickle.dump(_compiled_functions(), f)
+            rt_mod = sys.modules.get('paal._rt')
+            if rt_mod is not None:
+                rt_mod.set_thread_disabled(True)
+            try:
+                with open(table_path, 'wb') as f:
+                    pickle.dump(_compiled_functions(), f)
+            finally:
+                if rt_mod is not None:
+                    rt_mod.set_thread_disabled(False)
             signal.raise_signal(signal.SIGUSR1)
             run()
             signal.raise_signal(signal.SIGUSR1)

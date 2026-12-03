@@ -65,7 +65,6 @@ class Unrecognized:
 # exported symbol whose signature is already a straight (PyObject* ... -> PyObject*) call. A leaf not listed here is not
 # recognizable (fail closed); widening coverage for such a leaf is just adding its name here (the recipe comes free).
 _DIRECT_LEAVES: frozenset[str] = frozenset({
-    'PyObject_GetIter',
     'PyNumber_Negative',
     'PyNumber_Invert',
     'PyObject_Format',
@@ -86,10 +85,13 @@ _DIRECT_INT_LEAVES: frozenset[str] = frozenset({
 _NOISE_UOP_PREFIXES = (
     '_SPECIALIZE_',
     '_GUARD_',
+    '_RECORD_',
 )
 _NOISE_UOP_NAMES = frozenset({
     '_CHECK_PERIODIC',
+    '_CHECK_PERIODIC_AT_END',
     '_CHECK_PERIODIC_IF_NOT_YIELD_FROM',
+    '_MAKE_HEAP_SAFE',
     '_MAYBE_EXPAND_METHOD',
 })
 
@@ -112,6 +114,7 @@ _ERROR_EXITS = frozenset({
 _STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
     'PyStackRef_DUP': Dup,
     'PyStackRef_Borrow': Borrow,
+    'PyStackRef_FromPyObjectBorrow': Borrow,
     'PyStackRef_AsPyObjectBorrow': AsObjectBorrow,
     'PyStackRef_AsPyObjectSteal': AsObjectSteal,
     'PyStackRef_MakeHeapSafe': AsObjectSteal,   # owning hand-off, same as steal for our purposes
@@ -138,16 +141,33 @@ class _FailError(Exception):
         self.unrecognized = Unrecognized(reason, detail)
 
 
-def semantic_uop(instr: object) -> Uop | None:
-    """Pick an instruction's single semantic uop, skipping specialization/guard/periodic noise. None if not unique."""
-
-    uops = [
+def _meaningful_uops(instr: object) -> list[Uop]:
+    return [
         p for p in instr.parts  # type: ignore[attr-defined]
         if isinstance(p, Uop)
         and not p.name.startswith(_NOISE_UOP_PREFIXES)
         and p.name not in _NOISE_UOP_NAMES
     ]
-    return uops[0] if len(uops) == 1 else None
+
+
+def trailing_pop_tops(instr: object) -> int:
+    """Count trailing `_POP_TOP` uops in a macro that close dead outputs pushed by the preceding semantic uop."""
+
+    uops = _meaningful_uops(instr)
+    if len(uops) > 1 and all(u.name == '_POP_TOP' for u in uops[1:]):
+        return len(uops) - 1
+    return 0
+
+
+def semantic_uop(instr: object) -> Uop | None:
+    """Pick an instruction's single semantic uop, skipping specialization/guard/periodic/trailing-POP_TOP noise."""
+
+    uops = _meaningful_uops(instr)
+    if len(uops) == 1:
+        return uops[0]
+    if len(uops) > 1 and all(u.name == '_POP_TOP' for u in uops[1:]):
+        return uops[0]
+    return None
 
 
 ##
@@ -232,8 +252,13 @@ def _oparg_expr(tokens: list[Token], env: _Env) -> OpargExpr | None:
 
 
 class _Recognizer:
-    def __init__(self, uop: Uop) -> None:
+    def __init__(self, uop: Uop, trailing_pops: int = 0) -> None:
         self._uop = uop
+        self._trailing_pops = trailing_pops
+        self._popped_out_names: tuple[str, ...] = (
+            tuple(s.name for s in uop.stack.outputs[-trailing_pops:]) if trailing_pops else ()
+        )
+        self._popped_refs: dict[str, str] = {}
         self._env = _Env(stack_inputs=frozenset(s.name for s in uop.stack.inputs))
         self._env.values.update(self._env.stack_inputs)
         self._body: list[Intrinsic] = []
@@ -307,6 +332,11 @@ class _Recognizer:
 
         if txt == ['PyStackRef_NULL']:
             self._emit(Null(out=name))
+            return
+
+        # 3.15 macros move input/local closing into trailing `_POP_TOP` uops via `trash = src;`.
+        if name in self._popped_out_names and len(txt) == 1 and txt[0] in self._env.values:
+            self._popped_refs[name] = txt[0]
             return
 
         # bool materialization: `<flag> [^ oparg] ? PyStackRef_True : PyStackRef_False`
@@ -412,9 +442,13 @@ class _Recognizer:
         if not toks:
             return
 
-        # noise: assert(...), DEAD(...), STAT_INC(...), DECREF_INPUTS() [handled at the end], etc.
+        # `(void) expr;` silence-unused cast (e.g. POP_ITER's `(void)index_or_null;`).
+        if len(toks) >= 4 and _texts(toks[:3]) == ['(', 'void', ')']:
+            return
+
+        # noise: assert(...), DEAD(...), INPUTS_DEAD(), STAT_INC(...), DECREF_INPUTS()
         if toks[0].kind == 'IDENTIFIER' and toks[0].text in _NOISE_CALLS and (len(toks) < 2 or toks[1].text == '('):
-            if toks[0].text in ('DECREF_INPUTS', 'INPUTS_DEAD'):
+            if toks[0].text == 'DECREF_INPUTS':
                 self._decref_inputs()
             return
 
@@ -484,21 +518,25 @@ class _Recognizer:
                 self._emit(Close(ref=s.name))
 
     def _if_stmt(self, st: IfStmt) -> None:
-        # The only if we recognize is the error idiom `if (X == NULL) { ERROR_NO_POP()/ERROR_IF(true); }`, equivalent
-        # to ERROR_IF(X == NULL): mark the leaf producing X as may_error. Anything else (oparg-conditional pushes,
-        # real branches) is deferred to a later version.
+        # The only if we recognize is the error idiom `if (X == NULL) { ERROR_NO_POP()/ERROR_IF(true); }` or
+        # `if (X < 0) { ERROR_NO_POP()/ERROR_IF(true); }`, equivalent to ERROR_IF(...): mark the leaf producing X as
+        # may_error. Anything else (oparg-conditional pushes, real branches) is deferred.
         if st.else_body is not None:
             raise _FailError('if-else', ' '.join(_texts(st.condition)))
         inner = _strip_outer_parens(list(st.condition))
         itxt = _texts(inner)
         body = st.body.body if isinstance(st.body, BlockStmt) else [st.body]
-        if not (len(itxt) == 3 and itxt[1] == '==' and itxt[2] == 'NULL' and _is_error_exit(body)):
-            raise _FailError('if-shape', ' '.join(itxt))
-        self._mark_may_error(itxt[0])
+        if len(itxt) == 3 and itxt[1] == '==' and itxt[2] == 'NULL' and _is_error_exit(body):
+            self._mark_may_error(itxt[0], (LeafCall, LeafCallTable))
+            return
+        if len(itxt) == 3 and itxt[1] == '<' and itxt[2] == '0' and _is_error_exit(body):
+            self._mark_may_error(itxt[0], (LeafCallInt,))
+            return
+        raise _FailError('if-shape', ' '.join(itxt))
 
-    def _mark_may_error(self, value: str) -> None:
+    def _mark_may_error(self, value: str, kinds: tuple[type[Intrinsic], ...]) -> None:
         idx = self._by_out.get(value)
-        if idx is None or not isinstance(self._body[idx], (LeafCall, LeafCallTable)):
+        if idx is None or not isinstance(self._body[idx], kinds):
             raise _FailError('error-target', value)
         self._body[idx] = dc.replace_(self._body[idx], may_error=True)
 
@@ -518,6 +556,12 @@ class _Recognizer:
 
     def run(self) -> tuple[Intrinsic, ...]:
         self._walk(self._uop.body.body)
+        if self._trailing_pops:
+            for out_name in reversed(self._popped_out_names):
+                ref = self._popped_refs.get(out_name)
+                if ref is None:
+                    raise _FailError('popped-output-unassigned', out_name)
+                self._emit((Close if ref in self._env.stack_inputs else XClose)(ref=ref))
         return tuple(self._body)
 
 
@@ -592,7 +636,7 @@ def _touches_stack(node: Stmt, env: _Env) -> bool:
 ##
 
 
-def recognize(uop: Uop) -> tuple[Intrinsic, ...] | Unrecognized:
+def recognize(uop: Uop, *, trailing_pops: int = 0) -> tuple[Intrinsic, ...] | Unrecognized:
     """Derive a recipe body from a uop, or Unrecognized. Fail-closed - see the gate below."""
 
     # Gate: only STRUCTURAL rejections here. pyops Properties are computed over the whole body including the
@@ -602,7 +646,7 @@ def recognize(uop: Uop) -> tuple[Intrinsic, ...] | Unrecognized:
         return Unrecognized('array-stack')  # variable-arity windows (CALL/BUILD_*) stay bespoke
 
     try:
-        body = _Recognizer(uop).run()
+        body = _Recognizer(uop, trailing_pops=trailing_pops).run()
     except _FailError as f:
         return f.unrecognized
     return body

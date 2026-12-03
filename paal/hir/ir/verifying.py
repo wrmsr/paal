@@ -260,6 +260,9 @@ def verify(graph: Graph) -> None:
                     not (1 <= len(op.args) <= 4) or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes 1..4 REF arguments')
 
+            if isinstance(op, IntToFloat) and op.exact and op.state is None:
+                raise VerifyError(f'{what} is exact and has no frame state')
+
             if isinstance(op, VirtualRangeIter) and op.state is None and not (
                     isinstance(op.args[2], ConstInt) and op.args[2].value != 0):
                 raise VerifyError(f'{what} has dynamic step and no frame state')
@@ -344,7 +347,7 @@ def verify(graph: Graph) -> None:
             if term.state.callee is None:
                 _check_exact(term.state, f'{b.name}\'s FOR_ITER', pending=True)
 
-            elif not term.state.callee.stack or term.state.callee.stack[-1].value.rep is not Rep.REF:
+            elif len(term.state.callee.stack) < 2 or term.state.callee.stack[-2].value.rep is not Rep.REF:
                 raise VerifyError(f'{b.name}\'s in-body FOR_ITER has no REF iterator')
 
         if isinstance(term, (Yield, Send, Raise)):

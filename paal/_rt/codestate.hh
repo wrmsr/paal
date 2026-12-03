@@ -43,7 +43,7 @@ extern uint64_t paal_rt_generation_counter;
 // Non-zero (`== interp->threads.head`) only when the current interpreter has zero user background threads
 // besides the main thread and zero PAAL compile workers are currently running Python. Checked in paal/llpy
 // inline fast paths alongside `ob_tid == tid && ob_ref_shared == 0 && ob_mutex == 0` to elide per-object
-// LOCK CMPXCHG mutex_trylock/unlock while remaining 100% safe under CPython 3.14t free-threading.
+// LOCK CMPXCHG mutex_trylock/unlock while remaining 100% safe under CPython 3.15t free-threading.
 extern uintptr_t paal_st_head;
 extern uintptr_t paal_st_expected_head;
 extern Py_ssize_t paal_st_worker_count;

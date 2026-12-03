@@ -25,7 +25,7 @@ _SPECIALIZE_PREFIX = '_SPECIALIZE_'
 
 
 def _stack_items(items: list[StackItem]) -> str:
-    return ' '.join(f'{i.name}:{i.type or ""}:{i.size}:{int(i.peek)}' for i in items)
+    return ' '.join(f'{i.name}::{i.size}:{int(i.peek)}' for i in items)
 
 
 def _uop_text(uop: Uop) -> str:

@@ -36,7 +36,7 @@ def generate_names_and_flags(analysis: Analysis, out: CWriter) -> None:
     out.emit('const uint8_t _PyUop_Replication[MAX_UOP_ID+1] = {\n')
     for uop in analysis.uops.values():
         if uop.replicated:
-            out.emit(f'[{uop.name}] = {uop.replicated},\n')
+            out.emit(f'[{uop.name}] = {uop.replicated.stop},\n')
 
     out.emit('};\n\n')
     out.emit('const char *const _PyOpcode_uop_name[MAX_UOP_ID+1] = {\n')

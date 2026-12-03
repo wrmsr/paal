@@ -83,4 +83,4 @@ def test_wheel_dockerfile_builds_the_pin() -> None:
     m = re.search(r'^ARG PYTHON_VERSION=(\S+)$', dockerfile, re.MULTILINE)
     assert m is not None
     assert m.group(1) == _pin()[0]
-    assert re.search(r'^ARG PY=cp314-cp314t$', dockerfile, re.MULTILINE)  # the free-threaded interpreter only
+    assert re.search(r'^ARG PY=cp315-cp315t$', dockerfile, re.MULTILINE)  # the free-threaded interpreter only

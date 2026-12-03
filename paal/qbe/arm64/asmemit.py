@@ -426,24 +426,31 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return  # (debug info: no code)
 
         if i.op in (O.casb, O.xcasb):
-            check(is_reg(i.to) and is_reg(i.arg[0]))
-            dst_r = _reg(i.to.val, KW)
+            check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg[0]))
             addr_m = Arm64MemOffset(_reg(i.arg[0].val, KL), 0)
             w17 = Arm64Registers.W17
             if i.op == O.casb:
                 exp = e.fn.con[i.arg[1].val].bits
-                des_r = Arm64Registers.WZR
+                emit('ldaxrb', w17, addr_m)
+                emit('cmp', w17, exp)
+                emit('b.ne', 12)
+                emit('stlxrb', w17, Arm64Registers.WZR, addr_m)
+                emit('cbnz', w17, -16)
+                if not req(i.to, R):
+                    emit('cset', _reg(i.to.val, KW), Arm64Condition.EQ)
             else:
-                exp = 0
                 check(is_reg(i.arg[1]))
                 des_r = _reg(i.arg[1].val, KW)
-
-            emit('ldaxrb', w17, addr_m)
-            emit('cmp', w17, exp)
-            emit('b.ne', 12)
-            emit('stlxrb', w17, des_r, addr_m)
-            emit('cbnz', w17, -16)
-            emit('cset', dst_r, Arm64Condition.EQ)
+                emit('ldaxrb', w17, addr_m)
+                emit('lsl', w17, w17, 8)
+                emit('eor', w17, w17, des_r)
+                emit('lsr', w17, w17, 8)
+                emit('cmp', w17, 0)
+                emit('b.ne', 12)
+                emit('stlxrb', w17, des_r, addr_m)
+                emit('cbnz', w17, -28)
+                if not req(i.to, R):
+                    emit('cset', _reg(i.to.val, KW), Arm64Condition.EQ)
             return
 
         if is_load(i.op):

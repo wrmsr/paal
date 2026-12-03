@@ -25,6 +25,7 @@ from ...opinfo.intrinsics import New
 from ...opinfo.intrinsics import Steal
 from ...opinfo.intrinsics import XClose
 from ..ir.ops import Leaf
+from ..ir.ops import Null
 from ..ir.reps import Rep
 from .rules import Lifting
 from .tracking import Entry
@@ -53,6 +54,7 @@ _READ = (
 _NOT_LEAVES = frozenset({
     'LOAD_CONST',
     'LOAD_SMALL_INT',
+    'LOAD_COMMON_CONSTANT',
     'POP_TOP',
     'END_FOR',
     'POP_ITER',
@@ -140,12 +142,16 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
 
 
 _SHAPES: dict[tuple[str, int], LeafShape | None] = {}
+# 3.15 GET_ITER 0 (non-yield-from): lifted via _GET_ITER_TRAD semantics (PyObject_GetIter + Null).
+_GET_ITER_SHAPE = LeafShape(1, {'iterable': 0}, 0, 'iter', Rep.REF)
 
 
 def shape_of(instr: DecodedInstr) -> LeafShape | None:
     """The shape of `instr` as a leaf, or None where it is not one."""
 
     oi = instr.opinfo
+    if oi.name == 'GET_ITER':
+        return _GET_ITER_SHAPE if instr.oparg == 0 else None
     # (the sizes depend on the oparg for the instructions that step over a window: `LIST_APPEND i`)
     key = (oi.name, instr.oparg if any(slot_size_expr(s) for s in (*oi.inputs, *oi.outputs)) else 0)
     try:
@@ -208,6 +214,8 @@ class LeafRules:
         if shape.result is not None:
             # (a flag is nobody's to give up; nor is the True or False an observed compile makes of it)
             st.stack.append(Entry(result, owned=shape.rep is Rep.REF))
+        if instr.opinfo.name == 'GET_ITER':
+            st.stack.append(Entry(lf.emit(Null()), owned=False))
 
         if in_body:
             lf.release(instr, [

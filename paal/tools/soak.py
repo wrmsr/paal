@@ -202,6 +202,7 @@ FULL_MODULES: tuple[str, ...] = (
     'test.test_itertools',
     'test.test_call',
     'test.test_signal',
+    'test.test_lazy_import',
 
 )
 
@@ -212,11 +213,24 @@ KNOWN: ta.Mapping[str, str] = {
     'test_callback_in_cycle_resurrection (test.test_weakref.ReferencesTestCase.test_callback_in_cycle_resurrection)':
         'collects a class its recording code has just noted: the note is its reference until the compile thread '
         'settles it',
+    'test_clearing_weakrefs_in_gc (test.test_weakref.ReferencesTestCase.test_clearing_weakrefs_in_gc)':
+        'collects a class its recording code has just noted: the note is its reference until the compile thread '
+        'settles it',
     'test_original_class_is_gced (test.test_dataclasses.TestSlots.test_original_class_is_gced)':
         'expects a class it has just replaced to be collected: the same note (docs/72: a loop making such classes '
         'sees one survive a collection in a tenth of its rounds, on any tree, and never without the JIT)',
     'test_super_deep (test.test_call.TestRecursion.test_super_deep)':
         'recurses 90,000 deep: compiled code makes each call on the machine stack (CAVEATS.md, Depth)',
+    'test_list_overwrite_local (test.test_list.ListTest.test_list_overwrite_local)':
+        'asserts sys.getrefcount(x) == 1 inside a called Python function: CPython disables inline frame push when a '
+        'PEP 523 eval-frame hook is installed, adding one extra reference on the caller stack before direct entry '
+        '(passes under --hookless)',
+    **{
+        f'test_loop_quicken (test.test_dis.{cls}.test_loop_quicken)':
+            'asserts CALL_PY_GENERAL in dis(loop_test, adaptive=True): at low JIT threshold under hooked mode PAAL '
+            'compiles loop_test before CPython adaptive specialization quickens CALL'
+        for cls in ('DisTests', 'DisWithFileTests')
+    },
     **{
         f'test_reentrancy (test.test_queue.{cls}.test_reentrancy)':
             'its __del__ and its loop each take the next number and put it, and it expects them out in order: a '

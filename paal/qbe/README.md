@@ -14,7 +14,7 @@ $ python -m paal.qbe.main -t amd64_sysv file.ssa   # assembly on stdout, like `q
 $ python -m paal.qbe.main -d PI file.ssa           # stage debug dumps on stderr, like `qbe -d`
 ```
 
-There are no runtime dependencies; only py3.14 is targeted.
+There are no runtime dependencies; only py3.15 is targeted.
 
 ## Layout
 
@@ -41,7 +41,7 @@ passes that insert instructions build a block; C quirks that decide the output (
 register arrays) are preserved and commented rather than "fixed."
 
 paal/docs/65 describes function ownership, compilation-local memos, the growing instruction buffer and GVN's
-dominance indices, with runtime and memory measurements on CPython 3.14.10t.
+dominance indices, with runtime and memory measurements on CPython 3.15.2t.
 
 The one structural departure is `parse.c`, split into three modules that keep text parsing off the JIT path:
 `build.py` (`Builder`: `il.py` records to the IR, the typecheck, the callbacks — zero parser imports), `dump.py`

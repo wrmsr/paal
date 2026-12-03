@@ -1,6 +1,6 @@
 #!/bin/bash
-# Cross-compiles CPython 3.14.10 (free-threaded, shared) for aarch64 glibc Linux with the host clang + lld against
-# $A64/sysroot, installs it into $A64/py, and replaces bin/python3.14t by a shell script that re-enters qemu (there
+# Cross-compiles CPython 3.15.2 (free-threaded, shared) for aarch64 glibc Linux with the host clang + lld against
+# $A64/sysroot, installs it into $A64/py, and replaces bin/python3.15t by a shell script that re-enters qemu (there
 # is no binfmt_misc here, and sys.executable has to be something execve() can start).
 set -euo pipefail
 . "$(dirname -- "$0")/env.sh"
@@ -43,7 +43,7 @@ make install > install.log 2>&1
 
 # The real ELF moves aside; a script takes its name. `-0 "$0"` makes argv[0] (and so sys.executable, and the
 # prefix search) the script itself, so every child started through sys.executable re-enters qemu the same way.
-mv "$A64_PREFIX/bin/python3.14t" "$A64_PYTHON_ELF"
+mv "$A64_PREFIX/bin/python3.15t" "$A64_PYTHON_ELF"
 cat > "$A64_PYTHON" <<EOF
 #!/bin/sh
 exec qemu-aarch64 -L "$A64_SYSROOT" -0 "\$0" "$A64_PYTHON_ELF" "\$@"

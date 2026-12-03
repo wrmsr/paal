@@ -688,32 +688,42 @@ class _Arm64Emitfn:
             return
 
         if i.op in (O.casb, O.xcasb):
-            check(is_reg(i.to) and is_reg(i.arg[0]))
-            dst = _rname(i.to.val, KW)
+            check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg[0]))
             addr = _rname(i.arg[0].val, KL)
             cid = self._ctx[self._cas0]
             self._ctx[self._cas0] = cid + 1
             loc = self._ctx.T.asloc
             la = f'{loc}cas{cid}a'
             lb = f'{loc}cas{cid}b'
+            cset = f'\tcset\t{_rname(i.to.val, KW)}, eq\n' if not req(i.to, R) else ''
             if i.op == O.casb:
                 exp = e.fn.con[i.arg[1].val].bits
-                des_s = 'wzr'
+                e.f.write(
+                    f'{la}:\n'
+                    f'\tldaxrb\tw17, [{addr}]\n'
+                    f'\tcmp\tw17, #{exp}\n'
+                    f'\tb.ne\t{lb}\n'
+                    f'\tstlxrb\tw17, wzr, [{addr}]\n'
+                    f'\tcbnz\tw17, {la}\n'
+                    f'{lb}:\n'
+                    f'{cset}',
+                )
             else:
-                exp = 0
                 check(is_reg(i.arg[1]))
                 des_s = _rname(i.arg[1].val, KW)
-
-            e.f.write(
-                f'{la}:\n'
-                f'\tldaxrb\tw17, [{addr}]\n'
-                f'\tcmp\tw17, #{exp}\n'
-                f'\tb.ne\t{lb}\n'
-                f'\tstlxrb\tw17, {des_s}, [{addr}]\n'
-                f'\tcbnz\tw17, {la}\n'
-                f'{lb}:\n'
-                f'\tcset\t{dst}, eq\n',
-            )
+                e.f.write(
+                    f'{la}:\n'
+                    f'\tldaxrb\tw17, [{addr}]\n'
+                    f'\tlsl\tw17, w17, #8\n'
+                    f'\teor\tw17, w17, {des_s}\n'
+                    f'\tlsr\tw17, w17, #8\n'
+                    f'\tcmp\tw17, #0\n'
+                    f'\tb.ne\t{lb}\n'
+                    f'\tstlxrb\tw17, {des_s}, [{addr}]\n'
+                    f'\tcbnz\tw17, {la}\n'
+                    f'{lb}:\n'
+                    f'{cset}',
+                )
             return
 
         if is_load(i.op):

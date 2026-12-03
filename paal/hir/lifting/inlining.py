@@ -38,7 +38,6 @@ from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
-from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
@@ -167,8 +166,11 @@ def _called_as_type(cls: type) -> bool:
     return all('__call__' not in k.__dict__ for k in meta_mro if k is not type and k is not object)
 
 
+_COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: ignore[attr-defined]  # noqa: SLF001
+
+
 def _returns_only_none(decoded: DecodedCode, code: types.CodeType) -> bool:
-    """Whether every RETURN_VALUE in `decoded` is immediately preceded in its block by `LOAD_CONST None`."""
+    """Whether every RETURN_VALUE in `decoded` is immediately preceded by loading `None`."""
 
     consts = code.co_consts
     for block in decoded.blocks:
@@ -178,7 +180,14 @@ def _returns_only_none(decoded: DecodedCode, code: types.CodeType) -> bool:
             if i == 0:
                 return False
             prev = block.instrs[i - 1]
-            if prev.opinfo.name != 'LOAD_CONST' or consts[prev.oparg] is not None:
+            pname = prev.opinfo.name
+            if pname == 'LOAD_COMMON_CONSTANT':
+                if _COMMON_CONSTANTS[prev.oparg] is not None:
+                    return False
+            elif pname == 'LOAD_CONST':
+                if consts[prev.oparg] is not None:
+                    return False
+            else:
                 return False
 
     return True
@@ -721,7 +730,10 @@ class Inliner:
                 ):
                     return False
 
-                kw_defaults.append((i, pname, func_kwdefaults[pname]))
+                kw_val = func_kwdefaults[pname]
+                if type(kw_val) is types.LazyImportType:
+                    return False
+                kw_defaults.append((i, pname, kw_val))
 
         # Emit all guards BEFORE call_out or AllocInstance so any miss leaves cleanly at `instr`.
         st = self._lf.state
@@ -991,9 +1003,10 @@ class Inliner:
             short_lbl: str,
     ) -> bool:
         """
-        Fuse CPython 3.14's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` (`CALL 0 -> FOR_ITER -> TO_BOOL ->
-        POP_JUMP_IF_{TRUE|FALSE}`) directly into an unboxed loop over `range`/`list`/`tuple`, branching to `short_lbl`
-        on short-circuit or `ex_lbl` on exhaustion (each with dummy `Const(None)` on top for `POP_TOP`/`END_FOR`).
+        Fuse CPython 3.15's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` (`CALL 0 -> PUSH_NULL -> FOR_ITER ->
+        TO_BOOL -> POP_JUMP_IF_{TRUE|FALSE}`) directly into an unboxed loop over `range`/`list`/`tuple`, branching to
+        `short_lbl` on short-circuit or `ex_lbl` on exhaustion (each with `(Const(None), Null())` on top for
+        `POP_ITER`).
         """
 
         st = self._lf.state
@@ -1006,20 +1019,18 @@ class Inliner:
         gen_code, cells = ginfo
         if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
             return False
-        it_val = st.stack[-1].value
-        src_val = self._lf.fresh_iter_source(it_val)
-        if src_val is None or src_val.rep is not Rep.REF:
+        src_val = st.stack[-1].value
+        if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
-        fused = self._fuse_genexpr_core(
+        return self._fuse_genexpr_core(
             call0_ins, call0_ins, reducer, gen_code, cells, src_val,
             window=2, branch_targets=(ex_lbl, short_lbl),
         )
-        return fused
 
     def try_fuse_genexpr(self, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
         """
         Fuse `sum(expr for x in iterable)`, `any(...)`, and `all(...)` over a pure, single-loop generator
-        expression (`MAKE_FUNCTION <genexpr> -> GET_ITER -> CALL 0 -> CALL 1`) into a direct unboxed loop with
+        expression (`MAKE_FUNCTION <genexpr> -> <iterable> -> CALL 0 -> CALL 1`) into a direct unboxed loop with
         zero `PyGenObject` allocation and zero generator resumptions.
         """
 
@@ -1040,9 +1051,8 @@ class Inliner:
         gen_code, cells = ginfo
         if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
             return False
-        it_val = st.stack[-1].value
-        src_val = self._lf.fresh_iter_source(it_val)
-        if src_val is None or src_val.rep is not Rep.REF:
+        src_val = st.stack[-1].value
+        if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         return self._fuse_genexpr_core(
             call0_ins, call1_ins, reducer_v.obj, gen_code, cells, src_val,
@@ -1062,9 +1072,44 @@ class Inliner:
             branch_targets: tuple[str, str] | None,
     ) -> bool:
         st = self._lf.state
-        it_val = st.stack[-1].value
 
-        # Identify iterable source kind: range(...) call OR exact list/tuple.
+        # Decode and validate 3.15 single-loop `<genexpr>` shape:
+        #   entry: [COPY_FREE_VARS?, LOAD_FAST[_BORROW] 0, GET_ITER 0, RETURN_GENERATOR]
+        #   prep:  [POP_TOP] -> for_lbl
+        try:
+            decoded = decode(gen_code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+
+        by_lbl = {b.label: b for b in decoded.blocks}
+        ent = by_lbl[decoded.entry_label]
+        ent_ins = ent.instrs
+        if len(ent.successors) != 1:
+            return False
+        if len(ent_ins) == 4 and ent_ins[0].opinfo.name == 'COPY_FREE_VARS':
+            ent_tail = ent_ins[1:]
+        elif len(ent_ins) == 3:
+            ent_tail = ent_ins
+        else:
+            return False
+        if (
+                ent_tail[0].opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
+                ent_tail[0].oparg != 0 or
+                ent_tail[1].opinfo.name != 'GET_ITER' or
+                ent_tail[1].oparg != 0 or
+                ent_tail[2].opinfo.name != 'RETURN_GENERATOR'
+        ):
+            return False
+        get_iter_ins = ent_tail[1]
+
+        prep = by_lbl[ent.successors[0]]
+        if not prep.instrs or prep.instrs[0].opinfo.name != 'POP_TOP' or len(prep.successors) != 1:
+            return False
+        for mid in prep.instrs[1:]:
+            if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
+                return False
+
+        # Identify iterable source kind: range(...) call OR exact list/tuple (known or profiled at genexpr GET_ITER).
         is_range = (
             isinstance(src_val, Call) and
             len(src_val.args) in (3, 4, 5) and
@@ -1073,42 +1118,19 @@ class Inliner:
             isinstance(src_val.args[1], Null)
         )
         seq_cls: type | None = None
+        need_guard_ver = 0
         if not is_range:
             kt = self._lf.known_type(src_val)
             if kt in (list, tuple):
                 seq_cls = kt
-
-            elif isinstance(it_val, GetIter) and it_val.kind in (list, tuple):
-                seq_cls = it_val.kind
-
             else:
-                return False
-
-        # Decode and validate single-loop `<genexpr>` shape.
-        try:
-            decoded = decode(gen_code, refuse_instrumented=True)
-        except UnsupportedError:
-            return False
-
-        by_lbl = {b.label: b for b in decoded.blocks}
-        ent = by_lbl[decoded.entry_label]
-        ent_names = [i.opinfo.name for i in ent.instrs]
-        if ent_names not in (['RETURN_GENERATOR'], ['COPY_FREE_VARS', 'RETURN_GENERATOR']) or len(ent.successors) != 1:
-            return False
-        prep = by_lbl[ent.successors[0]]
-        if (
-                not prep.instrs or
-                prep.instrs[0].opinfo.name != 'POP_TOP' or
-                len(prep.successors) != 1 or
-                prep.instrs[-1].opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
-                prep.instrs[-1].oparg != 0
-        ):
-            return False
-
-        # Allow optional COPY_FREE_VARS / RESUME between POP_TOP and LOAD_FAST 0.
-        for mid in prep.instrs[1:-1]:
-            if mid.opinfo.name not in ('COPY_FREE_VARS', 'RESUME'):
-                return False
+                gen_prof = self._lf.profiles(gen_code) if self._lf.profiles is not None else None
+                seen_it = gen_prof.operand_types(get_iter_ins.offset) if gen_prof is not None else None
+                if seen_it and seen_it[0] in (list, tuple) and (ver := _rt.type_version(seen_it[0])):
+                    seq_cls = seen_it[0]
+                    need_guard_ver = ver
+                else:
+                    return False
 
         for_lbl = prep.successors[0]
         for_blk = by_lbl[for_lbl]
@@ -1216,6 +1238,8 @@ class Inliner:
                         step_v = self._lf.emit_at(ConstInt(value=step_const))
                 else:
                     seq_k = check.not_none(seq_cls)
+                    if need_guard_ver:
+                        self._lf.guard_type(src_val, seq_k, need_guard_ver, call0_state)
                     start_v = self._lf.emit_at(ConstInt(value=0))
                     stop_v = self._lf.emit_at(Length(kind=seq_k, args=[src_val], state=call0_state))
                     step_const = 1
@@ -1645,12 +1669,13 @@ class Inliner:
             self._lf.graph.pins.append(gen_code)
             if branch_targets is not None:
                 ex_lbl_t, short_lbl_t = branch_targets
-                # Exhausted path: pop `[fn, iter]`, push dummy `Const(None)` for `END_FOR`/`POP_ITER`, release, jump.
+                # Exhausted path: pop `[fn, src]`, push dummy `(Const(None), Null())` for `POP_ITER`, release, jump.
                 after_ex = caller.copy()
                 ops_ex = after_ex.stack[len(after_ex.stack) - window:]
                 del after_ex.stack[len(after_ex.stack) - window:]
                 self._lf.cur, self._lf.state = exhausted_blk, after_ex
                 after_ex.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                after_ex.stack.append(Entry(self._lf.emit_at(Null()), owned=False))
                 self._lf.release_at(
                     release_ins,
                     [e.value for e in ops_ex if e.owned and e.value.rep is Rep.REF],
@@ -1659,7 +1684,7 @@ class Inliner:
                 ex_target = self._lf._edge(self._lf.cur, ex_lbl_t, after_ex, two_way=False)  # noqa: SLF001
                 self._lf.cur.term = Jump(target=ex_target)
 
-                # Short-circuit path(s): pop `[fn, iter]`, push dummy `Const(None)` for `POP_TOP`, release, jump.
+                # Short-circuit path(s): pop `[fn, src]`, push dummy `(Const(None), Null())` for `POP_ITER`, release.
                 if short_in:
                     if len(short_in) == 1:
                         short_blk = short_in[0][0]
@@ -1675,6 +1700,7 @@ class Inliner:
                     del after_sh.stack[len(after_sh.stack) - window:]
                     self._lf.cur, self._lf.state = short_blk, after_sh
                     after_sh.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                    after_sh.stack.append(Entry(self._lf.emit_at(Null()), owned=False))
                     self._lf.release_at(
                         release_ins,
                         [e.value for e in ops_sh if e.owned and e.value.rep is Rep.REF],
@@ -2221,7 +2247,10 @@ class Inliner:
                 ):
                     return False
 
-                kw_defaults.append((i, pname, func_kwdefaults[pname]))
+                kw_val = func_kwdefaults[pname]
+                if type(kw_val) is types.LazyImportType:
+                    return False
+                kw_defaults.append((i, pname, kw_val))
 
         try:
             decoded = decode(code, refuse_instrumented=True)
@@ -2574,6 +2603,7 @@ class Inliner:
 
             elif is_await_coro:
                 after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                after.stack.append(Entry(self._lf.emit_at(Null()), owned=False))
                 after.stack.append(way.result)
                 extra_ret = []
 
@@ -2610,6 +2640,7 @@ class Inliner:
             result = self._lf.emit_at(Resumed(depth=len(after.stack), observed=res_obs))
             if is_await_coro:
                 after.stack.append(Entry(self._lf.emit_at(Const(obj=None, type=type(None))), owned=False))
+                after.stack.append(Entry(self._lf.emit_at(Null()), owned=False))
                 after.stack.append(Entry(result, owned=True))
 
             elif not discard_result:
@@ -3268,7 +3299,7 @@ class Inliner:
                 self._lf.cur.term = Jump(target=body_edge(self._lf.cur, block.successors[0], st, ctx, two_way=False))
 
             elif control == 'for_iter':
-                if not resumable:
+                if not resumable or len(st.stack) < 2 or not self._lf.is_static_null(st.stack[-1].value):
                     raise NotInlinedError('FOR_ITER')
                 st.clear_types()
                 ctx.done = True
@@ -3277,7 +3308,7 @@ class Inliner:
                 state = self._lf.frame_state(last)
                 kind = self._lf.loop_kind(last)
                 if kind is None:
-                    it_v = st.stack[-1].value
+                    it_v = st.stack[-2].value
                     if it_v.type is not None and it_v.type in _ITER_LOOP_KINDS:
                         kind = _ITER_LOOP_KINDS[it_v.type]
 

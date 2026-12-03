@@ -1,11 +1,12 @@
 // Eval-frame hook, hookless vectorcall & PY_START monitoring entry, deopt handoff, and pushed-frame evaluation.
 
+#include "python.hh"
+
 #include <stdint.h>
 #include <string.h>
 
 #include "codestate.hh"
 #include "eval.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 
@@ -91,6 +92,7 @@ paal_rt_make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
             _PyFrame_Copy(frame, gen_frame);
             gen->gi_frame_state = FRAME_CREATED;
             gen_frame->owner = FRAME_OWNED_BY_GENERATOR;
+            _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
             _PyThreadState_PopFrame(tstate, frame);
             return reinterpret_cast<PyObject *>(gen);
         }

@@ -34,8 +34,8 @@ MAX_BACKOFF: int = _LAYOUT['max_backoff']
 # an adaptive counter that has run out: no value left over its backoff. One that has never been restarted - the
 # instruction as a copy of the bytecode starts out, untried - still has the backoff it warmed up with.
 UNTRIED: int = _LAYOUT['adaptive_warmup_backoff']
-# ... and one restarted as after the last of many specializations that failed (adaptive_counter_backoff, at the top)
-LONGEST_BACKOFF: int = (((1 << MAX_BACKOFF) - 1) << BACKOFF_BITS) | MAX_BACKOFF
+# ... and one restarted as after the last of many specializations that failed (restart_backoff_counter at MAX_BACKOFF)
+LONGEST_BACKOFF: int = _LAYOUT['longest_backoff']
 
 EXIT_BUDGET = 2  # the exits a site has, beyond each thread's first
 PATIENCE = 255   # the times a site's counter runs out at the longest backoff before it is given one exit more

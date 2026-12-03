@@ -563,6 +563,8 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
         else:
             raise ValidationError(f'global {rec.name!r} missing')
 
+        if type(found) is types.LazyImportType:
+            raise ValidationError(f'global {rec.name!r} is a lazy import')
         if found is not exp:
             raise ValidationError(f'global {rec.name!r} identity mismatch')
         return

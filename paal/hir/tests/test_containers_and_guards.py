@@ -518,7 +518,7 @@ def is_sentinel_left(x):
 """
     c_ns: dict = {'__name__': 'paal_hir_compare_id'}
     exec(compile(c_src, '<hir-compare-id>', 'exec'), c_ns)  # noqa: S102
-    sentinel = c_ns['Sentinel']
+    sentinel_cls = c_ns['Sentinel']
     other_sentinel = c_ns['OtherSentinel']
     is_not_sentinel = c_ns['is_not_sentinel']
     is_sentinel_left = c_ns['is_sentinel_left']
@@ -542,20 +542,20 @@ def is_sentinel_left(x):
 
     check(
         is_not_sentinel,
-        [(sentinel,), (other_sentinel,), ('abc',), (42,), (3.5,), (True,), (None,), (CustomEq(False),)],
+        [(sentinel_cls,), (other_sentinel,), ('abc',), (42,), (3.5,), (True,), (None,), (CustomEq(False),)],
         [(CustomEq(True),), (CustomEq(False, boom=True),)],
     )
     check(
         is_sentinel_left,
-        [(sentinel,), (other_sentinel,), ('abc',), (42,), (CustomEq(False),)],
+        [(sentinel_cls,), (other_sentinel,), ('abc',), (42,), (CustomEq(False),)],
         [(CustomEq(True),), (CustomEq(False, boom=True),)],
     )
 
     with hir_session():
-        drive(is_not_sentinel, [(sentinel,), ('abc',), (42,), (other_sentinel,)])
+        drive(is_not_sentinel, [(sentinel_cls,), ('abc',), (42,), (other_sentinel,)])
         g_ne = graph_of(is_not_sentinel)
         assert 'Compare 3 bool id' in g_ne, g_ne
-        assert is_not_sentinel(sentinel) == 0
+        assert is_not_sentinel(sentinel_cls) == 0
         assert is_not_sentinel('abc') == 1
         assert is_not_sentinel(other_sentinel) == 1
         assert is_not_sentinel(CustomEq(True)) == 0
@@ -563,10 +563,10 @@ def is_sentinel_left(x):
         with pytest.raises(RuntimeError, match='ne boom'):
             is_not_sentinel(CustomEq(False, boom=True))
 
-        drive(is_sentinel_left, [(sentinel,), ('abc',), (42,)])
+        drive(is_sentinel_left, [(sentinel_cls,), ('abc',), (42,)])
         g_eq = graph_of(is_sentinel_left)
         assert 'Compare 2 bool id' in g_eq, g_eq
-        assert is_sentinel_left(sentinel) == 1
+        assert is_sentinel_left(sentinel_cls) == 1
         assert is_sentinel_left('abc') == 0
         assert is_sentinel_left(CustomEq(True)) == 1
         with pytest.raises(RuntimeError, match='eq boom'):

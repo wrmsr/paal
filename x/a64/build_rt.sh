@@ -1,7 +1,7 @@
 #!/bin/bash
 # build_rt.sh <tree>
 #
-# Builds paal's C extension (paal/_rt.cpython-314t-aarch64-linux-gnu.so) in <tree> - a COPY or worktree of the repo,
+# Builds paal's C extension (paal/_rt.cpython-315t-aarch64-linux-gnu.so) in <tree> - a COPY or worktree of the repo,
 # never the repository itself - with the repo's own `setup.py build_ext --inplace`, run by the emulated aarch64 python.
 # The emulated python's sysconfig already names the cross compiler (clang --target=aarch64-linux-gnu --sysroot=...,
 # linking with lld), and the compiler processes it starts are ordinary host processes.

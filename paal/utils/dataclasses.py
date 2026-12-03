@@ -2,7 +2,6 @@
 import abc
 import annotationlib
 import dataclasses as _dc
-import inspect
 import reprlib
 import sys
 import typing as ta
@@ -12,10 +11,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _HAS_DEFAULT_FACTORY_CLASS,  # noqa
     _HAS_DEFAULT_FACTORY,  # noqa
 
-    _MISSING_TYPE,
     MISSING,
 
-    _KW_ONLY_TYPE,  # noqa
     KW_ONLY,
 
     _EMPTY_METADATA,  # noqa
@@ -42,11 +39,12 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _fields_in_init_order,  # noqa
     _make_annotate_function,  # noqa
     _is_kw_only,  # noqa
-    _is_type,  # noqa
+    _get_type_from_annotation,  # noqa
     _get_field,  # noqa
     _set_new_attribute,  # noqa
     _hash_add,  # noqa
     _hash_action,  # noqa
+    _auto_docstring,  # noqa
     _add_slots,  # noqa
 
     fields,
@@ -642,10 +640,8 @@ class _ClassProcessor:
         kw_only_seen = False
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
-            if (
-                    _is_kw_only(ty, _dc) or
-                    (isinstance(ty, str) and _is_type(ty, cls, _dc, KW_ONLY, _is_kw_only))
-            ):
+            a_type_annotation = _get_type_from_annotation(ty, cls) if isinstance(ty, str) else ty
+            if _is_kw_only(a_type_annotation, _dc):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
                     raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
@@ -741,21 +737,12 @@ class _ClassProcessor:
             has_explicit_hash,
         )
 
-        # Generate the methods and add them to the class. This needs to be done before the __doc__ logic below, since
-        # inspect will look at the __init__ signature.
+        # Generate the methods and add them to the class.
         func_builder.add_fns_to_class(cls)
 
         if not getattr(cls, '__doc__'):
-            # Create a class doc-string.
-            try:
-                # In some cases fetching a signature is not possible. But, we surely should not fail in this case.
-                text_sig = str(inspect.signature(
-                    cls,
-                    annotation_format=annotationlib.Format.FORWARDREF,
-                )).replace(' -> None', '')
-            except (TypeError, ValueError):
-                text_sig = ''
-            cls.__doc__ = (cls.__name__ + text_sig)
+            # Create a class doc-string lazily via descriptor protocol.
+            cls.__doc__ = _auto_docstring
 
         if self._params.match_args:
             # I could probably compute this once.

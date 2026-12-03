@@ -1,6 +1,6 @@
 """
 The CPython runtime's primitive operations as MIR macros (see mir.nodes.Macro). Each mirrors one inline function or
-macro from the free-threaded 3.14 headers; `expand` holds the implementation of each in plain MIR.
+macro from the free-threaded 3.15 headers; `expand` holds the implementation of each in plain MIR.
 
 Operands are explicit, never implied: an op that may touch a refcount takes the thread id (`tid`, the owner check of
 biased refcounting) as an operand, and frame ops take the frame (and bytecode base). So a pass sees every data

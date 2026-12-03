@@ -24,6 +24,7 @@ from .intrinsics import DoCallKw
 from .intrinsics import EndAsyncFor
 from .intrinsics import EndSend
 from .intrinsics import ForIter
+from .intrinsics import GetIter
 from .intrinsics import LeafCall
 from .intrinsics import LeafCallInt
 from .intrinsics import LeafCallTable
@@ -51,6 +52,7 @@ from .recipes import Recipe
 from .recognizer import Unrecognized
 from .recognizer import recognize
 from .recognizer import semantic_uop
+from .recognizer import trailing_pop_tops
 
 
 ##
@@ -67,6 +69,7 @@ _SELF_LOWERING = (
     DoCallKw,
     CallFunctionEx,
     BuildContainer,
+    GetIter,
     ForIter,
     CompareOp,
     SwapOp,
@@ -147,6 +150,9 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
     else:
         inputs = tuple(_slot(s) for s in uop.stack.inputs)
         outputs = [_slot(s) for s in uop.stack.outputs]
+        tpops = trailing_pop_tops(inst)
+        if tpops:
+            outputs = outputs[:-tpops]
     has_oparg = bool(uop.properties.oparg)
     pure = bool(uop.properties.pure)
 
@@ -170,8 +176,8 @@ def _build_one(analysis: object, name: str, recipe: Recipe) -> OpInfo:
         uses_oparg = uses_oparg or _intr_uses_oparg(intr)
         may_error = may_error or isinstance(
             intr, (
-                DoCall, DoCallKw, CallFunctionEx, ForIter, BuildContainer, CompareOp, CheckLocalBound, LoadSpecial,
-                WithExceptStart, Send, EndAsyncFor,
+                DoCall, DoCallKw, CallFunctionEx, GetIter, ForIter, BuildContainer, CompareOp, CheckLocalBound,
+                LoadSpecial, WithExceptStart, Send, EndAsyncFor,
             ),
         ) or (
             isinstance(intr, (LeafCall, LeafCallTable, LeafCallInt)) and intr.may_error
@@ -288,7 +294,6 @@ SUPPORTED: tuple[str, ...] = (
     'RERAISE',
     'YIELD_VALUE',
     'RETURN_GENERATOR',
-    'GET_YIELD_FROM_ITER',
     'SEND',
     'END_SEND',
     'CLEANUP_THROW',
@@ -364,7 +369,7 @@ def _recipe_for(analysis: object, name: str) -> Recipe:
     uop = semantic_uop(inst) if inst is not None else None
     if uop is None:
         raise RecipeError(f'{name}: no single semantic uop and no hand-authored override')
-    body = recognize(uop)
+    body = recognize(uop, trailing_pops=trailing_pop_tops(inst))
     if isinstance(body, Unrecognized):
         raise RecipeError(f'{name}: not recognized ({body.reason}: {body.detail!r}) and no hand-authored override')
     return Recipe(semantic_uop=uop.name, body=body)

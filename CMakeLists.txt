@@ -21,7 +21,7 @@ set(
 if(NOT PAAL_PYTHON_EXECUTABLE)
     find_program(
         PAAL_PYTHON_EXECUTABLE
-        NAMES python3.14t python3.14 python3
+        NAMES python3.15t python3.15 python3
         REQUIRED
     )
 endif()

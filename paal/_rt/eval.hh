@@ -139,6 +139,7 @@ paal_rt_clear_and_pop_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         _PyEval_FrameClearAndPop(tstate, frame);
         return;
     }
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, tstate->current_frame);
     _PyStackRef *sp = frame->stackpointer;
     _PyStackRef *locals = frame->localsplus;
     frame->stackpointer = locals;
@@ -166,10 +167,14 @@ __attribute__((always_inline)) static inline PyObject *
 paal_rt_finish_yield_of(PyThreadState *tstate, PyGenObject *gen, _PyInterpreterFrame *frame, PyObject *tagged)
 {
     uintptr_t bits = reinterpret_cast<uintptr_t>(tagged);
-    gen->gi_frame_state = (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED;
     tstate->exc_info = gen->gi_exc_state.previous_item;
     gen->gi_exc_state.previous_item = nullptr;
+    _PyThreadState_UpdateLastProfiledFrame(tstate, frame, frame->previous);
     frame->previous = nullptr;
+    reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind = _PyThreadStateImpl::GENERATOR_YIELD;
+    FT_ATOMIC_STORE_INT8_RELEASE(
+        gen->gi_frame_state,
+        (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED);
     return reinterpret_cast<PyObject *>(bits & ~(PAAL_YIELD_TAG | PAAL_YIELD_FROM_TAG));
 }
 

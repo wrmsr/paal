@@ -1,3 +1,4 @@
+import atexit
 import threading
 import time
 import traceback
@@ -236,6 +237,7 @@ class JitRuntime:
         self._threads: list[threading.Thread] = []
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._trace_listeners: tuple[TraceListener, ...] = ()
+        self._atexit_registered: bool = False
 
     @property
     def compiles(self) -> int:
@@ -295,7 +297,7 @@ class JitRuntime:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if request is None:
                     idle += 1
-                    time.sleep(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
+                    stop.wait(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
                 idle = 0
 
@@ -477,8 +479,19 @@ class JitRuntime:
                 for ev in ready_events:
                     ev.wait(timeout=5.0)
                 _rt.refresh_st_head(n)
+                if not self._atexit_registered:
+                    # Stop compile threads before CPython 3.15t's _Py_Finalize hangs daemon threads while they may
+                    # hold internal locks (e.g. types.mutex across types_stop_world in apply_type_slot_updates).
+                    self._atexit_registered = True
+                    atexit.register(self._shutdown_at_exit)
             finally:
                 _rt.set_thread_disabled(False)
+
+    def _shutdown_at_exit(self) -> None:
+        try:
+            self.shutdown()
+        except Exception:  # noqa: BLE001, S110
+            pass
 
     def shutdown(self) -> None:
         _rt.refresh_st_head(0)

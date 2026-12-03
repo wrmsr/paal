@@ -27,7 +27,7 @@ TREE=${1:?usage: run.sh <paal tree> <pytest arguments...>}
 shift
 TREE=$(cd -- "$TREE" && pwd)
 
-if ! ls "$TREE"/paal/_rt.cpython-314t-aarch64-linux-gnu.so >/dev/null 2>&1; then
+if ! ls "$TREE"/paal/_rt.cpython-315t-aarch64-linux-gnu.so >/dev/null 2>&1; then
     echo "run.sh: $TREE has no aarch64 _rt: run $A64_SCRIPTS/build_rt.sh $TREE first" >&2
     exit 2
 fi

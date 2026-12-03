@@ -115,16 +115,23 @@ def _replace_owner(s: Site, attr: Value) -> None:
     s.close(owner)
 
 
+def _push_below_owner(s: Site, attr: Value) -> None:
+    # (owner -- attr, o): result below owner; trailing _POP_TOP closes owner
+    owner = s.pop()
+    s.push(attr)
+    s.push(owner)
+
+
 @uop('_LOAD_ATTR_INSTANCE_VALUE')
 def _load_attr_instance_value(s: Site, offset: Temp) -> None:
-    # (owner -- attr): the inline value at owner + offset
-    _replace_owner(s, new_ref_from(s, s.b.add(s.obj(s.peek()), offset)))
+    # (owner -- attr, o): the inline value at owner + offset
+    _push_below_owner(s, new_ref_from(s, s.b.add(s.obj(s.peek()), offset)))
 
 
 @uop('_LOAD_ATTR_SLOT')
 def _load_attr_slot(s: Site, index: Temp) -> None:
-    # (owner -- attr): the __slots__ member at owner + index
-    _replace_owner(s, new_ref_from(s, s.b.add(s.obj(s.peek()), index)))
+    # (owner -- attr, o): the __slots__ member at owner + index
+    _push_below_owner(s, new_ref_from(s, s.b.add(s.obj(s.peek()), index)))
 
 
 @uop('_PUSH_NULL_CONDITIONAL')
@@ -150,12 +157,12 @@ def _load_attr_module(s: Site, dict_version: Temp, index: Temp) -> None:
     guard_shared(s, dict_o)
     keys = keys_at_version(s, dict_o, dict_version)
     entry = unicode_entry(s, keys, index)
-    _replace_owner(s, new_ref_from(s, s.b.add(entry, L.unicode_entry_value_offset)))
+    _push_below_owner(s, new_ref_from(s, s.b.add(entry, L.unicode_entry_value_offset)))
 
 
 @uop('_LOAD_ATTR_WITH_HINT')
 def _load_attr_with_hint(s: Site, hint: Temp) -> None:
-    # (owner -- attr): the instance has a dict of its own, and entry `hint` of it is still the name's. The dict is
+    # (owner -- attr, o): the instance has a dict of its own, and entry `hint` of it is still the name's. The dict is
     # read without its lock: only one that is this thread's own, or marked shared (its replaced keys then outlive
     # their readers).
     dict_o = s.b.load(s.b.add(s.obj(s.peek()), L.managed_dict_offset), ty=Ty.L)
@@ -172,7 +179,7 @@ def _load_attr_with_hint(s: Site, hint: Temp) -> None:
     entry = unicode_entry(s, keys, hint)
     key = s.b.load(s.b.add(entry, L.unicode_entry_key_offset), ty=Ty.L)
     s.exit_if(s.b.cmp('cnel', key, name, ty=Ty.W))
-    _replace_owner(s, new_ref_from(s, s.b.add(entry, L.unicode_entry_value_offset)))
+    _push_below_owner(s, new_ref_from(s, s.b.add(entry, L.unicode_entry_value_offset)))
 
 
 ##

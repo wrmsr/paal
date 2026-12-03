@@ -150,8 +150,8 @@ def uop_fingerprint(name: str) -> str:
     """
 
     u = uop(name)
-    ins = ' '.join(f'{i.name}:{i.type or ""}:{i.size}:{int(i.peek)}' for i in u.stack.inputs)
-    outs = ' '.join(f'{i.name}:{i.type or ""}:{i.size}:{int(i.peek)}' for i in u.stack.outputs)
+    ins = ' '.join(f'{i.name}::{i.size}:{int(i.peek)}' for i in u.stack.inputs)
+    outs = ' '.join(f'{i.name}::{i.size}:{int(i.peek)}' for i in u.stack.outputs)
     caches = ' '.join(f'{c.name}/{c.size}' for c in u.caches)
     body = ' '.join(t.text for t in u.body.tokens())
     text = f'uop {u.name} [{" ".join(u.annotations)}] ({ins} -- {outs}) caches[{caches}] {body}'

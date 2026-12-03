@@ -215,6 +215,18 @@ def keep_allocation_hook_in() -> bool:
         # exists - `set_nomemory(1, 1)` has one made for the call, and when that failed the hook stayed on for good)
         set_nomemory(*_FAIL_NOTHING)
 
+    def call_with_nomemory(start: int, stop: int, func: ta.Any, *callargs: ta.Any) -> ta.Any:
+        # CPython 3.15's C `call_with_nomemory` invokes `fm_remove_hooks()` directly, bypassing our patched
+        # `remove_mem_hooks` and swapping the allocator table under the compile thread. Emulate it without
+        # removing the hook, pre-building `bounds` so neither `set_nomemory` nor `func(*callargs)` allocates.
+        bounds = (start, stop)
+        set_nomemory(*bounds)
+        try:
+            return func(*callargs)
+        finally:
+            remove_mem_hooks()
+
     remove_mem_hooks()
     testcapi.remove_mem_hooks = remove_mem_hooks
+    testcapi.call_with_nomemory = call_with_nomemory
     return True

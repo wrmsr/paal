@@ -27,6 +27,7 @@ from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
 from ...mir import Ty
+from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...utils import check
@@ -65,9 +66,78 @@ class Step(ta.NamedTuple):
     flush: ta.Callable[[], None] | None  # writes pending locals back; None: there are none (an observed graph)
     # in-body FOR_ITER: iterator directly from SSA, next item written to alloca, generic path lazily pushes callee chain
     iter_ref: MirValue | None = None
+    idx_slot: MirValue | None = None
     next_slot: MirValue | None = None
     callee_generic: ta.Callable[[MirValue], None] | None = None
     state: FrameState | None = None
+
+
+def _list_virtual(
+        e: Emitter,
+        seq: MirValue,
+        idx_slot: MirValue,
+        idx_val: MirValue,
+        slot: MirValue,
+        has_next: str,
+        exhausted: str,
+        generic: str,
+) -> None:
+    b = e.b
+    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    shared_bit = b.and_(
+        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+    readable = e.cont()
+    b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
+    b.block(readable)
+    idx = b.sar(idx_val, _OBJ.stackref_int_shift)
+    done, in_size = e.cont(), e.cont()
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
+    b.block(in_size)
+    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+    has_items = e.cont()
+    b.jnz_nonnull(items, has_items, done)
+    b.block(has_items)
+    in_cap = e.cont()
+    cap = b.load(b.sub(items, 8), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
+    b.block(in_cap)
+    item_addr = b.add(items, b.mul(idx, 8))
+    obj = b.load(item_addr, ty=Ty.L)
+    has_obj = e.cont()
+    b.jnz_nonnull(obj, has_obj, generic)
+    b.block(has_obj)
+    ref = b.sr_try_new_compare(item_addr, obj)
+    took = e.cont()
+    b.jnz_nonnull(ref, took, generic)
+    b.block(took)
+    b.store(b.add(idx_val, 1 << _OBJ.stackref_int_shift), idx_slot, ty=Ty.L)
+    b.store(ref, slot, ty=Ty.L)
+    b.jmp(has_next)
+    b.block(done)
+    b.store(_OBJ.tag_int(-1), idx_slot, ty=Ty.L)
+    b.jmp(exhausted)
+
+
+def _tuple_virtual(
+        e: Emitter,
+        seq: MirValue,
+        idx_slot: MirValue,
+        idx_val: MirValue,
+        slot: MirValue,
+        has_next: str,
+        exhausted: str,
+) -> None:
+    b = e.b
+    idx = b.sar(idx_val, _OBJ.stackref_int_shift)
+    inside = e.cont()
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, exhausted)
+    b.block(inside)
+    item = b.load(b.add(b.add(seq, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
+    b.store(b.add(idx_val, 1 << _OBJ.stackref_int_shift), idx_slot, ty=Ty.L)
+    b.store(b.sr_new(item), slot, ty=Ty.L)
+    b.jmp(has_next)
 
 
 def for_iter(e: Emitter, step: Step) -> None:
@@ -75,9 +145,11 @@ def for_iter(e: Emitter, step: Step) -> None:
     in_body = step.callee_generic is not None
     if in_body:
         iter_ref = check.not_none(step.iter_ref)
+        idx_slot = check.not_none(step.idx_slot)
         next_slot = check.not_none(step.next_slot)
     else:
-        iter_slot = e.stack_slot(step.depth - 1)
+        iter_slot = e.stack_slot(step.depth - 2)
+        idx_slot = e.stack_slot(step.depth - 1)
         next_slot = e.stack_slot(step.depth)
         iter_ref = b.load(iter_slot, ty=Ty.L)
 
@@ -86,6 +158,29 @@ def for_iter(e: Emitter, step: Step) -> None:
     if step.kind != 'generator':
         it = b.sr_as_obj_borrow(iter_ref)
         tp = b.load(b.add(it, _OBJ.ob_type_offset), ty=Ty.L)
+        if not in_body:
+            idx_val = b.load(idx_slot, ty=Ty.L)
+            real_iter = e.cont()
+            virt_iter = e.cont() if step.kind in ('list', 'tuple', None) else generic
+            b.jnz(b.cmp('ceql', idx_val, _OBJ.stackref_null, ty=Ty.W), real_iter, virt_iter)
+            if virt_iter != generic:
+                b.block(virt_iter)
+                vpaths = [step.kind] if step.kind in ('list', 'tuple') else ['list', 'tuple']
+                for at, vkind in enumerate(vpaths):
+                    vthis = e.cont()
+                    vother = generic if at == len(vpaths) - 1 else e.cont()
+                    vtp = _OBJ.list_type_addr if vkind == 'list' else _OBJ.tuple_type_addr
+                    b.jnz(b.cmp('ceql', tp, vtp, ty=Ty.W), vthis, vother)
+                    b.block(vthis)
+                    if vkind == 'list':
+                        _list_virtual(e, it, idx_slot, idx_val, next_slot, has_next, exhausted, generic)
+                    else:
+                        _tuple_virtual(e, it, idx_slot, idx_val, next_slot, has_next, exhausted)
+                    if vother != generic:
+                        b.block(vother)
+
+            b.block(real_iter)
+
         paths = [step.kind] if step.kind is not None else ['list', 'tuple', 'range']
         for at, kind in enumerate(paths):
             this, other = e.cont(), (generic if at == len(paths) - 1 else e.cont())
@@ -108,7 +203,11 @@ def for_iter(e: Emitter, step: Step) -> None:
             step.flush()
         b.set_instr_ptr(step.instr.offset)
         helper = FOR_ITER_STUB if step.kind in ('generator', None) and e.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
-        next_o = check.not_none(b.call(e.helper(helper), [(Ty.L, e.tstate), (Ty.L, iter_ref)], ty=Ty.L))
+        next_o = check.not_none(b.call(
+            e.helper(helper),
+            [(Ty.L, e.tstate), (Ty.L, e.frame), (Ty.L, iter_ref), (Ty.L, idx_slot)],
+            ty=Ty.L,
+        ))
         got, no_next = e.cont(), e.cont()
         b.jnz_nonnull(next_o, got, no_next)
         b.block(got)
@@ -126,11 +225,11 @@ def for_iter(e: Emitter, step: Step) -> None:
 
     b.block(has_next)
     if not in_body:
-        e.set_sp(step.depth + 1)  # [iter, next]
+        e.set_sp(step.depth + 1)  # [iter, index_or_null, next]
     b.jmp(step.body)
     b.block(exhausted)
     if not in_body:
-        e.set_sp(step.depth)  # [iter] stays for the loop's exit (POP_ITER) to close
+        e.set_sp(step.depth)  # [iter, index_or_null] stays for the loop's exit (POP_ITER) to close
     b.jmp(step.exhausted)
 
 
@@ -275,7 +374,7 @@ def _viter_bytes_step(
     b.block(more)
     ch = b.load(b.add(b.add(seq_obj, _LL['bytes_sval_offset']), idx), ty=Ty.L, op='loadub')
     item_obj = b.add(b.copy(_OBJ.small_int_zero_addr), b.mul(ch, _OBJ.small_int_stride))
-    ref = b.or_(item_obj, _OBJ.stackref_tag_deferred)
+    ref = b.or_(item_obj, _OBJ.stackref_tag_refcnt)
     if enum_idx_home is not None:
         b.store(idx, enum_idx_home, ty=Ty.L)
     b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
@@ -399,22 +498,33 @@ def for_iter_virtual_dict(
         body: str,
         exhausted: str,
         deopt_lbl: str,
+        *,
+        frozen: bool = False,
 ) -> None:
     """
     Zero-allocation FOR_ITER for an escape-analyzed `VirtualDictIter` (`mode`: 0=keys, 1=values, 2=unpacked items):
-    walks combined (`unicode` or `general`) and split (`unicode`) `PyDictKeys` entries directly for thread-owned dicts,
-    and leaves to the interpreter (materializing an exact `dict_*iterator`) on mutation or cross-thread sharing.
+    walks combined (`unicode` or `general`) `PyDictKeys` entries directly for thread-owned dicts (or any thread for
+    immutable `frozendict`, skipping ownership, size-mutation, and remaining-count checks), and leaves to the
+    interpreter (materializing an exact `dict_*iterator`) on mutation, split table, or cross-thread sharing.
     """
 
     b = e.b
-    tid_ok = e.cont()
-    b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, deopt_lbl)
-    b.block(tid_ok)
-    used = b.load(b.add(dict_obj, _OBJ.dict_used_offset), ty=Ty.L)
-    start_used = b.load(used_home, ty=Ty.L)
-    used_ok = e.cont()
-    b.jnz(b.cmp('ceql', used, start_used, ty=Ty.W), used_ok, deopt_lbl)
-    b.block(used_ok)
+    if not frozen:
+        tid_ok, mtx_ok, st_ok = e.cont(), e.cont(), e.cont()
+        b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, deopt_lbl)
+        b.block(tid_ok)
+        mtx = b.load(b.add(dict_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), mtx_ok, deopt_lbl)
+        b.block(mtx_ok)
+        hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
+        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), st_ok, deopt_lbl)
+        b.block(st_ok)
+        used = b.load(b.add(dict_obj, _OBJ.dict_used_offset), ty=Ty.L)
+        start_used = b.load(used_home, ty=Ty.L)
+        used_ok = e.cont()
+        b.jnz(b.cmp('ceql', used, start_used, ty=Ty.W), used_ok, deopt_lbl)
+        b.block(used_ok)
     keys = b.load(b.add(dict_obj, _OBJ.dict_keys_offset), ty=Ty.L)
     values = b.load(b.add(dict_obj, _LL['dict_values_offset']), ty=Ty.L)
     nentries = b.load(b.add(keys, _LL['dictkeys_nentries_offset']), ty=Ty.L)
@@ -427,10 +537,8 @@ def for_iter_virtual_dict(
         scan = e.cont()
         in_bounds = e.cont()
         done_chk = e.cont()
-        ex_ok = e.cont()
         hit = e.cont()
         skip = e.cont()
-        rem_ok = e.cont()
         b.jmp(scan)
         b.block(scan)
         pos = b.load(pos_home, ty=Ty.L)
@@ -447,8 +555,10 @@ def for_iter_virtual_dict(
         b.store(b.add(pos, 1), pos_home, ty=Ty.L)
         b.jmp(scan)
         b.block(hit)
-        b.jnz(b.cmp('csgtl', rem, 0, ty=Ty.W), rem_ok, deopt_lbl)
-        b.block(rem_ok)
+        if not frozen:
+            rem_ok = e.cont()
+            b.jnz(b.cmp('csgtl', rem, 0, ty=Ty.W), rem_ok, deopt_lbl)
+            b.block(rem_ok)
         b.store(b.add(pos, 1), pos_home, ty=Ty.L)
         b.store(b.sub(rem, 1), rem_home, ty=Ty.L)
         if mode == 1:
@@ -462,8 +572,10 @@ def for_iter_virtual_dict(
 
         b.jmp(body)
         b.block(done_chk)
-        b.jnz(b.cmp('ceql', rem, 0, ty=Ty.W), ex_ok, deopt_lbl)
-        b.block(ex_ok)
+        if not frozen:
+            ex_ok = e.cont()
+            b.jnz(b.cmp('ceql', rem, 0, ty=Ty.W), ex_ok, deopt_lbl)
+            b.block(ex_ok)
         b.store(-1, pos_home, ty=Ty.L)
         b.store(0, rem_home, ty=Ty.L)
         b.jmp(exhausted)
@@ -593,7 +705,7 @@ def _range(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, 
     b.jnz(b.cmp('cultl', b.sub(value, lo), hi - lo, ty=Ty.W), small, boxed)
     b.block(small)
     b.store(
-        b.or_(b.add(_OBJ.small_int_addr(0), b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_deferred),
+        b.or_(b.add(_OBJ.small_int_addr(0), b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_refcnt),
         slot, ty=Ty.L)
     b.jmp(has_next)
     b.block(boxed)
@@ -646,7 +758,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         b.block(mon_chk, cold=True)
         tools = b.add(mon, _OBJ.monitoring_local_tools_offset)
         b.jnz(
-            b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L)), 0, ty=Ty.W),
+            b.cmp('ceql', b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L)), 0, ty=Ty.W),
             mon_ok,
             leave_lbl,
         )

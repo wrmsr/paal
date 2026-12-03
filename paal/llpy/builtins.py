@@ -158,6 +158,8 @@ BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
 BYTEARRAY_TYPE_ADDR: int = OBJ.bytearray_type_addr
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
+FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
+SENTINEL_TYPE_ADDR: int = OBJ.sentinel_type_addr
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
@@ -199,6 +201,9 @@ TUPLE_ITEMS_OFF: int = OBJ.tuple_items_offset
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 TSTATE_CURRENT_FRAME_OFF: int = LL['tstate_current_frame_offset']
 TSTATE_EVAL_BREAKER_OFF: int = LL['tstate_eval_breaker_offset']
+TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
+INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
+ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
@@ -299,8 +304,10 @@ def _fast_is_true_pure(obj: ptr) -> i32:
         return i32(1) if PyUnicode(obj).length != 0 else i32(0)
     if tp in (LIST_TYPE_ADDR, TUPLE_TYPE_ADDR, BYTES_TYPE_ADDR):
         return i32(1) if PyVarObj(obj).ob_size != 0 else i32(0)
-    if tp == DICT_TYPE_ADDR:
+    if tp in (DICT_TYPE_ADDR, FROZENDICT_TYPE_ADDR):
         return i32(1) if PyDict(obj).ma_used != 0 else i32(0)
+    if tp == SENTINEL_TYPE_ADDR:
+        return i32(1)
     if tp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
         return i32(1) if PySet(obj).used != 0 else i32(0)
     if tp == FLOAT_TYPE_ADDR:
@@ -1141,7 +1148,12 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
 
     if tp == DICT_TYPE_ADDR and key != NULL and key != NONE_ADDR:
         d = PyDict(iterable)
-        if likely(d.ob_tid == tid and d.ma_values == NULL):
+        if likely(
+                d.ob_tid == tid
+                and d.ma_values == NULL
+                and load_u8(iterable, OB_MUTEX_OFF) == u8(0)
+                and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR),
+        ):
             dk: ptr = d.ma_keys
             kind: u8 = PyDictKeys(dk).dk_kind
             if likely(kind == u8(DICT_KEYS_GENERAL) or kind == u8(DICT_KEYS_UNICODE)):
@@ -1560,7 +1572,11 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
     if unlikely(PyObj(lst).ob_type != LIST_TYPE_ADDR):
         return _ll_list_sort_delegate(lst, key, reverse)
     l_obj = PyList(lst)
-    if unlikely(l_obj.ob_tid != tid or load_u8(lst, OB_MUTEX_OFF) != u8(0)):
+    if unlikely(
+            l_obj.ob_tid != tid
+            or load_u8(lst, OB_MUTEX_OFF) != u8(0)
+            or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR),
+    ):
         return _ll_list_sort_delegate(lst, key, reverse)
 
     rev_flag: i32 = i32(0)
@@ -1660,7 +1676,7 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
         cpy.PyMem_Free(heap_buf)
 
     if unlikely(l_obj.ob_item != NULL):
-        # Free-threaded CPython 3.14t allocates `ob_item` inside a `_PyListArray` header (+8 bytes) and frees it via
+        # Free-threaded CPython 3.15t allocates `ob_item` inside a `_PyListArray` header (+8 bytes) and frees it via
         # QSBR; let `PyList_Clear` decref elements and release the mutated array safely.
         cpy.PyList_Clear(lst)
         l_obj.ob_item = saved_items

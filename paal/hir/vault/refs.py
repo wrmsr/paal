@@ -23,11 +23,17 @@ import types
 import typing as ta
 import weakref
 
+from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
 from .keys import code_digest
 
 
 ##
+
+
+_OBJ = object_layout()
+_SMALL_INT_LO = -_OBJ.small_int_neg_count
+_SMALL_INT_HI = _OBJ.small_int_pos_count
 
 
 # Read class metadata through `type`'s own descriptors so custom metaclasses never run Python.
@@ -101,8 +107,10 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
         ('list', list),
         ('tuple', tuple),
         ('dict', dict),
+        ('frozendict', frozendict),
         ('set', set),
         ('frozenset', frozenset),
+        ('sentinel', sentinel),
         ('slice', slice),
         ('range', range),
         ('memoryview', memoryview),
@@ -489,7 +497,10 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         d = ctx.own_builtins if ref.from_builtins else ctx.own_globals
         if d is None or type(d) is not dict or ref.name not in d:
             raise ResolveError(f'own global {ref.name!r} missing')
-        return d[ref.name]
+        val = d[ref.name]
+        if type(val) is types.LazyImportType:
+            raise ResolveError(f'own global {ref.name!r} is a lazy import')
+        return val
 
     if isinstance(ref, ModuleRef):
         mod = sys.modules.get(ref.module)
@@ -513,7 +524,10 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         md = mod.__dict__
         if type(md) is not dict or ref.name not in md:
             raise ResolveError(f'module attr {ref.module}.{ref.name} missing')
-        return md[ref.name]
+        val = md[ref.name]
+        if type(val) is types.LazyImportType:
+            raise ResolveError(f'module attr {ref.module}.{ref.name} is a lazy import')
+        return val
 
     if isinstance(ref, QualnameRef):
         mod = sys.modules.get(ref.module)
@@ -524,12 +538,16 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         if type(md) is not dict or parts[0] not in md:
             raise ResolveError(f'qualname root {ref.module}.{parts[0]} missing')
         cur = md[parts[0]]
+        if type(cur) is types.LazyImportType:
+            raise ResolveError(f'qualname root {ref.module}.{parts[0]} is a lazy import')
         for part in parts[1:]:
             if issubclass(type(cur), type):
                 td = _safe_type_dict(ta.cast(type, cur))
                 if part not in td:
                     raise ResolveError(f'qualname part {part!r} missing on {ref.module}.{ref.qualname}')
                 cur = td[part]
+                if type(cur) is types.LazyImportType:
+                    raise ResolveError(f'qualname part {part!r} on {ref.module}.{ref.qualname} is a lazy import')
             else:
                 raise ResolveError(f'non-type intermediate in {ref.module}.{ref.qualname}')
 
@@ -542,7 +560,10 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
         td = _safe_type_dict(ta.cast(type, owner))
         if ref.attr not in td:
             raise ResolveError(f'attr {ref.attr!r} missing in type dict')
-        return _unwrap_descriptor(td[ref.attr], ref.unwrap)
+        val = td[ref.attr]
+        if type(val) is types.LazyImportType:
+            raise ResolveError(f'attr {ref.attr!r} in type dict is a lazy import')
+        return _unwrap_descriptor(val, ref.unwrap)
 
     if isinstance(ref, ObjTypeRef):
         return type(resolve_ref(ref.inner, ctx))
@@ -920,6 +941,8 @@ class RefSymbolizer:
                 return href
 
         tp = type(obj)
+        if tp is types.LazyImportType:
+            raise SymbolizeError('cannot symbolize LazyImportType')
 
         # 3. Modules
         if tp is types.ModuleType:
@@ -1019,7 +1042,7 @@ class RefSymbolizer:
 
         if tp is int:
             v = ta.cast(int, obj)
-            if -5 <= v <= 256:
+            if _SMALL_INT_LO <= v < _SMALL_INT_HI:
                 return PrimitiveRef('int', v)
             if allow_value:
                 return PrimitiveRef('int', v)

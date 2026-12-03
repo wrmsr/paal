@@ -1150,9 +1150,9 @@ class TestAttrSetting(unittest.TestCase):
         class C:
             pass
 
-        sentinel = object()
-        with attr_setting(C(), 'x', 2, default=sentinel) as orig:
-            self.assertIs(orig, sentinel)
+        sentinel_obj = object()
+        with attr_setting(C(), 'x', 2, default=sentinel_obj) as orig:
+            self.assertIs(orig, sentinel_obj)
 
     def test_restores_on_exception(self):
         class C:

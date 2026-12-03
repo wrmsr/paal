@@ -4,7 +4,7 @@
 
 ## Target Platform & CPython Pin
 
-- **CPython:** Free-threaded **3.14.10t** (`--disable-gil`) only — pinned to a single patch release and bumped deliberately. `PAAL_PY_VERSION` in `paal/_rt/python.hh` is the source of truth, verified at build time, module load time, and by `paal/tests/test_pin.py`.
+- **CPython:** Free-threaded **3.15.2t** (`--disable-gil`) only — pinned to a single patch release and bumped deliberately. `PAAL_PY_VERSION` in `paal/_rt/python.hh` is the source of truth, verified at build time, module load time, and by `paal/tests/test_pin.py`.
 - **Architectures & OS:** `amd64` (x86-64) and `arm64` (AArch64) on Linux and macOS (Darwin).
 
 ## Quick Start
@@ -61,14 +61,14 @@ paal.shutdown()
 
 Everything lives under the `paal/` package:
 
-- **`paal/hir/`** — The primary optimizing JIT engine (default). Lifts CPython 3.14 bytecode into a typed SSA graph with deopt frame states (`ir/`, `lifting/`), runs optimization passes (inlining, escape analysis / `VirtualRecord` & virtual container elimination, guard/refcount/box elimination, PICs, coroutine/generator specialization, `passes/`), profiles via tiered instrumentation (`profiling/`, `runtime/`), and lowers to MIR (`lowering/`).
+- **`paal/hir/`** — The primary optimizing JIT engine (default). Lifts CPython 3.15 bytecode into a typed SSA graph with deopt frame states (`ir/`, `lifting/`), runs optimization passes (inlining, escape analysis / `VirtualRecord` & virtual container elimination, guard/refcount/box elimination, PICs, coroutine/generator specialization, `passes/`), profiles via tiered instrumentation (`profiling/`, `runtime/`), and lowers to MIR (`lowering/`).
   - **`paal/hir/vault/`** — Opt-in persistent disk code cache (relocatable native artifacts, validation records, and profiles; off by default and never imported eagerly).
 - **`paal/llpy/`** — Low-level pure-Python AST → MIR intrinsic compiler and immortal native stub library (~269 stubs). Compiles type-checked Python functions into shared `CodeMemory` stubs or inline MIR directly, progressively shrinking C++ helper code in `paal/_rt/`.
 - **`paal/mir/`** — Target-independent MIR builder, nodes, peephole passes, text/worker stage, and backend driver (`backend.py`). Feeds structured records directly into `paal/qbe`'s builder and emits machine code straight through `paal/asm`'s direct emitters in-process (zero text round-trip on the normal path, while preserving byte-identical IL/asm text rendering and parsing for diagnostics, golden tests, and worker processes).
 - **`paal/qbe/`** — Pure-Python port of the QBE SSA compiler backend (instruction selection, register allocation, ABI lowering for `amd64` and `arm64`).
 - **`paal/asm/`** — Pure-Python `amd64`/`arm64` assembly toolbox: direct machine-code emission, disassembly, asm text parsing/rendering, and ELF/Mach-O object support.
 - **`paal/rote/`** — Independent template-style baseline engine that unrolls CPython's specializing interpreter caches directly (zero imports of `paal/hir`).
-- **`paal/cpy/`, `paal/bytecode/`, `paal/opinfo/`, `paal/pyops/`, `paal/sites/`** — CPython 3.14.10t ABI layout definitions, bytecode decoding, extracted opcode/specialization metadata, and site-planning utilities shared across engines.
+- **`paal/cpy/`, `paal/bytecode/`, `paal/opinfo/`, `paal/pyops/`, `paal/sites/`** — CPython 3.15.2t ABI layout definitions, bytecode decoding, extracted opcode/specialization metadata, and site-planning utilities shared across engines.
 - **`paal/viz/`** — Opt-in JIT introspection, event tracer, and static HTML report generator (`viz.html` / `viz.css` / `viz.js`).
 - **`paal/_rt/`** — Modular C++20 runtime extension compiled into a single `paal._rt` shared library (`setup.py` / `CMakeLists.txt`):
   - `rt.cc` / `rt.hh` — Module lifecycle, session install/uninstall, code-state & compile-queue Python API, diagnostics.
@@ -82,7 +82,7 @@ Everything lives under the `paal/` package:
 
 ### Reference Submodules (`ref/`)
 
-- `ref/cpython` (`v3.14.10`) — Pinned CPython source reference and input to `paal/pyops` / `make gen-opinfo`.
+- `ref/cpython` (`v3.15.2`) — Pinned CPython source reference and input to `paal/pyops` / `make gen-opinfo`.
 - `ref/qbe` — Original C QBE source that `paal/qbe` was ported from.
 - `ref/pyperformance` — Standard Python benchmark suite for comparative performance measurement.
 

@@ -2,12 +2,13 @@
 // plans. Each inspects CPython's internal type/dict structures, pins a type version tag before and after every lookup,
 // and returns the byte offsets / versions / values that generated code guards against.
 
+#include "python.hh"
+
 #include <stddef.h>
 #include <stdint.h>
 
 #include "helpers.hh"
 #include "plans.hh"
-#include "python.hh"
 #include "rt.hh"
 
 #include "internal/pycore_dict.h"
@@ -149,6 +150,7 @@ paal_member_slot_offset(
     if (!type_ok ||
             (writable_only && (dmem->flags & Py_READONLY)) ||
             (disallow_audit && (dmem->flags & Py_AUDIT_READ)) ||
+            (dmem->flags & (_Py_AFTER_ITEMS | Py_RELATIVE_OFFSET)) ||
             dmem->offset <= 0 ||
             !PyType_IsSubtype(type, member->d_common.d_type)) {
         return -1;

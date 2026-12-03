@@ -56,7 +56,8 @@ class CalleeFrame:
     # byte offset of the instruction following `instr` in this callee's code (for resuming in the interpreter after
     # an in-body call-out or nested splice returns); -1 where none is needed
     next_offset: int = -1
-    # whether an extra NULL is pushed after the call's result on resuming this frame (method-form LOAD_ATTR property)
+    # whether an extra NULL is pushed after the call's result on resuming this frame (method-form LOAD_ATTR property,
+    # or 3.15 2-slot GET_ITER leaf)
     push_null: bool = False
     # newly allocated instance for a constructor splice (outermost frame only): returned on normal interpreter finish
     # of `__init__` (which returns None) and closed on exception

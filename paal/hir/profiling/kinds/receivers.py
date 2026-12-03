@@ -52,7 +52,7 @@ class Receivers(Probe[Receiver]):
 
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
         name = instr.opinfo.name
-        if name in ('LOAD_ATTR', 'LOAD_SPECIAL', 'TO_BOOL', 'GET_YIELD_FROM_ITER'):
+        if name in ('LOAD_ATTR', 'LOAD_SPECIAL', 'TO_BOOL'):
             return (0,)
         if name == 'STORE_ATTR':
             return (1,)

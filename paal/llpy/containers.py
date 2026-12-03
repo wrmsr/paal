@@ -101,12 +101,12 @@ REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
+SENTINEL_TYPE_ADDR: int = OBJ.sentinel_type_addr
 
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
 STACKREF_NULL: int = OBJ.stackref_null
-STACKREF_TAG_BITS: int = OBJ.stackref_tag_bits
-STACKREF_TAG_DEFERRED: int = OBJ.stackref_tag_deferred
+STACKREF_TAG_REFCNT: int = OBJ.stackref_tag_refcnt
 
 LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG_BOTH_COMPACT_LIMIT // 2)
@@ -139,6 +139,8 @@ SMALL_INT_STRS_ITEMS_ADDR: int = id(_SMALL_INT_STRS) + OBJ.tuple_items_offset
 
 DICT_VALUES_ADDR: int = id(dict.values)
 DICT_ITEMS_ADDR: int = id(dict.items)
+FROZENDICT_VALUES_ADDR: int = id(frozendict.values)
+FROZENDICT_ITEMS_ADDR: int = id(frozendict.items)
 
 
 def _probe_dictiter_offsets() -> tuple[int, int, int, int]:
@@ -677,10 +679,15 @@ def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64, remaining: i64) -> ptr:
     d: ptr = stub_call(paal_sr_as_object_steal, dict_ref)
     it: ptr = NULL
-    if mode == i32(0):
+    is_frozen: bool_ = (mode & i32(4)) != i32(0)
+    real_mode: i32 = mode & i32(3)
+    if real_mode == i32(0):
         it = cpy.PyObject_GetIter(d)
     else:
-        view_fn: ptr = ptr(DICT_VALUES_ADDR) if mode == i32(1) else ptr(DICT_ITEMS_ADDR)
+        if is_frozen:
+            view_fn: ptr = ptr(FROZENDICT_VALUES_ADDR) if real_mode == i32(1) else ptr(FROZENDICT_ITEMS_ADDR)
+        else:
+            view_fn = ptr(DICT_VALUES_ADDR) if real_mode == i32(1) else ptr(DICT_ITEMS_ADDR)
         view: ptr = cpy.PyObject_CallOneArg(view_fn, d)
         if likely(view != NULL):
             it = cpy.PyObject_GetIter(view)
@@ -778,7 +785,7 @@ def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
 
     new_sr: sr = STACKREF_NULL
     if u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
-        new_sr = sr(u64(SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE) | u64(STACKREF_TAG_DEFERRED))
+        new_sr = sr(u64(SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE) | u64(STACKREF_TAG_REFCNT))
     else:
         boxed: ptr = box_int_freelist_inline(value, tstate, tid)
         if unlikely(boxed == NULL):
@@ -789,7 +796,7 @@ def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
         new_sr = sr_steal(boxed)
 
     store_sr(slot, new_sr)
-    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_BITS) == 0:
+    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_REFCNT) == 0:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
@@ -809,7 +816,7 @@ def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
             cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
 
     store_sr(slot, sr_steal(boxed))
-    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_BITS) == 0:
+    if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_REFCNT) == 0:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
@@ -819,7 +826,7 @@ def paal_close_slots(slots: ptr, n: i64) -> None:
     while i < n:
         ref: sr = load_sr(slots, i * 8)
         store_sr(slots, i * 8, STACKREF_NULL)
-        if ref != STACKREF_NULL and (u64(ref) & STACKREF_TAG_BITS) == 0:
+        if ref != STACKREF_NULL and (u64(ref) & STACKREF_TAG_REFCNT) == 0:
             stub_call(paal_sr_close, ref)
         i += 1
 
@@ -842,7 +849,7 @@ def box_float_freelist_inline(val: f64, tstate: ptr, tid: u64) -> ptr:
 
 @mir_inline
 def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
-    # Caller already handled CPython small ints [-5, 256] (so val != 0). Fast-path 1-digit ints |val| < 2**30.
+    # Caller already handled CPython small ints [-5, 1024] (so val != 0). Fast-path 1-digit ints |val| < 2**30.
     if unlikely(u64(val + 0x3FFFFFFF) > u64(0x7FFFFFFE)):
         return NULL
     fl: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
@@ -919,7 +926,7 @@ def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
 
 @mir_fn
 def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
-    if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_BITS) != 0:
+    if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_REFCNT) != 0:
         return 0
     obj: ptr = sr_as_obj_borrow(ref)
     o = PyObj(obj)
@@ -953,6 +960,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             COMPLEX_TYPE_ADDR,
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
+            SENTINEL_TYPE_ADDR,
     ):
         cpy.Py_DecRef(obj)
         return 0
@@ -1032,7 +1040,7 @@ def paal_unary_not(value: ptr) -> ptr:
 @mir_fn
 def paal_small_int(oparg: u32) -> sr:
     addr: u64 = u64(SMALL_INT_ZERO_ADDR) + u64(oparg) * u64(SMALL_INT_STRIDE)
-    return sr(addr | u64(STACKREF_TAG_DEFERRED))
+    return sr(addr | u64(STACKREF_TAG_REFCNT))
 
 
 @mir_fn

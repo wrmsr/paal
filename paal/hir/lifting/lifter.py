@@ -31,6 +31,7 @@ What the walk keeps true:
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
 import array as _array
+import opcode
 import sys
 import types
 import typing as ta
@@ -255,9 +256,11 @@ _IDENTITY_EQ_TYPES: tuple[type, ...] = (
     types.FunctionType,
     types.ModuleType,
     object,
+    sentinel,
 )
 
 _COMPACT_LIMIT = 1 << 59
+_EXACT_FLOAT_INT = 1 << 53
 
 # generic instructions that change what a local's slot holds, by the index in their oparg
 _SLOT_WRITERS = frozenset({
@@ -313,9 +316,12 @@ _COLD_HARMFUL_OPS = frozenset({
     'BUILD_MAP',
     'BUILD_SET',
 })
+_COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: ignore[attr-defined]  # noqa: SLF001
+
 _COLD_CONST_RET_PRE = frozenset({
     'LOAD_CONST',
     'LOAD_SMALL_INT',
+    'LOAD_COMMON_CONSTANT',
     'POP_TOP',
 })
 
@@ -340,7 +346,6 @@ _SPECULATED = frozenset({
     'BUILD_MAP',
     'LIST_EXTEND',
     'TO_BOOL',
-    'GET_YIELD_FROM_ITER',
     'UNARY_INVERT',
     'UNARY_NEGATIVE',
     'UNPACK_SEQUENCE',
@@ -454,7 +459,6 @@ class Lifter(Lifting):
         # Unescaped local functions created by MAKE_FUNCTION (+ optional SET_FUNCTION_ATTRIBUTE 8 closure)
         self._local_funcs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = {}
         self._local_genexprs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = {}
-        self._fresh_iters: dict[Value, Value] = {}
         self._range_args: dict[Value, tuple[Value, Value, Value]] = {}
 
         # the globals and builtins the code runs with, where there is one such pair to name: read at compile time
@@ -602,12 +606,6 @@ class Lifter(Lifting):
 
     def local_genexpr(self, val: Value) -> tuple[types.CodeType, tuple[Value, ...] | None] | None:
         return self._local_genexprs.get(val)
-
-    def fresh_iter_source(self, val: Value) -> Value | None:
-        return self._fresh_iters.get(val)
-
-    def note_fresh_iter(self, iter_val: Value, src_val: Value) -> None:
-        self._fresh_iters[iter_val] = src_val
 
     def range_args(self, val: Value) -> tuple[Value, Value, Value] | None:
         return self._range_args.get(val)
@@ -1052,9 +1050,9 @@ class Lifter(Lifting):
 
         exc_cls = AttributeError if exc_name == 'AttributeError' else KeyError
         globals_, builtins_ = check.not_none(self._dicts)
-        self._emit(GuardGlobal(
-            global_name=exc_name, obj=exc_cls, globals=globals_, builtins=builtins_, own=True,
-            state=state))
+        if exc_name in globals_ and type(globals_[exc_name]) is types.LazyImportType:
+            return None
+        resolved_globals: list[tuple[str, object]] = []
         for gname in info.globals_read:
             if gname in globals_:
                 gval = globals_[gname]
@@ -1065,6 +1063,14 @@ class Lifter(Lifting):
             else:
                 return None
 
+            if type(gval) is types.LazyImportType:
+                return None
+            resolved_globals.append((gname, gval))
+
+        self._emit(GuardGlobal(
+            global_name=exc_name, obj=exc_cls, globals=globals_, builtins=builtins_, own=True,
+            state=state))
+        for gname, gval in resolved_globals:
             self.pin(gval)
             self._emit(GuardGlobal(
                 global_name=gname, obj=gval, globals=globals_, builtins=builtins_, own=True,
@@ -1210,6 +1216,12 @@ class Lifter(Lifting):
         pname = prev.opinfo.name
         if pname == 'LOAD_SMALL_INT':
             return Rep.INT
+
+        if pname == 'LOAD_COMMON_CONSTANT':
+            c = _COMMON_CONSTANTS[prev.oparg]
+            if type(c) is int:
+                return Rep.INT
+            return None
 
         if pname == 'LOAD_CONST':
             c = self._code.co_consts[prev.oparg]
@@ -1382,7 +1394,7 @@ class Lifter(Lifting):
                 ctx.quiet,
                 ctx.parent_frame,
                 next_instr.resume_offset if next_instr is not None else -1,
-                False,
+                next_instr is not None and instr.opinfo.name == 'GET_ITER',
                 ctx.ctor_inst,
             )
             return dc.replace(ctx.call_state, drops=(*ctx.call_state.drops, *own), callee=callee)
@@ -1522,28 +1534,37 @@ class Lifter(Lifting):
         self._state.ints[v] = twin
         return twin
 
-    def _int_to_float(self, v: Value) -> Value:
+    def _int_to_float(self, v: Value, *, exact: bool = False, state: FrameState | None = None) -> Value:
         if isinstance(v, ConstInt):
+            if exact and abs(v.value) > _EXACT_FLOAT_INT:
+                return self._emit(IntToFloat(args=[v], exact=True, state=state))
             # (a float object to read the double out of: converted where the code runs, the back end would make
             # the constant a datum of its own - and the code has nowhere to keep one)
             obj = float(v.value)
             self._graph.pins.append(obj)
             return self._emit(ConstFloat(obj=obj))
 
-        return self._emit(IntToFloat(args=[v]))
+        return self._emit(IntToFloat(args=[v], exact=exact, state=state if exact else None))
 
-    def _float_of(self, entry: Entry, taken_for: type | None, state: FrameState) -> Value:
+    def _float_of(
+            self,
+            entry: Entry,
+            taken_for: type | None,
+            state: FrameState,
+            *,
+            exact: bool = False,
+    ) -> Value:
         v = entry.value
         if v.rep is Rep.FLOAT:
             return v
         if v.rep is Rep.INT:
-            return self._int_to_float(v)
+            return self._int_to_float(v, exact=exact, state=state)
         twin = self._state.floats.get(v)
         if twin is not None:
             return twin
 
-        if taken_for is int:  # (a mixed operation's int operand: exactly a double, in the compact range)
-            if isinstance(v, Const) and type(v.obj) is int:
+        if taken_for is int:  # (a mixed operation's int operand: exactly a double when |x| <= 2**53)
+            if isinstance(v, Const) and type(v.obj) is int and (not exact or abs(v.obj) <= _EXACT_FLOAT_INT):
                 try:
                     fobj = float(v.obj)
                 except OverflowError:
@@ -1552,7 +1573,7 @@ class Lifter(Lifting):
                     self._graph.pins.append(fobj)
                     return self._emit(ConstFloat(obj=fobj))
 
-            return self._int_to_float(self._int_of(entry, state))
+            return self._int_to_float(self._int_of(entry, state), exact=exact, state=state)
 
         if isinstance(v, Const) and type(v.obj) is float:
             twin = self._emit(ConstFloat(obj=v.obj))
@@ -1562,22 +1583,29 @@ class Lifter(Lifting):
         self._state.floats[v] = twin
         return twin
 
-    def _number_val(self, entry: Entry, known: type | None, state: FrameState) -> Value:
+    def _number_val(
+            self,
+            entry: Entry,
+            known: type | None,
+            state: FrameState,
+            *,
+            exact: bool = False,
+    ) -> Value:
         """Unbox an operand that may be either exact `float` or compact `int` into a `Rep.FLOAT`."""
 
         v = entry.value
         if v.rep is Rep.FLOAT:
             return v
         if v.rep is Rep.INT:
-            return self._int_to_float(v)
+            return self._int_to_float(v, exact=exact, state=state)
         if v in self._state.floats:
             return self._state.floats[v]
         if v in self._state.ints:
-            return self._int_to_float(self._state.ints[v])
+            return self._int_to_float(self._state.ints[v], exact=exact, state=state)
         if known is int:
-            return self._float_of(entry, int, state)
+            return self._float_of(entry, int, state, exact=exact)
         if known is float:
-            return self._float_of(entry, float, state)
+            return self._float_of(entry, float, state, exact=exact)
 
         if isinstance(v, Const):
             if type(v.obj) is float:
@@ -1585,7 +1613,7 @@ class Lifter(Lifting):
                 self._state.floats[v] = twin
                 return twin
 
-            if type(v.obj) is int:
+            if type(v.obj) is int and (not exact or abs(v.obj) <= _EXACT_FLOAT_INT):
                 try:
                     fobj = float(v.obj)
                 except OverflowError:
@@ -1754,7 +1782,7 @@ class Lifter(Lifting):
         # they are.
         self._emit(GuardNoFrameObject(state=self._frame_state(then, state)), block=block)
 
-    def _load_fast(self, index: int, *, borrow: bool, instr: DecodedInstr | None = None) -> None:
+    def _load_fast(self, index: int, *, borrow: bool, instr: DecodedInstr | None = None, guard: bool = True) -> None:
         st = self._state
         ctx = self._inline
         if ctx is not None:
@@ -1771,7 +1799,7 @@ class Lifter(Lifting):
 
             return
 
-        if st.needs_frame_guard and st.locals[index] is not None:
+        if guard and st.needs_frame_guard and st.locals[index] is not None:
             self._flush_frame_guard(check.not_none(instr))
         cur = st.locals[index]
         if is_pending(cur) and index in st.live:
@@ -1867,7 +1895,7 @@ class Lifter(Lifting):
         st.locals[index] = UNBOUND
         return True
 
-    def _store_fast(self, index: int, *, instr: DecodedInstr | None = None) -> Value | None:
+    def _store_fast(self, index: int, *, instr: DecodedInstr | None = None, guard: bool = True) -> Value | None:
         """
         Store the top of the stack to a local. The result is the reference the local held, where giving that up may
         run something: the caller's to release, when the instruction's stores are all made.
@@ -1875,7 +1903,7 @@ class Lifter(Lifting):
 
         st = self._state
         ctx = self._inline
-        if ctx is None and st.needs_frame_guard and st.droppable(st.locals[index]):
+        if guard and ctx is None and st.needs_frame_guard and st.droppable(st.locals[index]):
             self._flush_frame_guard(check.not_none(instr))
         entry = st.stack.pop()
         if any(e.local == index for e in st.stack):
@@ -2227,8 +2255,15 @@ class Lifter(Lifting):
             return
 
         elif {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
+            exact_div = op == 'div' and lt is int and rt is int
             result = self._emit(FloatBinary(
-                op=op, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)], state=state))
+                op=op,
+                args=[
+                    self._float_of(left, lt, state, exact=exact_div),
+                    self._float_of(right, rt, state, exact=exact_div),
+                ],
+                state=state,
+            ))
 
         elif op == 'add' and lt is str and rt is str and not self._observed and self._strs(left, right, state):
             res = self._emit(StrConcat(args=[left.value, right.value]))
@@ -2289,9 +2324,13 @@ class Lifter(Lifting):
                 )
         ):
             if op == 'div' or lt is float or rt is float:
+                exact_num = op == 'div'
                 result = self._emit(FloatBinary(
                     op=op,
-                    args=[self._number_val(left, lt, state), self._number_val(right, rt, state)],
+                    args=[
+                        self._number_val(left, lt, state, exact=exact_num),
+                        self._number_val(right, rt, state, exact=exact_num),
+                    ],
                     state=state,
                 ))
 
@@ -2634,7 +2673,12 @@ class Lifter(Lifting):
 
         elif cond is not None and {lt, rt} <= {int, float} and float in (lt, rt):
             result = self._emit(FloatCompare(
-                cond=cond, args=[self._float_of(left, lt, state), self._float_of(right, rt, state)]))
+                cond=cond,
+                args=[
+                    self._float_of(left, lt, state, exact=True),
+                    self._float_of(right, rt, state, exact=True),
+                ],
+            ))
 
         elif (
                 cond is not None and
@@ -2651,7 +2695,10 @@ class Lifter(Lifting):
         ):
             result = self._emit(FloatCompare(
                 cond=cond,
-                args=[self._number_val(left, lt, state), self._number_val(right, rt, state)],
+                args=[
+                    self._number_val(left, lt, state, exact=True),
+                    self._number_val(right, rt, state, exact=True),
+                ],
             ))
 
         elif cond in ('eq', 'ne') and lt is str and rt is str and self._strs(left, right, state):
@@ -2671,7 +2718,9 @@ class Lifter(Lifting):
 
         elif (
                 cond in ('eq', 'ne') and lt is not None and lt is rt and lt not in (int, float, str) and
-                getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__ and
+                (lt is sentinel or (
+                    getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__
+                )) and
                 left.value.rep is Rep.REF and left.local is None and
                 right.value.rep is Rep.REF and right.local is None and
                 not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
@@ -2878,13 +2927,13 @@ class Lifter(Lifting):
 
         elif name == 'LOAD_FAST_BORROW_LOAD_FAST_BORROW':
             self._guard_cached_locals(instr, arg >> 4, arg & 15)
-            self._load_fast(arg >> 4, borrow=True, instr=instr)
-            self._load_fast(arg & 15, borrow=True, instr=instr)
+            self._load_fast(arg >> 4, borrow=True, instr=instr, guard=False)
+            self._load_fast(arg & 15, borrow=True, instr=instr, guard=False)
 
         elif name == 'LOAD_FAST_LOAD_FAST':
             self._guard_cached_locals(instr, arg >> 4, arg & 15)
-            self._load_fast(arg >> 4, borrow=False, instr=instr)
-            self._load_fast(arg & 15, borrow=False, instr=instr)
+            self._load_fast(arg >> 4, borrow=False, instr=instr, guard=False)
+            self._load_fast(arg & 15, borrow=False, instr=instr, guard=False)
 
         elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear_in_body(arg):
             pass
@@ -2904,15 +2953,19 @@ class Lifter(Lifting):
                     st.droppable(st.locals[arg >> 4]) or st.droppable(st.locals[arg & 15])):
                 self._flush_frame_guard(instr)
 
-            self._release(instr, [self._store_fast(arg >> 4, instr=instr), self._store_fast(arg & 15, instr=instr)])
+            self._release(
+                instr,
+                [self._store_fast(arg >> 4, instr=instr, guard=False),
+                 self._store_fast(arg & 15, instr=instr, guard=False)],
+            )
 
         elif name == 'STORE_FAST_LOAD_FAST':
             if self._inline is None and st.needs_frame_guard and (
                     st.droppable(st.locals[arg >> 4]) or st.locals[arg & 15] is not None):
                 self._flush_frame_guard(instr)
 
-            old = self._store_fast(arg >> 4, instr=instr)
-            self._load_fast(arg & 15, borrow=False, instr=instr)
+            old = self._store_fast(arg >> 4, instr=instr, guard=False)
+            self._load_fast(arg & 15, borrow=False, instr=instr, guard=False)
             self._release(instr, [old])
 
         elif name == 'LOAD_CONST':
@@ -2921,6 +2974,10 @@ class Lifter(Lifting):
 
         elif name == 'LOAD_SMALL_INT':
             st.stack.append(Entry(self._emit(Const(obj=arg, type=int))))
+
+        elif name == 'LOAD_COMMON_CONSTANT':
+            obj = _COMMON_CONSTANTS[arg]
+            st.stack.append(Entry(self._emit(Const(obj=obj, type=type(obj)))))
 
         elif name == 'PUSH_NULL':
             st.stack.append(Entry(self._emit(Null())))
@@ -2948,7 +3005,12 @@ class Lifter(Lifting):
         elif name == 'LIST_EXTEND' and self._builtins.list_extend(instr):
             pass
 
-        elif name in ('POP_TOP', 'POP_ITER', 'END_FOR'):
+        elif name in ('POP_TOP', 'END_FOR'):
+            self._pop_top(instr)
+
+        elif name == 'POP_ITER':
+            # 3.15 POP_ITER (iter, index_or_null -- ): index_or_null is a tagged int or NULL (no refcount).
+            st.stack.pop()
             self._pop_top(instr)
 
         elif name == 'COPY':
@@ -3033,14 +3095,8 @@ class Lifter(Lifting):
             pass
 
         elif name == 'GET_ITER':
-            src_top = st.stack[-1].value if st.stack else None
             if not self._builtins.get_iter(instr):
                 self._as_itself(instr)
-            if self._inline is None and src_top is not None and st.stack:
-                self._fresh_iters[st.stack[-1].value] = src_top
-
-        elif name == 'GET_YIELD_FROM_ITER' and self._builtins.get_yield_from_iter(instr):
-            pass
 
         elif name == 'END_SEND' and self._end_send(instr):
             pass
@@ -3160,15 +3216,16 @@ class Lifter(Lifting):
         return False
 
     def _end_send(self, instr: DecodedInstr) -> bool:
-        """END_SEND (receiver, value -- value): close the finished sub-iterator and keep value on top."""
+        """END_SEND (receiver, index_or_null, value -- value): close the finished sub-iterator and keep value on top."""
 
         st = self._state
-        if len(st.stack) < 2:
+        if len(st.stack) < 3:
             return False
-        recv = st.stack[-2]
+        recv = st.stack[-3]
         if recv.value.rep is not Rep.REF or recv.local is not None:
             return False
         val = st.stack.pop()
+        st.stack.pop()
         st.stack.pop()
         st.stack.append(val)
         if recv.owned:
@@ -3542,7 +3599,10 @@ class Lifter(Lifting):
             return False
         name = self._code.co_names[instr.oparg >> 1]
         globals_, builtins_ = self._dicts
-        found = globals_.get(name, builtins_.get(name))
+        in_globals = name in globals_
+        found = globals_[name] if in_globals else builtins_.get(name)
+        if type(found) is types.LazyImportType:
+            return False
         if (
                 self._watched and
                 is_definition(found) and
@@ -3628,6 +3688,9 @@ class Lifter(Lifting):
             found = builtins_[name]
 
         else:
+            return False
+
+        if type(found) is types.LazyImportType:
             return False
 
         st = self._state
@@ -4118,23 +4181,28 @@ class Lifter(Lifting):
 
     def _await_target(self, block: DecodedBlock) -> str | None:
         """
-        Recognize an immediate `await <call>` tail (`CALL`/`CALL_KW`, `GET_AWAITABLE`, `LOAD_CONST None` ->
-        `SEND(end, yield)` -> `YIELD_VALUE 1` -> `JUMP_BACKWARD_NO_INTERRUPT(send)` with `end` starting at
-        `END_SEND`). Returns `end_label` so a direct-awaited coroutine can skip coroutine allocation and `SEND`.
+        Recognize an immediate `await <call>` tail (`CALL`/`CALL_KW`, `GET_AWAITABLE`, `PUSH_NULL`,
+        `LOAD_COMMON_CONSTANT None` / `LOAD_CONST None` -> `SEND(end, yield)` -> `YIELD_VALUE 1` ->
+        `JUMP_BACKWARD_NO_INTERRUPT(send)` with `end` starting at `END_SEND`). Returns `end_label` so a
+        direct-awaited coroutine can skip coroutine allocation and `SEND`.
         """
 
         if self._inline is not None or self._recorder is not None or self._observed:
             return None
         instrs = block.instrs
-        if len(instrs) < 3 or len(block.successors) != 1 or instrs[-1].opinfo.control != 'next':
+        if len(instrs) < 4 or len(block.successors) != 1 or instrs[-1].opinfo.control != 'next':
             return None
-        call_ins, await_ins, none_ins = instrs[-3], instrs[-2], instrs[-1]
+        call_ins, await_ins, null_ins, none_ins = instrs[-4], instrs[-3], instrs[-2], instrs[-1]
+        none_ok = (
+            (none_ins.opinfo.name == 'LOAD_COMMON_CONSTANT' and _COMMON_CONSTANTS[none_ins.oparg] is None) or
+            (none_ins.opinfo.name == 'LOAD_CONST' and self._code.co_consts[none_ins.oparg] is None)
+        )
         if (
                 call_ins.opinfo.name not in ('CALL', 'CALL_KW') or
                 await_ins.opinfo.name != 'GET_AWAITABLE' or
                 await_ins.oparg not in (0, 1, 2) or
-                none_ins.opinfo.name != 'LOAD_CONST' or
-                self._code.co_consts[none_ins.oparg] is not None
+                null_ins.opinfo.name != 'PUSH_NULL' or
+                not none_ok
         ):
             return None
 
@@ -4175,9 +4243,9 @@ class Lifter(Lifting):
 
     def _any_all_genexpr_target(self, block: DecodedBlock) -> tuple[object, str, str] | None:
         """
-        Recognize CPython 3.14's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` loop immediately following
-        `CALL 0` at the end of `block`:
-            CALL 0 -> for_blk(FOR_ITER -> ex_lbl, body_lbl)
+        Recognize CPython 3.15's bytecode-inlined `any(<genexpr>)` / `all(<genexpr>)` loop immediately following
+        `CALL 0; PUSH_NULL` at the end of `block`:
+            CALL 0, PUSH_NULL -> for_blk(FOR_ITER -> ex_lbl, body_lbl)
             body_lbl: TO_BOOL, POP_JUMP_IF_{TRUE|FALSE}(short_lbl, back_lbl)
             back_lbl: JUMP_BACKWARD -> for_blk
         Returns `(any|all, ex_lbl, short_lbl)` when matched and `for_blk` is only entered from `block` + `back_lbl`.
@@ -4185,7 +4253,11 @@ class Lifter(Lifting):
 
         if self._inline is not None or self._recorder is not None or self._observed:
             return None
-        if not block.instrs or block.instrs[-1].opinfo.name != 'CALL' or block.instrs[-1].oparg != 0:
+        if (
+                len(block.instrs) < 2 or
+                block.instrs[-2].opinfo.name != 'CALL' or block.instrs[-2].oparg != 0 or
+                block.instrs[-1].opinfo.name != 'PUSH_NULL'
+        ):
             return None
         if len(block.successors) != 1 or block.instrs[-1].opinfo.control != 'next':
             return None
@@ -4242,12 +4314,12 @@ class Lifter(Lifting):
             return
 
         if (end_lbl := self._await_target(block)) is not None:
-            for instr in block.instrs[:-3]:
+            for instr in block.instrs[:-4]:
                 self._instr(instr)
             self._await_end = self._by_label[end_lbl].instrs[0]
             self._await_done = False
             try:
-                self._instr(block.instrs[-3])
+                self._instr(block.instrs[-4])
             finally:
                 self._await_end = None
 
@@ -4256,17 +4328,19 @@ class Lifter(Lifting):
                 self._cur.term = Jump(target=self._edge(self._cur, end_lbl, self._state, two_way=False))
                 return
 
+            self._instr(block.instrs[-3])
             self._instr(block.instrs[-2])
             self._instr(block.instrs[-1])
             self._cur.term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
             return
 
         if (aa_info := self._any_all_genexpr_target(block)) is not None:
-            for ins in block.instrs[:-1]:
+            for ins in block.instrs[:-2]:
                 self._instr(ins)
             aa_reducer, aa_ex_lbl, aa_short_lbl = aa_info
-            if self._inliner.try_fuse_any_all_genexpr(block.instrs[-1], aa_reducer, aa_ex_lbl, aa_short_lbl):
+            if self._inliner.try_fuse_any_all_genexpr(block.instrs[-2], aa_reducer, aa_ex_lbl, aa_short_lbl):
                 return
+            self._instr(block.instrs[-2])
             self._instr(block.instrs[-1])
             self._cur.term = Jump(target=self._edge(self._cur, block.successors[0], self._state, two_way=False))
             return
@@ -4602,6 +4676,19 @@ class Lifter(Lifting):
         entry.term = Jump(target=self._edge(entry, label, state, two_way=False))
         return entry
 
+    def is_static_null(self, v: Value) -> bool:
+        """
+        Whether `v` is guaranteed to remain `Null` across loop iterations. In a generator (`self._resumed`), a
+        `YIELD_VALUE` resume point added after lifting `FOR_ITER` can re-enter the loop with a CPython virtual
+        iterator's tagged int in `stack[-1]`, so a loop-header `Phi` is only statically `Null` when `not self._resumed`.
+        """
+
+        if isinstance(v, Null):
+            return True
+        if self._resumed and self._inline is None:
+            return False
+        return isinstance(v, Phi) and bool(v.incoming) and all(isinstance(x, Null) for x in v.incoming)
+
     def _send(self, block: DecodedBlock, last: DecodedInstr) -> Term:
         # (the receiver's code is Python: it runs with nothing pending, and each way out asks after the frame)
         self._materialize_locals()
@@ -4611,12 +4698,16 @@ class Lifter(Lifting):
         source = self._cur
         state = self._frame_state(last)
         finished_label, yielded_label = block.successors
+        idx_mut = len(st.stack) >= 2 and not self.is_static_null(st.stack[-2].value)
         ways: list[Block] = []
         for label, note in ((finished_label, 'send finished'), (yielded_label, 'send yielded')):
             after = st.copy()
             edge = self._graph.new_block(note)
             edge.preds = [source]
             edge.loop = source.loop
+            # 3.15 SEND may mutate the virtual-iterator index slot in place; reload if not statically Null.
+            if idx_mut:
+                after.stack[-2] = Entry(self._emit(LoadStack(depth=len(st.stack) - 2), block=edge), owned=True)
             # the value sent has been given up; what came back is in its place
             after.stack[-1] = Entry(self._emit(LoadStack(depth=len(st.stack) - 1), block=edge), owned=True)
             self._ran_python(self._by_label[label].instrs[0], block=edge, state=after)
@@ -4637,11 +4728,16 @@ class Lifter(Lifting):
         source = self._cur
         state = self._frame_state(last)
         exhausted_label, body_label = block.successors
+        # 3.15 FOR_ITER may mutate the virtual-iterator index slot (stack[-1]) in place; reload when not statically
+        # Null so SSA never aliases the pre-step tagged index with the post-step tagged index.
+        idx_mut = bool(st.stack) and not self.is_static_null(st.stack[-1].value)
         # each way out through a block of its own; the item the body's way leaves on the frame is picked up in its
         body_state = st.copy()
         body_edge = self._graph.new_block('for body')
         body_edge.preds = [source]
         body_edge.loop = source.loop
+        if idx_mut:
+            body_state.stack[-1] = Entry(self._emit(LoadStack(depth=len(st.stack) - 1), block=body_edge), owned=True)
         body_state.stack.append(Entry(self._emit(LoadStack(depth=len(st.stack)), block=body_edge), owned=True))
         if self._observed:
             self._forget(block=body_edge, state=body_state)
@@ -4649,6 +4745,9 @@ class Lifter(Lifting):
         exhausted_edge = self._graph.new_block('for exhausted')
         exhausted_edge.preds = [source]
         exhausted_state = st.copy()
+        if idx_mut:
+            exhausted_state.stack[-1] = Entry(
+                self._emit(LoadStack(depth=len(st.stack) - 1), block=exhausted_edge), owned=True)
         if self._observed:
             self._forget(block=exhausted_edge, state=exhausted_state)
         exhausted_edge.term = Jump(target=self._edge(exhausted_edge, exhausted_label, exhausted_state, two_way=False))
@@ -4669,8 +4768,8 @@ class Lifter(Lifting):
         costs time and nothing else: the lowering asks the iterator itself.)
         """
 
-        if self._state.stack:
-            top_v = self._state.stack[-1].value
+        if len(self._state.stack) >= 2:
+            top_v = self._state.stack[-2].value
             if isinstance(top_v, CallKnown) and top_v.is_generator:
                 return 'generator'
             if isinstance(top_v, Call) and not isinstance(top_v, (CallC, CallBuiltin)):

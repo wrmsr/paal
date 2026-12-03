@@ -231,7 +231,6 @@ _RECEIVER_MISS_OPS = frozenset({
     'STORE_ATTR',
     'LOAD_SPECIAL',
     'TO_BOOL',
-    'GET_YIELD_FROM_ITER',
 })
 _OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
     'BINARY_OP': 2,
@@ -378,6 +377,7 @@ class Lowerer(Emitter):
         self._callee_home: Temp | None = None
         self._resumed_home: Temp | None = None
         self._iter_home: Temp | None = None
+        self._iter_idx_home: Temp | None = None
         self._pads: dict[tuple[int, int, int, int, bool, bool], str] = {}
         self._pad_specs: list[_Pad] = []
         self._vti_err_tramps: list[tuple[str, tuple[VirtualTupleIter, ...], str]] = []
@@ -533,8 +533,8 @@ class Lowerer(Emitter):
                 return True
 
             if isinstance(t, ForIter):
-                if t.state.stack and isinstance(
-                        t.state.stack[-1].value,
+                if len(t.state.stack) >= 2 and isinstance(
+                        t.state.stack[-2].value,
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter)):
                     return False
 
@@ -625,8 +625,8 @@ class Lowerer(Emitter):
         for b in order:
             after = reach_after[b]
             if after and isinstance(b.term, ForIter) and not (
-                    b.term.state.stack and isinstance(
-                        b.term.state.stack[-1].value,
+                    len(b.term.state.stack) >= 2 and isinstance(
+                        b.term.state.stack[-2].value,
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter))):
                 cold_for_iter.add(b)
 
@@ -765,6 +765,10 @@ class Lowerer(Emitter):
     @property
     def iter_home(self) -> Temp | None:
         return self._iter_home
+
+    @property
+    def iter_idx_home(self) -> Temp | None:
+        return self._iter_idx_home
 
     def label(self, block: Block) -> str:
         return self._label(block)
@@ -1109,6 +1113,21 @@ class Lowerer(Emitter):
                     b.block(skip_mat, cold=True)
                     continue
 
+                if (
+                        isinstance(vsi, VirtualSeqIter) and
+                        not vsi.reverse and
+                        depth + 1 < len(stack) and
+                        isinstance(stack[depth + 1].value, Null)
+                ):
+                    # 3.15 zero-allocation 2-slot virtual iterator deopt: (seq, TagInt(idx)).
+                    b.store(self._val(vsi.args[0]), self._slot(self._nlp + depth), ty=Ty.L)
+                    b.store(
+                        b.or_(b.shl(idx, _OBJ.stackref_int_shift), _OBJ.stackref_int_tag),
+                        self._slot(self._nlp + depth + 1),
+                        ty=Ty.L,
+                    )
+                    continue
+
                 if isinstance(vsi, VirtualEnumIter):
                     helper_name = 'paal_make_enum_iter_steal'
 
@@ -1135,7 +1154,7 @@ class Lowerer(Emitter):
                 rem = b.load(self._vdict_rem[vdi], ty=Ty.L)
                 it = check.not_none(b.call(
                     self.helper('paal_make_dict_iter_steal'),
-                    [(Ty.L, self._val(vdi.args[0])), (Ty.W, MirConst(vdi.mode)),
+                    [(Ty.L, self._val(vdi.args[0])), (Ty.W, MirConst(vdi.mode | (4 if vdi.frozen else 0))),
                      (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
                     ty=Ty.L,
                 ))
@@ -1446,7 +1465,7 @@ class Lowerer(Emitter):
         b.jnz(b.cmp('cultl', b.sub(raw, _SMALL_INT_LO), _SMALL_INT_COUNT, ty=Ty.W), fast, non_small)
         b.block(fast, cold=cold)
         addr = b.add(_SMALL_INT_ZERO, b.mul(raw, _SMALL_INT_STRIDE))
-        r_fast = b.or_(addr, _OBJ.stackref_tag_deferred)
+        r_fast = b.or_(addr, _OBJ.stackref_tag_refcnt)
         b.jmp(done)
         b.block(non_small, cold=True)
         if not cold:
@@ -1495,7 +1514,7 @@ class Lowerer(Emitter):
         b = self._b
         norm = b.cmp('cnew', flag, 0, ty=Ty.L)
         addr = b.add(_PY_FALSE_ADDR, b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
-        return b.or_(addr, _OBJ.stackref_tag_deferred)
+        return b.or_(addr, _OBJ.stackref_tag_refcnt)
 
     def _materialize_virtual(
             self,
@@ -2297,11 +2316,20 @@ class Lowerer(Emitter):
         elif isinstance(op, IntToFloat):
             arg = op.args[0]
             if isinstance(arg, ConstInt):
+                if op.exact and abs(arg.value) > (1 << 53):
+                    b.jmp(self._leave(check.not_none(op.state)))
+                    b.block(self._cont())
                 fobj = float(arg.value)
                 self._graph.pins.append(fobj)
                 out = b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
             else:
-                out = b.sltof(self._val(arg))
+                val = self._val(arg)
+                if op.exact:
+                    ok = self._cont()
+                    miss = self._leave(check.not_none(op.state))
+                    b.jnz(b.cmp('cultl', b.add(val, 1 << 53), (1 << 54) + 1, ty=Ty.W), ok, miss)
+                    b.block(ok)
+                out = b.sltof(val)
 
         elif isinstance(op, FloatToInt):
             miss = self._leave(check.not_none(op.state))
@@ -2626,7 +2654,7 @@ class Lowerer(Emitter):
                 b.jnz_nonnull(monitoring, watched_lbl, quiet)
                 b.block(watched_lbl, cold=True)
                 tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-                any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L))
+                any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
                 self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
                 b.jmp(quiet)
                 b.block(quiet)
@@ -2667,7 +2695,7 @@ class Lowerer(Emitter):
             b.jnz_nonnull(monitoring, watched, quiet)
             b.block(watched, cold=True)
             tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-            any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 3), ty=Ty.L))
+            any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
             self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
             b.jmp(quiet)
             b.block(quiet)
@@ -3253,6 +3281,8 @@ class Lowerer(Emitter):
                 ip = b.load(b.add(b.frame, _OBJ.frame_instr_ptr_offset), ty=Ty.L)
                 at = b.sub(ip, b.bytecode)
                 ways = [*((r.offset, r.block) for r in term.resumes), (term.start_offset, term.start)]
+                if term.start_offset > 0:
+                    ways.append((0, term.start))
                 for offset, target in ways:
                     other = self._cont()
                     b.jnz(b.cmp('ceql', at, offset, ty=Ty.W), self._label(target), other)
@@ -3285,8 +3315,11 @@ class Lowerer(Emitter):
             if term.state.callee is not None:
                 self._resuming.for_iter_callee(term)
 
-            elif term.state.stack and isinstance(term.state.stack[-1].value, (VirtualSeqIter, VirtualEnumIter)):
-                vsi = term.state.stack[-1].value
+            elif (
+                    len(term.state.stack) >= 2 and
+                    isinstance(term.state.stack[-2].value, (VirtualSeqIter, VirtualEnumIter))
+            ):
+                vsi = term.state.stack[-2].value
                 self._note(term.instr)
                 for_iter_virtual(
                     self,
@@ -3301,8 +3334,8 @@ class Lowerer(Emitter):
                     end_home=self._viter_end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
                 )
 
-            elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualTupleIter):
-                vti = term.state.stack[-1].value
+            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualTupleIter):
+                vti = term.state.stack[-2].value
                 self._note(term.instr)
                 for_iter_virtual_tuple(
                     self,
@@ -3314,8 +3347,8 @@ class Lowerer(Emitter):
                     reverse=vti.reverse,
                 )
 
-            elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualRangeIter):
-                vri = term.state.stack[-1].value
+            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualRangeIter):
+                vri = term.state.stack[-2].value
                 self._note(term.instr)
                 step_val: MirValue = (
                     MirConst(vri.args[2].value)
@@ -3332,8 +3365,8 @@ class Lowerer(Emitter):
                     self._label(term.exhausted),
                 )
 
-            elif term.state.stack and isinstance(term.state.stack[-1].value, VirtualDictIter):
-                vdi = term.state.stack[-1].value
+            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualDictIter):
+                vdi = term.state.stack[-2].value
                 self._note(term.instr)
                 for_iter_virtual_dict(
                     self,
@@ -3347,6 +3380,7 @@ class Lowerer(Emitter):
                     self._label(term.body),
                     self._label(term.exhausted),
                     self._leave(term.state),
+                    frozen=vdi.frozen,
                 )
 
             else:
@@ -3493,6 +3527,7 @@ class Lowerer(Emitter):
         ]
         if any(isinstance(block.term, ForIter) and block.term.state.callee is not None for block in order):
             self._iter_home = b.alloc8(8)
+            self._iter_idx_home = b.alloc8(8)
 
         if self._fl is None and any(
                 (op.state is not None and op.state.callee is None)

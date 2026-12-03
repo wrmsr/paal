@@ -962,9 +962,9 @@ class EscapeAnalysis(Pass):
                 hdr_ok = (
                     (
                         isinstance(lhdr.term, ForIter) and lhdr.term.state.callee is None and
-                        bool(lhdr.term.state.stack) and
+                        len(lhdr.term.state.stack) >= 2 and
                         isinstance(
-                            lhdr.term.state.stack[-1].value,
+                            lhdr.term.state.stack[-2].value,
                             (VirtualSeqIter, VirtualRangeIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
                         )
                     ) or (
@@ -3253,12 +3253,18 @@ class EscapeAnalysis(Pass):
         seq = gi.args[0]
         seq_immortal = isinstance(seq, Const) and _is_immortal(seq.obj)
 
-        # Check if an immediately-following single-arg non-observed Close(seq)/Release(seq) lets us steal `seq`.
+        # Check if an immediately-following single-arg non-observed Close(seq)/Release(seq) lets us steal `seq`
+        # (skipping the 2nd-slot `Null()` emitted by 3.15 `GET_ITER` when still adjacent).
         steal_next: Op | None = None
-        if i_def + 1 < len(def_block.ops):
-            nxt = def_block.ops[i_def + 1]
+        steal_idx = -1
+        k_st = i_def + 1
+        if k_st < len(def_block.ops) and isinstance(def_block.ops[k_st], Null):
+            k_st += 1
+        if k_st < len(def_block.ops):
+            nxt = def_block.ops[k_st]
             if _is_single_kill(nxt, seq):
                 steal_next = nxt
+                steal_idx = k_st
 
         # Validate every single use of `gi` across the entire reachable graph.
         has_for_iter = False
@@ -3362,7 +3368,7 @@ class EscapeAnalysis(Pass):
                         instrs.append(term.instr)
                     if _has_deeper_handler(d, instrs):
                         return False
-                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
                         has_for_iter = True
 
                 state_holders.append(term)
@@ -3376,7 +3382,7 @@ class EscapeAnalysis(Pass):
         # 1. Obtain owned `seq_own` (stealing from `steal_next` if present, else emitting `Dup(seq)`).
         if steal_next is not None:
             seq_own = seq
-            del def_block.ops[i_def + 1]
+            del def_block.ops[steal_idx]
             vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=gi.kind, args=[seq_own])))
             def_block.ops[i_def] = vsi
         else:
@@ -3497,7 +3503,7 @@ class EscapeAnalysis(Pass):
                 b for b in order
                 if (
                     isinstance(b.term, ForIter) and b.term.state.callee is None and
-                    b.term.state.stack and b.term.state.stack[-1].value is vsi
+                    len(b.term.state.stack) >= 2 and b.term.state.stack[-2].value is vsi
                 )
             ]
             if len(headers) != 1:
@@ -3610,9 +3616,9 @@ class EscapeAnalysis(Pass):
                 elif isinstance(term, ForIter):
                     if b is not header:
                         it_ok = (
-                            term.state.callee is None and bool(term.state.stack) and
+                            term.state.callee is None and len(term.state.stack) >= 2 and
                             isinstance(
-                                term.state.stack[-1].value,
+                                term.state.stack[-2].value,
                                 (VirtualSeqIter, VirtualRangeIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
                             )
                         )
@@ -3984,7 +3990,7 @@ class EscapeAnalysis(Pass):
                         instrs.append(term.instr)
                     if _has_deeper_handler(d, instrs):
                         return False
-                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
                         for_iters.append(term)
 
                 state_holders.append(term)
@@ -4110,12 +4116,15 @@ class EscapeAnalysis(Pass):
         dict views, `dict_*iterator` objects, and per-iteration `(k, v)` 2-tuple allocations.
         """
 
-        dict_view_modes: dict[object, tuple[int, type]] = {
-            dict.keys: (0, type({}.keys())),
-            dict.values: (1, type({}.values())),
-            dict.items: (2, type({}.items())),
+        dict_view_modes: dict[object, tuple[int, type, bool]] = {
+            dict.keys: (0, type({}.keys()), False),
+            dict.values: (1, type({}.values()), False),
+            dict.items: (2, type({}.items()), False),
+            frozendict.keys: (0, type({}.keys()), True),
+            frozendict.values: (1, type({}.values()), True),
+            frozendict.items: (2, type({}.items()), True),
         }
-        view_cands: list[tuple[Block, CallC, int, type]] = [
+        view_cands: list[tuple[Block, CallC, int, type, bool]] = [
             (b, op, *dict_view_modes[op.args[0].obj])
             for b in order
             for op in b.ops
@@ -4125,15 +4134,17 @@ class EscapeAnalysis(Pass):
             )
         ]
         changed = False
-        for def_block, call_op, mode, view_cls in view_cands:
-            if EscapeAnalysis._try_virtualize_dict_view_iter(graph, order, def_block, call_op, mode, view_cls):
+        for def_block, call_op, mode, view_cls, frozen in view_cands:
+            if EscapeAnalysis._try_virtualize_dict_view_iter(
+                    graph, order, def_block, call_op, mode, view_cls, frozen=frozen,
+            ):
                 changed = True
 
         key_cands: list[tuple[Block, GetIter]] = [
             (b, op)
             for b in order
             for op in b.ops
-            if isinstance(op, GetIter) and op.kind is dict
+            if isinstance(op, GetIter) and op.kind in (dict, frozendict)
         ]
         for def_block, gi in key_cands:
             if EscapeAnalysis._try_virtualize_dict_iter(graph, order, def_block, gi):
@@ -4241,7 +4252,7 @@ class EscapeAnalysis(Pass):
                         instrs.append(term.instr)
                     if _has_deeper_handler(d, instrs):
                         return None
-                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
                         for_iters.append(term)
 
                 state_holders.append(term)
@@ -4263,25 +4274,34 @@ class EscapeAnalysis(Pass):
         if d_val.rep is not Rep.REF or isinstance(d_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         steal_next: Op | None = None
-        if i_def + 1 < len(def_block.ops) and _is_single_kill(def_block.ops[i_def + 1], d_val):
-            steal_next = def_block.ops[i_def + 1]
+        null_op: Op | None = None
+        k_st = i_def + 1
+        if k_st < len(def_block.ops) and isinstance(def_block.ops[k_st], Null):
+            null_op = def_block.ops[k_st]
+            k_st += 1
+        if k_st < len(def_block.ops) and _is_single_kill(def_block.ops[k_st], d_val):
+            steal_next = def_block.ops[k_st]
         skip_ops: set[Op] = {steal_next} if steal_next is not None else set()
         checked = EscapeAnalysis._check_dict_iter_uses(order, gi, skip_ops)
         if checked is None:
             return False
         _, arg_kill_ops, state_holders = checked
         insert_ops: list[Op] = []
+        frozen = gi.kind is frozendict
         if steal_next is not None:
             d_own: Value = d_val
-            end_del = i_def + 2
+            end_del = k_st + 1
         else:
-            dup_op = ta.cast(Op, graph.add(Dup(args=[d_val], type=dict)))
+            dup_op = ta.cast(Op, graph.add(Dup(args=[d_val], type=frozendict if frozen else dict)))
             d_own = dup_op
             insert_ops.append(dup_op)
             end_del = i_def + 1
+            null_op = None
 
-        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=0, args=[d_own])))
+        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=0, frozen=frozen, args=[d_own])))
         insert_ops.append(vdi)
+        if null_op is not None:
+            insert_ops.append(null_op)
         def_block.ops[i_def:end_del] = insert_ops
         for kop in arg_kill_ops:
             kop.args = [d_own if a is gi else a for a in kop.args]
@@ -4300,6 +4320,8 @@ class EscapeAnalysis(Pass):
             call_op: CallC,
             mode: int,
             view_cls: type,
+            *,
+            frozen: bool = False,
     ) -> bool:
         try:
             i_call = def_block.ops.index(call_op)
@@ -4325,6 +4347,8 @@ class EscapeAnalysis(Pass):
             return False
         del_ops.add(gi)
         k += 1
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], Null):
+            k += 1
         if k < len(def_block.ops) and _is_single_kill(def_block.ops[k], call_op):
             del_ops.add(def_block.ops[k])
 
@@ -4413,8 +4437,8 @@ class EscapeAnalysis(Pass):
                 body_plans.append((body, pair_op, to_del, ti0, ti1))
 
         # Commit rewrite:
-        d_own = ta.cast(Op, graph.add(Dup(args=[d_val], type=dict)))
-        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=mode, args=[d_own])))
+        d_own = ta.cast(Op, graph.add(Dup(args=[d_val], type=frozendict if frozen else dict)))
+        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=mode, frozen=frozen, args=[d_own])))
         new_def_ops: list[Op] = []
         for op in def_block.ops:
             if op is call_op:
@@ -4524,10 +4548,14 @@ class EscapeAnalysis(Pass):
         if not (isinstance(gi, GetIter) and gi.kind is range and gi.args[0] is call_op):
             return False
         k += 1
+        null_op: Op | None = None
+        if k < len(def_block.ops) and isinstance(def_block.ops[k], Null):
+            null_op = def_block.ops[k]
+            k += 1
         if k >= len(def_block.ops) or not _is_single_kill(def_block.ops[k], call_op):
             return False
         end_del = k + 1
-        replaced_ops = set(def_block.ops[i_def:end_del])
+        replaced_ops = {op for op in def_block.ops[i_def:end_del] if op is not null_op}
 
         # Verify `call_op` (the range object) has ZERO uses outside `replaced_ops`, and validate every use of `gi`.
         for_iters: list[ForIter] = []
@@ -4629,7 +4657,7 @@ class EscapeAnalysis(Pass):
                         instrs.append(term.instr)
                     if _has_deeper_handler(d, instrs):
                         return False
-                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
                         for_iters.append(term)
 
                 state_holders.append(term)
@@ -4694,6 +4722,8 @@ class EscapeAnalysis(Pass):
             state=None if const_nonzero_step else st_call,
         )))
         insert_ops.append(vri)
+        if null_op is not None:
+            insert_ops.append(null_op)
         for ent in arg_ents:
             if ent.owned and not (isinstance(ent.value, Const) and _is_immortal(ent.value.obj)):
                 insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
@@ -4906,7 +4936,7 @@ class EscapeAnalysis(Pass):
                         instrs.append(term.instr)
                     if _has_deeper_handler(d, instrs):
                         return False
-                    if isinstance(term, ForIter) and d == len(st.stack) - 1:
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
                         has_for_iter = True
 
                 state_holders.append(term)

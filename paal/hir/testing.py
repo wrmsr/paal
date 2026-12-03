@@ -76,7 +76,7 @@ def drive(
         argsets: ta.Sequence[Args],
         *,
         rounds: int = 400,
-        until: ta.Callable[..., ta.Any] | None = None,
+        until: ta.Any = None,
 ) -> ta.Mapping[str, ta.Any]:
     """
     Call `fn` over `argsets` (in an hir session) until the code this engine makes from its profile - for it, or

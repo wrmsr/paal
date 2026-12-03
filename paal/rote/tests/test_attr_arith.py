@@ -60,9 +60,9 @@ def test_int_and_float_arithmetic() -> None:
     if not native_backend():
         return
     f = _fresh('def f(a, b):\n    return a + b, a - b, a * b\n', 'f')
-    check(f, [(1, 2), (10**30, 7), (-5, 5)],
+    check(f, [(1, 2), (100, 7), (-5, 5)],
           expect_forms={'BINARY_OP_ADD_INT', 'BINARY_OP_SUBTRACT_INT', 'BINARY_OP_MULTIPLY_INT'},
-          then=[(1.5, 2), ('a', 'b'), (None, 1), (True, 2)])
+          then=[(10**30, 7), (1.5, 2), ('a', 'b'), (None, 1), (True, 2)])
     g = _fresh('def g(a, b):\n    return a + b, a - b, a * b\n', 'g')
     check(g, [(1.5, 2.25), (1e308, 1e308), (float('nan'), 0.0)],
           expect_forms={'BINARY_OP_ADD_FLOAT', 'BINARY_OP_SUBTRACT_FLOAT', 'BINARY_OP_MULTIPLY_FLOAT'},

@@ -79,6 +79,7 @@ TRUTHS: frozenset[type] = frozenset({
     bytes,
     bytearray,
     dict,
+    frozendict,
     set,
     frozenset,
     collections.deque,
@@ -98,6 +99,7 @@ _PURE_KEYS: frozenset[type] = frozenset({
     type,
     bool,
     type(None),
+    sentinel,
 })
 
 
@@ -150,6 +152,7 @@ _ALWAYS_TRUE_STATIC: frozenset[type] = frozenset({
     types.ModuleType,
     io.StringIO,
     io.BytesIO,
+    sentinel,
 })
 
 
@@ -191,6 +194,7 @@ _PURE_ITERS: frozenset[type] = frozenset({
     tuple,
     range,
     dict,
+    frozendict,
     str,
     bytes,
     bytearray,
@@ -222,6 +226,7 @@ _ITER_TYPES: dict[type, type] = {
     tuple: _TUPLE_ITER_TYPE,
     range: _RANGE_ITER_TYPE,
     dict: _DICT_KEYITER_TYPE,
+    frozendict: _DICT_KEYITER_TYPE,
     str: _STR_ITER_TYPE,
     bytes: _BYTES_ITER_TYPE,
     bytearray: type(iter(bytearray())),
@@ -311,7 +316,7 @@ class BuiltinRules:
             st.stack[-1] = Entry(lf.emit(ConstBool(value=False)))
             return True
 
-        if isinstance(v, Const) and type(v.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
+        if isinstance(v, Const) and type(v.obj) in (int, bool, str, bytes, tuple, frozenset, frozendict, type(None)):
             st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.obj))))
             return True
 
@@ -441,16 +446,18 @@ class BuiltinRules:
             func=fn, version=fver, code=code, defaults=None, kwdefaults=None, own=own, state=state,
         ))
         gen = lf.emit(MakeGen1(args=[v], func=fn, state_addr=state_addr, state=state))
+        null_v = lf.emit(Null())
         lf.pin(cls)
         lf.pin(fn)
         lf.pin(code)
         st.stack[-1] = Entry(gen, owned=True)
+        st.stack.append(Entry(null_v, owned=False))
         if top.owned:
             lf.release(instr, [v])
         return True
 
     def get_iter(self, instr: DecodedInstr) -> bool:
-        """GET_ITER of a pure C built-in iterable, or a class with a plain 1-arg generator `__iter__`."""
+        """GET_ITER (including `yield from`, oparg != 0) of a pure C built-in iterable or 1-arg generator `__iter__`."""
 
         lf = self._l
         st = lf.state
@@ -465,14 +472,25 @@ class BuiltinRules:
 
         seen = lf.profile.operand_types(instr.offset)
 
-        # FOR_ITER_LIST / FOR_ITER_TUPLE hints only know the *iterator* type (`list_iterator` / `tuple_iterator`),
-        # not `GET_ITER`'s operand: any custom class whose `__iter__` returns `iter(self._items)` (e.g. AST/DOM nodes)
-        # would otherwise get a 100%-miss `GuardType list` in `hir_first`. Keep the hint for `ForIter.kind` only.
+        # `FOR_ITER_LIST` / `FOR_ITER_TUPLE` hints may come from a `GET_ITER` whose operand is a custom iterable
+        # returning a list/tuple or a different branch; keep the hint for `ForIter.kind` only in `hir_first`.
         if isinstance(lf.profile, InterpreterHints) and seen and seen[0] in (list, tuple):
             return False
         cls = lf.taken_for(top, seen[0] if seen else None)
         if cls is None:
             return False
+
+        if instr.oparg != 0 and cls is types.CoroutineType:
+            if not (lf.code.co_flags & _CO_COROUTINE_MASK):
+                return False
+            state = lf.frame_state(instr)
+            if not self._exactly(v, cls, state):
+                return False
+            if not top.owned:
+                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
+            st.stack.append(Entry(lf.emit(Null()), owned=False))
+            return True
+
         iter_kind: type | None = cls if cls in _PURE_ITERS else _seq_subclass_base(cls, '__iter__')
         if iter_kind is None:
             return self._make_gen_iter(instr, top, cls)
@@ -483,41 +501,16 @@ class BuiltinRules:
         if cls in _SELF_ITERS:
             if not top.owned:
                 st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
+            st.stack.append(Entry(lf.emit(Null()), owned=False))
             return True
 
         it = lf.emit(GetIter(kind=iter_kind, args=[v], type=_ITER_TYPES[iter_kind]))
+        null_v = lf.emit(Null())
         st.stack[-1] = Entry(it, owned=True)
+        st.stack.append(Entry(null_v, owned=False))
         if top.owned:
             lf.release(instr, [v])
         return True
-
-    def get_yield_from_iter(self, instr: DecodedInstr) -> bool:
-        """GET_YIELD_FROM_ITER: pass through generators/coroutines, or direct-create a 1-arg generator `__iter__`."""
-
-        lf = self._l
-        st = lf.state
-        top = st.stack[-1]
-        v = top.value
-        if v.rep is not Rep.REF or top.local is not None:
-            return False
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict)):
-            return False
-        seen = lf.profile.operand_types(instr.offset)
-        cls = lf.taken_for(top, seen[0] if seen else None)
-        if cls is None:
-            return False
-
-        if cls is types.GeneratorType or (
-                cls is types.CoroutineType and bool(lf.code.co_flags & _CO_COROUTINE_MASK)
-        ):
-            state = lf.frame_state(instr)
-            if not self._exactly(v, cls, state):
-                return False
-            if not top.owned:
-                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
-            return True
-
-        return self._make_gen_iter(instr, top, cls)
 
     def _guard_pure_key(self, v: Value, cls: type, state: FrameState) -> bool:
         if cls is type(None):
@@ -558,7 +551,7 @@ class BuiltinRules:
 
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
-        if kind is dict:
+        if kind in (dict, frozendict):
             if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
                 index = st.stack[-1] = lf.as_object(index)
             if index.value.rep is not Rep.REF or index.local is not None:
@@ -578,11 +571,16 @@ class BuiltinRules:
             elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
                 landing = lf.landing(instr, state, 'KeyError')
 
-            if not self._exactly(container.value, dict, state):
+            if not self._exactly(container.value, kind, state):
                 return False
             if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
                 return False
-            item = lf.emit(DictItem(args=[container.value, index.value], landing=landing, state=state))
+            item = lf.emit(DictItem(
+                args=[container.value, index.value],
+                frozen=kind is frozendict,
+                landing=landing,
+                state=state,
+            ))
             del st.stack[-2:]
             st.stack.append(Entry(item, owned=True))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -614,7 +612,10 @@ class BuiltinRules:
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
             return True
 
-        if kind is not None and kind not in (dict, bytes, _ARRAY_TYPE) and kind not in ITEMS and lf.can_call_out(instr):
+        if (
+                kind is not None and kind not in (dict, frozendict, bytes, _ARRAY_TYPE) and
+                kind not in ITEMS and lf.can_call_out(instr)
+        ):
             dunder = plan_dunder_method(kind, '__getitem__')
             if dunder is not None and lf.splice(
                     instr, dunder.func, 2, 2, guard_self=(container.value, kind, dunder.version)):
@@ -746,14 +747,14 @@ class BuiltinRules:
             if self._exactly(haystack.value, str, state) and self._exactly(needle.value, str, state):
                 kind, matched = str, True
 
-        elif known_h is dict and is_pure_or_tuple_key_cls(nt):
+        elif known_h in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
             if nt is None or self._guard_pure_key(needle.value, nt, state):
-                kind, matched = dict, True
+                kind, matched = known_h, True
 
-        elif lf.inline is None and ht is dict and is_pure_or_tuple_key_cls(nt):
-            if self._exactly(haystack.value, dict, state) and \
+        elif lf.inline is None and ht in (dict, frozendict) and is_pure_or_tuple_key_cls(nt):
+            if self._exactly(haystack.value, ht, state) and \
                     self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                kind, matched = dict, True
+                kind, matched = ht, True
 
         elif (
                 isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and
@@ -792,8 +793,8 @@ class BuiltinRules:
                 kind, matched = list, True
 
         elif lf.inline is not None and (known_n is None or is_pure_eq_cls(known_n)) and \
-                (known_h is None or known_h in (str, dict, set, frozenset, tuple, list)):
-            # Polymorphic pure C containment inside spliced bodies (handles str/dict/set/frozenset/tuple/list).
+                (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list)):
+            # Polymorphic pure C containment inside spliced bodies (str/dict/frozendict/set/frozenset/tuple/list).
             kind, matched = None, True
 
         if not matched:
@@ -801,7 +802,7 @@ class BuiltinRules:
         flag = lf.emit(Contains(
             kind=kind,
             negate=bool(instr.oparg & 1),
-            key_type=nt if kind in (dict, frozenset, list) else None,
+            key_type=nt if kind in (dict, frozendict, frozenset, list) else None,
             args=[needle.value, haystack.value],
             state=state,
         ))

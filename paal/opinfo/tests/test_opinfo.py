@@ -63,10 +63,11 @@ def test_table_shapes() -> None:
     jf = OP_INFO_BY_NAME['JUMP_FORWARD']
     assert jf.control == 'jump' and jf.inputs == () and jf.terminator
 
-    # FOR_ITER keeps iter (pass-through) and pushes next; it is a bespoke branch whose taken edge is one shallower
+    # FOR_ITER keeps (iter, null_or_index) (pass-through) and pushes next; it is a bespoke branch whose taken edge is
+    # one shallower
     fi = OP_INFO_BY_NAME['FOR_ITER']
     assert fi.control == 'for_iter' and fi.terminator
-    assert fi.inputs == ('iter',) and fi.outputs == ('iter', 'next')
+    assert fi.inputs == ('iter', 'null_or_index') and fi.outputs == ('iter', 'null_or_index', 'next')
 
 
 def test_oparg_sized_stack_slots() -> None:
@@ -101,7 +102,7 @@ def test_oparg_sized_stack_slots() -> None:
 def test_derived_views_come_from_single_list() -> None:
     assert all(oi in OP_INFOS for oi in PURE_OP_INFOS)
     assert {oi.name for oi in PURE_OP_INFOS} == {
-        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'POP_ITER', 'PUSH_NULL', 'UNARY_NOT', 'COPY', 'SWAP', 'END_SEND',
+        'LOAD_FAST', 'LOAD_FAST_BORROW', 'POP_TOP', 'PUSH_NULL', 'COPY', 'SWAP', 'END_SEND',
     }
 
 

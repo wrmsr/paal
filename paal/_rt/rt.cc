@@ -15,6 +15,8 @@
 //   - helpers.{hh,cc}:   runtime helper address table & general call/bind fallbacks
 //   - codememory.{hh,cc}: 2 MB huge-page-aligned executable code arena & CodeMemory type
 
+#include "python.hh"
+
 #include <stdint.h>
 
 #include "calls.hh"
@@ -25,7 +27,6 @@
 #include "layout.hh"
 #include "noted_types.hh"
 #include "plans.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 #include "watches.hh"
@@ -1489,7 +1490,7 @@ static int
 paal_rt_exec(PyObject *module)
 {
     // python.hh pins the headers we build against, but not the interpreter that loads us: the extension's ABI tag
-    // (cpython-314t) is shared by every 3.14.x free-threaded release, whose internal layouts may differ. Refuse to load
+    // (cpython-315t) is shared by every 3.15.x free-threaded release, whose internal layouts may differ. Refuse to load
     // anywhere but the pinned release rather than misread its structs.
     if (Py_Version != PAAL_PY_VERSION_HEX) {
         PyErr_Format(

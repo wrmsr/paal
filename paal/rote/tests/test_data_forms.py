@@ -284,11 +284,15 @@ def test_subscr_str_int() -> None:
     if not native_backend():
         return
     s = ''.join(['he', 'llo'])
-    check(_fresh(_SUBSCR), [(s, 0), (s, 4), ('a', 0), ('a\u4e2d', 0), ('a\U0001f600z', 2), ('\x7f', 0), ('\x00', 0)],
+    check(_fresh(_SUBSCR), [(s, 0), (s, 4), ('a', 0), ('\x7f', 0), ('\x00', 0)],
           expect_forms={'BINARY_OP_SUBSCR_STR_INT'},
+          then=[('a\u4e2d', 0), ('a\U0001f600z', 2), ('caf\xe9', 3), ('\x80', 0), ('\xff', 0), ('a\u4e2d', 1),
+                ('a\U0001f600z', 1), (s, 5), (s, -1), (s, -5), (s, -6), ('', 0), (s, BIG), (s, True), (s, MyInt(1)),
+                (s, Index(1)), (s, slice(1, 3)), (MyStr(s), 1), (b'abc', 1), ([1, 2], 1), ((1, 2), 1)])
+    check(_fresh(_SUBSCR), [('a\u4e2d', 0), ('a\U0001f600z', 2), (s, 0)],
+          expect_forms={'BINARY_OP_SUBSCR_USTR_INT'},
           then=[('caf\xe9', 3), ('\x80', 0), ('\xff', 0), ('a\u4e2d', 1), ('a\U0001f600z', 1), (s, 5), (s, -1),
-                (s, -5), (s, -6), ('', 0), (s, BIG), (s, True), (s, MyInt(1)), (s, Index(1)), (s, slice(1, 3)),
-                (MyStr(s), 1), (b'abc', 1), ([1, 2], 1), ((1, 2), 1)])
+                ('', 0), (s, BIG), (s, True), (MyStr(s), 1), (b'abc', 1), ([1, 2], 1)])
 
 
 def test_subscr_list_slice() -> None:

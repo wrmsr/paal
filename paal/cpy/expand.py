@@ -1,6 +1,6 @@
 """
 The implementations: each runtime op in `ops`, written out in plain MIR - paal's hand-transcription of the free-threaded
-3.14 inline functions it replaces. This is the last step before render; the passes have already run on the ops.
+3.15 inline functions it replaces. This is the last step before render; the passes have already run on the ops.
 
 Fast paths are inline; slow paths call CPython's own exported functions directly:
 
@@ -178,7 +178,7 @@ class Expander:
 
     def tag(self, v: Value) -> Tag:
         if isinstance(v, Const):
-            return Tag.TAGGED if v.value & self.lay.stackref_tag_bits else Tag.UNTAGGED
+            return Tag.TAGGED if v.value & self.lay.stackref_tag_refcnt else Tag.UNTAGGED
         return self._tags.get(v, Tag.UNKNOWN) if isinstance(v, Temp) else Tag.UNKNOWN
 
     def immortal_const(self, v: Value) -> int | None:
@@ -294,7 +294,7 @@ class Expander:
         if tag is Tag.UNTAGGED:
             then()
         elif tag is Tag.UNKNOWN:
-            bit = self.bin(And, ref, self.lay.stackref_tag_bits)
+            bit = self.bin(And, ref, self.lay.stackref_tag_refcnt)
             t, cont = self.label(), self.label()
             self.cur.term = Jnz(bit, cont, t)
             self.open(t)
@@ -307,7 +307,7 @@ class Expander:
         if tag is Tag.TAGGED:
             then()
         elif tag is Tag.UNKNOWN:
-            bit = self.bin(And, ref, self.lay.stackref_tag_bits)
+            bit = self.bin(And, ref, self.lay.stackref_tag_refcnt)
             self.if_(bit, then)
 
     # Py_INCREF / Py_DECREF (refcount.h, Py_GIL_DISABLED)
@@ -562,7 +562,7 @@ def _dst(m: Macro) -> Temp:
 
 def _sr_borrow(e: Expander, m: Macro) -> None:
     (ref,) = m.args
-    e.emit(Or(_dst(m), Ty.L, ref, Const(e.lay.stackref_tag_deferred)))
+    e.emit(Or(_dst(m), Ty.L, ref, Const(e.lay.stackref_tag_refcnt)))
 
 
 def _sr_steal(e: Expander, m: Macro) -> None:
@@ -591,8 +591,8 @@ def _sr_new(e: Expander, m: Macro) -> None:
         e.call('paal_sr_new', [obj], _dst(m))
         return
     lay = e.lay
-    if lay.stackref_tag_deferred != 1:  # pragma: no cover - a layout change on a pin bump
-        raise RuntimeError('SrNew expansion assumes Py_TAG_DEFERRED == 1')
+    if lay.stackref_tag_refcnt != 1:  # pragma: no cover - a layout change on a pin bump
+        raise RuntimeError('SrNew expansion assumes Py_TAG_REFCNT == 1')
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0, Ty.L)
     e.emit(Or(_dst(m), Ty.L, obj, deferred))
@@ -610,8 +610,8 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
     # local + 1. Anything else is the shared case - an atomic add and a re-check that `src` still holds obj - in C.
     src, obj, tid = m.args
     lay = e.lay
-    if lay.stackref_tag_deferred != 1:  # pragma: no cover - a layout change on a pin bump
-        raise RuntimeError('SrTryNewCompare expansion assumes Py_TAG_DEFERRED == 1')
+    if lay.stackref_tag_refcnt != 1:  # pragma: no cover - a layout change on a pin bump
+        raise RuntimeError('SrTryNewCompare expansion assumes Py_TAG_REFCNT == 1')
 
     def not_deferred() -> Value:
         local_addr = e.addr(obj, lay.ob_ref_local_offset)
@@ -636,7 +636,7 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
-    res = e.select(deferred, lambda: e.bin(Or, obj, lay.stackref_tag_deferred), not_deferred)
+    res = e.select(deferred, lambda: e.bin(Or, obj, lay.stackref_tag_refcnt), not_deferred)
     e.copy(_dst(m), res)
 
 
@@ -773,7 +773,7 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
     if e.tag(ref) is Tag.UNTAGGED:
         e.copy(dst, counted())
     else:
-        e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_bits), lambda: Const(0), counted))
+        e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_refcnt), lambda: Const(0), counted))
 
 
 def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None:
@@ -795,7 +795,7 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     hot = e.cur.cold
     if e.tag(ref) is not Tag.UNTAGGED:
         counted = e.label()
-        e.cur.term = Jnz(e.bin(And, ref, lay.stackref_tag_bits), done, counted)
+        e.cur.term = Jnz(e.bin(And, ref, lay.stackref_tag_refcnt), done, counted)
         e.open(counted, cold=hot)
     local_addr = e.addr(ref, lay.ob_ref_local_offset)
     local = e.load(local_addr, Ty.W, 'loaduw')

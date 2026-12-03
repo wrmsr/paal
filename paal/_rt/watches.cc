@@ -1,15 +1,17 @@
+#include "python.hh"
+
 #include <new>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 #include "watches.hh"
 
 #include "internal/pycore_critical_section.h"  // Py_BEGIN_CRITICAL_SECTION2 (global watch fill)
 #include "internal/pycore_dict.h"              // DK_UNICODE_ENTRIES (global watch fill)
+#include "internal/pycore_lazyimportobject.h"  // PyLazyImport_CheckExact
 #include "internal/pycore_lock.h"              // PyMutex_LockFlags
 #include "internal/pycore_typeobject.h"        // _PyType_LookupRef
 
@@ -143,9 +145,9 @@ paal_watch_bloom_rebuild(PaalGlobalWatch *w)
 }
 
 static const uint32_t PAAL_GLOBAL_WATCH_MAX_MUTATIONS = 8;
-static const uint64_t PAAL_GLOBAL_REF_IMMORTAL = 1;  // (== Py_TAG_DEFERRED: the word is the stackref)
+static const uint64_t PAAL_GLOBAL_REF_IMMORTAL = 1;  // (== Py_TAG_REFCNT: the word is the stackref)
 static const uint64_t PAAL_GLOBAL_REF_DEFERRED = 3;
-static_assert(PAAL_GLOBAL_REF_IMMORTAL == Py_TAG_DEFERRED, "an immortal's cell word is its stackref");
+static_assert(PAAL_GLOBAL_REF_IMMORTAL == Py_TAG_REFCNT, "an immortal's cell word is its stackref");
 static int paal_global_watcher_id = -1;
 static PaalGlobalWatch *paal_global_watch = nullptr;  // allocated once, never freed (watchers fire to the very end)
 
@@ -274,7 +276,7 @@ paal_global_watch_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *
             }
         }
     }
-    if (value != nullptr) {
+    if (value != nullptr && !PyLazyImport_CheckExact(value)) {
         uint64_t bits = reinterpret_cast<uintptr_t>(value);
         if (_Py_IsImmortal(value)) {
             bits |= PAAL_GLOBAL_REF_IMMORTAL;
@@ -609,7 +611,7 @@ paal_deps_watch_global(uintptr_t addr, PyObject *globals, PyObject *builtins, Py
             }
         }
     }
-    if (value == expected) {
+    if (value == expected && !PyLazyImport_CheckExact(value)) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         ok = paal_global_watch_register(w, globals, name, hash, &b->valid) &&
             (!from_builtins || paal_global_watch_register(w, builtins, name, hash, &b->valid));
@@ -735,7 +737,7 @@ static PaalAbcSgaState paal_abc_sga_state = {
 };
 static PyMutex paal_abc_setup_mutex;
 
-// _abc.c's module state (CPython 3.14): the counter is its second field. paal_abc_setup checks both fields against
+// _abc.c's module state (CPython 3.15): the counter is its second field. paal_abc_setup checks both fields against
 // what the module itself reports before the address is used.
 struct PaalAbcModuleState {
     PyTypeObject *abc_data_type;

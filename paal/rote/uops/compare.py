@@ -13,7 +13,6 @@ from ...mir.nodes import Ty
 from ..layout import L
 from ..site import Site
 from ..site import uop
-from .operands import COMPACT_LIMIT
 from .operands import compact_value
 from .operands import int_tag
 from .operands import truth
@@ -67,45 +66,43 @@ def _test(s: Site, tests: ta.Mapping[int, str]) -> str:
 
 @uop('_COMPARE_OP_INT')
 def _compare_op_int(s: Site) -> None:
-    # (left, right -- res): two compact ints, compared as the machine values they are
+    # (left, right -- res, l, r): two compact ints (guarded by _GUARD_{TOS,NOS}_INT), compared as machine values
     test = _test(s, _INT_TESTS)
-    right = s.peek(0)
-    left = s.peek(1)
+    right = s.pop()
+    left = s.pop()
     left_o = s.obj(left)
     right_o = s.obj(right)
-    left_tag = int_tag(s, left_o)
-    right_tag = int_tag(s, right_o)
-    # DEOPT_IF(!_PyLong_IsCompact(left)), and of right: both tags under the limit is their union under it
-    s.exit_if(s.b.cmp('cugel', s.b.or_(left_tag, right_tag), COMPACT_LIMIT, ty=Ty.W))
-    holds = s.b.cmp(test, compact_value(s, left_o, left_tag), compact_value(s, right_o, right_tag), ty=Ty.L)
-    s.pop()
-    s.pop()
+    holds = s.b.cmp(
+        test,
+        compact_value(s, left_o, int_tag(s, left_o)),
+        compact_value(s, right_o, int_tag(s, right_o)),
+        ty=Ty.L,
+    )
     s.push(truth(s, holds))
-    s.close(left)
-    s.close(right)
+    s.push(left)
+    s.push(right)
 
 
 @uop('_COMPARE_OP_FLOAT')
 def _compare_op_float(s: Site) -> None:
-    # (left, right -- res): the two doubles compared
+    # (left, right -- res, l, r): the two doubles compared
     test = _test(s, _FLOAT_TESTS)
     right = s.pop()
     left = s.pop()
     dleft = s.b.load(s.b.add(s.obj(left), L.fval_offset), ty=Ty.D)
     dright = s.b.load(s.b.add(s.obj(right), L.fval_offset), ty=Ty.D)
     s.push(truth(s, s.b.cmp(test, dleft, dright, ty=Ty.L)))
-    s.close(left)
-    s.close(right)
+    s.push(left)
+    s.push(right)
 
 
 @uop('_COMPARE_OP_STR')
 def _compare_op_str(s: Site) -> None:
-    # (left, right -- res): _PyUnicode_Equal, which runs nothing; res = ((COMPARISON_NOT_EQUALS + eq) & oparg) != 0 -
-    # the mask's equal bit when they are equal, its other bits when they are not
+    # (left, right -- res, l, r): _PyUnicode_Equal, which runs nothing
     test = _test(s, _STR_TESTS)
     right = s.pop()
     left = s.pop()
     eq = s.lo.call('_PyUnicode_Equal', [(Ty.L, s.obj(left)), (Ty.L, s.obj(right))], ty=Ty.W)
     s.push(truth(s, s.b.cmp(test, eq, 0, ty=Ty.L)))
-    s.close(left)
-    s.close(right)
+    s.push(left)
+    s.push(right)

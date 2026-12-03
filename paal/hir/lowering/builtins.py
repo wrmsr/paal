@@ -575,6 +575,7 @@ _SIZES: dict[type, int] = {
     bytearray: _OBJ.var_size_offset,
     str: _OBJ.unicode_length_offset,
     dict: _OBJ.dict_used_offset,
+    frozendict: _OBJ.dict_used_offset,
     set: _OBJ.set_used_offset,
     frozenset: _OBJ.set_used_offset,
 }
@@ -662,10 +663,10 @@ def _inline_dict_hash(
                 return MirConst(h_int), False, True
             ktp = int
 
-        elif tp is type:
+        elif tp in (type, sentinel):
             if not e.relocating:
                 return MirConst(hash(key_v.obj)), False, False
-            ktp = type
+            ktp = tp
 
         else:
             return None
@@ -693,7 +694,7 @@ def _inline_dict_hash(
         ))
         return h, False, True
 
-    if ktp is type:
+    if ktp in (type, sentinel):
         h = check.not_none(emit_inline(
             _ll_ptr_hash_inline,
             e.b,
@@ -1158,7 +1159,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
             e.helper('ll_contains_list_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tstate)], ty=Ty.W))
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
 
-    elif op.kind is dict:
+    elif op.kind in (dict, frozendict):
         kh = _const_key_hash(e, needle_v)
         if e.inline_fast and (ih := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None:
             fast_rc = _emit_dict_probe0_contains(e, haystack, needle, *ih)
@@ -1253,7 +1254,7 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
             arch=e.arch,
             label_prefix=e.cont(),
         ))
-        fast_sr = b.or_(fast_item, _OBJ.stackref_tag_deferred)
+        fast_sr = b.or_(fast_item, _OBJ.stackref_tag_refcnt)
         fast_blk = check.not_none(b.cur_block).label
         done, slow = e.cont(), e.cont(cold=True)
         b.jnz_nonnull(fast_item, done, slow)
@@ -1876,7 +1877,7 @@ def _chr(e: Emitter, op: Chr) -> MirValue | None:
     b.jnz(b.cmp('cultl', v, 128, ty=Ty.W), fast, slow)
     b.block(fast)
     fast_obj = b.add(_OBJ.ascii_strings_addr, b.mul(v, _OBJ.ascii_strings_stride, ty=Ty.L))
-    fast_sr = b.or_(fast_obj, _OBJ.stackref_tag_deferred)
+    fast_sr = b.or_(fast_obj, _OBJ.stackref_tag_refcnt)
     fast_blk = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(slow, cold=True)

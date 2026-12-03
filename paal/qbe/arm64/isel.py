@@ -409,7 +409,6 @@ class _Arm64Isel:
             packed = fn.con[i.arg[1].val].bits
             exp = packed & 0xFF
             des = (packed >> 8) & 0xFF
-            check(exp == 0 or des == 0, 'arm64 casb expects expected==0 or desired==0')
             addr = i.arg[0]
             if des == 0:
                 emit(ctx, O.casb, KW, i.to, addr, get_con(exp, fn))
@@ -422,7 +421,7 @@ class _Arm64Isel:
                 i0 = ctx.insb[ctx.curi]
                 if addr.type != RTMP or fn.tmp[addr.val].slot != -1:
                     i0.arg[0] = self._fixarg(addr, KL, False, fn)
-                emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
+                emit(ctx, O.copy, KW, r_des, get_con((exp << 8) | des, fn), R)
 
             return
 

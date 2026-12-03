@@ -10,7 +10,7 @@ Run the upstream `pyperformance` suite (`ref/pyperformance`) under CPython's int
     ./python -m paal.tools.bench_pyperf --compare a.json b.json      # diff two saved JSON runs
 
 Engines (columns):
-    ceval          CPython interpreter (PGO+LTO 3.14.10t, no JIT installed)
+    ceval          CPython interpreter (PGO+LTO 3.15.2t, no JIT installed)
     rote           paal.install(engine='rote')
     hir hookless   paal.install(engine='hir', hookless=True, direct_entries=True)
     hir direct     paal.install(engine='hir', hookless=False, direct_entries=True)

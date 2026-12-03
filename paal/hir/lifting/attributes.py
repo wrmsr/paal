@@ -240,6 +240,8 @@ class AttributeRules:
         if type(names) is not dict or name not in names or not _rt.global_watch_available():
             return False
         found = names[name]
+        if type(found) is types.LazyImportType:
+            return False
         state = lf.frame_state(instr)
         if is_definition(found):
             lf.emit(GuardGlobal(global_name=name, obj=found, globals=names, builtins=names, state=state))

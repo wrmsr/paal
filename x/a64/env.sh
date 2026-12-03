@@ -14,11 +14,11 @@ A64_CPYTHON_BUILD=$A64/cpython-build
 A64_PREFIX=$A64/py                  # the aarch64 CPython's install prefix
 A64_SITE=$A64/site                  # pip install --target: pytest, xdist, omcore, setuptools...
 A64_PLUGINS=$A64_SCRIPTS/plugins    # a64_patience.py
-A64_PYTHON=$A64_PREFIX/bin/python3.14t          # the shell script that re-enters qemu (sys.executable)
-A64_PYTHON_ELF=$A64_PREFIX/bin/python3.14t.elf  # the real aarch64 ELF
+A64_PYTHON=$A64_PREFIX/bin/python3.15t          # the shell script that re-enters qemu (sys.executable)
+A64_PYTHON_ELF=$A64_PREFIX/bin/python3.15t.elf  # the real aarch64 ELF
 
-# the host (x86-64) 3.14.10t that cross-builds: any build of the pinned version
-A64_BUILD_PYTHON=${A64_BUILD_PYTHON:-/om/.pyenv/versions/3.14.10t-pgo-lto/bin/python3.14t}
+# the host (x86-64) 3.15.2t that cross-builds: any build of the pinned version
+A64_BUILD_PYTHON=${A64_BUILD_PYTHON:-/om/.pyenv/versions/3.15.2t-pgo-lto/bin/python3.15t}
 
 A64_TARGET=aarch64-linux-gnu
 A64_CC="clang --target=$A64_TARGET --sysroot=$A64_SYSROOT"

@@ -12,7 +12,7 @@ authors = [
 urls = {source = 'https://github.com/wrmsr/paal'}
 license = 'BSD-3-Clause'
 readme = 'README.md'
-requires-python = '==3.14.10'  # free-threaded only; the pin's source of truth is PAAL_PY_VERSION in paal/_rt/python.hh
+requires-python = '==3.15.2'  # free-threaded only; the pin's source of truth is PAAL_PY_VERSION in paal/_rt/python.hh
 version = '0.0.1'
 classifiers = [
     'Development Status :: 2 - Pre-Alpha',
@@ -20,7 +20,7 @@ classifiers = [
     'Operating System :: OS Independent',
     'Operating System :: POSIX',
     'Programming Language :: Python :: 3',
-    'Programming Language :: Python :: 3.14',
+    'Programming Language :: Python :: 3.15',
 ]
 description = 'paal'
 
@@ -107,7 +107,7 @@ check_untyped_defs = true
 # ruff
 
 [tool.ruff]
-target-version = 'py314'
+target-version = 'py315'
 line-length = 120
 indent-width = 4
 

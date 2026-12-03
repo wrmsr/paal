@@ -7,6 +7,7 @@ rote lowers an instruction inside the lowering's walk of the function - through 
 builder, its frame conventions and its exits. `Host` is that surface and nothing else: everything the emitters borrow
 from the lowering they ride on is a method here, by a public name.
 """
+import opcode
 import typing as ta
 
 from ..bytecode.decoding import DecodedInstr
@@ -16,6 +17,7 @@ from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
 from ..utils import check
+from .layout import L
 from .lowering import Env
 from .lowering import _Lowering
 
@@ -24,6 +26,7 @@ from .lowering import _Lowering
 
 
 _Before: ta.TypeAlias = tuple[DecodedInstr | None, DecodedInstr | None]
+_COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: ignore[attr-defined]  # noqa: SLF001
 
 
 class Host:
@@ -113,10 +116,19 @@ class Host:
         name = instr.opinfo.name
         if name == 'LOAD_SMALL_INT':
             return int
+        if name == 'LOAD_COMMON_CONSTANT':
+            val = _COMMON_CONSTANTS[instr.oparg]
+            if type(val) is int:
+                return int if abs(val) < L.compact_value_limit else None
+            tp = type(val)
+            return tp if tp in (float, str) else None
         consts = self._lo._consts
         if name == 'LOAD_CONST' and consts is not None:
-            tp = type(consts[instr.oparg])
-            return tp if tp in (int, float, str) else None
+            val = consts[instr.oparg]
+            if type(val) is int:
+                return int if abs(val) < L.compact_value_limit else None
+            tp = type(val)
+            return tp if tp in (float, str) else None
 
         return None
 

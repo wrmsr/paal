@@ -115,10 +115,10 @@ each entry gets added when a case is met, without waiting for a full audit.
   runs and given up by the compile thread when it is next between compiles - a twentieth of a second at most when
   it is idle, as long as the compile in flight takes when it is not. A class made, used and dropped inside that
   time is not collected by a `gc.collect()` that comes before the compile thread has been round: CPython's
-  `test_weakref`
-  (`test_callback_in_cycle_resurrection`) makes a class, drops it, collects, and expects its weak reference's
-  callback to have run - and under the built-in engine finds it has not, the first time that code runs compiled.
-  The next collection gets it. (The rote engine records nothing, and does not have this.)
+  `test_weakref` (`test_callback_in_cycle_resurrection`, `test_clearing_weakrefs_in_gc`) makes a class, drops it,
+  collects, and expects its weak reference's callback to have run - and under the HIR engine finds it has not, while
+  Tier-1 recording code holds the note. The next collection gets it. (The rote engine records nothing, and does not
+  have this.)
 - **`gc.collect()` may find a collection already running, and do nothing.** CPython's starts no collection while
   one is in progress on another thread - it returns 0 at once - and the compile thread's allocations bring
   collections on, on that thread, each as long as the heap is large. So `gc.collect()` followed by a look at what
@@ -151,7 +151,14 @@ each entry gets added when a case is met, without waiting for a full audit.
 ## Introspection of compiled code
 
 - **Bytecode and specialization.** paal compiles each code object once per tier. CPython's own specialization of that
-  code's bytecode, which `dis.dis(..., adaptive=True)` shows, does not reflect what the native code does.
+  code's bytecode, which `dis.dis(..., adaptive=True)` shows, does not reflect what the native code does (and at low
+  JIT thresholds under hooked mode, paal may compile a function before CPython quickens its `CALL` sites, as observed
+  by `test_dis.test_loop_quicken`).
+- **PEP 523 eval-frame hook disables CPython inline frame push.** When the eval-frame hook is installed, CPython
+  routes interpreted Python-to-Python calls through `_PyEval_EvalFrame` rather than pushing inline frames inside
+  ceval, which holds one extra reference to call arguments on the caller stack while the callee runs until direct
+  native entry takes over (`test_list.test_list_overwrite_local` observes `sys.getrefcount(x) == 2` instead of `1`
+  under hooked mode, and passes under `--hookless`).
 - **Instrumentation of a running frame.** When `sys.monitoring` or a debugger is enabled while a jitted frame runs,
   the frame moves to the interpreter at its next call boundary or back-edge (docs/41). Events between the enabling and
   that point are not reported for that frame.
@@ -216,7 +223,8 @@ What is said above of the optimizing tier's values outside the frame holds for i
   runs the function in the interpreter. Its version stays cleared, so the interpreter no longer specializes calls
   of it (`dis.dis(..., adaptive=True)` shows the generic `CALL`).
 - **`sys.monitoring`'s optimizer tool id (5) is paal's** while such a session is installed, with `PY_START`
-  enabled globally: `sys.monitoring.get_tool(5)` is `'paal'`, and a program that wants that id cannot install.
+  enabled globally: `sys.monitoring.get_tool(5)` is `'paal'`, a program that wants that id cannot install, and
+  `dis.dis(..., adaptive=True)` sees `INSTRUMENTED_RESUME` in place of `RESUME_CHECK`.
 - **Generators and coroutines run in the interpreter.** Only the hook sees a generator's frame resumed.
 - **Out of memory at a function's first call.** CPython instruments a code object the first time it starts while
   monitoring is on, and that allocates: with every allocation failing (`_testcapi.set_nomemory`), a function called

@@ -708,17 +708,17 @@ protocols, refcount/immortality rules, and error paths).
 
 ### Subsystem A: Object Header, Refcounts, Immortal/Shared/Deferred, and Freelists
 
-- [ ] **`PyObject` FT header & refcount protocol**
+- [x] **`PyObject` FT header & refcount protocol**
   - `paal`: `_rt/layout.cc`, `cpy/layout.py`, `cpy/refcounts.py`, `llpy/containers.py` (hardcoded `0/8/16` header writes),
     `hir/lowering/mirlowering.py`, `hir/lowering/frameless.py`
   - CPython 3.15.2: `Include/object.h`, `Include/internal/pycore_object.h` (`_Py_INCREF`, `_Py_DECREF`, `_Py_TryIncref`,
     `_Py_TryIncrefCompare`, `_Py_IsOwnedByCurrentThread`, `_PyObject_GC_IS_SHARED`, `_Py_SetImmortal`),
     `Objects/object.c`
-- [ ] **`_PyStackRef` representation & tagging (`Py_TAG_BITS = 3`, `Py_TAG_REFCNT = 1`, `Py_INT_TAG = 3`, `NULL = 1`)**
+- [x] **`_PyStackRef` representation & tagging (`Py_TAG_BITS = 3`, `Py_TAG_REFCNT = 1`, `Py_INT_TAG = 3`, `NULL = 1`)**
   - `paal`: `_rt/layout.cc`, `cpy/layout.py`, `cpy/refcounts.py`, `llpy/runtime.py`, `llpy/calls.py`,
     `hir/lowering/{mirlowering,entries,resuming,loops,ends,frameless}.py`, `rote/`
   - CPython 3.15.2: `Include/internal/pycore_stackref.h`
-- [ ] **Per-thread freelists (`_Py_freelists`, new `complexes` & `bytes_writers` fields) & mimalloc raw default**
+- [x] **Per-thread freelists (`_Py_freelists`, new `complexes` & `bytes_writers` fields) & mimalloc raw default**
   - `paal`: `_rt/layout.cc`, `llpy/containers.py`, `llpy/ints.py`, `llpy/floats.py`, `llpy/slices.py`
   - CPython 3.15.2: `Include/internal/pycore_freelist_state.h`, `Include/internal/pycore_freelist.h`, `Objects/object.c`,
     `Objects/listobject.c`, `Objects/tupleobject.c`, `Objects/dictobject.c`, `Objects/longobject.c`,
@@ -726,17 +726,17 @@ protocols, refcount/immortality rules, and error paths).
 
 ### Subsystem B: Frames, Execution, Generators, Coroutines, Monitoring, and Profiling
 
-- [ ] **`_PyInterpreterFrame`, `PyThreadState`, `_PyThreadStateImpl`, `PyCodeObject`, TLBC**
+- [x] **`_PyInterpreterFrame`, `PyThreadState`, `_PyThreadStateImpl`, `PyCodeObject`, TLBC**
   - `paal`: `_rt/{eval.cc,eval.hh,calls.cc,hir_frames.cc,codestate.cc,layout.cc}`, `llpy/calls.py`, `llpy/runtime.py`,
     `hir/lowering/{entries,resuming,ends,frameless}.py`
   - CPython 3.15.2: `Include/internal/pycore_interpframe_structs.h`, `Include/internal/pycore_interpframe.h`,
     `Include/internal/pycore_tstate.h`, `Include/internal/pycore_code.h`, `Python/ceval.c`, `Python/pystate.c`,
     `Python/frame.c`
-- [ ] **Generators, coroutines, asyncgens (`PyFrameState`, `generator_return_kind`, atomic CAS, `<genexpr>` prologue)**
+- [x] **Generators, coroutines, asyncgens (`PyFrameState`, `generator_return_kind`, atomic CAS, `<genexpr>` prologue)**
   - `paal`: `_rt/{eval.cc,hir_frames.cc,layout.cc}`, `llpy/calls.py`, `hir/lowering/{resuming,entries,ends}.py`
   - CPython 3.15.2: `Include/internal/pycore_frame.h`, `Include/internal/pycore_genobject.h`, `Objects/genobject.c`,
     `Python/bytecodes.c` (`RETURN_GENERATOR`, `YIELD_VALUE`, `RETURN_VALUE`, `SEND*`, `END_SEND`, `CLEANUP_THROW`)
-- [ ] **Monitoring (`_Py_LocalMonitors` 16 bytes, `eval_breaker`, `instrumentation_version`) & Tachyon `last_profiled_frame`**
+- [x] **Monitoring (`_Py_LocalMonitors` 16 bytes, `eval_breaker`, `instrumentation_version`) & Tachyon `last_profiled_frame`**
   - `paal`: `_rt/{eval.cc,eval.hh,calls.cc,hir_frames.cc,layout.cc}`, `llpy/{calls.py,runtime.py}`,
     `hir/lowering/entries.py`, `bytecode/decoding.py`, `hookless.py`
   - CPython 3.15.2: `Include/internal/pycore_instruments.h`, `Python/instrumentation.c`, `Python/ceval.c`,
@@ -744,7 +744,7 @@ protocols, refcount/immortality rules, and error paths).
 
 ### Subsystem C: Critical Sections and Free-Threaded Locking
 
-- [ ] **Per-object `PyMutex` & `PyCriticalSection` / `PyCriticalSection2` (new `tstate` first arg on internal APIs)**
+- [x] **Per-object `PyMutex` & `PyCriticalSection` / `PyCriticalSection2` (new `tstate` first arg on internal APIs)**
   - `paal`: `_rt/layout.cc`, `llpy/{locks.py,containers.py,runtime.py}`, `hir/lowering/`
   - CPython 3.15.2: `Include/critical_section.h`, `Include/cpython/critical_section.h`,
     `Include/internal/pycore_critical_section.h`, `Include/internal/pycore_lock.h`, `Python/critical_section.c`,
@@ -752,48 +752,51 @@ protocols, refcount/immortality rules, and error paths).
 
 ### Subsystem D: Containers (`dict`, `frozendict`, `list`, `tuple`, `set`, `slice`, `range`, Iterators)
 
-- [ ] **`dict` and `frozendict` (hash table probing, QSBR lock-free reads, `ma_values` split tables, `dk_version`,
+- [x] **`dict` and `frozendict` (hash table probing, QSBR lock-free reads, `ma_values` split tables, `dk_version`,
   watchers, `_PyDict_MergeUniq`, `PyFrozenDictObject`)**
-  - `paal`: `_rt/{watches.cc,layout.cc,plans.cc}`, `llpy/{containers.py,runtime.py}`, `hir/lowering/`, `rote/uops/`
+  - `paal`: `_rt/{watches.cc,layout.cc,plans.cc}`, `llpy/{containers.py,mappings.py,runtime.py}`, `hir/lowering/`,
+    `rote/uops/`
   - CPython 3.15.2: `Include/internal/pycore_dict.h`, `Objects/dictobject.c`
-- [ ] **`list` (`_PyListArray` negative-offset capacity, `FT_ATOMIC_STORE_PTR_RELEASE`, `ptr_wise_atomic_memmove`,
+- [x] **`list` (`_PyListArray` negative-offset capacity, `FT_ATOMIC_STORE_PTR_RELEASE`, `ptr_wise_atomic_memmove`,
   `_PyList_GetItemRefNoLock`, `list_append` / `list_resize` / `list_pop` / `list_iteritem`)**
-  - `paal`: `_rt/{calls.cc,helpers.cc,layout.cc}`, `llpy/containers.py`, `hir/lowering/{loops,mirlowering}.py`, `rote/`
+  - `paal`: `_rt/{calls.cc,helpers.cc,layout.cc}`, `llpy/{containers.py,seqs.py}`, `hir/lowering/{loops,mirlowering}.py`,
+    `rote/`
   - CPython 3.15.2: `Include/cpython/listobject.h`, `Include/internal/pycore_list.h`, `Objects/listobject.c`
-- [ ] **`tuple` (`PyTuple_FromArray`, freelist, `tuple_iteritem`)**
+- [x] **`tuple` (`PyTuple_FromArray`, freelist, `tuple_iteritem`)**
   - `paal`: `_rt/layout.cc`, `llpy/containers.py`, `hir/lowering/`, `rote/`
   - CPython 3.15.2: `Include/internal/pycore_tuple.h`, `Objects/tupleobject.c`
-- [ ] **`set` (probing, locking, `set_contains`, `set_add`)**
-  - `paal`: `llpy/containers.py`, `hir/lowering/`
+- [x] **`set` (probing, locking, `set_contains`, `set_add`)**
+  - `paal`: `llpy/mappings.py`, `hir/lowering/`
   - CPython 3.15.2: `Include/internal/pycore_setobject.h`, `Objects/setobject.c`
-- [ ] **Iterators (`_tp_iteritem`, `dictiterobject`, `rangeiterobject`, `listiterobject`, `tupleiterobject`, `map`,
+- [x] **Iterators (`_tp_iteritem`, `dictiterobject`, `rangeiterobject`, `listiterobject`, `tupleiterobject`, `map`,
   `filter`, `enumerate`, `zip`)**
-  - `paal`: `_rt/layout.cc`, `llpy/containers.py`, `hir/passes/escape.py`, `hir/lowering/loops.py`, `rote/uops/`
+  - `paal`: `_rt/layout.cc`, `llpy/{builtins.py,containers.py}`, `hir/passes/escape.py`, `hir/lowering/loops.py`,
+    `rote/uops/`
   - CPython 3.15.2: `Objects/listobject.c`, `Objects/tupleobject.c`, `Objects/unicodeobject.c`, `Objects/bytesobject.c`,
     `Objects/dictobject.c`, `Objects/rangeobject.c`, `Objects/iterobject.c`, `Objects/enumobject.c`,
     `Python/bltinmodule.c`
 
 ### Subsystem E: Scalars (`int`, `float`, `str`, `bytes`, `bool`, `sentinel`)
 
-- [ ] **`int` (`PyLongObject`, `lv_tag`, `_PyLong_InitTag`, `_PY_NSMALLPOSINTS = 1025`, `_PyCompactLong_*`)**
+- [x] **`int` (`PyLongObject`, `lv_tag`, `_PyLong_InitTag`, `_PY_NSMALLPOSINTS = 1025`, `_PyCompactLong_*`)**
   - `paal`: `_rt/layout.cc`, `llpy/ints.py`, `hir/passes/refcounts.py`, `hir/lowering/{mirlowering,loops}.py`,
     `hir/vault/{refs,reloc}.py`, `rote/uops/arith.py`
   - CPython 3.15.2: `Include/cpython/longintrepr.h`, `Include/internal/pycore_long.h`, `Objects/longobject.c`
-- [ ] **`float` & `complex`**
+- [x] **`float` & `complex`**
   - `paal`: `_rt/layout.cc`, `llpy/floats.py`, `hir/lowering/mirlowering.py`, `rote/uops/arith.py`
   - CPython 3.15.2: `Include/internal/pycore_floatobject.h`, `Objects/floatobject.c`
-- [ ] **`str` (`PyASCIIObject._PyUnicodeObject_state`, compact ASCII/1/2/4-byte, hash, interning, `USTR_INT` indexing)**
+- [x] **`str` (`PyASCIIObject._PyUnicodeObject_state`, compact ASCII/1/2/4-byte, hash, interning, `USTR_INT` indexing)**
   - `paal`: `_rt/layout.cc`, `llpy/strings.py`, `hir/lowering/`, `rote/uops/`
   - CPython 3.15.2: `Include/cpython/unicodeobject.h`, `Include/internal/pycore_unicodeobject.h`, `Objects/unicodeobject.c`
-- [ ] **`sentinel` (`PySentinel_Type`)**
-  - `paal`: `hir/types.py`, `hir/passes/`
+- [x] **`sentinel` (`PySentinel_Type`)**
+  - `paal`: `hir/types.py`, `hir/lifting/lifter.py`, `hir/passes/`, `hir/vault/refs.py`, `llpy/{builtins.py,mappings.py}`
   - CPython 3.15.2: `Objects/sentinelobject.c`
 
 ### Subsystem F: Types, Attributes, Descriptors, Slots, Calls, and Inline Values
 
-- [ ] **Type MRO/version tags, inline `PyDictValues`, managed dicts/weakrefs, `_Py_AFTER_ITEMS` slots, shared
+- [x] **Type MRO/version tags, inline `PyDictValues`, managed dicts/weakrefs, `_Py_AFTER_ITEMS` slots, shared
   `__dict__`/`__weakref__` descriptors, vectorcall / `PyFunctionObject` / `PyMethodObject` / `PyCFunctionObject`**
-  - `paal`: `_rt/{plans.cc,noted_types.cc,watches.cc,calls.cc,layout.cc}`, `llpy/{calls.py,runtime.py,attrs.py}`,
+  - `paal`: `_rt/{plans.cc,noted_types.cc,watches.cc,calls.cc,layout.cc}`, `llpy/{calls.py,runtime.py,mappings.py}`,
     `hir/lifting/attributes.py`, `hir/lowering/`, `rote/uops/{attr,call}.py`
   - CPython 3.15.2: `Include/descrobject.h`, `Include/internal/pycore_typeobject.h`, `Include/internal/pycore_dict.h`,
     `Include/internal/pycore_function.h`, `Objects/typeobject.c`, `Objects/object.c`, `Objects/descrobject.c`,
@@ -801,7 +804,7 @@ protocols, refcount/immortality rules, and error paths).
 
 ### Subsystem G: Modules, Globals, Imports, and Lazy Imports (PEP 810)
 
-- [ ] **`PyLazyImportObject`, `_PyLazyImport_Reify`, `MODULE_WATCHER_ID = 2`, `_PyImport_TryLoadLazySubmodule`,
+- [x] **`PyLazyImportObject`, `_PyLazyImport_Reify`, `MODULE_WATCHER_ID = 2`, `_PyImport_TryLoadLazySubmodule`,
   `PyModuleObject` (`md_token` / `md_requires_gil`), `_PyDict_LoadGlobalStackRef` return value**
   - `paal`: `_rt/{watches.cc,plans.cc,layout.cc}`, `llpy/runtime.py`, `hir/lifting/{lifter,attributes,calls}.py`,
     `hir/vault/{refs,validation}.py`, `rote/uops/{globals,attr}.py`
@@ -812,10 +815,150 @@ protocols, refcount/immortality rules, and error paths).
 
 ## Part 4: Snags
 
-*(To be populated during implementation sessions.)*
+Every non-obvious snag encountered and resolved during implementation and testing:
+
+1. **QBE `amd64/isel.py` and `rega.py` dead-result elimination on `O.casb` / `O.xcasb` (`arm64` QEMU catch!):**
+   - CPython 3.15's atomic `gi_frame_state` transitions (`FRAME_EXECUTING -> FRAME_SUSPENDED`) and spinlock releases
+     discard the boolean return value of `casb(...)`.
+   - On `amd64`, `paal/qbe/amd64/isel.py` initially deleted instructions whose destination had `nuse == 0` (fixed by
+     exempting `O.casb` and `O.ldarl`), and lowered `O.xcasb` with `i.to = R`.
+   - On `arm64`, `paal/qbe/arm64/isel.py` kept `i.to` as a virtual temp; when `i.to` was dead (`rf == -1`),
+     `paal/qbe/rega.py` silently dropped the entire `O.casb`/`O.xcasb` instruction! That left every compiled generator
+     on `arm64` stuck in `FRAME_EXECUTING` (`ValueError: generator already executing` on next entry or GC finalization).
+   - Fixed in `paal/qbe/rega.py` (rewrite dead `i.to` to `R` for `O.casb`/`O.xcasb` instead of deleting the instruction)
+     and `paal/qbe/arm64/{emit,asmemit}.py` (allow `req(i.to, R)` and omit `cset` when unused, preserving byte-identical
+     `via_text=True` output). Verified by `_casb_discarded_result` in `paal/llpy/tests/test_llpy.py` and real `aarch64`
+     QEMU execution.
+
+2. **`_PyObjectArray_FromStackRefArray` scratch pointer reuse in `_rt/calls.cc`:**
+   - CPython 3.15 changed `_PyObjectArray_FromStackRefArray` to allocate or return a scratch pointer that must be freed
+     via `_PyObjectArray_Free(args, scratch)` rather than assuming in-place conversion on the caller stack.
+
+3. **2-slot iterator stack protocol subtle interactions (`GET_ITER`, `FOR_ITER`, `POP_ITER`, `SEND`, `END_SEND`,
+   `CLEANUP_THROW`, `CalleeFrame.push_null`):**
+   - CPython 3.15 `GET_ITER` pushes `(iter, index_or_null)` (`+1` net stack effect; `list`/`tuple` push
+     `(seq, TagInt(0))`, other iterables push `(it, NULL)`).
+   - `Leaf GET_ITER` inside inlined callees interacts with `CalleeFrame.push_null` and exception-table stack depths
+     (`FOR_ITER` jump target pops 2, `POP_ITER` pops 2).
+   - In generators, an `is_static_null` Phi for the index slot needed careful handling so `VirtualSeqIter` materializes
+     `(seq, TagInt(idx))` cleanly on deopt without touching `NULL` stackrefs.
+
+4. **Super-instruction mid-op `GuardNoFrameObject` and `LOAD_COMMON_CONSTANT` (12 entries):**
+   - CPython 3.15 emits `LOAD_COMMON_CONSTANT 7 (None)` inside dataclass `__init__` and `with` cleanup sequences (instead
+     of `LOAD_CONST None`), and `LOAD_COMMON_CONSTANT` now covers 12 entries (`AssertionError` through `tuple`).
+   - Dataclass constructor matching (`_rt/plans.cc`) and HIR lifting (`lifter.py`) were updated to recognize all 12
+     common constants.
+
+5. **`rote` `LONGEST_BACKOFF` (`MAX_BACKOFF = 6`), `_GUARD_BINARY_OP_EXTEND` null guard, and `clone_combined_dict_keys`:**
+   - 3.15 raised adaptive backoff max (`MAX_BACKOFF = 6`), required explicit null-guard checks on `_GUARD_BINARY_OP_EXTEND`,
+     and required clearing `dk_version = 0` in `clone_combined_dict_keys` so stale global/dict version caches never alias
+     cloned keys.
+
+6. **`frozendict` split tables (`dictobject.c:4457-4488`) and `sentinel` quirks:**
+   - `frozendict(instance.__dict__)` creates a split-table `frozendict` (`ma_values != NULL`, `dk_kind == DICT_KEYS_SPLIT`)
+     sharing the class's `PyDictKeysObject`. Lock-free `dict_probe_dispatch` falls through to `ll_dict_probe_locked`
+     (`unicodekeys_lookup_split`) for split `frozendict`s, and `for_iter_virtual_dict(frozen=True)` retains the
+     `values != NULL` deopt check (`paal_make_dict_iter_steal` decodes `mode & 4` for `FROZENDICT_*_ADDR`).
+   - `sentinel` has a writable `__module__` attribute (so it is NOT in `_NO_FINALIZER_TYPES` — a user object stored on
+     `s.__module__` can run `__del__`), and `PySentinel_Type` sets `.tp_richcompare = _Py_BaseObject_RichCompare` so
+     `sentinel.__eq__` is a distinct slot wrapper rather than `object.__eq__` (handled explicitly in `lifter.py`).
+
+7. **CPython 3.15t `_Py_Finalize` `types.mutex` deadlock with daemon `paal-jit` thread:**
+   - During interpreter shutdown, `_Py_Finalize` sets `_PyRuntime._finalizing` and parks daemon threads in
+     `_PyThreadState_HangThread`. If `paal-jit` was inside `apply_type_slot_updates() -> types_stop_world()` while
+     holding `types.mutex`, it hung forever holding the lock and deadlocked the main thread in `PyType_Modified` during
+     final GC (surfaced in vault subprocess tests).
+   - Fixed in `paal/runtime.py` by registering `atexit.register(self._shutdown_at_exit)` on first `JitRuntime.start()`
+     and waking cleanly on `stop.wait(...)` so compile threads exit before `_Py_Finalize` begins hanging daemons.
+
+8. **`paal/tools/footprint.py` background compile perturbation during `ptrace` single-stepping:**
+   - Under `ptrace` (~5,000x slowdown), background compiles queued by `_compiled_functions()` / `pickle.dump()` or an
+     un-warmed wrapper lambda triggered stop-the-world pauses -> `BackEdge` deopts inside `work(40)`.
+   - Fixed by disabling JIT counting (`_rt.set_thread_disabled(True)`) around `footprint.py`'s bookkeeping and pre-warming
+     the returned `fn` before `wait_jit_idle()` in `paal/tests/test_footprint.py`.
+
+9. **Exact `±2**53` precision for `int / int` and `int <cmp> float` (`test_long`, `test_datetime`):**
+   - `Rep.INT` holds signed 59-bit ints (`|x| < 2**58`), whereas IEEE-754 `f64` only represents integers up to `±2**53`
+     without rounding. Converting `> 2**53` ints lossily to `f64` caused double-rounding in `int / int`
+     (`63050394783186940 / 7`, `5_000_000_000 / 9_999_999_999_999_999`) and wrong results in `int <cmp> float`
+     (`(1 << 53) + 1 == float(1 << 53)`).
+   - Fixed by adding `exact: bool = False` to `IntToFloat` (emitting an unsigned `(u64)(x + 2**53) < 2**54 + 1` check in
+     `mirlowering.py`, whitelisting `1 << 53` and `(1 << 54) + 1` in `vault/reloc.py`, respecting `op.exact` in
+     `folding.py`/`hoisting.py`/`loads.py`/`verifying.py`), capping `ll_unbox_number_wide` and `UnboxNumber` constant
+     folding at `|x| <= 2**53`, and guarding mixed-phi unboxing in `folding.py`.
+
+10. **CPython 3.15 `check_periodics_at_end` deferral after `LOAD_SPECIAL` (`test_with.InterruptDuringEnter`):**
+    - CPython 3.15's `check_periodics_at_end` (`ceval_macros.h:558`) skips `_Py_HandlePending` when
+      `frame->instr_ptr[-1].op.code == LOAD_SPECIAL` so a `KeyboardInterrupt` raised inside `__enter__` is deferred into
+      the `with` body's exception table range where `WITH_EXCEPT_START` invokes `__exit__`.
+    - Implemented the same `load_u8(ip - 2, 0) != LOAD_SPECIAL_OP` check in `paal/llpy/calls.py:paal_check_pending` and
+      routed `rote`'s `_CHECK_PERIODIC_AT_END` (`paal/rote/uops/call.py`) through `paal_check_pending`.
+
+11. **Free-threaded lock discipline (`is_unique_unlocked`) across `llpy` & virtual dict iteration (`test_weakref`):**
+    - CPython free-threaded writes (even by the owning thread `ob_tid == tid`) MUST acquire `ob_mutex` unless no other
+      thread can access the container; otherwise another thread running a weakref callback (`del new.data[k]`) can
+      acquire `ob_mutex`, mark `GC_BITS_SHARED`, and mutate `ma_keys` concurrently with a lock-free `dict_store_dispatch`
+      on the owning thread (causing GC `SIGSEGV` in `test_threaded_weak_value_dict_copy`).
+    - Audited and gated all lock-free `ob_tid == tid && !GC_BITS_SHARED` fast paths across `paal/llpy/mappings.py`
+      (`dict_store_dispatch`, `dict_probe_dispatch`, all 4 `dict_probe0_*_inline`, `ll_dict_pop_pure*`, `set_*`,
+      `ll_load_managed_dict`, `ll_managed_dict_lacks`), `paal/llpy/seqs.py` (`ll_list_repeat`, `ll_list_store_slice`),
+      `paal/llpy/builtins.py` (`_ll_builtin_minmax`, `paal_builtin_list_sort`), `paal/llpy/runtime.py`
+      (`ll_namedtuple_new`), and `paal/hir/lowering/loops.py` (`for_iter_virtual_dict`) on `is_unique_unlocked` /
+      single-threaded `paal_st_head`, while keeping immutable `frozendict` permanently lock-free across all threads.
+
+12. **CPython 3.15 `_testcapi.call_with_nomemory` bypassing `keep_allocation_hook_in()` (`test_exception_group`):**
+    - CPython 3.15 added C `_testcapi.call_with_nomemory(start, stop, func, *args)`, which calls `fm_remove_hooks()`
+      directly and swaps allocator tables under the compile thread. Patched `testcapi.call_with_nomemory` inside
+      `paal/testing.py:keep_allocation_hook_in()` to toggle counters without removing the hook.
 
 ---
 
 ## Part 5: Retrospective
 
-*(To be written once the 3.15.2t upgrade is complete and verified.)*
+The upgrade from CPython **3.14.10t** to **3.15.2t** (`v3.15.2`, free-threaded only, zero backward-compatibility shims,
+zero stylistic churn) is complete and thoroughly verified across `amd64`, emulated `arm64`, and Darwin C++ checks.
+
+### Verification Summary (CPython 3.15.2t PGO+LTO, 48-vcore Linux amd64)
+
+| Verification Suite | Command / Configuration | Result |
+| --- | --- | --- |
+| Static checks & lint | `make fix && make check` (`flake8`, `ruff`, `mypy`) | **0 issues across 652 files** |
+| Full pytest suite | `./python -m pytest paal -q -n 44 -p no:cacheprovider` | **3,961 passed, 0 failed**, 167 skipped, 8 xfailed, 214 subtests passed |
+| Refcount audit | `./python -m pytest --hir-refs 8 paal/hir/tests paal/llpy/tests` | **620 passed, 0 failed** (plus `test_315_regressions.py` 3/3 under `--hir-refs 4`) |
+| Hookless suite | `./python -m pytest --hookless paal/tests` (excl. `test_hookless.py`) | **478 passed, 0 failed** |
+| Rote suite | `./python -m pytest --engine rote paal/tests` | **425 passed, 0 failed**, 74 skipped |
+| Full stdlib soak (HIR hooked) | `./python -m paal.tools.soak --full --jobs 44` | **111/111 modules, 0 differing** (7 known), 11.1 min (exit 0) |
+| Full stdlib soak (HIR hookless) | `./python -m paal.tools.soak --hookless --full --jobs 44` | **110/111 identical** (3 known; sole diff is `test_dis` seeing `INSTRUMENTED_RESUME` from PEP 669 `PY_START`; `test_list_overwrite_local` passes) |
+| Full stdlib soak (`rote`) | `./python -m paal.tools.soak --engine rote --full --jobs 44` | **111/111 modules, 0 differing** (5 known), 13.9 min (exit 0) |
+| Cross-arch self-compile | `./python x/selfcompile.py --arch both --jobs 16` | **8,055 / 8,065 compiled (99.9%) to both `amd64` and `arm64`, 0 errors** |
+| Emulated `aarch64` execution | Cross-compiled CPython 3.15.2t + `paal._rt` under `qemu-aarch64` (`x/a64/`) | **193/193 completed tests passed, 0 failures** (`cpy`+`llpy` 40/40, `rote` 68/68, `hir`+3.15+`runtime` 85/85) |
+| Darwin C++20 syntax check | `-U__linux__ -std=c++20 -Wall -Wextra -Werror -fsyntax-only` on all 12 `paal/_rt/*.cc` | **12/12 passed under both `g++` and `clang++`** |
+| Architectural invariants | `test_independence.py`, `import paal` opt-in check, `_rt` helper count | `rote`/`hir` strictly independent; `vault`/`viz` zero eager imports; **`29 <= 30` `_rt` helpers** |
+
+### Quiet Performance Sanity Check (CPython 3.15.2t PGO+LTO, Linux amd64)
+
+- **`real` (`./python x/hirbench.py real --columns ceval,hir`)**:
+  - `http_ping`: 9.41 ms -> **5.29 ms (0.56x)**
+  - `marshal`: 4.60 ms -> **1.69 ms (0.37x)** (faster than 3.14.10t HIR's 1.76 ms)
+  - `json_stream`: 5.95 ms -> **2.98 ms (0.50x)** (faster than 3.14.10t HIR's 3.06 ms)
+  - `sql_render`: 5.01 ms -> **1.88 ms (0.38x)** (8% faster than 3.14.10t HIR's 2.05 ms)
+- **`glue` / `glue2` (`./python x/hirbench.py glue|glue2 --columns ceval,hir`)**:
+  - `call_chain` **0.02x**, `kw_calls` **0.03x**, `abc_checks` **0.05x**, `bimorphic` **0.11x**, `type_checks` **0.13x**,
+    `dict_items` **0.16x**, `slots_dot` **0.19x**, `try_except` **0.20x**, `method_sum` **0.21x**, `filter_map` **0.23x**,
+    `fstrings` **0.25x**, `attr_sum` **0.28x**, `dict_get` **0.30x**, `attr_update` **0.31x**, `make_objects` **0.43x**,
+    `str_methods` **0.71x**, `gen_pipeline` **0.81x** (18.3 us — 24% faster in absolute time than 3.14.10t HIR's 24.2 us),
+    `await_chain` **0.88x**.
+- **`game` / `numeric` (`./python x/hirbench.py game|numeric --columns ceval,hir`)**:
+  - `game`: `spectral_norm` **0.03x**, `mandelbrot` **0.05x**, `ray_nt` **0.14x**, `fannkuch` **0.15x**, `ray_dc` **0.16x**,
+    `nbody` **0.22x**, `records` **0.22x**, `scheduler` **0.43x**, `fasta` **0.58x**, `binary_trees` **0.63x**.
+  - `numeric`: **0.02x–0.04x** across all 7 kernels (`int_loop` 0.02x, `method_loop` 0.02x, `counter_loop` 0.03x,
+    `float_accum` 0.03x, `poly_chain` 0.03x, `float_loop` 0.04x, `nested_loop` 0.04x).
+
+### What Was Not Done / Future Notes
+
+- **Real Apple Silicon (`arm64` macOS / Darwin) execution:** Darwin C++ compilation was syntax-checked via `-U__linux__`
+  under `g++` and `clang++`, and `arm64` codegen + execution were verified via `selfcompile.py --arch both` and
+  `qemu-aarch64` Linux, but macOS 16K pages, W^X (`pthread_jit_write_protect_np`), and weak memory ordering still need a
+  real M-series Mac run.
+- **`.venv-pyperf`:** Pre-existing `.venv-pyperf` on the host still pointed to 3.14.10t; re-running
+  `./python x/pyperfbench.py --setup-venv` will recreate it on 3.15.2t when running upstream `pyperformance`.

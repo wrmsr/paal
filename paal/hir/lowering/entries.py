@@ -107,6 +107,7 @@ class Layout(ta.NamedTuple):
     tstate_exc_info_offset: int
     tstate_tid_offset: int
     interp_monitors_offset: int
+    monitoring_local_size: int
     own_monitors_addr: int
     clean_ivers_addr: int
     gen_type_addr: int
@@ -121,13 +122,20 @@ class Layout(ta.NamedTuple):
     frame_created: int
     frame_suspended: int
     frame_suspended_yield_from: int
+    frame_suspended_yield_from_locked: int
     frame_executing: int
+    frame_cleared: int
+    tstate_generator_return_kind_offset: int
+    generator_return: int
+    generator_yield: int
+    tstate_last_profiled_frame_offset: int
+    tstate_last_profiled_frame_seq_offset: int
     code_optimized_flags: int
     code_state_ready: int
     live_generation_addr: int
     deopt_sentinel: int
     stackref_null: int
-    stackref_tag_deferred: int
+    stackref_tag_refcnt: int
     stackref_tag_bits: int
     generator_flags: int
 
@@ -216,7 +224,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         given_bytes_home = b.alloc8(8)
 
     function_ref = b.load(window)
-    function = b.and_(function_ref, ~lay.stackref_tag_bits)
+    function = b.and_(function_ref, ~lay.stackref_tag_refcnt)
     if found:
         b.store(function_ref, func_ref_home)
         tp = b.load(b.add(function, obj.ob_type_offset))
@@ -238,7 +246,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.jmp('is_func')
         b.block('is_func')
         function_ref = b.load(func_ref_home)
-        function = b.and_(function_ref, ~lay.stackref_tag_bits)
+        function = b.and_(function_ref, ~lay.stackref_tag_refcnt)
         extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset))
         must(b.cmp('cnel', extra, 0, ty=Ty.W))
         must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
@@ -330,7 +338,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
-    must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
+    must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
     # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
@@ -378,7 +386,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # moves in from the window; the code's needs no count (it is one of those the collector alone frees).
     b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
     b.store(top, b.add(tstate, lay.tstate_datastack_top_offset))
-    b.store(b.or_(code, lay.stackref_tag_deferred), b.add(frame, lay.frame_executable_offset))
+    b.store(b.or_(code, lay.stackref_tag_refcnt), b.add(frame, lay.frame_executable_offset))
     b.store(caller, b.add(frame, lay.frame_previous_offset))
     if bound or vec:
         # `bound_buf` / `vec` holds borrowed stackrefs so call sites emit one store per arg (no per-arg SrNew bloat).
@@ -425,7 +433,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     b.jnz(b.cmp('csltl', at, loop_bytes, ty=Ty.W), 'argument', 'after_arguments')
     b.block('argument')
     if bound or vec:
-        arg_obj = b.and_(b.load(b.add(args, at)), ~lay.stackref_tag_bits)
+        arg_obj = b.and_(b.load(b.add(args, at)), ~lay.stackref_tag_refcnt)
         arg_sr = b.tmp()
         b.emit(SrNew(arg_sr, (arg_obj, tid)))
         b.store(arg_sr, b.add(dst_base, at))
@@ -484,6 +492,14 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # thread, and then is cleared - nothing a finalizer runs can reach it, or make a frame object of it, any more
     # (the runtime's paal_rt_clear_and_pop_frame, in its order). In line: where the frame is the thread's alone and
     # as deep as a returning function leaves it. Anything else is the runtime's.
+    lpf_at = b.add(tstate, lay.tstate_last_profiled_frame_offset)
+    b.jnz(b.cmp('ceql', b.load(lpf_at), frame, ty=Ty.W), 'upd_lpf', 'lpf_done')
+    b.block('upd_lpf', cold=True)
+    b.store(caller, lpf_at)
+    seq_at = b.add(tstate, lay.tstate_last_profiled_frame_seq_offset)
+    b.store(b.add(b.load(seq_at), 1), seq_at)
+    b.jmp('lpf_done')
+    b.block('lpf_done')
     b.store(caller, b.add(tstate, lay.tstate_current_frame_offset))
     # (compared, not branched on: a branch on a pointer tests its lower half)
     frame_object = b.load(b.add(frame, lay.frame_frame_obj_offset))
@@ -671,7 +687,7 @@ def _gen_resume_checks(
 
     b, lay, obj = stub.b, layout(), object_layout()
     frame = b.add(gen, lay.gen_iframe_offset)
-    code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_bits)
+    code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_refcnt)
     state = stub.state_of(code)
     # Combined READY && entry != 0 && tier_up_at == 0 && live session check in a single load:
     body = b.load(b.add(state, lay.code_state_fast_gen_offset))
@@ -680,7 +696,7 @@ def _gen_resume_checks(
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
-    stub.must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 3))), 0, ty=Ty.W))
+    stub.must(b.cmp('ceql', b.or_(b.load(tools), b.load(b.add(tools, 8))), 0, ty=Ty.W))
     b.jmp('no_table')
     b.block('no_table')
     # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
@@ -708,6 +724,25 @@ def _gen_resume_checks(
     return frame, state, body, depth_at, depth, bytecode
 
 
+def _claim_gen_executing(stub: _Stub, state_at: ta.Any, fstate: ta.Any) -> None:
+    """Atomically transition `gi_frame_state` from `fstate` (0/1/2) to `FRAME_EXECUTING`, or bail to `'general'`."""
+
+    b, lay = stub.b, layout()
+    b.jnz(b.cmp('ceqw', fstate, lay.frame_suspended, ty=Ty.W), 'cas_susp', 'cas_not_susp')
+    b.block('cas_susp')
+    stub.must(b.casb(state_at, lay.frame_suspended, lay.frame_executing))
+    b.jmp('cas_done')
+    b.block('cas_not_susp', cold=True)
+    b.jnz(b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W), 'cas_created', 'cas_yf')
+    b.block('cas_created', cold=True)
+    stub.must(b.casb(state_at, lay.frame_created, lay.frame_executing))
+    b.jmp('cas_done')
+    b.block('cas_yf', cold=True)
+    stub.must(b.casb(state_at, lay.frame_suspended_yield_from, lay.frame_executing))
+    b.jmp('cas_done')
+    b.block('cas_done')
+
+
 def _gen_resume_call_and_yield(
         b: FunctionBuilder,
         tstate: ta.Any,
@@ -722,9 +757,9 @@ def _gen_resume_call_and_yield(
         bytecode: ta.Any,
 ) -> tuple[ta.Any, ta.Any]:
     """
-    Link `gen` into `tstate`, run native `body`, handle the `YIELD_VALUE` suspension fast path in block `'yielded'`
-    with the untagged yielded `PyObject *`, or branch to `'ended'` on return/raise/deopt.
-    Returns `(result, yielded_value)` with builder positioned at the end of `'yielded'`.
+    Link `gen` (already atomically claimed as `FRAME_EXECUTING`) into `tstate`, run native `body`, handle the
+    `YIELD_VALUE` suspension fast path in block `'yielded'` with the untagged yielded `PyObject *`, or branch to
+    `'ended'` on return/raise/deopt. Returns `(result, yielded_value)` positioned at the end of `'yielded'`.
     """
 
     lay = layout()
@@ -733,7 +768,6 @@ def _gen_resume_call_and_yield(
     exc_info = b.add(tstate, lay.tstate_exc_info_offset)
     b.store(b.load(exc_info), previous_item)
     b.store(exc_state, exc_info)
-    b.store(lay.frame_executing, state_at, ty=Ty.W, op='storeb')
     # paal_rt_run_native, for a resume
     b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
     current = b.add(tstate, lay.tstate_current_frame_offset)
@@ -749,41 +783,54 @@ def _gen_resume_call_and_yield(
 
     b.block('yielded')
 
-    # the rest of ceval's YIELD_VALUE, in its order (paal_rt_finish_yield_of): the frame off the thread, the
-    # generator suspended, its exception state taken back out of the chain
-    b.store(b.load(previous), current)
-    check.state(lay.frame_suspended_yield_from == lay.frame_suspended + 1)
-    is_yf = b.cmp('cnel', b.and_(result, lay.yield_from_tag), 0, ty=Ty.W)
-    b.store(b.add(lay.frame_suspended, is_yf, ty=Ty.W), state_at, ty=Ty.W, op='storeb')
+    # the rest of ceval's YIELD_VALUE, in its 3.15 order (paal_rt_finish_yield_of): update last_profiled_frame,
+    # unlink frame & exc_state, record GENERATOR_YIELD, and release-publish gi_frame_state LAST.
+    prev_val = b.load(previous)
+    lpf_at = b.add(tstate, lay.tstate_last_profiled_frame_offset)
+    b.jnz(b.cmp('ceql', b.load(lpf_at), frame, ty=Ty.W), 'upd_lpf', 'lpf_done')
+    b.block('upd_lpf', cold=True)
+    b.store(prev_val, lpf_at)
+    seq_at = b.add(tstate, lay.tstate_last_profiled_frame_seq_offset)
+    b.store(b.add(b.load(seq_at), 1), seq_at)
+    b.jmp('lpf_done')
+    b.block('lpf_done')
+    b.store(prev_val, current)
     b.store(b.load(previous_item), exc_info)
     b.store(0, previous_item)
     b.store(0, previous)
+    b.store(lay.generator_yield, b.add(tstate, lay.tstate_generator_return_kind_offset), ty=Ty.W)
+    b.jnz(b.and_(result, lay.yield_from_tag), 'yield_yf_state', 'yield_plain_state')
+    b.block('yield_yf_state', cold=True)
+    b.casb(state_at, lay.frame_executing, lay.frame_suspended_yield_from)
+    b.jmp('yield_state_done')
+    b.block('yield_plain_state')
+    b.casb(state_at, lay.frame_executing, lay.frame_suspended)
+    b.jmp('yield_state_done')
+    b.block('yield_state_done')
     return result, b.and_(result, ~(lay.yield_tag | lay.yield_from_tag))
 
 
 def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     """
-    paal_for_iter(tstate, iter), for a generator whose code is compiled: resumed here (ceval's FOR_ITER_GEN; the
-    runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with the generator's
-    exception set, or with none where it has ended.
-
-    No quiescent state is reported, where the runtime's resume reports one each time: the loop this is a step of
-    reports them as every loop of generated code does, and reporting less often only delays what waits on it.
+    paal_for_iter(tstate, frame, iter, idx_ptr), for a generator whose code is compiled: resumed here (ceval's
+    FOR_ITER_GEN; the runtime's paal_rt_gen_resume, its conditions and its order) - the next value, or NULL: with
+    the generator's exception set, or with none where it has ended.
     """
 
     lay, obj = layout(), object_layout()
-    stub = _Stub(FOR_ITER_STUB, ['tstate', 'iter'])
+    stub = _Stub(FOR_ITER_STUB, ['tstate', 'frame', 'iter', 'idx_ptr'])
     b = stub.b
-    tstate, iterator = stub.params
+    tstate, _caller_frame, iterator, idx_ptr = stub.params
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
     yf_out = b.alloc8(8)
-    gen = b.and_(iterator, ~lay.stackref_tag_bits)
+    stub.must(b.cmp('ceql', b.load(idx_ptr), lay.stackref_null, ty=Ty.W))
+    gen = b.and_(iterator, ~lay.stackref_tag_refcnt)
     stub.must(b.cmp('ceql', b.load(b.add(gen, obj.ob_type_offset)), lay.gen_type_addr, ty=Ty.W))
-    # suspended, or made and not yet started: the three highest values of the byte (a plain step sends nothing)
+    # 3.15 PyFrameState: 0=CREATED, 1=SUSPENDED, 2=SUSPENDED_YIELD_FROM (< 3=LOCKED, 4=EXECUTING, 5=CLEARED)
     state_at = b.add(gen, lay.gen_frame_state_offset)
     fstate = b.load(state_at, ty=Ty.W, op='loadub')
-    stub.must(b.cmp('cugew', fstate, lay.frame_created, ty=Ty.W))
+    stub.must(b.cmp('cultw', fstate, lay.frame_suspended_yield_from_locked, ty=Ty.W))
     try:
         yf_step_addr: int | None = helpers['paal_yf_step']
     except (KeyError, AttributeError):
@@ -810,6 +857,7 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.block('not_yf')
 
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: None pushed onto the generator's stack
     sp_at = b.add(frame, lay.frame_stackpointer_offset)
@@ -830,18 +878,20 @@ def _for_iter_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
 
 def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     """
-    paal_send(tstate, receiver, v, out) -> int, for a generator or coroutine whose code is compiled (`yield from` /
-    `await` / SEND): resumed in line with a zero-refcount fast path when `v` is `None`; returns 0 on yield (`*out`
-    set), or calls `paal_hir_send_ended` on return/raise/deopt, or falls through to `paal_send` on any precondition
-    miss.
+    paal_send(tstate, frame, receiver_sr, idx_ptr, v, out) -> int, for a generator or coroutine whose code is
+    compiled (`yield from` / `await` / SEND): resumed in line with a zero-refcount fast path when `v` is `None`;
+    returns 0 on yield (`*out` set), or calls `paal_hir_send_ended` on return/raise/deopt, or falls through to
+    `paal_send` on any precondition miss.
     """
 
     lay, obj = layout(), object_layout()
-    stub = _Stub(SEND_STUB, ['tstate', 'receiver', 'v', 'out'], ret=Ty.W)
+    stub = _Stub(SEND_STUB, ['tstate', 'frame', 'receiver', 'idx_ptr', 'v', 'out'], ret=Ty.W)
     b = stub.b
-    tstate, gen, v, out = stub.params
+    tstate, _caller_frame, receiver_sr, idx_ptr, v, out = stub.params
     here = b.alloc8(8)
     bytecode_home = b.alloc8(8)
+    stub.must(b.cmp('ceql', b.load(idx_ptr), lay.stackref_null, ty=Ty.W))
+    gen = b.and_(receiver_sr, ~lay.stackref_tag_refcnt)
     tp = b.load(b.add(gen, obj.ob_type_offset))
     b.jnz(b.cmp('ceql', tp, lay.coro_type_addr, ty=Ty.W), 'is_gen_or_coro', 'maybe_gen')
     b.block('maybe_gen')
@@ -850,8 +900,8 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.block('is_gen_or_coro')
     state_at = b.add(gen, lay.gen_frame_state_offset)
     fstate = b.load(state_at, ty=Ty.W, op='loadub')
-    stub.must(b.cmp('cugew', fstate, lay.frame_created, ty=Ty.W))
-    none_addr = lay.stackref_none & ~lay.stackref_tag_bits
+    stub.must(b.cmp('cultw', fstate, lay.frame_suspended_yield_from_locked, ty=Ty.W))
+    none_addr = lay.stackref_none & ~lay.stackref_tag_refcnt
     is_not_none = b.cmp('cnel', v, none_addr, ty=Ty.W)
     is_created = b.cmp('ceqw', fstate, lay.frame_created, ty=Ty.W)
     stub.must(b.cmp('ceqw', b.and_(is_created, is_not_none, ty=Ty.W), 0, ty=Ty.W))
@@ -876,6 +926,7 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.block('not_yf')
 
     frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)
     tid = b.load(b.add(tstate, lay.tstate_tid_offset))

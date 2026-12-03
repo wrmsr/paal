@@ -19,6 +19,7 @@ from .intrinsics import EndAsyncFor
 from .intrinsics import EndSend
 from .intrinsics import ForIter
 from .intrinsics import Frame
+from .intrinsics import GetIter
 from .intrinsics import Identity
 from .intrinsics import IsFalse
 from .intrinsics import IsNone
@@ -196,8 +197,8 @@ OP_INFOS = [
                 out='obj',
                 may_error=False,
             ),
-            New(
-                obj='obj',
+            Borrow(
+                ref='obj',
                 out='value',
             ),
         ),
@@ -272,10 +273,10 @@ OP_INFOS = [
                 out='res',
             ),
             Close(
-                ref='lhs',
+                ref='rhs',
             ),
             Close(
-                ref='rhs',
+                ref='lhs',
             ),
         ),
     ),
@@ -310,12 +311,12 @@ OP_INFOS = [
                 out='res_o',
                 may_error=True,
             ),
-            Close(
-                ref='value',
-            ),
             Steal(
                 obj='res_o',
                 out='res',
+            ),
+            Close(
+                ref='value',
             ),
         ),
     ),
@@ -350,12 +351,12 @@ OP_INFOS = [
                 out='res_o',
                 may_error=True,
             ),
-            Close(
-                ref='value',
-            ),
             Steal(
                 obj='res_o',
                 out='res',
+            ),
+            Close(
+                ref='value',
             ),
         ),
     ),
@@ -369,7 +370,7 @@ OP_INFOS = [
             'res',
         ),
         has_oparg=False,
-        pure=True,
+        pure=False,
         may_error=False,
         control='next',
         branch_flag='',
@@ -427,16 +428,16 @@ OP_INFOS = [
                 right='t2',
                 out='res',
             ),
-            Close(
-                ref='left',
-            ),
-            Close(
-                ref='right',
-            ),
             BoolFromInt(
                 flag='res',
                 out='b',
                 invert=Oparg(),
+            ),
+            Close(
+                ref='right',
+            ),
+            Close(
+                ref='left',
             ),
         ),
     ),
@@ -479,16 +480,16 @@ OP_INFOS = [
                 out='res',
                 may_error=True,
             ),
-            Close(
-                ref='left',
-            ),
-            Close(
-                ref='right',
-            ),
             BoolFromInt(
                 flag='res',
                 out='b',
                 invert=Oparg(),
+            ),
+            Close(
+                ref='right',
+            ),
+            Close(
+                ref='left',
             ),
         ),
     ),
@@ -528,7 +529,7 @@ OP_INFOS = [
         control='next',
         branch_flag='',
         refuse_when_present=(),
-        semantic_uop='_STORE_FAST',
+        semantic_uop='_SWAP_FAST',
         recipe=(
             LoadLocal(
                 index=Oparg(),
@@ -558,7 +559,7 @@ OP_INFOS = [
         refuse_when_present=(),
         semantic_uop='_POP_TOP',
         recipe=(
-            Close(
+            XClose(
                 ref='value',
             ),
         ),
@@ -837,8 +838,9 @@ OP_INFOS = [
         ),
         outputs=(
             'iter',
+            'index_or_null',
         ),
-        has_oparg=False,
+        has_oparg=True,
         pure=False,
         may_error=True,
         control='next',
@@ -846,27 +848,7 @@ OP_INFOS = [
         refuse_when_present=(),
         semantic_uop='_GET_ITER',
         recipe=(
-            AsObjectBorrow(
-                ref='iterable',
-                out='t1',
-            ),
-            LeafCall(
-                sym='PyObject_GetIter',
-                args=(
-                    Ref(
-                        name='t1',
-                    ),
-                ),
-                out='iter_o',
-                may_error=True,
-            ),
-            Close(
-                ref='iterable',
-            ),
-            Steal(
-                obj='iter_o',
-                out='iter',
-            ),
+            GetIter(),
         ),
     ),
 
@@ -874,9 +856,11 @@ OP_INFOS = [
         name='FOR_ITER',
         inputs=(
             'iter',
+            'null_or_index',
         ),
         outputs=(
             'iter',
+            'null_or_index',
             'next',
         ),
         has_oparg=True,
@@ -916,19 +900,20 @@ OP_INFOS = [
     OpInfo(
         name='POP_ITER',
         inputs=(
-            'value',
+            'iter',
+            'index_or_null',
         ),
         outputs=(),
         has_oparg=False,
-        pure=True,
+        pure=False,
         may_error=False,
         control='next',
         branch_flag='',
         refuse_when_present=(),
-        semantic_uop='_POP_TOP',
+        semantic_uop='_POP_ITER',
         recipe=(
             Close(
-                ref='value',
+                ref='iter',
             ),
         ),
     ),
@@ -1870,54 +1855,15 @@ OP_INFOS = [
     ),
 
     OpInfo(
-        name='GET_YIELD_FROM_ITER',
-        inputs=(
-            'iterable',
-        ),
-        outputs=(
-            'iter',
-        ),
-        has_oparg=False,
-        pure=False,
-        may_error=True,
-        control='next',
-        branch_flag='',
-        refuse_when_present=(),
-        semantic_uop='_GET_YIELD_FROM_ITER',
-        recipe=(
-            AsObjectBorrow(
-                ref='iterable',
-                out='iterable_o',
-            ),
-            LeafCall(
-                sym='paal_get_yield_from_iter',
-                args=(
-                    Frame(),
-                    Ref(
-                        name='iterable_o',
-                    ),
-                ),
-                out='iter_o',
-                may_error=True,
-            ),
-            Close(
-                ref='iterable',
-            ),
-            Steal(
-                obj='iter_o',
-                out='iter',
-            ),
-        ),
-    ),
-
-    OpInfo(
         name='SEND',
         inputs=(
             'receiver',
+            'null_or_index',
             'v',
         ),
         outputs=(
             'receiver',
+            'null_or_index',
             'retval',
         ),
         has_oparg=True,
@@ -1936,6 +1882,7 @@ OP_INFOS = [
         name='END_SEND',
         inputs=(
             'receiver',
+            'index_or_null',
             'value',
         ),
         outputs=(
@@ -1957,11 +1904,13 @@ OP_INFOS = [
         name='CLEANUP_THROW',
         inputs=(
             'sub_iter',
+            'null_in',
             'last_sent_val',
             'exc_value_st',
         ),
         outputs=(
             'none',
+            'null_out',
             'value',
         ),
         has_oparg=False,

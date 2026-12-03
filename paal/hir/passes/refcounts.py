@@ -15,6 +15,7 @@ Refcount optimization pass:
 import sys
 import typing as ta
 
+from ...cpy.layout import object_layout
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
@@ -655,12 +656,19 @@ class OptimizeRefcounts(Pass):
         immortal: set[Value] = set()
         pure_dtor: set[Value] = set()
 
+        small_int_lo = -object_layout().small_int_neg_count
+        small_int_hi = object_layout().small_int_pos_count
+
         def is_base_immortal(v: Value) -> bool:
             if isinstance(v, (Null, BoxBool)):
                 return True
             if isinstance(v, Const) and _is_immortal(v.obj):
                 return True
-            if isinstance(v, BoxInt) and isinstance(v.args[0], ConstInt) and -5 <= v.args[0].value < 256:
+            if (
+                    isinstance(v, BoxInt) and
+                    isinstance(v.args[0], ConstInt) and
+                    small_int_lo <= v.args[0].value < small_int_hi
+            ):
                 return True
             return v.type in _IMMORTAL_TYPES
 
@@ -731,8 +739,8 @@ class OptimizeRefcounts(Pass):
                     isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b
             ):
                 fi = b.preds[0].term
-                if fi.state.stack and b.ops[0].depth == len(fi.state.stack):
-                    it_v = fi.state.stack[-1].value
+                if len(fi.state.stack) >= 2 and b.ops[0].depth == len(fi.state.stack):
+                    it_v = fi.state.stack[-2].value
                     if (isinstance(it_v, GetIter) and it_v.kind in (range, str, bytes)) or (
                             it_v.type is type(iter(range(0)))
                     ):
@@ -1129,9 +1137,9 @@ class OptimizeRefcounts(Pass):
             if (
                     len(b.preds) == 1 and b.ops and isinstance(b.ops[0], LoadStack) and
                     isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b and
-                    b.preds[0].term.state.callee is None and b.preds[0].term.state.stack
+                    b.preds[0].term.state.callee is None and len(b.preds[0].term.state.stack) >= 2
             ):
-                it_v = b.preds[0].term.state.stack[-1].value
+                it_v = b.preds[0].term.state.stack[-2].value
                 if isinstance(it_v, VirtualSeqIter) and it_v.kind in (list, tuple):
                     for_iter_seq_loads[b.ops[0]] = ('list' if it_v.kind is list else 'tuple', b.preds[0])
 

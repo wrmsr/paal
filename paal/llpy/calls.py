@@ -30,6 +30,7 @@ from .types import atomic_load_u64_acquire
 from .types import atomic_store_u64_release
 from .types import bool_
 from .types import call_ptr
+from .types import casb
 from .types import cpy
 from .types import decref
 from .types import i32
@@ -48,6 +49,7 @@ from .types import ptr
 from .types import rt
 from .types import sr
 from .types import sr_as_obj_borrow
+from .types import sr_as_obj_steal
 from .types import sr_close
 from .types import sr_new
 from .types import sr_steal
@@ -75,6 +77,7 @@ NONE_ADDR: int = LL['none_addr']
 EMPTY_STR_ADDR: int = id('')
 TYPE_ERROR_ADDR: int = id(TypeError)
 STOP_ITER_ADDR: int = id(StopIteration)
+LOAD_SPECIAL_OP: int = opcode.opmap['LOAD_SPECIAL']
 
 _STR_SEND = sys.intern('send')
 _ERR_QUOTE = "'"
@@ -91,6 +94,7 @@ MAP_TYPE_ADDR: int = id(map)
 FILTER_TYPE_ADDR: int = id(filter)
 
 STACKREF_NULL: int = OBJ.stackref_null
+STACKREF_ERROR: int = OBJ.stackref_error
 STACKREF_OBJ_MASK: int = OBJ.stackref_obj_mask
 FRAME_LOCALSPLUS_OFF: int = OBJ.frame_localsplus_offset
 TYPE_ITERNEXT_OFF: int = ROTE['type_iternext_offset']
@@ -149,7 +153,12 @@ YIELD_BOTH_MASK: int = ~(YIELD_TAG | YIELD_FROM_TAG)
 FRAME_CREATED: int = ENTRY['frame_created']
 FRAME_SUSPENDED: int = ENTRY['frame_suspended']
 FRAME_SUSPENDED_YIELD_FROM: int = ENTRY['frame_suspended_yield_from']
+FRAME_SUSPENDED_YIELD_FROM_LOCKED: int = ENTRY['frame_suspended_yield_from_locked']
 FRAME_EXECUTING: int = ENTRY['frame_executing']
+TSTATE_GENERATOR_RETURN_KIND_OFF: int = ENTRY['tstate_generator_return_kind_offset']
+GENERATOR_YIELD: int = ENTRY['generator_yield']
+TSTATE_LAST_PROFILED_FRAME_OFF: int = ENTRY['tstate_last_profiled_frame_offset']
+TSTATE_LAST_PROFILED_FRAME_SEQ_OFF: int = ENTRY['tstate_last_profiled_frame_seq_offset']
 DEOPT_SENTINEL: int = ENTRY['deopt_sentinel']
 OP_RESUME: int = opcode.opmap['RESUME']
 OP_RESUME_CHECK: int = opcode._specialized_opmap['RESUME_CHECK']  # type: ignore[attr-defined]  # noqa: SLF001
@@ -305,7 +314,7 @@ def paal_call(tstate: ptr, slots: ptr, oparg: i32) -> ptr:
         total_args += 1
 
     scratch: ptr = stack_alloc(88)  # (PAAL_MAX_STACKREF_SCRATCH + 1) * sizeof(PyObject *)
-    args_o: ptr = cpy.PyObjectArray_FromStackRefArray(arguments, total_args, scratch + 8)
+    args_o: ptr = cpy.PyObjectArray_FromStackRefArray(arguments, total_args, scratch)
     if unlikely(args_o == NULL):
         return NULL
     res: ptr = cpy.PyObject_Vectorcall(
@@ -666,7 +675,13 @@ def paal_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
 
 
 @mir_fn
-def paal_for_iter(tstate: ptr, iter_sr: sr) -> ptr:
+def paal_for_iter(tstate: ptr, frame: ptr, iter_sr: sr, idx_ptr: ptr) -> ptr:
+    if load_u64(idx_ptr, 0) != u64(STACKREF_NULL):
+        item_sr: sr = cpy.PyForIter_VirtualIteratorNext(tstate, frame, iter_sr, idx_ptr)
+        if u64(item_sr) == u64(STACKREF_NULL) or u64(item_sr) == u64(STACKREF_ERROR):
+            return NULL
+        return sr_as_obj_steal(item_sr, load_u64(tstate, TSTATE_TID_OFF))
+
     iter_o: ptr = sr_as_obj_borrow(iter_sr)
     tp: ptr = PyObj(iter_o).ob_type
     if tp == ptr(GEN_TYPE_ADDR):
@@ -704,7 +719,19 @@ def paal_for_iter(tstate: ptr, iter_sr: sr) -> ptr:
 
 
 @mir_fn
-def paal_send(tstate: ptr, receiver: ptr, v: ptr, out: ptr) -> i32:
+def paal_send(tstate: ptr, frame: ptr, receiver_sr: sr, idx_ptr: ptr, v: ptr, out: ptr) -> i32:
+    if load_u64(idx_ptr, 0) != u64(STACKREF_NULL):
+        if v == ptr(NONE_ADDR):
+            item_sr: sr = cpy.PyForIter_VirtualIteratorNext(tstate, frame, receiver_sr, idx_ptr)
+            if u64(item_sr) == u64(STACKREF_NULL):
+                store_ptr(out, 0, ptr(NONE_ADDR))
+                return 1
+            if u64(item_sr) == u64(STACKREF_ERROR):
+                return -1
+            store_ptr(out, 0, sr_as_obj_steal(item_sr, load_u64(tstate, TSTATE_TID_OFF)))
+            return 0
+
+    receiver: ptr = sr_as_obj_borrow(receiver_sr)
     tp: ptr = PyObj(receiver).ob_type
     if tp == ptr(GEN_TYPE_ADDR) or tp == ptr(CORO_TYPE_ADDR):
         direct: i32 = call_ptr(
@@ -748,6 +775,17 @@ def paal_send(tstate: ptr, receiver: ptr, v: ptr, out: ptr) -> i32:
 
 
 @mir_inline
+def _update_last_profiled_frame(tstate: ptr, frame: ptr, previous: ptr) -> None:
+    if unlikely(load_ptr(tstate, TSTATE_LAST_PROFILED_FRAME_OFF) == frame):
+        store_ptr(tstate, TSTATE_LAST_PROFILED_FRAME_OFF, previous)
+        store_u64(
+            tstate,
+            TSTATE_LAST_PROFILED_FRAME_SEQ_OFF,
+            load_u64(tstate, TSTATE_LAST_PROFILED_FRAME_SEQ_OFF) + u64(1),
+        )
+
+
+@mir_inline
 def _gen_resolve_native(
         gen: ptr,
         extra_idx: i64,
@@ -763,7 +801,7 @@ def _gen_resolve_native(
     mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
     if unlikely(mon != NULL):
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
-        if (load_u64(tools, 0) | load_u64(tools, 3)) != u64(0):
+        if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
             return False
 
     extra: ptr = load_ptr(code, CODE_EXTRA_OFF)
@@ -794,21 +832,24 @@ def _yf_unwind_yielded(
         k: i64,
         orig_frame: ptr,
         orig_exc: ptr,
+        orig_depth: i32,
 ) -> None:
     i: i64 = k - 1
     while i >= 0:
         gi: ptr = load_ptr(gens, i * 8)
         gf: ptr = gi + GEN_IFRAME_OFF
+        prev_f: ptr = load_ptr(gf, FRAME_PREVIOUS_OFF)
+        _update_last_profiled_frame(tstate, gf, prev_f)
         store_ptr(gf, FRAME_INSTR_PTR_OFF, load_ptr(ips, i * 8))
-        store_u8(gi, GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
         store_ptr(gf, FRAME_PREVIOUS_OFF, NULL)
         store_ptr(gi + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
+        casb(gi + GEN_FRAME_STATE_OFF, FRAME_EXECUTING, FRAME_SUSPENDED_YIELD_FROM)
         i -= 1
 
     store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
     store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
-    d: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
-    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d + i32(k))
+    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth)
+    store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
 
 
 @mir_fn
@@ -829,7 +870,8 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     here: ptr = stack_alloc(8)
     if unlikely(u64(here) < load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)):
         return 2
-    depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
+    orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
+    depth: i32 = orig_depth
     if unlikely(depth <= 1):
         return 2
     index: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
@@ -866,8 +908,8 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             frame: ptr = cur + GEN_IFRAME_OFF
             resume_ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)
             op0: u8 = load_u8(resume_ip, 0)
-            op1: u8 = load_u8(resume_ip, 2)
-            op2: u8 = load_u8(resume_ip, 4)
+            op1: u8 = load_u8(resume_ip, 4)
+            op2: u8 = load_u8(resume_ip, 6)
             if unlikely(
                     (op0 != u8(OP_RESUME) and op0 != u8(OP_RESUME_CHECK))
                     or op1 != u8(OP_JUMP_BACKWARD_NO_INTERRUPT)
@@ -875,65 +917,87 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             ):
                 walking = False
             else:
-                jump_arg: i64 = i64(load_u8(resume_ip, 3))
-                send_ip: ptr = resume_ip + 4 - jump_arg * 2
+                jump_arg: i64 = i64(load_u8(resume_ip, 5))
+                send_ip: ptr = resume_ip + 6 - jump_arg * 2
                 send_op: u8 = load_u8(send_ip, 0)
                 if unlikely(send_op != u8(OP_SEND) and send_op != u8(OP_SEND_GEN)):
                     walking = False
                 else:
                     sp: ptr = load_ptr(frame, FRAME_STACKPOINTER_OFF)
-                    sub: ptr = sr_as_obj_borrow(load_sr(sp - 8, 0))
-                    if unlikely(sub == NULL):
+                    if unlikely(load_u64(sp - 8, 0) != u64(STACKREF_NULL)):
                         walking = False
                     else:
-                        sub_tp: ptr = PyObj(sub).ob_type
-                        if unlikely(
-                                (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR))
-                                or load_u8(sub, GEN_FRAME_STATE_OFF) < u8(FRAME_CREATED),
-                        ):
+                        sub: ptr = sr_as_obj_borrow(load_sr(sp - 16, 0))
+                        if unlikely(sub == NULL):
                             walking = False
                         else:
-                            sub_frame: ptr = sub + GEN_IFRAME_OFF
-                            sub_code: ptr = ptr(load_u64(sub_frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
-                            same_code: bool_ = (
-                                sub_code == cur_code
-                                and i64(load_i32(sub_frame, FRAME_TLBC_INDEX_OFF)) == index
-                            )
-                            if likely(same_code):
-                                next_cs: ptr = cur_cs
-                                next_body: ptr = cur_body
-                                next_bc: ptr = cur_bc
-                                resolved: bool_ = True
-                            else:
-                                resolved = _gen_resolve_native(sub, extra_idx, index, tmp_cs, tmp_body, tmp_bc)
-                                next_cs = load_ptr(tmp_cs, 0)
-                                next_body = load_ptr(tmp_body, 0)
-                                next_bc = load_ptr(tmp_bc, 0)
-
-                            if unlikely(not resolved):
+                            sub_tp: ptr = PyObj(sub).ob_type
+                            if unlikely(
+                                    (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR))
+                                    or load_u8(sub, GEN_FRAME_STATE_OFF) >= u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED),
+                            ):
                                 walking = False
                             else:
-                                store_ptr(gens, k * 8, cur)
-                                store_ptr(ips, k * 8, resume_ip)
-                                store_ptr(states, k * 8, cur_cs)
-                                store_ptr(bodies, k * 8, cur_body)
-                                store_ptr(bcs, k * 8, cur_bc)
-                                store_ptr(frame, FRAME_INSTR_PTR_OFF, send_ip)
-                                store_u8(cur, GEN_FRAME_STATE_OFF, u8(FRAME_EXECUTING))
-                                store_ptr(frame, FRAME_PREVIOUS_OFF, cur_frame)
-                                cur_frame = frame
-                                exc_st: ptr = cur + GEN_EXC_STATE_OFF
-                                store_ptr(exc_st, EXC_PREVIOUS_ITEM_OFF, cur_exc)
-                                cur_exc = exc_st
-                                depth -= 1
-                                k += 1
-                                cur = sub
-                                cur_code = sub_code
-                                cur_cs = next_cs
-                                cur_body = next_body
-                                cur_bc = next_bc
+                                sub_frame: ptr = sub + GEN_IFRAME_OFF
+                                sub_code: ptr = ptr(load_u64(sub_frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
+                                same_code: bool_ = (
+                                    sub_code == cur_code
+                                    and i64(load_i32(sub_frame, FRAME_TLBC_INDEX_OFF)) == index
+                                )
+                                if likely(same_code):
+                                    next_cs: ptr = cur_cs
+                                    next_body: ptr = cur_body
+                                    next_bc: ptr = cur_bc
+                                    resolved: bool_ = True
+                                else:
+                                    resolved = _gen_resolve_native(sub, extra_idx, index, tmp_cs, tmp_body, tmp_bc)
+                                    next_cs = load_ptr(tmp_cs, 0)
+                                    next_body = load_ptr(tmp_body, 0)
+                                    next_bc = load_ptr(tmp_bc, 0)
+
+                                if unlikely(
+                                        not resolved
+                                        or not casb(
+                                            cur + GEN_FRAME_STATE_OFF,
+                                            FRAME_SUSPENDED_YIELD_FROM,
+                                            FRAME_EXECUTING,
+                                        ),
+                                ):
+                                    walking = False
+                                else:
+                                    store_ptr(gens, k * 8, cur)
+                                    store_ptr(ips, k * 8, resume_ip)
+                                    store_ptr(states, k * 8, cur_cs)
+                                    store_ptr(bodies, k * 8, cur_body)
+                                    store_ptr(bcs, k * 8, cur_bc)
+                                    store_ptr(frame, FRAME_INSTR_PTR_OFF, send_ip)
+                                    store_ptr(frame, FRAME_PREVIOUS_OFF, cur_frame)
+                                    cur_frame = frame
+                                    exc_st: ptr = cur + GEN_EXC_STATE_OFF
+                                    store_ptr(exc_st, EXC_PREVIOUS_ITEM_OFF, cur_exc)
+                                    cur_exc = exc_st
+                                    depth -= 1
+                                    k += 1
+                                    cur = sub
+                                    cur_code = sub_code
+                                    cur_cs = next_cs
+                                    cur_body = next_body
+                                    cur_bc = next_bc
 
     if unlikely(k == 0):
+        return 2
+
+    # Claim leaf `cur` atomically before touching its stack/links.
+    leaf_st: u8 = load_u8(cur, GEN_FRAME_STATE_OFF)
+    claimed: bool_ = False
+    if leaf_st == u8(FRAME_SUSPENDED):
+        claimed = casb(cur + GEN_FRAME_STATE_OFF, FRAME_SUSPENDED, FRAME_EXECUTING)
+    elif leaf_st == u8(FRAME_CREATED):
+        claimed = casb(cur + GEN_FRAME_STATE_OFF, FRAME_CREATED, FRAME_EXECUTING)
+    elif leaf_st == u8(FRAME_SUSPENDED_YIELD_FROM):
+        claimed = casb(cur + GEN_FRAME_STATE_OFF, FRAME_SUSPENDED_YIELD_FROM, FRAME_EXECUTING)
+    if unlikely(not claimed):
+        _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
         return 2
 
     # Push None onto leaf `cur` and link it into `tstate`.
@@ -941,7 +1005,6 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     lsp: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
     store_sr(lsp, 0, u64(STACKREF_NONE))
     store_ptr(lframe, FRAME_STACKPOINTER_OFF, lsp + 8)
-    store_u8(cur, GEN_FRAME_STATE_OFF, u8(FRAME_EXECUTING))
     store_ptr(lframe, FRAME_PREVIOUS_OFF, cur_frame)
     lexc: ptr = cur + GEN_EXC_STATE_OFF
     store_ptr(lexc, EXC_PREVIOUS_ITEM_OFF, cur_exc)
@@ -968,11 +1031,14 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             d_after: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1
             store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_after)
             if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
-                is_yf: u32 = u32(1) if (u64(result) & u64(YIELD_FROM_TAG)) != u64(0) else u32(0)
-                store_u8(cur, GEN_FRAME_STATE_OFF, u8(u32(FRAME_SUSPENDED) + is_yf))
+                _update_last_profiled_frame(tstate, lframe, load_ptr(lframe, FRAME_PREVIOUS_OFF))
                 store_ptr(lframe, FRAME_PREVIOUS_OFF, NULL)
                 store_ptr(cur + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
-                _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+                if (u64(result) & u64(YIELD_FROM_TAG)) != u64(0):
+                    casb(cur + GEN_FRAME_STATE_OFF, FRAME_EXECUTING, FRAME_SUSPENDED_YIELD_FROM)
+                else:
+                    casb(cur + GEN_FRAME_STATE_OFF, FRAME_EXECUTING, FRAME_SUSPENDED)
+                _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
                 store_ptr(out, 0, ptr(i64(result) & i64(YIELD_BOTH_MASK)))
                 return 0
 
@@ -986,14 +1052,14 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             if ev_res == NULL:
                 how = -1
 
-            elif load_u8(cur, GEN_FRAME_STATE_OFF) >= u8(FRAME_CREATED):
+            elif load_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF) == i32(GENERATOR_YIELD):
                 how = 0
 
             else:
                 how = 1
 
         if how == 0:
-            _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+            _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
             return 0
 
         if how == 1:
@@ -1005,7 +1071,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             cur_body = load_ptr(bodies, k * 8)
             cur_bc = load_ptr(bcs, k * 8)
             lframe = cur + GEN_IFRAME_OFF
-            store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 4)
+            store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 6)
             psp: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
             store_sr(psp, 0, sr_steal(load_ptr(out, 0)))
             store_ptr(lframe, FRAME_STACKPOINTER_OFF, psp + 8)
@@ -1021,8 +1087,8 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                 store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_u + 1)
                 eres: ptr = cpy.PyEval_EvalFrameDefault(tstate, pf, 1)
                 if eres != NULL:
-                    if load_u8(parent, GEN_FRAME_STATE_OFF) >= u8(FRAME_CREATED):
-                        _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc)
+                    if load_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF) == i32(GENERATOR_YIELD):
+                        _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
                         store_ptr(out, 0, eres)
                         return 0
 
@@ -1035,7 +1101,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                     cur_body = load_ptr(bodies, k * 8)
                     cur_bc = load_ptr(bcs, k * 8)
                     lframe = cur + GEN_IFRAME_OFF
-                    store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 4)
+                    store_ptr(lframe, FRAME_INSTR_PTR_OFF, load_ptr(ips, k * 8) + 6)
                     psp2: ptr = load_ptr(lframe, FRAME_STACKPOINTER_OFF)
                     store_sr(psp2, 0, sr_steal(eres))
                     store_ptr(lframe, FRAME_STACKPOINTER_OFF, psp2 + 8)
@@ -1076,8 +1142,23 @@ def paal_check_periodic_no_python(tstate: ptr, frame: ptr) -> i64:
 
 @mir_fn
 def paal_check_pending(tstate: ptr) -> i64:
+    """CPython 3.15 `check_periodics_at_end` + monitoring handoff for post-call `CheckBreaker`."""
+
     frame: ptr = load_ptr(tstate, TSTATE_CURRENT_FRAME_OFF)
-    return stub_call(paal_check_periodic, tstate, frame)
+    qsbr: ptr = load_ptr(tstate, TSTATE_QSBR_OFF)
+    shared: ptr = load_ptr(qsbr, QSBR_SHARED_OFF)
+    seq: u64 = atomic_load_u64_acquire(shared + QSBR_SHARED_WR_SEQ_OFF)
+    atomic_store_u64_release(qsbr + QSBR_SEQ_OFF, seq)
+    if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
+        # Defer pending interrupts immediately after `LOAD_SPECIAL` + `CALL` (e.g. `with cm:` `__enter__`
+        # interrupted by SIGINT must enter the try-range so `__exit__` runs).
+        ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)
+        if load_u8(ip - 2, 0) != u8(LOAD_SPECIAL_OP):
+            if cpy.Py_HandlePending(tstate) != 0:
+                return 0
+
+    wants: i32 = call_ptr(ptr(RT_FRAME_WANTS_INTERP_ADDR), i32, (ptr, tstate), (ptr, frame))
+    return 2 if wants != 0 else 1
 
 
 ##

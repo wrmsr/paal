@@ -832,8 +832,9 @@ class CalleeResumer:
         b = lo.b
         state = term.state
         callee = check.not_none(state.callee)
-        iter_val = lo.val(callee.stack[-1].value)
+        iter_val = lo.val(callee.stack[-2].value)
         iter_home = check.not_none(lo.iter_home)
+        iter_idx_home = check.not_none(lo.iter_idx_home)
         exhausted, body = lo.label(term.exhausted), lo.label(term.body)
 
         def callee_generic(iter_ref: MirValue) -> None:
@@ -841,8 +842,13 @@ class CalleeResumer:
             ac = check.not_none(lo.active_callee)
             lo.active_callee = None
             outermost = ac.chain[0]
+            b.store(b.sr_null(), iter_idx_home, ty=Ty.L)
             helper = FOR_ITER_STUB if term.kind == 'generator' and lo.has_helper(FOR_ITER_STUB) else 'paal_for_iter'
-            next_o = check.not_none(b.call(lo.helper(helper), [(Ty.L, lo.tstate), (Ty.L, iter_ref)], ty=Ty.L))
+            next_o = check.not_none(b.call(
+                lo.helper(helper),
+                [(Ty.L, lo.tstate), (Ty.L, ac.ck_frame), (Ty.L, iter_ref), (Ty.L, iter_idx_home)],
+                ty=Ty.L,
+            ))
             got, no_next = lo.cont(), lo.cont()
             b.jnz_nonnull(next_o, got, no_next)
 
@@ -924,6 +930,7 @@ class CalleeResumer:
             raised=lo.oom(),
             flush=None,
             iter_ref=iter_val,
+            idx_slot=iter_idx_home,
             next_slot=iter_home,
             callee_generic=callee_generic,
         ))

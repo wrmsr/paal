@@ -1,5 +1,7 @@
 // Compile-time CPython ABI layout tables, build metadata, code snapshots, and frame-stack inspection.
 
+#include "python.hh"
+
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -10,12 +12,12 @@
 #include "helpers.hh"
 #include "layout.hh"
 #include "plans.hh"
-#include "python.hh"
 #include "raii.hh"
 #include "rt.hh"
 #include "watches.hh"
 
 #include "cpython/longintrepr.h"              // PyLongObject layout + _PyLong_SIGN_MASK/_NON_SIZE_BITS
+#include "cpython/sentinelobject.h"           // PySentinel_Type
 #include "internal/pycore_critical_section.h" // PyCriticalSection
 #include "internal/pycore_dict.h"             // PyDictValues, PyDictKeysObject, PyDictKeyEntry, PyDictUnicodeEntry
 #include "internal/pycore_frame.h"            // PyFrameObject::f_frame
@@ -24,6 +26,7 @@
 #include "internal/pycore_instruments.h"      // _PyCoMonitoringData
 #include "internal/pycore_interp_structs.h"   // PyInterpreterState::common_consts
 #include "internal/pycore_intrinsics.h"       // _PyIntrinsics_UnaryFunctions
+#include "internal/pycore_lazyimportobject.h" // PyLazyImport_Type
 #include "internal/pycore_list.h"             // _PyListIterObject
 #include "internal/pycore_long.h"             // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
 #include "internal/pycore_opcode_utils.h"     // MAKE_FUNCTION_ANNOTATE
@@ -107,7 +110,7 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "platform", paal_rt_platform(),
         "machine", paal_rt_machine(),
         "supports_execmem", paal_rt_supports_execmem() ? Py_True : Py_False,
-        "internal_api", "cpython-3.14",
+        "internal_api", "cpython-3.15",
         "pinned_python_version", PAAL_PY_VERSION,
         "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX));
 }
@@ -232,10 +235,13 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("ob_type_offset", offsetof(PyObject, ob_type));
     PAAL_LAYOUT("immortal_refcnt_local", _Py_IMMORTAL_REFCNT_LOCAL);
     PAAL_LAYOUT("gc_bits_deferred", _PyGC_BITS_DEFERRED);
-    // _PyStackRef: the low tag bit set = deferred/borrowed (closing it is a no-op); NULL is the bare tag.
+    // _PyStackRef: bit 0 set (Py_TAG_REFCNT) = borrowed/deferred/immortal/NULL/tagged-int (closing is a no-op).
+    static_assert(sizeof(_Py_LocalMonitors) == 16, "_Py_LocalMonitors layout changed");
+    static_assert(offsetof(PyFrozenDictObject, ob_base) == 0, "PyFrozenDictObject must begin with PyDictObject");
     PAAL_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
-    PAAL_LAYOUT("stackref_tag_deferred", Py_TAG_DEFERRED);
+    PAAL_LAYOUT("stackref_tag_refcnt", Py_TAG_REFCNT);
     PAAL_LAYOUT("stackref_null", PyStackRef_NULL.bits);
+    PAAL_LAYOUT("stackref_error", PyStackRef_ERROR.bits);
     PAAL_LAYOUT("stackref_size", sizeof(_PyStackRef));
     // tagged ints (PyStackRef_TagInt: the exception unwinder's `lasti`): i encodes as int_tag + i * int_scale
     PAAL_LAYOUT("stackref_int_tag", PyStackRef_TagInt(0).bits);
@@ -260,6 +266,9 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("frame_builtins_offset", offsetof(_PyInterpreterFrame, f_builtins));
     PAAL_LAYOUT("dict_keys_offset", offsetof(PyDictObject, ma_keys));
     PAAL_LAYOUT("dict_type_addr", reinterpret_cast<uintptr_t>(&PyDict_Type));
+    PAAL_LAYOUT("frozendict_type_addr", reinterpret_cast<uintptr_t>(&PyFrozenDict_Type));
+    PAAL_LAYOUT("lazy_import_type_addr", reinterpret_cast<uintptr_t>(&PyLazyImport_Type));
+    PAAL_LAYOUT("sentinel_type_addr", reinterpret_cast<uintptr_t>(&PySentinel_Type));
     PAAL_LAYOUT("bytes_type_addr", reinterpret_cast<uintptr_t>(&PyBytes_Type));
     PAAL_LAYOUT("bytearray_type_addr", reinterpret_cast<uintptr_t>(&PyByteArray_Type));
     PAAL_LAYOUT("dict_used_offset", offsetof(PyDictObject, ma_used));
@@ -301,6 +310,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
     PAAL_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
     PAAL_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
+    PAAL_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
     PAAL_LAYOUT("tstate_interp_offset", offsetof(PyThreadState, interp));
     PAAL_LAYOUT("interp_monitoring_tool_names_offset", offsetof(PyInterpreterState, monitoring_tool_names));
     PAAL_LAYOUT("own_monitors_addr", reinterpret_cast<uintptr_t>(&paal_rt_own_monitors));
@@ -365,7 +375,7 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
 
 // Static CPython struct offsets, sizes, flags, and slot-table addresses for pure-Python MIR intrinsics (paal/llpy):
-// computed strictly via offsetof/sizeof against the real 3.14 headers so nothing is hard-coded.
+// computed strictly via offsetof/sizeof against the real 3.15 headers so nothing is hard-coded.
 PyObject *
 paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
 {
@@ -544,8 +554,19 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("exc_item_prev_offset", offsetof(_PyErr_StackItem, previous_item));
     PAAL_LL("interp_common_consts_offset", offsetof(PyInterpreterState, common_consts));
     PAAL_LL("type_iter_offset", offsetof(PyTypeObject, tp_iter));
+    PAAL_LL("type_iteritem_offset", offsetof(PyTypeObject, _tp_iteritem));
     PAAL_LL("type_as_async_offset", offsetof(PyTypeObject, tp_as_async));
     PAAL_LL("type_call_offset", offsetof(PyTypeObject, tp_call));
+    PAAL_LL("frozendict_type_addr", reinterpret_cast<uintptr_t>(&PyFrozenDict_Type));
+    PAAL_LL("lazy_import_type_addr", reinterpret_cast<uintptr_t>(&PyLazyImport_Type));
+    PAAL_LL("sentinel_type_addr", reinterpret_cast<uintptr_t>(&PySentinel_Type));
+    PAAL_LL("num_common_consts", NUM_COMMON_CONSTANTS);
+    PAAL_LL("monitoring_local_size", sizeof(_Py_LocalMonitors));
+    PAAL_LL("tstate_generator_return_kind_offset", offsetof(_PyThreadStateImpl, generator_return_kind));
+    PAAL_LL("generator_return", _PyThreadStateImpl::GENERATOR_RETURN);
+    PAAL_LL("generator_yield", _PyThreadStateImpl::GENERATOR_YIELD);
+    PAAL_LL("tstate_last_profiled_frame_offset", offsetof(PyThreadState, last_profiled_frame));
+    PAAL_LL("tstate_last_profiled_frame_seq_offset", offsetof(PyThreadState, last_profiled_frame_seq));
     PAAL_LL("async_aiter_offset", offsetof(PyAsyncMethods, am_aiter));
     PAAL_LL("async_anext_offset", offsetof(PyAsyncMethods, am_anext));
     PAAL_LL("wrapper_descr_type_addr", reinterpret_cast<uintptr_t>(&PyWrapperDescr_Type));
@@ -684,7 +705,13 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("type_flags_offset", offsetof(PyTypeObject, tp_flags));
     PAAL_LAYOUT("type_version_offset", offsetof(PyTypeObject, tp_version_tag));
     PAAL_LAYOUT("type_iternext_offset", offsetof(PyTypeObject, tp_iternext));
+    PAAL_LAYOUT("type_iteritem_offset", offsetof(PyTypeObject, _tp_iteritem));
     PAAL_LAYOUT("type_getattro_offset", offsetof(PyTypeObject, tp_getattro));
+    PAAL_LAYOUT("type_as_mapping_offset", offsetof(PyTypeObject, tp_as_mapping));
+    PAAL_LAYOUT("mapping_subscript_offset", offsetof(PyMappingMethods, mp_subscript));
+    PAAL_LAYOUT("mapping_ass_subscript_offset", offsetof(PyMappingMethods, mp_ass_subscript));
+    PAAL_LAYOUT("frozendict_type_addr", reinterpret_cast<uintptr_t>(&PyFrozenDict_Type));
+    PAAL_LAYOUT("lazy_import_type_addr", reinterpret_cast<uintptr_t>(&PyLazyImport_Type));
     PAAL_LAYOUT("tpflags_managed_dict", Py_TPFLAGS_MANAGED_DICT);
     PAAL_LAYOUT("tpflags_inline_values", Py_TPFLAGS_INLINE_VALUES);
     PAAL_LAYOUT("tpflags_heaptype", Py_TPFLAGS_HEAPTYPE);
@@ -716,6 +743,7 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     // step aside for, as a frame of its own would (docs/74): the data, and in it the tools by local event
     PAAL_LAYOUT("code_monitoring_offset", offsetof(PyCodeObject, _co_monitoring));
     PAAL_LAYOUT("monitoring_local_tools_offset", offsetof(_PyCoMonitoringData, local_monitors));
+    PAAL_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
     PAAL_LAYOUT("function_code_offset", offsetof(PyFunctionObject, func_code));
     PAAL_LAYOUT("function_globals_offset", offsetof(PyFunctionObject, func_globals));
     PAAL_LAYOUT("function_builtins_offset", offsetof(PyFunctionObject, func_builtins));
@@ -756,6 +784,9 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("unreachable_backoff", UNREACHABLE_BACKOFF);
     PAAL_LAYOUT("max_backoff", MAX_BACKOFF);
     PAAL_LAYOUT("adaptive_warmup_backoff", ADAPTIVE_WARMUP_BACKOFF);
+    PAAL_LAYOUT(
+        "longest_backoff",
+        restart_backoff_counter(make_backoff_counter(0, MAX_BACKOFF)).value_and_backoff);
     // the code state's recompile fuse (rt.hh): the generated code arms it where it hands a frame to the interpreter
     PAAL_LAYOUT("code_state_native_calls_offset", offsetof(PaalCodeState, native_calls));
     PAAL_LAYOUT("code_state_tier_up_at_offset", offsetof(PaalCodeState, tier_up_at));
@@ -786,9 +817,11 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("ascii_strings_addr", reinterpret_cast<uintptr_t>(&_Py_SINGLETON(strings).ascii[0]));
     PAAL_LAYOUT("ascii_strings_stride", sizeof(_Py_SINGLETON(strings).ascii[0]));
     PAAL_LAYOUT("ascii_strings_count", Py_ARRAY_LENGTH(_Py_SINGLETON(strings).ascii));
-    // BINARY_OP_EXTEND's descriptor (pycore_code.h): the guard and the action its cache entry points to
+    // BINARY_OP_EXTEND's descriptor (pycore_code.h): the guard, action, and operand types its cache entry points to
     PAAL_LAYOUT("binaryop_descr_guard_offset", offsetof(_PyBinaryOpSpecializationDescr, guard));
     PAAL_LAYOUT("binaryop_descr_action_offset", offsetof(_PyBinaryOpSpecializationDescr, action));
+    PAAL_LAYOUT("binaryop_descr_lhs_type_offset", offsetof(_PyBinaryOpSpecializationDescr, lhs_type));
+    PAAL_LAYOUT("binaryop_descr_rhs_type_offset", offsetof(_PyBinaryOpSpecializationDescr, rhs_type));
 #undef PAAL_LAYOUT
     return d.release();
 }
@@ -883,11 +916,19 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("stackref_none", PyStackRef_None.bits);
     PAAL_LAYOUT("yield_tag", PAAL_YIELD_TAG);
     PAAL_LAYOUT("yield_from_tag", PAAL_YIELD_FROM_TAG);
-    // (a generator's states as the byte holds them: the three it can be resumed from are the three highest)
+    // (a generator's states as the byte holds them: 0..2 are resumable; 3 is yield-from locked; 4 executing; 5 cleared)
     PAAL_LAYOUT("frame_created", static_cast<uint8_t>(FRAME_CREATED));
     PAAL_LAYOUT("frame_suspended", static_cast<uint8_t>(FRAME_SUSPENDED));
     PAAL_LAYOUT("frame_suspended_yield_from", static_cast<uint8_t>(FRAME_SUSPENDED_YIELD_FROM));
+    PAAL_LAYOUT("frame_suspended_yield_from_locked", static_cast<uint8_t>(FRAME_SUSPENDED_YIELD_FROM_LOCKED));
     PAAL_LAYOUT("frame_executing", static_cast<uint8_t>(FRAME_EXECUTING));
+    PAAL_LAYOUT("frame_cleared", static_cast<uint8_t>(FRAME_CLEARED));
+    PAAL_LAYOUT("tstate_generator_return_kind_offset", offsetof(_PyThreadStateImpl, generator_return_kind));
+    PAAL_LAYOUT("generator_return", _PyThreadStateImpl::GENERATOR_RETURN);
+    PAAL_LAYOUT("generator_yield", _PyThreadStateImpl::GENERATOR_YIELD);
+    PAAL_LAYOUT("tstate_last_profiled_frame_offset", offsetof(PyThreadState, last_profiled_frame));
+    PAAL_LAYOUT("tstate_last_profiled_frame_seq_offset", offsetof(PyThreadState, last_profiled_frame_seq));
+    PAAL_LAYOUT("monitoring_local_size", sizeof(_Py_LocalMonitors));
     PAAL_LAYOUT("tstate_datastack_chunk_offset", offsetof(PyThreadState, datastack_chunk));
     PAAL_LAYOUT("stack_chunk_data_offset", offsetof(_PyStackChunk, data));
     PAAL_LAYOUT("code_optimized_flags", CO_OPTIMIZED | CO_NEWLOCALS);
@@ -895,7 +936,7 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("live_generation_addr", reinterpret_cast<uintptr_t>(&paal_rt_live_generation));
     PAAL_LAYOUT("deopt_sentinel", reinterpret_cast<uintptr_t>(PAAL_DEOPT_SENTINEL));
     PAAL_LAYOUT("stackref_null", PyStackRef_NULL.bits);
-    PAAL_LAYOUT("stackref_tag_deferred", Py_TAG_DEFERRED);
+    PAAL_LAYOUT("stackref_tag_refcnt", Py_TAG_REFCNT);
     PAAL_LAYOUT("stackref_tag_bits", Py_TAG_BITS);
     PAAL_LAYOUT("generator_flags", CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR);
 #undef PAAL_LAYOUT

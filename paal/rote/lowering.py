@@ -12,6 +12,7 @@ localsplus (`cpy.passes` then drops boundary stores nothing can observe). On an 
 full depth so frame teardown or the landing pad closes them.
 """
 import itertools
+import opcode
 import sys
 import typing as ta
 
@@ -52,6 +53,7 @@ from ..opinfo.intrinsics import Dup
 from ..opinfo.intrinsics import EndAsyncFor
 from ..opinfo.intrinsics import EndSend
 from ..opinfo.intrinsics import Frame
+from ..opinfo.intrinsics import GetIter
 from ..opinfo.intrinsics import Identity
 from ..opinfo.intrinsics import Intrinsic
 from ..opinfo.intrinsics import IsFalse
@@ -155,6 +157,8 @@ _PY_FALSE_ADDR = id(False)
 _YIELD_TAG, _YIELD_FROM_TAG = _rt.get_yield_tags()
 _UNUSED_SLOT = 'unused'
 _OB_TYPE_OFFSET = _rt.get_type_layout()['ob_type_offset']
+_COMMON_CONSTANTS: tuple[object, ...] = tuple(opcode._common_constants)  # type: ignore[attr-defined]  # noqa: SLF001
+_CO_CORO_OR_ITER_CORO = 0x180
 
 
 class _Lowering:
@@ -167,6 +171,7 @@ class _Lowering:
             name: str,
             consts: tuple[object, ...] | None = None,
             names: tuple[str, ...] | None = None,
+            co_flags: int = 0,
             notes: dict[int, str] | None = None,
             header: str | None = None,
             site_hook: SiteHook | None = None,
@@ -182,6 +187,7 @@ class _Lowering:
         self._h = helpers
         self._consts = consts
         self._names = names
+        self._co_flags = co_flags
 
         # CLEANUP_THROW is the handler of an exception thrown into a suspended `yield from`, which only a throw() or
         # close() - the interpreter's - reaches (docs/61): bail out to ceval there.
@@ -398,6 +404,18 @@ class _Lowering:
             self._sync_sp(instr.stack_depth + 1)
             return {}
 
+        if oi.name == 'LOAD_COMMON_CONSTANT':
+            self._b.store(
+                self._pinned_const(_COMMON_CONSTANTS[instr.oparg]),
+                self._slot_addr(self._nlp + instr.stack_depth),
+                ty=Ty.L,
+            )
+            self._sync_sp(instr.stack_depth + 1)
+            return {}
+
+        if any(isinstance(i, GetIter) for i in oi.recipe):
+            return self._lower_get_iter(instr)
+
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
@@ -444,31 +462,65 @@ class _Lowering:
         self._b.set_instr_ptr(instr.offset + _OBJ.codeunit_size)
         self._b.ret(self._b.or_(value, _YIELD_TAG | (_YIELD_FROM_TAG if instr.oparg else 0)))
 
+    def _lower_get_iter(self, instr: DecodedInstr) -> Env:
+        depth = instr.stack_depth
+        base = self._nlp + depth - 1
+        iterable = self._b.load(self._slot_addr(base), ty=Ty.L)
+        self._b.store(self._b.sr_null(), self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth - 1)
+        self._set_instr_ptr(instr)
+        eff_oparg = (2 if (self._co_flags & _CO_CORO_OR_ITER_CORO) else 3) if instr.oparg == 1 else instr.oparg
+        idx_slot = self._slot_addr(base + 1)
+        self._b.store(self._b.sr_null(), idx_slot, ty=Ty.L)
+        res_sr = check.not_none(self._b.call(
+            self._fnptr(self._h['paal_get_iter']),
+            [(Ty.L, iterable), (Ty.L, idx_slot), (Ty.W, Const(eff_oparg))],
+            ty=Ty.L,
+        ))
+        ok = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', res_sr, _OBJ.stackref_error, ty=Ty.W), self._error_dest(instr, depth - 1), ok)
+        self._b.block(ok)
+        self._b.store(res_sr, self._slot_addr(base), ty=Ty.L)
+        self._sync_sp(depth + 1)
+        return {}
+
     def _lower_send(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
         finished, yielded = successors
         depth = instr.stack_depth
-        receiver = self._borrow_obj(self._b.load(self._slot_addr(self._nlp + depth - 2), ty=Ty.L))
+        receiver = self._b.load(self._slot_addr(self._nlp + depth - 3), ty=Ty.L)
+        idx_slot = self._slot_addr(self._nlp + depth - 2)
         v = self._borrow_obj(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L))
         self._sync_sp(depth)
         self._set_instr_ptr(instr)
         out = check.not_none(self._send_scratch)
         how = check.not_none(self._b.call(
             self._fnptr(self._h['paal_send']),
-            [(Ty.L, self._tstate), (Ty.L, receiver), (Ty.L, v), (Ty.L, out)], ty=Ty.W))
-        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
+            [
+                (Ty.L, self._tstate),
+                (Ty.L, self._frame),
+                (Ty.L, receiver),
+                (Ty.L, idx_slot),
+                (Ty.L, v),
+                (Ty.L, out),
+            ],
+            ty=Ty.W,
+        ))
         ok = self._new_cont()
-        self._b.jnz(self._b.cmp('csltw', how, 0, ty=Ty.W), self._error_dest(instr, depth - 1), ok)
+        self._b.jnz(self._b.cmp('csltw', how, 0, ty=Ty.W), self._error_dest(instr, depth), ok)
         self._b.block(ok)
+        self._close_slot(self._nlp + depth - 1, 'paal_sr_close')
         self._b.store(self._b.sr_steal(self._b.load(out, ty=Ty.L)), self._slot_addr(self._nlp + depth - 1), ty=Ty.L)
         self._b.jnz(how, finished, yielded)
 
     def _lower_end_send(self, instr: DecodedInstr) -> Env:
         depth = instr.stack_depth
-        low = self._slot_addr(self._nlp + depth - 2)
+        low = self._slot_addr(self._nlp + depth - 3)
         receiver = self._b.load(low, ty=Ty.L)
+        idx = self._b.load(self._slot_addr(self._nlp + depth - 2), ty=Ty.L)
         self._b.store(self._b.load(self._slot_addr(self._nlp + depth - 1), ty=Ty.L), low, ty=Ty.L)
-        self._sync_sp(depth - 1)
+        self._sync_sp(depth - 2)
         self._b.sr_close(receiver)
+        self._b.sr_xclose(idx)
         return {}
 
     def _lower_end_async_for(self, instr: DecodedInstr) -> Env:
@@ -942,20 +994,22 @@ class _Lowering:
     def _lower_for_iter(self, instr: DecodedInstr, successors: tuple[str, ...]) -> None:
         exhausted_target, fallthrough = successors
         entry = instr.stack_depth
-        base = self._nlp + entry - 1
+        iter_slot = self._nlp + entry - 2
+        idx_slot = self._nlp + entry - 1
+        next_slot = self._nlp + entry
 
-        iter_ref = self._b.load(self._slot_addr(base), ty=Ty.L)
+        iter_ref = self._b.load(self._slot_addr(iter_slot), ty=Ty.L)
         has_next = self._new_cont()
         exhausted = self._new_cont()
         generic = self._new_cont(cold=True)
-        self._for_iter_inline(instr, iter_ref, base + 1, has_next, exhausted, generic)
+        self._for_iter_inline(instr, iter_ref, idx_slot, next_slot, has_next, exhausted, generic)
 
         self._b.block(generic)
         self._sync_sp(entry)
         self._set_instr_ptr(instr)
         next_o = check.not_none(self._b.call(
             self._fnptr(self._h['paal_for_iter']),
-            [(Ty.L, self._tstate), (Ty.L, iter_ref)],
+            [(Ty.L, self._tstate), (Ty.L, self._frame), (Ty.L, iter_ref), (Ty.L, self._slot_addr(idx_slot))],
             ty=Ty.L,
         ))
         got = self._new_cont()
@@ -963,7 +1017,7 @@ class _Lowering:
         self._b.jnz_nonnull(next_o, got, no_next)
 
         self._b.block(got)
-        self._b.store(self._b.sr_steal(next_o), self._slot_addr(base + 1), ty=Ty.L)
+        self._b.store(self._b.sr_steal(next_o), self._slot_addr(next_slot), ty=Ty.L)
         self._b.jmp(has_next)
 
         self._b.block(no_next)
@@ -982,6 +1036,7 @@ class _Lowering:
             self,
             instr: DecodedInstr,
             iter_ref: Value,
+            idx_slot: int,
             next_slot: int,
             has_next: str,
             exhausted: str,
@@ -990,6 +1045,72 @@ class _Lowering:
         it = self._borrow_obj(iter_ref)
         tp = self._py_type(it)
         slot = self._slot_addr(next_slot)
+        idx_addr = self._slot_addr(idx_slot)
+        idx_val = self._b.load(idx_addr, ty=Ty.L)
+        real_iter = self._new_cont()
+        virt_iter = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', idx_val, _OBJ.stackref_null, ty=Ty.W), real_iter, virt_iter)
+
+        # Virtual iterator (3.15): `(list|tuple, TagInt(i))` directly on the operand stack.
+        self._b.block(virt_iter)
+        v_list = self._new_cont()
+        v_not_list = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), v_list, v_not_list)
+
+        self._b.block(v_list)
+        v_owned = self._b.cmp('ceql', self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L), self._b.tid, ty=Ty.W)
+        v_shared = self._b.and_(
+            self._b.load(self._b.add(it, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+        v_readable = self._new_cont()
+        self._b.jnz(self._b.or_(v_owned, v_shared, ty=Ty.W), v_readable, generic)
+        self._b.block(v_readable)
+        v_idx = self._b.sar(idx_val, _OBJ.stackref_int_shift)
+        v_done = self._new_cont()
+        v_in_size = self._new_cont()
+        v_size = self._b.load(self._b.add(it, _OBJ.var_size_offset), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', v_idx, v_size, ty=Ty.W), v_in_size, v_done)
+        self._b.block(v_in_size)
+        v_items = self._b.load(self._b.add(it, _OBJ.list_items_offset), ty=Ty.L)
+        v_has_items = self._new_cont()
+        self._b.jnz_nonnull(v_items, v_has_items, v_done)
+        self._b.block(v_has_items)
+        v_in_cap = self._new_cont()
+        v_cap = self._b.load(self._b.sub(v_items, 8), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', v_idx, v_cap, ty=Ty.W), v_in_cap, v_done)
+        self._b.block(v_in_cap)
+        v_item_addr = self._b.add(v_items, self._b.mul(v_idx, 8))
+        v_obj = self._b.load(v_item_addr, ty=Ty.L)
+        v_has_obj = self._new_cont()
+        self._b.jnz_nonnull(v_obj, v_has_obj, generic)
+        self._b.block(v_has_obj)
+        v_ref = self._b.sr_try_new_compare(v_item_addr, v_obj)
+        v_took = self._new_cont()
+        self._b.jnz_nonnull(v_ref, v_took, generic)
+        self._b.block(v_took)
+        self._b.store(self._b.add(idx_val, 1 << _OBJ.stackref_int_shift), idx_addr, ty=Ty.L)
+        self._b.store(v_ref, slot, ty=Ty.L)
+        self._b.jmp(has_next)
+        self._b.block(v_done)
+        self._b.store(_OBJ.tag_int(-1), idx_addr, ty=Ty.L)
+        self._b.jmp(exhausted)
+
+        self._b.block(v_not_list)
+        v_tuple = self._new_cont()
+        self._b.jnz(self._b.cmp('ceql', tp, _OBJ.tuple_type_addr, ty=Ty.W), v_tuple, generic)
+        self._b.block(v_tuple)
+        vt_idx = self._b.sar(idx_val, _OBJ.stackref_int_shift)
+        vt_in = self._new_cont()
+        vt_size = self._b.load(self._b.add(it, _OBJ.var_size_offset), ty=Ty.L)
+        self._b.jnz(self._b.cmp('cultl', vt_idx, vt_size, ty=Ty.W), vt_in, exhausted)
+        self._b.block(vt_in)
+        vt_item = self._b.load(
+            self._b.add(self._b.add(it, _OBJ.tuple_items_offset), self._b.mul(vt_idx, 8)), ty=Ty.L)
+        self._b.store(self._b.add(idx_val, 1 << _OBJ.stackref_int_shift), idx_addr, ty=Ty.L)
+        self._b.store(self._b.sr_new(vt_item), slot, ty=Ty.L)
+        self._b.jmp(has_next)
+
+        # Real iterator object (`idx_val == PyStackRef_NULL`).
+        self._b.block(real_iter)
 
         def unique_or(miss: str) -> None:
             ok_tid = self._new_cont()
@@ -1094,7 +1215,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('cultl', self._b.sub(value, lo), hi - lo, ty=Ty.W), small, boxed)
         self._b.block(small)
         small_ref = self._b.or_(
-            self._b.add(_OBJ.small_int_addr(0), self._b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_deferred)
+            self._b.add(_OBJ.small_int_addr(0), self._b.mul(value, _OBJ.small_int_stride)), _OBJ.stackref_tag_refcnt)
         self._b.store(small_ref, slot, ty=Ty.L)
         self._b.jmp(has_next)
         self._b.block(boxed)
@@ -1308,7 +1429,7 @@ class _Lowering:
     def _materialize_bool(self, flag: Value, *, invert_bit: int) -> Temp:
         norm = self._b.cmp('ceqw' if invert_bit else 'cnew', flag, 0, ty=Ty.L)
         addr = self._b.add(_PY_FALSE_ADDR, self._b.mul(norm, _PY_TRUE_ADDR - _PY_FALSE_ADDR))
-        return self._b.or_(addr, _OBJ.stackref_tag_deferred)
+        return self._b.or_(addr, _OBJ.stackref_tag_refcnt)
 
     def _finish_leaf(self, out: str | None, may_error: bool, res: Temp | None, env: Env, instr: DecodedInstr) -> None:
         if out is not None and res is not None:
@@ -1328,6 +1449,7 @@ def lower(
         name: str = 'jit',
         consts: tuple[object, ...] | None = None,
         names: tuple[str, ...] | None = None,
+        co_flags: int = 0,
         notes: dict[int, str] | None = None,
         header: str | None = None,
         site_hook: SiteHook | None = None,
@@ -1340,6 +1462,7 @@ def lower(
         name=name,
         consts=consts,
         names=names,
+        co_flags=co_flags,
         notes=notes,
         header=header,
         site_hook=site_hook,
