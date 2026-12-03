@@ -47,6 +47,7 @@ paal_rt_get_state(PyObject *module)
 
 // === Session install / uninstall / mode ===
 
+
 static PyObject *
 paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -294,6 +295,7 @@ paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
 
 // === Diagnostics (LOAD_ATTR generic-path misses, docs/50) ===
 
+
 // LOAD_ATTR sites that took the generic path, {(code, offset): count}. Counted by the generic getattr helper when
 // asked (one relaxed load otherwise); the dict is touched inside its critical section, which a collection or a
 // finalizer running under it may suspend and resume - a plain mutex here could deadlock on a finalizer's own miss.
@@ -381,6 +383,7 @@ paal_rt_get_attr_misses(PyObject *Py_UNUSED(module), PyObject *args)
 
 
 // === Code-state, compile-queue & native-code attachment API ===
+
 
 static PyObject *
 paal_rt_get_code_state(PyObject *module, PyObject *arg)
@@ -1030,6 +1033,7 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
 
 // === Thin Python wrappers for codememory, watches, noted_types, partial & low-level testing ===
 
+
 static PyObject *
 paal_rt_code_arena_stats(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
@@ -1308,6 +1312,7 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 
 
 // === Module method table, lifecycle slots & init ===
+
 
 static PyMethodDef paal_rt_methods[] = {
     // Layouts & introspection (layout.cc)

@@ -7,6 +7,7 @@
 
 // === Watched global cells (docs/55) ===
 
+
 // Per-site LOAD_GLOBAL cache cell (docs/42, 55).
 struct PaalGlobalCell {
     // (globals keys version << 32) | builtins keys version, the latter 0 for a name found in globals; 0 = empty
@@ -36,6 +37,7 @@ paal_global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *nam
 
 // === Watcher-driven compile dependencies (dict keys, types, functions) ===
 
+
 uintptr_t
 paal_deps_alloc(void);
 
@@ -62,6 +64,7 @@ paal_deps_is_valid(uintptr_t addr);
 
 
 // === ABC / _SpecialGenericAlias setup state (read by paal/llpy/typechecks.py) ===
+
 
 struct PaalAbcSgaState {
     PyTypeObject *abc_meta;          // release-stored once initialized

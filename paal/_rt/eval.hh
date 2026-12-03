@@ -54,6 +54,7 @@ extern uintptr_t paal_rt_monitored_ivers;
 
 // === Out-of-line slow paths & entry points (eval.cc) ===
 
+
 __attribute__((noinline)) bool
 paal_rt_frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
@@ -86,6 +87,7 @@ paal_rt_pending_swaps(PyObject *module, PyObject *Py_UNUSED(args));
 
 
 // === Hot inline helpers ===
+
 
 // The Python-depth recursion count a frame takes on entering native code: the default evaluator's start_frame
 // _Py_EnterRecursivePy, whose slow path (_Py_CheckRecursiveCallPy) is ceval-private and unexported - so it is mirrored

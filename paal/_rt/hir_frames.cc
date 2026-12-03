@@ -17,6 +17,7 @@
 
 // === Spliced-body deopt accounting (docs/79) ===
 
+
 // hir: the body of a call spliced into its caller cannot go on in generated code (docs/79) - a guard inside it
 // missed, or it came to an instruction the caller's code has no form for. The caller's code then gets the call's
 // result another way - the call made after all, or the callee finished by the interpreter (below) - and goes on.
@@ -45,6 +46,7 @@ paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
 
 
 // === Lazy spliced-callee frame push / leave / finish ===
+
 
 // Lazily materialize a spliced callee's physical frame on the thread's data stack before an un-inlined call-out
 // (or before finishing a nested spliced chain). `values` holds `nlocals` stackrefs followed by `nstack` stackrefs;
@@ -486,6 +488,7 @@ paal_hir_finish_pushed(
 
 // === Frameless register-passing lazy deopt stack ===
 
+
 // Cold-path lazy frame materialization stack for frameless register-passing entries (`fast_frameless_entry`).
 // Untouched on the hot path; only pushed when a frameless function deopts, raises, or triggers a non-quiet Release
 // finalizer, then popped & evaluated by `paal_hir_frameless_finish` on the outermost framed caller.
@@ -628,6 +631,7 @@ paal_hir_frameless_finish(
 
 
 // === Direct entries & generator / send ending helpers (docs/80) ===
+
 
 PyObject *
 paal_hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state)

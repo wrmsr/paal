@@ -7,6 +7,7 @@
 
 // === Noted-types weakref feedback registry (docs/63) ===
 
+
 void
 paal_feedback_note_type(PyObject *tagged);
 

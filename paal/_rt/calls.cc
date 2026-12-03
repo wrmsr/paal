@@ -23,6 +23,7 @@
 
 // === Default function vectorcall & heap-instance `__call__` probe ===
 
+
 vectorcallfunc paal_default_function_vectorcall = nullptr;
 
 // Callable heap-instance `__call__` probe (captured once at module init): when `tp->tp_call == paal_slot_tp_call`
@@ -142,6 +143,7 @@ paal_resolve_dunder_call(PyObject *callable)
 
 
 // === Direct-call eligibility, generator creation & frame execution helpers ===
+
 
 __attribute__((always_inline)) static inline bool
 paal_can_fast_var(
@@ -552,6 +554,7 @@ paal_exec_direct_frame(
 
 
 // === Direct-entry CALL / CALL_KW / unpacked *args / CALL_FUNCTION_EX (docs/69, 70) ===
+
 
 // Fast direct-entry CALL on frame window [callable, self_or_null, args...], consumed on entry (docs/69, 70).
 PyObject *
@@ -1117,6 +1120,7 @@ paal_rt_call_ex(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef 
 
 // === Fused `ctor(map(fn, seq))` & `functools.partial` offset discovery ===
 
+
 static PyTypeObject *paal_partial_type = nullptr;
 static Py_ssize_t paal_partial_func_off = -1;
 static Py_ssize_t paal_partial_args_off = -1;
@@ -1397,6 +1401,7 @@ paal_rt_call_map_ctor(PyThreadState *tstate, _PyInterpreterFrame *caller, _PySta
 
 
 // === Direct generator resume (docs/72) ===
+
 
 // A generator resumed from native code (docs/72): FOR_ITER's and SEND's own way to a compiled generator's frame -
 // what ceval's FOR_ITER_GEN and SEND_GEN are, and cannot be under a hook.

@@ -51,6 +51,7 @@ extern Py_ssize_t paal_st_worker_count;
 
 // === Runtime lock ===
 
+
 int
 paal_rt_ensure_lock();
 
@@ -75,6 +76,7 @@ public:
 
 // === Active session lookup & fast-entry registry ===
 
+
 PaalRtState *
 paal_rt_find_active_state(PyInterpreterState *interp);
 
@@ -89,6 +91,7 @@ paal_fast_list_clear_all();
 
 
 // === Per-code co_extra state ===
+
 
 int
 paal_rt_ensure_extra_index();
@@ -161,6 +164,7 @@ paal_cs_bump(uint64_t *field)
 
 // === Compile & tier-up queues ===
 
+
 PaalRequestOrigin
 paal_rt_origin_of_frame(_PyInterpreterFrame *frame);
 
@@ -200,6 +204,7 @@ paal_rt_enqueue_claimed(
 
 
 // === Single-threaded fast-path head (Python API) ===
+
 
 PyObject *
 paal_rt_refresh_st_head(PyObject *Py_UNUSED(module), PyObject *arg);

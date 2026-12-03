@@ -8,6 +8,7 @@
 
 #include "internal/pycore_lock.h"  // PyMutex_LockFlags
 
+
 // Types noted as they are recorded (docs/63). A feedback word holds a borrowed type pointer - nothing on the recording
 // path may touch a refcount - which may outlive its type, so a readout must not dereference one. It used to resolve an
 // address by looking it up among every live type: the subclass graph walked from `object`, inside a stop-the-world

@@ -30,6 +30,7 @@ uint64_t paal_rt_generation_counter = 0;
 
 // === Runtime lock & active session list ===
 
+
 int
 paal_rt_ensure_lock()
 {
@@ -73,6 +74,7 @@ paal_rt_find_active_state(PyInterpreterState *interp)
 
 
 // === Fast-entry linked list ===
+
 
 void
 paal_fast_list_link(PaalCodeState *cs)
@@ -131,6 +133,7 @@ paal_fast_list_clear_all()
 
 
 // === Per-code co_extra state ===
+
 
 // The freefunc registered with the co_extra index: reap a code's PaalCodeState when the code object is collected. Runs
 // on whatever thread drops the code's last reference; the code is being torn down, so nothing else references its state
@@ -346,7 +349,8 @@ paal_rt_code_status_name(PaalCodeStatus status)
 
 
 // === Compile & tier-up queues ===
-//
+
+
 // FIFOs of requests awaiting a compile (ring buffers of strong references). Two of them (docs/49): tier-ups -
 // functions already compiled at baseline that have run hot - are served before first compiles, so a hot function's
 // optimizing compile does not wait behind every function the program touched once. (A caller tiered up before its
@@ -668,6 +672,7 @@ paal_rt_enqueue_claimed(
 
 
 // === Single-threaded fast-path head ===
+
 
 static inline uintptr_t
 paal_rt_compute_st_head(Py_ssize_t worker_count)

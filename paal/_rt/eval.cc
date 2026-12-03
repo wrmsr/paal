@@ -36,6 +36,7 @@ uintptr_t paal_rt_monitored_ivers = UINTPTR_MAX;
 
 // === TLBC switch, yield teardown, generator creation & deopt handoff ===
 
+
 // Is the frame on its thread's own copy of the bytecode (docs/43)? In the free-threaded build each thread specializes
 // its own copy (thread-local bytecode, TLBC); a new frame starts on the shared copy (index 0, the main thread's) when
 // this thread has none yet, and ceval moves it to the thread's copy at RESUME, creating that copy. Native code never
@@ -133,6 +134,7 @@ paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame,
 
 // === Monitoring checks ===
 
+
 __attribute__((noinline)) bool
 paal_rt_local_monitors_active(_PyCoMonitoringData *m)
 {
@@ -190,6 +192,7 @@ paal_rt_frame_wants_interpreter(PyThreadState *tstate, _PyInterpreterFrame *fram
 
 
 // === Eval-frame hook (locked slow path + lock-free fast path) ===
+
 
 // The original, fully locked path: first sight of a code object (its state is created), a state from a previous install
 // session (reset), or another interpreter's frames.
@@ -328,6 +331,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
 
 
 // === Hookless vectorcall mode (docs/74) ===
+
 
 // The entry a function is given in place of _PyFunction_Vectorcall where no eval-frame hook is installed (docs/74):
 // the frame pushed as _PyEval_Vector pushes it, and evaluated by what the hook would have evaluated it with. With
@@ -560,6 +564,7 @@ paal_rt_pending_swaps(PyObject *module, PyObject *Py_UNUSED(args))
 
 
 // === Direct pushed-frame evaluation (docs/45, docs/54) ===
+
 
 // A frame a jitted caller just pushed for a direct call (docs/45): the hook's fast path above, entered without the
 // hook's indirection (_PyEval_EvalFrame's load of interp->eval_frame and the call through it). Any frame that path

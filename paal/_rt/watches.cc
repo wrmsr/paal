@@ -13,6 +13,7 @@
 #include "internal/pycore_lock.h"              // PyMutex_LockFlags
 #include "internal/pycore_typeobject.h"        // _PyType_LookupRef
 
+
 // The entry index of `name` in a combined unicode-keyed table, or -1. Under the owning dict's critical section, so the
 // entries cannot move; deleted entries have a NULL key. Comparing two exact str cannot run Python code.
 static Py_ssize_t
@@ -377,7 +378,8 @@ paal_global_watch_available(void)
 
 
 // === Watcher-driven compile dependencies (dict keys, types, functions) ===
-//
+
+
 // Each compiled artifact that elides invariant guards owns one PaalDepBlock whose first word (`valid`, initialized to
 // 1) is registered with CPython's dict, type, and function watchers. Any mutation of a watched dict key, type (or base
 // type), or function atomically zeroes `valid` to 0. Compiled code checks `*(uint64_t *)addr != 0` at entry and after

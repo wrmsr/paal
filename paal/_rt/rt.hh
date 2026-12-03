@@ -16,6 +16,7 @@
 
 // === Code state, compile queues & runtime state ===
 
+
 #define PAAL_DEOPT_SITES 32
 
 typedef enum {
@@ -124,6 +125,7 @@ void paal_rt_count_attr_miss(PyCodeObject *code, Py_ssize_t offset);
 
 // === Direct frame evaluation, calls & generator resume ===
 
+
 // Run a frame a jitted caller just pushed for a direct call: its native code when the eval-frame hook would run it,
 // else _PyEval_EvalFrame (docs/45). Returns the result (new reference) or NULL with an exception set.
 PyObject *
@@ -183,6 +185,7 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
 
 
 // === HIR direct entries & lazy spliced-callee frame management ===
+
 
 PyObject *
 paal_hir_direct_deopt(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *code_state);
@@ -247,6 +250,7 @@ paal_hir_frameless_finish(
 
 
 // === Monitoring, bytecode & inline frame-push helpers ===
+
 
 bool
 paal_rt_code_monitored(PyInterpreterState *interp, PyCodeObject *code);

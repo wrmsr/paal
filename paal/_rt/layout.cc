@@ -53,6 +53,7 @@ paal_dict_set_i64(PyObject *d, const char *name, long long value)
 
 // === Platform & build info ===
 
+
 static const char *
 paal_rt_platform()
 {
@@ -113,6 +114,7 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
 
 
 // === Scalar & sentinel layouts ===
+
 
 // The PyLongObject memory layout for this build, so the int-unbox fast path can read tag/digit and test compactness by
 // baked-in offsets/constants (never hard-coded - free-threaded PyObject_HEAD differs from the default build). A compact
@@ -199,6 +201,7 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
 
 // === Core object, llpy, rote & direct-entry layout tables ===
+
 
 // Everything the inlined CPython internals (paal/cpy) need to replace the stackref / refcount / frame shims with
 // plain loads, stores and compares (docs/38): the free-threaded PyObject header's biased-refcount fields, the
@@ -901,6 +904,7 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
 
 
 // === Bytecode, code metadata & frame-stack inspection ===
+
 
 // Every copy of a code object's bytecode: the code object's own (co_code_adaptive), then each thread's (co_tlbc) -
 // as bytes, read while their threads may be specializing them (a reader gets some mix of before and after, which is
