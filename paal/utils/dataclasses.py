@@ -133,7 +133,7 @@ class _FuncBuilder:
     def add_fn(
             self,
             name: str,
-            args: ta.Sequence[str],
+            params: ta.Sequence[str],
             body: ta.Sequence[str],
             *,
             locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
@@ -165,14 +165,20 @@ class _FuncBuilder:
         if annotation_fields is not None:
             self.method_annotations[name] = (annotation_fields, return_type)
 
-        args = ', '.join(args)
-        body = '\n'.join(body)
+        if len(params) < 2:
+            proto_lines = [f'    def {name}({", ".join(params)}):']
+        else:
+            proto_lines = [
+                f'    def {name}(',
+                *[f'        {p},' for p in params],
+                '    ):',
+            ]
 
         # Compute the text of the entire function, add it to the text we're generating.
         self.src.append('\n'.join([
             *([f'    {decorator}'] if decorator else []),
-            f'    def {name}({args}):',
-            body,
+            *proto_lines,
+            *body,
         ]))
 
     def add_fns_to_class(self, cls: type) -> None:
