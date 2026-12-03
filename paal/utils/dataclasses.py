@@ -262,6 +262,14 @@ class _ClassProcessor:
         self._cls = cls
         self._params = params
 
+    @property
+    def cls(self) -> type:
+        return self._cls
+
+    @property
+    def params(self) -> _DataclassParams:
+        return self._params
+
     def _field_assign(
             self,
             name: str,
@@ -470,13 +478,38 @@ class _ClassProcessor:
             unconditional_add=True,
         )
 
-    def process_class(self) -> type:
-        cls = self._cls
+    def _check_frozen(self) -> None:
+        # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
+        # classes override earlier field definitions in base classes. As long as we're iterating over them, see if all
+        # or any of them are frozen.
+        any_frozen_base = False
+        # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases
+        # with `_FIELDS`
+        all_frozen_bases: bool | None = None
+        has_dataclass_bases = False
+        for b in self._cls.__mro__[-1:0:-1]:
+            # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
+            base_fields = getattr(b, _FIELDS, None)
+            if base_fields is not None:
+                has_dataclass_bases = True
+                if all_frozen_bases is None:
+                    all_frozen_bases = True
+                current_frozen = getattr(b, _PARAMS).frozen
+                all_frozen_bases = all_frozen_bases and current_frozen
+                any_frozen_base = any_frozen_base or current_frozen
 
-        # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
-        # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
-        # which is found first.
-        fields: dict[str, Field] = {}
+        # Check rules that apply if we are derived from any dataclasses.
+        if has_dataclass_bases:
+            # Raise an exception if any of our bases are frozen, but we're not.
+            if any_frozen_base and not self._params.frozen:
+                raise TypeError('cannot inherit non-frozen dataclass from a frozen one')
+
+            # Raise an exception if we're frozen, but none of our bases are.
+            if all_frozen_bases is False and self._params.frozen:
+                raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
+
+    def _process_class(self) -> type:
+        cls = self._cls
 
         if cls.__module__ in sys.modules:
             fn_globals = sys.modules[cls.__module__].__dict__
@@ -487,26 +520,7 @@ class _ClassProcessor:
 
         setattr(cls, _PARAMS, self._params)
 
-        # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
-        # classes override earlier field definitions in base classes. As long as we're iterating over them, see if all
-        # or any of them are frozen.
-        any_frozen_base = False
-        # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases
-        # with `_FIELDS`
-        all_frozen_bases: bool | None = None
-        has_dataclass_bases = False
-        for b in cls.__mro__[-1:0:-1]:
-            # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
-            base_fields = getattr(b, _FIELDS, None)
-            if base_fields is not None:
-                has_dataclass_bases = True
-                for f in base_fields.values():
-                    fields[f.name] = f
-                if all_frozen_bases is None:
-                    all_frozen_bases = True
-                current_frozen = getattr(b, _PARAMS).frozen
-                all_frozen_bases = all_frozen_bases and current_frozen
-                any_frozen_base = any_frozen_base or current_frozen
+        self._check_frozen()
 
         # Annotations defined specifically in this class (not in base classes).
         #
@@ -515,6 +529,16 @@ class _ClassProcessor:
         # beyond (and possibly including) the actual default value. Pseudo-fields ClassVars and InitVars are included,
         # despite the fact that they're not real fields. That's dealt with later.
         cls_annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
+
+        # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
+        # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
+        # which is found first.
+        fields: dict[str, Field] = {}
+        for b in self._cls.__mro__[-1:0:-1]:
+            base_fields = getattr(b, _FIELDS, None)
+            if base_fields is not None:
+                for f in base_fields.values():
+                    fields[f.name] = f
 
         # Now find fields in our class. While doing so, validate some things, and set the default values (as class
         # attributes) where we can.
@@ -556,16 +580,6 @@ class _ClassProcessor:
         for name, value in cls.__dict__.items():
             if isinstance(value, Field) and name not in cls_annotations:
                 raise TypeError(f'{name!r} is a field but has no type annotation')
-
-        # Check rules that apply if we are derived from any dataclasses.
-        if has_dataclass_bases:
-            # Raise an exception if any of our bases are frozen, but we're not.
-            if any_frozen_base and not self._params.frozen:
-                raise TypeError('cannot inherit non-frozen dataclass from a frozen one')
-
-            # Raise an exception if we're frozen, but none of our bases are.
-            if all_frozen_bases is False and self._params.frozen:
-                raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
 
         # Remember all of the fields on our class (including bases). This also marks this class as being a dataclass.
         setattr(cls, _FIELDS, fields)
@@ -732,8 +746,7 @@ class _ClassProcessor:
             # I could probably compute this once.
             _set_new_attribute(cls, '__match_args__', tuple(f.name for f in std_init_fields))
 
-        #
-
+        # Rebuild class if necessary.
         ret_cls = self._cls
 
         # It's an error to specify weakref_slot if slots is False.
@@ -749,6 +762,17 @@ class _ClassProcessor:
 
         abc.update_abstractmethods(ret_cls)
 
+        return ret_cls
+
+    _processed_cls: type
+
+    def process_class(self) -> type:
+        try:
+            return self._processed_cls
+        except AttributeError:
+            pass
+
+        ret_cls = self._processed_cls = self._process_class()
         return ret_cls
 
 

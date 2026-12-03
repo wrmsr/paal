@@ -1,4 +1,5 @@
 # ruff: noqa: PT009 UP006
+import functools
 import typing as ta
 import unittest
 
@@ -63,7 +64,7 @@ class TestCached(unittest.TestCase):
             x: int = 100
             c: ta.List[int] = dc.field(default_factory=lambda: [0])
 
-            @cached.cached_property
+            @functools.cached_property
             def y(self):
                 self.c[0] += 1
                 return self.x + 1
