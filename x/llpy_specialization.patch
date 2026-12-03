@@ -1,9 +1,9 @@
 diff --git a/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md b/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md
 new file mode 100644
-index 0000000..fc7970a
+index 0000000..7e4ae2a
 --- /dev/null
 +++ b/paal/docs/102-telling-inlined-llpy-helpers-the-types-the-site-knows.md
-@@ -0,0 +1,267 @@
+@@ -0,0 +1,278 @@
 +# 102 - Telling an inlined llpy helper the types its site knows
 +
 +2026-12-03, on `70d570a` (docs/101). A question from the owner, its answer, and the missing piece built and measured.
@@ -259,12 +259,23 @@ index 0000000..fc7970a
 +
 +At this commit, from a snapshot with `ref/cpython` linked in:
 +
-+@@VALIDATION@@
++    make fix; make check                                                     # clean
++    ./python -m pytest -n 32 paal                                # 3967 passed, 1 failed, 167 skipped, 8 xfailed
++    ./python -m pytest paal/tests --engine hir -q -n 32                      # 499 passed
++    ./python -m pytest paal/hir/tests/test_site_types.py paal/hir/tests/test_frozendict_and_sentinel.py \
++        paal/hir/tests/test_builtin_calls.py --hir-refs 8                    # 22 passed
++    ./python -m paal.tools.soak --engine hir                                 # 24 modules, 0 differing (2 known)
++
++The one failure: `test_compiled_cold_it_exits_once_and_is_compiled_again_with_the_forms` in
++`paal/rote/tests/test_lifecycle.py`, at `assert _looks() == looks` (29 for 28) - rote's count of looks at a function
++that should have been left alone, in a run that took 767 s for the usual 633 (the machine was busy). rote uses
++nothing this block changed; the test passed eight times of eight by itself and the file twice more. Not looked into
++further. No long soak was run.
 +
 +The measurements:
 +
-+    ./python x/llpyfacts.py                                    # sections 1 and 3: tables 0 to 4 (any commit from edbb983;
-+                                                               #   table 3's "not told" rows need edbb983)
++    ./python x/llpyfacts.py                                    # sections 1 and 3: tables 0 to 4 (any commit from
++                                                               #   edbb983; table 3's "not told" rows need edbb983)
 +    taskset -c 3-5,27 ./python x/sitetypes.py steps            # at edbb983
 +    taskset -c 3-5,27 ./python x/sitetypes.py time --repeat 3 --pads 8       # at edbb983; 15 minutes
 +    taskset -c 3-5,27 ./python x/sitetypes.py sites            # any commit from edbb983
