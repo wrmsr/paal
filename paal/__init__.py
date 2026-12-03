@@ -1,5 +1,6 @@
 import platform as _platform
 import sys as _sys
+import sysconfig as _sysconfig
 
 from .__about__ import __python_version__
 
@@ -9,6 +10,9 @@ if _sys.version_info[:3] != __python_version__:
 
 if _platform.python_implementation() != 'CPython':
     raise ImportError(f'paal requires CPython, got {_platform.python_implementation()}')
+
+if _sysconfig.get_config_var('Py_GIL_DISABLED') != 1:
+    raise ImportError('paal requires the freethreaded build of CPython')
 
 
 ##
