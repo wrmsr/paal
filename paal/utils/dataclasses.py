@@ -273,7 +273,7 @@ class _ClassProcessor:
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
         if self._params.frozen:
-            return f'        __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
+            return f'        __dataclass_builtins_object_setattr__({self_name}, {name!r}, {value})'
         return f'        {self_name}.{name} = {value}'
 
     def _field_init(
@@ -377,7 +377,7 @@ class _ClassProcessor:
 
         fn_locals: dict[str, ta.Any] = {
             '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
-            '__dataclass_builtins_object__': object,
+            '__dataclass_builtins_object_setattr__': object.__setattr__,
         }
 
         body_lines: list[str] = []
@@ -415,14 +415,19 @@ class _ClassProcessor:
             annotation_fields=annotation_fields,
         )
 
-    def _frozen_set_del_attr(self, fields: ta.Sequence[Field], func_builder: _FuncBuilder) -> None:
+    def _frozen_set_del_attr(
+            self,
+            fields: ta.Sequence[Field],
+            func_builder: _FuncBuilder,
+    ) -> None:
         fn_locals = {
             '__class__': self._cls,
             'FrozenInstanceError': FrozenInstanceError,
+            'frozen_field_names': frozenset(f.name for f in fields),
         }
         condition = 'type(self) is __class__'
         if fields:
-            condition += ' or name in {' + ', '.join(repr(f.name) for f in fields) + '}'
+            condition += ' or name in frozen_field_names'
 
         func_builder.add_fn(
             '__setattr__',
@@ -447,7 +452,11 @@ class _ClassProcessor:
             overwrite_error=True,
         )
 
-    def _hash_add(self, fields: ta.Sequence[Field], func_builder: _FuncBuilder) -> None:
+    def _hash_add(
+            self,
+            fields: ta.Sequence[Field],
+            func_builder: _FuncBuilder,
+    ) -> None:
         flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
         func_builder.add_fn(
             '__hash__',
