@@ -31,10 +31,35 @@ def _as_code(obj: ta.Any) -> types.CodeType:
 
 
 ##
+# Readonly
 
 
 def get_build_info() -> dict[str, ta.Any]:
     return _rt.get_build_info()
+
+
+def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
+    return _rt.get_code_state(_as_code(obj))
+
+
+def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
+    return get_runtime_compile_failure(_as_code(obj))
+
+
+def get_compiled_metadata(obj: ta.Any) -> ta.Mapping[str, ta.Any] | None:
+    return get_runtime_compiled_metadata(_as_code(obj))
+
+
+def is_compiled(obj: ta.Any) -> bool:
+    return get_code_state(obj)['state'] == 'READY'
+
+
+def get_code_info(obj: ta.Any) -> CodeInfo:
+    return CodeInfo.from_raw(_rt.get_code_info(_as_code(obj)))
+
+
+##
+# Mutators
 
 
 # The engine an install() that names none gets, when a test harness set one (the test suite's --engine switch runs
@@ -158,26 +183,6 @@ def shutdown() -> None:
 
 def is_installed() -> bool:
     return _rt.is_installed()
-
-
-def get_code_state(obj: ta.Any) -> dict[str, ta.Any]:
-    return _rt.get_code_state(_as_code(obj))
-
-
-def get_compile_failure(obj: ta.Any) -> CompileFailure | None:
-    return get_runtime_compile_failure(_as_code(obj))
-
-
-def get_compiled_metadata(obj: ta.Any) -> ta.Mapping[str, ta.Any] | None:
-    return get_runtime_compiled_metadata(_as_code(obj))
-
-
-def is_compiled(obj: ta.Any) -> bool:
-    return get_code_state(obj)['state'] == 'READY'
-
-
-def get_code_info(obj: ta.Any) -> CodeInfo:
-    return CodeInfo.from_raw(_rt.get_code_info(_as_code(obj)))
 
 
 def disable_code(obj: ta.Any) -> None:
