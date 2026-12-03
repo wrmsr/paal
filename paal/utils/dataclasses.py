@@ -186,8 +186,6 @@ class _FuncBuilder:
                 '):',
             ]
 
-        local_vars = ', '.join(self.locals.keys())
-
         # The names of all of the functions, used for the return value of the outer function.  Need to handle the
         # 0-tuple specially.
         if not self.names:
