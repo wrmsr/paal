@@ -167,7 +167,11 @@ class _FuncBuilder:
         body = '\n'.join(body)
 
         # Compute the text of the entire function, add it to the text we're generating.
-        self.src.append(f'{f' {decorator}\n' if decorator else ''} def {name}({args}):\n{body}')
+        self.src.append('\n'.join([
+            *([f'    {decorator}'] if decorator else []),
+            f'    def {name}({args}):',
+            body,
+        ]))
 
     def add_fns_to_class(self, cls: type) -> None:
         # The source to all of the functions we're generating.
@@ -181,7 +185,7 @@ class _FuncBuilder:
         if len(self.names) == 0:
             return_names = '()'
         else:
-            return_names = f'({",".join(self.names)},)'
+            return_names = f'({", ".join(self.names)},)'
 
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
@@ -194,7 +198,11 @@ class _FuncBuilder:
         #   return f"cls(x={self.x!r},y={self.y!r})"
         # return __init__,__repr__
 
-        txt = f'def __create_fn__({local_vars}):\n{fns_src}\n return {return_names}'
+        txt = '\n'.join([
+            f'def __create_fn__({local_vars}):',
+            f'{fns_src}',
+            f'    return {return_names}',
+        ])
         ns: dict[str, ta.Any] = {}
         exec(txt, self.globals, ns)
         fns = ns['__create_fn__'](**self.locals)
@@ -218,7 +226,7 @@ class _FuncBuilder:
 
                 # See if it's an error to overwrite this particular function.
                 if already_exists and (msg_extra := self.overwrite_errors.get(name)):
-                    error_msg = (f'Cannot overwrite attribute {fn.__name__} in class {cls.__name__}')
+                    error_msg = f'Cannot overwrite attribute {fn.__name__} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
 
@@ -247,8 +255,8 @@ class _ClassProcessor:
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
         if self._params.frozen:
-            return f'  __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
-        return f'  {self_name}.{name} = {value}'
+            return f'        __dataclass_builtins_object__.__setattr__({self_name}, {name!r}, {value})'
+        return f'        {self_name}.{name} = {value}'
 
     def _field_init(
             self,
@@ -268,6 +276,7 @@ class _ClassProcessor:
                     f'if {f.name} is __dataclass_HAS_DEFAULT_FACTORY__ '
                     f'else {f.name}'
                 )
+
             else:
                 # This is a field that's not in the __init__ params, but has a default factory function. It needs to be
                 # initialized here by calling the factory function, because there's no other way to initialize it.
@@ -280,6 +289,7 @@ class _ClassProcessor:
 
                 fn_globals[default_name] = f.default_factory
                 value = f'{default_name}()'
+
         else:
             # No default factory.
             if f.init:
@@ -361,16 +371,16 @@ class _ClassProcessor:
 
         # Does this class have a post-init function?
         if has_post_init:
-            params_str = ','.join(
+            params_str = ', '.join(
                 f.name
                 for f in fields
                 if f._field_type is _FIELD_INITVAR  # type: ignore[attr-defined]
             )
-            body_lines.append(f'  {self_name}.{_POST_INIT_NAME}({params_str})')
+            body_lines.append(f'        {self_name}.{_POST_INIT_NAME}({params_str})')
 
         # If no body lines, use 'pass'.
         if not body_lines:
-            body_lines = ['  pass']
+            body_lines = ['        pass']
 
         _init_params = [self._init_param(f) for f in std_fields]
         if kw_only_fields:
@@ -400,9 +410,9 @@ class _ClassProcessor:
             '__setattr__',
             ('self', 'name', 'value'),
             [
-                f'  if {condition}:',
-                '   raise FrozenInstanceError(f"cannot assign to field {name!r}")',
-                f'  super(__class__, self).__setattr__(name, value)',
+                f'        if {condition}:',
+                '         raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                f'        super(__class__, self).__setattr__(name, value)',
             ],
             locals=fn_locals,
             overwrite_error=True,
@@ -411,9 +421,9 @@ class _ClassProcessor:
             '__delattr__',
             ('self', 'name'),
             [
-                f'  if {condition}:',
-                '   raise FrozenInstanceError(f"cannot delete field {name!r}")',
-                f'  super(__class__, self).__delattr__(name)',
+                f'        if {condition}:',
+                '         raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                f'        super(__class__, self).__delattr__(name)',
             ],
             locals=fn_locals,
             overwrite_error=True,
@@ -425,7 +435,7 @@ class _ClassProcessor:
         func_builder.add_fn(
             '__hash__',
             ('self',),
-            [f'  return hash({self_tuple})'],
+            [f'        return hash({self_tuple})'],
             unconditional_add=True,
         )
 
@@ -444,11 +454,7 @@ class _ClassProcessor:
             # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
             fn_globals = {}
 
-        setattr(
-            cls,
-            _PARAMS,
-            self._params,
-        )
+        setattr(cls, _PARAMS, self._params)
 
         # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
         # classes override earlier field definitions in base classes. As long as we're iterating over them, see if all
@@ -584,7 +590,7 @@ class _ClassProcessor:
                 '__repr__',
                 ('self',),
                 [
-                    '  return f"{self.__class__.__qualname__}(' +
+                    '        return f"{self.__class__.__qualname__}(' +
                     ', '.join([f'{f.name}={{self.{f.name}!r}}' for f in flds]) + ')"',
                 ],
                 locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
@@ -600,11 +606,11 @@ class _ClassProcessor:
                 '__eq__',
                 ('self', 'other'),
                 [
-                    '  if self is other:',
-                    '   return True',
-                    '  if other.__class__ is self.__class__:',
-                    f'   return {field_comparisons}',
-                    '  return NotImplemented',
+                    '        if self is other:',
+                    '            return True',
+                    '        if other.__class__ is self.__class__:',
+                    f'            return {field_comparisons}',
+                    '        return NotImplemented',
                 ],
             )
 
@@ -625,9 +631,9 @@ class _ClassProcessor:
                     name,
                     ('self', 'other'),
                     [
-                        '  if other.__class__ is self.__class__:',
-                        f'   return {self_tuple}{op}{other_tuple}',
-                        '  return NotImplemented',
+                        '        if other.__class__ is self.__class__:',
+                        f'            return {self_tuple}{op}{other_tuple}',
+                        '        return NotImplemented',
                     ],
                     overwrite_error='Consider using functools.total_ordering',
                 )
