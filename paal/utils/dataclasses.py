@@ -429,7 +429,7 @@ class _ClassProcessor:
             ('self', 'name', 'value'),
             [
                 f'        if {condition}:',
-                '         raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
                 f'        super(__class__, self).__setattr__(name, value)',
             ],
             locals=fn_locals,
@@ -440,7 +440,7 @@ class _ClassProcessor:
             ('self', 'name'),
             [
                 f'        if {condition}:',
-                '         raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
                 f'        super(__class__, self).__delattr__(name)',
             ],
             locals=fn_locals,
@@ -449,11 +449,15 @@ class _ClassProcessor:
 
     def _hash_add(self, fields: ta.Sequence[Field], func_builder: _FuncBuilder) -> None:
         flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
-        self_tuple = _tuple_str('self', flds)
         func_builder.add_fn(
             '__hash__',
             ('self',),
-            [f'        return hash({self_tuple})'],
+            ['        return hash(())'] if not flds else
+            [
+                '        return hash((',
+                *[f'            self.{f.name},' for f in flds],
+                '        ))',
+            ],
             unconditional_add=True,
         )
 
@@ -607,9 +611,16 @@ class _ClassProcessor:
             func_builder.add_fn(
                 '__repr__',
                 ('self',),
+                ['        return f"{self.__class__.__qualname__}()"'] if not flds else
                 [
-                    '        return f"{self.__class__.__qualname__}(' +
-                    ', '.join([f'{f.name}={{self.{f.name}!r}}' for f in flds]) + ')"',
+                    '        return (',
+                    '            f"{self.__class__.__qualname__}("',
+                    *[
+                        f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
+                        for i, f in enumerate(flds)
+                    ],
+                    '            ")"',
+                    '        )',
                 ],
                 locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
                 decorator='@__dataclasses_recursive_repr()',
