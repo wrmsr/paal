@@ -158,12 +158,14 @@ class _FuncBuilder:
         if unconditional_add:
             self.unconditional_adds[name] = True
 
+        if self.names:
+            self.src.append('')
         self.names.append(name)
 
         if annotation_fields is not None:
             self.method_annotations[name] = (annotation_fields, return_type)
 
-        args = ','.join(args)
+        args = ', '.join(args)
         body = '\n'.join(body)
 
         # Compute the text of the entire function, add it to the text we're generating.
@@ -174,35 +176,47 @@ class _FuncBuilder:
         ]))
 
     def add_fns_to_class(self, cls: type) -> None:
-        # The source to all of the functions we're generating.
-        fns_src = '\n'.join(self.src)
-
         # The locals they use.
-        local_vars = ','.join(self.locals.keys())
+        if not self.locals:
+            proto_lines = ['def __create_fn__():']
+        else:
+            proto_lines = [
+                'def __create_fn__(',
+                *[f'    {n},' for n in self.locals],
+                '):',
+            ]
+
+        local_vars = ', '.join(self.locals.keys())
 
         # The names of all of the functions, used for the return value of the outer function.  Need to handle the
         # 0-tuple specially.
-        if len(self.names) == 0:
-            return_names = '()'
+        if not self.names:
+            return_lines = ['    return ()']
         else:
-            return_names = f'({", ".join(self.names)},)'
+            return_lines = [
+                '    return (',
+                *[f'        {n},' for n in self.names],
+                '    )',
+            ]
 
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
         # def __create_fn__():
-        #  def __init__(self, x, y):
-        #   self.x = x
-        #   self.y = y
-        #  @recursive_repr
-        #  def __repr__(self):
-        #   return f"cls(x={self.x!r},y={self.y!r})"
-        # return __init__,__repr__
+        #     def __init__(self, x, y):
+        #         self.x = x
+        #         self.y = y
+        #     @recursive_repr
+        #     def __repr__(self):
+        #         return f"cls(x={self.x!r},y={self.y!r})"
+        #     return __init__,__repr__
 
         txt = '\n'.join([
-            f'def __create_fn__({local_vars}):',
-            f'{fns_src}',
-            f'    return {return_names}',
+            *proto_lines,
+            *self.src,
+            *([''] if self.src else []),
+            *return_lines,
         ])
+
         ns: dict[str, ta.Any] = {}
         exec(txt, self.globals, ns)
         fns = ns['__create_fn__'](**self.locals)
@@ -600,7 +614,7 @@ class _ClassProcessor:
         if self._params.eq:
             # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
             cmp_fields = (f for f in field_list if f.compare)
-            terms = [f'self.{f.name}==other.{f.name}' for f in cmp_fields]
+            terms = [f'self.{f.name} == other.{f.name}' for f in cmp_fields]
             field_comparisons = ' and '.join(terms) or 'True'
             func_builder.add_fn(
                 '__eq__',
