@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from ....utils.debug import maybe_shell_wrap_exec
 from ...stamp_dist import DistDirStamper
 from ...stamp_dist import DistStamper
 from ...stamp_dist import SourceAttrSetter
@@ -79,7 +80,7 @@ def run_cli(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[s
     module_name = DistDirStamper.__module__
 
     return subprocess.run(
-        [sys.executable, '-m', module_name, *args],
+        maybe_shell_wrap_exec(sys.executable, '-m', module_name, *args),
         cwd=cwd,
         capture_output=True,
         text=True,
