@@ -123,7 +123,7 @@ class _PadSpec:
     restored: bool = False
 
 
-# sys._is_immortal (3.14): is the object immortal now - and so for good
+# sys._is_immortal (3.15): is the object immortal now - and so for good
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 # stackref-primitive intrinsic type -> the FrameFunctionBuilder method emitting it as a runtime op (paal/cpy/ops.py)

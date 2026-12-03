@@ -166,7 +166,7 @@ from .guards import is_non_clobbering
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
-# Exact types whose every instance is immortal in CPython 3.14.
+# Exact types whose every instance is immortal in CPython 3.15.
 _IMMORTAL_TYPES = (
     bool,
     type(None),

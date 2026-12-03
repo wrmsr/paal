@@ -3,7 +3,7 @@ Which outcomes a conditional jump (`POP_JUMP_IF_*`) saw in first-tier execution.
 
 Four words per branch instruction: counts of `None`, `False`, `True`, and any other object. For `POP_JUMP_IF_NONE`/
 `POP_JUMP_IF_NOT_NONE`, `word[0]` vs `word[1]+word[2]+word[3]` is exact for every Python object. For
-`POP_JUMP_IF_FALSE`/`POP_JUMP_IF_TRUE`, CPython 3.14 always precedes the branch with `TO_BOOL` or a bool-producing op
+`POP_JUMP_IF_FALSE`/`POP_JUMP_IF_TRUE`, CPython 3.15 always precedes the branch with `TO_BOOL` or a bool-producing op
 so `word[3]` stays 0 and `word[0]+word[1]` vs `word[2]` is exact; any nonzero `word[3]` keeps both arms live.
 """
 import typing as ta

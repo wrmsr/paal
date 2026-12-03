@@ -642,7 +642,7 @@ _HEAPTYPE_FLAG = 1 << 9
 
 def _try_preseed_dataclass_keys(cls: type) -> bool:
     """
-    Safely pre-seed CPython 3.14's split-table `_ht_cached_keys` for a pure Python `@dataclass` at boot time
+    Safely pre-seed CPython 3.15's split-table `_ht_cached_keys` for a pure Python `@dataclass` at boot time
     WITHOUT executing ANY Python code (`__new__`, `__init__`, `__setattr__`, or `__del__`).
 
     Python's `@dataclass` attaches its generated `__init__` via `exec()` AFTER `type_new`, so CPython leaves
@@ -800,7 +800,7 @@ def preload_modules(
     `module_prefixes`. Ideal for boot-time pre-warming of `paal`'s own compiler (`('paal.qbe', 'paal.asm',
     'paal.mir', 'paal.hir', 'paal.cpy', 'paal.bytecode', 'paal.sites')`) right after `paal.install()`.
 
-    On free-threaded CPython 3.14t, passing `workers=4` parallelizes SHA-256 hashing, decompression, validation,
+    On free-threaded CPython 3.15t, passing `workers=4` parallelizes SHA-256 hashing, decompression, validation,
     and `CodeMemory` materialization across threads with no GIL contention!
     """
 

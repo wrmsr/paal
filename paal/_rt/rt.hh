@@ -284,7 +284,7 @@ paal_function_is_plain(PyObject *func)
 }
 
 
-// _PyFrame_PushUnchecked and _PyFrame_Initialize, transcribed (pycore_interpframe.h, 3.14.10; docs/56).
+// _PyFrame_PushUnchecked and _PyFrame_Initialize, transcribed (pycore_interpframe.h, 3.15.2; docs/56).
 static inline _PyInterpreterFrame *
 paal_frame_push(
     PyThreadState *tstate,
@@ -316,6 +316,9 @@ paal_frame_push(
     frame->return_offset = 0;
     frame->owner = FRAME_OWNED_BY_THREAD;
     frame->visited = 0;
+#ifdef Py_DEBUG
+    frame->lltrace = 0;
+#endif
     for (int i = null_locals_from; i < nlocalsplus; i++) {
         frame->localsplus[i] = PyStackRef_NULL;
     }

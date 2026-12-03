@@ -322,9 +322,9 @@ def test_flagged_pending_local_join_with_materialized_arm():
 
 def test_exhausted_list_iter_wrapped_in_map_and_filter():
     """
-    CPython 3.14t FOR_ITER_LIST marks a list_iterator exhausted by setting it_index = -1 without clearing it_seq.
-    paal/llpy iterator fast paths (used by map/filter/list/all/any/sum) must compare it_index unsigned against ob_size
-    so re-stepping an exhausted iterator never reads ob_item[-1].
+    CPython 3.15t `listiter_next` (and PAAL's compiled `list_iterator` `FOR_ITER`) marks a list_iterator exhausted by
+    setting it_index = -1 without clearing it_seq. paal/llpy iterator fast paths (used by map/filter/list/all/any/sum)
+    must compare it_index unsigned against ob_size so re-stepping an exhausted iterator never reads ob_item[-1].
     """
 
     def drain(xs):

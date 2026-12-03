@@ -663,7 +663,7 @@ def _list(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, e
     b.store(b.add(idx, 1), index_addr, ty=Ty.L)
     b.store(ref, slot, ty=Ty.L)
     b.jmp(has_next)
-    b.block(done)  # exhausted: it_index = -1, as the free-threaded FOR_ITER_LIST does
+    b.block(done)  # exhausted: it_index = -1, as free-threaded listiter_next does
     b.store(-1, index_addr, ty=Ty.L)
     b.jmp(exhausted)
 

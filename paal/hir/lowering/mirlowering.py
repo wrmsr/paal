@@ -208,10 +208,10 @@ _PY_FALSE_ADDR = id(False)
 _ONE_FLOAT = 1.0
 _ZERO_FLOAT = 0.0
 
-# sys._is_immortal (3.14): is the object immortal now - and so for good
+# sys._is_immortal (3.15): is the object immortal now - and so for good
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
-# CPython 3.14 static small ints [-neg_count, pos_count): contiguous immortal PyLongObject array.
+# CPython 3.15 static small ints [-neg_count, pos_count): contiguous immortal PyLongObject array.
 _SMALL_INT_LO = -_OBJ.small_int_neg_count
 _SMALL_INT_HI = _OBJ.small_int_pos_count
 _SMALL_INT_COUNT = _SMALL_INT_HI - _SMALL_INT_LO

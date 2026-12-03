@@ -1,7 +1,7 @@
 """
-Clean-heap object pooling for long-lived JIT metadata on free-threaded CPython 3.14t.
+Clean-heap object pooling for long-lived JIT metadata on free-threaded CPython 3.15t.
 
-CPython 3.14t allocates GC-tracked objects (`dict`, `list`, `tuple`, class instances, locks, weakrefs) from per-thread
+CPython 3.15t allocates GC-tracked objects (`dict`, `list`, `tuple`, class instances, locks, weakrefs) from per-thread
 mimalloc heaps (`_Py_MIMALLOC_HEAP_GC`) backed by 4 MB segments, and stop-the-world `gc.collect()` linearly scans every
 block slot of every live page in every non-empty segment (`_mi_heap_area_visit_blocks`).
 
