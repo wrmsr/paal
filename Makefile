@@ -164,9 +164,17 @@ test-par: venv
 
 ### Package
 
+MACOSX_DEPLOYMENT_TARGET=26.0
+
 .PHONY: package
 package: venv
-	${PYTHON} -m build
+	if [ "$$(uname -s)" = Darwin ] ; then \
+		MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET} \
+		_PYTHON_HOST_PLATFORM=macosx-${MACOSX_DEPLOYMENT_TARGET}-arm64 \
+		${PYTHON} -m build ; \
+	else \
+		${PYTHON} -m build ; \
+	fi
 
 
 ### Docker Wheel
