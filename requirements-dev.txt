@@ -25,9 +25,9 @@ pytest-xdist==3.8.0
 
 
 # Intentionally excludes cext/mypyc extras
-omcore==0.0.75
-omdev==0.0.75
-omxtra==0.0.75
+omcore==0.0.76
+omdev==0.0.76
+omxtra==0.0.76
 
 
 ##
