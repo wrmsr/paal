@@ -1,0 +1,261 @@
+export function $fma_plain(l %a, l %b, l %c, l %n, d %k) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%r =d add %m, %k
+	%pc =l add %c, %off
+	stored %r, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+export function $fma_poll64(l %a, l %b, l %c, l %n, d %k) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @cont %i1
+	%cnt =l phi @start 64, @cont %cnt2
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%r =d add %m, %k
+	%pc =l add %c, %off
+	stored %r, %pc
+	%i1 =l add %i, 1
+	%cnt1 =l sub %cnt, 1
+	jnz %cnt1, @cont, @poll
+@poll
+	%f =w loadw $breaker
+	jnz %f, @slow, @cont
+@slow
+	call $safepoint()
+@cont
+	%cnt2 =l phi @loop %cnt1, @poll 64, @slow 64
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+export function $fma_strip64(l %a, l %b, l %c, l %n, d %k) {
+@start
+	jmp @outer
+@outer
+	%i0 =l phi @start 0, @next %i1
+	%left =l sub %n, %i0
+	%c0 =w csltl %left, 64
+	jnz %c0, @pre, @full
+@full
+	jmp @pre
+@pre
+	%len =l phi @outer %left, @full 64
+	%lim =l add %i0, %len
+	jmp @inner
+@inner
+	%i =l phi @pre %i0, @inner %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%r =d add %m, %k
+	%pc =l add %c, %off
+	stored %r, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %lim
+	jnz %cmp, @inner, @latch
+@latch
+	%f =w loadw $breaker
+	jnz %f, @slow, @next
+@slow
+	call $safepoint()
+@next
+	%more =w csltl %i1, %n
+	jnz %more, @outer, @end
+@end
+	ret
+}
+
+export function $fma_strip4096(l %a, l %b, l %c, l %n, d %k) {
+@start
+	jmp @outer
+@outer
+	%i0 =l phi @start 0, @next %i1
+	%left =l sub %n, %i0
+	%c0 =w csltl %left, 4096
+	jnz %c0, @pre, @full
+@full
+	jmp @pre
+@pre
+	%len =l phi @outer %left, @full 4096
+	%lim =l add %i0, %len
+	jmp @inner
+@inner
+	%i =l phi @pre %i0, @inner %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%r =d add %m, %k
+	%pc =l add %c, %off
+	stored %r, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %lim
+	jnz %cmp, @inner, @latch
+@latch
+	%f =w loadw $breaker
+	jnz %f, @slow, @next
+@slow
+	call $safepoint()
+@next
+	%more =w csltl %i1, %n
+	jnz %more, @outer, @end
+@end
+	ret
+}
+
+export function l $sum_plain(l %a, l %b, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%s =l phi @start 0, @loop %s1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%m =l xor %x, %y
+	%s1 =l add %s, %m
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret %s1
+}
+
+export function l $sum_poll64(l %a, l %b, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @cont %i1
+	%cnt =l phi @start 64, @cont %cnt2
+	%s =l phi @start 0, @cont %s1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%m =l xor %x, %y
+	%s1 =l add %s, %m
+	%i1 =l add %i, 1
+	%cnt1 =l sub %cnt, 1
+	jnz %cnt1, @cont, @poll
+@poll
+	%f =w loadw $breaker
+	jnz %f, @slow, @cont
+@slow
+	call $safepoint()
+@cont
+	%cnt2 =l phi @loop %cnt1, @poll 64, @slow 64
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret %s1
+}
+
+export function l $sum_strip64(l %a, l %b, l %n) {
+@start
+	jmp @outer
+@outer
+	%i0 =l phi @start 0, @next %i1
+	%s0 =l phi @start 0, @next %s1
+	%left =l sub %n, %i0
+	%c0 =w csltl %left, 64
+	jnz %c0, @pre, @full
+@full
+	jmp @pre
+@pre
+	%len =l phi @outer %left, @full 64
+	%lim =l add %i0, %len
+	jmp @inner
+@inner
+	%i =l phi @pre %i0, @inner %i1
+	%s =l phi @pre %s0, @inner %s1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%m =l xor %x, %y
+	%s1 =l add %s, %m
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %lim
+	jnz %cmp, @inner, @latch
+@latch
+	%f =w loadw $breaker
+	jnz %f, @slow, @next
+@slow
+	call $safepoint()
+@next
+	%more =w csltl %i1, %n
+	jnz %more, @outer, @end
+@end
+	ret %s1
+}
+
+export function l $sum_strip4096(l %a, l %b, l %n) {
+@start
+	jmp @outer
+@outer
+	%i0 =l phi @start 0, @next %i1
+	%s0 =l phi @start 0, @next %s1
+	%left =l sub %n, %i0
+	%c0 =w csltl %left, 4096
+	jnz %c0, @pre, @full
+@full
+	jmp @pre
+@pre
+	%len =l phi @outer %left, @full 4096
+	%lim =l add %i0, %len
+	jmp @inner
+@inner
+	%i =l phi @pre %i0, @inner %i1
+	%s =l phi @pre %s0, @inner %s1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%m =l xor %x, %y
+	%s1 =l add %s, %m
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %lim
+	jnz %cmp, @inner, @latch
+@latch
+	%f =w loadw $breaker
+	jnz %f, @slow, @next
+@slow
+	call $safepoint()
+@next
+	%more =w csltl %i1, %n
+	jnz %more, @outer, @end
+@end
+	ret %s1
+}

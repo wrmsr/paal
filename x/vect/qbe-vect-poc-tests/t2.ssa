@@ -1,0 +1,377 @@
+# --- 1. c[i] = a[i]*b[i] + k  (double, three arrays)
+export function $fma(l %a, l %b, l %c, l %n, d %k) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%r =d add %m, %k
+	%pc =l add %c, %off
+	stored %r, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+# --- 2. s += a[i] ^ b[i]  (long reduction)
+export function l $xorsum(l %a, l %b, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%s =l phi @start 7, @loop %s1
+	%off =l mul %i, 8
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%m =l xor %x, %y
+	%s1 =l add %s, %m
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret %s1
+}
+
+# --- 3. y[i] = y[i] + a*x[i]  (in place, exit on !=, start at %lo)
+export function $axpy(l %x, l %y, l %lo, l %hi, d %a) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start %lo, @loop %i1
+	%off =l shl %i, 3
+	%px =l add %x, %off
+	%vx =d loadd %px
+	%py =l add %y, %off
+	%vy =d loadd %py
+	%m =d mul %a, %vx
+	%r =d add %vy, %m
+	stored %r, %py
+	%i1 =l add %i, 1
+	%cmp =w cnel %i1, %hi
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+# --- 4. c[i] = ((a[i] + b[i]) - k) & m | (a[i] ^ 3), exit test inverted, unsigned
+export function $imix(l %a, l %b, l %c, l %n, l %k, l %m) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%pb =l add %b, %off
+	%y =l loadl %pb
+	%t0 =l add %x, %y
+	%t1 =l sub %t0, %k
+	%t2 =l and %t1, %m
+	%t3 =l xor %x, 3
+	%t4 =l or %t2, %t3
+	%pc =l add %c, %off
+	storel %t4, %pc
+	%i1 =l add %i, 1
+	%cmp =w cugel %i1, %n
+	jnz %cmp, @end, @loop
+@end
+	ret
+}
+
+# --- 5. s += a[i]*b[i]  (double reduction: needs reassociation, -r)
+export function d $dot(l %a, l %b, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%s =d phi @start d_0, @loop %s1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%pb =l add %b, %off
+	%y =d loadd %pb
+	%m =d mul %x, %y
+	%s1 =d add %s, %m
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret %s1
+}
+
+# --- 6. pointer-bumping form: *q++ = *p++ - *q, counted down to a limit
+export function $bump(l %p, l %q, l %n) {
+@start
+	jmp @loop
+@loop
+	%pp =l phi @start %p, @loop %pp1
+	%qq =l phi @start %q, @loop %qq1
+	%i =l phi @start 0, @loop %i1
+	%x =l loadl %pp
+	%y =l loadl %qq
+	%d =l sub %x, %y
+	storel %d, %qq
+	%pp1 =l add %pp, 8
+	%qq1 =l add %qq, 8
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+# --- 7. many invariants: forces vector temporaries to be spilled
+export function $press(l %a, l %c, l %n, d %k0, d %k1, d %k2, d %k3, d %k4, d %k5, d %k6, d %k7) {
+@start
+	%k8 =d add %k0, %k1
+	%k9 =d add %k2, %k3
+	%ka =d add %k4, %k5
+	%kb =d add %k6, %k7
+	%kc =d mul %k0, %k7
+	%kd =d mul %k1, %k6
+	%ke =d mul %k2, %k5
+	%kf =d mul %k3, %k4
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =d loadd %pa
+	%t0 =d mul %x, %k0
+	%t1 =d add %t0, %k1
+	%t2 =d mul %t1, %k2
+	%t3 =d sub %t2, %k3
+	%t4 =d mul %t3, %k4
+	%t5 =d add %t4, %k5
+	%t6 =d div %t5, %k6
+	%t7 =d sub %k7, %t6
+	%t8 =d mul %t7, %k8
+	%t9 =d add %t8, %k9
+	%ta =d mul %t9, %ka
+	%tb0 =d add %ta, %x
+	%tb =d sub %tb0, %kb
+	%tc =d mul %tb, %kc
+	%td =d add %tc, %kd
+	%te =d div %ke, %td
+	%tf =d add %te, %kf
+	%pc =l add %c, %off
+	stored %tf, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+# --- 8. not vectorizable: 64-bit multiply has no baseline simd form
+export function $imul(l %a, l %c, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%off =l shl %i, 3
+	%pa =l add %a, %off
+	%x =l loadl %pa
+	%t =l mul %x, %x
+	%pc =l add %c, %off
+	storel %t, %pc
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret
+}
+
+# --- 9. 34 loads live at once: spills vectors even with 31 registers
+export function l $press2(l %a, l %n) {
+@start
+	jmp @loop
+@loop
+	%i =l phi @start 0, @loop %i1
+	%s =l phi @start 0, @loop %s1
+	%off =l shl %i, 3
+	%p =l add %a, %off
+	%q0 =l add %p, 0
+	%x0 =l loadl %q0
+	%q1 =l add %p, 8
+	%x1 =l loadl %q1
+	%q2 =l add %p, 16
+	%x2 =l loadl %q2
+	%q3 =l add %p, 24
+	%x3 =l loadl %q3
+	%q4 =l add %p, 32
+	%x4 =l loadl %q4
+	%q5 =l add %p, 40
+	%x5 =l loadl %q5
+	%q6 =l add %p, 48
+	%x6 =l loadl %q6
+	%q7 =l add %p, 56
+	%x7 =l loadl %q7
+	%q8 =l add %p, 64
+	%x8 =l loadl %q8
+	%q9 =l add %p, 72
+	%x9 =l loadl %q9
+	%q10 =l add %p, 80
+	%x10 =l loadl %q10
+	%q11 =l add %p, 88
+	%x11 =l loadl %q11
+	%q12 =l add %p, 96
+	%x12 =l loadl %q12
+	%q13 =l add %p, 104
+	%x13 =l loadl %q13
+	%q14 =l add %p, 112
+	%x14 =l loadl %q14
+	%q15 =l add %p, 120
+	%x15 =l loadl %q15
+	%q16 =l add %p, 128
+	%x16 =l loadl %q16
+	%q17 =l add %p, 136
+	%x17 =l loadl %q17
+	%q18 =l add %p, 144
+	%x18 =l loadl %q18
+	%q19 =l add %p, 152
+	%x19 =l loadl %q19
+	%q20 =l add %p, 160
+	%x20 =l loadl %q20
+	%q21 =l add %p, 168
+	%x21 =l loadl %q21
+	%q22 =l add %p, 176
+	%x22 =l loadl %q22
+	%q23 =l add %p, 184
+	%x23 =l loadl %q23
+	%q24 =l add %p, 192
+	%x24 =l loadl %q24
+	%q25 =l add %p, 200
+	%x25 =l loadl %q25
+	%q26 =l add %p, 208
+	%x26 =l loadl %q26
+	%q27 =l add %p, 216
+	%x27 =l loadl %q27
+	%q28 =l add %p, 224
+	%x28 =l loadl %q28
+	%q29 =l add %p, 232
+	%x29 =l loadl %q29
+	%q30 =l add %p, 240
+	%x30 =l loadl %q30
+	%q31 =l add %p, 248
+	%x31 =l loadl %q31
+	%q32 =l add %p, 256
+	%x32 =l loadl %q32
+	%q33 =l add %p, 264
+	%x33 =l loadl %q33
+	%t0 =l add %x0, %x1
+	%t1 =l add %t0, %x2
+	%t2 =l add %t1, %x3
+	%t3 =l add %t2, %x4
+	%t4 =l add %t3, %x5
+	%t5 =l add %t4, %x6
+	%t6 =l add %t5, %x7
+	%t7 =l add %t6, %x8
+	%t8 =l add %t7, %x9
+	%t9 =l add %t8, %x10
+	%t10 =l add %t9, %x11
+	%t11 =l add %t10, %x12
+	%t12 =l add %t11, %x13
+	%t13 =l add %t12, %x14
+	%t14 =l add %t13, %x15
+	%t15 =l add %t14, %x16
+	%t16 =l add %t15, %x17
+	%t17 =l add %t16, %x18
+	%t18 =l add %t17, %x19
+	%t19 =l add %t18, %x20
+	%t20 =l add %t19, %x21
+	%t21 =l add %t20, %x22
+	%t22 =l add %t21, %x23
+	%t23 =l add %t22, %x24
+	%t24 =l add %t23, %x25
+	%t25 =l add %t24, %x26
+	%t26 =l add %t25, %x27
+	%t27 =l add %t26, %x28
+	%t28 =l add %t27, %x29
+	%t29 =l add %t28, %x30
+	%t30 =l add %t29, %x31
+	%t31 =l add %t30, %x32
+	%t32 =l add %t31, %x33
+	%u0 =l and %x0, %t32
+	%w1 =l and %x1, %t32
+	%u1 =l xor %u0, %w1
+	%w2 =l and %x2, %t32
+	%u2 =l xor %u1, %w2
+	%w3 =l and %x3, %t32
+	%u3 =l xor %u2, %w3
+	%w4 =l and %x4, %t32
+	%u4 =l xor %u3, %w4
+	%w5 =l and %x5, %t32
+	%u5 =l xor %u4, %w5
+	%w6 =l and %x6, %t32
+	%u6 =l xor %u5, %w6
+	%w7 =l and %x7, %t32
+	%u7 =l xor %u6, %w7
+	%w8 =l and %x8, %t32
+	%u8 =l xor %u7, %w8
+	%w9 =l and %x9, %t32
+	%u9 =l xor %u8, %w9
+	%w10 =l and %x10, %t32
+	%u10 =l xor %u9, %w10
+	%w11 =l and %x11, %t32
+	%u11 =l xor %u10, %w11
+	%w12 =l and %x12, %t32
+	%u12 =l xor %u11, %w12
+	%w13 =l and %x13, %t32
+	%u13 =l xor %u12, %w13
+	%w14 =l and %x14, %t32
+	%u14 =l xor %u13, %w14
+	%w15 =l and %x15, %t32
+	%u15 =l xor %u14, %w15
+	%w16 =l and %x16, %t32
+	%u16 =l xor %u15, %w16
+	%w17 =l and %x17, %t32
+	%u17 =l xor %u16, %w17
+	%w18 =l and %x18, %t32
+	%u18 =l xor %u17, %w18
+	%w19 =l and %x19, %t32
+	%u19 =l xor %u18, %w19
+	%w20 =l and %x20, %t32
+	%u20 =l xor %u19, %w20
+	%w21 =l and %x21, %t32
+	%u21 =l xor %u20, %w21
+	%w22 =l and %x22, %t32
+	%u22 =l xor %u21, %w22
+	%w23 =l and %x23, %t32
+	%u23 =l xor %u22, %w23
+	%w24 =l and %x24, %t32
+	%u24 =l xor %u23, %w24
+	%w25 =l and %x25, %t32
+	%u25 =l xor %u24, %w25
+	%w26 =l and %x26, %t32
+	%u26 =l xor %u25, %w26
+	%w27 =l and %x27, %t32
+	%u27 =l xor %u26, %w27
+	%w28 =l and %x28, %t32
+	%u28 =l xor %u27, %w28
+	%w29 =l and %x29, %t32
+	%u29 =l xor %u28, %w29
+	%w30 =l and %x30, %t32
+	%u30 =l xor %u29, %w30
+	%w31 =l and %x31, %t32
+	%u31 =l xor %u30, %w31
+	%w32 =l and %x32, %t32
+	%u32 =l xor %u31, %w32
+	%w33 =l and %x33, %t32
+	%u33 =l xor %u32, %w33
+	%s1 =l add %s, %u33
+	%i1 =l add %i, 1
+	%cmp =w csltl %i1, %n
+	jnz %cmp, @loop, @end
+@end
+	ret %s1
+}

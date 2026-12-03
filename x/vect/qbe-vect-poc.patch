@@ -1,0 +1,1378 @@
+diff --git a/Makefile b/Makefile
+index a7c4cfe..65da6f3 100644
+--- a/Makefile
++++ b/Makefile
+@@ -5,7 +5,7 @@ PREFIX = /usr/local
+ BINDIR = $(PREFIX)/bin
+ 
+ COMMOBJ  = main.o util.o parse.o abi.o cfg.o mem.o ssa.o alias.o load.o \
+-           copy.o fold.o gvn.o gcm.o simpl.o ifopt.o live.o spill.o rega.o \
++           copy.o fold.o gvn.o gcm.o simpl.o ifopt.o vect.o live.o spill.o rega.o \
+            emit.o
+ AMD64OBJ = amd64/targ.o amd64/sysv.o amd64/isel.o amd64/emit.o amd64/winabi.o
+ ARM64OBJ = arm64/targ.o arm64/abi.o arm64/isel.o arm64/emit.o
+diff --git a/all.h b/all.h
+index 7e67bc0..1c14810 100644
+--- a/all.h
++++ b/all.h
+@@ -63,6 +63,7 @@ struct Target {
+ 	char asloc[4];
+ 	char assym[4];
+ 	uint cansel:1;
++	int vbytes; /* native vector size in bytes, 0 if none */
+ };
+ 
+ #define BIT(n) ((bits)1 << (n))
+@@ -203,21 +204,26 @@ enum {
+ #define isargbh(o) INRANGE(o, Oargsb, Oarguh)
+ #define isretbh(j) INRANGE(j, Jretsb, Jretuh)
+ #define isxsel(o) INRANGE(o, Oxsel, Oxsel1)
++#define isvec(o) INRANGE(o, Ovload, Ovredaddd)
+ 
+ enum {
+ 	Kx = -1, /* "top" class (see usecheck() and clsmerge()) */
+ 	Kw,
+ 	Kl,
+ 	Ks,
+-	Kd
++	Kd,
++	/* native vector; internal only (see vect.c). The width
++	 * is a property of the target (T.vbytes), it lives in
++	 * the fp register file, so KBASE(Kv) == 1 */
++	Kv = 7
+ };
+ 
+ #define KWIDE(k) ((k)&1)
+-#define KBASE(k) ((k)>>1)
++#define KBASE(k) (((k)>>1)&1)
+ 
+ struct Op {
+ 	char *name;
+-	short argcls[2][4];
++	short argcls[2][8];
+ 	uint canfold:1;
+ 	uint hasid:1;     /* op identity value? */
+ 	uint idval:1;     /* identity value 0/1 */
+@@ -231,8 +237,8 @@ struct Op {
+ };
+ 
+ struct Ins {
+-	uint op:30;
+-	uint cls:2;
++	uint op:29;
++	uint cls:3;
+ 	Ref to;
+ 	Ref arg[2];
+ };
+@@ -605,6 +611,10 @@ void gcm(Fn *);
+ /* ifopt.c */
+ void ifconvert(Fn *fn);
+ 
++/* vect.c */
++extern int vecon, vecfast;
++void vect(Fn *);
++
+ /* simpl.c */
+ void simpl(Fn *);
+ 
+diff --git a/amd64/emit.c b/amd64/emit.c
+index 7d3c3ea..a4969a3 100644
+--- a/amd64/emit.c
++++ b/amd64/emit.c
+@@ -88,7 +88,21 @@ static struct {
+ 	{ Ostoreb,  Ka, "movb %B0, %M1" },
+ 	{ Ostores,  Ka, "movss %S0, %M1" },
+ 	{ Ostored,  Ka, "movsd %D0, %M1" },
++	{ Oload,    Kv, "movups %M0, %=" },
+ 	{ Oload,    Ka, "mov%k %M0, %=" },
++	{ Ovload,   Kv, "movups %M0, %=" },
++	{ Ovstore,  Ka, "movups %0, %M1" },
++	{ Ovsplatl, Kv, "movq %L0, %=\n\tpunpcklqdq %=, %=" },
++	{ Ovsplatd, Kv, "-unpcklpd %=, %=" },
++	{ Ovaddl,   Kv, "+paddq %1, %=" },
++	{ Ovsubl,   Kv, "-psubq %1, %=" },
++	{ Ovand,    Kv, "+pand %1, %=" },
++	{ Ovor,     Kv, "+por %1, %=" },
++	{ Ovxor,    Kv, "+pxor %1, %=" },
++	{ Ovaddd,   Kv, "+addpd %1, %=" },
++	{ Ovsubd,   Kv, "-subpd %1, %=" },
++	{ Ovmuld,   Kv, "+mulpd %1, %=" },
++	{ Ovdivd,   Kv, "-divpd %1, %=" },
+ 	{ Oloadsw,  Kl, "movslq %M0, %L=" },
+ 	{ Oloadsw,  Kw, "movl %M0, %W=" },
+ 	{ Oloaduw,  Ki, "movl %M0, %W=" },
+@@ -425,7 +439,7 @@ emitins(Ins i, E *e)
+ 			 * search */
+ 			if (omap[o].op == NOp)
+ 				die("no match for %s(%c)",
+-					optab[i.op].name, "wlsd"[i.cls]);
++					optab[i.op].name, "wlsd???v"[i.cls]);
+ 			if (omap[o].op == i.op)
+ 			if (omap[o].cls == i.cls
+ 			|| (omap[o].cls == Ki && KBASE(i.cls) == 0)
+@@ -477,6 +491,34 @@ emitins(Ins i, E *e)
+ 				regtoa(i.to.val, SLong)
+ 			);
+ 		break;
++	case Ovsubl:
++	case Ovsubd:
++	case Ovdivd:
++		/* same trick as Odiv below, on a full register */
++		if (req(i.to, i.arg[1]) && !req(i.to, i.arg[0])) {
++			emitcopy(TMP(XMM0+15), i.arg[1], Kv, e);
++			i.arg[1] = TMP(XMM0+15);
++		}
++		goto Table;
++	case Ovredaddd:
++		/* %= = lo(%0) + hi(%0) */
++		emitcopy(i.to, i.arg[0], Kv, e);
++		emitf("movhlps %=, %%xmm15", &i, e);
++		emitf("addsd %%xmm15, %=", &i, e);
++		break;
++	case Ovredaddl:
++	case Ovredandl:
++	case Ovredorl:
++	case Ovredxorl:
++		emitf("pshufd $238, %0, %%xmm15", &i, e);
++		switch (i.op) {
++		case Ovredaddl: emitf("paddq %0, %%xmm15", &i, e); break;
++		case Ovredandl: emitf("pand %0, %%xmm15", &i, e); break;
++		case Ovredorl:  emitf("por %0, %%xmm15", &i, e); break;
++		case Ovredxorl: emitf("pxor %0, %%xmm15", &i, e); break;
++		}
++		emitf("movq %%xmm15, %L=", &i, e);
++		break;
+ 	case Odiv:
+ 		/* use xmm15 to adjust the instruction when the
+ 		 * conversion to 2-address in emitf() would fail */
+@@ -497,6 +539,19 @@ emitins(Ins i, E *e)
+ 		if (req(i.to, i.arg[0]))
+ 			break;
+ 		t0 = rtype(i.arg[0]);
++		if (i.cls == Kv) {
++			/* whole-register moves; slots are only
++			 * guaranteed 8-byte alignment */
++			if (isreg(i.to) && t0 == RTmp)
++				emitf("movaps %0, %=", &i, e);
++			else if (isreg(i.to) || t0 == RTmp)
++				emitf("movups %0, %=", &i, e);
++			else {
++				emitf("movups %0, %%xmm15", &i, e);
++				emitf("movups %%xmm15, %=", &i, e);
++			}
++			break;
++		}
+ 		if (i.cls == Kl
+ 		&& t0 == RCon
+ 		&& e->fn->con[i.arg[0].val].type == CBits) {
+diff --git a/amd64/isel.c b/amd64/isel.c
+index 379244a..5e70d1c 100644
+--- a/amd64/isel.c
++++ b/amd64/isel.c
+@@ -418,8 +418,42 @@ sel(Ins i, Num *tn, Fn *fn)
+ 		seladdr(&i.arg[1], tn, fn);
+ 		goto Emit;
+ 	case_Oload:
++	case Ovload:
+ 		seladdr(&i.arg[0], tn, fn);
+ 		goto Emit;
++	case Ovstore:
++		seladdr(&i.arg[1], tn, fn);
++		goto Emit;
++	case Ovsplatl:
++	case Ovsplatd:
++		/* the scalar to broadcast must sit
++		 * in a register */
++		kc = argcls(&i, 0);
++		if (rtype(i.arg[0]) == RCon) {
++			r0 = newtmp("isel", kc, fn);
++			r1 = i.arg[0];
++			i.arg[0] = r0;
++			emiti(i);
++			emit(Ocopy, kc, r0, r1, R);
++			fixarg(&curi->arg[0], kc, curi, fn);
++			break;
++		}
++		goto Emit;
++
++	case Ovaddl:
++	case Ovsubl:
++	case Ovand:
++	case Ovor:
++	case Ovxor:
++	case Ovaddd:
++	case Ovsubd:
++	case Ovmuld:
++	case Ovdivd:
++	case Ovredaddl:
++	case Ovredandl:
++	case Ovredorl:
++	case Ovredxorl:
++	case Ovredaddd:
+ 	case Odbgloc:
+ 	case Ocall:
+ 	case Osalloc:
+diff --git a/amd64/targ.c b/amd64/targ.c
+index 3edaf8b..510ca8c 100644
+--- a/amd64/targ.c
++++ b/amd64/targ.c
+@@ -22,7 +22,8 @@ amd64_memargs(int op)
+ 	.memargs = amd64_memargs, \
+ 	.abi0 = elimsb, \
+ 	.isel = amd64_isel, \
+-	.cansel = 1,
++	.cansel = 1, \
++	.vbytes = 16, /* baseline sse2 */
+ 
+ Target T_amd64_sysv = {
+ 	.name = "amd64_sysv",
+diff --git a/arm64/emit.c b/arm64/emit.c
+index 5da9be9..9027725 100644
+--- a/arm64/emit.c
++++ b/arm64/emit.c
+@@ -379,6 +379,128 @@ fixarg(Ref *pr, int sz, int t, E *e)
+ 	return 0;
+ }
+ 
++/* register number of a vector register */
++static int
++vr(Ref r)
++{
++	if (r.val == V31)
++		return 31;
++	assert(V0 <= r.val && r.val <= V30);
++	return r.val - V0;
++}
++
++/* address operand of a vector load/store; slots are
++ * reached through IP1 because q-register offsets must
++ * be multiples of 16 and slots are only 8-aligned */
++static char *
++vmem(Ref r, E *e)
++{
++	static char buf[16];
++	Ins i;
++
++	if (rtype(r) == RSlot) {
++		i = (Ins){.op = Oaddr, .cls = Kl, .to = TMP(IP1), .arg = {r}};
++		emitins(&i, e);
++		r = TMP(IP1);
++	}
++	assert(isreg(r));
++	sprintf(buf, "[%s]", rname(r.val, Kl));
++	return buf;
++}
++
++static void
++emitvec(Ins *i, E *e)
++{
++	static char *bin[NOp] = {
++		[Ovaddl] = "add\tv%d.2d, v%d.2d, v%d.2d",
++		[Ovsubl] = "sub\tv%d.2d, v%d.2d, v%d.2d",
++		[Ovand]  = "and\tv%d.16b, v%d.16b, v%d.16b",
++		[Ovor]   = "orr\tv%d.16b, v%d.16b, v%d.16b",
++		[Ovxor]  = "eor\tv%d.16b, v%d.16b, v%d.16b",
++		[Ovaddd] = "fadd\tv%d.2d, v%d.2d, v%d.2d",
++		[Ovsubd] = "fsub\tv%d.2d, v%d.2d, v%d.2d",
++		[Ovmuld] = "fmul\tv%d.2d, v%d.2d, v%d.2d",
++		[Ovdivd] = "fdiv\tv%d.2d, v%d.2d, v%d.2d",
++	};
++	static char *red[NOp] = {
++		[Ovredaddl] = "add",
++		[Ovredandl] = "and",
++		[Ovredorl]  = "orr",
++		[Ovredxorl] = "eor",
++	};
++	char *m, to[8];
++	int t0;
++
++	switch (i->op) {
++	case Oload:
++	case Ovload:
++		m = vmem(i->arg[0], e);
++		fprintf(e->f, "\tldr\tq%d, %s\n", vr(i->to), m);
++		break;
++	case Ovstore:
++		m = vmem(i->arg[1], e);
++		fprintf(e->f, "\tstr\tq%d, %s\n", vr(i->arg[0]), m);
++		break;
++	case Ovsplatl:
++		fprintf(e->f, "\tdup\tv%d.2d, %s\n",
++			vr(i->to), rname(i->arg[0].val, Kl));
++		break;
++	case Ovsplatd:
++		fprintf(e->f, "\tdup\tv%d.2d, v%d.d[0]\n",
++			vr(i->to), vr(i->arg[0]));
++		break;
++	case Ovredaddd:
++		fprintf(e->f, "\tfaddp\td%d, v%d.2d\n",
++			vr(i->to), vr(i->arg[0]));
++		break;
++	case Ovredaddl:
++	case Ovredandl:
++	case Ovredorl:
++	case Ovredxorl:
++		strcpy(to, rname(i->to.val, Kl));
++		fprintf(e->f, "\tmov\t%s, v%d.d[0]\n", to, vr(i->arg[0]));
++		fprintf(e->f, "\tmov\tx17, v%d.d[1]\n", vr(i->arg[0]));
++		fprintf(e->f, "\t%s\t%s, %s, x17\n", red[i->op], to, to);
++		break;
++	case Ocopy:
++		if (req(i->to, i->arg[0]))
++			break;
++		t0 = rtype(i->arg[0]);
++		if (isreg(i->to) && t0 == RTmp)
++			fprintf(e->f, "\tmov\tv%d.16b, v%d.16b\n",
++				vr(i->to), vr(i->arg[0]));
++		else if (isreg(i->to)) {
++			m = vmem(i->arg[0], e);
++			fprintf(e->f, "\tldr\tq%d, %s\n", vr(i->to), m);
++		} else {
++			if (t0 != RTmp) {
++				m = vmem(i->arg[0], e);
++				fprintf(e->f, "\tldr\tq31, %s\n", m);
++				i->arg[0] = TMP(V31);
++			}
++			m = vmem(i->to, e);
++			fprintf(e->f, "\tstr\tq%d, %s\n", vr(i->arg[0]), m);
++		}
++		break;
++	case Oswap:
++		fprintf(e->f,
++			"\tmov\tv31.16b, v%d.16b\n"
++			"\tmov\tv%d.16b, v%d.16b\n"
++			"\tmov\tv%d.16b, v31.16b\n",
++			vr(i->arg[0]),
++			vr(i->arg[0]), vr(i->arg[1]),
++			vr(i->arg[1]));
++		break;
++	default:
++		assert(bin[i->op]);
++		fputc('\t', e->f);
++		fprintf(e->f, bin[i->op],
++			vr(i->to), vr(i->arg[0]), vr(i->arg[1]));
++		fputc('\n', e->f);
++		break;
++	}
++}
++
+ static void
+ emitins(Ins *i, E *e)
+ {
+@@ -388,6 +510,11 @@ emitins(Ins *i, E *e)
+ 	Ref r;
+ 	Con *c;
+ 
++	if (isvec(i->op) || (i->cls == Kv
++	&& (i->op == Ocopy || i->op == Oswap || i->op == Oload))) {
++		emitvec(i, e);
++		return;
++	}
+ 	switch (i->op) {
+ 	default:
+ 		if (isload(i->op))
+@@ -415,7 +542,7 @@ emitins(Ins *i, E *e)
+ 			 * search */
+ 			if (omap[o].op == NOp)
+ 				die("no match for %s(%c)",
+-					optab[i->op].name, "wlsd"[i->cls]);
++					optab[i->op].name, "wlsd???v"[i->cls]);
+ 			if (omap[o].op == i->op)
+ 			if (omap[o].cls == i->cls || omap[o].cls == Ka
+ 			|| (omap[o].cls == Ki && KBASE(i->cls) == 0))
+diff --git a/arm64/targ.c b/arm64/targ.c
+index 8f1e149..c74f56c 100644
+--- a/arm64/targ.c
++++ b/arm64/targ.c
+@@ -41,6 +41,7 @@ arm64_memargs(int op)
+ 	.abi1 = arm64_abi, \
+ 	.emitfn = arm64_emitfn, \
+ 	.cansel = 0, \
++	.vbytes = 16, /* neon */ \
+ 
+ Target T_arm64 = {
+ 	.name = "arm64",
+diff --git a/main.c b/main.c
+index c413dc2..15c1ffe 100644
+--- a/main.c
++++ b/main.c
+@@ -12,6 +12,7 @@ char debug['Z'+1] = {
+ 	['C'] = 0, /* copy elimination */
+ 	['G'] = 0, /* gvn/gcm */
+ 	['K'] = 0, /* if-conversion */
++	['V'] = 0, /* vectorization */
+ 	['A'] = 0, /* abi lowering */
+ 	['I'] = 0, /* instruction selection */
+ 	['L'] = 0, /* liveness */
+@@ -92,6 +93,19 @@ func(Fn *fn)
+ 		filldom(fn);
+ 		ssacheck(fn);
+ 	}
++	if (vecon && T.vbytes) {
++		vect(fn);
++		fillcfg(fn);
++		filluse(fn);
++		filldom(fn);
++		ssacheck(fn);
++		/* note: gcm() is deliberately not re-run here.
++		 * It would hoist splats out of enclosing loops,
++		 * which is good, but that can make a vector
++		 * live across a call, and the arm64 allocator
++		 * believes v8-v15 survive calls when only their
++		 * low 64 bits do. */
++	}
+ 	T.abi1(fn);
+ 	simpl(fn);
+ 	fillcfg(fn);
+@@ -137,7 +151,7 @@ main(int ac, char *av[])
+ 
+ 	T = Deftgt;
+ 	outf = stdout;
+-	while ((c = getopt(ac, av, "hd:o:t:")) != -1)
++	while ((c = getopt(ac, av, "hd:o:t:nr")) != -1)
+ 		switch (c) {
+ 		case 'd':
+ 			for (; *optarg; optarg++)
+@@ -171,6 +185,12 @@ main(int ac, char *av[])
+ 				}
+ 			}
+ 			break;
++		case 'n':
++			vecon = 0;
++			break;
++		case 'r':
++			vecfast = 1;
++			break;
+ 		case 'h':
+ 		default:
+ 			hf = c != 'h' ? stderr : stdout;
+@@ -186,6 +206,8 @@ main(int ac, char *av[])
+ 			}
+ 			fprintf(hf, "\n");
+ 			fprintf(hf, "\t%-11s dump debug information\n", "-d <flags>");
++			fprintf(hf, "\t%-11s do not vectorize loops\n", "-n");
++			fprintf(hf, "\t%-11s let the vectorizer reassociate fp reductions\n", "-r");
+ 			exit(c != 'h');
+ 		}
+ 
+diff --git a/ops.h b/ops.h
+index f59e757..993db1b 100644
+--- a/ops.h
++++ b/ops.h
+@@ -15,6 +15,9 @@
+ 	{[Kw]=K##e, [Kl]=K##f, [Ks]=K##g, [Kd]=K##h}  \
+ }
+ 
++/* arg classes for ops that only exist for one result class */
++#define TV(k,a,b) { {[K##k]=K##a}, {[K##k]=K##b} }
++
+ /*********************/
+ /* PUBLIC OPERATIONS */
+ /*********************/
+@@ -218,6 +221,30 @@ O(xselfne,  T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
+ O(xselfo,   T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
+ O(xselfuo,  T(e,e,s,d, e,e,s,d), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,0) V(0)
+ 
++/* Vector Operations (internal only, introduced by vect.c)
++ * the class of a vector value is always Kv, the element
++ * type is part of the opcode */
++O(vload,    TV(v, m, x), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,1) V(0)
++O(vstore,   TV(w, v, m), F(0,0,0,0,0,0,0,0,0,1)) X(0,0,1) V(0)
++O(vsplatl,  TV(v, l, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vsplatd,  TV(v, d, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vaddl,    TV(v, v, v), F(0,0,0,1,1,0,0,0,0,0)) X(0,0,1) V(0)
++O(vsubl,    TV(v, v, v), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vand,     TV(v, v, v), F(0,0,0,1,1,1,0,0,0,0)) X(0,0,1) V(0)
++O(vor,      TV(v, v, v), F(0,0,0,1,1,1,0,0,0,0)) X(0,0,1) V(0)
++O(vxor,     TV(v, v, v), F(0,0,0,1,1,0,0,0,0,0)) X(0,0,1) V(0)
++O(vaddd,    TV(v, v, v), F(0,0,0,1,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vsubd,    TV(v, v, v), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vmuld,    TV(v, v, v), F(0,0,0,1,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vdivd,    TV(v, v, v), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++/* horizontal reductions, vector -> scalar */
++O(vredaddl, TV(l, v, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vredandl, TV(l, v, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vredorl,  TV(l, v, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vredxorl, TV(l, v, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++O(vredaddd, TV(d, v, x), F(0,0,0,0,0,0,0,0,0,0)) X(0,0,1) V(0)
++
++#undef TV
+ #undef T
+ #undef X
+ #undef V
+diff --git a/parse.c b/parse.c
+index 5d8d039..0a9f6c9 100644
+--- a/parse.c
++++ b/parse.c
+@@ -1347,7 +1347,7 @@ printref(Ref r, Fn *fn, FILE *f)
+ void
+ printfn(Fn *fn, FILE *f)
+ {
+-	static char ktoc[] = "wlsd";
++	static char ktoc[] = "wlsd???v";
+ 	static char *jtoa[NJmp] = {
+ 	#define X(j) [J##j] = #j,
+ 		JMPS(X)
+diff --git a/spill.c b/spill.c
+index 4fb7a29..a23ebe2 100644
+--- a/spill.c
++++ b/spill.c
+@@ -136,7 +136,15 @@ slot(int t)
+ 		 *
+ 		 * invariant: slot4 <= slot8
+ 		 */
+-		if (KWIDE(tmp[t].cls)) {
++		if (tmp[t].cls == Kv) {
++			/* vector slot: T.vbytes bytes, only
++			 * 8-byte aligned (emit uses unaligned
++			 * moves for them) */
++			s = slot8;
++			if (slot4 == slot8)
++				slot4 += T.vbytes/4;
++			slot8 += T.vbytes/4;
++		} else if (KWIDE(tmp[t].cls)) {
+ 			s = slot8;
+ 			if (slot4 == slot8)
+ 				slot4 += 2;
+@@ -238,7 +246,11 @@ reloads(BSet *u, BSet *v)
+ static void
+ store(Ref r, int s)
+ {
+-	if (s != -1)
++	if (s == -1)
++		return;
++	if (tmp[r.val].cls == Kv)
++		emit(Ovstore, 0, R, r, SLOT(s));
++	else
+ 		emit(Ostorew + tmp[r.val].cls, 0, R, r, SLOT(s));
+ }
+ 
+diff --git a/vect.c b/vect.c
+new file mode 100644
+index 0000000..0c7a85f
+--- /dev/null
++++ b/vect.c
+@@ -0,0 +1,823 @@
++#include "all.h"
++
++/* A deliberately small loop vectorizer (proof of concept).
++ *
++ * It handles one shape only: an innermost loop made of a
++ * single basic block that jumps back to itself, i.e. a
++ * rotated (bottom-tested) counted loop:
++ *
++ *   @L
++ *       %i =l phi @P %i0, @L %i1
++ *       ... straight-line body ...
++ *       %i1 =l add %i, 1
++ *       %c =w csltl %i1, %n
++ *       jnz %c, @L, @E
++ *
++ * and rewrites it into
++ *
++ *   @P -> @G      guard: enough iterations? arrays disjoint?
++ *   @G -> @VP,@L
++ *   @VP           splats, vector trip count
++ *   @V            the widened loop, VF iterations per trip
++ *   @M            horizontal reductions, resume values
++ *   @L            the original loop, now the scalar remainder
++ *
++ * The scalar loop is kept untouched and always runs at least
++ * one iteration after the vector loop.  This costs up to VF
++ * scalar iterations but means that values live out of the
++ * loop need no fixing at all: they are still defined by @L.
++ *
++ * Legality is decided by classifying every phi and every
++ * instruction of the block:
++ *
++ *   phis          induction (x' = x + const) or reduction
++ *                 (x' = x op y, x unused otherwise)
++ *   affine ints   functions of the inductions with a constant
++ *                 per-iteration step; kept scalar (addresses)
++ *   loads/stores  the address must be affine with a step equal
++ *                 to the element size (consecutive access)
++ *   arithmetic    must have a vector equivalent and operands
++ *                 that are vectors, reductions or invariants
++ *
++ * anything else (calls, other branches, narrow loads, ...)
++ * rejects the loop.  Memory dependences are not analyzed
++ * statically; instead the guard checks at run time that
++ * every store is either at the exact same address as, or at
++ * least one vector away from, every other access.
++ */
++
++int vecon = 1;   /* run the pass */
++int vecfast = 0; /* allow reassociating fp reductions */
++
++enum {
++	XOut, /* defined outside of the loop */
++	XPhi, /* phi of the loop */
++	XIns, /* instruction of the loop */
++};
++
++enum {
++	KSkip = 1, /* nop, exit compare */
++	KScal,     /* affine in the inductions; stays scalar */
++	KIvn,      /* induction increment */
++	KLoad,
++	KStore,
++	KVec,      /* widened arithmetic */
++};
++
++enum {
++	NPi = 16,   /* max phis */
++	NChk = 12,  /* max runtime overlap checks */
++	NSplat = 16,
++};
++
++typedef struct Pi Pi;
++typedef struct Ii Ii;
++
++struct Pi {
++	Phi *p;
++	int isiv;
++	int64_t step; /* induction step */
++	int redop;    /* reduction scalar op */
++	Ref init;     /* value on loop entry */
++	Ref next;     /* value on the back-edge */
++	Ref vphi;     /* phi in the vector loop */
++	Ref vnext;
++};
++
++struct Ii {
++	char kind;
++	char aff;     /* 0: unknown, 1: affine, 2: not affine */
++	int64_t step;
++	Ref v;        /* translation in the vector loop */
++	Ref v0;       /* value at the first iteration */
++};
++
++static Fn *fn;
++static Blk *L, *G, *VP, *V, *M;
++static int *where, *idx, ntmp0;
++static Pi pi[NPi];
++static int npi;
++static Ii *ii;
++static int VF;
++static struct { Ref r; int k; Ref v; } spl[NSplat];
++static int nspl;
++static char *why;
++
++static int
++whr(Ref r)
++{
++	switch (rtype(r)) {
++	case RCon:
++		return XOut;
++	case RTmp:
++		if (r.val < Tmp0)
++			return -1;
++		if ((int)r.val >= ntmp0)
++			return XOut;
++		return where[r.val];
++	default:
++		return -1;
++	}
++}
++
++/* is r an integer whose value changes by a constant
++ * amount (*st) from one iteration to the next?  this
++ * is a tiny stand-in for scalar evolution */
++static int
++affine(Ref r, int64_t *st)
++{
++	int64_t s0, s1, c;
++	Ins *i;
++	Ii *x;
++
++	*st = 0;
++	switch (whr(r)) {
++	default:
++		return 0;
++	case XOut:
++		return 1;
++	case XPhi:
++		if (!pi[idx[r.val]].isiv)
++			return 0;
++		*st = pi[idx[r.val]].step;
++		return 1;
++	case XIns:
++		break;
++	}
++	x = &ii[idx[r.val]];
++	if (x->aff) {
++		*st = x->step;
++		return x->aff == 1;
++	}
++	x->aff = 2;
++	i = &L->ins[idx[r.val]];
++	if (i->cls != Kl)
++		return 0;
++	switch (i->op) {
++	default:
++		return 0;
++	case Oadd:
++	case Osub:
++		if (!affine(i->arg[0], &s0)
++		|| !affine(i->arg[1], &s1))
++			return 0;
++		*st = i->op == Oadd ? s0 + s1 : s0 - s1;
++		break;
++	case Omul:
++		if (!affine(i->arg[0], &s0)
++		|| !affine(i->arg[1], &s1))
++			return 0;
++		if (isconbits(fn, i->arg[1], &c))
++			*st = s0 * c;
++		else if (isconbits(fn, i->arg[0], &c))
++			*st = s1 * c;
++		else if (s0 || s1)
++			return 0;
++		break;
++	case Oshl:
++		if (!affine(i->arg[0], &s0)
++		|| !isconbits(fn, i->arg[1], &c)
++		|| c < 0 || c > 62)
++			return 0;
++		*st = s0 * ((int64_t)1 << c);
++		break;
++	case Ocopy:
++		if (!affine(i->arg[0], &s0))
++			return 0;
++		*st = s0;
++		break;
++	}
++	x->aff = 1;
++	x->step = *st;
++	return 1;
++}
++
++/* the vector instruction for a scalar one; a real
++ * implementation would ask the target */
++static int
++vecop(int op, int k)
++{
++	if (k == Kl)
++		switch (op) {
++		case Oadd: return Ovaddl;
++		case Osub: return Ovsubl;
++		case Oand: return Ovand;
++		case Oor:  return Ovor;
++		case Oxor: return Ovxor;
++		}
++	if (k == Kd)
++		switch (op) {
++		case Oadd: return Ovaddd;
++		case Osub: return Ovsubd;
++		case Omul: return Ovmuld;
++		case Odiv: return Ovdivd;
++		}
++	return 0;
++}
++
++static int
++redvop(int op, int k)
++{
++	if (k == Kl)
++		switch (op) {
++		case Oadd: return Ovredaddl;
++		case Oand: return Ovredandl;
++		case Oor:  return Ovredorl;
++		case Oxor: return Ovredxorl;
++		}
++	if (k == Kd && op == Oadd && vecfast)
++		return Ovredaddd;
++	return 0;
++}
++
++/* can r be an operand of class k of the widened
++ * instruction i? */
++static int
++vecarg(Ref r, int k, Ins *i)
++{
++	Con *c;
++	Pi *p;
++	Ii *x;
++
++	if (req(r, R))
++		return 1;
++	switch (whr(r)) {
++	default:
++		return 0;
++	case XOut:
++		/* invariant, will be broadcast */
++		if (rtype(r) == RCon) {
++			c = &fn->con[r.val];
++			return c->type == CBits;
++		}
++		return 1;
++	case XPhi:
++		/* only as the accumulator of
++		 * its own reduction */
++		p = &pi[idx[r.val]];
++		return !p->isiv && p->p->cls == k
++			&& req(p->next, i->to);
++	case XIns:
++		x = &ii[idx[r.val]];
++		if (x->kind != KLoad && x->kind != KVec)
++			return 0;
++		return L->ins[idx[r.val]].cls == k;
++	}
++}
++
++static int
++phis(void)
++{
++	Phi *p;
++	Pi *q;
++	Ins *i;
++	Tmp *t;
++	Use *u;
++	int64_t c;
++	int n, a;
++
++	npi = 0;
++	for (p=L->phi; p; p=p->link) {
++		if (npi == NPi || p->narg != 2)
++			return 0;
++		a = p->blk[0] == L ? 0 : 1;
++		if (p->blk[a] != L)
++			return 0;
++		q = &pi[npi];
++		memset(q, 0, sizeof *q);
++		q->p = p;
++		q->next = p->arg[a];
++		q->init = p->arg[!a];
++		where[p->to.val] = XPhi;
++		idx[p->to.val] = npi++;
++	}
++	for (n=0; n<npi; n++) {
++		q = &pi[n];
++		p = q->p;
++		if (whr(q->next) != XIns)
++			return 0;
++		i = &L->ins[idx[q->next.val]];
++		if (p->cls == Kl && i->cls == Kl && i->op == Oadd) {
++			if (req(i->arg[0], p->to))
++			if (isconbits(fn, i->arg[1], &c))
++				q->isiv = 1;
++			if (req(i->arg[1], p->to))
++			if (isconbits(fn, i->arg[0], &c))
++				q->isiv = 1;
++			if (q->isiv) {
++				q->step = c;
++				continue;
++			}
++		}
++		/* reduction: the accumulator may only feed
++		 * its own update, and the update may only
++		 * feed the phi (and code after the loop) */
++		if (i->cls != p->cls || !redvop(i->op, p->cls))
++			return 0;
++		if (req(i->arg[0], p->to) == req(i->arg[1], p->to))
++			return 0;
++		t = &fn->tmp[p->to.val];
++		for (a=0, u=t->use; u<&t->use[t->nuse]; u++)
++			a += u->bid == L->id;
++		if (a != 1)
++			return 0;
++		t = &fn->tmp[q->next.val];
++		for (u=t->use; u<&t->use[t->nuse]; u++)
++			if (u->bid == L->id)
++			if (u->type != UPhi || u->u.phi != p)
++				return 0;
++		q->redop = i->op;
++	}
++	return 1;
++}
++
++static void
++add(Blk *b, int op, int k, Ref to, Ref a0, Ref a1)
++{
++	Ins i;
++
++	i = (Ins){.op = op, .cls = k, .to = to, .arg = {a0, a1}};
++	addins(&b->ins, &b->nins, &i);
++}
++
++static Ref
++ins(Blk *b, int op, int k, Ref a0, Ref a1)
++{
++	Ins i;
++	Ref t;
++
++	/* gvn already ran, so fold the obvious here */
++	if (op == Oadd && req(a0, CON_Z))
++		return a1;
++	if ((op == Oadd || op == Osub) && req(a1, CON_Z))
++		return a0;
++	i = (Ins){.op = op, .cls = k, .to = TMP(Tmp0), .arg = {a0, a1}};
++	t = foldref(fn, &i);
++	if (!req(t, R))
++		return t;
++	t = newtmp("vec", k, fn);
++	add(b, op, k, t, a0, a1);
++	return t;
++}
++
++/* materialize in G the value an affine expression
++ * has during the first iteration of the loop */
++static Ref
++first(Ref r)
++{
++	Ins i;
++	Ii *x;
++	Ref a0, a1;
++
++	switch (whr(r)) {
++	case XPhi:
++		return pi[idx[r.val]].init;
++	case XIns:
++		break;
++	default:
++		return r;
++	}
++	x = &ii[idx[r.val]];
++	if (req(x->v0, R)) {
++		i = L->ins[idx[r.val]];
++		a0 = first(i.arg[0]);
++		a1 = first(i.arg[1]);
++		x->v0 = ins(G, i.op, i.cls, a0, a1);
++	}
++	return x->v0;
++}
++
++/* scalar operand in the vector loop */
++static Ref
++smap(Ref r)
++{
++	switch (whr(r)) {
++	case XPhi:
++		return pi[idx[r.val]].vphi;
++	case XIns:
++		assert(!req(ii[idx[r.val]].v, R));
++		return ii[idx[r.val]].v;
++	default:
++		return r;
++	}
++}
++
++/* vector operand in the vector loop */
++static Ref
++vmap(Ref r, int k)
++{
++	int n;
++
++	if (req(r, R))
++		return R;
++	switch (whr(r)) {
++	case XPhi:
++	case XIns:
++		return smap(r);
++	}
++	for (n=0; n<nspl; n++)
++		if (req(spl[n].r, r) && spl[n].k == k)
++			return spl[n].v;
++	n = nspl++;
++	spl[n].r = r;
++	spl[n].k = k;
++	spl[n].v = ins(VP, k == Kl ? Ovsplatl : Ovsplatd, Kv, r, R);
++	return spl[n].v;
++}
++
++static Phi *
++mkphi(Blk *b, Ref to, int k, int narg)
++{
++	Phi *p;
++
++	p = alloc(sizeof *p);
++	p->to = to;
++	p->cls = k;
++	p->narg = narg;
++	p->arg = vnew(narg, sizeof p->arg[0], PFn);
++	p->blk = vnew(narg, sizeof p->blk[0], PFn);
++	p->link = b->phi;
++	b->phi = p;
++	return p;
++}
++
++static Blk *
++mkblk(char *sfx)
++{
++	Blk *b;
++
++	b = newblk();
++	b->name = strf(PFn, "%s.%s", L->name, sfx);
++	b->loop = L->loop;
++	return b;
++}
++
++static int
++loop(void)
++{
++	struct { Ref s, a; } chk[NChk];
++	Ref bound, rem, g, t, d, nvec, vc, cur;
++	Blk *P, **pb;
++	Ins *i, *ci;
++	Phi *p, *vp;
++	Pi *q, *ctrl;
++	Ii *x;
++	int64_t st;
++	int n, m, k, cc, op, nchk, nmem, nsplat, W;
++	uint a;
++
++	/* 1. shape of the loop */
++	why = "not a single-block counted loop";
++	if (L == fn->start || L->npred != 2)
++		return 0;
++	if (L->jmp.type != Jjnz || (L->s1 == L) == (L->s2 == L))
++		return 0;
++	P = L->pred[L->pred[0] == L];
++	if (P == L)
++		return 0;
++
++	/* 2. phis: inductions and reductions */
++	why = "phi is neither an induction nor a reduction";
++	for (n=0; n<(int)L->nins; n++) {
++		i = &L->ins[n];
++		if (rtype(i->to) == RTmp && !req(i->to, R)) {
++			where[i->to.val] = XIns;
++			idx[i->to.val] = n;
++		}
++	}
++	if (!phis())
++		return 0;
++
++	/* 3. exit test: continue while (iv+1) < bound */
++	why = "exit test is not iv+1 <, <u or != invariant";
++	if (whr(L->jmp.arg) != XIns)
++		return 0;
++	if (fn->tmp[L->jmp.arg.val].nuse != 1)
++		return 0;
++	ci = &L->ins[idx[L->jmp.arg.val]];
++	if (!iscmp(ci->op, &k, &cc) || k != Kl)
++		return 0;
++	op = ci->op;
++	if (L->s2 == L)
++		op = cmpwlneg(op);
++	iscmp(op, &k, &cc);
++	ctrl = 0;
++	bound = R;
++	for (n=0; n<npi; n++) {
++		q = &pi[n];
++		if (!q->isiv)
++			continue;
++		if (req(q->next, ci->arg[0])) {
++			ctrl = q;
++			bound = ci->arg[1];
++		}
++		else if (req(q->next, ci->arg[1])) {
++			ctrl = q;
++			bound = ci->arg[0];
++			cc = cmpop(cc);
++		}
++	}
++	if (!ctrl || ctrl->step != 1 || whr(bound) != XOut)
++		return 0;
++	if (cc != Cislt && cc != Ciult && cc != Cine)
++		return 0;
++
++	/* 4. classify the body */
++	nmem = 0;
++	nsplat = 0;
++	for (n=0; n<(int)L->nins; n++) {
++		i = &L->ins[n];
++		x = &ii[n];
++		if (i->op == Onop || i->op == Odbgloc || i == ci) {
++			x->kind = KSkip;
++			continue;
++		}
++		if (isstore(i->op)) {
++			why = "store is not a consecutive l/d store";
++			k = i->op == Ostored ? Kd : Kl;
++			if (i->op != Ostored && i->op != Ostorel)
++				return 0;
++			if (!affine(i->arg[1], &st) || st != 8)
++				return 0;
++			if (!vecarg(i->arg[0], k, i))
++				return 0;
++			nsplat += whr(i->arg[0]) == XOut;
++			x->kind = KStore;
++			nmem++;
++			continue;
++		}
++		if (isload(i->op)) {
++			why = "load is not a consecutive l/d load";
++			if (i->op != Oload)
++				return 0;
++			if (i->cls != Kl && i->cls != Kd)
++				return 0;
++			if (!affine(i->arg[0], &st) || st != 8)
++				return 0;
++			x->kind = KLoad;
++			nmem++;
++			continue;
++		}
++		why = "instruction has no result";
++		if (whr(i->to) != XIns)
++			return 0;
++		if (affine(i->to, &st)) {
++			x->kind = KScal;
++			for (m=0; m<npi; m++)
++				if (req(pi[m].next, i->to))
++					x->kind = KIvn;
++			continue;
++		}
++		why = "operation or operand cannot be widened";
++		if (!vecop(i->op, i->cls))
++			return 0;
++		if (!vecarg(i->arg[0], i->cls, i)
++		|| !vecarg(i->arg[1], i->cls, i))
++			return 0;
++		nsplat += whr(i->arg[0]) == XOut;
++		nsplat += whr(i->arg[1]) == XOut;
++		x->kind = KVec;
++	}
++	why = "no memory access to widen";
++	if (nmem == 0)
++		return 0;
++	why = "too many invariants";
++	if (nsplat > NSplat)
++		return 0;
++
++	/* 5. memory dependences; every (store, other
++	 * access) pair with different address values
++	 * gets a runtime distance check */
++	why = "too many runtime checks";
++	nchk = 0;
++	for (n=0; n<(int)L->nins; n++) {
++		if (ii[n].kind != KStore)
++			continue;
++		for (m=0; m<(int)L->nins; m++) {
++			if (m == n)
++				continue;
++			if (ii[m].kind == KStore) {
++				if (m < n)
++					continue;
++				t = L->ins[m].arg[1];
++			}
++			else if (ii[m].kind == KLoad)
++				t = L->ins[m].arg[0];
++			else
++				continue;
++			d = L->ins[n].arg[1];
++			if (req(d, t))
++				continue;
++			for (k=0; k<nchk; k++)
++				if (req(chk[k].s, d) && req(chk[k].a, t))
++					break;
++			if (k < nchk)
++				continue;
++			if (nchk == NChk)
++				return 0;
++			chk[nchk].s = d;
++			chk[nchk].a = t;
++			nchk++;
++		}
++	}
++
++	/* the loop can be vectorized, build the new blocks */
++	W = T.vbytes;
++	G = mkblk("vguard");
++	VP = mkblk("vpre");
++	V = mkblk("vloop");
++	M = mkblk("vmid");
++	V->loop = L->loop * 10;
++	nspl = 0;
++
++	/* guard block */
++	rem = ins(G, Osub, Kl, bound, ctrl->init);
++	g = ins(G, Ocsgtl, Kw, rem, getcon(VF, fn));
++	if (cc == Ciult) {
++		t = ins(G, Ocultl, Kw, ctrl->init, bound);
++		g = ins(G, Oand, Kw, g, t);
++	}
++	for (k=0; k<nchk; k++) {
++		/* ok if |s - a| >= W */
++		d = ins(G, Osub, Kl, first(chk[k].s), first(chk[k].a));
++		d = ins(G, Oadd, Kl, d, getcon(W-1, fn));
++		t = ins(G, Ocugel, Kw, d, getcon(2*W-1, fn));
++		g = ins(G, Oand, Kw, g, t);
++	}
++	G->jmp.type = Jjnz;
++	G->jmp.arg = g;
++	G->s1 = VP;
++	G->s2 = L;
++
++	/* vector preheader; leave 1..VF iterations
++	 * to the scalar loop */
++	t = ins(VP, Osub, Kl, rem, getcon(1, fn));
++	t = ins(VP, Oand, Kl, t, getcon(-VF, fn));
++	nvec = ins(VP, Oadd, Kl, ctrl->init, t);
++	VP->jmp.type = Jjmp;
++	VP->s1 = V;
++
++	/* vector loop */
++	for (n=0; n<npi; n++) {
++		q = &pi[n];
++		k = q->isiv ? Kl : Kv;
++		q->vphi = newtmp("vec", k, fn);
++	}
++	for (n=0; n<(int)L->nins; n++) {
++		i = &L->ins[n];
++		x = &ii[n];
++		switch (x->kind) {
++		case KSkip:
++			break;
++		case KScal:
++			x->v = ins(V, i->op, i->cls,
++				smap(i->arg[0]), smap(i->arg[1]));
++			break;
++		case KIvn:
++			for (m=0; !req(pi[m].next, i->to); m++)
++				;
++			q = &pi[m];
++			x->v = ins(V, Oadd, Kl, q->vphi,
++				getcon(q->step * VF, fn));
++			break;
++		case KLoad:
++			x->v = ins(V, Ovload, Kv, smap(i->arg[0]), R);
++			break;
++		case KStore:
++			k = i->op == Ostored ? Kd : Kl;
++			add(V, Ovstore, Kw, R,
++				vmap(i->arg[0], k), smap(i->arg[1]));
++			break;
++		case KVec:
++			x->v = ins(V, vecop(i->op, i->cls), Kv,
++				vmap(i->arg[0], i->cls),
++				vmap(i->arg[1], i->cls));
++			break;
++		default:
++			die("unreachable");
++		}
++	}
++	vc = ins(V, Ocnel, Kw, smap(ctrl->next), nvec);
++	V->jmp.type = Jjnz;
++	V->jmp.arg = vc;
++	V->s1 = V;
++	V->s2 = M;
++	for (n=npi-1; n>=0; n--) {
++		q = &pi[n];
++		q->vnext = smap(q->next);
++		vp = mkphi(V, q->vphi, q->isiv ? Kl : Kv, 2);
++		vp->blk[0] = VP;
++		vp->blk[1] = V;
++		vp->arg[1] = q->vnext;
++		if (q->isiv)
++			vp->arg[0] = q->init;
++		else {
++			/* start from the identity of the
++			 * reduction, the initial value is
++			 * folded in after the loop */
++			st = q->redop == Oand ? -1 : 0;
++			vp->arg[0] = vmap(getcon(st, fn), q->p->cls);
++		}
++	}
++
++	/* middle block: values to resume the scalar loop */
++	M->jmp.type = Jjmp;
++	M->s1 = L;
++	for (n=0; n<npi; n++) {
++		q = &pi[n];
++		p = q->p;
++		cur = q->vnext;
++		if (!q->isiv) {
++			k = p->cls;
++			t = ins(M, redvop(q->redop, k), k, cur, R);
++			cur = ins(M, q->redop, k, q->init, t);
++		}
++		a = p->blk[0] == L ? 0 : 1;
++		vp = alloc(sizeof *vp);
++		*vp = *p;
++		p->narg = 3;
++		p->arg = vnew(3, sizeof p->arg[0], PFn);
++		p->blk = vnew(3, sizeof p->blk[0], PFn);
++		p->blk[0] = G;
++		p->arg[0] = q->init;
++		p->blk[1] = M;
++		p->arg[1] = cur;
++		p->blk[2] = L;
++		p->arg[2] = vp->arg[a];
++	}
++
++	/* stitch the cfg */
++	if (P->s1 == L)
++		P->s1 = G;
++	if (P->s2 == L)
++		P->s2 = G;
++	for (pb=&fn->start; *pb!=L; pb=&(*pb)->link)
++		;
++	*pb = G;
++	G->link = VP;
++	VP->link = V;
++	V->link = M;
++	M->link = L;
++	fn->nblk += 4;
++
++	if (debug['V'])
++		fprintf(stderr,
++			"vect: @%s vectorized, VF=%d, "
++			"%d runtime check(s), %d splat(s)\n",
++			L->name, VF, nchk, nspl);
++	return 1;
++}
++
++void
++vect(Fn *f)
++{
++	Blk *b;
++	Phi *p;
++	Ins *i;
++	int n;
++
++	if (!T.vbytes)
++		return;
++	fn = f;
++	VF = T.vbytes / 8;
++	ntmp0 = fn->ntmp;
++	where = alloc(ntmp0 * sizeof where[0]);
++	idx = alloc(ntmp0 * sizeof idx[0]);
++	for (n=0; n<ntmp0; n++)
++		where[n] = XOut;
++
++	for (b=fn->start; b; b=b->link) {
++		if (b->s1 != b && b->s2 != b) {
++			/* header of a multi-block loop? */
++			for (n=0; n<(int)b->npred; n++)
++				if (b->pred[n]->id >= b->id)
++					break;
++			if (n < (int)b->npred && debug['V'])
++				fprintf(stderr,
++					"vect: @%s not vectorized: "
++					"loop has several blocks "
++					"(control flow in the body)\n",
++					b->name);
++			continue;
++		}
++		L = b;
++		ii = alloc((L->nins+1) * sizeof ii[0]);
++		why = "";
++		if (!loop() && debug['V'])
++			fprintf(stderr,
++				"vect: @%s not vectorized: %s\n",
++				L->name, why);
++		/* reset the maps for the next loop */
++		for (p=L->phi; p; p=p->link)
++			where[p->to.val] = XOut;
++		for (i=L->ins; i<&L->ins[L->nins]; i++)
++			if (rtype(i->to) == RTmp)
++			if ((int)i->to.val < ntmp0)
++				where[i->to.val] = XOut;
++	}
++
++	if (debug['V']) {
++		fprintf(stderr, "\n> After vectorization:\n");
++		printfn(fn, stderr);
++	}
++}
