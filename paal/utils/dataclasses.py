@@ -640,7 +640,10 @@ class _ClassProcessor:
         kw_only_seen = False
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
-            a_type_annotation = _get_type_from_annotation(ty, cls) if isinstance(ty, str) else ty
+            if isinstance(ty, str):
+                a_type_annotation = _get_type_from_annotation(type, cls)
+            else:
+                a_type_annotation = ty
             if _is_kw_only(a_type_annotation, _dc):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
@@ -1104,9 +1107,8 @@ def dataclass_descriptor_method(*bind_attrs: str, bind_owner: bool = False) -> t
 ##
 
 
-@dataclass()
 class DataclassFieldRequiredError(Exception):
-    name: str
+    pass
 
 
 def dataclass_field_required(name: str) -> ta.Callable[[], ta.Any]:

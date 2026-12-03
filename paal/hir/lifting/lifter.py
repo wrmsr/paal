@@ -3670,7 +3670,7 @@ class Lifter(Lifting):
         func = ctx.func
         if func is not None:
             globals_ = func.__globals__
-            builtins_ = func.__builtins__  # type: ignore[attr-defined]
+            builtins_ = func.__builtins__
 
         elif self._dicts is not None:
             globals_, builtins_ = self._dicts
