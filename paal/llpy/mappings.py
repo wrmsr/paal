@@ -3081,8 +3081,14 @@ def register(reg: StubRegistry) -> None:
         reg.register(f'll_set_discard_pure{suf}', ll_set_discard_pure_kh, spec={'key_kind': kk})
 
     for op_name, kind in (
-            ('or', 0), ('and', 1), ('sub', 2), ('xor', 3),
-            ('ior', 4), ('iand', 5), ('isub', 6), ('ixor', 7),
+            ('or', 0),
+            ('and', 1),
+            ('sub', 2),
+            ('xor', 3),
+            ('ior', 4),
+            ('iand', 5),
+            ('isub', 6),
+            ('ixor', 7),
     ):
         reg.register(f'll_set_binop_{op_name}', ll_set_binop_pure, spec={'kind': kind})
 

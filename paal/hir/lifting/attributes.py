@@ -198,8 +198,12 @@ class AttributeRules:
                 if checked:
                     lf.state.types[owner_v] = TypeFact(c, v)
                 return self._off_instance(
-                    instr, lf.state.stack[-1], name, c,
-                    allow_paired_null=use_paired_null, skip_paired_null=False,
+                    instr,
+                    lf.state.stack[-1],
+                    name,
+                    c,
+                    allow_paired_null=use_paired_null,
+                    skip_paired_null=False,
                 )
 
             arms.append((make_cond if i < last_i else None, run_arm, f'attr {cls.__name__}'))
@@ -948,8 +952,14 @@ class AttributeRules:
             setter = plan_property_setter(cls, name)
             if setter is not None and lf.can_call_out(instr):
                 if lf.splice(
-                        instr, setter.setter, 2, 2, swap_pair=True, discard_result=True,
-                        guard_self=(owner.value, cls, setter.version)):
+                        instr,
+                        setter.setter,
+                        2,
+                        2,
+                        swap_pair=True,
+                        discard_result=True,
+                        guard_self=(owner.value, cls, setter.version),
+                ):
                     lf.pin(cls)
                     return True
 

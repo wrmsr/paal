@@ -1895,7 +1895,13 @@ class StubRegistry:
                 return check.not_none(self.resolve_addr(sub_name, syms, arch=a))
 
             stub = compile_stub(
-                fn, syms, name=name, spec=spec, arch=a, fast=name in self._fast, stub_resolver=_resolve_sub,
+                fn,
+                syms,
+                name=name,
+                spec=spec,
+                arch=a,
+                fast=name in self._fast,
+                stub_resolver=_resolve_sub,
             )
             with self._lock:
                 existing = self._compiled.setdefault(key, stub)

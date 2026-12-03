@@ -515,11 +515,23 @@ class Inliner:
                 elif type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
                     fn = obj.__func__
                     if self._lf.call_splice_function(
-                            instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
+                            instr,
+                            fn,
+                            len(explicit) + 1,
+                            4,
+                            explicit_args=explicit,
+                            bound_self=obj.__self__,
+                    ):
                         return True
 
                     if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
-                            instr, fn, len(explicit) + 1, 4, explicit_args=explicit, bound_self=obj.__self__):
+                            instr,
+                            fn,
+                            len(explicit) + 1,
+                            4,
+                            explicit_args=explicit,
+                            bound_self=obj.__self__,
+                    ):
                         return True
 
                 elif isinstance(obj, type):
@@ -1663,6 +1675,7 @@ class Inliner:
 
                     done_blk.phis.append(res_phi)
                     res_val = res_phi
+
             except _RetryFloatError:
                 self._lf.cur = start_blk
                 self._lf.null_done = None
@@ -1677,6 +1690,7 @@ class Inliner:
                 ) = outer
                 self._lf.big_ints = outer_big_ints
                 raise
+
             except (NotInlinedError, HirUnsupportedError):
                 self._lf.cur = start_blk
                 self._lf.null_done = None
@@ -1839,8 +1853,14 @@ class Inliner:
             inst = self._lf.emit_at(AllocInstance(cls=cls, version=ver, instr=instr, state=state))
             st.types[inst] = TypeFact(cls, ver)
             if self._lf.call_splice_function(
-                    instr, init, nargs + 1, window,
-                    kwnames=kwnames, explicit_args=explicit_args, bound_self_val=inst, ctor_inst=inst,
+                    instr,
+                    init,
+                    nargs + 1,
+                    window,
+                    kwnames=kwnames,
+                    explicit_args=explicit_args,
+                    bound_self_val=inst,
+                    ctor_inst=inst,
             ):
                 return True
 
@@ -1852,9 +1872,16 @@ class Inliner:
         if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
             return False
         return self._call_bound(
-            instr, init, nargs + 1, window,
-            kwnames=kwnames, explicit_args=explicit_args,
-            ctor_cls=cls, ctor_ver=ver, ctor_meta_ver=meta_ver, ctor_callee=callee,
+            instr,
+            init,
+            nargs + 1,
+            window,
+            kwnames=kwnames,
+            explicit_args=explicit_args,
+            ctor_cls=cls,
+            ctor_ver=ver,
+            ctor_meta_ver=meta_ver,
+            ctor_callee=callee,
         )
 
     @staticmethod

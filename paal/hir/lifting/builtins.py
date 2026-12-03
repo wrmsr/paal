@@ -443,7 +443,13 @@ class BuiltinRules:
         state = lf.frame_state(instr)
         lf.guard_type(v, cls, spec.version, state)
         lf.emit(GuardFunction(
-            func=fn, version=fver, code=code, defaults=None, kwdefaults=None, own=own, state=state,
+            func=fn,
+            version=fver,
+            code=code,
+            defaults=None,
+            kwdefaults=None,
+            own=own,
+            state=state,
         ))
         gen = lf.emit(MakeGen1(args=[v], func=fn, state_addr=state_addr, state=state))
         null_v = lf.emit(Null())

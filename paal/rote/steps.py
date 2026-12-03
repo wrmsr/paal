@@ -81,7 +81,7 @@ def _one(suite: str, name: str, engine: str = 'rote') -> dict[str, ta.Any]:
 
 def _child(suite: str, name: str, engine: str = 'rote') -> dict[str, ta.Any]:
     proc = subprocess.run(
-        [sys.executable, '-m', __spec__.name, '--child', suite, name, engine],
+        [sys.executable, '-m', __spec__.name, '--child', suite, name, engine],  # noqa
         stdout=subprocess.PIPE,
         check=False,
         text=True,
