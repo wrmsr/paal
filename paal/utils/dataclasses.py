@@ -852,6 +852,14 @@ class _FieldNames(ta.NamedTuple):
 
 
 _FIELD_NAMES: dict[type, _FieldNames] = {}
+_CLEAN_ALLOC: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None
+
+
+def set_clean_alloc(fn: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None) -> None:
+    """Register an optional clean-heap allocator hook for cached `_FieldNames` entries."""
+
+    global _CLEAN_ALLOC
+    _CLEAN_ALLOC = fn
 
 
 def _fields_names(cls: type) -> _FieldNames:
@@ -871,11 +879,15 @@ def _fields_names(cls: type) -> _FieldNames:
         (init if f.init else no_init).append(f.name)
         all_names.append(f.name)
 
-    out = _FIELD_NAMES[cls] = _FieldNames(
-        init=tuple(init),
-        no_init=frozenset(no_init),
-        all=tuple(all_names),
-    )
+    def _make() -> _FieldNames:
+        return _FieldNames(
+            init=tuple(init),
+            no_init=frozenset(no_init),
+            all=tuple(all_names),
+        )
+
+    alloc = _CLEAN_ALLOC
+    out = _FIELD_NAMES[cls] = alloc(_make) if alloc is not None else _make()
     return out
 
 

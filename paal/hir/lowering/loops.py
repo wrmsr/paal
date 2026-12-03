@@ -273,11 +273,13 @@ def _viter_tuple_step(
         exhausted: str,
         enum_idx_home: Temp | None,
         reverse: bool = False,
+        end_home: Temp | None = None,
 ) -> None:
     b = e.b
-    size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+    size = b.load(end_home, ty=Ty.L) if end_home is not None else b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
     inside = e.cont()
-    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, exhausted)
+    done = e.cont() if end_home is not None else exhausted
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), inside, done)
     b.block(inside)
     item = b.load(b.add(b.add(seq_obj, _OBJ.tuple_items_offset), b.mul(idx, 8)), ty=Ty.L)
     if enum_idx_home is not None:
@@ -285,6 +287,10 @@ def _viter_tuple_step(
     b.store(b.sub(idx, 1) if reverse else b.add(idx, 1), idx_home, ty=Ty.L)
     b.store(b.sr_new(item), next_slot, ty=Ty.L)
     b.jmp(body)
+    if end_home is not None:
+        b.block(done)
+        b.store(-1, idx_home, ty=Ty.L)
+        b.jmp(exhausted)
 
 
 def _viter_list_step(
@@ -418,6 +424,7 @@ def for_iter_virtual(
             exhausted,
             enum_idx_home,
             reverse,
+            end_home=end_home,
         )
         return
 

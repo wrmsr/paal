@@ -4,6 +4,7 @@ import concurrent.futures
 import functools
 import math
 import sys
+import textwrap
 import typing as ta
 
 import pytest
@@ -1748,3 +1749,62 @@ def test_virtual_seq_iter_subclass_deopt() -> None:
             assert 'VirtualSeqIter tuple' in graph_of(sum_tup)
             # Trigger mid-loop int-add guard deopt at index 2 on a tuple subclass.
             assert sum_tup(MyTuple((1, 2, 3.5, 4))) == 10.5
+
+
+def test_virtual_const_global_range_iter() -> None:
+    ns: dict[str, ta.Any] = {}
+    exec(
+        textwrap.dedent("""
+            CONST_RANGE = range(0, 6)
+
+            def sum_const_range(acc: int) -> int:
+                for i in CONST_RANGE:
+                    acc += i
+                return acc
+        """),
+        ns,
+    )
+    fn = ns['sum_const_range']
+    with hir_session(direct_entries=True):
+        drive(fn, [(10,)] * 4)
+        assert 'VirtualRangeIter' in graph_of(fn)
+        assert fn(10) == 25
+        # GuardGlobal must deopt cleanly when the global range is rebound.
+        ns['CONST_RANGE'] = range(1, 5)
+        assert fn(10) == 20
+        ns['CONST_RANGE'] = [100, 200]
+        assert fn(10) == 310
+
+
+def test_virtual_tuple_slice_iter() -> None:
+    def sum_prefix(tup: tuple[ta.Any, ...]) -> ta.Any:
+        total: ta.Any = 0
+        for x in tup[:-1]:
+            total = total + x
+        return total
+
+    def sum_window(tup: tuple[ta.Any, ...]) -> ta.Any:
+        total: ta.Any = 0
+        for x in tup[1:4]:
+            total = total + x
+        return total
+
+    with hir_session(direct_entries=True):
+        drive(sum_prefix, [((1, 2, 3, 4),), ((10, 20, 30),)])
+        gp = graph_of(sum_prefix)
+        assert 'VirtualSeqIter slice tuple' in gp and 'BINARY_SLICE' not in gp, gp
+        assert sum_prefix((1, 2, 3, 4)) == 6
+        assert sum_prefix((99,)) == 0
+        assert sum_prefix(()) == 0
+        # Mid-loop deopt materializes a real tuple slice iterator via paal_make_tuple_slice_iter_steal.
+        assert sum_prefix((1, 2, 3.5, 4, 999)) == 10.5
+        # Non-exact tuple argument deopts cleanly on the synthesized GuardType(tuple, seq).
+        assert sum_prefix([1, 2, 3, 4]) == 6  # type: ignore[arg-type]
+
+        drive(sum_window, [((1, 2, 3, 4, 5),), ((10, 20, 30, 40),)])
+        gw = graph_of(sum_window)
+        assert 'VirtualSeqIter slice tuple' in gw and 'BINARY_SLICE' not in gw, gw
+        assert sum_window((1, 2, 3, 4, 5)) == 9
+        assert sum_window((1, 2)) == 2
+        assert sum_window(()) == 0
+        assert sum_window((1, 2, 3.5, 4, 5)) == 9.5

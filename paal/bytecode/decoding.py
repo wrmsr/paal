@@ -106,7 +106,7 @@ class DecodedCode:
 OWN_MONITORING: dict[int, int] = {}
 
 
-def _is_instrumented(code: types.CodeType) -> bool:
+def is_instrumented(code: types.CodeType) -> bool:
     if sys.gettrace() is not None or sys.getprofile() is not None:
         return True
     mon = sys.monitoring
@@ -117,6 +117,9 @@ def _is_instrumented(code: types.CodeType) -> bool:
     except (ValueError, TypeError):  # be conservative if the API surprises us
         return True
     return False
+
+
+_is_instrumented = is_instrumented
 
 
 @dc.dataclass(frozen=True)

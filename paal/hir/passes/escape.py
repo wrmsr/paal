@@ -3405,10 +3405,11 @@ class EscapeAnalysis(Pass):
     @staticmethod
     def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
         """
-        Eliminate `ListSlice` copy when immediately consumed by a `VirtualSeqIter(list)` whose loop body is
-        non-clobbering and never mutates any list (`for x in xs[a:b]:`). Marks loop `BackEdge`s `deopt_on_pending`
-        so signal handlers cannot mutate `xs` mid-loop, and redirects cold spliced `resumed` blocks inside the loop
-        to `Leave` (materializing the exact pre-mutation slice on cold exits).
+        Eliminate `ListSlice` / `BytesSlice` / `tuple` `BINARY_SLICE` copy when immediately consumed by a
+        `VirtualSeqIter(list|bytes|tuple)` whose loop body is non-clobbering and (for `list`) never mutates any
+        list (`for x in xs[a:b]:`). Marks list-loop `BackEdge`s `deopt_on_pending` so signal handlers cannot mutate
+        `xs` mid-loop, and redirects cold spliced `resumed` blocks inside the loop to `Leave` (materializing the
+        exact pre-mutation slice on cold exits).
         """
 
         list_mut_ops = (ListAppend, ListExtend, StoreListInt, StoreListSlice, ListReversePrefix, CallC)
@@ -3419,7 +3420,16 @@ class EscapeAnalysis(Pass):
             if (
                 isinstance(op, VirtualSeqIter) and not op.reverse and not op.sliced and (
                     (op.kind is list and isinstance(op.args[0], ListSlice)) or
-                    (op.kind is bytes and isinstance(op.args[0], BytesSlice))
+                    (op.kind is bytes and isinstance(op.args[0], BytesSlice)) or
+                    (
+                        op.kind is tuple and isinstance(op.args[0], Leaf) and (
+                            (op.args[0].instr.opinfo.name == 'BINARY_SLICE' and len(op.args[0].args) == 3) or
+                            (
+                                op.args[0].instr.opinfo.name == 'BINARY_OP' and op.args[0].instr.oparg == 26 and
+                                len(op.args[0].args) == 2
+                            )
+                        )
+                    )
                 )
             )
         ]
@@ -3443,9 +3453,10 @@ class EscapeAnalysis(Pass):
             if def_block not in index:
                 continue
             sl = vsi.args[0]
-            if not isinstance(sl, (ListSlice, BytesSlice)):
+            if not isinstance(sl, (ListSlice, BytesSlice, Leaf)):
                 continue
-            is_bytes_sl = isinstance(sl, BytesSlice)
+            is_tuple_sl = isinstance(sl, Leaf)
+            is_immut_sl = isinstance(sl, (BytesSlice, Leaf))
 
             try:
                 i_sl = def_block.ops.index(sl)
@@ -3456,13 +3467,52 @@ class EscapeAnalysis(Pass):
             if i_sl >= i_vsi:
                 continue
 
+            gt_sl: GuardType | None = None
+            need_seq_gt = False
+            tuple_bounds: tuple[int, int, int] | None = None
+            if is_tuple_sl:
+                seq_v = sl.args[0]
+                if len(sl.args) == 3:
+                    start_v, stop_v = sl.args[1], sl.args[2]
+                    if not isinstance(start_v, Const) or not isinstance(stop_v, Const):
+                        continue
+                    s_obj, e_obj = start_v.obj, stop_v.obj
+                else:
+                    slc_v = sl.args[1]
+                    if not isinstance(slc_v, Const) or type(slc_v.obj) is not slice or slc_v.obj.step is not None:
+                        continue
+                    s_obj, e_obj = slc_v.obj.start, slc_v.obj.stop
+                has_seq_gt = (
+                    seq_v.type is tuple or
+                    any(
+                        isinstance(o, GuardType) and o.cls is tuple and o.args[0] is seq_v and doms(b_gt, def_block)
+                        for b_gt in order for o in b_gt.ops
+                    )
+                )
+                if not has_seq_gt:
+                    if sl.state is None:
+                        continue
+                    need_seq_gt = True
+                if s_obj is not None and not (type(s_obj) is int and -_COMPACT_INT_LIMIT < s_obj < _COMPACT_INT_LIMIT):
+                    continue
+                if e_obj is not None and not (type(e_obj) is int and -_COMPACT_INT_LIMIT < e_obj < _COMPACT_INT_LIMIT):
+                    continue
+                none_mask_t = (1 if s_obj is None else 0) | (2 if e_obj is None else 0)
+                tuple_bounds = (0 if s_obj is None else s_obj, 0 if e_obj is None else e_obj, none_mask_t)
+                if i_sl + 1 < i_vsi:
+                    cand_gt = def_block.ops[i_sl + 1]
+                    if isinstance(cand_gt, GuardType) and cand_gt.cls is tuple and cand_gt.args[0] is sl:
+                        gt_sl = cand_gt
+                if need_seq_gt and gt_sl is None:
+                    continue
+
             if any(
-                not is_non_clobbering(mid) or (not is_bytes_sl and isinstance(mid, list_mut_ops))
+                mid is not gt_sl and (not is_non_clobbering(mid) or (not is_immut_sl and isinstance(mid, list_mut_ops)))
                 for mid in def_block.ops[i_sl + 1:i_vsi]
             ):
                 continue
 
-            # `sl` must be used ONLY by `vsi` and non-observed kills (`Close(sl)` / `Release(sl)`).
+            # `sl` must be used ONLY by `vsi`, optional `gt_sl`, and non-observed kills (`Close(sl)` / `Release(sl)`).
             sl_kills: list[Op] = []
             sl_bad = False
             for b in order:
@@ -3471,7 +3521,7 @@ class EscapeAnalysis(Pass):
                     break
 
                 for op in b.ops:
-                    if op is sl or op is vsi:
+                    if op is sl or op is vsi or op is gt_sl:
                         continue
 
                     if op.state is not None and any(v is sl for v in op.state.values()):
@@ -3582,7 +3632,7 @@ class EscapeAnalysis(Pass):
             if not loop_ok:
                 continue
 
-            # Check every non-resumed block in `body` is non-clobbering and non-list-mutating.
+            # Check every non-resumed block in `body` is non-clobbering and (for `list`) non-list-mutating.
             back_edges: list[BackEdge] = []
             quiet_rels: list[Release] = []
             for b in body:
@@ -3595,7 +3645,7 @@ class EscapeAnalysis(Pass):
 
                     elif isinstance(op, Release) and not op.observed and op.state is not None and \
                             op.state.callee is None:
-                        if not op.quiet:
+                        if not is_immut_sl and not op.quiet:
                             # Promote SwapLocal / non-fresh releases to quiet (deopts before any __del__ runs).
                             if isinstance(op.args[0], (AllocInstance, CallRecord)):
                                 loop_ok = False
@@ -3603,7 +3653,7 @@ class EscapeAnalysis(Pass):
 
                             quiet_rels.append(op)
 
-                    elif not is_non_clobbering(op) or (not is_bytes_sl and isinstance(op, list_mut_ops)):
+                    elif not is_non_clobbering(op) or (not is_immut_sl and isinstance(op, list_mut_ops)):
                         loop_ok = False
                         break
 
@@ -3646,7 +3696,7 @@ class EscapeAnalysis(Pass):
                                 (
                                     any(v is vsi for v in op.args) or
                                     not is_non_clobbering(op) or
-                                    (not is_bytes_sl and isinstance(op, list_mut_ops))
+                                    (not is_immut_sl and isinstance(op, list_mut_ops))
                                 )
                                 for op in b.ops[i_vsi + 1:]
                             ) or
@@ -3668,16 +3718,38 @@ class EscapeAnalysis(Pass):
 
             # Commit!
             dup = ta.cast(Op, graph.add(Dup(args=[sl.args[0]], type=vsi.kind)))
-            def_block.ops[i_sl] = dup
-            vsi.sliced = True
-            vsi.none_mask = sl.none_mask
-            vsi.args = [dup, sl.args[1], sl.args[2]]
+            if isinstance(sl, Leaf):
+                st_i, sp_i, nm_t = check.not_none(tuple_bounds)
+                c_start = ta.cast(Op, graph.add(ConstInt(value=st_i)))
+                c_stop = ta.cast(Op, graph.add(ConstInt(value=sp_i)))
+                rep_ops: list[Op] = []
+                if need_seq_gt:
+                    rep_ops.append(ta.cast(Op, graph.add(GuardType(
+                        cls=tuple,
+                        version=check.not_none(gt_sl).version,
+                        args=[sl.args[0]],
+                        state=sl.state,
+                    ))))
+                rep_ops.extend((c_start, c_stop, dup))
+                def_block.ops[i_sl:i_sl + 1] = rep_ops
+                if gt_sl is not None:
+                    def_block.ops.remove(gt_sl)
+                vsi.sliced = True
+                vsi.none_mask = nm_t
+                vsi.args = [dup, c_start, c_stop]
+            else:
+                def_block.ops[i_sl] = dup
+                vsi.sliced = True
+                vsi.none_mask = sl.none_mask
+                vsi.args = [dup, sl.args[1], sl.args[2]]
+
             for kop in sl_kills:
                 kop.args = [dup if a is sl else a for a in kop.args]
-            for be in back_edges:
-                be.deopt_on_pending = True
-            for rel in quiet_rels:
-                rel.quiet = True
+            if not is_immut_sl:
+                for be in back_edges:
+                    be.deopt_on_pending = True
+                for rel in quiet_rels:
+                    rel.quiet = True
 
             # Redirect cold `resumed` blocks to `Leave` and prune their pred edges from join blocks.
             val_repl: dict[Value, Value] = {}
@@ -4478,9 +4550,10 @@ class EscapeAnalysis(Pass):
     @staticmethod
     def _virtualize_range_iters(graph: Graph, order: list[Block]) -> bool:
         """
-        Scalar-replace non-escaping top-level `for i in range(a[, b[, c]]):` with `VirtualRangeIter` + `RangeIdx`,
-        eliminating `PyRangeObject`, `PyRangeIterObject`, `CheckBreaker`, `GuardType(range)`, `GetIter`, and
-        per-iteration `_unique` / unboxing overhead.
+        Scalar-replace non-escaping top-level `for i in range(a[, b[, c]]):` and constant global `range`
+        loops (`for i in RANGE_CONST:`) with `VirtualRangeIter` + `RangeIdx`, eliminating `PyRangeObject`,
+        `PyRangeIterObject`, `CheckBreaker`, `GuardType(range)`, `GetIter`, and per-iteration `_unique` /
+        unboxing overhead.
         """
 
         cands: list[tuple[Block, Call]] = [
@@ -4494,7 +4567,21 @@ class EscapeAnalysis(Pass):
                 isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
             )
         ]
-        if not cands:
+        const_cands: list[tuple[Block, GetIter]] = [
+            (b, op)
+            for b in order
+            for op in b.ops
+            if (
+                type(op) is GetIter and op.kind is range and len(op.args) == 1 and
+                isinstance(op.args[0], Const) and type(op.args[0].obj) is range and
+                op.args[0].obj.step != 0 and
+                -_COMPACT_INT_LIMIT < op.args[0].obj.start < _COMPACT_INT_LIMIT and
+                -_COMPACT_INT_LIMIT < op.args[0].obj.stop < _COMPACT_INT_LIMIT and
+                -_COMPACT_INT_LIMIT < op.args[0].obj.step < _COMPACT_INT_LIMIT and
+                (op.state is None or op.state.callee is None)
+            )
+        ]
+        if not cands and not const_cands:
             return False
 
         changed = False
@@ -4502,7 +4589,187 @@ class EscapeAnalysis(Pass):
             if EscapeAnalysis._try_virtualize_range_iter(graph, order, def_block, call_op):
                 changed = True
 
+        for def_block, gi_op in const_cands:
+            if EscapeAnalysis._try_virtualize_const_range_iter(graph, order, def_block, gi_op):
+                changed = True
+
         return changed
+
+    @staticmethod
+    def _validate_range_iter_uses(
+            order: list[Block],
+            gi: GetIter,
+            replaced_ops: set[Op],
+            *,
+            dead_val: Value | None = None,
+    ) -> tuple[
+        list[tuple[Block, Op]],
+        list[Op | ForIter | Leave | Raise],
+        list[tuple[Block, LoadStack]],
+    ] | None:
+        """Validate every use of range iterator `gi` (and optional eliminated `dead_val`) across `order`."""
+
+        for_iters: list[ForIter] = []
+        kill_locs: list[tuple[Block, Op]] = []
+        state_holders: list[Op | ForIter | Leave | Raise] = []
+
+        for b in order:
+            for phi in b.phis:
+                if any((dead_val is not None and v is dead_val) or v is gi for v in phi.incoming):
+                    return None
+
+            for op in b.ops:
+                if op in replaced_ops:
+                    continue
+                if dead_val is not None and any(v is dead_val for v in op.operands()):
+                    return None
+
+                if any(a is gi for a in op.args):
+                    if _is_single_kill(op, gi):
+                        kill_locs.append((b, op))
+                        continue
+
+                    return None
+
+                st = op.state
+                if st is not None and any(v is gi for v in st.values()):
+                    if any(v is gi for v in st.drops):
+                        return None
+                    if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
+                        return None
+                    if st.callee is not None and any(v is gi for v in st.callee.values()):
+                        return None
+                    depths = [d for d, e in enumerate(st.stack) if e.value is gi]
+                    if len(depths) != 1:
+                        return None
+                    d = depths[0]
+                    ent = st.stack[d]
+                    if not ent.owned or ent.local is not None or ent.dup:
+                        return None
+
+                    if st.callee is not None:
+                        base = len(st.stack) - st.callee.chain()[0].window
+                        if d >= base or _has_deeper_handler(d, [st.instr]):
+                            return None
+                    else:
+                        if isinstance(op, Generic):
+                            pops = op.instr.opinfo.pops(op.instr.oparg)
+                            if d >= len(st.stack) - pops:
+                                return None
+
+                            if (
+                                    op.instr.opinfo.name in _DEEP_STACK_GENERICS and
+                                    d >= len(st.stack) - op.instr.oparg - 2
+                            ):
+                                return None
+
+                        if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
+                            if op.landing.level > d:
+                                return None
+
+                        if _has_deeper_handler(d, _op_instrs(op)):
+                            return None
+
+                    state_holders.append(op)
+
+            term = b.term
+            if term is None:
+                continue
+            if dead_val is not None and any(v is dead_val for v in term.operands()):
+                return None
+            if not any(v is gi for v in term.operands()):
+                continue
+            if isinstance(term, (Return, Yield, Send)):
+                return None
+
+            if isinstance(term, (ForIter, Leave, Raise)):
+                st = term.state
+                if any(v is gi for v in st.drops):
+                    return None
+                if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
+                    return None
+                if st.callee is not None and any(v is gi for v in st.callee.values()):
+                    return None
+                depths = [d for d, e in enumerate(st.stack) if e.value is gi]
+                if len(depths) != 1:
+                    return None
+                d = depths[0]
+                ent = st.stack[d]
+                if not ent.owned or ent.local is not None or ent.dup:
+                    return None
+
+                if st.callee is not None:
+                    base = len(st.stack) - st.callee.chain()[0].window
+                    if d >= base or _has_deeper_handler(d, [st.instr]):
+                        return None
+                else:
+                    instrs = [st.instr]
+                    if isinstance(term, (ForIter, Raise)):
+                        instrs.append(term.instr)
+                    if _has_deeper_handler(d, instrs):
+                        return None
+                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
+                        for_iters.append(term)
+
+                state_holders.append(term)
+            else:
+                return None
+
+        if not for_iters:
+            return None
+
+        # Validate every `ForIter` body begins with `LoadStack(depth)` for the yielded int.
+        body_loads: list[tuple[Block, LoadStack]] = []
+        for fi in for_iters:
+            body = fi.body
+            if len(body.preds) != 1 or body.phis or not body.ops:
+                return None
+            item_op = body.ops[0]
+            if not isinstance(item_op, LoadStack) or item_op.depth != len(fi.state.stack):
+                return None
+            body_loads.append((body, item_op))
+
+        return (kill_locs, state_holders, body_loads)
+
+    @staticmethod
+    def _try_virtualize_const_range_iter(graph: Graph, order: list[Block], def_block: Block, gi: GetIter) -> bool:
+        try:
+            i_gi = def_block.ops.index(gi)
+        except ValueError:
+            return False
+
+        r = ta.cast(range, ta.cast(Const, gi.args[0]).obj)
+        validated = EscapeAnalysis._validate_range_iter_uses(order, gi, {gi})
+        if validated is None:
+            return False
+        kill_locs, state_holders, body_loads = validated
+
+        c_start = ta.cast(Op, graph.add(ConstInt(value=r.start)))
+        c_stop = ta.cast(Op, graph.add(ConstInt(value=r.stop)))
+        c_step = ta.cast(Op, graph.add(ConstInt(value=r.step)))
+        vri = ta.cast(Op, graph.add(VirtualRangeIter(args=[c_start, c_stop, c_step], state=None)))
+        def_block.ops[i_gi:i_gi + 1] = [c_start, c_stop, c_step, vri]
+
+        kills_by_block: dict[Block, set[Op]] = {}
+        for kb, kop in kill_locs:
+            kills_by_block.setdefault(kb, set()).add(kop)
+        for kb, kset in kills_by_block.items():
+            kb.ops = [op for op in kb.ops if op not in kset]
+
+        repl_state: dict[Value, Value] = {gi: vri}
+        for holder in state_holders:
+            if holder.state is not None:
+                holder.state = holder.state.replaced(repl_state)
+
+        repl_items: dict[Value, Value] = {}
+        for body, item_op in body_loads:
+            ridx = ta.cast(Op, graph.add(RangeIdx()))
+            rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
+            body.ops[0:1] = [ridx, rbox]
+            repl_items[item_op] = rbox
+
+        graph.replace(repl_items)
+        return True
 
     @staticmethod
     def _try_virtualize_range_iter(graph: Graph, order: list[Block], def_block: Block, call_op: Call) -> bool:
@@ -4557,126 +4824,10 @@ class EscapeAnalysis(Pass):
         end_del = k + 1
         replaced_ops = {op for op in def_block.ops[i_def:end_del] if op is not null_op}
 
-        # Verify `call_op` (the range object) has ZERO uses outside `replaced_ops`, and validate every use of `gi`.
-        for_iters: list[ForIter] = []
-        kill_locs: list[tuple[Block, Op]] = []
-        state_holders: list[Op | ForIter | Leave | Raise] = []
-
-        for b in order:
-            for phi in b.phis:
-                if any(v is call_op or v is gi for v in phi.incoming):
-                    return False
-
-            for op in b.ops:
-                if op in replaced_ops:
-                    continue
-                if any(v is call_op for v in op.operands()):
-                    return False
-
-                if any(a is gi for a in op.args):
-                    if _is_single_kill(op, gi):
-                        kill_locs.append((b, op))
-                        continue
-
-                    return False
-
-                st = op.state
-                if st is not None and any(v is gi for v in st.values()):
-                    if any(v is gi for v in st.drops):
-                        return False
-                    if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
-                        return False
-                    if st.callee is not None and any(v is gi for v in st.callee.values()):
-                        return False
-                    depths = [d for d, e in enumerate(st.stack) if e.value is gi]
-                    if len(depths) != 1:
-                        return False
-                    d = depths[0]
-                    ent = st.stack[d]
-                    if not ent.owned or ent.local is not None or ent.dup:
-                        return False
-
-                    if st.callee is not None:
-                        base = len(st.stack) - st.callee.chain()[0].window
-                        if d >= base or _has_deeper_handler(d, [st.instr]):
-                            return False
-                    else:
-                        if isinstance(op, Generic):
-                            pops = op.instr.opinfo.pops(op.instr.oparg)
-                            if d >= len(st.stack) - pops:
-                                return False
-
-                            if (
-                                    op.instr.opinfo.name in _DEEP_STACK_GENERICS and
-                                    d >= len(st.stack) - op.instr.oparg - 2
-                            ):
-                                return False
-
-                        if isinstance(op, (LoadField, DeleteField, DictItem)) and op.landing is not None:
-                            if op.landing.level > d:
-                                return False
-
-                        if _has_deeper_handler(d, _op_instrs(op)):
-                            return False
-
-                    state_holders.append(op)
-
-            term = b.term
-            if term is None:
-                continue
-            if any(v is call_op for v in term.operands()):
-                return False
-            if not any(v is gi for v in term.operands()):
-                continue
-            if isinstance(term, (Return, Yield, Send)):
-                return False
-
-            if isinstance(term, (ForIter, Leave, Raise)):
-                st = term.state
-                if any(v is gi for v in st.drops):
-                    return False
-                if any(v is gi for _, v in st.pending) or any(v is gi for _, v in st.live):
-                    return False
-                if st.callee is not None and any(v is gi for v in st.callee.values()):
-                    return False
-                depths = [d for d, e in enumerate(st.stack) if e.value is gi]
-                if len(depths) != 1:
-                    return False
-                d = depths[0]
-                ent = st.stack[d]
-                if not ent.owned or ent.local is not None or ent.dup:
-                    return False
-
-                if st.callee is not None:
-                    base = len(st.stack) - st.callee.chain()[0].window
-                    if d >= base or _has_deeper_handler(d, [st.instr]):
-                        return False
-                else:
-                    instrs = [st.instr]
-                    if isinstance(term, (ForIter, Raise)):
-                        instrs.append(term.instr)
-                    if _has_deeper_handler(d, instrs):
-                        return False
-                    if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
-                        for_iters.append(term)
-
-                state_holders.append(term)
-            else:
-                return False
-
-        if not for_iters:
+        validated = EscapeAnalysis._validate_range_iter_uses(order, gi, replaced_ops, dead_val=call_op)
+        if validated is None:
             return False
-
-        # Validate every `ForIter` body begins with `LoadStack(depth)` for the yielded int.
-        body_loads: list[tuple[Block, LoadStack]] = []
-        for fi in for_iters:
-            body = fi.body
-            if len(body.preds) != 1 or body.phis or not body.ops:
-                return False
-            item_op = body.ops[0]
-            if not isinstance(item_op, LoadStack) or item_op.depth != len(fi.state.stack):
-                return False
-            body_loads.append((body, item_op))
+        kill_locs, state_holders, body_loads = validated
 
         # Commit rewrite: unbox range args, emit `VirtualRangeIter(start, stop, step)`, close owned args.
         insert_ops: list[Op] = []

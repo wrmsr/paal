@@ -5,6 +5,8 @@ dispatch/splicing), typed `obj.__class__` reads, immutable built-in GuardType su
 CallC on constant method descriptors after intervening calls.
 """
 import sys
+import textwrap
+import typing as ta
 
 import pytest
 
@@ -581,3 +583,46 @@ def test_bound_method_spliced_traceback() -> None:
         drive(fn, [('\n', 'abc')])
         assert frames('\n', 'a\nb') == want
     assert [n for n, _ in want] == ['call_bound_mod', 'not_in']
+
+
+def test_polymorphic_shared_inherited_method_splices() -> None:
+    ns: dict[str, ta.Any] = {}
+    exec(
+        textwrap.dedent("""
+            class Base:
+                def __init__(self, x: int) -> None:
+                    self.x = x
+
+                def check(self) -> bool:
+                    return self.x > 0
+
+            class S1(Base):
+                pass
+
+            class S2(Base):
+                pass
+
+            class S3(Base):
+                pass
+
+            class S4(Base):
+                pass
+
+            def count_pos(items: list[Base]) -> int:
+                n = 0
+                for item in items:
+                    if item.check():
+                        n += 1
+                return n
+        """),
+        ns,
+    )
+    fn = ns['count_pos']
+    items = [ns['S1'](1), ns['S2'](0), ns['S3'](2), ns['S4'](-1)]
+    with hir_session(direct_entries=True):
+        drive(ns['Base'].check, [(it,) for it in items])
+        drive(fn, [(items,)] * 4)
+        gtxt = graph_of(fn)
+        assert 'CallKnown' not in gtxt, gtxt
+        assert fn(items) == 2
+        assert fn([ns['S1'](-5), ns['S2'](3), ns['S3'](0), ns['S4'](9)]) == 2

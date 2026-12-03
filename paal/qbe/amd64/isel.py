@@ -250,7 +250,7 @@ def _selkind(op: int) -> int:
         return _SCASB
     if op == O.nop:
         return _SNOP
-    if is_store(op) or op == O.stlrl:
+    if is_store(op) or op in (O.stlrl, O.stlrb):
         return _SSTORE
     if is_load(op) or op == O.ldarl:
         return _SLOAD
@@ -299,7 +299,9 @@ _ZFLAG: ta.Sequence[bool] = tuple(bool(o.zflag) for o in amd64_op())
 _LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
 _SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 _MEM_CLOBBER: ta.Sequence[bool] = tuple(
-    is_store(op) or op in (O.call, O.casb, O.xcasb, O.ldarl, O.stlrl, O.salloc, O.blit0, O.blit1, O.vastart, O.vaarg)
+    is_store(op) or op in (
+        O.call, O.casb, O.xcasb, O.ldarl, O.stlrl, O.stlrb, O.salloc, O.blit0, O.blit1, O.vastart, O.vaarg,
+    )
     for op in range(NOP)
 )
 _FOLD_COMM_ALU: ta.AbstractSet[int] = frozenset((O.add, O.and_, O.or_, O.xor, O.mul))

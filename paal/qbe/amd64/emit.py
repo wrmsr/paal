@@ -147,6 +147,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.div, _KA, '-div%k %1, %='),
         (O.storel, _KA, 'movq %L0, %M1'),
         (O.stlrl, _KA, 'movq %L0, %M1'),
+        (O.stlrb, _KA, 'movb %B0, %M1'),
         (O.storew, _KA, 'movl %W0, %M1'),
         (O.storeh, _KA, 'movw %H0, %M1'),
         (O.storeb, _KA, 'movb %B0, %M1'),

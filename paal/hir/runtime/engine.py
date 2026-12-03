@@ -23,8 +23,12 @@ from ... import _rt
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
 from ...pool import EMPTY_DICT
+from ...pool import clean_weakref
 from ...pool import new_dict_from
+from ...pool import new_list
 from ...pool import new_list_from
+from ...pool import run_on_clean_heap
+from ...runtime import CodeMap
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import get_native_target
@@ -45,6 +49,7 @@ from ..profiling.reading import RecordedProfile
 from ..profiling.recording import Recording
 from ..profiling.store import ProfileStore
 from ..profiling.store import new_profile_store
+from ..profiling.store import recycle_profile_store
 from .compiling import Inputs
 from .compiling import compile_code
 from .compiling import plan_sites
@@ -152,14 +157,12 @@ class HirEngine:
         self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
         # callees whose missing profile held back a caller's splice -> callers to wake when that callee optimizes
+        # (stored in clean-heap `CodeMap` + clean-heap weakref lists instead of `WeakKeyDictionary`/`WeakSet` so
+        # compiler worker threads never pin 4 MB mimalloc segments with `DictRemover` / `WeakSet` objects).
         self._waiting_lock = threading.Lock()
-        self._waiting: weakref.WeakKeyDictionary[types.CodeType, weakref.WeakSet[types.CodeType]] = (
-            weakref.WeakKeyDictionary()
-        )
+        self._waiting: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
         # callees whose body was spliced into callers -> callers to wake if that callee later learns big_int_sites
-        self._splicers: weakref.WeakKeyDictionary[types.CodeType, weakref.WeakSet[types.CodeType]] = (
-            weakref.WeakKeyDictionary()
-        )
+        self._splicers: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
 
     @property
     def name(self) -> str:
@@ -747,7 +750,7 @@ class HirEngine:
         hinted = False  # the compile is made from the interpreter's hints
         profiles: ta.Callable[[types.CodeType], Profile | None] | None = None
         callees: dict[types.CodeType, ProfileStore] = {}
-        callee_big_ints: dict[types.CodeType, tuple[int, ...]] = {}
+        callee_big_ints: dict[types.CodeType, ta.Sequence[int]] = {}
         waited_for: set[types.CodeType] = set()
         if tier.speculates:
             profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
@@ -764,7 +767,7 @@ class HirEngine:
                 callees[callee] = theirs
                 c_big = frozenset(md.get('big_int_sites', ())) if md is not None else frozenset()
                 if c_big:
-                    callee_big_ints[callee] = tuple(sorted(c_big))
+                    callee_big_ints[callee] = new_list_from(sorted(c_big))
                 return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
 
             profiles = spliced_profile
@@ -802,6 +805,18 @@ class HirEngine:
                     if raw is not None:
                         pre_snaps[(off << 1) | kind_bit] = raw
 
+        reprof_sites_clean: ta.Any = (
+            run_on_clean_heap(lambda: tuple((off, pn) for off, pn in plan.reprofile))
+            if plan.reprofile else ()
+        )
+        reprof_snap_clean: ta.Any = (
+            run_on_clean_heap(lambda: tuple(
+                (off, pn, tuple(old) if old is not None else None)
+                for off, pn, old in plan.reprofile_snap
+            ))
+            if plan.reprofile_snap else ()
+        )
+
         try:
             while True:
                 if tier.speculates:
@@ -824,9 +839,9 @@ class HirEngine:
                             'retiers': plan.retiers,
                             'storms': plan.storms, 'settled': plan.settled,
                             'use_deps': plan.use_deps, 'dep_invalidations': plan.dep_invalidations,
-                            'reprofile_sites': plan.reprofile, 'reprofiles': plan.reprofiles,
+                            'reprofile_sites': reprof_sites_clean, 'reprofiles': plan.reprofiles,
                             'instant_reprofiles': plan.instant_reprofiles,
-                            'reprofile_snap': plan.reprofile_snap,
+                            'reprofile_snap': reprof_snap_clean,
                             'reprofile_int_sites': (
                                 new_list_from(sorted(prev.get('int_binary_sites', ())))
                                 if plan.reprofile and prev is not None else ()
@@ -841,6 +856,7 @@ class HirEngine:
                             ),
                         },
                         direct_entries=self.direct_entries and tier.speculates,
+                        check_stop=lambda: runtime.is_stopping,
                     )
                     break
                 except HirUnsupportedError as e:
@@ -850,6 +866,8 @@ class HirEngine:
                         raise
                     made = dc.replace(made, despecialize=frozenset(given_up) | {e.site})
         except HirUnsupportedError as e:
+            if e.reason == 'shutdown':
+                return
             self.refused[e.reason] = self.refused.get(e.reason, 0) + 1
             self._cannot(runtime, code, dicts, prev, plan, hinted, e.reason, e.detail)
             return
@@ -872,6 +890,7 @@ class HirEngine:
             md['callee_big_ints'] = new_dict_from(callee_big_ints)
         if miss_store is not None and not miss_store.has_entries:
             md['miss_store'] = None
+            recycle_profile_store(miss_store)
         md['compile_seconds'] = time.perf_counter() - began
         if pre_snaps is not None:
             snaps_out: dict[int, bytes] = {}
@@ -956,15 +975,29 @@ class HirEngine:
             gained_big = bool(
                 plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ()),
             )
+            code_ref: weakref.ref[types.CodeType] | None = None
+
+            def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
+                nonlocal code_ref
+                refs = cmap.get(key_code)
+                if refs is None:
+                    refs = new_list()
+                    cmap[key_code] = refs
+                else:
+                    alive = [r for r in refs if r() is not None]
+                    if len(alive) != len(refs):
+                        refs[:] = alive
+                    for r in refs:
+                        if r() is code:
+                            return
+                if code_ref is None:
+                    code_ref = clean_weakref(code)
+                refs.append(code_ref)
+
             with self._waiting_lock:
                 for spliced_callee in callees:
                     if spliced_callee is not code:
-                        splicers = self._splicers.get(spliced_callee)
-                        if splicers is None:
-                            splicers = weakref.WeakSet()
-                            self._splicers[spliced_callee] = splicers
-
-                        splicers.add(code)
+                        _add_weak(self._splicers, spliced_callee)
 
                 if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
                     for callee in waited_for:
@@ -973,17 +1006,15 @@ class HirEngine:
                             wake_self = True
                             break
 
-                        waiters = self._waiting.get(callee)
-                        if waiters is None:
-                            waiters = weakref.WeakSet()
-                            self._waiting[callee] = waiters
+                        _add_weak(self._waiting, callee)
 
-                        waiters.add(code)
-
-                to_wake = list(self._waiting.pop(code, ()))
+                to_wake: list[types.CodeType] = []
+                for ref in self._waiting.pop(code) or ():
+                    if (caller := ref()) is not None:
+                        to_wake.append(caller)
                 if gained_big:
-                    for caller in self._splicers.get(code, ()):
-                        if caller not in to_wake:
+                    for ref in self._splicers.get(code) or ():
+                        if (caller := ref()) is not None and caller not in to_wake:
                             to_wake.append(caller)
 
             if wake_self:
@@ -1027,3 +1058,9 @@ class HirEngine:
         # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
         # nothing attached the function is the interpreter's from here on.
         runtime.engine_failed(code, failure, keep_code=was is not None)
+
+
+# Pre-populate `dc.replace` field-name caches for `Plan` and `Inputs` on import (clean heap) so worker threads never
+# allocate `_FieldNames` NamedTuples into temporary compiler segments.
+dc.replace(Plan(ENTRY))
+dc.replace(Inputs())

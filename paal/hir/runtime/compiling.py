@@ -6,19 +6,26 @@ from ... import _rt
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
+from ...bytecode.decoding import is_instrumented
 from ...bytecode.naming import bytecode_notes
 from ...bytecode.naming import sym_name
 from ...codedicts import dicts_by_address
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
 from ...cpy.pipeline import legalize
+from ...marks import marks_of
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
 from ...pool import new_dict
 from ...pool import new_dict_from
 from ...pool import new_list_from
+from ...pool import run_on_clean_heap
+from ...qbe.check import QbeDieError
 from ...sites.attributes import plan_super_attrs
+from ...sites.caches import BuiltinCall
+from ...sites.caches import CCall
 from ...sites.caches import GlobalCacheCells
+from ...sites.caches import KnownCall
 from ...sites.caches import RecordCtor
 from ...sites.calls import plan_builtin_calls
 from ...sites.calls import plan_c_calls
@@ -32,6 +39,7 @@ from ...targets import Target
 from ...targets import get_native_target
 from ...utils import check
 from ...utils import dataclasses as dc
+from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import Leave
 from ..ir.ops import Const
@@ -343,6 +351,7 @@ def build_graph(
         *,
         passes: ta.Sequence[Pass] | None = None,
         direct_entries: bool = True,
+        check_abort: ta.Callable[[], None] | None = None,
 ) -> Graph:
     """The graph of `code` as it is lowered: lifted, then every pass, verified after each."""
 
@@ -374,11 +383,14 @@ def build_graph(
         # (what the rule for an instruction left as it is can run - lowering.generic - and after which of them a
         # debugger is asked after)
         runnable=generic.supported,
-        calls_python=generic.runs_a_call)
+        calls_python=generic.runs_a_call,
+        check_abort=check_abort)
 
     verify(graph)
 
     for p in default_passes() if passes is None else passes:
+        if check_abort is not None:
+            check_abort()
         if p.run(graph):
             verify(graph)
 
@@ -394,6 +406,7 @@ def generate(
         force: Forcing | None = None,
         direct_entries: bool = False,
         with_text: bool = True,
+        check_stop: ta.Callable[[], bool] | None = None,
 ) -> Generated:
     """
     The machine code for `code` on `target` (the native one unless said - the code only runs there). Raises
@@ -401,9 +414,26 @@ def generate(
     """
 
     tgt = target if target is not None else get_native_target()
+    check_mon = target is None and force is None and not marks_of(code).compile_under_instrumentation
+
+    def _check_abort() -> None:
+        if check_stop is not None and check_stop():
+            raise HirUnsupportedError('shutdown', 'runtime shutting down')
+        if check_mon and is_instrumented(code):
+            raise HirUnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing')
+
+    abort_cb = _check_abort if (check_mon or check_stop is not None) else None
+    if abort_cb is not None:
+        abort_cb()
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     tier, site_plans = made.tier, made.site_plans
-    graph = build_graph(code, made, passes=passes, direct_entries=direct_entries)
+    graph = build_graph(code, made, passes=passes, direct_entries=direct_entries, check_abort=abort_cb)
+    if abort_cb is not None:
+        try:
+            abort_cb()
+        except BaseException:
+            _dispose_graph(graph)
+            raise
     helpers = SymbolTable(_rt.get_helper_addrs())
 
     if direct_entries and target is None:
@@ -435,6 +465,7 @@ def generate(
         arch=tgt.arch,
         fast=not tier.speculates,
         miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
+        check_abort=abort_cb,
     )
 
     try:
@@ -457,7 +488,13 @@ def generate(
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
     generic = sum(1 for op in ops if isinstance(op, Generic))
-    normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates)
+    if abort_cb is not None:
+        try:
+            abort_cb()
+        except BaseException:
+            _dispose_graph(graph)
+            raise
+    normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
     fl_machine: bytes | None = None
     fl_keep: ta.Any = ()
     coro_start = None
@@ -485,6 +522,7 @@ def generate(
             frameless=True,
             coro_start=coro_start,
             miss_store=made.miss_store,
+            check_abort=abort_cb,
         )
 
         try:
@@ -499,9 +537,13 @@ def generate(
 
         if fl_ir is not None:
             fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
-            fl_machine = assemble(fl_mir, tgt.arch)
-            fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
-            fl_keep = new_list_from(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+            try:
+                fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
+            except QbeDieError:
+                fl_machine = None
+            if fl_machine is not None:
+                fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
+                fl_keep = new_list_from(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
 
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
@@ -525,6 +567,58 @@ def _dispose_graph(graph: Graph) -> None:
     graph.blocks.clear()
 
 
+def _clean_site_plans(sp: SitePlans | None) -> SitePlans | None:
+    """Clone surviving `SitePlans` and its inner plan NamedTuples onto the dense clean heap."""
+
+    if sp is None:
+        return None
+    cp = sp.calls
+    if not (cp.known or cp.c or cp.builtin or cp.dunder or cp.records or sp.watch_dicts or sp.keepalive):
+        return _EMPTY_SITE_PLANS
+
+    def _clone() -> SitePlans:
+        known = {k: KnownCall(*v) for k, v in cp.known.items()} if cp.known else _EMPTY_MAP
+        c_map = {k: CCall(*v) for k, v in cp.c.items()} if cp.c else _EMPTY_MAP
+        builtin = {k: BuiltinCall(*v) for k, v in cp.builtin.items()} if cp.builtin else _EMPTY_MAP
+        dunder = {k: (v[0], v[1], v[2]) for k, v in cp.dunder.items()} if cp.dunder else _EMPTY_MAP
+        records: ta.Mapping[int, tuple[RecordCtor, int]]
+        if cp.records:
+            recs: dict[int, tuple[RecordCtor, int]] = {}
+            for k, (ctor, addr) in cp.records.items():
+                fmap = tuple((a, b) for a, b in ctor.field_map) if ctor.field_map else ()
+                fnames = frozenset(ctor.field_names) if ctor.field_names else frozenset()
+                recs[k] = (
+                    RecordCtor(
+                        ctor.type_addr,
+                        ctor.version,
+                        ctor.nfields,
+                        ctor.new_fn_addr,
+                        ctor.new_code_addr,
+                        ctor.kind,
+                        ctor.stores_addr,
+                        ctor.cell_addr,
+                        ctor.meta_addr,
+                        ctor.meta_version,
+                        fmap,
+                        fnames,
+                        ctor.init_fn,
+                    ),
+                    addr,
+                )
+            records = recs
+        else:
+            records = _EMPTY_MAP
+        watch = (sp.watch_dicts[0], sp.watch_dicts[1]) if sp.watch_dicts is not None else None
+        keep = list(sp.keepalive) if sp.keepalive else ()
+        return SitePlans(CallPlans(known, c_map, builtin, dunder, records), watch, keep)
+
+    return run_on_clean_heap(_clone)
+
+
+_EMPTY_MAP: ta.Mapping[ta.Any, ta.Any] = types.MappingProxyType({})
+_EMPTY_SITE_PLANS = SitePlans(NO_CALL_PLANS, None, ())
+
+
 def compile_code(
         code: types.CodeType,
         made: Inputs,
@@ -532,11 +626,19 @@ def compile_code(
         metadata: ta.Mapping[str, ta.Any] | None = None,
         force: Forcing | None = None,
         direct_entries: bool = False,
+        check_stop: ta.Callable[[], bool] | None = None,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
     tier, spliced, site_plans = made.tier, made.spliced, made.site_plans
-    gen = generate(code, made, force=force, direct_entries=direct_entries, with_text=False)
+    gen = generate(
+        code,
+        made,
+        force=force,
+        direct_entries=direct_entries,
+        with_text=False,
+        check_stop=check_stop,
+    )
 
     # Where the code can leave for the interpreter, by the instruction the interpreter then goes on from - which is
     # how the runtime counts a leave. Two kinds, told apart because what a storm at each asks for differs: a guard
@@ -586,6 +688,9 @@ def compile_code(
                     )
             ):
                 site_leaves.add(block.term.state.instr.offset)
+        elif isinstance(block.term, ForIter):
+            frame_guards.add(block.term.body_at.offset)
+            frame_guards.add(block.term.exhausted_at.offset)
 
     fl_off: int | None = None
     if gen.frameless_machine is not None:
@@ -680,7 +785,7 @@ def compile_code(
     md['site_words'] = site_words
     md['deps'] = deps
     # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
-    md['site_plans'] = site_plans
+    md['site_plans'] = _clean_site_plans(site_plans)
     md['pins'] = pins
     md['frameless_offset'] = fl_off
     md['frameless_keepalive'] = fl_keep

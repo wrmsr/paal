@@ -882,7 +882,17 @@ class FoldConstants(Pass):
                         folded = graph.add(IntCompare(cond='ne', args=[a.args[0], ci0]))
                         new_ops.append(ta.cast(Op, folded))
 
-                    elif isinstance(a, Const) and type(a.obj) in (int, bool, str, bytes, tuple, frozenset, type(None)):
+                    elif isinstance(a, BoxFloat):
+                        f0 = 0.0
+                        graph.pins.append(f0)
+                        cf0 = ta.cast(Op, graph.add(ConstFloat(obj=f0)))
+                        new_ops.append(cf0)
+                        folded = graph.add(FloatCompare(cond='ne', args=[a.args[0], cf0]))
+                        new_ops.append(ta.cast(Op, folded))
+
+                    elif isinstance(a, Const) and type(a.obj) in (
+                            int, float, bool, str, bytes, tuple, frozenset, type(None),
+                    ):
                         folded = graph.add(ConstBool(value=bool(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
 

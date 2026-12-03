@@ -118,6 +118,8 @@ from .guards import is_non_clobbering
 ##
 
 
+_ST_D = struct.Struct('<d')
+
 _IMMUTABLE_LEN_KINDS = frozenset({
     tuple,
     str,
@@ -413,7 +415,7 @@ class ForwardLoads(Pass):
             if isinstance(v, ConstInt):
                 return (ConstInt, v.value)
             if isinstance(v, ConstFloat):
-                return (ConstFloat, struct.pack('<d', v.obj))
+                return (ConstFloat, _ST_D.pack(v.obj))
             if isinstance(v, ConstBool):
                 return (ConstBool, v.value)
             return v

@@ -1932,6 +1932,16 @@ class Inliner:
             if not any(fn_obj is u for u in unique_fns):
                 unique_fns.append(fn_obj)
 
+        if len(unique_fns) == 1:
+            target = unique_fns[0]
+            if st.stack[-n_in].owned or not self._is_dispatchable_callable(target, kw=kw):
+                return False
+            self._lf.pin(target)
+            st.stack[-n_in] = Entry(self._lf.emit_at(Const(obj=target, type=fixed_type(target))))
+            if kw:
+                return self.call_kw(instr) or self._lf.calls.call_kw(instr)
+            return self._lf.calls.builtin(instr) or self.call(instr) or self._lf.calls.call(instr)
+
         if len(unique_fns) < 2 or not any(self._is_dispatchable_callable(fn, kw=kw) for fn in unique_fns):
             return False
         poly_info = st.poly_types.get(callee)
@@ -2049,6 +2059,99 @@ class Inliner:
                     [(b, s, check.not_none(c)) for b, s, c in ends],
                 )
 
+            return True
+        except (NotInlinedError, HirUnsupportedError):
+            return rollback()
+
+    def split_conjunction(
+            self,
+            make_conds: ta.Sequence[ta.Callable[[], Value]],
+            arm_all_true: ta.Callable[[], bool],
+            arm_otherwise: ta.Callable[[], bool],
+            *,
+            then_note: str = 'and then',
+            else_note: str = 'and else',
+            join_note: str = 'and join',
+    ) -> bool:
+        """
+        2-arm split where `arm_all_true` runs iff every condition in `make_conds` holds, else shared `arm_otherwise`.
+        """
+
+        if len(make_conds) < 2:
+            return False
+        start = self._lf.cur
+        base_state = self._lf.state
+        base_inline = self._lf.inline
+        ops_mark = len(start.ops)
+        pins_mark = len(self._lf.graph.pins)
+        blocks_mark = len(self._lf.graph.blocks)
+        saved_null_done = self._lf.null_done
+        saved_taken = set(self._lf.taken)
+        saved_spliced = set(self._lf.graph.spliced)
+        saved_held_back = self._lf.graph.held_back
+
+        def rollback() -> bool:
+            self._lf.cur = start
+            self._lf.state = base_state
+            self._lf.inline = base_inline
+            start.term = None
+            del start.ops[ops_mark:]
+            del self._lf.graph.pins[pins_mark:]
+            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.null_done = saved_null_done
+            self._lf.taken = saved_taken
+            self._lf.graph.spliced = saved_spliced
+            self._lf.graph.held_back = saved_held_back
+            return False
+
+        try:
+            else_blk = self._lf.graph.new_block(else_note)
+            else_blk.loop = start.loop
+            then_blk = self._lf.graph.new_block(then_note)
+            then_blk.loop = start.loop
+
+            dispatch = start
+            last_i = len(make_conds) - 1
+            for i, make_cond in enumerate(make_conds):
+                self._lf.cur = dispatch
+                self._lf.state = base_state
+                self._lf.inline = base_inline
+                cond = make_cond()
+                if i < last_i:
+                    nxt = self._lf.graph.new_block(f'and chk {i + 1}')
+                    nxt.preds = [dispatch]
+                    nxt.loop = start.loop
+                    dispatch.term = Branch(cond=cond, then=nxt, orelse=else_blk)
+                    else_blk.preds.append(dispatch)
+                    dispatch = nxt
+                else:
+                    dispatch.term = Branch(cond=cond, then=then_blk, orelse=else_blk)
+                    then_blk.preds.append(dispatch)
+                    else_blk.preds.append(dispatch)
+
+            ends: list[tuple[Block, State, Inline | None]] = []
+            for blk, arm_fn in ((else_blk, arm_otherwise), (then_blk, arm_all_true)):
+                self._lf.cur = blk
+                self._lf.state = base_state.copy()
+                self._lf.inline = self._copy_inline(base_inline) if base_inline is not None else None
+                if not arm_fn() or self._lf.cur.term is not None:
+                    return rollback()
+                ends.append((self._lf.cur, self._lf.state, self._lf.inline))
+
+            if len(ends[0][1].stack) != len(ends[1][1].stack):
+                return rollback()
+
+            join_blk = self._lf.graph.new_block(join_note)
+            join_blk.loop = start.loop
+            self._lf.cur = join_blk
+            if base_inline is None:
+                self._lf.inline = None
+                self._lf.state = self._lf.meet(join_blk, [(b, s) for b, s, _ in ends])
+            else:
+                self._lf.state, self._lf.inline = self._meet_inline(
+                    join_blk,
+                    [(b, s, check.not_none(c)) for b, s, c in ends],
+                )
             return True
         except (NotInlinedError, HirUnsupportedError):
             return rollback()

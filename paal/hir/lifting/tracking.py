@@ -59,7 +59,7 @@ def is_pending(v: Local) -> bool:
     return isinstance(v, Value) and v.rep in NUMBERS
 
 
-def may_be_null(v: Value, st: State | None = None) -> bool:
+def may_be_null(v: Value, st: State | None = None, _seen: set[Phi] | None = None) -> bool:
     """
     Whether a stack value may hold `PyStackRef_NULL` at runtime (e.g. `Null`, an untyped `LoadStack` reloaded across
     an `observed` release or generic instruction, or a `Phi` merging `Null` with a receiver).
@@ -71,7 +71,18 @@ def may_be_null(v: Value, st: State | None = None) -> bool:
         return False
     if st is not None and (v in st.types or v in st.ints or v in st.floats):
         return False
-    return isinstance(v, (Null, LoadStack, Phi, SwapLocal, SetDiscard, StoreField))
+    if isinstance(v, LoadStack):
+        return not v.non_null
+    if isinstance(v, Phi):
+        if not v.incoming:
+            return True
+        seen = set() if _seen is None else _seen
+        if v in seen:
+            return False
+        seen.add(v)
+        return any(may_be_null(inc, st, seen) for inc in v.incoming)
+
+    return isinstance(v, (Null, SwapLocal, SetDiscard, StoreField))
 
 
 @dc.dataclass()

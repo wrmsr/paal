@@ -53,6 +53,7 @@ _PURE_STOP_OPS: ta.AbstractSet[int] = frozenset((
     O.dbgloc,
     O.ldarl,
     O.stlrl,
+    O.stlrb,
     O.casb,
     O.xcasb,
 ))

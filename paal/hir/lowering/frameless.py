@@ -116,8 +116,9 @@ FRAMELESS_RESUME: int = 4
 FRAMELESS_THROW_LEAF: int = -2
 
 FRAMELESS_MAX_ARGS: int = 7
-FRAMELESS_MAX_BLOCKS: int = 96
-FRAMELESS_MAX_MACHINE_BYTES: int = 24576
+FRAMELESS_MAX_LOCALS: int = 48
+FRAMELESS_MAX_BLOCKS: int = 128
+FRAMELESS_MAX_MACHINE_BYTES: int = 49152
 
 _CO_OPTIMIZED = 0x0001
 _CO_NEWLOCALS = 0x0002
@@ -252,6 +253,8 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
     if code.co_kwonlyargcount != 0 or code.co_cellvars:
         return False
     if not (0 <= code.co_argcount <= FRAMELESS_MAX_ARGS):
+        return False
+    if code.co_nlocals > FRAMELESS_MAX_LOCALS:
         return False
     if code.co_exceptiontable:
         return False
@@ -636,7 +639,9 @@ class FramelessHelper:
             if v.sliced:
                 end_v = b.load(lo._viter_end[v], ty=Ty.L)  # noqa: SLF001
                 sl_helper = (
-                    'paal_make_bytes_slice_iter_steal' if v.kind is bytes else 'paal_make_list_slice_iter_steal'
+                    'paal_make_bytes_slice_iter_steal' if v.kind is bytes else
+                    'paal_make_tuple_slice_iter_steal' if v.kind is tuple else
+                    'paal_make_list_slice_iter_steal'
                 )
                 it = check.not_none(b.call(
                     lo.helper(sl_helper),

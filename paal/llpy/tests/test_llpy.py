@@ -20,6 +20,7 @@ from ..layouts import PyTuple
 from ..stubs import ensure_loaded
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_store_ptr_release
+from ..types import atomic_store_u8_release
 from ..types import bool_
 from ..types import casb
 from ..types import i32
@@ -86,6 +87,12 @@ def _atomic_and_mutex_exercise(slot: ptr, new_v: ptr, byte_slot: ptr, obj: ptr) 
 def _casb_discarded_result(b_nonzero: ptr, b_zero: ptr) -> None:
     casb(b_nonzero, u8(3), u8(1))
     casb(b_zero, u8(1), u8(0))
+
+
+@mir_fn
+def _stlrb_exercise(b_slot: ptr, b_zero: ptr) -> None:
+    atomic_store_u8_release(b_slot, u8(2))
+    atomic_store_u8_release(b_zero, u8(0))
 
 
 def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
@@ -424,11 +431,18 @@ def test_runtime_stubs_edge_cases() -> None:
 def test_inline_atomics_and_mutex_ops() -> None:
     syms = SymbolTable(_rt.get_helper_addrs())
     for arch in ('amd64', 'arm64'):
-        for ex_fn in (_atomic_and_mutex_exercise, _casb_discarded_result):
+        for ex_fn in (_atomic_and_mutex_exercise, _casb_discarded_result, _stlrb_exercise):
             m = compile_ast(ex_fn, syms, arch=arch)
             c1 = assemble(m, arch=arch, via_text=False)
             c2 = assemble(m, arch=arch, via_text=True)
             assert c1 == c2 and len(c1) > 0, (arch, ex_fn)
+
+    stlrb_stub = compile_stub(_stlrb_exercise, syms)
+    stlrb_fn = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(stlrb_stub.addr)
+    sb1 = ctypes.c_uint8(9)
+    sb0 = ctypes.c_uint8(7)
+    stlrb_fn(ctypes.addressof(sb1), ctypes.addressof(sb0))
+    assert sb1.value == 2 and sb0.value == 0
 
     discard_stub = compile_stub(_casb_discarded_result, syms)
     discard_fn = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(discard_stub.addr)

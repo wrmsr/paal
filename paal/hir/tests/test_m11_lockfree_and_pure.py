@@ -235,3 +235,63 @@ def test_issubclass_top_level_and_spliced() -> None:
         drive(caller, [(_Sub, _Base), (_VirtualSub, _CustomAbc)])
         g_call = graph_of(caller)
         assert 'IsSubclassKnown' in g_call, g_call
+
+
+def test_inline_two_digit_unbox_int_and_freethreaded_list_item_and_float_release() -> None:
+    def xor_words(words: list[int], mask: int) -> int:
+        acc = 0
+        for i in range(len(words)):
+            acc ^= words[i] & mask
+        return acc
+
+    def float_step(xs: list[float], dt: float) -> float:
+        acc = 0.0
+        for _ in range(4):
+            a = xs[0]
+            b = xs[1]
+            c = a - b
+            acc += c * dt
+            xs[0] = a + dt
+            xs[1] = b - dt
+        return acc
+
+    lim = (1 << 59) - 1
+    words_2d = [0xDEADBEEF, (1 << 35) + 7, -((1 << 40) + 13), lim, -lim]
+    check(
+        xor_words,
+        [(words_2d, 0xFFFFFFFF)],
+        [([1 << 59, -(1 << 59), (1 << 70) + 1], 0xFFFFFFFF)],
+    )
+    check(
+        float_step,
+        [lambda: ([1.25, 2.5], 0.125)],
+        [lambda: ([-3.5, 4.25], 0.5)],
+    )
+
+    # Exercise lock-free `list_item_fast_inline` across threads (immortals, local floats, cross-thread floats).
+    with hir_session(direct_entries=True):
+        drive(xor_words, [(words_2d, 0xFFFFFFFF)] * 4)
+        drive(float_step, [([1.25, 2.5], 0.125)] * 4)
+        shared_ints = [1, 2, 0xCAFEBABE, (1 << 33) + 5]
+        shared_floats: list[float] = [1.5, 2.5]
+        errs: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                local_floats = [3.5, 4.5]
+                for _ in range(200):
+                    assert xor_words(shared_ints, 0xFFFFFFFF) == (1 ^ 2 ^ 0xCAFEBABE ^ 5)
+                    float_step(local_floats, 0.0625)
+                    _ = shared_floats[0] + shared_floats[1]
+            except BaseException as e:  # noqa: BLE001
+                errs.append(e)
+
+        threads = [threading.Thread(target=_worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for _ in range(200):
+            shared_floats[0] = 1.5
+            shared_floats[1] = 2.5
+        for t in threads:
+            t.join()
+        assert not errs, errs

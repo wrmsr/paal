@@ -28,6 +28,8 @@ import sys
 import threading
 import typing as ta
 
+from ..pool import run_on_clean_heap
+
 
 if ta.TYPE_CHECKING:
     from ..asm.modules import Module
@@ -139,13 +141,15 @@ class WorkerTextStage:
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
         self.starts += 1
-        return subprocess.Popen(  # noqa: S603
+        # Start the persistent subprocess & its pipe I/O wrappers (`FileIO`/`BufferedReader`/`BufferedWriter`) on the
+        # clean heap so they never pin temporary 4 MB compiler worker segments.
+        return run_on_clean_heap(lambda: subprocess.Popen(  # noqa: S603
             [sys.executable, '-m', 'paal.mir.worker'],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=None,  # the worker's stderr is ours: qbe's own diagnostics, if any, land where they always did
             env=env,
-        )
+        ))
 
     def run(
         self, il: str, arch: str, *, comments: bool, want_asm: bool, fast: bool = False,

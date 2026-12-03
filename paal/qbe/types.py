@@ -292,24 +292,30 @@ def is_reg(r: Ref) -> bool:
 # Float/int reinterpretation for Con.bits (qbe's union { int64 i; double d; float s; }).
 
 
+_ST_F = struct.Struct('<f')
+_ST_I = struct.Struct('<I')
+_ST_D = struct.Struct('<d')
+_ST_Q = struct.Struct('<Q')
+
+
 def f32_to_bits(x: float) -> int:
     try:
-        return struct.unpack('<I', struct.pack('<f', x))[0]
+        return _ST_I.unpack(_ST_F.pack(x))[0]
     except OverflowError:
         # double-to-float overflow saturates to +/-inf, like C strtof/assignment
         return 0x7F800000 if x > 0 else 0xFF800000
 
 
 def bits_to_f32(b: int) -> float:
-    return struct.unpack('<f', struct.pack('<I', b & MASK32))[0]
+    return _ST_F.unpack(_ST_I.pack(b & MASK32))[0]
 
 
 def f64_to_bits(x: float) -> int:
-    return struct.unpack('<Q', struct.pack('<d', x))[0]
+    return _ST_Q.unpack(_ST_D.pack(x))[0]
 
 
 def bits_to_f64(b: int) -> float:
-    return struct.unpack('<d', struct.pack('<Q', b & MASK64))[0]
+    return _ST_D.unpack(_ST_Q.pack(b & MASK64))[0]
 
 
 ##

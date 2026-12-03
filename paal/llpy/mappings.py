@@ -967,7 +967,7 @@ def dict_probe_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: 
         elif kind == DICT_KEYS_GENERAL:
             return dict_probe_general_owned(key_kind, keys, key, h, out_val, tid)
 
-    elif (mp.ob_gc_bits & GC_BITS_SHARED) != 0:
+    elif mp.ob_tid == tid or (mp.ob_gc_bits & GC_BITS_SHARED) != 0:
         rc: i32 = stub_call(ll_dict_probe_shared, dict_obj, key, h, is_str, out_val, tid)
         if rc != -2:
             return rc
@@ -986,7 +986,7 @@ def dict_probe0_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -> ptr:
     if owned:
         if mp.ma_used == 0:
             return NULL
-    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    elif mp.ob_tid != tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
         return ptr(1)
 
     dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
@@ -1041,7 +1041,7 @@ def dict_probe0_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32, tid: u6
     if owned:
         if mp.ma_used == 0:
             return NULL
-    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    elif mp.ob_tid != tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
         return ptr(1)
 
     dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
@@ -1124,7 +1124,7 @@ def dict_probe0_contains_str_inline(dict_obj: ptr, key: ptr, h: i64, tid: u64) -
     if owned:
         if mp.ma_used == 0:
             return 0
-    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    elif mp.ob_tid != tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
         return -1
 
     dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)
@@ -1164,7 +1164,7 @@ def dict_probe0_contains_gen_inline(dict_obj: ptr, key: ptr, h: i64, is_int: i32
     if owned:
         if mp.ma_used == 0:
             return 0
-    elif (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
+    elif mp.ob_tid != tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0:
         return -1
 
     dk: ptr = atomic_load_ptr_acquire(dict_obj + DICT_KEYS_OFF)

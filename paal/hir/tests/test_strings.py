@@ -4,6 +4,7 @@
 left as it was made a bool in the frame - held to the interpreter on every way out, with operands that are not
 strs, that only look like them, and that say something else when asked.
 """
+import textwrap
 import typing as ta
 
 import pytest
@@ -423,3 +424,110 @@ def test_wave2_bytes_bytearray_str_ord_and_ll_methods() -> None:
         g_adv = graph_of(Cursor.advance)
         # Only 1 LoadField of `self.cur` (+ 1 of `self.end`), not 3!
         assert g_adv.count('LoadField') == 2, g_adv
+
+
+def test_global_and_phi_ascii_frozenset_contains():
+    ns: dict[str, ta.Any] = {}
+    exec(
+        textwrap.dedent("""
+            SINGLE_SET = frozenset('abc\\x00\\x7f')
+            ALT_SET = frozenset('xyzA0')
+
+            def in_single(s):
+                hits = 0
+                for c in s:
+                    if c in SINGLE_SET:
+                        hits += 1
+                return hits
+
+            def in_phi(s, use_alt):
+                chars = ALT_SET if use_alt else SINGLE_SET
+                hits = 0
+                for c in s:
+                    if c in chars:
+                        hits += 1
+                return hits
+
+            def in_phi_any(x, use_alt):
+                chars = ALT_SET if use_alt else SINGLE_SET
+                return x in chars
+        """),
+        ns,
+    )
+    in_single = ns['in_single']
+    in_phi = ns['in_phi']
+    in_phi_any = ns['in_phi_any']
+
+    with hir_session(direct_entries=True):
+        drive(in_single, [('abcde',), ('x\x00y\x7f',)])
+        gs = graph_of(in_single)
+        assert 'GuardGlobal' in gs and 'Contains frozenset' in gs, gs
+        assert in_single('a\x00\x7fé') == 3
+        assert in_single('zzz') == 0
+
+        drive(in_phi, [('abxyz', False), ('abxyz', True)])
+        gp = graph_of(in_phi)
+        assert gp.count('GuardGlobal') >= 2 and 'Contains frozenset' in gp, gp
+        assert in_phi('a\x00\x7fxyzA0é', False) == 3
+        assert in_phi('a\x00\x7fxyzA0é', True) == 5
+
+        drive(in_phi_any, [('a', False), ('x', True)])
+        assert in_phi_any('a', False) is True
+        assert in_phi_any('x', False) is False
+        assert in_phi_any('ab', False) is False
+        assert in_phi_any('', False) is False
+        assert in_phi_any('é', False) is False
+        assert in_phi_any(123, False) is False
+        assert in_phi_any('A', True) is True
+
+        # Rebinding a guarded global frozenset must deopt cleanly.
+        ns['ALT_SET'] = frozenset('q')
+        assert in_phi('qqx', True) == 2
+        assert in_phi_any('q', True) is True
+        assert in_phi_any('x', True) is False
+
+
+def test_str_item_ascii_singleton_eq_and_shared_half_bitmask():
+    """
+    Verify `StrEqual(Item str, Const 1-char ASCII)` pointer-identity lowering and `Contains(frozenset)`
+    with `Item str` needle + shared single-bit half-mask (e.g. `0x7f` in both TOML illegal char sets).
+    """
+
+    ns: dict[str, ta.Any] = {}
+    exec(
+        textwrap.dedent("""
+            SET_A = frozenset('\\x00\\n\\x7f')
+            SET_B = frozenset('\\x00\\x7f')
+
+            def scan(s, alt):
+                bad = SET_B if alt else SET_A
+                quotes = 0
+                slashes = 0
+                illegals = 0
+                not_illegals = 0
+                i = 0
+                n = len(s)
+                while i < n:
+                    c = s[i]
+                    if c == '"':
+                        quotes += 1
+                    elif c == '\\\\':
+                        slashes += 1
+                    elif c in bad:
+                        illegals += 1
+                    if c not in bad:
+                        not_illegals += 1
+                    i += 1
+                return quotes, slashes, illegals, not_illegals
+        """),
+        ns,
+    )
+    scan = ns['scan']
+
+    with hir_session(direct_entries=True):
+        drive(scan, [('hello"world\\n', False), ('abc\x7f\\def', True)])
+        g = graph_of(scan)
+        assert 'Contains frozenset' in g, g
+        assert scan('a"b\\c\n\x00\x7fé🚀', False) == (1, 1, 3, 7)
+        assert scan('a"b\\c\n\x00\x7fé🚀', True) == (1, 1, 2, 8)
+        assert scan('"\x7f\x7f\\', False) == (1, 1, 2, 2)

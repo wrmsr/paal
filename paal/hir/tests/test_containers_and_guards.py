@@ -4,6 +4,7 @@ Milestone 2 tests: pure BuildTuple / BuildList / ListAppend, typed UnpackSequenc
 inline CopyFreeVars, spliced inline list comprehensions (LOAD_FAST_AND_CLEAR), and lazy GuardNoFrameObject.
 """
 import sys
+import threading
 import typing as ta
 
 import pytest
@@ -705,3 +706,117 @@ def nested_outer_exc(d, ks):
             got = sum_sparse([0, 1, 2, 3])
             assert got == 0
             assert sys.exc_info()[0] is ValueError
+
+
+def test_truth_float_and_polymorphic_number_truth() -> None:
+    """
+    `Truth(float)` and `Rep.FLOAT` truthiness: +0.0 and -0.0 are False, while finite non-zero,
+    subnormal, +/-inf, and NaN are all True; polymorphic `int | float` and `float | None` TO_BOOL
+    must lower without `Leaf TO_BOOL`.
+    """
+
+    def is_nonzero_float(x: float) -> bool:
+        return bool(x)
+
+    def branch_num(x: object) -> int:
+        if x:
+            return 1
+        return 0
+
+    def branch_unboxed_float(a: float, b: float) -> int:
+        d = a - b
+        if d:
+            return 1
+        return 0
+
+    with hir_session(direct_entries=True):
+        drive(is_nonzero_float, [(1.5,), (0.0,)])
+        gf = graph_of(is_nonzero_float)
+        assert 'Truth float' in gf and 'Leaf ' not in gf, gf
+        assert is_nonzero_float(0.0) is False
+        assert is_nonzero_float(-0.0) is False
+        assert is_nonzero_float(1.5) is True
+        assert is_nonzero_float(-1.5) is True
+        assert is_nonzero_float(5e-324) is True
+        assert is_nonzero_float(float('inf')) is True
+        assert is_nonzero_float(float('-inf')) is True
+        assert is_nonzero_float(float('nan')) is True
+
+        drive(branch_num, [(1.5,), (0.0,), (1,), (0,)])
+        gn = graph_of(branch_num)
+        assert 'Truth float' in gn and 'Truth int' in gn and 'Leaf TO_BOOL' not in gn, gn
+        for val, exp in (
+                (0, 0), (1, 1), (-5, 1), (0.0, 0), (-0.0, 0),
+                (5e-324, 1), (float('nan'), 1), (float('inf'), 1),
+        ):
+            assert branch_num(val) == exp
+
+        drive(branch_unboxed_float, [(2.0, 1.0), (1.0, 1.0)])
+        assert branch_unboxed_float(1.0, 1.0) == 0
+        assert branch_unboxed_float(-0.0, 0.0) == 0
+        assert branch_unboxed_float(float('nan'), 0.0) == 1
+        assert branch_unboxed_float(1.0, 2.0) == 1
+
+
+def test_contains_set_empty_fastpath_and_ft_lockfree_dict_reads() -> None:
+    """
+    `Contains(set)` inline empty-set fast path (scalar pure keys only — unhashable tuples must still raise
+    TypeError even on an empty set), plus multithreaded free-threaded lock-free owned-dict reads (`ob_tid == tid`
+    with `GC_BITS_SHARED == 0` while multiple threads run concurrently).
+    """
+
+    def in_set_int(x: int, s: set[int]) -> tuple[bool, bool]:
+        return (x in s), (x not in s)
+
+    def in_set_any(x: object, s: set[object]) -> bool:
+        return x in s
+
+    def lookup_owned_dict(d: dict[str, int], keys: tuple[str, ...]) -> int:
+        acc = 0
+        for k in keys:
+            if k in d:
+                acc += d[k]
+        return acc
+
+    with hir_session(direct_entries=True):
+        drive(in_set_int, [(1, set()), (2, {1, 2, 3})])
+        gs = graph_of(in_set_int)
+        assert 'Contains set' in gs and 'Contains not set' in gs, gs
+        assert in_set_int(1, set()) == (False, True)
+        assert in_set_int(2, {1, 2, 3}) == (True, False)
+        assert in_set_int(9, {1, 2, 3}) == (False, True)
+
+        drive(in_set_any, [((1, 2), set()), ((1, 2), {(1, 2)})])
+        assert in_set_any((1, 2), set()) is False
+        assert in_set_any((1, 2), {(1, 2)}) is True
+        with pytest.raises(TypeError):
+            in_set_any(([1],), set())
+
+        # Multithreaded free-threaded test: each thread creates its own non-shared dict (`refcnt >= 2`,
+        # `ob_tid == tid`, `GC_BITS_SHARED == 0`) while other threads run concurrently (`st_head == 0`).
+        keys = ('alpha', 'beta', 'gamma', 'delta', 'missing')
+        drive(lookup_owned_dict, [({'alpha': 1, 'beta': 2, 'gamma': 3}, keys)])
+
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(4)
+
+        def worker(tid_i: int) -> None:
+            try:
+                local_d = {'alpha': tid_i, 'beta': tid_i + 1, 'gamma': tid_i + 2, 'delta': tid_i + 3}
+                alias_d = local_d  # keep refcnt >= 2 so `is_unique_unlocked` is False under MT
+                barrier.wait(timeout=10.0)
+                expected = 4 * tid_i + 6
+                for _ in range(500):
+                    got = lookup_owned_dict(local_d, keys)
+                    if got != expected:
+                        raise AssertionError(f'expected {expected}, got {got}')
+                assert alias_d is local_d
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30.0)
+        assert not errors, errors

@@ -8,6 +8,7 @@ import weakref
 
 from . import _rt
 from . import hookless
+from .bytecode.decoding import is_instrumented
 from .codedicts import code_dicts
 from .codedicts import dicts_by_address
 from .codedicts import note_function_dicts
@@ -21,8 +22,12 @@ from .marks import marks_of
 from .mir.textstage import WorkerTextStage
 from .mir.textstage import set_text_stage
 from .pool import block_async_signals
+from .pool import clean_heap_threads
 from .pool import new_list
 from .pool import restore_signal_mask
+from .pool import run_on_clean_heap
+from .pool import set_clean_thread_change_hook
+from .pool import shutdown_clean_heap
 
 
 V = ta.TypeVar('V')
@@ -40,6 +45,11 @@ TraceListener: ta.TypeAlias = ta.Callable[[str, types.CodeType, ta.Any], None]
 _IDLE_POLL_S = 0.01
 _IDLE_SETTLED_AFTER = 100
 _IDLE_SETTLED_POLL_S = 0.05
+# After a compile burst drains for this many idle polls (~500 ms), a dirty compile worker replaces itself with a virgin
+# thread of the same name (handing off its `WorkerTextStage` subprocess) so CPython 3.15t's `_PyMem_mi_thread_fini()`
+# immediately returns 100% of empty temporary compiler mimalloc pages/segments to the OS before stop-the-world GC scans.
+_WORKER_IDLE_RECYCLE = 50
+_WORKER_TLS = threading.local()
 
 
 ##
@@ -116,7 +126,7 @@ class CodeMap(ta.Generic[V]):
                 entry[1] = value
             else:
                 old = entry
-                ref = _CodeRef(code, self._cb, key)
+                ref = run_on_clean_heap(lambda: _CodeRef(code, self._cb, key))
                 slot = new_list()
                 slot.append(ref)
                 slot.append(value)
@@ -210,6 +220,27 @@ def _take_no_signals() -> None:
     block_async_signals()
 
 
+def _spawn_worker_thread(
+        rt: JitRuntime,
+        stop: threading.Event,
+        worker: bool,
+        slot: int,
+        hand_stage: WorkerTextStage | None,
+        prev_thread: threading.Thread,
+        name: str,
+) -> threading.Thread:
+    # Runs on `paal-pool` (async signals already blocked) with zero closure cells or args tuples allocated on the
+    # retiring dirty worker's heap.
+    t = threading.Thread(
+        target=rt._run,  # noqa: SLF001
+        args=(stop, worker, slot, None, hand_stage, prev_thread),
+        name=name,
+        daemon=True,
+    )
+    t.start()
+    return t
+
+
 class JitRuntime:
     def __init__(self, *, engine: Engine | None = None) -> None:
         super().__init__()
@@ -247,6 +278,12 @@ class JitRuntime:
     def optimized_compiles(self) -> int:
         return self._optimized
 
+    @property
+    def is_stopping(self) -> bool:
+        """True on a background compile worker once `shutdown()` has signaled it to exit."""
+
+        return bool(getattr(_WORKER_TLS, 'in_worker', False)) and self._stop_event.is_set()
+
     def is_idle(self) -> bool:
         """No compile in progress and none queued - nothing is compiling concurrently with the caller."""
 
@@ -259,21 +296,38 @@ class JitRuntime:
 
         return (self._swaps, self._swapped)
 
+    def _refresh_st_head_if_idle(self) -> None:
+        with self._lock:
+            if self._threads and not self._stop_event.is_set() and self._busy == 0:
+                _rt.refresh_st_head(len(self._threads) + clean_heap_threads())
+
     def _run(
             self,
             stop: threading.Event,
             worker: bool,
-            first: bool = True,
+            slot: int = 0,
             ready: threading.Event | None = None,
+            stage: WorkerTextStage | None = None,
+            prev_thread: threading.Thread | None = None,
     ) -> None:
-        _take_no_signals()
         _rt.set_thread_disabled(True)
+        _take_no_signals()
+        need_st_refresh = False
+        if prev_thread is not None:
+            prev_thread.join(timeout=5.0)
+            prev_thread = None
+            self._refresh_st_head_if_idle()
+            need_st_refresh = True
         if ready is not None:
             ready.set()
-        stage = WorkerTextStage() if worker else None
+        first = slot == 0
+        if stage is None and worker:
+            stage = run_on_clean_heap(WorkerTextStage)
         set_text_stage(stage)
         idle = 0
+        dirty = False
         swapped_at = 0.0
+        _WORKER_TLS.in_worker = True
         try:
             while not stop.is_set():
                 request: CompileRequest | None = None
@@ -297,9 +351,43 @@ class JitRuntime:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if request is None:
                     idle += 1
+                    if need_st_refresh and idle in (2, 5, 10, 20, 40):
+                        # `prev_thread.join()` returns once Python's `_tstate_lock` is released, which can race
+                        # slightly ahead of CPython's `PyThreadState_DeleteCurrent()` unlinking `interp->threads.head`.
+                        self._refresh_st_head_if_idle()
+                        if idle >= 40:
+                            need_st_refresh = False
+                    if dirty and idle >= _WORKER_IDLE_RECYCLE and not stop.is_set():
+                        cur = threading.current_thread()
+                        with self._lock:
+                            can_recycle = (
+                                not stop.is_set() and
+                                slot < len(self._threads) and
+                                self._threads[slot] is cur and
+                                _rt.get_compile_queue_length() == 0
+                            )
+                            if can_recycle:
+                                hand_stage, stage = stage, None
+                                # Reserve the slot with `None` sentinel? Keep `cur` until `rep` is created outside
+                                # `self._lock` so `run_on_clean_heap` NEVER runs while `self._lock` is held.
+                                dirty = False
+                        if can_recycle:
+                            rep = run_on_clean_heap(
+                                _spawn_worker_thread, self, stop, worker, slot, hand_stage, cur, cur.name,
+                            )
+                            with self._lock:
+                                if slot < len(self._threads) and self._threads[slot] is cur:
+                                    self._threads[slot] = rep
+                                    if first:
+                                        self._thread = rep
+                                elif stop.is_set():
+                                    # `shutdown()` already grabbed `self._threads`; track `rep` so shutdown joins it.
+                                    self._threads.append(rep)
+                            return
                     stop.wait(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
                 idle = 0
+                dirty = True
 
                 with self._lock:
                     if self._busy == 0:
@@ -326,6 +414,7 @@ class JitRuntime:
                         if self._busy == 0:
                             _rt.set_workers_busy(False)
         finally:
+            _WORKER_TLS.in_worker = False
             set_text_stage(None)
             if stage is not None:
                 stage.close()
@@ -407,12 +496,28 @@ class JitRuntime:
     ##
 
     def _compile_one(self, code: types.CodeType, dicts: tuple[dict, dict] | None = None) -> None:
+        if not self.runs_under_monitoring(code) and is_instrumented(code):
+            ready = _rt.get_code_state(code)['state'] == 'READY'
+            self.engine_failed(
+                code,
+                CompileFailure(
+                    reason='instrumented',
+                    detail='tracing/profiling/monitoring is active; refusing',
+                    instructions=(),
+                ),
+                keep_code=ready,
+            )
+            return
         self._serving().compile_one(self, code, dicts)
 
     def _serving(self) -> Engine:
+        eng = self._engine
+        if eng is not None:
+            return eng
+        loaded = run_on_clean_heap(lambda: get_engine(DEFAULT_ENGINE))
         with self._lock:
             if self._engine is None:
-                self._engine = get_engine(DEFAULT_ENGINE)
+                self._engine = loaded
             return self._engine
 
     def _resolve_code(self, addr: int) -> types.CodeType | None:
@@ -459,11 +564,13 @@ class JitRuntime:
             n = self._workers or 1
             _rt.set_thread_disabled(True)
             try:
+                if _rt.is_installed():
+                    _rt.disable_code(self._run.__code__)
                 ready_events = [threading.Event() for _ in range(n)]
                 self._threads = [
                     threading.Thread(
                         target=self._run,
-                        args=(self._stop_event, self._workers > 0, i == 0, ready_events[i]),
+                        args=(self._stop_event, self._workers > 0, i, ready_events[i]),
                         name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
                         daemon=True,
                     )
@@ -478,7 +585,8 @@ class JitRuntime:
                     restore_signal_mask(old_mask)
                 for ev in ready_events:
                     ev.wait(timeout=5.0)
-                _rt.refresh_st_head(n)
+                set_clean_thread_change_hook(self._refresh_st_head_if_idle)
+                _rt.refresh_st_head(n + clean_heap_threads())
                 if not self._atexit_registered:
                     # Stop compile threads before CPython 3.15t's _Py_Finalize hangs daemon threads while they may
                     # hold internal locks (e.g. types.mutex across types_stop_world in apply_type_slot_updates).
@@ -494,18 +602,23 @@ class JitRuntime:
             pass
 
     def shutdown(self) -> None:
+        set_clean_thread_change_hook(None)
         _rt.refresh_st_head(0)
         with self._lock:
-            threads = self._threads
-            self._thread = None
-            self._threads = []
-
             self._stop_event.set()
 
-        for thread in threads:
-            thread.join(timeout=30.0)
-            if thread.is_alive():
-                raise RuntimeError('paal JIT thread did not stop')
+        while True:
+            with self._lock:
+                threads = self._threads
+                self._thread = None
+                self._threads = []
+            if not threads:
+                break
+            for thread in threads:
+                thread.join(timeout=30.0)
+                if thread.is_alive():
+                    raise RuntimeError('paal JIT thread did not stop')
+        shutdown_clean_heap()
 
 
 _RUNTIME: JitRuntime = JitRuntime()

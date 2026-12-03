@@ -532,8 +532,10 @@ class CachingHirEngine(HirEngine):
         wake_self = False
         with self._waiting_lock:
             if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                import weakref  # noqa: PLC0415
+                from ...pool import clean_weakref  # noqa: PLC0415
+                from ...pool import new_list  # noqa: PLC0415
 
+                code_ref = None
                 for callee in waited_for:
                     callee_md = runtime.get_compiled_metadata(callee)
                     if callee_md is not None and callee_md.get('kind') == tier.kind:
@@ -542,12 +544,16 @@ class CachingHirEngine(HirEngine):
 
                     waiters = self._waiting.get(callee)
                     if waiters is None:
-                        waiters = weakref.WeakSet()
+                        waiters = new_list()
                         self._waiting[callee] = waiters
+                    elif any(r() is code for r in waiters):
+                        continue
 
-                    waiters.add(code)
+                    if code_ref is None:
+                        code_ref = clean_weakref(code)
+                    waiters.append(code_ref)
 
-            to_wake = list(self._waiting.pop(code, ()))
+            to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
 
         if wake_self:
             _rt.request_tier_up(code)

@@ -426,22 +426,7 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
 
     tp: ptr = PyObj(it).ob_type
     if tp == GEN_TYPE_ADDR:
-        out_slot: ptr = stack_alloc(8)
-        how: i32 = call_ptr(
-            ptr(RT_GEN_RESUME_ADDR),
-            i32,
-            (ptr, tstate),
-            (ptr, it),
-            (ptr, NULL),
-            (ptr, out_slot),
-        )
-        if how == i32(0):
-            return load_ptr(out_slot, 0)
-
-        if how != i32(PAAL_GEN_NOT_TAKEN):
-            if how == i32(1):
-                decref(load_ptr(out_slot, 0), tid)
-            return NULL
+        return rt.paal_gen_next_fast(tstate, it, tid)
 
     elif tp == LISTITER_TYPE_ADDR:
         li = PyListIter(it)
@@ -825,25 +810,47 @@ def paal_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
 
         return _box_i64_inline(acc)
 
-    it: ptr = cpy.PyObject_GetIter(iterable)
-    if unlikely(it == NULL):
-        return NULL
-
-    while True:
-        item: ptr = _ll_iter_next_fast(tstate, it, tid)
-        if item == NULL:
-            decref(it, tid)
+    it: ptr = NULL
+    first_non_int: ptr = NULL
+    if tp == GEN_TYPE_ADDR:
+        acc_slot: ptr = stack_alloc(8)
+        st_slot: ptr = stack_alloc(8)
+        gitem: ptr = rt.paal_gen_sum_int(tstate, iterable, acc, tid, acc_slot, st_slot)
+        acc = load_i64(acc_slot, 0)
+        gst: i32 = load_i32(st_slot, 0)
+        if likely(gst == 0):
             if unlikely(cpy.PyErr_Occurred() != NULL):
                 return NULL
             return _box_i64_inline(acc)
+        incref(iterable, tid)
+        it = iterable
+        if gst == 1:
+            first_non_int = gitem
+    else:
+        it = cpy.PyObject_GetIter(iterable)
+        if unlikely(it == NULL):
+            return NULL
 
-        iv: i64 = _unbox_compact_int(item, ok_slot)
-        if likely(load_ptr(ok_slot, 0) != NULL):
-            inxt: i64 = acc + iv
-            if likely(((inxt << 4) >> 4) == inxt):
-                acc = inxt
-                decref(item, tid)
-                continue
+    while True:
+        item: ptr = NULL
+        if unlikely(first_non_int != NULL):
+            item = first_non_int
+            first_non_int = NULL
+        else:
+            item = _ll_iter_next_fast(tstate, it, tid)
+            if item == NULL:
+                decref(it, tid)
+                if unlikely(cpy.PyErr_Occurred() != NULL):
+                    return NULL
+                return _box_i64_inline(acc)
+
+            iv: i64 = _unbox_compact_int(item, ok_slot)
+            if likely(load_ptr(ok_slot, 0) != NULL):
+                inxt: i64 = acc + iv
+                if likely(((inxt << 4) >> 4) == inxt):
+                    acc = inxt
+                    decref(item, tid)
+                    continue
 
         # Non-int (e.g. float, custom) or s59 overflow: switch seamlessly without losing already-yielded items.
         if PyObj(item).ob_type == FLOAT_TYPE_ADDR:

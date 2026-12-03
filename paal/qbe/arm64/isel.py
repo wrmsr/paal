@@ -445,7 +445,7 @@ class _Arm64Isel:
             arg[0] = SLOT(tmp[r.val].slot)
 
         elif (
-                i.op in (O.storeb, O.storeh, O.storew, O.storel, O.stlrl)
+                i.op in (O.storeb, O.storeh, O.storew, O.storel, O.stlrl, O.stlrb)
                 and r.type == RCON
                 and fn.con[r.val].type == CBITS
                 and fn.con[r.val].bits == 0

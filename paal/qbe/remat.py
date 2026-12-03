@@ -204,7 +204,7 @@ def _mem_offset_ok(op: int, delta: int, is_arm64: bool) -> bool:
         return False
     if not is_arm64:
         return True
-    if op in (O.ldarl, O.stlrl):
+    if op in (O.ldarl, O.stlrl, O.stlrb):
         return False
     sz = loadsz(Ins(op, KL, R, [R, R])) if is_load(op) else storesz(Ins(op, KL, R, [R, R]))
     return -256 <= delta <= 255 or (0 <= delta <= 4095 * sz and (delta % sz) == 0)

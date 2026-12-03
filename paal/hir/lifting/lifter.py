@@ -422,6 +422,7 @@ class Lifter(Lifting):
             direct_entries: bool = True,
             runnable: ta.Callable[[DecodedInstr], bool] | None = None,
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
+            check_abort: ta.Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
 
@@ -429,6 +430,7 @@ class Lifter(Lifting):
         # call of Python's, after which a debugger is asked after as after a call of the graph's (None: the
         # lowering asks)
         self._runnable = runnable
+        self._check_abort = check_abort
         self._calls_python = calls_python
 
         # what the engine says of the sites whose bodies are spliced in: counted, quiet (tracking.SplicedSites)
@@ -1314,26 +1316,80 @@ class Lifter(Lifting):
                     body.add(label)
                     work.extend(preds.get(label, ()))
 
+        _non_num_prev = frozenset({
+            'LOAD_CONST',
+            'LOAD_COMMON_CONSTANT',
+            'BUILD_LIST',
+            'BUILD_TUPLE',
+            'BUILD_MAP',
+            'BUILD_SET',
+            'BUILD_SLICE',
+            'BUILD_STRING',
+            'MAKE_FUNCTION',
+            'FORMAT_SIMPLE',
+            'FORMAT_WITH_SPEC',
+        })
         for header, body in members.items():
             found: dict[int, Rep | None] = {}
+            arith_fed: set[int] = set()
+            conflicts: set[int] = set()
 
-            def note(index: int, rep: Rep | None) -> None:
-                found[index] = rep if found.get(index, rep) is rep else None  # noqa: B023
+            def note_conflict(index: int) -> None:
+                conflicts.add(index)  # noqa: B023
+                found[index] = None  # noqa: B023
 
+            def note(index: int, rep: Rep | None, *, is_arith: bool = False, definite_non_num: bool = False) -> None:
+                if definite_non_num:
+                    note_conflict(index)
+                    return
+                if index in conflicts:  # noqa: B023
+                    found[index] = None  # noqa: B023
+                    return
+                if rep is not None:
+                    prev_rep = found.get(index)  # noqa: B023
+                    if prev_rep is not None and prev_rep is not rep:
+                        note_conflict(index)
+                        return
+                    found[index] = rep  # noqa: B023
+                    if is_arith:
+                        arith_fed.add(index)  # noqa: B023
+                else:
+                    # Unknown store (e.g. `pos, esc = parse_escape(...)`): keep a `BINARY_OP` / `UNARY_NEGATIVE`
+                    # numeric loop counter unboxed (`_number_of` unboxes the cold incoming edge once); otherwise
+                    # leave `None` so constant-only mixed stores don't over-speculate.
+                    found.setdefault(index, None)  # noqa: B023
+
+            seen_unknown: set[int] = set()
             for label in body:
                 for instr in self._by_label[label].instrs:
                     name = instr.opinfo.name
                     if name in _STORES:
-                        note(_STORES[name](instr.oparg), self._number_fed(instr))
+                        idx = _STORES[name](instr.oparg)
+                        fed = self._number_fed(instr)
+                        at_i = self._at[instr.offset]
+                        prev_name = self._ordered[at_i - 1].opinfo.name if at_i > 0 else ''
+                        is_arith = fed is not None and prev_name in ('BINARY_OP', 'UNARY_NEGATIVE')
+                        def_non_num = fed is None and prev_name in _non_num_prev
+                        if fed is None and not def_non_num:
+                            seen_unknown.add(idx)
+                        note(idx, fed, is_arith=is_arith, definite_non_num=def_non_num)
                         if name == 'STORE_FAST_STORE_FAST':
-                            note(instr.oparg & 15, None)  # (the second value down: nothing is read off for it)
+                            idx2 = instr.oparg & 15
+                            seen_unknown.add(idx2)
+                            note(idx2, None)  # (the second value down: nothing is read off for it)
 
                     elif name in _SLOT_WRITERS:
-                        note(instr.oparg, None)
+                        note_conflict(instr.oparg)
 
                     elif name in _LOCAL_WRITERS:
                         for index in range(self._nlocalsplus):
-                            note(index, None)
+                            note_conflict(index)
+
+            # Drop speculative unboxing for locals that had unknown stores unless actively fed by arithmetic
+            # (or when speculation is off).
+            for idx in seen_unknown:
+                if not self._speculates or idx not in arith_fed:
+                    found[idx] = None
 
             if self._observed or any(
                     self._by_label[label].instrs[-1].opinfo.control == 'yield' or
@@ -2059,6 +2115,54 @@ class Lifter(Lifting):
                 (isinstance(left.value, Dup) and left.value.args[0] is right.value)
             )
         )
+        if lt is None and rt is None and not same_val:
+            iver = _rt.type_version(int)
+            if not iver:
+                return False
+
+            def cond_li() -> Value:
+                return self._emit(IsTypeVersion(args=[left.value], cls=int, version=iver))
+
+            def cond_ri() -> Value:
+                return self._emit(IsTypeVersion(args=[right.value], cls=int, version=iver))
+
+            def arm_ii() -> bool:
+                st_arm = self._state
+                st_arm.types[left.value] = TypeFact(int, iver)
+                st_arm.types[right.value] = TypeFact(int, iver)
+                s = self._frame_state(instr)
+                al, ar = st_arm.stack[-2], st_arm.stack[-1]
+                lv = self._int_of(al, s)
+                rv = self._int_of(ar, s)
+                res = self._emit(IntBinary(op=op, args=[lv, rv], state=s))
+                del st_arm.stack[-2:]
+                self._release_number(al)
+                self._release_number(ar)
+                st_arm.stack.append(Entry(res))
+                return True
+
+            def arm_ff() -> bool:
+                st_arm = self._state
+                s = self._frame_state(instr)
+                al, ar = st_arm.stack[-2], st_arm.stack[-1]
+                lv = self._number_val(al, None, s)
+                rv = self._number_val(ar, None, s)
+                res = self._emit(FloatBinary(op=op, args=[lv, rv], state=s))
+                del st_arm.stack[-2:]
+                self._release_number(al)
+                self._release_number(ar)
+                st_arm.stack.append(Entry(res))
+                return True
+
+            return self._inliner.split_conjunction(
+                (cond_li, cond_ri),
+                arm_ii,
+                arm_ff,
+                then_note=f'num {op} ii',
+                else_note=f'num {op} ff',
+                join_note=f'num {op} join',
+            )
+
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
         if lt is None:
             def cond_left() -> Value:
@@ -3613,9 +3717,23 @@ class Lifter(Lifting):
         found = globals_[name] if in_globals else builtins_.get(name)
         if type(found) is types.LazyImportType:
             return False
+        const_range = (
+            type(found) is range and
+            (nxt_g := self.next_in_block(instr)) is not None and
+            nxt_g.opinfo.name == 'GET_ITER' and
+            found.step != 0 and
+            -_COMPACT_LIMIT < found.start < _COMPACT_LIMIT and
+            -_COMPACT_LIMIT < found.stop < _COMPACT_LIMIT and
+            -_COMPACT_LIMIT < found.step < _COMPACT_LIMIT
+        )
+        const_ascii_frozenset = (
+            type(found) is frozenset and
+            len(found) <= 128 and
+            all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in found)
+        )
         if (
                 self._watched and
-                is_definition(found) and
+                (is_definition(found) or const_range or const_ascii_frozenset) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
                 _rt.global_watch_available()
@@ -4782,7 +4900,10 @@ class Lifter(Lifting):
         body_edge.loop = source.loop
         if idx_mut:
             body_state.stack[-1] = Entry(self._emit(LoadStack(depth=len(st.stack) - 1), block=body_edge), owned=True)
-        body_state.stack.append(Entry(self._emit(LoadStack(depth=len(st.stack)), block=body_edge), owned=True))
+        body_state.stack.append(Entry(
+            self._emit(LoadStack(depth=len(st.stack), non_null=True), block=body_edge),
+            owned=True,
+        ))
         if self._observed:
             self._forget(block=body_edge, state=body_state)
         body_edge.term = Jump(target=self._edge(body_edge, body_label, body_state, two_way=False))
@@ -4942,6 +5063,8 @@ class Lifter(Lifting):
             self._entry_states[entry_label] = entered
 
         for block in order:
+            if self._check_abort is not None:
+                self._check_abort()
             self._block(block)
         return graph
 
@@ -4984,6 +5107,7 @@ def lift(
         direct_entries: bool = True,
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
+        check_abort: ta.Callable[[], None] | None = None,
 ) -> Graph:
     lifter = Lifter(
         code,
@@ -5005,6 +5129,7 @@ def lift(
         direct_entries=direct_entries,
         runnable=runnable,
         calls_python=calls_python,
+        check_abort=check_abort,
     )
     try:
         return lifter.lift()

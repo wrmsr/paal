@@ -180,6 +180,7 @@ class LoadStack(Op):
     """The stack reference a generic instruction left in the frame's operand stack at `depth`, now this code's own."""
 
     depth: int
+    non_null: bool = False
     rep: Rep | None = Rep.REF
 
     def attrs(self) -> str:

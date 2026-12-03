@@ -599,7 +599,7 @@ class Parser:
             sink(il.DbgLoc(line, col, loc=loc))
             return False
 
-        elif is_store(t) or t in (TBLIT, TCALL, O.vastart, O.stlrl):
+        elif is_store(t) or t in (TBLIT, TCALL, O.vastart, O.stlrl, O.stlrb):
             # operations without result
             op = t
 

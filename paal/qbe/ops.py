@@ -185,9 +185,10 @@ class O(enum.IntEnum):
     xselfo = enum.auto()
     xselfuo = enum.auto()
 
-    # Paal extension ops (not in upstream qbe ops.h): 64-bit acquire/release load/store, atomic byte CAS, and f64 sqrt.
+    # Paal extension ops (not in upstream qbe ops.h): 64/8-bit acquire/release load/store, atomic byte CAS, f64 sqrt.
     ldarl = enum.auto()
     stlrl = enum.auto()
+    stlrb = enum.auto()
     casb = enum.auto()
     sqrtd = enum.auto()
     xcasb = enum.auto()  # post-isel lowered form (amd64 lock cmpxchgb / arm64 nonzero-desired LL/SC)
@@ -438,6 +439,7 @@ OPS: tuple[OpRow, ...] = (
 PAAL_OPS: tuple[OpRow, ...] = (
     ('ldarl', 'emeeexee', '0000000001', (0, 0, 1), 0),
     ('stlrl', 'leeemeee', '0000000001', (0, 0, 1), 0),
+    ('stlrb', 'weeemeee', '0000000001', (0, 0, 1), 0),
     ('casb', 'meeeweee', '0000000001', (0, 0, 0), 0),
     ('sqrtd', 'eeedxxxx', '0000000000', (0, 0, 1), 0),
     ('xcasb', 'meeeweee', '0000000001', (0, 1, 0), 0),

@@ -19,7 +19,9 @@ import types
 import typing as ta
 import weakref
 
+from .pool import clean_weakref
 from .pool import new_list
+from .pool import run_on_clean_heap
 
 
 ##
@@ -110,12 +112,11 @@ def _module_at(globals_addr: int) -> types.ModuleType | None:
                 return mod
             if again or len(sys.modules) == _MODULES_INDEXED[0]:
                 return None
-            mods = list(sys.modules.values())
-            _MODULES_INDEXED[0] = len(mods)
+            mods = [m for m in sys.modules.values() if issubclass(type(m), types.ModuleType)]
+            _MODULES_INDEXED[0] = len(sys.modules)
             _MODULES_BY_DICT.clear()
-            for m in mods:
-                if issubclass(type(m), types.ModuleType):
-                    _MODULES_BY_DICT[id(_MODULE_DICT.__get__(m))] = weakref.ref(m)
+            pairs = run_on_clean_heap(lambda: [(id(_MODULE_DICT.__get__(m)), weakref.ref(m)) for m in mods])
+            _MODULES_BY_DICT.update(pairs)
     return None
 
 
@@ -180,15 +181,21 @@ def note_function_dicts(
             old[1] = function_ref
             if module is not None:
                 if old[2] is None or old[2]() is not module:
-                    old[2] = weakref.ref(module)
+                    old[2] = clean_weakref(module)
             else:
                 old[2] = None
             old[3] = several
         else:
             slot = new_list()
-            slot.append(_DictsRef(code, _drop_code_dicts, key))
+            dref, mref = run_on_clean_heap(
+                lambda: (
+                    _DictsRef(code, _drop_code_dicts, key),
+                    weakref.ref(module) if module is not None else None,
+                ),
+            )
+            slot.append(dref)
             slot.append(function_ref)
-            slot.append(weakref.ref(module) if module is not None else None)
+            slot.append(mref)
             slot.append(several)
             _CODE_DICTS[key] = slot
     return several

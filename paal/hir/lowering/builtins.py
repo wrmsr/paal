@@ -61,6 +61,7 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictPop
+from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
 from ..ir.ops import FloatNeg
 from ..ir.ops import GuardCell
@@ -111,6 +112,7 @@ from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.reps import Rep
+from ..ir.values import Phi
 from .rules import Emitter
 from .rules import lowers
 
@@ -120,7 +122,9 @@ from .rules import lowers
 
 _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
+_FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
+_SCALAR_PURE_KEYS: frozenset[type] = frozenset({str, int, bytes, type, bool, type(None)})
 
 
 def _deque_len_call(e: Emitter, obj: MirValue) -> MirValue:
@@ -451,6 +455,15 @@ def _str_equal(e: Emitter, op: StrEqual) -> MirValue | None:
             return b.cmp('cnel' if op.negate else 'ceql', length, 0, ty=Ty.W)
 
         if len(s) == 1 and ord(s) < 128:
+            src_a0 = a0.args[0] if isinstance(a0, Dup) else a0
+            if (
+                    isinstance(src_a0, Item) and src_a0.kind is str and
+                    id(s) == _OBJ.ascii_strings_addr + ord(s) * _OBJ.ascii_strings_stride
+            ):
+                # `Item str` always returns CPython's immortal ASCII singleton for ch < 128 (and a distinct non-ASCII
+                # object otherwise), so equality with a 1-char ASCII singleton collapses to one pointer compare.
+                return b.cmp('cnel' if op.negate else 'ceql', lhs, rhs, ty=Ty.W)
+
             # 1-char ASCII constant: canonical PEP 393 guarantees length == 1 && compact ASCII && byte0 == ord(s)
             # holds iff lhs == s (even for non-singleton 1-char strings), with zero C calls.
             home = e.meet_w
@@ -589,6 +602,11 @@ def _truth(e: Emitter, op: Truth) -> MirValue | None:
         # (!_PyLong_IsZero: the tag's sign bits)
         sign = b.and_(b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L), _OBJ.long_sign_mask)
         return b.cmp('cnel', sign, _OBJ.long_sign_zero, ty=Ty.W)
+
+    if op.kind is float:
+        # IEEE 754: +0.0 and -0.0 are the only doubles whose non-sign bits are all zero (NaN/inf/subnormal are truthy).
+        bits = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.L)
+        return b.cmp('cnel', b.shl(bits, 1), 0, ty=Ty.W)
 
     if op.kind is collections.deque:
         size = _deque_len_call(e, obj)
@@ -1076,82 +1094,160 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
 
         rc = check.not_none(b.call(e.helper('paal_contains_str'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
 
-    elif op.kind is frozenset:
-        if (
-                isinstance(haystack_v, Const) and type(haystack_v.obj) is frozenset and
-                all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in haystack_v.obj)
-        ):
-            lo_mask = 0
-            hi_mask = 0
-            for c in haystack_v.obj:
-                oc = ord(c)
-                if oc < 64:
-                    lo_mask |= 1 << oc
-                else:
-                    hi_mask |= 1 << (oc - 64)
+    elif op.kind in (set, frozenset):
+        ascii_fsets: list[tuple[frozenset[str], int, int]] | None = None
+        if op.kind is frozenset:
+            if (
+                    isinstance(haystack_v, Const) and type(haystack_v.obj) is frozenset and
+                    all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in haystack_v.obj)
+            ):
+                fs0 = haystack_v.obj
+                lo0 = sum(1 << ord(c) for c in fs0 if ord(c) < 64)
+                hi0 = sum(1 << (ord(c) - 64) for c in fs0 if ord(c) >= 64)
+                ascii_fsets = [(fs0, lo0, hi0)]
+            elif (
+                    isinstance(haystack_v, Phi) and 2 <= len(haystack_v.incoming) <= 4 and
+                    all(
+                        isinstance(inc, Const) and type(inc.obj) is frozenset and
+                        all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in inc.obj)
+                        for inc in haystack_v.incoming
+                    )
+            ):
+                uniq_fs: list[tuple[frozenset[str], int, int]] = []
+                for inc in haystack_v.incoming:
+                    if isinstance(inc, Const) and isinstance(inc.obj, frozenset):
+                        fsi = inc.obj
+                        if not any(fsi is u[0] for u in uniq_fs):
+                            loi = sum(1 << ord(c) for c in fsi if ord(c) < 64)
+                            hii = sum(1 << (ord(c) - 64) for c in fsi if ord(c) >= 64)
+                            uniq_fs.append((fsi, loi, hii))
+                ascii_fsets = uniq_fs
 
-            # 128-bit compile-time ASCII bitmask for constant frozenset of 1-char ASCII strings:
-            # exact `str` with len != 1 or non-ASCII is guaranteed False (zero C call!).
+        if ascii_fsets is not None:
+            # 128-bit compile-time ASCII bitmask for constant (or Phi of constant) frozenset(s) of 1-char ASCII
+            # strings: exact `str` with len != 1 or non-ASCII is guaranteed False (zero C call!).
             home = e.meet_w
-            check_len, check_ascii, fast, done = e.cont(), e.cont(), e.cont(), e.cont()
+            src_needle = needle_v.args[0] if isinstance(needle_v, Dup) else needle_v
+            known_len1_str = isinstance(src_needle, Item) and src_needle.kind is str
+            check_ascii, fast, done = e.cont(), e.cont(), e.cont()
             b.store(MirConst(1 if op.negate else 0), home, ty=Ty.W)
-            if op.key_type is str or needle_v.type is str:
-                b.jmp(check_len)
+            if known_len1_str:
+                b.jmp(check_ascii)
             else:
-                slow = e.cont(cold=True)
-                ntp = b.load(b.add(needle, _OBJ.ob_type_offset), ty=Ty.L)
-                b.jnz(b.cmp('ceql', ntp, _OBJ.unicode_type_addr, ty=Ty.W), check_len, slow)
-                b.block(slow, cold=True)
-                rc_s = check.not_none(b.call(
-                    e.helper('PySet_Contains'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
-                b.store(b.cmp('ceqw' if op.negate else 'cnew', rc_s, 0, ty=Ty.W), home, ty=Ty.W)
-                b.jmp(done)
+                check_len = e.cont()
+                if op.key_type is str or needle_v.type is str:
+                    b.jmp(check_len)
+                else:
+                    slow = e.cont(cold=True)
+                    ntp = b.load(b.add(needle, _OBJ.ob_type_offset), ty=Ty.L)
+                    b.jnz(b.cmp('ceql', ntp, _OBJ.unicode_type_addr, ty=Ty.W), check_len, slow)
+                    b.block(slow, cold=True)
+                    rc_s = check.not_none(b.call(
+                        e.helper('PySet_Contains'), [(Ty.L, haystack), (Ty.L, needle)], ty=Ty.W))
+                    b.store(b.cmp('ceqw' if op.negate else 'cnew', rc_s, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
 
-            b.block(check_len)
-            nlen = b.load(b.add(needle, _OBJ.unicode_length_offset), ty=Ty.L)
-            b.jnz(b.cmp('ceql', nlen, 1, ty=Ty.W), check_ascii, done)
+                b.block(check_len)
+                nlen = b.load(b.add(needle, _OBJ.unicode_length_offset), ty=Ty.L)
+                b.jnz(b.cmp('ceql', nlen, 1, ty=Ty.W), check_ascii, done)
+
             b.block(check_ascii)
             b.jnz(_is_compact_ascii(e, needle), fast, done)
             b.block(fast)
 
-            if lo_mask != 0 or hi_mask != 0:
+            any_lo = any(m[1] != 0 for m in ascii_fsets)
+            any_hi = any(m[2] != 0 for m in ascii_fsets)
+            if not any_lo and not any_hi:
+                b.jmp(done)
+            else:
                 ch = b.load(b.add(needle, _OBJ.ascii_object_size), ty=Ty.W, op='loadub')
 
-                if hi_mask == 0:
+                def _emit_half_mask(is_hi: bool) -> None:
+                    half_masks = [(fs_o, hi_m if is_hi else lo_m) for fs_o, lo_m, hi_m in ascii_fsets]
+                    uniq_m = {m for _, m in half_masks}
+                    if len(uniq_m) == 1:
+                        m0 = half_masks[0][1]
+                        if m0 == 0:
+                            b.jmp(done)
+                            return
+                        if m0 & (m0 - 1) == 0:
+                            target_ch = (64 if is_hi else 0) + m0.bit_length() - 1
+                            b.store(
+                                b.cmp('cnew' if op.negate else 'ceqw', ch, target_ch, ty=Ty.W),
+                                home,
+                                ty=Ty.W,
+                            )
+                            b.jmp(done)
+                            return
+                        shift_s = b.sub(ch, 64, ty=Ty.W) if is_hi else ch
+                        bit_s = b.and_(b.shr(b.copy(_i64(m0)), shift_s), 1)
+                        b.store(b.cmp('ceql' if op.negate else 'cnel', bit_s, 0, ty=Ty.W), home, ty=Ty.W)
+                        b.jmp(done)
+                        return
+
+                    shift_p = b.sub(ch, 64, ty=Ty.W) if is_hi else ch
+                    mask_in: list[tuple[str, MirValue]] = []
+                    test_lbl = e.cont()
+                    for idx_f, (fs_obj, m_val) in enumerate(half_masks):
+                        if idx_f < len(half_masks) - 1:
+                            hit_l, nxt_l = e.cont(), e.cont()
+                            b.jnz(b.cmp('ceql', haystack, b.copy(id(fs_obj)), ty=Ty.W), hit_l, nxt_l)
+                            b.block(hit_l)
+                            mask_in.append((hit_l, b.copy(_i64(m_val))))
+                            b.jmp(test_lbl)
+                            b.block(nxt_l)
+                        else:
+                            cur_l = check.not_none(b.cur_block).label
+                            mask_in.append((cur_l, b.copy(_i64(m_val))))
+                            b.jmp(test_lbl)
+                    b.block(test_lbl)
+                    sel_m = b.tmp()
+                    b.emit(MirPhi(sel_m, Ty.L, tuple(mask_in)))
+                    bit_p = b.and_(b.shr(sel_m, shift_p), 1)
+                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_p, 0, ty=Ty.W), home, ty=Ty.W)
+                    b.jmp(done)
+
+                if not any_hi:
                     in_lo = e.cont()
                     b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, done)
                     b.block(in_lo)
-                    bit = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
-                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
-                    b.jmp(done)
-
-                elif lo_mask == 0:
+                    _emit_half_mask(False)
+                elif not any_lo:
                     in_hi = e.cont()
                     b.jnz(b.cmp('cugew', ch, 64, ty=Ty.W), in_hi, done)
                     b.block(in_hi)
-                    bit = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
-                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit, 0, ty=Ty.W), home, ty=Ty.W)
-                    b.jmp(done)
-
+                    _emit_half_mask(True)
                 else:
                     in_lo, in_hi = e.cont(), e.cont()
                     b.jnz(b.cmp('cultw', ch, 64, ty=Ty.W), in_lo, in_hi)
                     b.block(in_lo)
-                    bit_lo = b.and_(b.shr(b.copy(_i64(lo_mask)), ch), 1)
-                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_lo, 0, ty=Ty.W), home, ty=Ty.W)
-                    b.jmp(done)
+                    _emit_half_mask(False)
                     b.block(in_hi)
-                    bit_hi = b.and_(b.shr(b.copy(_i64(hi_mask)), b.sub(ch, 64, ty=Ty.W)), 1)
-                    b.store(b.cmp('ceql' if op.negate else 'cnel', bit_hi, 0, ty=Ty.W), home, ty=Ty.W)
-                    b.jmp(done)
-            else:
-                b.jmp(done)
+                    _emit_half_mask(True)
 
             b.block(done)
             return b.load(home, ty=Ty.W)
 
+        ktp_s = type(needle_v.obj) if isinstance(needle_v, Const) else (op.key_type or needle_v.type)
+        if ktp_s in _SCALAR_PURE_KEYS:
+            # Free-threaded safe empty-set fast path (matches CPython 3.15t relaxed PySetObject.used load):
+            # scalar pure keys are guaranteed hashable and never raise TypeError even on an empty set.
+            home_s = e.meet_w
+            probe_s, done_s = e.cont(), e.cont()
+            b.store(MirConst(1 if op.negate else 0), home_s, ty=Ty.W)
+            used_s = b.load(b.add(haystack, _OBJ.set_used_offset), ty=Ty.L)
+            b.jnz(b.cmp('cnel', used_s, 0, ty=Ty.W), probe_s, done_s)
+            b.block(probe_s)
+            rc_p = check.not_none(b.call(
+                e.helper('ll_set_probe_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)], ty=Ty.W))
+            e.must(b.cmp('csgew', rc_p, 0, ty=Ty.W), check.not_none(op.state))
+            b.store(b.cmp('ceqw' if op.negate else 'cnew', rc_p, 0, ty=Ty.W), home_s, ty=Ty.W)
+            b.jmp(done_s)
+            b.block(done_s)
+            return b.load(home_s, ty=Ty.W)
+
         rc = check.not_none(b.call(
-            e.helper('ll_contains_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)], ty=Ty.W))
+            e.helper('ll_set_probe_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tid)], ty=Ty.W))
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
 
     elif op.kind is list:
@@ -1276,23 +1372,21 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
         e.must(b.cmp('cnel', item, 0, ty=Ty.W), check.not_none(op.state))
         return b.sr_steal(item)
 
-    fast_item = check.not_none(emit_inline(
+    list_fast_sr = check.not_none(emit_inline(
         _ll_list_item_fast_inline,
         b,
         {},
         [
             (obj, _LL_MTYPES['ptr']),
             (idx, _LL_MTYPES['i64']),
-            (e.tstate, _LL_MTYPES['ptr']),
             (e.tid, _LL_MTYPES['u64']),
         ],
         arch=e.arch,
         label_prefix=e.cont(),
     ))
-    fast_sr = b.sr_steal(fast_item)
     fast_blk = check.not_none(b.cur_block).label
     done, slow = e.cont(), e.cont(cold=True)
-    b.jnz_nonnull(fast_item, done, slow)
+    b.jnz(b.cmp('cnel', list_fast_sr, _OBJ.stackref_null, ty=Ty.W), done, slow)
     b.block(slow, cold=True)
     item = check.not_none(b.call(
         e.helper('ll_list_item'), [(Ty.L, obj), (Ty.L, idx), (Ty.L, e.tid)], ty=Ty.L))
@@ -1302,7 +1396,7 @@ def _item(e: Emitter, op: Item) -> MirValue | None:
     b.jmp(done)
     b.block(done)
     out = b.tmp()
-    b.emit(MirPhi(out, Ty.L, ((fast_blk, fast_sr), (slow_blk, slow_sr))))
+    b.emit(MirPhi(out, Ty.L, ((fast_blk, list_fast_sr), (slow_blk, slow_sr))))
     return out
 
 

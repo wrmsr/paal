@@ -657,6 +657,18 @@ def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
 
 
 @mir_fn
+def paal_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
+    seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+    sliced: ptr = cpy.PyTuple_GetSlice(seq, idx, end) if (idx >= 0 and idx < end) else cpy.PyTuple_New(0)
+    cpy.Py_DecRef(seq)
+    if unlikely(sliced == NULL):
+        return NULL
+    it: ptr = cpy.PyObject_GetIter(sliced)
+    cpy.Py_DecRef(sliced)
+    return it
+
+
+@mir_fn
 def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq_iter: ptr = paal_make_seq_iter_steal(seq_ref, idx)
     if unlikely(seq_iter == NULL):
@@ -902,6 +914,31 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
     return False
 
 
+@mir_inline
+def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
+    """
+    Inline free-threaded-safe `PyFloatObject` recycle onto `tstate->freelists.floats` after `sr_close_fast`
+    has already ruled out NULL, tagged/borrowed stackrefs, immortals, and `ob_tid == tid && ob_ref_local > 1`.
+    """
+
+    obj: ptr = sr_as_obj_borrow(ref)
+    o = PyObj(obj)
+    if likely(o.ob_type == FLOAT_TYPE_ADDR and o.ob_tid == tid and o.ob_ref_local == u32(1)):
+        if likely(
+                atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
+                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
+        ):
+            fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
+            sz: i64 = load_i64(fl, FREELIST_SIZE_OFF)
+            if likely(u64(sz) < u64(FLOATS_MAXFREELIST)):
+                store_ptr(obj, load_ptr(fl))
+                store_ptr(fl, obj)
+                store_i64(fl, FREELIST_SIZE_OFF, sz + 1)
+                return True
+
+    return False
+
+
 @mir_fn
 def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
     o = PyObj(obj)
@@ -1114,6 +1151,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_make_seq_iter_steal', paal_make_seq_iter_steal)
     reg.register('paal_make_list_slice_iter_steal', paal_make_list_slice_iter_steal)
     reg.register('paal_make_bytes_slice_iter_steal', paal_make_bytes_slice_iter_steal)
+    reg.register('paal_make_tuple_slice_iter_steal', paal_make_tuple_slice_iter_steal)
     reg.register('paal_make_enum_iter_steal', paal_make_enum_iter_steal)
     reg.register('paal_make_dict_iter_steal', paal_make_dict_iter_steal)
     reg.register('paal_make_range_iter', paal_make_range_iter)

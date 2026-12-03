@@ -57,7 +57,9 @@ from .types import mutex_unlock
 from .types import ptr
 from .types import sr
 from .types import sr_as_obj_steal
+from .types import sr_borrow
 from .types import sr_new
+from .types import sr_steal
 from .types import sr_try_new_compare_strong
 from .types import stack_alloc
 from .types import store_f64
@@ -102,6 +104,8 @@ OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 CS_SIZE: int = LL['critical_section_size']
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
+LIST_ITEMS_OFF: int = OBJ.list_items_offset
+STACKREF_NULL: int = OBJ.stackref_null
 LIST_SQ_REPEAT: int = LL['list_sq_repeat_addr']
 
 ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
@@ -301,20 +305,39 @@ def bytes_slice_to_int_inline(b_obj: ptr, start: i64, stop: i64, none_mask: i32,
 
 
 @mir_inline
-def list_item_fast_inline(lst: ptr, idx: i64, tstate: ptr, tid: u64) -> ptr:
+def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> sr:
+    """
+    Free-threaded lock-free inline fast path matching CPython 3.15t `list_get_item_ref` + `_Py_TryIncrefFast`:
+    works identically under single- and multi-threaded execution (no `ST_HEAD_ADDR` single-threaded gate).
+    Returns `sr_borrow(obj)` for immortal elements (zero incref & zero Close) and `sr_steal(obj)` for
+    thread-local elements; falls back to `ll_list_item` (`STACKREF_NULL`) only for cross-thread elements or OOB.
+    """
+
     l_obj = PyList(lst)
-    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
-        return NULL
-    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
-        return NULL
+    if unlikely(l_obj.ob_tid != tid and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0):
+        return sr(STACKREF_NULL)
     sz: i64 = l_obj.ob_size
     if idx < 0:
         idx += sz
     if unlikely(u64(idx) >= u64(sz)):
-        return NULL
-    obj: ptr = load_ptr(l_obj.ob_item, idx * 8)
-    incref(obj, tid)
-    return obj
+        return sr(STACKREF_NULL)
+    items: ptr = atomic_load_ptr_acquire(lst + LIST_ITEMS_OFF)
+    if unlikely(items == NULL):
+        return sr(STACKREF_NULL)
+    cap: i64 = load_i64(items, -8)
+    if unlikely(u64(idx) >= u64(cap)):
+        return sr(STACKREF_NULL)
+    obj: ptr = atomic_load_ptr_acquire(items + idx * 8)
+    if unlikely(obj == NULL):
+        return sr(STACKREF_NULL)
+    o = PyObj(obj)
+    nxt: u32 = o.ob_ref_local + u32(1)
+    if nxt == u32(0):
+        return sr_borrow(obj)
+    if likely(o.ob_tid == tid):
+        o.ob_ref_local = nxt
+        return sr_steal(obj)
+    return sr(STACKREF_NULL)
 
 
 @mir_inline
@@ -322,8 +345,9 @@ def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) 
     l_obj = PyList(lst)
     if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
         return NULL
-    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
-        return NULL
+    if not (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0):
+        if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+            return NULL
     sz: i64 = l_obj.ob_size
     if idx < 0:
         idx += sz
@@ -340,8 +364,9 @@ def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
     if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
         return 0
-    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
-        return 0
+    if not (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0):
+        if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+            return 0
     sz: i64 = l_obj.ob_size
     if unlikely(sz >= l_obj.allocated):
         return 0

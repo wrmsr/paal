@@ -143,7 +143,7 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MLOAD if is_load(op) else
     _MSTORE if is_store(op) else
     _MBLIT1 if op == O.blit1 else
-    _MBARRIER if op in (O.call, O.ldarl, O.stlrl, O.casb) else
+    _MBARRIER if op in (O.call, O.ldarl, O.stlrl, O.stlrb, O.casb) else
     _MXXX
     for op in range(NOP)
 )

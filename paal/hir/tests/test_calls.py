@@ -5,6 +5,8 @@ entered through its code's runtime state, a C function called directly, a builti
 runtime's general call for everything else - each made with the frame in order, each followed by the interpreter's
 own look at the eval breaker, each held to the interpreter on every way out.
 """
+import textwrap
+import typing as ta
 import weakref
 
 import pytest
@@ -582,4 +584,68 @@ def call_ex_list(fn_fixed, fn_vkw, a, rest, kw):
             lambda: vkw(1, a=2),
         ):
             with pytest.raises(TypeError):
+                bad()
+
+
+def test_call_found_vec_and_ex_frameless_dispatch() -> None:
+    ns: dict[str, ta.Any] = {}
+    exec(
+        textwrap.dedent("""
+            class Box:
+                def __init__(self, base: int) -> None:
+                    self.base = base
+
+                def add2(self, x: int, y: int) -> int:
+                    if x < 0:
+                        raise ValueError('neg')
+                    return self.base + x + y
+
+                def add_def(self, x: int, y: int = 5) -> int:
+                    return self.base + x + y
+
+            def pure3(a: int, b: int, c: int) -> int:
+                if a < 0:
+                    raise ValueError('neg3')
+                return a * 100 + b * 10 + c
+
+            def var_sum(*args: int) -> int:
+                return len(args) + args[0] + args[-1]
+
+            def call_dynamic(fn, a, b):
+                return fn(a, b)
+
+            def call_vec(fn, a, b, c):
+                return fn(*(a, b, c))
+
+            def call_ex_tup(fn, tup):
+                return fn(*tup)
+        """),
+        ns,
+    )
+    box = ns['Box'](10)
+    with hir_session(direct_entries=True):
+        drive(ns['Box'].add2, [(box, 1, 2)] * 4)
+        drive(ns['Box'].add_def, [(box, 1, 2)] * 4)
+        drive(ns['pure3'], [(1, 2, 3)] * 4)
+        drive(ns['var_sum'], [(1, 2, 3)] * 4)
+        drive(ns['call_dynamic'], [(box.add2, 1, 2), (box.add_def, 3, 4)])
+        drive(ns['call_vec'], [(ns['pure3'], 1, 2, 3)])
+        drive(ns['call_ex_tup'], [(ns['pure3'], (1, 2, 3)), (ns['var_sum'], (4, 5, 6)), (box.add2, (2, 3))])
+        assert ns['call_dynamic'](box.add2, 2, 3) == 15
+        assert ns['call_dynamic'](box.add_def, 2, 3) == 15
+        assert ns['call_vec'](ns['pure3'], 2, 3, 4) == 234
+        assert ns['call_ex_tup'](ns['pure3'], (2, 3, 4)) == 234
+        assert ns['call_ex_tup'](ns['var_sum'], (4, 5, 6)) == 13
+        assert ns['call_ex_tup'](box.add2, (2, 3)) == 15
+        # Verify frameless deopt & exception propagation through CALL_FOUND, CALL_VEC, and paal_rt_call_ex.
+        assert ns['call_dynamic'](box.add2, 2.5, 3) == 15.5
+        assert ns['call_vec'](ns['pure3'], 2.5, 3, 4) == 284.0
+        assert ns['call_ex_tup'](ns['pure3'], (2.5, 3, 4)) == 284.0
+        for bad in (
+            lambda: ns['call_dynamic'](box.add2, -1, 2),
+            lambda: ns['call_vec'](ns['pure3'], -1, 2, 3),
+            lambda: ns['call_ex_tup'](ns['pure3'], (-1, 2, 3)),
+            lambda: ns['call_ex_tup'](box.add2, (-1, 2)),
+        ):
+            with pytest.raises(ValueError, match='neg'):
                 bad()

@@ -240,3 +240,10 @@ def new_profile_store() -> ProfileStore:
     """Return a clean-heap `ProfileStore` so long-lived probe metadata never pins temporary compiler segments."""
 
     return _STORE_POOL.acquire()
+
+
+def recycle_profile_store(store: ProfileStore) -> None:
+    """Return an unused clean-heap `ProfileStore` (zero allocated probe words) to the pool."""
+
+    if not store.has_entries and not store._chunks:  # noqa: SLF001
+        _STORE_POOL.recycle(store)

@@ -59,6 +59,7 @@ class Driver:
             dbg: bool = False,
             *,
             asm: AsmOut | None = None,
+            check_abort: ta.Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
 
@@ -68,6 +69,7 @@ class Driver:
         self.outf = outf
         self.dbg = dbg
         self.asm = asm
+        self.check_abort = check_abort
 
     def _data(self, d: Dat) -> None:
         if self.dbg:
@@ -102,6 +104,7 @@ class Driver:
 
         trusted = bool(ctx.options.get('trusted_ir'))
         fast = bool(ctx.options.get('fast'))
+        check_abort = self.check_abort
         nn(t_.abi0)(ctx, fn)
         cfg.fill_cfg(fn)
         ssa.fill_use(fn)
@@ -111,6 +114,8 @@ class Driver:
             ssa.fill_use(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
+        if check_abort is not None:
+            check_abort()
 
         if not fast:
             alias.fill_alias(fn)
@@ -123,6 +128,8 @@ class Driver:
         cfg.fill_dom(fn)
         if not trusted:
             ssa.ssacheck(ctx, fn)
+        if check_abort is not None:
+            check_abort()
         gvn.gvn(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.simpl_cfg(ctx, fn)
@@ -159,6 +166,8 @@ class Driver:
         else:
             ssa.fill_use(fn)
 
+        if check_abort is not None:
+            check_abort()
         nn(t_.isel)(ctx, fn)
         cfg.fill_cfg(fn)
         cfg.free_dead(fn)
@@ -169,6 +178,8 @@ class Driver:
         fn.first_spill_slot = first_spill_slot
         spill.spill(ctx, fn)
         cold_spills = None if fast else spill.sink_cold_spills(fn, first_spill_slot)
+        if check_abort is not None:
+            check_abort()
         rega.rega(ctx, fn, cold_spills=cold_spills)
         cfg.fill_cfg(fn)
         cfg.simpl_jmp(fn)

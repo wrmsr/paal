@@ -36,6 +36,7 @@ from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
 from ...llpy.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
+from ...llpy.containers import try_close_float_freelist_inline as _ll_try_close_float_freelist_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
@@ -312,12 +313,14 @@ class Lowerer(Emitter):
             coro_start: Block | None = None,
             fast: bool = False,
             miss_store: ProfileStore | None = None,
+            check_abort: ta.Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
 
         self._arch = arch if arch is not None else get_native_target().arch
         self._fast = fast
         self._miss_store = miss_store
+        self._check_abort = check_abort
         self._is_small = False
         self._is_compact = False
 
@@ -1097,7 +1100,9 @@ class Lowerer(Emitter):
                     b.block(need_mat, cold=True)
                     end_v = b.load(self._viter_end[vsi], ty=Ty.L)
                     sl_helper = (
-                        'paal_make_bytes_slice_iter_steal' if vsi.kind is bytes else 'paal_make_list_slice_iter_steal'
+                        'paal_make_bytes_slice_iter_steal' if vsi.kind is bytes else
+                        'paal_make_tuple_slice_iter_steal' if vsi.kind is tuple else
+                        'paal_make_list_slice_iter_steal'
                     )
                     it = check.not_none(b.call(
                         self.helper(sl_helper),
@@ -2034,7 +2039,7 @@ class Lowerer(Emitter):
         rec_miss = self._miss_leave(state, op.args[0], obj, miss)
         self._guard_type(obj, _LONG['int_type_addr'], rec_miss)
         tag = self._b.load(self._b.add(obj, _LONG['tag_offset']), ty=Ty.L)
-        compact, wide, done = self._cont(), self._cont(cold=True), self._cont()
+        compact, wide, two_digit, done = self._cont(), self._cont(cold=True), self._cont(cold=True), self._cont()
         self._b.jnz(self._b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, wide)
         self._b.block(compact)
         # (1 - (lv_tag & sign mask)) * ob_digit[0]: the digit a 30-bit value loaded zero-extended
@@ -2043,14 +2048,22 @@ class Lowerer(Emitter):
         val1 = self._b.mul(sign, digit)
         self._b.jmp(done)
         self._b.block(wide, cold=True)
-        val2 = check.not_none(self._b.call(self.helper('ll_unbox_int_wide'), [(Ty.L, obj)], ty=Ty.L))
+        # Inline 2-digit PyLong unbox (`|x| < 2**59`, e.g. 32-bit bitwise/crypto words) without helper call.
+        three_digit_limit = (_LONG['both_compact_limit'] >> 1) * 3
+        self._b.jnz(self._b.cmp('cultl', tag, three_digit_limit, ty=Ty.W), two_digit, rec_miss)
+        self._b.block(two_digit, cold=True)
+        d0 = self._b.load_u32(self._b.add(obj, _LONG['digit_offset']))
+        d1 = self._b.load_u32(self._b.add(obj, _LONG['digit_offset'] + 4))
+        mag = self._b.or_(self._b.shl(d1, 30, ty=Ty.L), d0)
+        sign2 = self._b.sub(1, self._b.and_(tag, _LONG['sign_mask']))
+        val2 = self._b.mul(sign2, mag)
         self._b.jnz(
             self._b.cmp('ceql', self._b.sar(self._b.shl(val2, 4, ty=Ty.L), 4, ty=Ty.L), val2, ty=Ty.W),
             done, rec_miss,
         )
         self._b.block(done)
         out = self._b.tmp()
-        self._b.emit(MirPhi(out, Ty.L, ((compact, val1), (wide, val2))))
+        self._b.emit(MirPhi(out, Ty.L, ((compact, val1), (two_digit, val2))))
         return out
 
     def _int_binary(self, op: IntBinary) -> MirValue:
@@ -2972,6 +2985,40 @@ class Lowerer(Emitter):
         b.store(self._val(op.args[0]), addr, ty=Ty.L)
         b.sr_xclose(old)  # (a number, or nothing: runs nothing)
 
+    def _emit_close_if_nofin(self, ref: MirValue, slow: str, cont: str) -> None:
+        """
+        Fast-path `Release` decref without flushing the frame: inline `sr_close_fast`, then (in compact
+        functions) inline `PyFloatObject` freelist recycle, then `ll_close_sr_if_nofin` for all other
+        finalizer-free built-ins, falling through to `slow` only if a destructor might run Python.
+        """
+
+        b = self._b
+        check_nofin = self._cont(cold=True)
+        b.jnz(b.sr_close_fast(ref), check_nofin, cont)
+        b.block(check_nofin, cold=True)
+        if self._is_compact and not self._fast:
+            pushed = check.not_none(emit_inline(
+                _ll_try_close_float_freelist_inline,
+                b,
+                {},
+                [
+                    (ref, _LL_MTYPES['sr']),
+                    (self._tstate, _LL_MTYPES['ptr']),
+                    (b.tid, _LL_MTYPES['u64']),
+                ],
+                arch=self._arch,
+                label_prefix=self._cont(cold=True),
+            ))
+            call_nofin = self._cont(cold=True)
+            b.jnz(pushed, cont, call_nofin)
+            b.block(call_nofin, cold=True)
+        need_leave = check.not_none(b.call(
+            self.helper('ll_close_sr_if_nofin'),
+            [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
+            ty=Ty.W,
+        ))
+        b.jnz(need_leave, slow, cont)
+
     def _release(self, op: Release, *, leave: bool) -> None:
         # `leave`: for tests - the path that may run Python is always taken, and always ends in the interpreter
         b = self._b
@@ -2983,15 +3030,7 @@ class Lowerer(Emitter):
             if leave or self.sides == self._force_side:
                 b.jmp(slow)
             else:
-                check_nofin = self._cont(cold=True)
-                b.jnz(b.sr_close_fast(ref), check_nofin, cont)
-                b.block(check_nofin, cold=True)
-                need_leave = check.not_none(b.call(
-                    self.helper('ll_close_sr_if_nofin'),
-                    [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
-                    ty=Ty.W,
-                ))
-                b.jnz(need_leave, slow, cont)
+                self._emit_close_if_nofin(ref, slow, cont)
 
             self.sides += 1
             b.block(slow, cold=True)
@@ -3067,19 +3106,7 @@ class Lowerer(Emitter):
             if leave or self.sides == self._force_side:
                 b.jmp(slow)
             else:
-                check_nofin = self._cont(cold=True)
-                b.jnz(b.sr_close_fast(ref), check_nofin, cont)
-                b.block(check_nofin, cold=True)
-
-                # `sr_close_fast` only branches here for an untagged, non-null, non-immortal PyObject*.
-                # `ll_close_sr_if_nofin` recycles dead floats & 1-digit ints straight onto `tstate->freelists`
-                # and decrefs other finalizer-free built-ins without flushing the frame.
-                need_leave = check.not_none(b.call(
-                    self.helper('ll_close_sr_if_nofin'),
-                    [(Ty.L, ref), (Ty.L, self._tstate), (Ty.L, b.tid)],
-                    ty=Ty.W,
-                ))
-                b.jnz(need_leave, slow, cont)
+                self._emit_close_if_nofin(ref, slow, cont)
 
             self.sides += 1
             b.block(slow, cold=True)
@@ -3105,7 +3132,7 @@ class Lowerer(Emitter):
         if leave or self.sides == self._force_side:
             b.jmp(slow)
         else:
-            b.jnz(b.sr_close_fast(ref), slow, cont)
+            self._emit_close_if_nofin(ref, slow, cont)
 
         self.sides += 1
 
@@ -3591,6 +3618,8 @@ class Lowerer(Emitter):
         b.jmp(self._label(entry_blk))
 
         for block in order:
+            if self._check_abort is not None:
+                self._check_abort()
             self._block(block)
         b.in_loop = False
 

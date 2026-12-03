@@ -24,6 +24,7 @@ from ...opinfo.intrinsics import LeafCallTable
 from ...opinfo.intrinsics import New
 from ...opinfo.intrinsics import Steal
 from ...opinfo.intrinsics import XClose
+from ...pool import run_on_clean_heap
 from ..ir.ops import Leaf
 from ..ir.ops import Null
 from ..ir.reps import Rep
@@ -141,7 +142,7 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
     return LeafShape(pops, inputs, kept, result, rep)
 
 
-_SHAPES: dict[tuple[str, int], LeafShape | None] = {}
+_SHAPES: dict[str, LeafShape | None] = {}
 # 3.15 GET_ITER 0 (non-yield-from): lifted via _GET_ITER_TRAD semantics (PyObject_GetIter + Null).
 _GET_ITER_SHAPE = LeafShape(1, {'iterable': 0}, 0, 'iter', Rep.REF)
 
@@ -153,11 +154,17 @@ def shape_of(instr: DecodedInstr) -> LeafShape | None:
     if oi.name == 'GET_ITER':
         return _GET_ITER_SHAPE if instr.oparg == 0 else None
     # (the sizes depend on the oparg for the instructions that step over a window: `LIST_APPEND i`)
-    key = (oi.name, instr.oparg if any(slot_size_expr(s) for s in (*oi.inputs, *oi.outputs)) else 0)
+    arg = instr.oparg if any(slot_size_expr(s) for s in (*oi.inputs, *oi.outputs)) else 0
+    key = f'{oi.name}:{arg}' if arg else oi.name
     try:
         return _SHAPES[key]
     except KeyError:
-        shape = _SHAPES[key] = _shape(oi, instr.oparg)
+        raw = _shape(oi, instr.oparg)
+        if raw is None:
+            _SHAPES[key] = None
+            return None
+        shape = run_on_clean_heap(lambda: LeafShape(raw.pops, dict(raw.inputs), raw.kept, raw.result, raw.rep))
+        _SHAPES[key] = shape
         return shape
 
 

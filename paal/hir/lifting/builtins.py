@@ -25,11 +25,13 @@ from ..ir.ops import BytesSlice
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
 from ..ir.ops import ContainsListInt
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
+from ..ir.ops import FloatCompare
 from ..ir.ops import GetIter
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardIs
@@ -58,6 +60,7 @@ from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Phi
 from ..ir.values import Value
 from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.operand_types import OperandTypes
@@ -84,6 +87,7 @@ TRUTHS: frozenset[type] = frozenset({
     frozenset,
     collections.deque,
     int,
+    float,
 })
 ITEMS: frozenset[type] = frozenset({
     tuple,
@@ -305,6 +309,11 @@ class BuiltinRules:
             st.stack[-1] = Entry(lf.emit(IntCompare(cond='ne', args=[v, lf.emit(ConstInt(value=0))])))
             return True
 
+        if v.rep is Rep.FLOAT:
+            lf.pin(0.0)
+            st.stack[-1] = Entry(lf.emit(FloatCompare(cond='ne', args=[v, lf.emit(ConstFloat(obj=0.0))])))
+            return True
+
         if v.rep is not Rep.REF or top.local is not None:
             return False
 
@@ -316,7 +325,9 @@ class BuiltinRules:
             st.stack[-1] = Entry(lf.emit(ConstBool(value=False)))
             return True
 
-        if isinstance(v, Const) and type(v.obj) in (int, bool, str, bytes, tuple, frozenset, frozendict, type(None)):
+        if isinstance(v, Const) and type(v.obj) in (
+                int, float, bool, str, bytes, tuple, frozenset, frozendict, type(None),
+        ):
             st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.obj))))
             return True
 
@@ -769,6 +780,17 @@ class BuiltinRules:
             if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = frozenset, True
 
+        elif (
+                isinstance(haystack.value, Phi) and 2 <= len(haystack.value.incoming) <= 4 and
+                is_pure_key_cls(nt) and all(
+                    isinstance(inc, Const) and type(inc.obj) is frozenset and
+                    all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                    for inc in haystack.value.incoming
+                )
+        ):
+            if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+                kind, matched = frozenset, True
+
         elif ht in (set, frozenset) and is_pure_or_tuple_key_cls(nt):
             if lf.inline is not None:
                 # Inside a spliced body (e.g. Checks.not_in), prefer polymorphic pure C containment with no
@@ -777,7 +799,7 @@ class BuiltinRules:
 
             elif self._exactly(haystack.value, ht, state) and \
                     self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
-                kind, matched = None, True
+                kind, matched = ht, True
 
         elif ht is tuple and is_pure_eq_cls(nt):
             if isinstance(haystack.value, Const) and type(haystack.value.obj) is tuple and \
@@ -808,7 +830,7 @@ class BuiltinRules:
         flag = lf.emit(Contains(
             kind=kind,
             negate=bool(instr.oparg & 1),
-            key_type=nt if kind in (dict, frozendict, frozenset, list) else None,
+            key_type=nt if kind in (dict, frozendict, set, frozenset, list) else None,
             args=[needle.value, haystack.value],
             state=state,
         ))

@@ -83,6 +83,7 @@ from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
 from ...qbe.bits import wrap64
+from ...qbe.check import QbeDieError
 from ...qbe.ops import O
 from ...symbols import SymbolTable
 from ...targets import Target
@@ -334,7 +335,8 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
         for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
             m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
         for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-            m.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+            cstr_addr = id(cbuf) + _LL['bytes_sval_offset'] if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
+            m.setdefault(cstr_addr, CStrSlot(text))
 
     # Static small ints [-neg_count, pos_count) (both raw PyObject* and tagged stackref)
     for ki in range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count):
@@ -2673,7 +2675,8 @@ def compile_relocatable(
             for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
                 analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
             for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-                analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+                cstr_addr = id(cbuf) + _LL['bytes_sval_offset'] if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
+                analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
         rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
             mir, analysis.addr_map, analysis.op_extra_imms,
@@ -2781,7 +2784,12 @@ def compile_relocatable(
                         for bits, fobj in list(getattr(ll_comp2, '_PINNED_FLOATS', {}).items()):
                             fl_analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
                         for text, cbuf in list(getattr(ll_comp2, '_PINNED_CSTRS', {}).items()):
-                            fl_analysis.addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+                            cstr_addr = (
+                                id(cbuf) + _LL['bytes_sval_offset']
+                                if isinstance(cbuf, bytes)
+                                else ctypes.addressof(cbuf)
+                            )
+                            fl_analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
                     fl_rw, fl_slots = _rewrite_mir_with_patch_table(
                         fl_mir, fl_analysis.addr_map, fl_analysis.op_extra_imms,
@@ -2800,7 +2808,7 @@ def compile_relocatable(
                         dep_types=fl_dt,
                         dep_funcs=fl_df,
                     )
-                except UncacheableError:
+                except (UncacheableError, QbeDieError):
                     frameless_part = None
 
         # Compute exact HirEngine metadata fields (mirrors `paal/hir/runtime/compiling.py:compile_code`).
@@ -2837,6 +2845,10 @@ def compile_relocatable(
                             not op.managed_dict
                     ):
                         inline_attr_sites.add(op.state.instr.offset)
+
+            if isinstance(block.term, ForIter):
+                frame_guards.add(block.term.body_at.offset)
+                frame_guards.add(block.term.exhausted_at.offset)
 
         recv_probe = the(Receivers)
         op_probe = the(OperandTypes)

@@ -202,6 +202,7 @@ def _build_omap() -> tuple[tuple[int, int, str], ...]:
         (O.storew, KW, 'str %W0, %M1'),
         (O.storel, KW, 'str %L0, %M1'),
         (O.stlrl, _KA, 'stlr %L0, %M1'),
+        (O.stlrb, _KA, 'stlrb %W0, %M1'),
         (O.stores, KW, 'str %S0, %M1'),
         (O.stored, KW, 'str %D0, %M1'),
         (O.loadsb, _KI, 'ldrsb %=, %M0'),

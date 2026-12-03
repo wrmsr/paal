@@ -14,6 +14,8 @@ the generated code's call path - it is only how the compiler finds the symbol.
 import ctypes
 import typing as ta
 
+from .pool import run_on_clean_heap
+
 
 try:
     import _ctypes
@@ -56,6 +58,23 @@ def cpython_symbol_addr(name: str) -> int:
     return addr
 
 
+_RESOLVE_STUB: ta.Callable[[str, ta.Mapping[str, int]], int | None] | None = None
+
+
+def _get_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
+    global _RESOLVE_STUB
+    fn = _RESOLVE_STUB
+    if fn is None:
+        def _imp() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
+            from .llpy.stubs import resolve_stub  # noqa: PLC0415
+
+            return resolve_stub
+
+        fn = run_on_clean_heap(_imp)
+        _RESOLVE_STUB = fn
+    return fn
+
+
 class SymbolTable(dict[str, int]):
     """
     A helper-address map that falls back to `ctypes.pythonapi` for any symbol not in the `_rt` table.
@@ -65,9 +84,7 @@ class SymbolTable(dict[str, int]):
     """
 
     def __missing__(self, name: str) -> int:
-        from .llpy.stubs import resolve_stub  # noqa: PLC0415
-
-        addr = resolve_stub(name, self)
+        addr = _get_resolve_stub()(name, self)
         if addr is None:
             addr = cpython_symbol_addr(name)
         self[name] = addr

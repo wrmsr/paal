@@ -137,6 +137,7 @@ _OSTOREB = int(O.storeb)
 _OSTORED = int(O.stored)
 _OVASTART = int(O.vastart)
 _OSTLRL = int(O.stlrl)
+_OSTLRB = int(O.stlrb)
 _OLDARL = int(O.ldarl)
 _OSQRTD = int(O.sqrtd)
 _NPUBOP = int(NPUBOP)
@@ -466,7 +467,7 @@ class Builder:
         op = rec.op
         dst = rec.dst
         if dst is None:
-            if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL)):
+            if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL, _OSTLRB)):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW

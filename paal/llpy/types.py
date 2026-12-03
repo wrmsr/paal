@@ -185,6 +185,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyByteArray_Resize': (i32, (ptr, i64)),
     # Tuples, Lists, Dicts, Sets, Slices
     'PyTuple_New': (ptr, (i64,)),
+    'PyTuple_GetSlice': (ptr, (ptr, i64, i64)),
     'PyList_New': (ptr, (i64,)),
     'PyList_GetSlice': (ptr, (ptr, i64, i64)),
     'PyList_GetItemRef': (ptr, (ptr, i64)),
@@ -302,7 +303,10 @@ RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_feedback_note_type': (void, (ptr,)),
     'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
     'paal_hir_frameless_finish': (ptr, (ptr, ptr)),
+    'paal_hir_gen_ended': (ptr, (ptr, ptr, ptr, ptr)),
     'paal_hir_send_ended': (i32, (ptr, ptr, ptr, ptr, ptr)),
+    'paal_gen_next_fast': (ptr, (ptr, ptr, u64)),
+    'paal_gen_sum_int': (ptr, (ptr, ptr, i64, u64, ptr, ptr)),
 }
 
 
@@ -522,6 +526,10 @@ def atomic_load_u64_acquire(addr: ta.Any) -> ta.Any:  # pragma: no cover
 
 
 def atomic_store_u64_release(addr: ta.Any, val: ta.Any) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_u8_release(addr: ta.Any, val: ta.Any) -> None:  # pragma: no cover
     pass
 
 

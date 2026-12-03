@@ -16,6 +16,7 @@ import sys
 import typing as ta
 
 from .. import diag
+from ..pool import run_on_clean_heap
 from ..utils import check
 from .nodes import Function
 from .render import render_function
@@ -89,13 +90,50 @@ def qbe_to_code(il: str, arch: str, *, fast: bool = False) -> bytes:
     return module_code(_qbe_to_module(arch, lambda drv: drv.parse(io.StringIO(il), _PATH), trusted_ir=False, fast=fast))
 
 
-def records_to_code(records: ta.Iterable[_qbe_il.Record], arch: str, *, fast: bool = False) -> bytes:
+def records_to_code(
+        records: ta.Iterable[_qbe_il.Record],
+        arch: str,
+        *,
+        fast: bool = False,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> bytes:
     """IL records in, machine code out: no text anywhere (docs/56, docs/57) - the normal path."""
 
-    return module_code(_qbe_to_module(arch, lambda drv: drv.build(records, _PATH), trusted_ir=True, fast=fast))
+    return module_code(_qbe_to_module(
+        arch,
+        lambda drv: drv.build(records, _PATH),
+        trusted_ir=True,
+        fast=fast,
+        check_abort=check_abort,
+    ))
 
 
-def _context(arch: str, comments: bool, *, trusted_ir: bool = False, fast: bool = False) -> _qbe_util.Context:
+_LOADED_BACKEND_ARCHES: set[str] = set()
+
+
+def _load_backend_arch(arch: str) -> None:
+    from ..asm.arches import Arch  # noqa: PLC0415
+    from ..qbe import driver as _qbe_driver  # noqa: F401, PLC0415
+    from ..qbe import util as _qbe_util  # noqa: F401, PLC0415
+    from ..qbe.asmemit import AsmOut  # noqa: PLC0415
+    _qbe_target(arch)
+    AsmOut(Arch.ARM64 if arch == 'arm64' else Arch.AMD64)
+
+
+def _ensure_backend_loaded(arch: str) -> None:
+    if arch not in _LOADED_BACKEND_ARCHES:
+        run_on_clean_heap(_load_backend_arch, arch)
+        _LOADED_BACKEND_ARCHES.add(arch)
+
+
+def _context(
+        arch: str,
+        comments: bool,
+        *,
+        trusted_ir: bool = False,
+        fast: bool = False,
+) -> _qbe_util.Context:
+    _ensure_backend_loaded(arch)
     from ..qbe import util as _qbe_util  # noqa: PLC0415
 
     ctx = _qbe_util.Context()
@@ -120,13 +158,20 @@ def _qbe_to_asm(arch: str, comments: bool, feed: _Feed, *, trusted_ir: bool = Fa
     return out.getvalue()
 
 
-def _qbe_to_module(arch: str, feed: _Feed, *, trusted_ir: bool = False, fast: bool = False) -> Module:
+def _qbe_to_module(
+        arch: str,
+        feed: _Feed,
+        *,
+        trusted_ir: bool = False,
+        fast: bool = False,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> Module:
     from ..qbe import driver as _qbe_driver  # noqa: PLC0415
     from ..qbe.asmemit import AsmOut  # noqa: PLC0415
 
     ctx = _context(arch, False, trusted_ir=trusted_ir, fast=fast)  # (comments are text only)
     out = AsmOut(_asm_arch(arch))
-    feed(_qbe_driver.Driver(ctx, None, asm=out))
+    feed(_qbe_driver.Driver(ctx, None, asm=out, check_abort=check_abort))
     return out.finish(ctx)
 
 
@@ -152,6 +197,7 @@ def assemble(
         dump_level: int | None = None,
         via_text: bool = False,
         fast: bool = False,
+        check_abort: ta.Callable[[], None] | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -185,7 +231,7 @@ def assemble(
         if asm_text:
             res = assemble_asm(records_to_asm(records, arch, comments=comments, fast=fast), arch, want_asm=True)
         else:
-            res = TextStageResult(records_to_code(records, arch, fast=fast), None)
+            res = TextStageResult(records_to_code(records, arch, fast=fast, check_abort=check_abort), None)
     else:
         il = render_function(fn)
         if dump_level & PAAL_DUMP_IL:

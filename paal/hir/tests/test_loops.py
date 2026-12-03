@@ -371,3 +371,46 @@ def test_exhausted_list_iter_wrapped_in_map_and_filter():
         for _ in range(8):
             assert drain(f) == 0
             assert list(f) == []
+
+
+def test_loop_local_int_unboxed_with_cold_call_store():
+    """
+    A loop-carried integer counter updated both by hot arithmetic (`pos += 1`) and a cold call/unpack
+    (`pos, extra = step(pos)`) stays unboxed (`Rep.INT`) across the hot loop while still deopting cleanly
+    if the cold call ever returns a non-int.
+    """
+
+    def step(p):
+        return p + 2, 10
+
+    def step_float_end(p):
+        return p + 10.5, 1
+
+    def step_float_err(p):
+        return p + 1.5, 1
+
+    def scan(s, fn):
+        pos = 0
+        total = 0
+        n = len(s)
+        while pos < n:
+            c = s[pos]
+            if c == '\\':
+                pos, extra = fn(pos)
+                total += extra
+                continue
+            total += 1
+            pos += 1
+        return pos, total
+
+    with hir_session(direct_entries=True):
+        drive(scan, [('abcdefg', step), ('ab\\cd\\ef', step)])
+        g = graph_of(scan)
+        # The hot loop uses unboxed int ops and doesn't materialize `pos` on the hot arithmetic path.
+        assert 'IntBinary add' in g and 'phi ' in g, g
+        assert scan('a\\bc\\d', step) == (6, 22)
+        assert scan('hello', step) == (5, 5)
+        # Cold call returning float triggers clean deopt on UnboxInt.
+        assert scan('a\\bc', step_float_end) == (11.5, 2)
+        with pytest.raises(TypeError):
+            scan('a\\bc', step_float_err)

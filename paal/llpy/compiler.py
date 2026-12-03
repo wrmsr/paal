@@ -7,7 +7,6 @@ caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 """
 import ast
 import ctypes
-import functools
 import inspect
 import struct
 import textwrap
@@ -41,6 +40,7 @@ from ..mir.nodes import Phi
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
+from ..pool import run_on_clean_heap
 from ..targets import get_native_target
 from ..utils import check
 from ..utils import dataclasses as dc
@@ -58,13 +58,16 @@ from .types import MType
 
 
 _FLOAT_FVAL_OFFSET = _rt.get_float_layout()['fval_offset']
+_BYTES_SVAL_OFFSET = _rt.get_ll_layout()['bytes_sval_offset']
+_STRUCT_Q = struct.Struct('<q')
+_STRUCT_D = struct.Struct('<d')
 _PINNED_FLOATS: dict[int, float] = {}
-_PINNED_CSTRS: dict[str, ctypes.Array[ctypes.c_char]] = {}
+_PINNED_CSTRS: dict[str, bytes] = {}
 _POOL_LOCK = threading.Lock()
 
 
 def _pin_float(val: float) -> int:
-    bits = struct.unpack('<q', struct.pack('<d', val))[0]
+    bits = _STRUCT_Q.unpack(_STRUCT_D.pack(val))[0]
     obj = _PINNED_FLOATS.get(bits)
     if obj is None:
         with _POOL_LOCK:
@@ -82,29 +85,61 @@ def _pin_cstr(text: str) -> int:
         with _POOL_LOCK:
             buf = _PINNED_CSTRS.get(text)
             if buf is None:
-                buf = ctypes.create_string_buffer(text.encode('utf-8'))
+                # Plain `bytes` is non-GC-tracked and always NUL-terminated at `id(buf) + _BYTES_SVAL_OFFSET`.
+                buf = text.encode('utf-8')
                 _PINNED_CSTRS[text] = buf
 
-    return ctypes.addressof(buf)
+    return id(buf) + _BYTES_SVAL_OFFSET
 
 
 ##
-# AST helpers (no persistent global AST cache -> zero Python GC heap overhead)
+# AST helpers (no persistent global AST cache or `linecache` pollution -> zero Python GC heap overhead)
+
+
+def _read_fn_source(fn: types.FunctionType) -> str:
+    # Read source directly from disk without populating stdlib `linecache.cache` (which would pin entire 4 MB
+    # compiler-worker mimalloc segments with permanent source-line lists).
+    filename = inspect.getsourcefile(fn)
+    if filename is not None:
+        try:
+            with open(filename, encoding='utf-8') as f:
+                lines = f.readlines()
+            lnum = fn.__code__.co_firstlineno - 1
+            if 0 <= lnum < len(lines):
+                return ''.join(inspect.getblock(lines[lnum:]))
+        except OSError:
+            pass
+    return inspect.getsource(fn)
 
 
 def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    src = textwrap.dedent(inspect.getsource(fn))
+    src = textwrap.dedent(_read_fn_source(fn))
     mod = ast.parse(src)
     if len(mod.body) != 1 or not isinstance(mod.body[0], ast.FunctionDef):
         raise ValueError(f'expected a single function definition for {fn!r}')
-    return mod.body[0]
+    fdef = mod.body[0]
+    # Eagerly materialize lazy CPython 3.15 `ast.AST` `__dict__`/field-list attributes here (on `paal-pool` for
+    # cached `@mir_inline` ASTs) so dirty compiler worker threads never lazily allocate dicts/lists inside them.
+    for node in ast.walk(fdef):
+        _ = node.__dict__
+        for fname in node._fields:  # noqa: SLF001
+            getattr(node, fname, None)
+    return fdef
 
 
-@functools.lru_cache(maxsize=32)
+_INLINE_AST_CACHE: dict[types.FunctionType, ast.FunctionDef] = {}
+_INLINE_AST_LOCK = threading.Lock()
+
+
 def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
     """Cached AST for the small set of `@mir_inline` helpers emitted repeatedly into caller MIR."""
 
-    return _parse_fn(fn)
+    cached = _INLINE_AST_CACHE.get(fn)
+    if cached is not None:
+        return cached
+    parsed = run_on_clean_heap(lambda: _parse_fn(fn))
+    with _INLINE_AST_LOCK:
+        return _INLINE_AST_CACHE.setdefault(fn, parsed)
 
 
 def _assigned_names(stmts: list[ast.stmt]) -> list[str]:
@@ -1080,6 +1115,12 @@ class _Compiler:
             self.b.store(uv, addr, ty=Ty.L, op='stlrl')
             return Val(Const(0), _VOID)
 
+        if name == 'atomic_store_u8_release':
+            addr = self._cast(self._eval(node.args[0]), _PTR).v
+            uv = self._cast(self._eval(node.args[1]), MTYPES['u8']).v
+            self.b.store(uv, addr, ty=Ty.W, op='stlrb')
+            return Val(Const(0), _VOID)
+
         if name == 'casb':
             addr = self._cast(self._eval(node.args[0]), _PTR).v
             exp = self._eval(node.args[1])
@@ -1811,10 +1852,15 @@ def compile_stub(
     a = arch or get_native_target().arch
     mir_fn = compile_ast(fn, syms, name=name, spec=spec, arch=a, stub_resolver=stub_resolver)
     code = assemble(mir_fn, arch=a, via_text=via_text, fast=fast)
-    mem = _rt.CodeMemory(len(code))
-    mem.write(0, code)
-    mem.make_executable()
-    return CompiledStub(name=name or fn.__name__, addr=mem.addr, size=len(code), mem=mem)
+    stub_name = name or fn.__name__
+
+    def _alloc() -> CompiledStub:
+        mem = _rt.CodeMemory(len(code))
+        mem.write(0, code)
+        mem.make_executable()
+        return CompiledStub(name=stub_name, addr=mem.addr, size=len(code), mem=mem)
+
+    return run_on_clean_heap(_alloc)
 
 
 class StubRegistry:
@@ -1825,8 +1871,9 @@ class StubRegistry:
         self._defs: dict[str, tuple[types.FunctionType, dict[str, int | bool | float] | None]] = {}
         self._fast: set[str] = set()
         self._fn_names: dict[types.FunctionType, str] = {}
-        self._compiled: dict[tuple[str, str], CompiledStub] = {}
-        self._in_flight: dict[tuple[str, str], tuple[int, threading.Event]] = {}
+        # Keyed by non-GC `str` (`f'{name}:{arch}'`) so cached stub entries never pin temporary segments.
+        self._compiled: dict[str, CompiledStub] = {}
+        self._in_flight: dict[str, tuple[int, threading.Event]] = {}
 
     def register(
             self,
@@ -1860,7 +1907,7 @@ class StubRegistry:
         if entry is None:
             return None
         a = arch or get_native_target().arch
-        key = (name, a)
+        key = f'{name}:{a}'
         hit = self._compiled.get(key)
         if hit is not None:
             return hit.addr

@@ -460,8 +460,10 @@ def _build_ll_stub_part(
             addr_map.setdefault(caddr, HelperSlot(cname))
         for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
             addr_map.setdefault(id(fobj) + _FLOAT_FVAL_OFF, FloatBitsSlot(bits))
+        bytes_sval_off = _rt.get_ll_layout()['bytes_sval_offset']
         for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-            addr_map.setdefault(ctypes.addressof(cbuf), CStrSlot(text))
+            cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
+            addr_map.setdefault(cstr_addr, CStrSlot(text))
 
     # Relocate EVERY large non-bitmask int or `*_HASH` global in `fn.__globals__` without consulting `/proc/self/maps`
     # (which does not exist on Darwin/BSD): any process-specific pointer (`*_ADDR`, heap tables, interned strings,
@@ -511,7 +513,7 @@ def ensure_cached_ll_stub(
     reg = ensure_ll_loaded()
     tgt = target or get_native_target()
     arch = tgt.arch
-    key = (name, arch)
+    key = f'{name}:{arch}'
 
     path = _ll_stub_path(store, arch, name)
     hit = reg._compiled.get(key)  # noqa: SLF001

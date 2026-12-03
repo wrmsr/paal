@@ -14,11 +14,15 @@ and JIT hooks disabled, synchronously joined before returning) packs long-lived 
 segments so temporary compiler segments empty completely and return to the OS.
 """
 import _signal  # type: ignore[import-not-found]
+import atexit
+import os
 import threading
 import types
 import typing as ta
+import weakref
 
 from . import _rt
+from .utils import dataclasses as _dc
 
 
 T = ta.TypeVar('T')
@@ -62,34 +66,190 @@ def restore_signal_mask(old_mask: ta.Any) -> None:
         _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
 
 
-def run_on_clean_heap(fn: ta.Callable[[], T]) -> T:
-    """Run `fn()` on a fresh short-lived thread with a virgin mimalloc GC heap, blocking signals and JIT hooks."""
+_CLEAN_LOCK = threading.Lock()
+_CLEAN_CALL_LOCK = threading.Lock()
+_CLEAN_THREAD: threading.Thread | None = None
+_CLEAN_TID: int = -1
+_CLEAN_REQ_EV = threading.Event()
+_CLEAN_DONE_EV = threading.Event()
+_CLEAN_STOP = False
+_CLEAN_FN: ta.Callable[..., ta.Any] | None = None
+_CLEAN_ARGS: tuple[ta.Any, ...] = ()
+_CLEAN_RES: ta.Any = None
+_CLEAN_ERR: BaseException | None = None
+_CLEAN_ATEXIT_REGISTERED = False
+_THREAD_CHANGE_HOOK: ta.Callable[[], None] | None = None
 
-    box: list[T] = []
-    err: list[BaseException] = []
 
-    def target() -> None:
-        block_async_signals()
-        _rt.set_thread_disabled(True)
-        try:
-            box.append(fn())
-        except BaseException as e:  # noqa: BLE001
-            err.append(e)
-        finally:
-            _rt.set_thread_disabled(False)
+def set_clean_thread_change_hook(hook: ta.Callable[[], None] | None) -> None:
+    """Register a callback invoked whenever the persistent clean-heap thread starts or stops."""
 
-    t = threading.Thread(target=target, name='paal-pool', daemon=True)
-    # Block async signals across `t.start()` so `paal-pool` inherits the blocked mask from birth via `pthread_create`,
-    # leaving zero window where it can accept a signal even if invoked from a thread with unblocked signals.
-    old_mask = block_async_signals()
+    global _THREAD_CHANGE_HOOK
+    _THREAD_CHANGE_HOOK = hook
+
+
+def clean_heap_threads() -> int:
+    """Number of currently live persistent clean-heap threads (0 or 1)."""
+
+    t = _CLEAN_THREAD
+    return 1 if (t is not None and t.is_alive()) else 0
+
+
+def _clean_worker(ready: threading.Event) -> None:
+    global _CLEAN_TID, _CLEAN_FN, _CLEAN_ARGS, _CLEAN_RES, _CLEAN_ERR
+    _rt.set_thread_disabled(True)
+    block_async_signals()
+    _CLEAN_TID = threading.get_ident()
+    ready.set()
     try:
-        t.start()
+        while True:
+            _CLEAN_REQ_EV.wait()
+            _CLEAN_REQ_EV.clear()
+            if _CLEAN_STOP:
+                break
+            fn = _CLEAN_FN
+            args = _CLEAN_ARGS
+            _CLEAN_FN = None
+            _CLEAN_ARGS = ()
+            if fn is None:
+                continue
+            try:
+                _CLEAN_RES = fn(*args) if args else fn()
+                _CLEAN_ERR = None
+            except BaseException as e:  # noqa: BLE001
+                _CLEAN_RES = None
+                _CLEAN_ERR = e
+            finally:
+                # Drop local strong references before sleeping on `_CLEAN_REQ_EV.wait()` so callers' weakref/lifetime
+                # tests never see objects pinned in `paal-pool`'s frame.
+                fn = None
+                args = ()
+                _CLEAN_DONE_EV.set()
     finally:
-        restore_signal_mask(old_mask)
-    t.join()
-    if err:
-        raise err[0]
-    return box[0]
+        _CLEAN_TID = -1
+        _rt.set_thread_disabled(False)
+
+
+def _ensure_clean_thread() -> None:
+    global _CLEAN_THREAD, _CLEAN_STOP, _CLEAN_ATEXIT_REGISTERED
+    started = False
+    with _CLEAN_LOCK:
+        if _CLEAN_THREAD is not None and _CLEAN_THREAD.is_alive():
+            return
+        _CLEAN_STOP = False
+        _CLEAN_REQ_EV.clear()
+        _CLEAN_DONE_EV.clear()
+        if _rt.is_installed():
+            _rt.disable_code(_clean_worker.__code__)
+        ready = threading.Event()
+        t = threading.Thread(target=_clean_worker, args=(ready,), name='paal-pool', daemon=True)
+        old_mask = block_async_signals()
+        try:
+            t.start()
+        finally:
+            restore_signal_mask(old_mask)
+        ready.wait(timeout=5.0)
+        _CLEAN_THREAD = t
+        started = True
+        if not _CLEAN_ATEXIT_REGISTERED:
+            _CLEAN_ATEXIT_REGISTERED = True
+            atexit.register(_shutdown_clean_at_exit)
+
+    if started and (hook := _THREAD_CHANGE_HOOK) is not None:
+        hook()
+
+
+def _shutdown_clean_at_exit() -> None:
+    try:
+        shutdown_clean_heap()
+    except Exception:  # noqa: BLE001, S110
+        pass
+
+
+def shutdown_clean_heap() -> None:
+    """Stop the persistent clean-heap thread cleanly (called on `JitRuntime.shutdown()` and interpreter exit)."""
+
+    global _CLEAN_THREAD, _CLEAN_STOP
+    stopped = False
+    with _CLEAN_CALL_LOCK:
+        with _CLEAN_LOCK:
+            t = _CLEAN_THREAD
+            if t is None or not t.is_alive():
+                _CLEAN_THREAD = None
+                return
+            _CLEAN_STOP = True
+            _CLEAN_REQ_EV.set()
+        t.join(timeout=5.0)
+        with _CLEAN_LOCK:
+            _CLEAN_THREAD = None
+            _CLEAN_STOP = False
+        stopped = True
+
+    if stopped and (hook := _THREAD_CHANGE_HOOK) is not None:
+        hook()
+
+
+def run_on_clean_heap(fn: ta.Callable[..., T], *args: ta.Any) -> T:
+    """
+    Run `fn(*args)` on the dedicated persistent clean-heap thread (`paal-pool`) so long-lived JIT metadata packs
+    densely into shared mimalloc segments instead of pinning sparse 4 MB temporary compiler segments. Re-entrant safe.
+    """
+
+    if threading.get_ident() == _CLEAN_TID:
+        return fn(*args) if args else fn()
+
+    global _CLEAN_FN, _CLEAN_ARGS, _CLEAN_RES, _CLEAN_ERR
+    with _CLEAN_CALL_LOCK:
+        _ensure_clean_thread()
+        _CLEAN_DONE_EV.clear()
+        _CLEAN_FN = fn
+        _CLEAN_ARGS = args
+        _CLEAN_REQ_EV.set()
+        _CLEAN_DONE_EV.wait()
+        err = _CLEAN_ERR
+        res = _CLEAN_RES
+        _CLEAN_RES = None
+        _CLEAN_ERR = None
+        if err is not None:
+            raise err
+        return ta.cast('T', res)
+
+
+def clean_weakref(
+        obj: T,
+        callback: ta.Callable[[weakref.ref[T]], ta.Any] | None = None,
+) -> weakref.ref[T]:
+    """Allocate a `weakref.ref` on the dense clean heap."""
+
+    if callback is None:
+        return run_on_clean_heap(weakref.ref, obj)
+    return run_on_clean_heap(weakref.ref, obj, callback)
+
+
+_dc.set_clean_alloc(run_on_clean_heap)
+
+
+def _reset_after_fork() -> None:
+    global _CLEAN_LOCK, _CLEAN_CALL_LOCK, _CLEAN_THREAD, _CLEAN_TID, _CLEAN_REQ_EV, _CLEAN_DONE_EV
+    global _CLEAN_STOP, _CLEAN_FN, _CLEAN_ARGS, _CLEAN_RES, _CLEAN_ERR, _REFILL_LOCK
+    _CLEAN_LOCK = threading.Lock()
+    _CLEAN_CALL_LOCK = threading.Lock()
+    _CLEAN_THREAD = None
+    _CLEAN_TID = -1
+    _CLEAN_REQ_EV = threading.Event()
+    _CLEAN_DONE_EV = threading.Event()
+    _CLEAN_STOP = False
+    _CLEAN_FN = None
+    _CLEAN_ARGS = ()
+    _CLEAN_RES = None
+    _CLEAN_ERR = None
+    _REFILL_LOCK = threading.Lock()
+    for p in _POOLS:
+        p._lock = threading.Lock()  # noqa: SLF001
+
+
+if hasattr(os, 'register_at_fork'):
+    os.register_at_fork(after_in_child=_reset_after_fork)
 
 
 _REFILL_LOCK = threading.Lock()
