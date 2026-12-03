@@ -4,17 +4,27 @@ requires = [
 ]
 build-backend = 'setuptools.build_meta'
 
+
 [project]
 name = 'paal'
-dynamic = [
-    'version',
-]
+
+version = '0.0.1'
+
+requires-python = '==3.15.2'  # free-threaded only; the pin's source of truth is PAAL_PY_VERSION in paal/_rt/python.hh
+
 authors = [
     {name = 'wrmsr'},
 ]
-urls = {source = 'https://github.com/wrmsr/paal'}
+urls = {
+    source = 'https://github.com/wrmsr/paal',
+}
+
 license = 'BSD-3-Clause'
+
 readme = 'README.md'
+
+description = 'paal'
+
 classifiers = [
     'Development Status :: 2 - Pre-Alpha',
     'Intended Audience :: Developers',
@@ -23,10 +33,10 @@ classifiers = [
     'Programming Language :: Python :: 3',
     'Programming Language :: Python :: 3.15',
 ]
-description = 'paal'
 
-[tool.setuptools.dynamic]
-version = {attr = 'paal.__about__.__version__'}
+
+##
+# setuptools
 
 [tool.setuptools]
 include-package-data = false
@@ -71,6 +81,9 @@ namespaces = false
     'conftest.py',
 ]
 
+
+##
+# pytest
 
 [tool.pytest.ini_options]
 addopts = [

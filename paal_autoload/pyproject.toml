@@ -1,0 +1,27 @@
+[build-system]
+requires = [
+    'setuptools',
+]
+build-backend = 'setuptools.build_meta'
+
+
+[project]
+name = 'paal-autoload'
+
+version = '0.0.1'
+
+dependencies = ['paal==0.0.1']
+
+authors = [
+    {name = 'wrmsr'},
+]
+urls = {
+    source = 'https://github.com/wrmsr/paal',
+}
+
+
+##
+# setuptools
+
+[tool.setuptools]
+py-modules = ['_paal_autoload']
