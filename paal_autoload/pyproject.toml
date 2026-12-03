@@ -18,10 +18,3 @@ authors = [
 urls = {
     source = 'https://github.com/wrmsr/paal',
 }
-
-
-##
-# setuptools
-
-[tool.setuptools]
-py-modules = ['_paal_autoload']
