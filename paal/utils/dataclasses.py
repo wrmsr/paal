@@ -460,23 +460,128 @@ class _ClassProcessor:
             overwrite_error=True,
         )
 
-    def _hash_add(
+    def _repr_fn(
             self,
-            fields: ta.Sequence[Field],
+            field_list: ta.Sequence[Field],
             func_builder: _FuncBuilder,
     ) -> None:
-        flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
+        flds = [f for f in field_list if f.repr]
         func_builder.add_fn(
-            '__hash__',
+            '__repr__',
             ('self',),
-            ['        return hash(())'] if not flds else
+            ['        return f"{self.__class__.__qualname__}()"'] if not flds else
             [
-                '        return hash((',
-                *[f'            self.{f.name},' for f in flds],
-                '        ))',
+                '        return (',
+                '            f"{self.__class__.__qualname__}("',
+                *[
+                    f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
+                    for i, f in enumerate(flds)
+                ],
+                '            ")"',
+                '        )',
             ],
-            unconditional_add=True,
+            locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
+            decorator='@__dataclasses_recursive_repr()',
         )
+
+    def _eq_fn(
+            self,
+            field_list: ta.Sequence[Field],
+            func_builder: _FuncBuilder,
+    ) -> None:
+        # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
+        cmp_fields = [f for f in field_list if f.compare]
+        if not cmp_fields:
+            field_comparisons = ['            return True']
+        else:
+            field_comparisons = [
+                '            return (',
+                *[
+                    f'                self.{f.name} == other.{f.name}{" and" if i < len(cmp_fields) - 1 else ""}'
+                    for i, f in enumerate(cmp_fields)
+                ],
+                '            )',
+            ]
+        func_builder.add_fn(
+            '__eq__',
+            ('self', 'other'),
+            [
+                '        if self is other:',
+                '            return True',
+                '        if other.__class__ is self.__class__:',
+                *field_comparisons,
+                '        return NotImplemented',
+            ],
+        )
+
+    def _order_fns(
+            self,
+            field_list: ta.Sequence[Field],
+            func_builder: _FuncBuilder,
+    ) -> None:
+        # Create and set the ordering methods.
+        flds = [f for f in field_list if f.compare]
+        self_tuple = [f'                self.{f.name},' for f in flds]
+        other_tuple = [f'                other.{f.name},' for f in flds]
+        for name, op in [
+            ('__lt__', '<'),
+            ('__le__', '<='),
+            ('__gt__', '>'),
+            ('__ge__', '>='),
+        ]:
+            if not flds:
+                order_lines = [f'            return () {op} ()']
+            else:
+                order_lines = [
+                    '            return (',
+                    *self_tuple,
+                    f'            ) {op} (',
+                    *other_tuple,
+                    '            )',
+                ]
+            # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is
+            # the string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
+            func_builder.add_fn(
+                name,
+                ('self', 'other'),
+                [
+                    '        if other.__class__ is self.__class__:',
+                    *order_lines,
+                    '        return NotImplemented',
+                ],
+                overwrite_error='Consider using functools.total_ordering',
+            )
+
+    def _handle_hash(
+            self,
+            field_list: ta.Sequence[Field],
+            func_builder: _FuncBuilder,
+            has_explicit_hash: bool,
+    ) -> None:
+        # Decide if/how we're going to create a hash function.
+        hash_action = _hash_action[
+            bool(self._params.unsafe_hash),
+            bool(self._params.eq),
+            bool(self._params.frozen),
+            has_explicit_hash,
+        ]
+        if hash_action:
+            if hash_action is _hash_add:
+                flds = [f for f in field_list if (f.compare if f.hash is None else f.hash)]
+                func_builder.add_fn(
+                    '__hash__',
+                    ('self',),
+                    ['        return hash(())'] if not flds else
+                    [
+                        '        return hash((',
+                        *[f'            self.{f.name},' for f in flds],
+                        '        ))',
+                    ],
+                    unconditional_add=True,
+                )
+                self._cls.__hash__ = None  # type: ignore
+            else:
+                self._cls.__hash__ = hash_action(self._cls, field_list, func_builder)  # type: ignore
 
     def _check_frozen(self) -> None:
         # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
@@ -630,101 +735,22 @@ class _ClassProcessor:
         ]
 
         if self._params.repr:
-            flds = [f for f in field_list if f.repr]
-            func_builder.add_fn(
-                '__repr__',
-                ('self',),
-                ['        return f"{self.__class__.__qualname__}()"'] if not flds else
-                [
-                    '        return (',
-                    '            f"{self.__class__.__qualname__}("',
-                    *[
-                        f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
-                        for i, f in enumerate(flds)
-                    ],
-                    '            ")"',
-                    '        )',
-                ],
-                locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
-                decorator='@__dataclasses_recursive_repr()',
-            )
+            self._repr_fn(field_list, func_builder)
 
         if self._params.eq:
-            # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-            cmp_fields = [f for f in field_list if f.compare]
-            if not cmp_fields:
-                field_comparisons = ['            return True']
-            else:
-                field_comparisons = [
-                    '            return (',
-                    *[
-                        f'                self.{f.name} == other.{f.name}{" and" if i < len(cmp_fields) - 1 else ""}'
-                        for i, f in enumerate(cmp_fields)
-                    ],
-                    '            )',
-                ]
-            func_builder.add_fn(
-                '__eq__',
-                ('self', 'other'),
-                [
-                    '        if self is other:',
-                    '            return True',
-                    '        if other.__class__ is self.__class__:',
-                    *field_comparisons,
-                    '        return NotImplemented',
-                ],
-            )
+            self._eq_fn(field_list, func_builder)
 
         if self._params.order:
-            # Create and set the ordering methods.
-            flds = [f for f in field_list if f.compare]
-            self_tuple = [f'                self.{f.name},' for f in flds]
-            other_tuple = [f'                other.{f.name},' for f in flds]
-            for name, op in [
-                ('__lt__', '<'),
-                ('__le__', '<='),
-                ('__gt__', '>'),
-                ('__ge__', '>='),
-            ]:
-                if not flds:
-                    order_lines = [f'            return () {op} ()']
-                else:
-                    order_lines = [
-                        '            return (',
-                        *self_tuple,
-                        f'            ) {op} (',
-                        *other_tuple,
-                        '            )',
-                    ]
-                # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is
-                # the string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
-                func_builder.add_fn(
-                    name,
-                    ('self', 'other'),
-                    [
-                        '        if other.__class__ is self.__class__:',
-                        *order_lines,
-                        '        return NotImplemented',
-                    ],
-                    overwrite_error='Consider using functools.total_ordering',
-                )
+            self._order_fns(field_list, func_builder)
 
         if self._params.frozen:
             self._frozen_set_del_attr(field_list, func_builder)
 
-        # Decide if/how we're going to create a hash function.
-        hash_action = _hash_action[
-            bool(self._params.unsafe_hash),
-            bool(self._params.eq),
-            bool(self._params.frozen),
+        self._handle_hash(
+            field_list,
+            func_builder,
             has_explicit_hash,
-        ]
-        if hash_action:
-            if hash_action is _hash_add:
-                self._hash_add(field_list, func_builder)
-                cls.__hash__ = None  # type: ignore
-            else:
-                cls.__hash__ = hash_action(cls, field_list, func_builder)  # type: ignore
+        )
 
         # Generate the methods and add them to the class. This needs to be done before the __doc__ logic below, since
         # inspect will look at the __init__ signature.
