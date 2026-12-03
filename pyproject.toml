@@ -6,14 +6,15 @@ build-backend = 'setuptools.build_meta'
 
 [project]
 name = 'paal'
+dynamic = [
+    'version',
+]
 authors = [
     {name = 'wrmsr'},
 ]
 urls = {source = 'https://github.com/wrmsr/paal'}
 license = 'BSD-3-Clause'
 readme = 'README.md'
-requires-python = '==3.15.2'  # free-threaded only; the pin's source of truth is PAAL_PY_VERSION in paal/_rt/python.hh
-version = '0.0.1'
 classifiers = [
     'Development Status :: 2 - Pre-Alpha',
     'Intended Audience :: Developers',
@@ -23,6 +24,9 @@ classifiers = [
     'Programming Language :: Python :: 3.15',
 ]
 description = 'paal'
+
+[tool.setuptools.dynamic]
+version = {attr = 'paal.__about__.__version__'}
 
 [tool.setuptools]
 include-package-data = false
@@ -308,5 +312,5 @@ ignore = [
 ]
 
 per-file-ignores = [
-    "__init__.py: F401",
+    '__init__.py: F401',
 ]

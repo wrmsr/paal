@@ -1,3 +1,19 @@
+import platform as _platform
+import sys as _sys
+
+from .__about__ import __python_version__
+
+
+if _sys.version_info[:3] != __python_version__:
+    raise ImportError(f'paal requires exactly Python version {__python_version__}, got version {_sys.version_info[:3]}')
+
+if _platform.python_implementation() != 'CPython':
+    raise ImportError(f'paal requires CPython, got {_platform.python_implementation()}')
+
+
+##
+
+
 from .api import (
     disable_code,
     enqueue_compile_request,

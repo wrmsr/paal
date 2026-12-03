@@ -111,11 +111,14 @@ CLANG_TIDY?=clang-tidy
 .PHONY: clang-tidy
 clang-tidy: venv
 	set -euo pipefail ; \
+	\
 	PY_INC="$$(${PYTHON} -c "import sysconfig; p = sysconfig.get_paths(); print(f'-I{p[\"include\"]} -I{p[\"platinclude\"]}')")" ; \
+	\
 	EXTRA_FLAGS="" ; \
 	if [ "$$(uname -s)" = "Darwin" ] ; then \
 		EXTRA_FLAGS="-isysroot $$(xcrun --show-sdk-path)" ; \
 	fi ; \
+	\
 	${CLANG_TIDY} \
 		--header-filter='paal/_rt/' \
 		paal/_rt/*.cc \
