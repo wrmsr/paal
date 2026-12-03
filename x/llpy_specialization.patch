@@ -1,0 +1,1226 @@
+diff --git a/paal/hir/ir/ops.py b/paal/hir/ir/ops.py
+index a53a570..383eaf2 100644
+--- a/paal/hir/ir/ops.py
++++ b/paal/hir/ir/ops.py
+@@ -759,13 +759,21 @@ class FloatAbs(Op):
+ 
+ @dc.dataclass(eq=False, kw_only=True)
+ class Ord(Op):
+-    """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss."""
++    """
++    Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss. `kind`: which
++    of the two `args[0]` is exactly, where the graph has it (a guard before, how the value was made) - the code then
++    does not look.
++    """
+ 
++    kind: type | None = None
+     rep: Rep | None = Rep.INT
+ 
+     ARG_REPS = (Rep.REF,)
+     LEAVES = True
+ 
++    def attrs(self) -> str:
++        return self.kind.__name__ if self.kind is not None else ''
++
+ 
+ @dc.dataclass(eq=False, kw_only=True)
+ class Chr(Op):
+diff --git a/paal/hir/lowering/builtins.py b/paal/hir/lowering/builtins.py
+index c847322..42bbdd9 100644
+--- a/paal/hir/lowering/builtins.py
++++ b/paal/hir/lowering/builtins.py
+@@ -123,6 +123,24 @@ _LONG = _rt.get_long_layout()
+ _LL = _rt.get_ll_layout()
+ 
+ 
++# A switch for one measurement (`x/hirvary.py ... was=paal.hir.lowering.builtins:SITE_TYPES=False now=`), taken out
++# after it: whether an inlined helper is told what the graph knows of the types of the objects it is handed.
++SITE_TYPES = True
++
++
++def _exact(**types: type | None) -> dict[str, type] | None:
++    """
++    `emit_inline`'s `exact`: the helper's parameters whose objects are exactly of a type the graph has established -
++    by the instruction's own contract (`DictItem`: a dict, or a frozendict where `frozen`) or by what a pass wrote on
++    it (`Ord.kind`). The helper is then compiled knowing it: its own look at `ob_type`, and whatever only another
++    type would need, is not emitted.
++    """
++
++    if not SITE_TYPES:
++        return None
++    return {name: cls for name, cls in types.items() if cls is not None} or None
++
++
+ def _deque_len_call(e: Emitter, obj: MirValue) -> MirValue:
+     b = e.b
+     seq_methods = b.load(MirConst(id(collections.deque) + _LL['type_as_sequence_offset']), ty=Ty.L)
+@@ -710,12 +728,15 @@ def _inline_dict_hash(
+ 
+ def _emit_dict_probe0_ref(
+         e: Emitter,
++        dict_cls: type,
+         dict_obj: MirValue,
+         key_obj: MirValue,
+         h: MirValue,
+         is_str: bool,
+         is_int: bool,
+ ) -> MirValue:
++    """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
++
+     if is_str:
+         return check.not_none(emit_inline(
+             _ll_dict_probe0_str_inline,
+@@ -729,6 +750,7 @@ def _emit_dict_probe0_ref(
+             ],
+             arch=e.arch,
+             label_prefix=e.cont(),
++            exact=_exact(dict_obj=dict_cls),
+         ))
+ 
+     return check.not_none(emit_inline(
+@@ -744,17 +766,21 @@ def _emit_dict_probe0_ref(
+         ],
+         arch=e.arch,
+         label_prefix=e.cont(),
++        exact=_exact(dict_obj=dict_cls),
+     ))
+ 
+ 
+ def _emit_dict_probe0_contains(
+         e: Emitter,
++        dict_cls: type,
+         dict_obj: MirValue,
+         key_obj: MirValue,
+         h: MirValue,
+         is_str: bool,
+         is_int: bool,
+ ) -> MirValue:
++    """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
++
+     if is_str:
+         return check.not_none(emit_inline(
+             _ll_dict_probe0_contains_str_inline,
+@@ -768,6 +794,7 @@ def _emit_dict_probe0_contains(
+             ],
+             arch=e.arch,
+             label_prefix=e.cont(),
++            exact=_exact(dict_obj=dict_cls),
+         ))
+ 
+     return check.not_none(emit_inline(
+@@ -783,6 +810,7 @@ def _emit_dict_probe0_contains(
+         ],
+         arch=e.arch,
+         label_prefix=e.cont(),
++        exact=_exact(dict_obj=dict_cls),
+     ))
+ 
+ 
+@@ -796,7 +824,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
+ 
+     if op.landing is not None:
+         if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+-            fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
++            fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
+             fast_sr = b.sr_steal(fast)
+             fast_blk = check.not_none(b.cur_block).label
+             not_hit, slow, absent, done = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True), e.cont()
+@@ -858,7 +886,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
+         return b.sr_steal(item)
+ 
+     if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+-        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
++        fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
+         fast_sr = b.sr_steal(fast)
+         fast_blk = check.not_none(b.cur_block).label
+         done, slow = e.cont(), e.cont(cold=True)
+@@ -918,7 +946,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
+     kh = _const_key_hash(e, op.args[1])
+ 
+     if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
+-        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
++        fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
+         fast_sr = b.sr_steal(fast)
+         fast_blk = check.not_none(b.cur_block).label
+         not_hit, miss, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+@@ -1162,7 +1190,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
+     elif op.kind in (dict, frozendict):
+         kh = _const_key_hash(e, needle_v)
+         if e.inline_fast and (ih := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None:
+-            fast_rc = _emit_dict_probe0_contains(e, haystack, needle, *ih)
++            fast_rc = _emit_dict_probe0_contains(e, check.not_none(op.kind), haystack, needle, *ih)
+             fast_blk = check.not_none(b.cur_block).label
+             done, slow = e.cont(), e.cont(cold=True)
+             b.jnz(b.cmp('csgew', fast_rc, 0, ty=Ty.W), done, slow)
+@@ -1863,6 +1891,7 @@ def _ord(e: Emitter, op: Ord) -> MirValue | None:
+         [(e.obj(op.args[0]), _LL_MTYPES['ptr'])],
+         arch=e.arch,
+         label_prefix=e.cont(),
++        exact=_exact(obj=op.kind),
+     ))
+     e.must(b.cmp('csgel', ch, 0, ty=Ty.W), check.not_none(op.state))
+     return ch
+diff --git a/paal/hir/passes/guards.py b/paal/hir/passes/guards.py
+index dd37422..d4ea67d 100644
+--- a/paal/hir/passes/guards.py
++++ b/paal/hir/passes/guards.py
+@@ -559,6 +559,12 @@ class EliminateGuards(Pass):
+                         if kt in (str, int):
+                             op.key_type = kt
+ 
++                elif isinstance(op, Ord) and op.kind is None:
++                    oarg = _strip_dup(op.args[0])
++                    ot = oarg.type if oarg.type in (str, bytes) else seen_imm_cls.get(oarg)
++                    if ot in (str, bytes):
++                        op.kind = ot
++
+                 kept.append(op)
+ 
+             b.ops = kept
+diff --git a/paal/hir/tests/test_site_types.py b/paal/hir/tests/test_site_types.py
+new file mode 100644
+index 0000000..4287b03
+--- /dev/null
++++ b/paal/hir/tests/test_site_types.py
+@@ -0,0 +1,174 @@
++# ruff: noqa: ANN001, ANN201, ANN202, S101
++"""
++What the graph has established of an object's type reaches the `paal/llpy` helper inlined for it (docs/102): the
++helper is compiled for that type (`emit_inline`'s `exact`), and its own look at `ob_type` is not in the code.
++
++ - a dict's inlined lookup (`d[k]`, `d.get(k)`, `k in d`) is told whether it is a `dict` or a `frozendict` - the
++   instruction's contract (`DictItem.frozen`, `Contains.kind`);
++ - `ord(c)` is told whether `c` is a `str` or a `bytes` where a guard or the value's making says so (`Ord.kind`,
++   written by the guard pass), and looks where nothing does.
++
++What the code does is the interpreter's either way, on the types it was compiled for and on the ones it was not.
++"""
++import typing as ta
++
++import pytest
++
++from ...llpy.builtins import ord_fast_inline
++from ...llpy.mappings import dict_probe0_contains_gen_inline
++from ...llpy.mappings import dict_probe0_contains_str_inline
++from ...llpy.mappings import dict_probe0_gen_inline
++from ...llpy.mappings import dict_probe0_str_inline
++from ..lowering import builtins as lowering_builtins
++from ..testing import check
++from ..testing import drive
++from ..testing import graph_of
++from ..testing import hir_session
++
++
++##
++
++
++_DICT_SRC = """
++def item(d, k):
++    return d[k]
++
++def item_or(d, k):
++    try:
++        return d[k]
++    except KeyError:
++        return -1
++
++def get(d, k):
++    return d.get(k)
++
++def has(d, k):
++    return k in d
++
++def has_not(d, k):
++    return k not in d
++"""
++
++_PROBES = (
++    dict_probe0_str_inline,
++    dict_probe0_gen_inline,
++    dict_probe0_contains_str_inline,
++    dict_probe0_contains_gen_inline,
++)
++
++
++class _SubDict(dict):
++    def __getitem__(self, k):
++        return ('sub', k)
++
++    def get(self, k, default=None):
++        return ('subget', k)
++
++    def __contains__(self, k):
++        return True
++
++
++def _fresh(src: str) -> dict[str, ta.Any]:
++    # (code of its own: a code object's profile and compiled code are shared by everything that runs it)
++    ns: dict[str, ta.Any] = {}
++    exec(compile(src, '<site_types>', 'exec'), ns)  # noqa: S102
++    return ns
++
++
++def _told(monkeypatch: pytest.MonkeyPatch) -> list[tuple[ta.Any, ta.Any]]:
++    """Every `emit_inline` of the lowering's from here on, as (helper, `exact`)."""
++
++    seen: list[tuple[ta.Any, ta.Any]] = []
++    emit = lowering_builtins.emit_inline
++
++    def recording(fn, *args, **kwargs):
++        seen.append((fn, kwargs.get('exact')))
++        return emit(fn, *args, **kwargs)
++
++    monkeypatch.setattr(lowering_builtins, 'emit_inline', recording)
++    return seen
++
++
++@pytest.mark.parametrize('cls', [dict, frozendict])
++@pytest.mark.parametrize('key', ['str', 'int'])
++def test_a_dict_lookup_inlined_is_compiled_for_the_dict_it_is(cls, key, monkeypatch) -> None:
++    keys: list[ta.Any] = ['alpha', 'beta', 'gamma'] if key == 'str' else [1, 20, 300]
++    absent: ta.Any = 'zeta' if key == 'str' else 77
++    plain = {k: [k] for k in keys}
++    mine, other = cls(plain), (frozendict if cls is dict else dict)(plain)
++    typical = [(mine, k) for k in keys]
++    others = [
++        (other, keys[0]),  # the other of the two: the guard's to refuse, never the helper's to find out
++        (other, absent),
++        (mine, absent),
++        (_SubDict(plain), keys[0]),
++        (cls(), keys[0]),
++        (mine, (1, 2)),
++        (mine, 2.5),
++        ([1, 2, 3], 1),
++    ]
++
++    # what the helpers are told, at the lowering
++    seen = _told(monkeypatch)
++    ns = _fresh(_DICT_SRC)
++    with hir_session():
++        for name in ('item', 'item_or', 'get', 'has', 'has_not'):
++            drive(ns[name], typical)
++            ops = [ln for ln in graph_of(ns[name]).splitlines() if 'Dict' in ln or 'Contains' in ln]
++            assert len(ops) == 1 and (('frozen' in ops[0]) == (cls is frozendict)), (name, ops)
++
++    probes = [(fn.__name__, exact) for fn, exact in seen if fn in _PROBES]
++    assert {exact['dict_obj'] for _, exact in probes if exact} >= {cls}
++    assert all(exact is not None and exact['dict_obj'] in (dict, frozendict) for _, exact in probes), probes
++    want_fns = {'dict_probe0_str_inline', 'dict_probe0_contains_str_inline'} if key == 'str' else \
++        {'dict_probe0_gen_inline', 'dict_probe0_contains_gen_inline'}
++    assert {name for name, exact in probes if exact == {'dict_obj': cls}} >= want_fns, probes
++    monkeypatch.undo()
++
++    # ... and what the code so made does
++    ns = _fresh(_DICT_SRC)
++    for name in ('item', 'item_or', 'get', 'has', 'has_not'):
++        check(ns[name], typical, others)
++
++
++_ORD_SRC = """
++def of_item(s, i):
++    c = s[i]
++    return ord(c) + 1
++
++def after_guard(c):
++    n = len(c)
++    if c == 'a' or c == b'a':
++        return -1
++    return ord(c) + n
++
++def unknown(c):
++    return ord(c) + 1
++"""
++
++
++def test_ord_is_compiled_for_the_type_the_graph_has(monkeypatch) -> None:
++    seen = _told(monkeypatch)
++    ns = _fresh(_ORD_SRC)
++    with hir_session():
++        drive(ns['of_item'], [('hello', 1), ('world', 2)])
++        drive(ns['after_guard'], [('b',), ('c',)])
++        drive(ns['unknown'], [('b',), ('c',)])
++        for name, kind in (('of_item', 'Ord str'), ('after_guard', 'Ord str'), ('unknown', 'Ord v')):
++            assert [ln for ln in graph_of(ns[name]).splitlines() if kind in ln], (name, graph_of(ns[name]))
++
++    ords = [exact for fn, exact in seen if fn is ord_fast_inline]
++    assert ords.count({'obj': str}) >= 2 and None in ords, ords  # (told twice; not told where nothing says)
++    monkeypatch.undo()
++
++    ns = _fresh(_ORD_SRC)
++    check(ns['of_item'], [('hello', 1), ('world', 2)], [('héllo', 1), ('世界', 0), ('', 0), (b'ab', 0)])
++    check(ns['after_guard'], [('b',), ('c',)], [(b'b',), ('',), ('bc',), ('\U0001f600',), (7,), ('a',)])
++    check(ns['unknown'], [('b',), ('c',)], [(b'b',), ('',), ('bc',), (b'bc',), (7,)])
++
++    ns = _fresh(_ORD_SRC)
++    with hir_session():
++        drive(ns['after_guard'], [(b'b',), (b'c',)])
++        assert [ln for ln in graph_of(ns['after_guard']).splitlines() if 'Ord bytes' in ln], graph_of(ns['after_guard'])
++    ns = _fresh(_ORD_SRC)
++    check(ns['after_guard'], [(b'b',), (b'c',)], [('b',), (b'',), (b'bc',), (7,), (b'a',)])
+diff --git a/paal/llpy/compiler.py b/paal/llpy/compiler.py
+index 68e22cf..27ca995 100644
+--- a/paal/llpy/compiler.py
++++ b/paal/llpy/compiler.py
+@@ -16,6 +16,7 @@ import types
+ import typing as ta
+ 
+ from .. import _rt
++from ..cpy.layout import object_layout
+ from ..cpy.ops import Decref
+ from ..cpy.ops import Incref
+ from ..cpy.ops import SrAsObjBorrow
+@@ -228,6 +229,30 @@ def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
+     return addr
+ 
+ 
++##
++# What an inline site says of the objects it passes (`emit_inline`'s `exact`)
++
++
++_OB_TYPE_OFFSET = object_layout().ob_type_offset
++_TPFLAGS_IMMUTABLETYPE = 1 << 8
++_TPFLAGS_HEAPTYPE = 1 << 9
++
++
++def exact_type_addr(cls: type) -> int:
++    """
++    What `ob_type` holds in an object that is exactly a `cls`, for the classes it can be said of once and for all: the
++    interpreter's own static types. No object of one becomes anything else (`__class__` is refused) and the type lives
++    as long as the process, so its address is a constant of the code. Not a heap type (a class statement's, a
++    namedtuple's: `__class__` may be assigned), and not a module (the one static type whose objects may change class).
++    """
++
++    check.isinstance(cls, type)
++    flags = cls.__flags__
++    if (flags & _TPFLAGS_HEAPTYPE) or not (flags & _TPFLAGS_IMMUTABLETYPE) or issubclass(cls, types.ModuleType):
++        raise TypeError(f'not a type an object is exactly of for good: {cls!r}')
++    return id(cls)
++
++
+ ##
+ # Typed IR value wrapper & helpers
+ 
+@@ -371,6 +396,9 @@ class _Compiler:
+         self._fns: list[_FnCtx] = []
+         self._cold_depth = 0
+         self._ast_cache: dict[types.FunctionType, ast.FunctionDef] = {}
++        # the objects the inline site vouched for: the MIR value that points at one -> its type's address. By the
++        # value, not the name: it is the same object under a cast, another name, a helper's parameter.
++        self._exact: dict[Value, int] = {}
+ 
+     def _fdef(self, fn: types.FunctionType) -> ast.FunctionDef:
+         fd = self._ast_cache.get(fn)
+@@ -624,6 +652,11 @@ class _Compiler:
+                 addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
+                 return Val(addr, _PTR)
+ 
++            if node.attr == 'ob_type' and (tp := self._exact.get(base.v)) is not None:
++                # known at the site: a constant like any other, and the tests on it and their dead arms fold away
++                check.state(fld.offset == _OB_TYPE_OFFSET and fld.mtype is _PTR)
++                return Val(Const(tp), _PTR, tp)
++
+             addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
+             return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op), fld.mtype)
+ 
+@@ -1688,16 +1721,27 @@ class _Compiler:
+             ns: dict[str, ta.Any],
+             args: ta.Sequence[tuple[Value, MType]],
+             spec_keys: set[str],
++            exact: ta.Mapping[str, type] | None = None,
+     ) -> Value | None:
+         ret_mt = self._resolve_mtype(fdef.returns, ns)
+         rt_params = [p for p in fdef.args.args if p.arg not in spec_keys]
+         if len(args) != len(rt_params):
+             raise TypeError(f'{fn.__name__} expects {len(rt_params)} runtime args, got {len(args)}')
+         exit_lbl = self.new_label(f'inl_done_{fn.__name__}')
++        exact_left = dict(exact) if exact else {}
+         for p, (av, amt) in zip(rt_params, args):
+             pmt = self._resolve_mtype(p.annotation, ns)
+             cv = av.value if isinstance(av, Const) else None
+             self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
++            if (cls := exact_left.pop(p.arg, None)) is not None:
++                if pmt is not _PTR and pmt.struct is None:
++                    raise TypeError(f'{fn.__name__}: `exact` is of an object, and {p.arg!r} is a {pmt.name}')
++                tp = exact_type_addr(cls)
++                if self._exact.setdefault(av, tp) != tp:
++                    raise TypeError(f'{fn.__name__}: {p.arg!r} is said to be exactly of two types')
++
++        if exact_left:
++            raise TypeError(f'{fn.__name__} has no runtime parameters {sorted(exact_left)}')
+ 
+         declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
+         ctx = _FnCtx(ret_mt=ret_mt, inline_exit=exit_lbl, inline_returns=[], ns=ns, declared=declared)
+@@ -1774,8 +1818,19 @@ def emit_inline(
+         arch: str | None = None,
+         label_prefix: str = 'inl',
+         stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
++        exact: ta.Mapping[str, type] | None = None,
+ ) -> Value | None:
+-    """Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`."""
++    """
++    Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`.
++
++    What the site knows and the function would otherwise find out as it runs is said here, and the function is
++    compiled for it - tests on it decided, the arms not taken never lowered:
++
++     - `spec`: a parameter's value, a constant (the parameter is not passed). A `Const` among `args` does the same.
++     - `exact`: a parameter's object is exactly of a type - `{'dict_obj': frozendict}` - where the code around the
++       site has seen to it (a guard, how the object was made). Every read of that object's `ob_type` is then the
++       type's address, in the function and in what it inlines. Only for the types `exact_type_addr` takes.
++    """
+ 
+     fn_obj = check.isinstance(fn, types.FunctionType)
+     fdef = _parse_inline_fn(fn_obj)
+@@ -1784,7 +1839,7 @@ def emit_inline(
+         ns.update(spec)
+     a = arch or get_native_target().arch
+     cc = _Compiler(b, syms, arch=a, label_prefix=label_prefix, alloc_block=b.fn.blocks[0], stub_resolver=stub_resolver)
+-    return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set())
++    return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set(), exact)
+ 
+ 
+ @dc.dataclass(frozen=True, slots=True)
+diff --git a/paal/llpy/tests/test_llpy.py b/paal/llpy/tests/test_llpy.py
+index b11aa4d..3a3ddf3 100644
+--- a/paal/llpy/tests/test_llpy.py
++++ b/paal/llpy/tests/test_llpy.py
+@@ -16,6 +16,8 @@ from ..ints import i64_bit_count
+ from ..ints import i64_bit_length
+ from ..layouts import LL
+ from ..layouts import OBJ
++from ..layouts import PyList
++from ..layouts import PyObj
+ from ..layouts import PyTuple
+ from ..stubs import ensure_loaded
+ from ..types import atomic_load_ptr_acquire
+@@ -25,7 +27,9 @@ from ..types import casb
+ from ..types import i32
+ from ..types import i64
+ from ..types import incref
++from ..types import load_ptr
+ from ..types import mir_fn
++from ..types import mir_inline
+ from ..types import mutex_trylock
+ from ..types import mutex_unlock
+ from ..types import ptr
+@@ -35,6 +39,30 @@ from ..types import unlikely
+ 
+ 
+ _NULL: int = 0
++_TUPLE_TYPE: int = id(tuple)
++_LIST_TYPE: int = id(list)
++
++
++@mir_inline
++def _type_of(obj: ptr) -> ptr:
++    return PyObj(obj).ob_type
++
++
++@mir_inline
++def _first_of_any(seq: ptr, other: ptr) -> ptr:
++    # One function for every kind of sequence, finding out which it has: its first item, or 1 for a kind it does not
++    # know. `other` is another object: what is said of `seq` is not said of it.
++    tp: ptr = _type_of(seq)
++    alias = PyList(seq)
++    if tp == _TUPLE_TYPE:
++        first: ptr = PyTuple(seq).ob_item[0]
++    elif alias.ob_type == _LIST_TYPE:
++        first = load_ptr(alias.ob_item, 0)
++    else:
++        return ptr(1)
++    if _type_of(other) != _TUPLE_TYPE:
++        return first
++    return other
+ 
+ 
+ @mir_fn
+@@ -696,3 +724,127 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
+     assert issub_rem(SubPlain, (int, Plain)) == 1
+     assert issub_rem(Plain, (int, str)) == 0
+     assert issub_rem(42, int) == -1  # non-type returns -1
++
++
++def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
++    """
++    `emit_inline(..., exact={param: cls})`: the function's reads of that object's `ob_type` - its own, a helper's,
++    through a cast - are the type's address, the tests on it are decided, and the arms for other types are not there.
++    The code answers as the code that looks does.
++    """
++
++    import collections  # noqa: PLC0415
++    import types  # noqa: PLC0415
++    import typing as ta  # noqa: PLC0415
++
++    from ...cpy.pipeline import legalize  # noqa: PLC0415
++    from ...mir.builder import FunctionBuilder  # noqa: PLC0415
++    from ...mir.nodes import Cmp  # noqa: PLC0415
++    from ...mir.nodes import Const  # noqa: PLC0415
++    from ...mir.nodes import Function  # noqa: PLC0415
++    from ...mir.nodes import Load  # noqa: PLC0415
++    from ...mir.nodes import Ty  # noqa: PLC0415
++    from ...targets import get_native_target  # noqa: PLC0415
++    from ..compiler import emit_inline  # noqa: PLC0415
++    from ..compiler import exact_type_addr  # noqa: PLC0415
++    from ..mappings import dict_probe0_str_inline  # noqa: PLC0415
++    from ..types import MTYPES  # noqa: PLC0415
++
++    syms = SymbolTable(_rt.get_helper_addrs())
++    arch = get_native_target().arch
++    p, i, u = MTYPES['ptr'], MTYPES['i64'], MTYPES['u64']
++
++    def run(fn: Function, proto: ta.Any) -> tuple[object, ta.Any]:
++        code = assemble(legalize(fn, syms), arch=arch)
++        mem = _rt.CodeMemory(len(code))
++        mem.write(0, code)
++        mem.make_executable()
++        return mem, proto(mem.addr)
++
++    # The function that looks: two tests of a type, and the loads for them.
++
++    def first_of(exact: dict[str, type] | None) -> Function:
++        b = FunctionBuilder('first_of', ret=Ty.L, params=[(Ty.L, 'seq'), (Ty.L, 'other')])
++        b.block('entry')
++        b.ret(emit_inline(_first_of_any, b, syms, [(b.param('seq'), p), (b.param('other'), p)], exact=exact))
++        return b.fn
++
++    def type_tests(fn: Function) -> int:
++        # (of `seq`'s type: `other`'s is tested against the tuple type too, once, in every version)
++        return sum(
++            isinstance(ins, Cmp) and ins.rhs in (Const(_TUPLE_TYPE), Const(_LIST_TYPE))
++            for blk in fn.blocks for ins in blk.insts
++        ) - 1
++
++    def loads(fn: Function) -> int:
++        return sum(isinstance(ins, Load) for blk in fn.blocks for ins in blk.insts)
++
++    looking = first_of(None)
++    assert (type_tests(looking), loads(looking)) == (2, 6)
++    proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)
++    a, c, d = object(), object(), object()
++    tup, lst, other = (a, 2), [c, 4], (d,)
++    keep = [run(looking, proto)]
++    assert keep[0][1](tup, lst) == id(a)
++    assert keep[0][1](lst, lst) == id(c)
++    assert keep[0][1](tup, other) == id(other)
++    assert keep[0][1]({}, lst) == 1
++    for cls, seq, first, its_loads in ((tuple, tup, a, 2), (list, lst, c, 3)):
++        told = first_of({'seq': cls})
++        assert type_tests(told) == 0, cls  # (none of `seq`: through the helper, and through the other cast of it)
++        assert loads(told) == its_loads, cls  # (its own item's, and `other`'s type: no read of its type, no other arm)
++        assert len(told.blocks) < len(looking.blocks)
++        keep.append(run(told, proto))
++        assert keep[-1][1](seq, lst) == id(first)
++        assert keep[-1][1](seq, other) == id(other)  # (`other`'s type is still looked at)
++
++    # Only the interpreter's own types, only of objects, only of parameters the function has.
++    refused: list[dict[str, type]] = [
++        {'seq': collections.namedtuple('P', 'x')},  # noqa: PYI024
++        {'seq': types.ModuleType},
++        {'seq': type('Heap', (), {})},
++        {'nope': tuple},
++    ]
++    for bad in refused:
++        with pytest.raises(TypeError):
++            first_of(bad)
++    b = FunctionBuilder('bad', ret=Ty.L, params=[(Ty.L, 'x')])
++    b.block('entry')
++    with pytest.raises(TypeError):
++        emit_inline(i64_bit_count, b, syms, [(b.param('x'), i)], exact={'x': int})
++    assert exact_type_addr(frozendict) == id(frozendict)
++
++    # A helper the optimizing tier inlines (docs/102): a frozendict's lookup needs neither the owner's thread id nor
++    # the shared-table validation a dict's does, and told it is one has neither.
++
++    def probe(exact: dict[str, type] | None) -> Function:
++        b = FunctionBuilder('probe', ret=Ty.L, params=[(Ty.L, 'd'), (Ty.L, 'key'), (Ty.L, 'h'), (Ty.L, 'tid')])
++        b.block('entry')
++        args = [(b.param('d'), p), (b.param('key'), p), (b.param('h'), i), (b.param('tid'), u)]
++        b.ret(emit_inline(dict_probe0_str_inline, b, syms, args, exact=exact))
++        return b.fn
++
++    probe_proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_uint64)
++    values = {f'key{n}': object() for n in range(64)}
++    keys = [*values, *(f'absent{n}' for n in range(64))]
++    kinds: list[type] = [dict, frozendict]
++    for kind in kinds:
++        mapping = kind(values)
++        looks, knows = probe(None), probe({'dict_obj': kind})
++        assert len(knows.blocks) < len(looks.blocks), kind
++        if kind is frozendict:
++            assert 2 * len(knows.blocks) < len(looks.blocks) + 4
++        (m0, f0), (m1, f1) = run(looks, probe_proto), run(knows, probe_proto)
++        found = 0
++        for tid in (0, 1):  # (never the owner's: a dict's lookup is then the slow path's, a frozendict's is not)
++            for k in keys:
++                r0, r1 = f0(id(mapping), id(k), hash(k), tid), f1(id(mapping), id(k), hash(k), tid)
++                assert r0 == r1, (kind, k)
++                if r0 not in (None, 1):
++                    assert r0 == id(values[k])
++                    found += 1
++                    for r in (r0, r1):
++                        ctypes.pythonapi.Py_DecRef(ctypes.c_void_p(r))  # (an owned reference)
++
++        assert (found > 0) == (kind is frozendict)
++        del m0, m1
+diff --git a/x/llpyfacts.py b/x/llpyfacts.py
+new file mode 100644
+index 0000000..061513d
+--- /dev/null
++++ b/x/llpyfacts.py
+@@ -0,0 +1,341 @@
++"""
++What an inlined `paal/llpy` helper is told about its inline site, and what becomes of what it is not told (docs/102).
++
++    ./python x/llpyfacts.py            # every table, amd64 and arm64
++    ./python x/llpyfacts.py --real     # only the part that compiles real functions with the hir engine
++
++Four questions, one table each:
++
++ 1. Does the llpy compiler remove branches on what the site passes as a constant (a MIR `Const` argument, `spec=`)?
++ 2. A helper that reads `ob_type` out of its argument and dispatches on it, inlined after a guard of that type: does
++    the backend (qbe's load forwarding and value numbering) remove the dispatch on its own - with the guard next to
++    it, with a call or a store between, with the object pointer derived again from the stack reference as hir's
++    lowering does?
++ 3. What the optimizing tier emits for `d[k]` on an exact `dict` and on a `frozendict`: is the inlined probe's own
++    look at `ob_type` in the code? Told the type and not (`paal.hir.lowering.builtins.SITE_TYPES`, while the tree has
++    that switch: the code as it is once it has gone).
++ 4. The helpers the lowering inlines, compiled with `emit_inline`'s `exact` and without, after a guard as hir emits
++    it: what being told is worth to each.
++
++Sizes are of the code qbe makes for a function holding only the guard (where one is named) and the helper.
++"""
++import ast
++import ctypes
++import json
++import os
++import re
++import sys
++import tempfile
++import threading
++import typing as ta
++
++from paal import _rt
++from paal.cpy.pipeline import legalize
++from paal.llpy import compiler as llc
++from paal.llpy.layouts import PyList
++from paal.llpy.layouts import PyObj
++from paal.llpy.layouts import PyTuple
++from paal.llpy.builtins import ord_fast_inline
++from paal.llpy.mappings import dict_probe0_contains_gen_inline
++from paal.llpy.mappings import dict_probe0_contains_str_inline
++from paal.llpy.mappings import dict_probe0_gen_inline
++from paal.llpy.mappings import dict_probe0_str_inline
++from paal.llpy.seqs import tuple_item_inline
++from paal.llpy.types import MTYPES
++from paal.llpy.types import NULL
++from paal.llpy.types import cpy
++from paal.llpy.types import i64
++from paal.llpy.types import load_ptr
++from paal.llpy.types import mir_inline
++from paal.llpy.types import ptr
++from paal.llpy.types import u64
++from paal.llpy.types import unlikely
++from paal.mir.backend import qbe_to_asm
++from paal.mir.backend import records_to_asm
++from paal.mir.backend import records_to_code
++from paal.mir.builder import FunctionBuilder
++from paal.mir.nodes import Const
++from paal.mir.nodes import Ty
++from paal.mir.nodes import Value
++from paal.mir.render import render_records
++from paal.symbols import SymbolTable
++
++
++TUPLE_TYPE_ADDR: int = id(tuple)
++LIST_TYPE_ADDR: int = id(list)
++
++SYMS = SymbolTable(_rt.get_helper_addrs())
++OB_TYPE_OFF = PyObj.field('ob_type').offset
++P, I, U, W = MTYPES['ptr'], MTYPES['i64'], MTYPES['u64'], MTYPES['i32']
++
++Build: ta.TypeAlias = ta.Callable[[FunctionBuilder], None]
++
++
++##
++# A helper written the way the idea has it: one function for every type, dispatching on what it reads.
++
++
++@mir_inline
++def generic_item(obj: ptr, idx: i64) -> ptr:
++    tp: ptr = PyObj(obj).ob_type
++    if tp == TUPLE_TYPE_ADDR:
++        t = PyTuple(obj)
++        if unlikely(u64(idx) >= u64(t.ob_size)):
++            return NULL
++        return t.ob_item[idx]
++
++    if tp == LIST_TYPE_ADDR:
++        lo = PyList(obj)
++        if unlikely(u64(idx) >= u64(lo.ob_size)):
++            return NULL
++        return load_ptr(lo.ob_item, idx * 8)
++
++    return cpy.PyObject_GetItem(obj, cpy.PyLong_FromSsize_t(idx))
++
++
++@mir_inline
++def generic_item_ne(obj: ptr, idx: i64) -> ptr:
++    # the same, the first test spelled `!=`
++    tp: ptr = PyObj(obj).ob_type
++    if tp != TUPLE_TYPE_ADDR:
++        if tp != LIST_TYPE_ADDR:
++            return cpy.PyObject_GetItem(obj, cpy.PyLong_FromSsize_t(idx))
++        lo = PyList(obj)
++        if unlikely(u64(idx) >= u64(lo.ob_size)):
++            return NULL
++        return load_ptr(lo.ob_item, idx * 8)
++
++    t = PyTuple(obj)
++    if unlikely(u64(idx) >= u64(t.ob_size)):
++        return NULL
++    return t.ob_item[idx]
++
++
++@mir_inline
++def generic_item_tp(obj: ptr, tp: ptr, idx: i64) -> ptr:
++    # the same, the type a parameter: a site that knows it passes a constant
++    if tp == TUPLE_TYPE_ADDR:
++        t = PyTuple(obj)
++        if unlikely(u64(idx) >= u64(t.ob_size)):
++            return NULL
++        return t.ob_item[idx]
++
++    if tp == LIST_TYPE_ADDR:
++        lo = PyList(obj)
++        if unlikely(u64(idx) >= u64(lo.ob_size)):
++            return NULL
++        return load_ptr(lo.ob_item, idx * 8)
++
++    return cpy.PyObject_GetItem(obj, cpy.PyLong_FromSsize_t(idx))
++
++
++##
++
++
++def _asm_insts(asm: str) -> int:
++    return len([ln for ln in asm.splitlines() if ln.startswith('\t') and not ln.strip().startswith('.')])
++
++
++def measure(title: str, build: Build, archs: ta.Sequence[str]) -> None:
++    cells = []
++    for arch in archs:
++        b = FunctionBuilder(
++            'f', ret=Ty.L, params=[(Ty.L, 'obj'), (Ty.L, 'key'), (Ty.L, 'h'), (Ty.W, 'flag'), (Ty.L, 'tid')])
++        b.block('entry')
++        build(b)
++        blocks = len(b.fn.blocks)
++        leg = legalize(b.fn, SYMS)
++        n = _asm_insts(records_to_asm(render_records(leg), arch))
++        size = len(records_to_code(render_records(leg), arch))
++        cells.append(f'{arch}: {n:>3} instructions {size:>4} bytes')
++
++    print(f'  {title:<66} MIR {blocks:>2} blocks | ' + ' | '.join(cells))
++
++
++def guard(b: FunctionBuilder, obj: Value, cls: type, *, op: str = 'ceql') -> None:
++    """hir's GuardType of an immutable type (mirlowering.py): load ob_type, compare, leave if it is another."""
++
++    tp = b.load(b.add(obj, OB_TYPE_OFF), ty=Ty.L)
++    if op == 'ceql':
++        b.jnz(b.cmp('ceql', tp, id(cls), ty=Ty.W), 'ok', 'leave')
++    else:
++        b.jnz(b.cmp('cnel', tp, id(cls), ty=Ty.W), 'leave', 'ok')
++    b.block('leave', cold=True)
++    b.ret(0)
++    b.block('ok')
++
++
++def _item(fn: ta.Any, b: FunctionBuilder, obj: Value) -> None:
++    b.ret(llc.emit_inline(fn, b, SYMS, [(obj, P), (b.param('h'), I)]))
++
++
++def _probe_args(b: FunctionBuilder, obj: Value) -> list[tuple[Value, ta.Any]]:
++    return [(obj, P), (b.param('key'), P), (b.param('h'), I), (b.param('tid'), U)]
++
++
++def table_constants(archs: ta.Sequence[str]) -> None:
++    print('1. What the site passes as a constant (the compiler folds it while it lowers the AST):')
++
++    def tup(idx: ta.Callable[[FunctionBuilder], Value]) -> Build:
++        return lambda b: b.ret(llc.emit_inline(tuple_item_inline, b, SYMS, [(b.param('obj'), P), (idx(b), I)]))
++
++    measure('tuple_item_inline(idx = a runtime value)', tup(lambda b: b.param('h')), archs)
++    measure('tuple_item_inline(idx = Const(0))', tup(lambda b: Const(0)), archs)
++    measure('tuple_item_inline(idx = Const(-1))', tup(lambda b: Const(-1)), archs)
++
++    def gen(flag: ta.Callable[[FunctionBuilder], Value]) -> Build:
++        return lambda b: b.ret(llc.emit_inline(dict_probe0_gen_inline, b, SYMS, [
++            (b.param('obj'), P), (b.param('key'), P), (b.param('h'), I), (flag(b), W), (b.param('tid'), U)]))
++
++    measure('dict_probe0_gen_inline(is_int = a runtime value)', gen(lambda b: b.param('flag')), archs)
++    measure('dict_probe0_gen_inline(is_int = Const(1))  [as lowering passes it]', gen(lambda b: Const(1)), archs)
++    measure('dict_probe0_gen_inline(is_int = Const(0))  [as lowering passes it]', gen(lambda b: Const(0)), archs)
++    measure('generic_item_tp(tp = a loaded runtime value)', lambda b: b.ret(llc.emit_inline(generic_item_tp, b, SYMS, [
++        (b.param('obj'), P), (b.load(b.add(b.param('obj'), OB_TYPE_OFF), ty=Ty.L), P), (b.param('h'), I)])), archs)
++    measure('generic_item_tp(tp = Const(tuple))', lambda b: b.ret(llc.emit_inline(generic_item_tp, b, SYMS, [
++        (b.param('obj'), P), (Const(TUPLE_TYPE_ADDR), P), (b.param('h'), I)])), archs)
++
++
++def table_backend(archs: ta.Sequence[str]) -> None:
++    print('2. A type the helper reads for itself, after a guard of it (what the backend removes on its own):')
++
++    def plain(b: FunctionBuilder) -> None:
++        _item(generic_item, b, b.param('obj'))
++
++    def adjacent(b: FunctionBuilder) -> None:
++        guard(b, b.param('obj'), tuple)
++        _item(generic_item, b, b.param('obj'))
++
++    def guard_ne(b: FunctionBuilder) -> None:
++        guard(b, b.param('obj'), tuple, op='cnel')
++        _item(generic_item, b, b.param('obj'))
++
++    def body_ne(b: FunctionBuilder) -> None:
++        guard(b, b.param('obj'), tuple)
++        _item(generic_item_ne, b, b.param('obj'))
++
++    def call_between(b: FunctionBuilder) -> None:
++        guard(b, b.param('obj'), tuple)
++        b.call(Const(SYMS['Py_IncRef']), [(Ty.L, b.param('key'))], ty=None)
++        _item(generic_item, b, b.param('obj'))
++
++    def store_between(b: FunctionBuilder) -> None:
++        guard(b, b.param('obj'), tuple)
++        b.store(b.param('h'), b.add(b.param('key'), 16), ty=Ty.L)
++        _item(generic_item, b, b.param('obj'))
++
++    def rederived(b: FunctionBuilder) -> None:
++        guard(b, b.and_(b.param('obj'), -2), tuple)
++        _item(generic_item, b, b.and_(b.param('obj'), -2))  # (`e.obj(v)`: untagged again at every op that uses v)
++
++    measure('generic_item, no guard', plain, archs)
++    measure('guard tuple; generic_item (same object temp, nothing between)', adjacent, archs)
++    measure('... the guard spelled `cnel`', guard_ne, archs)
++    measure('... the helper\'s test spelled `!=`', body_ne, archs)
++    measure('... a C call between', call_between, archs)
++    measure('... a store through another pointer between', store_between, archs)
++    measure('... the object untagged again for the helper (hir\'s shape)', rederived, archs)
++
++
++def table_told(archs: ta.Sequence[str]) -> None:
++    print('4. Told the type (`exact`) and not, after the guard hir emits (the object untagged again for the helper):')
++
++    def helper(fn: ta.Any, args: ta.Callable[[FunctionBuilder, Value], list], cls: type, exact: dict | None) -> Build:
++        def build(b: FunctionBuilder) -> None:
++            guard(b, b.and_(b.param('obj'), -2), cls)
++            b.ret(llc.emit_inline(fn, b, SYMS, args(b, b.and_(b.param('obj'), -2)), exact=exact))
++
++        return build
++
++    def gen_args(b: FunctionBuilder, obj: Value) -> list:
++        return [(obj, P), (b.param('key'), P), (b.param('h'), I), (Const(1), W), (b.param('tid'), U)]
++
++    for fn, args in (
++            (dict_probe0_str_inline, _probe_args),
++            (dict_probe0_gen_inline, gen_args),
++            (dict_probe0_contains_str_inline, _probe_args),
++            (dict_probe0_contains_gen_inline, gen_args),
++    ):
++        for cls in (dict, frozendict):
++            measure(f'{fn.__name__}, a {cls.__name__}: not told', helper(fn, args, cls, None), archs)
++            measure(f'{fn.__name__}, a {cls.__name__}: told', helper(fn, args, cls, {'dict_obj': cls}), archs)
++
++    def ord_args(b: FunctionBuilder, obj: Value) -> list:
++        return [(obj, P)]
++
++    for cls in (str, bytes):
++        measure(f'ord_fast_inline, a {cls.__name__}: not told', helper(ord_fast_inline, ord_args, cls, None), archs)
++        measure(f'ord_fast_inline, a {cls.__name__}: told', helper(ord_fast_inline, ord_args, cls, {'obj': cls}), archs)
++
++    def item_told(b: FunctionBuilder) -> None:
++        b.ret(llc.emit_inline(generic_item, b, SYMS, [(b.param('obj'), P), (b.param('h'), I)], exact={'obj': tuple}))
++
++    measure('generic_item: told a tuple (no guard here at all)', item_told, archs)
++
++
++##
++# What the optimizing tier emits.
++
++
++_REAL_SRC = '''
++def f_dict_NAME(d, k):
++    return d[k]
++
++def f_frozendict_NAME(d, k):
++    return d[k]
++'''
++
++
++def table_real() -> None:
++    print('3. `d[k]` as the optimizing tier compiles it (frameless entry, amd64 or this machine\'s):')
++    from paal.hir.lowering import builtins as lowering_builtins  # noqa: PLC0415
++    from paal.hir.testing import drive  # noqa: PLC0415
++    from paal.hir.testing import graph_of  # noqa: PLC0415
++    from paal.hir.testing import hir_session  # noqa: PLC0415
++
++    # (the switch of one measurement, docs/102: where the tree no longer has it, the code is the told kind)
++    settings = {'not told': False, 'told': True} if hasattr(lowering_builtins, 'SITE_TYPES') else {'told': True}
++    with tempfile.NamedTemporaryFile('r', suffix='.il') as log:
++        os.environ['PAAL_DIAG'] = json.dumps({'dump': 'il', 'dump_file': log.name})  # (a diagnostic: the IL, to a file)
++        d = {'alpha': 1, 'beta': 2, 'gamma': 3}
++        graphs = {}
++        with hir_session():
++            for n, (label, told) in enumerate(settings.items()):
++                if len(settings) > 1:
++                    lowering_builtins.SITE_TYPES = told
++                ns: dict[str, ta.Any] = {}
++                exec(compile(_REAL_SRC.replace('NAME', f'v{n}'), '<llpyfacts>', 'exec'), ns)  # noqa: S102
++                for name, arg in ((f'f_dict_v{n}', d), (f'f_frozendict_v{n}', frozendict(d))):
++                    drive(ns[name], [(arg, 'alpha'), (arg, 'beta')])
++                    graphs[name] = (label, graph_of(ns[name]))
++
++        os.environ.pop('PAAL_DIAG')
++        lines = log.read().splitlines()
++
++    arch = 'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'amd64'
++    for name, (label, graph) in graphs.items():
++        start = max(
++            i for i, ln in enumerate(lines)
++            if ln.startswith('function') and f'_hir_{name}__' in ln and '_fl(' in ln
++        )
++        body = lines[start:next(i for i in range(start, len(lines)) if lines[i] == '}') + 1]
++        type_pat = re.compile(rf'ceql %\w+, ({id(dict)}|{id(frozendict)})$')
++        tests = ['dict' if str(id(dict)) in ln else 'frozendict' for ln in body if type_pat.search(ln)]
++        ops = [ln.strip().split('  @')[0] for ln in graph.splitlines() if 'GuardType' in ln or 'Dict' in ln]
++        il = sum(1 for ln in body if ln.startswith('\t') and not ln.strip().startswith('#'))
++        print(f'  {name[:-3]:13} {label:9} {il:4d} IL instructions, {_asm_insts(qbe_to_asm(chr(10).join(body) + chr(10), arch)):4d} '
++              f'{arch} instructions; tests of the dict\'s type against: {", ".join(tests)}   [{" / ".join(ops)}]')
++
++
++def _main() -> None:
++    archs = ('amd64', 'arm64')
++    if '--real' not in sys.argv:
++        table_constants(archs)
++        table_backend(archs)
++    table_real()
++    if '--real' not in sys.argv:
++        table_told(archs)
++
++
++if __name__ == '__main__':
++    _main()
+diff --git a/x/sitetypes.py b/x/sitetypes.py
+new file mode 100644
+index 0000000..813e10d
+--- /dev/null
++++ b/x/sitetypes.py
+@@ -0,0 +1,209 @@
++"""
++What it changes to tell an inlined `paal/llpy` helper the types the graph knows (docs/102) - with the switch that
++turns the telling off, `paal.hir.lowering.builtins.SITE_TYPES`, at the commit that has it.
++
++    taskset -c 3-5,27 ./python x/sitetypes.py time [--repeat 5]       # small loops, timed told and not told
++    taskset -c 3-5,27 ./python x/sitetypes.py sites [program ...]     # the real programs: the helpers they inline
++
++`time`: loops over the instructions whose helpers are told something - a dict's and a frozendict's `d[k]` and
++`k in d` with str and int keys, `ord(c)` of a str known to be one - each compiled by the hir engine with the switch
++off (`was`) and on (`now`). (`d.get(k)` is inlined by the same code as `d[k]`; in a loop this small the graph's own
++passes take it out - hoisted where the key is a constant, forwarded from a `d[k]` beside it - so it is not timed.)
++A process a setting, the two taking turns, `--repeat` of each: in each the least of several rounds of one call of
++a workload, and the medians of those beside each other, with the bytes of the workload's compiled function. Keys
++are picked so that each is found at its first probe: what is timed is the inlined code, not the call it falls back
++on.
++
++`sites`: one process a program of the `real` suite (the four unless named), run until it is compiled, counting
++every helper the lowering inlined and whether it was told a type.
++
++Both keep to the CPUs they are started on (`taskset`), compile threads and all.
++"""
++import collections
++import json
++import statistics
++import subprocess
++import sys
++import time
++
++
++_SRC = '''
++def item(d, keys, n):
++    t = 0
++    for _ in range(n):
++        for k in keys:
++            t += d[k]
++    return t
++
++def get(d, keys, n):
++    t = 0
++    for _ in range(n):
++        for k in keys:
++            t += d.get(k)
++    return t
++
++def has(d, keys, n):
++    t = 0
++    for _ in range(n):
++        for k in keys:
++            if k in d:
++                t += 1
++    return t
++
++def ords(s, n):
++    t = 0
++    for _ in range(n):
++        for i in range(len(s)):
++            c = s[i]
++            t += ord(c)
++    return t
++'''
++
++_N = 20_000
++
++
++def _first_probe_keys(count: int = 8) -> list[str]:
++    """Strings whose hashes fall in `count` different slots of a table of 16: each found at its first probe."""
++
++    keys: list[str] = []
++    slots: set[int] = set()
++    k = 0
++    while len(keys) < count:
++        s = f'key{k}'
++        k += 1
++        if (hash(s) & 15) not in slots:
++            slots.add(hash(s) & 15)
++            keys.append(s)
++    return keys
++
++
++def _workloads() -> dict:
++    skeys = _first_probe_keys()
++    ikeys = list(range(8))
++    out: dict = {}
++    for cls in (frozendict, dict):
++        for kind, keys in (('str', skeys), ('int', ikeys)):
++            d = cls({k: n for n, k in enumerate(keys)})
++            for op in ('item', 'has'):
++                out[f'{cls.__name__} {op} {kind}'] = (op, (d, list(keys), _N))
++    out['ord of a str item'] = ('ords', ('the quick brown fox', _N // 2))
++    return out
++
++
++def one_time(setting: str) -> None:
++    import paal
++    from paal import get_compiled_metadata
++    from paal.hir.lowering import builtins as lowering_builtins
++    from paal.testing import wait_jit_idle
++
++    lowering_builtins.SITE_TYPES = setting == 'now'
++    paal.install(threshold=20, compile_workers=4, engine='hir')
++    out: dict = {}
++    for name, (op, args) in _workloads().items():
++        ns: dict = {}
++        exec(compile(_SRC, f'<{name}>', 'exec'), ns)  # (code of its own for every workload: its own profile)
++        fn = ns[op]
++        small = (*args[:-1], 40)
++        want = fn(*small)
++        for _ in range(80):
++            assert fn(*small) == want
++            wait_jit_idle(timeout=120.0)
++        md = get_compiled_metadata(fn)
++        assert md is not None and md.get('tier') == 'optimizing', (name, md and md.get('tier'))
++        fn(*args)
++        wait_jit_idle(timeout=120.0)
++        best = None
++        for _ in range(15):
++            t0 = time.perf_counter_ns()
++            fn(*args)
++            dt = time.perf_counter_ns() - t0
++            best = dt if best is None or dt < best else best
++        md = get_compiled_metadata(fn)
++        out[name] = {'ns': best, 'bytes': md['code_bytes'], 'tier': md.get('tier')}
++    print('JSON ' + json.dumps(out), flush=True)
++
++
++def one_sites(program: str) -> None:
++    import paal
++    from paal.hir.lowering import builtins as lowering_builtins
++    from paal.testing import wait_jit_idle
++    from paal.tools import bench
++
++    told: collections.Counter = collections.Counter()
++    untold: collections.Counter = collections.Counter()
++    emit = lowering_builtins.emit_inline
++
++    def counting(fn, *args, **kwargs):
++        exact = kwargs.get('exact')
++        if exact:
++            told[f'{fn.__name__} {" ".join(f"{k}={v.__name__}" for k, v in sorted(exact.items()))}'] += 1
++        else:
++            untold[fn.__name__] += 1
++        return emit(fn, *args, **kwargs)
++
++    lowering_builtins.emit_inline = counting
++    src, arg = bench.SUITES['real'][program]
++    fn, a = bench._make(src, arg)
++    paal.install(threshold=20, compile_workers=4, engine='hir')
++    for _ in range(30):
++        for _ in range(5):
++            fn(a)
++        wait_jit_idle(timeout=120.0)
++    from paal.engines import get_engine
++
++    by_tier = dict(getattr(get_engine('hir'), 'by_tier', {}))
++    tiers = {str(k): v for k, v in by_tier.items()}
++    print('JSON ' + json.dumps({'told': told, 'untold': untold, 'by_tier': tiers}), flush=True)
++
++
++def _child(*args: str) -> dict:
++    proc = subprocess.run([sys.executable, __file__, *args], stdout=subprocess.PIPE, check=True, text=True)
++    return json.loads([line for line in proc.stdout.splitlines() if line.startswith('JSON ')][-1][5:])
++
++
++def main() -> None:
++    args = sys.argv[1:]
++    if args[:1] == ['--one-time']:
++        one_time(args[1])
++        return
++    if args[:1] == ['--one-sites']:
++        one_sites(args[1])
++        return
++
++    from paal.tools.interpreter import interpreter_build
++
++    print(interpreter_build())
++    if args[:1] == ['time']:
++        repeat = int(args[args.index('--repeat') + 1]) if '--repeat' in args else 5
++        runs: dict = {'was': [], 'now': []}
++        for _ in range(repeat):
++            for setting in ('was', 'now'):
++                runs[setting].append(_child('--one-time', setting))
++        print(f'ms a call, the median of {repeat} processes (and each); bytes of the compiled function')
++        print(f'  {"":24} {"was":>8} {"now":>8} {"now/was":>8}   {"bytes was":>9} {"now":>6}')
++        for name in runs['was'][0]:
++            ms = {s: sorted(r[name]['ns'] / 1e6 for r in runs[s]) for s in runs}
++            med = {s: statistics.median(ms[s]) for s in runs}
++            size = {s: runs[s][0][name]['bytes'] for s in runs}
++            each = '   '.join(f'{s}: ' + ' '.join(f'{t:.3f}' for t in ms[s]) for s in runs)
++            print(f'  {name:24} {med["was"]:8.3f} {med["now"]:8.3f} {med["now"] / med["was"]:8.3f}   '
++                  f'{size["was"]:9d} {size["now"]:6d}   {each}', flush=True)
++        return
++
++    if args[:1] == ['sites']:
++        for program in args[1:] or ['http_ping', 'marshal', 'json_stream', 'sql_render']:
++            r = _child('--one-sites', program)
++            n_told, n_untold = sum(r['told'].values()), sum(r['untold'].values())
++            print(f'== {program}: {n_told + n_untold} helpers inlined, {n_told} told a type   '
++                  f'(compiles by tier: {r["by_tier"]})')
++            for k, v in sorted(r['told'].items(), key=lambda kv: -kv[1]):
++                print(f'     told    {v:5d}  {k}')
++            for k, v in sorted(r['untold'].items(), key=lambda kv: -kv[1]):
++                print(f'     not     {v:5d}  {k}', flush=True)
++        return
++
++    raise SystemExit(__doc__)
++
++
++if __name__ == '__main__':
++    main()
