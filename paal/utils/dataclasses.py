@@ -628,9 +628,18 @@ class _ClassProcessor:
 
         if self._params.eq:
             # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-            cmp_fields = (f for f in field_list if f.compare)
-            terms = [f'self.{f.name} == other.{f.name}' for f in cmp_fields]
-            field_comparisons = ' and '.join(terms) or 'True'
+            cmp_fields = [f for f in field_list if f.compare]
+            if not cmp_fields:
+                field_comparisons = ['            return True']
+            else:
+                field_comparisons = [
+                    '            return (',
+                    *[
+                        f'                self.{f.name} == other.{f.name}{" and" if i < len(cmp_fields) - 1 else ""}'
+                        for i, f in enumerate(cmp_fields)
+                    ],
+                    '            )',
+                ]
             func_builder.add_fn(
                 '__eq__',
                 ('self', 'other'),
@@ -638,7 +647,7 @@ class _ClassProcessor:
                     '        if self is other:',
                     '            return True',
                     '        if other.__class__ is self.__class__:',
-                    f'            return {field_comparisons}',
+                    *field_comparisons,
                     '        return NotImplemented',
                 ],
             )
@@ -646,14 +655,24 @@ class _ClassProcessor:
         if self._params.order:
             # Create and set the ordering methods.
             flds = [f for f in field_list if f.compare]
-            self_tuple = _tuple_str('self', flds)
-            other_tuple = _tuple_str('other', flds)
+            self_tuple = [f'                self.{f.name},' for f in flds]
+            other_tuple = [f'                other.{f.name},' for f in flds]
             for name, op in [
                 ('__lt__', '<'),
                 ('__le__', '<='),
                 ('__gt__', '>'),
                 ('__ge__', '>='),
             ]:
+                if not flds:
+                    order_lines = [f'            return () {op} ()']
+                else:
+                    order_lines = [
+                        '            return (',
+                        *self_tuple,
+                        f'            ) {op} (',
+                        *other_tuple,
+                        '            )',
+                    ]
                 # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is
                 # the string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
                 func_builder.add_fn(
@@ -661,7 +680,7 @@ class _ClassProcessor:
                     ('self', 'other'),
                     [
                         '        if other.__class__ is self.__class__:',
-                        f'            return {self_tuple}{op}{other_tuple}',
+                        *order_lines,
                         '        return NotImplemented',
                     ],
                     overwrite_error='Consider using functools.total_ordering',
