@@ -120,6 +120,8 @@ def _tuple_str(obj_name, fields):
 
 class _FuncBuilder:
     def __init__(self, globals):  # noqa
+        super().__init__()
+
         self.names = []
         self.src = []
         self.globals = globals
