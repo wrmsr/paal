@@ -364,8 +364,8 @@ class Lowerer(Emitter):
         self._first_at = {b.offset: b.instrs[0] for b in graph.decoded.blocks}
 
         root = graph.entry.term
-        self._handler_entries: dict[int, Block] = (
-            {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {})
+        self._handler_entries: dict[int, Block] = \
+            {r.offset: r.block for r in root.handlers} if isinstance(root, Dispatch) else {}
 
         self._t: dict[Value, MirValue] = {}
 

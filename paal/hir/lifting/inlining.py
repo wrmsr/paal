@@ -305,7 +305,9 @@ class Inliner:
                 self._lf.guard_type(callee, types.MethodType, m_ver, gstate)
                 im_func = self._lf.emit_at(LoadField(args=[callee], offset=_METHOD_FUNC, valid_offset=0, state=gstate))
                 self._lf.emit_at(GuardIs(
-                    args=[im_func], obj=fn, state=dc.replace(gstate, drops=(*gstate.drops, im_func)),
+                    args=[im_func],
+                    obj=fn,
+                    state=dc.replace(gstate, drops=(*gstate.drops, im_func)),
                 ))
                 self._lf.pin(fn)
                 self._lf.emit_at(Close(args=[im_func]))
@@ -746,8 +748,13 @@ class Inliner:
             self._lf.pin(ctor_cls)
 
         self._lf.emit_at(GuardFunction(
-            func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
-            state=guard_state, own=_rt.entry_mode() == 'vectorcall',
+            func=func,
+            version=version,
+            code=code,
+            defaults=func_defaults,
+            kwdefaults=func_kwdefaults,
+            state=guard_state,
+            own=_rt.entry_mode() == 'vectorcall',
         ))
         self._lf.pin(func)
         self._lf.pin(code)
@@ -760,8 +767,12 @@ class Inliner:
             kw_dict = check.not_none(func_kwdefaults)
             for _, pname, kw_val in kw_defaults:
                 self._lf.emit_at(GuardGlobal(
-                    global_name=pname, obj=kw_val, globals=kw_dict, builtins=kw_dict,
-                    own=False, state=guard_state,
+                    global_name=pname,
+                    obj=kw_val,
+                    globals=kw_dict,
+                    builtins=kw_dict,
+                    own=False,
+                    state=guard_state,
                 ))
 
         self._lf.call_out(skip_top=window if explicit_args is not None else 0)
@@ -1023,8 +1034,14 @@ class Inliner:
         if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         return self._fuse_genexpr_core(
-            call0_ins, call0_ins, reducer, gen_code, cells, src_val,
-            window=2, branch_targets=(ex_lbl, short_lbl),
+            call0_ins,
+            call0_ins,
+            reducer,
+            gen_code,
+            cells,
+            src_val,
+            window=2,
+            branch_targets=(ex_lbl, short_lbl),
         )
 
     def try_fuse_genexpr(self, call0_ins: DecodedInstr, call1_ins: DecodedInstr) -> bool:
@@ -1055,8 +1072,14 @@ class Inliner:
         if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         return self._fuse_genexpr_core(
-            call0_ins, call1_ins, reducer_v.obj, gen_code, cells, src_val,
-            window=4, branch_targets=None,
+            call0_ins,
+            call1_ins,
+            reducer_v.obj,
+            gen_code,
+            cells,
+            src_val,
+            window=4,
+            branch_targets=None,
         )
 
     def _fuse_genexpr_core(
@@ -1522,8 +1545,16 @@ class Inliner:
 
                         hb_now = self._lf.cur
                         ctx_f = Inline(
-                            call0_state, 0, 1, func=None, local_cells=cells, in_loop=True, resumed=None, window=4,
-                            owned_locals=set(ctx_cur.owned_locals), deferred=list(ctx_cur.deferred),
+                            call0_state,
+                            0,
+                            1,
+                            func=None,
+                            local_cells=cells,
+                            in_loop=True,
+                            resumed=None,
+                            window=4,
+                            owned_locals=set(ctx_cur.owned_locals),
+                            deferred=list(ctx_cur.deferred),
                         )
                         t_blk = _send_edge(hb_now, t_lbl, self._lf.state.copy(), ctx_cur, from_branch=True)
                         f_blk = _send_edge(hb_now, f_lbl, self._lf.state.copy(), ctx_f, from_branch=True)
@@ -2128,9 +2159,18 @@ class Inliner:
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._lf.call_splice_function(
-            instr, func, nparams, window, swap_pair=swap_pair, rotate_setitem=rotate_setitem,
-            discard_result=discard_result, guard_self=guard_self, guard_other=guard_other,
-            guard_prop=guard_prop, forbid_not_implemented=forbid_not_implemented)
+            instr,
+            func,
+            nparams,
+            window,
+            swap_pair=swap_pair,
+            rotate_setitem=rotate_setitem,
+            discard_result=discard_result,
+            guard_self=guard_self,
+            guard_other=guard_other,
+            guard_prop=guard_prop,
+            forbid_not_implemented=forbid_not_implemented,
+        )
 
     def _get_callee_plans(
             self,
@@ -2356,14 +2396,25 @@ class Inliner:
                 held = self._lf.emit_at(Const(obj=p_obj))
                 self._lf.guard_type(held, type(p_obj), p_ver, call_state)
                 fget_val = self._lf.emit_at(LoadField(
-                    args=[held], offset=fget_off, valid_offset=fget_valid, state=call_state))
+                    args=[held],
+                    offset=fget_off,
+                    valid_offset=fget_valid,
+                    state=call_state,
+                ))
                 self._lf.emit_at(GuardIs(
-                    args=[fget_val], obj=p_getter, state=dc.replace(call_state, drops=(*call_state.drops, fget_val))))
+                    args=[fget_val],
+                    obj=p_getter,
+                    state=dc.replace(call_state, drops=(*call_state.drops, fget_val)),
+                ))
                 self._lf.emit_at(Close(args=[fget_val]))
                 self._lf.graph.pins.append(p_obj)
 
             self._lf.emit_at(GuardFunction(
-                func=func, version=version, code=code, defaults=func_defaults, kwdefaults=func_kwdefaults,
+                func=func,
+                version=version,
+                code=code,
+                defaults=func_defaults,
+                kwdefaults=func_kwdefaults,
                 state=call_state,
                 # (a session with no hook: compiled functions are given this runtime's vectorcall)
                 own=_rt.entry_mode() == 'vectorcall'))
@@ -2386,8 +2437,13 @@ class Inliner:
                 kw_dict = check.not_none(func_kwdefaults)
                 for i, pname, kw_val in kw_defaults:
                     self._lf.emit_at(GuardGlobal(
-                        global_name=pname, obj=kw_val, globals=kw_dict, builtins=kw_dict,
-                        own=False, state=call_state))
+                        global_name=pname,
+                        obj=kw_val,
+                        globals=kw_dict,
+                        builtins=kw_dict,
+                        own=False,
+                        state=call_state,
+                    ))
                     params[i] = self._lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
                     self._lf.graph.pins.append(kw_val)
 
@@ -3046,7 +3102,10 @@ class Inliner:
 
                     else:
                         owned_l = self._lf.owned(
-                            Entry(ta.cast(Value, cur), owned=False), block=arrival.block, state=arrival.state)
+                            Entry(ta.cast(Value, cur), owned=False),
+                            block=arrival.block,
+                            state=arrival.state,
+                        )
                         local_phi.incoming.append(owned_l)
 
                 for index, want in enumerate(join.entry_locals):

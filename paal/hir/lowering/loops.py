@@ -408,15 +408,47 @@ def for_iter_virtual(
     b = e.b
     idx = b.load(idx_home, ty=Ty.L)
     if kind is tuple:
-        _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
+        _viter_tuple_step(
+            e,
+            seq_obj,
+            idx,
+            idx_home,
+            next_slot,
+            body,
+            exhausted,
+            enum_idx_home,
+            reverse,
+        )
         return
 
     if kind is list:
-        _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
+        _viter_list_step(
+            e,
+            seq_obj,
+            idx,
+            idx_home,
+            next_slot,
+            body,
+            exhausted,
+            enum_idx_home,
+            reverse,
+            end_home,
+        )
         return
 
     if kind is bytes:
-        _viter_bytes_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse, end_home)
+        _viter_bytes_step(
+            e,
+            seq_obj,
+            idx,
+            idx_home,
+            next_slot,
+            body,
+            exhausted,
+            enum_idx_home,
+            reverse,
+            end_home,
+        )
         return
 
     check.state(kind is None, kind)
@@ -424,9 +456,29 @@ def for_iter_virtual(
     is_list, is_tuple = e.cont(), e.cont()
     b.jnz(b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), is_list, is_tuple)
     b.block(is_list)
-    _viter_list_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
+    _viter_list_step(
+        e,
+        seq_obj,
+        idx,
+        idx_home,
+        next_slot,
+        body,
+        exhausted,
+        enum_idx_home,
+        reverse,
+    )
     b.block(is_tuple)
-    _viter_tuple_step(e, seq_obj, idx, idx_home, next_slot, body, exhausted, enum_idx_home, reverse)
+    _viter_tuple_step(
+        e,
+        seq_obj,
+        idx,
+        idx_home,
+        next_slot,
+        body,
+        exhausted,
+        enum_idx_home,
+        reverse,
+    )
 
 
 def for_iter_virtual_tuple(

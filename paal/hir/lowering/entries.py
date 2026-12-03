@@ -673,13 +673,22 @@ class _Stub:
         return assemble(legalize(b.fn, helpers, inline_refcounts='hot'), target.arch)
 
 
+class _ResumeChecks(ta.NamedTuple):
+    frame: ta.Any
+    state: ta.Any
+    body: ta.Any
+    depth_at: ta.Any
+    depth: ta.Any
+    bytecode: ta.Any
+
+
 def _gen_resume_checks(
         stub: _Stub,
         tstate: ta.Any,
         gen: ta.Any,
         here: ta.Any,
         bytecode_home: ta.Any,
-) -> tuple[ta.Any, ta.Any, ta.Any, ta.Any, ta.Any, ta.Any]:
+) -> _ResumeChecks:
     """
     Shared native-resume precondition checks for a generator `gen` whose `gi_frame_state` has already been verified.
     Returns `(frame, state, body, depth_at, depth, bytecode)`.
@@ -721,7 +730,14 @@ def _gen_resume_checks(
     b.jmp('have_bytecode')
     b.block('have_bytecode')
     bytecode = b.load(bytecode_home)
-    return frame, state, body, depth_at, depth, bytecode
+    return _ResumeChecks(
+        frame,
+        state,
+        body,
+        depth_at,
+        depth,
+        bytecode,
+    )
 
 
 def _claim_gen_executing(stub: _Stub, state_at: ta.Any, fstate: ta.Any) -> None:
@@ -925,7 +941,14 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
         b.ret(yf_rc)
         b.block('not_yf')
 
-    frame, state, body, depth_at, depth, bytecode = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
+    (
+        frame,
+        state,
+        body,
+        depth_at,
+        depth,
+        bytecode,
+    ) = _gen_resume_checks(stub, tstate, gen, here, bytecode_home)
     _claim_gen_executing(stub, state_at, fstate)
 
     # gen_send_ex2: push `v` onto the generator's stack (None is immortal -> zero refcount work)
@@ -945,7 +968,18 @@ def _send_stub(helpers: ta.Mapping[str, int], target: Target) -> bytes:
     b.store(b.add(sp, 8), sp_at)
 
     result, yielded = _gen_resume_call_and_yield(
-        b, tstate, gen, frame, state, body, tid, depth_at, depth, state_at, bytecode)
+        b,
+        tstate,
+        gen,
+        frame,
+        state,
+        body,
+        tid,
+        depth_at,
+        depth,
+        state_at,
+        bytecode,
+    )
     b.store(yielded, out)
     b.ret(0)
 

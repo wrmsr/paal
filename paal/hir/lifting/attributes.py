@@ -488,8 +488,13 @@ class AttributeRules:
             owner_entry = st.stack[-1]
             then = lf.after(instr)
             result = lf.emit(CallGetter(
-                args=[owner_entry.value], instr=instr, func_addr=id(prop.getter), state_addr=entered,
-                state=lf.frame_state(instr, next_instr=then), observed=lf.observed))
+                args=[owner_entry.value],
+                instr=instr,
+                func_addr=id(prop.getter),
+                state_addr=entered,
+                state=lf.frame_state(instr, next_instr=then),
+                observed=lf.observed,
+            ))
             st.stack[-1] = Entry(result, owned=True)
             for kept in (cls, prop.getter, code):
                 lf.pin(kept)

@@ -195,7 +195,7 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
     try:
         made = made_from(
             md,
-            dicts=(fn.__globals__, fn.__builtins__),  # noqa
+            dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined,unused-ignore]
             resolve_code=_RUNTIME.resolve_code,
         )
         return format_graph(build_graph(fn.__code__, made))  # noqa
@@ -240,7 +240,7 @@ def check(
         _hold_refs(fn, argsets, want_refs, 'compiled')
         if leaves and md.get('kind') == KIND:
             code = target.__code__  # noqa
-            dicts = (target.__globals__, target.__builtins__)  # noqa
+            dicts = (target.__globals__, target.__builtins__)  # type: ignore[attr-defined,unused-ignore]
             # What the session's compile was made from, read once: one picture for every compile below (a callee's
             # first tier goes on recording whenever it runs - which a forced way out makes it do).
             # (counted on a compile made now: the profile may have moved since the one the session attached - a

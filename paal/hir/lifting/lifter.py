@@ -1068,13 +1068,23 @@ class Lifter(Lifting):
             resolved_globals.append((gname, gval))
 
         self._emit(GuardGlobal(
-            global_name=exc_name, obj=exc_cls, globals=globals_, builtins=builtins_, own=True,
-            state=state))
+            global_name=exc_name,
+            obj=exc_cls,
+            globals=globals_,
+            builtins=builtins_,
+            own=True,
+            state=state,
+        ))
         for gname, gval in resolved_globals:
             self.pin(gval)
             self._emit(GuardGlobal(
-                global_name=gname, obj=gval, globals=globals_, builtins=builtins_, own=True,
-                state=state))
+                global_name=gname,
+                obj=gval,
+                globals=globals_,
+                builtins=builtins_,
+                own=True,
+                state=state,
+            ))
 
         return Landing(
             entry=self._landing_entries[found[0]],
@@ -3616,8 +3626,13 @@ class Lifter(Lifting):
             # program keeps assigning would leave every time (and the generic read below serves it).
             st = self._state
             self._emit(GuardGlobal(
-                global_name=name, obj=found, globals=globals_, builtins=builtins_, own=True,
-                state=self._frame_state(instr)))
+                global_name=name,
+                obj=found,
+                globals=globals_,
+                builtins=builtins_,
+                own=True,
+                state=self._frame_state(instr),
+            ))
             self._graph.pins.append(found)
             st.stack.append(Entry(self._emit(Const(obj=found, type=fixed_type(found)))))
             if instr.oparg & 1:
@@ -3635,7 +3650,12 @@ class Lifter(Lifting):
             # cell - no instruction run on the frame, and no wager on which object it is.
             st = self._state
             value = self._emit(ReadGlobal(
-                global_name=name, globals=globals_, builtins=builtins_, own=True, state=self._frame_state(instr)))
+                global_name=name,
+                globals=globals_,
+                builtins=builtins_,
+                own=True,
+                state=self._frame_state(instr),
+            ))
             st.stack.append(Entry(value, owned=True))
             if instr.oparg & 1:
                 st.stack.append(Entry(self._emit(Null())))
@@ -3670,7 +3690,7 @@ class Lifter(Lifting):
         func = ctx.func
         if func is not None:
             globals_ = func.__globals__
-            builtins_ = func.__builtins__
+            builtins_ = func.__builtins__  # type: ignore[attr-defined,unused-ignore]
 
         elif self._dicts is not None:
             globals_, builtins_ = self._dicts
@@ -3695,7 +3715,12 @@ class Lifter(Lifting):
 
         st = self._state
         self._emit(GuardGlobal(
-            global_name=name, obj=found, globals=globals_, builtins=builtins_, state=self._frame_state(instr)))
+            global_name=name,
+            obj=found,
+            globals=globals_,
+            builtins=builtins_,
+            state=self._frame_state(instr),
+        ))
         self._graph.pins.append(found)
         if func is not None:
             self._graph.pins.append(func)
@@ -3742,9 +3767,16 @@ class Lifter(Lifting):
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._inliner.splice(
-            instr, func, nparams, window,
-            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            instr,
+            func,
+            nparams,
+            window,
+            swap_pair=swap_pair,
+            rotate_setitem=rotate_setitem,
+            discard_result=discard_result,
+            guard_self=guard_self,
+            guard_other=guard_other,
+            guard_prop=guard_prop,
             forbid_not_implemented=forbid_not_implemented,
         )
 
@@ -3770,12 +3802,22 @@ class Lifter(Lifting):
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._inliner.splice_function(
-            instr, func, nparams, window,
-            kwnames=kwnames, explicit_args=explicit_args,
-            bound_self=bound_self, bound_self_val=bound_self_val,
-            ctor_inst=ctor_inst, extra_drop=extra_drop,
-            swap_pair=swap_pair, rotate_setitem=rotate_setitem, discard_result=discard_result,
-            guard_self=guard_self, guard_other=guard_other, guard_prop=guard_prop,
+            instr,
+            func,
+            nparams,
+            window,
+            kwnames=kwnames,
+            explicit_args=explicit_args,
+            bound_self=bound_self,
+            bound_self_val=bound_self_val,
+            ctor_inst=ctor_inst,
+            extra_drop=extra_drop,
+            swap_pair=swap_pair,
+            rotate_setitem=rotate_setitem,
+            discard_result=discard_result,
+            guard_self=guard_self,
+            guard_other=guard_other,
+            guard_prop=guard_prop,
             forbid_not_implemented=forbid_not_implemented,
         )
 
@@ -3935,7 +3977,9 @@ class Lifter(Lifting):
         else:
             unbox = UnboxInt if rep is Rep.INT else UnboxFloat
             twin = self._emit(
-                unbox(args=[cur], state=self._frame_state(first, st), maybe_null=maybe_null), block=blk)
+                unbox(args=[cur], state=self._frame_state(first, st), maybe_null=maybe_null),
+                block=blk,
+            )
 
         twins[cur] = twin
         return twin
@@ -4747,7 +4791,9 @@ class Lifter(Lifting):
         exhausted_state = st.copy()
         if idx_mut:
             exhausted_state.stack[-1] = Entry(
-                self._emit(LoadStack(depth=len(st.stack) - 1), block=exhausted_edge), owned=True)
+                self._emit(LoadStack(depth=len(st.stack) - 1), block=exhausted_edge),
+                owned=True,
+            )
         if self._observed:
             self._forget(block=exhausted_edge, state=exhausted_state)
         exhausted_edge.term = Jump(target=self._edge(exhausted_edge, exhausted_label, exhausted_state, two_way=False))
@@ -4832,8 +4878,13 @@ class Lifter(Lifting):
             + (1 if code.co_flags & 0x08 else 0)
         )
         self._graph = graph = Graph(
-            decoded=self._decoded, nlocalsplus=self._nlocalsplus, entry=None,  # type: ignore[arg-type]
-            argcount=argcount, observed=self._observed, despecialized=self._despecialized)
+            decoded=self._decoded,
+            nlocalsplus=self._nlocalsplus,
+            entry=None,  # type: ignore[arg-type]
+            argcount=argcount,
+            observed=self._observed,
+            despecialized=self._despecialized,
+        )
         loops = [
             (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
         for block in order:

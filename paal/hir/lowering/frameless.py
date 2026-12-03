@@ -284,7 +284,11 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
         bailed_raise = False
         for op in blk.ops:
             if not is_frameless_op_allowed(
-                    op, self_code_addr=self_code_addr, self_state_addr=self_state_addr, block=blk):
+                    op,
+                    self_code_addr=self_code_addr,
+                    self_state_addr=self_state_addr,
+                    block=blk,
+            ):
                 if isinstance(term, Raise) and op.state is not None:
                     states.append(op.state)
                     bailed_raise = True

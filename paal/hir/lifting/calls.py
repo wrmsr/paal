@@ -653,7 +653,9 @@ class CallRules:
         ):
             recv, arg_e = st.stack[-2], st.stack[-1]
             res_dj = self._l.emit(SetIsDisjoint(
-                args=[recv.value, arg_e.value], state=self._l.frame_state(instr)))
+                args=[recv.value, arg_e.value],
+                state=self._l.frame_state(instr),
+            ))
             del st.stack[-3:]
             st.stack.append(Entry(res_dj))
             self._l.release(instr, [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF])
@@ -1688,7 +1690,11 @@ class CallRules:
                         sga_ver, val_off, valid_off = lay
                         lf.guard_type(asked, type(asked.obj), sga_ver, state)
                         lf.emit(GuardFieldIs(
-                            args=[asked], offset=val_off, valid_offset=valid_off, obj=ak[1], state=state,
+                            args=[asked],
+                            offset=val_off,
+                            valid_offset=valid_off,
+                            obj=ak[1],
+                            state=state,
                         ))
                         return False, True, ()
 
@@ -1719,7 +1725,11 @@ class CallRules:
                     self._guard_abc_types(ak[1], state)
                     lf.guard_type(asked, type(now), sga_ver, state)
                     lf.emit(GuardFieldIs(
-                        args=[asked], offset=val_off, valid_offset=valid_off, obj=ak[1], state=state,
+                        args=[asked],
+                        offset=val_off,
+                        valid_offset=valid_off,
+                        obj=ak[1],
+                        state=state,
                     ))
                     return False, True, ()
 
@@ -1839,8 +1849,11 @@ class CallRules:
             )
         else:
             op_kw = Call(
-                args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
-                observed=lf.observed, kw=True)
+                args=[e.value for e in window], instr=instr,
+                state=lf.frame_state(instr, next_instr=then),
+                observed=lf.observed,
+                kw=True,
+            )
 
         result = lf.emit(op_kw)
         del st.stack[len(st.stack) - n_in:]

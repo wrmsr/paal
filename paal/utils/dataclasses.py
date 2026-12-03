@@ -641,7 +641,7 @@ class _ClassProcessor:
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
             if isinstance(ty, str):
-                a_type_annotation = _get_type_from_annotation(type, cls)
+                a_type_annotation = _get_type_from_annotation(ty, cls)
             else:
                 a_type_annotation = ty
             if _is_kw_only(a_type_annotation, _dc):
