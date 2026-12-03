@@ -4,6 +4,7 @@ import sys
 
 import pytest
 
+from ....utils import check
 from ....utils.debug import maybe_shell_wrap_exec
 from ...stamp_dist import DistDirStamper
 from ...stamp_dist import DistStamper
@@ -79,9 +80,18 @@ def check_refuses(
 def run_cli(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
     module_name = DistDirStamper.__module__
 
+    root_module = __import__(__name__.partition('.')[0])
+    root_dir = os.path.dirname(os.path.abspath(check.not_none(root_module.__file__)))
+
+    python_path = os.environ.get('PYTHONPATH')
+
     return subprocess.run(
         maybe_shell_wrap_exec(sys.executable, '-m', module_name, *args),
         cwd=cwd,
+        env={
+            **os.environ,
+            'PYTHONPATH': os.pathsep.join([root_dir, python_path] if python_path else [root_dir]),
+        },
         capture_output=True,
         text=True,
         timeout=SUBPROCESS_TIMEOUT_S,
