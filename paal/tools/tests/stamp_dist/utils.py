@@ -78,21 +78,9 @@ def check_refuses(
 def run_cli(*args: str, cwd: str | None = None) -> subprocess.CompletedProcess[str]:
     module_name = DistDirStamper.__module__
 
-    module_file = sys.modules[module_name].__file__
-    assert module_file is not None
-    root_dir = os.path.dirname(os.path.abspath(module_file))
-    for _ in module_name.split('.')[1:]:
-        root_dir = os.path.dirname(root_dir)
-
-    python_path = os.environ.get('PYTHONPATH')
-
     return subprocess.run(
         [sys.executable, '-m', module_name, *args],
         cwd=cwd,
-        env={
-            **os.environ,
-            'PYTHONPATH': os.pathsep.join([root_dir, python_path] if python_path else [root_dir]),
-        },
         capture_output=True,
         text=True,
         timeout=SUBPROCESS_TIMEOUT_S,
