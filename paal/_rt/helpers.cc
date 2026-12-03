@@ -138,11 +138,32 @@ paal_close_shared_quiet(PyObject *o)
 // paal used a _PY_FASTCALL_SMALL_STACK (5) scratch and freed args_o itself: a 6-10 argument call overran the C stack,
 // and an 11+ argument call freed an interior pointer (docs/39).
 #define PAAL_MAX_STACKREF_SCRATCH 10
-#define PAAL_STACKREFS_TO_PYOBJECTS(ARGS, ARG_COUNT, NAME) \
-    PyObject *NAME##_temp[PAAL_MAX_STACKREF_SCRATCH + 1]; \
-    PyObject **NAME = _PyObjectArray_FromStackRefArray(ARGS, ARG_COUNT, NAME##_temp + 1)
-#define PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(NAME) \
-    _PyObjectArray_Free((NAME) - 1, NAME##_temp)
+
+class PaalStackRefArray {
+public:
+    PaalStackRefArray(_PyStackRef *slots, int count) noexcept
+        : args_(_PyObjectArray_FromStackRefArray(slots, count, temp_ + 1))
+    {
+    }
+
+    ~PaalStackRefArray()
+    {
+        if (args_ != nullptr) {
+            _PyObjectArray_Free(args_ - 1, temp_);
+        }
+    }
+
+    PaalStackRefArray(const PaalStackRefArray &) = delete;
+    PaalStackRefArray &operator=(const PaalStackRefArray &) = delete;
+    PaalStackRefArray(PaalStackRefArray &&) = delete;
+    PaalStackRefArray &operator=(PaalStackRefArray &&) = delete;
+
+    [[nodiscard]] PyObject **get() const noexcept { return args_; }
+
+private:
+    PyObject *temp_[PAAL_MAX_STACKREF_SCRATCH + 1] = {};
+    PyObject **args_ = nullptr;
+};
 
 
 // CALL (positional). `slots` points at the callable's operand-stack slot; the layout is [callable, self_or_null,
@@ -163,17 +184,15 @@ paal_call(PyThreadState *tstate, _PyStackRef *slots, int oparg)
         total_args += 1;
     }
 
-    PAAL_STACKREFS_TO_PYOBJECTS(arguments, total_args, args_o);
-    if (args_o == nullptr) {
+    PaalStackRefArray args_o(arguments, total_args);
+    if (args_o.get() == nullptr) {
         return nullptr;
     }
 
     // args_o[-1] is ours to clobber (the +1 in the scratch), so let the callee use it - as ceval's CALL does; a bound
     // method then prepends self in place instead of allocating a new argument array.
-    PyObject *res = PyObject_Vectorcall(
-        callable, args_o, static_cast<size_t>(total_args) | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
-    PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(args_o);
-    return res;
+    return PyObject_Vectorcall(
+        callable, args_o.get(), static_cast<size_t>(total_args) | PY_VECTORCALL_ARGUMENTS_OFFSET, nullptr);
 }
 
 
@@ -806,17 +825,15 @@ paal_call_kw(PyThreadState *tstate, _PyStackRef *slots, int oparg)
         total_args += 1;
     }
 
-    PAAL_STACKREFS_TO_PYOBJECTS(arguments, total_args, args_o);
-    if (args_o == nullptr) {
+    PaalStackRefArray args_o(arguments, total_args);
+    if (args_o.get() == nullptr) {
         return nullptr;
     }
 
     Py_ssize_t nkw = PyTuple_GET_SIZE(kwnames);
-    PyObject *res = PyObject_Vectorcall(
-        callable, args_o,
+    return PyObject_Vectorcall(
+        callable, args_o.get(),
         static_cast<size_t>(total_args - static_cast<int>(nkw)) | PY_VECTORCALL_ARGUMENTS_OFFSET, kwnames);
-    PAAL_STACKREFS_TO_PYOBJECTS_CLEANUP(args_o);
-    return res;
 }
 
 

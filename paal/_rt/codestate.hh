@@ -69,6 +69,8 @@ public:
     ~RuntimeLockGuard() { paal_rt_unlock_runtime(); }
     RuntimeLockGuard(const RuntimeLockGuard &) = delete;
     RuntimeLockGuard &operator=(const RuntimeLockGuard &) = delete;
+    RuntimeLockGuard(RuntimeLockGuard &&) = delete;
+    RuntimeLockGuard &operator=(RuntimeLockGuard &&) = delete;
 };
 
 }  // namespace paal
@@ -127,7 +129,8 @@ paal_rt_code_status_name(PaalCodeStatus status);
 static inline bool
 paal_rt_is_deopt_storm(uint64_t deopts)
 {
-    return (deopts % PAAL_DEOPT_STORM == 0) || (deopts % 24 == 0 && deopts <= PAAL_DEOPT_STORM * 2);
+    return (deopts % PAAL_DEOPT_STORM == 0) ||
+        (deopts % 24 == 0 && deopts <= static_cast<uint64_t>(PAAL_DEOPT_STORM) * 2);
 }
 
 // Lock-free access to the code-state fields the hook reads (see PaalCodeState in rt.hh).

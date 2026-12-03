@@ -40,6 +40,7 @@ Checks: >
 
   -performance-no-int-to-ptr,
 
+  -readability-avoid-nested-conditional-operator,
   -readability-function-cognitive-complexity,
   -readability-function-size,
   -readability-identifier-length,
@@ -47,13 +48,10 @@ Checks: >
   -readability-isolate-declaration,
   -readability-magic-numbers,
   -readability-uppercase-literal-suffix,
+  -readability-use-anyofallof,
 
 CheckOptions:
   - key: readability-identifier-naming.VariableCase
     value: lower_case
-  - key: readability-identifier-naming.ConstexprVariableCase
-    value: UPPER_CASE
   - key: readability-identifier-naming.GlobalConstantCase
-    value: UPPER_CASE
-  - key: readability-identifier-naming.StaticConstantCase
     value: UPPER_CASE

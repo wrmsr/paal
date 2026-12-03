@@ -46,17 +46,17 @@ struct PaalVirtPool {
     PaalActiveVirt active_buf[PAAL_VIRT_ACTIVE_INLINE];
     std::vector<PaalActiveVirt> active_overflow;
 
-    inline bool active_empty() const
+    [[nodiscard]] bool active_empty() const
     {
         return n_active == 0 && active_overflow.empty();
     }
 
-    inline const PaalActiveVirt &active_back() const
+    [[nodiscard]] const PaalActiveVirt &active_back() const
     {
         return active_overflow.empty() ? active_buf[n_active - 1] : active_overflow.back();
     }
 
-    inline void active_push(PaalActiveVirt av)
+    void active_push(PaalActiveVirt av)
     {
         if (n_active < PAAL_VIRT_ACTIVE_INLINE && active_overflow.empty()) {
             active_buf[n_active++] = av;
@@ -66,7 +66,7 @@ struct PaalVirtPool {
         }
     }
 
-    inline void active_pop()
+    void active_pop()
     {
         if (!active_overflow.empty()) {
             active_overflow.pop_back();

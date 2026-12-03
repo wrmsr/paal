@@ -37,11 +37,11 @@ struct PaalNotedType {
 
 struct PaalNotedTypes {
     // never held across anything that can run Python, collect, or stop the world; taken without detaching
-    PyMutex mutex;
+    PyMutex mutex = {};
     std::unordered_map<PyObject *, PaalNotedType> types;
     std::vector<PyObject *> unsettled;  // the addresses whose entry holds a strong reference
     std::vector<PyObject *> garbage;    // dead weak references, for a compile thread to let go of
-    size_t sweep_at;                    // the size at which entries of dead types are next looked for
+    size_t sweep_at = 0;                // the size at which entries of dead types are next looked for
 };
 
 static const size_t PAAL_NOTED_TYPES_SWEEP_MIN = 1024;

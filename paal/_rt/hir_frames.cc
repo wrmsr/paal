@@ -441,8 +441,9 @@ paal_hir_finish_pushed(
     _PyInterpreterFrame *f = callee;
     while (f != caller) {
         _PyInterpreterFrame *prev = f->previous;
-        int64_t raw = next_offsets[level * stride];
-        PyObject *ctor_inst = (flags & 2) ? reinterpret_cast<PyObject *>(next_offsets[level * stride + 1]) : nullptr;
+        ptrdiff_t off_idx = static_cast<ptrdiff_t>(level) * stride;
+        int64_t raw = next_offsets[off_idx];
+        PyObject *ctor_inst = (flags & 2) ? reinterpret_cast<PyObject *>(next_offsets[off_idx + 1]) : nullptr;
         if (level > 0 && result != nullptr) {
             if (raw & PAAL_HIR_DISCARD_RESULT) {
                 Py_DECREF(result);
@@ -493,11 +494,11 @@ paal_hir_finish_pushed(
 // Untouched on the hot path; only pushed when a frameless function deopts, raises, or triggers a non-quiet Release
 // finalizer, then popped & evaluated by `paal_hir_frameless_finish` on the outermost framed caller.
 struct PaalSavedFrameless {
-    PyObject *func;
-    uint64_t shape;
-    int64_t next_offset;
-    _PyStackRef pending_drop;
-    bool is_leaf;
+    PyObject *func = nullptr;
+    uint64_t shape = 0;
+    int64_t next_offset = 0;
+    _PyStackRef pending_drop = PyStackRef_NULL;
+    bool is_leaf = false;
     std::vector<_PyStackRef> slots;
 };
 

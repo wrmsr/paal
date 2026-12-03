@@ -138,8 +138,8 @@ paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame,
 __attribute__((noinline)) bool
 paal_rt_local_monitors_active(_PyCoMonitoringData *m)
 {
-    for (int e = 0; e < _PY_MONITORING_LOCAL_EVENTS; e++) {
-        if (m->local_monitors.tools[e] != 0) {
+    for (uint8_t tool : m->local_monitors.tools) {
+        if (tool != 0) {
             return true;
         }
     }

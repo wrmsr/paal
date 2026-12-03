@@ -83,7 +83,7 @@ struct PaalGlobalWatch {
     uint64_t bloom[PAAL_WATCH_BLOOM_WORDS] = {};
     // never held across anything that can run Python, collect, or stop the world; taken without detaching, so a
     // holder of a dict's critical section keeps it while waiting
-    PyMutex mutex;
+    PyMutex mutex = {};
     std::unordered_map<PyObject *, PaalWatchedDict> dicts;
 };
 
@@ -387,14 +387,14 @@ paal_global_watch_available(void)
 // checks.
 
 struct PaalTypeWatch {
-    PyMutex mutex;
+    PyMutex mutex = {};
     std::unordered_map<PyTypeObject *, std::unordered_set<uint64_t *>> types;
 };
 
 struct PaalFuncWatch {
-    PyMutex mutex;
+    PyMutex mutex = {};
     std::unordered_map<PyFunctionObject *, std::unordered_set<uint64_t *>> funcs;
-    uintptr_t count;  // relaxed fast-path gate for MODIFY_* events when empty
+    uintptr_t count = 0;  // relaxed fast-path gate for MODIFY_* events when empty
 };
 
 static int paal_type_watcher_id = -1;
@@ -498,7 +498,7 @@ struct PaalDepDictKey {
 };
 
 struct PaalDepBlock {
-    uint64_t valid;  // first field: address of block == address of valid word
+    uint64_t valid = 1;  // first field: address of block == address of valid word
     std::vector<PaalDepDictKey> dict_keys;
     std::vector<PyTypeObject *> types;
     std::vector<PyFunctionObject *> funcs;

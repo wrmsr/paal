@@ -82,6 +82,8 @@ public:
 
     PyMutexGuard(const PyMutexGuard &) = delete;
     PyMutexGuard &operator=(const PyMutexGuard &) = delete;
+    PyMutexGuard(PyMutexGuard &&) = delete;
+    PyMutexGuard &operator=(PyMutexGuard &&) = delete;
 
 private:
     PyMutex *m_;
@@ -103,6 +105,8 @@ public:
 
     PyMutexNoDetachGuard(const PyMutexNoDetachGuard &) = delete;
     PyMutexNoDetachGuard &operator=(const PyMutexNoDetachGuard &) = delete;
+    PyMutexNoDetachGuard(PyMutexNoDetachGuard &&) = delete;
+    PyMutexNoDetachGuard &operator=(PyMutexNoDetachGuard &&) = delete;
 
 private:
     PyMutex *m_;
@@ -124,6 +128,8 @@ public:
 
     ThreadLockGuard(const ThreadLockGuard &) = delete;
     ThreadLockGuard &operator=(const ThreadLockGuard &) = delete;
+    ThreadLockGuard(ThreadLockGuard &&) = delete;
+    ThreadLockGuard &operator=(ThreadLockGuard &&) = delete;
 
 private:
     PyThread_type_lock lock_;

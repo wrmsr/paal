@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include <atomic>
+#include <cassert>
 
 #include "calls.hh"
 #include "codestate.hh"
@@ -190,12 +191,12 @@ paal_can_fast_var(
 //  - data stack, machine stack, and Python recursion depth all have room.
 namespace {
 struct PaalDirectCallPlan {
-    PaalCodeState *code_state;
-    PaalJitEntry entry;
-    PyObject *defaults;
-    Py_ssize_t missing;
-    bool fast_varargs;
-    bool fast_varkw;
+    PaalCodeState *code_state = nullptr;
+    PaalJitEntry entry = nullptr;
+    PyObject *defaults = nullptr;
+    Py_ssize_t missing = 0;
+    bool fast_varargs = false;
+    bool fast_varkw = false;
 };
 }  // namespace
 
@@ -422,11 +423,22 @@ paal_try_direct_call_plan(
     Py_ssize_t missing = 0;
     bool fast_varargs = false;
     bool fast_varkw = false;
-    if (!(code_state->exact_args == total_args ||
-            (total_args < code_state->exact_args &&
-                (defaults = reinterpret_cast<PyFunctionObject *>(func)->func_defaults) != nullptr &&
-                (missing = code_state->exact_args - total_args) <= PyTuple_GET_SIZE(defaults)) ||
-            paal_can_fast_var(func, code, total_args, &defaults, &missing, &fast_varargs, &fast_varkw))) {
+    bool matched = (code_state->exact_args == total_args);
+    if (!matched && total_args < code_state->exact_args) {
+        PyObject *cand_defaults = reinterpret_cast<PyFunctionObject *>(func)->func_defaults;
+        if (cand_defaults != nullptr) {
+            Py_ssize_t cand_missing = code_state->exact_args - total_args;
+            if (cand_missing <= PyTuple_GET_SIZE(cand_defaults)) {
+                defaults = cand_defaults;
+                missing = cand_missing;
+                matched = true;
+            }
+        }
+    }
+    if (!matched) {
+        matched = paal_can_fast_var(func, code, total_args, &defaults, &missing, &fast_varargs, &fast_varkw);
+    }
+    if (!matched) {
         return false;
     }
     out->code_state = code_state;
@@ -867,6 +879,7 @@ paal_fill_borrowed_args(
                 frame->localsplus[dst++] = PyStackRef_FromPyObjectNew(self);
             }
             else {
+                assert(vargs != nullptr);
                 PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(self));
             }
         }
@@ -875,6 +888,7 @@ paal_fill_borrowed_args(
                 frame->localsplus[dst++] = PyStackRef_FromPyObjectNew(items[i]);
             }
             else {
+                assert(vargs != nullptr);
                 PyTuple_SET_ITEM(vargs, vdst++, Py_NewRef(items[i]));
             }
         }
