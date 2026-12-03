@@ -856,4 +856,3 @@ paal_sga_origin_layout(unsigned int *version_out, Py_ssize_t *value_off_out, Py_
     *valid_off_out = sga->tp_basicsize + static_cast<Py_ssize_t>(offsetof(PyDictValues, valid));
     return true;
 }
-

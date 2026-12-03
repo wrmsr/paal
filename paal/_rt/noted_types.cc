@@ -232,4 +232,3 @@ paal_noted_types_count(void)
     PyMutex_Unlock(&n->mutex);
     return count;
 }
-

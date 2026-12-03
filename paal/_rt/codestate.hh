@@ -172,7 +172,11 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg);
 
 int
 paal_rt_enqueue_code_locked(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin,
+    PaalRtState *state,
+    PaalCodeState *code_state,
+    PyCodeObject *code,
+    bool tier_up,
+    PaalRequestOrigin *origin,
     bool requeue_if_in_flight = false);
 
 PaalCompileRequest
@@ -186,8 +190,13 @@ paal_rt_release_detached_queues(PaalCodeQueue detached[2]);
 
 void
 paal_rt_enqueue_claimed(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
-    _PyInterpreterFrame *frame, bool requeue_if_in_flight = false);
+    PaalRtState *state,
+    PaalCodeState *code_state,
+    PyCodeObject *code,
+    int revert_status,
+    bool tier_up,
+    _PyInterpreterFrame *frame,
+    bool requeue_if_in_flight = false);
 
 
 // === Single-threaded fast-path head (Python API) ===

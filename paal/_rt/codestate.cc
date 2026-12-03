@@ -554,7 +554,11 @@ paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg)
 // `origin` (see paal_rt_queue_push): moved into the queue when the request is queued, the caller's still when not.
 int
 paal_rt_enqueue_code_locked(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, bool tier_up, PaalRequestOrigin *origin,
+    PaalRtState *state,
+    PaalCodeState *code_state,
+    PyCodeObject *code,
+    bool tier_up,
+    PaalRequestOrigin *origin,
     bool requeue_if_in_flight)
 {
     if (!tier_up) {
@@ -634,8 +638,13 @@ paal_rt_release_detached_queues(PaalCodeQueue detached[2])
 // resumed by gen.throw() arrives with its exception set, which a MemoryError raised here would have replaced.
 void
 paal_rt_enqueue_claimed(
-    PaalRtState *state, PaalCodeState *code_state, PyCodeObject *code, int revert_status, bool tier_up,
-    _PyInterpreterFrame *frame, bool requeue_if_in_flight)
+    PaalRtState *state,
+    PaalCodeState *code_state,
+    PyCodeObject *code,
+    int revert_status,
+    bool tier_up,
+    _PyInterpreterFrame *frame,
+    bool requeue_if_in_flight)
 {
     PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();

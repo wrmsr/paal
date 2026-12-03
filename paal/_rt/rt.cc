@@ -69,7 +69,14 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     int hookless = 0;
     PyObject *monitoring_disable = nullptr;
     if (!PyArg_ParseTupleAndKeywords(
-            args, kwargs, "|KpppO:install", kwlist, &threshold, &call_stats, &fresh, &hookless,
+            args,
+            kwargs,
+            "|KpppO:install",
+            kwlist,
+            &threshold,
+            &call_stats,
+            &fresh,
+            &hookless,
             &monitoring_disable)) {
         return nullptr;
     }
@@ -928,8 +935,14 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     unsigned long long tier_up_threshold = 0;
     int run_under_monitoring = 0;
     if (!PyArg_ParseTuple(
-            args, "OOK|OKp:attach_code",
-            &code_obj, &mem_obj, &entry_offset, &metadata, &tier_up_threshold, &run_under_monitoring)) {
+            args,
+            "OOK|OKp:attach_code",
+            &code_obj,
+            &mem_obj,
+            &entry_offset,
+            &metadata,
+            &tier_up_threshold,
+            &run_under_monitoring)) {
         return nullptr;
     }
     if (!PyCode_Check(code_obj)) {
@@ -1120,7 +1133,14 @@ paal_rt_deps_watch_func(PyObject *Py_UNUSED(module), PyObject *args)
     PyObject *kwdefaults = nullptr;
     unsigned int version = 0;
     if (!PyArg_ParseTuple(
-            args, "KOOOOI:deps_watch_func", &addr, &func, &code, &defaults, &kwdefaults, &version)) {
+            args,
+            "KOOOOI:deps_watch_func",
+            &addr,
+            &func,
+            &code,
+            &defaults,
+            &kwdefaults,
+            &version)) {
         return nullptr;
     }
     return PyBool_FromLong(paal_deps_watch_func(
@@ -1148,8 +1168,17 @@ paal_rt_abc_setup(PyObject *Py_UNUSED(module), PyObject *args)
     PyObject *abc_module = nullptr;
     PyObject *data_type = nullptr;
     unsigned long long token = 0;
-    if (!PyArg_ParseTuple(args, "O!IOOO!K:abc_setup", &PyType_Type, &meta, &version, &check, &abc_module,
-                          &PyType_Type, &data_type, &token)) {
+    if (!PyArg_ParseTuple(
+            args,
+            "O!IOOO!K:abc_setup",
+            &PyType_Type,
+            &meta,
+            &version,
+            &check,
+            &abc_module,
+            &PyType_Type,
+            &data_type,
+            &token)) {
         return nullptr;
     }
     return PyBool_FromLong(paal_abc_setup(
