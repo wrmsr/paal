@@ -107,7 +107,7 @@ T = ta.TypeVar('T')
 # License Agreement.
 
 
-def _tuple_str(obj_name, fields):
+def _tuple_str(obj_name: str, fields: ta.Sequence[Field]) -> str:
     # Return a string representing each field of obj_name as a tuple member. So, if fields is ['x', 'y'] and obj_name is
     # "self", return "(self.x, self.y)".
 
@@ -119,30 +119,30 @@ def _tuple_str(obj_name, fields):
 
 
 class _FuncBuilder:
-    def __init__(self, globals):  # noqa
+    def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
 
-        self.names = []
-        self.src = []
+        self.names: list[str] = []
+        self.src: list[str] = []
         self.globals = globals
-        self.locals = {}
-        self.overwrite_errors = {}
-        self.unconditional_adds = {}
-        self.method_annotations = {}
+        self.locals: dict[str, ta.Any] = {}
+        self.overwrite_errors: dict[str, bool | str] = {}
+        self.unconditional_adds: dict[str, bool] = {}
+        self.method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
 
     def add_fn(
             self,
-            name,
-            args,
-            body,
+            name: str,
+            args: ta.Sequence[str],
+            body: ta.Sequence[str],
             *,
-            locals=None,  # noqa
-            return_type=MISSING,
-            overwrite_error=False,
-            unconditional_add=False,
-            decorator=None,
-            annotation_fields=None,
-    ):
+            locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
+            return_type: ta.Any = MISSING,
+            overwrite_error: bool | str = False,
+            unconditional_add: bool = False,
+            decorator: str | None = None,
+            annotation_fields: ta.Sequence[str] | None = None,
+    ) -> None:
         if locals is not None:
             self.locals.update(locals)
 
@@ -169,7 +169,7 @@ class _FuncBuilder:
         # Compute the text of the entire function, add it to the text we're generating.
         self.src.append(f'{f' {decorator}\n' if decorator else ''} def {name}({args}):\n{body}')
 
-    def add_fns_to_class(self, cls):
+    def add_fns_to_class(self, cls: type) -> None:
         # The source to all of the functions we're generating.
         fns_src = '\n'.join(self.src)
 
@@ -238,10 +238,10 @@ class _ClassProcessor:
 
     def _field_assign(
             self,
-            name,
-            value,
-            self_name,
-    ):
+            name: str,
+            value: str,
+            self_name: str,
+    ) -> str:
         # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
         # simple assignment.
         #
@@ -252,10 +252,10 @@ class _ClassProcessor:
 
     def _field_init(
             self,
-            f,
-            fn_globals,  # noqa
-            self_name,
-    ):
+            f: Field,
+            fn_globals: dict[str, ta.Any],  # noqa
+            self_name: str,
+    ) -> str | None:
         # Return the text of the line in the body of __init__ that will initialize this field.
 
         default_name = f'__dataclass_dflt_{f.name}__'
@@ -301,13 +301,13 @@ class _ClassProcessor:
 
         # Only test this now, so that we can create variables for the default. However, return None to signify that
         # we're not going to actually do the assignment statement for InitVars.
-        if f._field_type is _FIELD_INITVAR:
+        if f._field_type is _FIELD_INITVAR:  # type: ignore[attr-defined]
             return None
 
         # Now, actually generate the field assignment.
         return self._field_assign(f.name, value, self_name)
 
-    def _init_param(self, f):
+    def _init_param(self, f: Field) -> str:
         # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
         # of 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
         if f.default is MISSING and f.default_factory is MISSING:
@@ -323,20 +323,20 @@ class _ClassProcessor:
 
     def _init_fn(
             self,
-            fields,
-            std_fields,
-            kw_only_fields,
-            has_post_init,
-            self_name,
-            func_builder,
-    ):
+            fields: ta.Sequence[Field],
+            std_fields: ta.Sequence[Field],
+            kw_only_fields: ta.Sequence[Field],
+            has_post_init: bool,
+            self_name: str,
+            func_builder: _FuncBuilder,
+    ) -> None:
         # fields contains both real fields and InitVar pseudo-fields.
 
         # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
         # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
         # us in case we build up the function using ast.
 
-        seen_default = None
+        seen_default: Field | None = None
         for f in std_fields:
             # Only consider the non-kw-only fields in the __init__ call.
             if f.init:
@@ -347,12 +347,12 @@ class _ClassProcessor:
 
         annotation_fields = [f.name for f in fields if f.init]
 
-        fn_locals = {
+        fn_locals: dict[str, ta.Any] = {
             '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
             '__dataclass_builtins_object__': object,
         }
 
-        body_lines = []
+        body_lines: list[str] = []
         for f in fields:
             line = self._field_init(f, fn_locals, self_name)
             # line is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
@@ -361,8 +361,11 @@ class _ClassProcessor:
 
         # Does this class have a post-init function?
         if has_post_init:
-            params_str = ','.join(f.name for f in fields
-                                  if f._field_type is _FIELD_INITVAR)
+            params_str = ','.join(
+                f.name
+                for f in fields
+                if f._field_type is _FIELD_INITVAR  # type: ignore[attr-defined]
+            )
             body_lines.append(f'  {self_name}.{_POST_INIT_NAME}({params_str})')
 
         # If no body lines, use 'pass'.
@@ -384,7 +387,7 @@ class _ClassProcessor:
             annotation_fields=annotation_fields,
         )
 
-    def _frozen_set_del_attr(self, fields, func_builder):
+    def _frozen_set_del_attr(self, fields: ta.Sequence[Field], func_builder: _FuncBuilder) -> None:
         fn_locals = {
             '__class__': self._cls,
             'FrozenInstanceError': FrozenInstanceError,
@@ -416,7 +419,7 @@ class _ClassProcessor:
             overwrite_error=True,
         )
 
-    def _hash_add(self, fields, func_builder):
+    def _hash_add(self, fields: ta.Sequence[Field], func_builder: _FuncBuilder) -> None:
         flds = [f for f in fields if (f.compare if f.hash is None else f.hash)]
         self_tuple = _tuple_str('self', flds)
         func_builder.add_fn(
@@ -432,7 +435,7 @@ class _ClassProcessor:
         # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
         # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
         # which is found first.
-        fields = {}
+        fields: dict[str, Field] = {}
 
         if cls.__module__ in sys.modules:
             fn_globals = sys.modules[cls.__module__].__dict__
@@ -453,7 +456,7 @@ class _ClassProcessor:
         any_frozen_base = False
         # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases
         # with `_FIELDS`
-        all_frozen_bases = None
+        all_frozen_bases: bool | None = None
         has_dataclass_bases = False
         for b in cls.__mro__[-1:0:-1]:
             # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
@@ -478,7 +481,7 @@ class _ClassProcessor:
 
         # Now find fields in our class. While doing so, validate some things, and set the default values (as class
         # attributes) where we can.
-        cls_fields = []
+        cls_fields: list[Field] = []
         # Get a reference to this module for the _is_kw_only() test.
         kw_only = self._params.kw_only
         kw_only_seen = False
@@ -543,7 +546,11 @@ class _ClassProcessor:
 
         # Include InitVars and regular fields (so, not ClassVars). This is initialized here, outside of the "if init:"
         # test, because std_init_fields is used with match_args, below.
-        all_init_fields = [f for f in fields.values() if f._field_type in (_FIELD, _FIELD_INITVAR)]
+        all_init_fields = [
+            f
+            for f in fields.values()
+            if f._field_type in (_FIELD, _FIELD_INITVAR)  # type: ignore[attr-defined]
+        ]
         (std_init_fields, kw_only_init_fields) = _fields_in_init_order(all_init_fields)
 
         func_builder = _FuncBuilder(fn_globals)
@@ -565,7 +572,11 @@ class _ClassProcessor:
         _set_new_attribute(cls, '__replace__', _replace)
 
         # Get the fields as a list, and include only real fields. This is used in all of the following methods.
-        field_list = [f for f in fields.values() if f._field_type is _FIELD]
+        field_list = [
+            f
+            for f in fields.values()
+            if f._field_type is _FIELD  # type: ignore[attr-defined]
+        ]
 
         if self._params.repr:
             flds = [f for f in field_list if f.repr]
