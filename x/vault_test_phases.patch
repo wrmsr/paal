@@ -1,0 +1,1228 @@
+diff --git a/paal/hir/vault/__init__.py b/paal/hir/vault/__init__.py
+index 6f6ca4f..99f64d8 100644
+--- a/paal/hir/vault/__init__.py
++++ b/paal/hir/vault/__init__.py
+@@ -22,6 +22,8 @@ from .engine import (
+ from .epoch import (
+     compute_epoch,
+     current_epoch,
++    current_epoch_inputs,
++    epoch_inputs,
+ )
+ 
+ from .keys import (
+diff --git a/paal/hir/vault/epoch.py b/paal/hir/vault/epoch.py
+index 85db560..4355af6 100644
+--- a/paal/hir/vault/epoch.py
++++ b/paal/hir/vault/epoch.py
+@@ -36,7 +36,7 @@ _PAAL_SUBDIRS: tuple[str, ...] = (
+     'sites',
+ )
+ 
+-_CACHED_EPOCH: str | None = None
++_CACHED: tuple[str, ta.Mapping[str, str]] | None = None
+ 
+ 
+ def _is_address_field(name: str) -> bool:
+@@ -51,38 +51,37 @@ def _is_address_field(name: str) -> bool:
+     )
+ 
+ 
+-def _hash_mapping_structural(h: ta.Any, tag: str, mapping: ta.Mapping[str, ta.Any]) -> None:
+-    h.update(tag.encode('utf-8'))
+-    h.update(b'\0')
++def _digest(data: bytes) -> str:
++    return hashlib.sha256(data).hexdigest()
++
++
++def _digest_mapping_structural(mapping: ta.Mapping[str, ta.Any]) -> str:
++    parts: list[str] = []
+     for k in sorted(mapping):
+         if _is_address_field(k):
+             continue
+         v = mapping[k]
+         if isinstance(v, (int, bool)):
+-            h.update(f'{k}={int(v)};'.encode())
++            parts.append(f'{k}={int(v)};')
+ 
+         elif isinstance(v, str):
+-            h.update(f'{k}={v};'.encode())
++            parts.append(f'{k}={v};')
++
++    return _digest(''.join(parts).encode('utf-8'))
+ 
+ 
+-def _hash_struct_fields(h: ta.Any, tag: str, obj: ta.Any) -> None:
++def _digest_struct_fields(obj: ta.Any) -> str:
+     if dc.is_dataclass(obj):
+         names = tuple(f.name for f in dc.fields(obj))
+     else:
+         names = getattr(obj, '_fields', ())
+ 
+-    if not names:
+-        return
+-    _hash_mapping_structural(h, tag, {f: getattr(obj, f) for f in names})
++    return _digest_mapping_structural({f: getattr(obj, f) for f in names})
+ 
+ 
+-def _hash_file(h: ta.Any, rel_name: str, path: str) -> None:
+-    h.update(rel_name.encode('utf-8'))
+-    h.update(b'\0')
++def _digest_file(path: str) -> str:
+     with open(path, 'rb') as f:
+-        data = f.read()
+-    h.update(struct.pack('<Q', len(data)))
+-    h.update(data)
++        return _digest(f.read())
+ 
+ 
+ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
+@@ -101,36 +100,39 @@ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
+     return out
+ 
+ 
+-def compute_epoch(*, extra_salt: str = '') -> str:
+-    """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
++def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
++    """
++    Everything the epoch is a hash of, by name, each with a digest of its own: the interpreter, `_rt`'s binary, the
++    layouts, and every source file (the names with a `/` in them). Two processes that disagree on the epoch disagree
++    on one of these, and comparing what each was made from says which.
++    """
+ 
+-    h = hashlib.sha256()
+-    h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
+-    h.update(f'{sys.version}\0{sys.abiflags}\0{sys.byteorder}\0'.encode())
++    out: dict[str, str] = {}
+     gil_fn = getattr(sys, '_is_gil_enabled', None)
+     gil_on = bool(gil_fn()) if gil_fn is not None else True
+-    h.update(f'gil={int(gil_on)}\0machine={platform.machine()}\0'.encode())
++    out['python'] = _digest(
++        f'{sys.version}\0{sys.abiflags}\0{sys.byteorder}\0gil={int(gil_on)}\0machine={platform.machine()}\0'.encode(),
++    )
+     if extra_salt:
+-        h.update(f'salt={extra_salt}\0'.encode())
++        out['salt'] = _digest(extra_salt.encode('utf-8'))
+ 
+     # Build-constant boolean delta (True - False) is baked into _bool_ref arithmetic.
+-    h.update(struct.pack('<q', id(True) - id(False)))
++    out['bool_delta'] = _digest(struct.pack('<q', id(True) - id(False)))
+ 
+     # Hash `_rt` binary directly so any C++ extension rebuild invalidates the epoch.
+     rt_file = getattr(_rt, '__file__', None)
+     if isinstance(rt_file, str) and os.path.isfile(rt_file):
+-        _hash_file(h, '_rt', rt_file)
++        out['_rt'] = _digest_file(rt_file)
+     else:
+-        build_info = _rt.get_build_info()
+-        _hash_mapping_structural(h, 'build_info', build_info)
++        out['_rt'] = _digest_mapping_structural(_rt.get_build_info())
+ 
+     # Structural offsets/flags/masks (excluding ASLR addresses).
+-    _hash_struct_fields(h, 'object_layout', object_layout())
+-    _hash_struct_fields(h, 'entry_layout', entry_layout())
+-    _hash_mapping_structural(h, 'type_layout', _rt.get_type_layout())
+-    _hash_mapping_structural(h, 'long_layout', _rt.get_long_layout())
+-    _hash_mapping_structural(h, 'float_layout', _rt.get_float_layout())
+-    _hash_mapping_structural(h, 'll_layout', _rt.get_ll_layout())
++    out['object_layout'] = _digest_struct_fields(object_layout())
++    out['entry_layout'] = _digest_struct_fields(entry_layout())
++    out['type_layout'] = _digest_mapping_structural(_rt.get_type_layout())
++    out['long_layout'] = _digest_mapping_structural(_rt.get_long_layout())
++    out['float_layout'] = _digest_mapping_structural(_rt.get_float_layout())
++    out['ll_layout'] = _digest_mapping_structural(_rt.get_ll_layout())
+ 
+     # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/llpy/`).
+     paal_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
+@@ -143,17 +145,41 @@ def compute_epoch(*, extra_salt: str = '') -> str:
+         for sub in _PAAL_SUBDIRS:
+             files.extend(_iter_py_files(os.path.join(paal_root, sub), f'paal/{sub}'))
+ 
+-    files.sort()
+     for rel, full in files:
+-        _hash_file(h, rel, full)
++        out[rel] = _digest_file(full)
++
++    return out
++
+ 
++def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
++    h = hashlib.sha256()
++    h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
++    for name in sorted(inputs):
++        h.update(f'{name}\0{inputs[name]}\0'.encode())
+     return h.hexdigest()[:16]
+ 
+ 
++def compute_epoch(*, extra_salt: str = '') -> str:
++    """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
++
++    return _epoch_of(epoch_inputs(extra_salt=extra_salt))
++
++
++def _current() -> tuple[str, ta.Mapping[str, str]]:
++    global _CACHED  # noqa: PLW0603
++    if _CACHED is None:
++        inputs = epoch_inputs()
++        _CACHED = (_epoch_of(inputs), inputs)
++    return _CACHED
++
++
+ def current_epoch() -> str:
+     """Process-cached epoch fingerprint."""
+ 
+-    global _CACHED_EPOCH  # noqa: PLW0603
+-    if _CACHED_EPOCH is None:
+-        _CACHED_EPOCH = compute_epoch()
+-    return _CACHED_EPOCH
++    return _current()[0]
++
++
++def current_epoch_inputs() -> ta.Mapping[str, str]:
++    """What the process-cached epoch was made from (`epoch_inputs`, as read when it was first asked for)."""
++
++    return _current()[1]
+diff --git a/paal/hir/vault/tests/_phases.py b/paal/hir/vault/tests/_phases.py
+new file mode 100644
+index 0000000..a3439c1
+--- /dev/null
++++ b/paal/hir/vault/tests/_phases.py
+@@ -0,0 +1,169 @@
++"""
++The processes a test of the cache is made of - one that fills it, one that loads from it - run here, so that two things
++hold for every one of them:
++
++- **They agree on the cache epoch, or the test fails saying so.** The epoch is a hash of the interpreter, `_rt`'s
++  binary and paal's sources (`..epoch`), taken anew by each process. A source saved, a `make fix`, a checkout or a
++  rebuilt `_rt` between two of a test's processes gives the second another epoch, and it finds - rightly - nothing of
++  what the first saved: `hits == 0`, `preloaded == 0`, every statistic that of a cold cache, which reads as a fault
++  of the cache and is none. So each process says what its epoch was made from as its first statement, and one that
++  differs from the test's first raises `EpochChangedError`, naming the inputs that differ.
++- **Their time limit only ends a hang.** A process here compiles for tens of seconds on an idle machine - every test
++  starts from an empty cache - and several times that with the rest of the suite on its CPUs; nothing is measured by
++  the limit.
++"""
++import json
++import os
++import subprocess
++import sys
++import tempfile
++import threading
++import typing as ta
++
++from ....utils import dataclasses as dc
++from ..epoch import current_epoch
++from ..epoch import current_epoch_inputs
++
++
++##
++
++
++PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
++
++# Two of these fit inside the suite's own limit for one test (pyproject.toml, pytest-timeout: 600).
++PHASE_TIMEOUT_S = 240.0
++
++_MAX_NAMED = 12
++
++
++@dc.dataclass(frozen=True)
++class EpochReport:
++    epoch: str
++    inputs: ta.Mapping[str, str]
++
++
++class EpochChangedError(Exception):
++    """Two of a test's processes were made from different sources: what the test asserts of the cache cannot hold."""
++
++
++def current_report() -> EpochReport:
++    return EpochReport(current_epoch(), dict(current_epoch_inputs()))
++
++
++def report_epoch() -> None:
++    """
++    In the process under test, first thing (`instrumented`): writes its epoch and what that was made from to the
++    file named last on its command line, and takes the name off again - the script finds its arguments as it had
++    them.
++    """
++
++    path = sys.argv.pop()
++    report = current_report()
++    with open(path, 'w', encoding='utf-8') as f:
++        json.dump({'epoch': report.epoch, 'inputs': report.inputs}, f)
++
++
++_PRELUDE = f'from {__name__} import report_epoch as _report_epoch; _report_epoch(); del _report_epoch'
++
++
++def instrumented(script: str) -> str:
++    """
++    `script` with the statement that reports its process's epoch put first. A script that starts with an empty
++    line - a dedented triple-quoted one does - keeps its line numbers.
++    """
++
++    return _PRELUDE + script if script.startswith('\n') else f'{_PRELUDE}\n{script}'
++
++
++def run_python(
++        *argv: str,
++        env: ta.Mapping[str, str] | None = None,
++        timeout_s: float = PHASE_TIMEOUT_S,
++) -> subprocess.CompletedProcess[str]:
++    """This interpreter over `argv`, its output captured as text. Still running at the limit: a hang."""
++
++    return subprocess.run(
++        [sys.executable, *argv],
++        capture_output=True,
++        text=True,
++        check=False,
++        timeout=int(timeout_s * PATIENCE),
++        env=None if env is None else dict(env),
++    )
++
++
++def _names(names: ta.Collection[str]) -> str:
++    if not names:
++        return '-'
++    shown = sorted(names)[:_MAX_NAMED]
++    more = len(names) - len(shown)
++    return ', '.join(shown) + (f' (and {more} more)' if more else '')
++
++
++def describe_change(was_label: str, was: EpochReport, now_label: str, now: EpochReport) -> str:
++    changed = {k for k in was.inputs.keys() & now.inputs.keys() if was.inputs[k] != now.inputs[k]}
++    return (
++        f"paal's sources changed while this test ran: {was_label!r} was made from epoch {was.epoch} and "
++        f'{now_label!r} from {now.epoch}, so nothing the one saved is the other\'s to load, and what the test '
++        f'asserts of the cache cannot hold.\n'
++        f'  changed: {_names(changed)}\n'
++        f'  added:   {_names(now.inputs.keys() - was.inputs.keys())}\n'
++        f'  removed: {_names(was.inputs.keys() - now.inputs.keys())}\n'
++        f'(the epoch\'s inputs: paal/hir/vault/epoch.py - a name with a "/" is a source file, "_rt" the '
++        f'extension\'s binary)'
++    )
++
++
++class Phases:
++    """The processes of one test, each held to the epoch of the first of them."""
++
++    def __init__(self) -> None:
++        super().__init__()
++
++        self._lock = threading.Lock()
++        self._first: tuple[str, EpochReport] | None = None
++        self._count = 0
++
++    def hold(self, label: str, report: EpochReport) -> None:
++        """`report` is that of one more of this test's processes: the first is what the rest are held to."""
++
++        with self._lock:
++            if self._first is None:
++                self._first = (label, report)
++                return
++            first_label, first = self._first
++
++        if report.epoch != first.epoch:
++            raise EpochChangedError(describe_change(first_label, first, label, report))
++
++    def run_argv(
++            self,
++            *argv: str,
++            label: str = '',
++            env: ta.Mapping[str, str] | None = None,
++    ) -> subprocess.CompletedProcess[str]:
++        """
++        This interpreter over `argv` - a script made by `instrumented`, however it is named there, and its
++        arguments - held to the epoch of this test's first process.
++        """
++
++        with self._lock:
++            self._count += 1
++            label = label or f'process {self._count}'
++
++        with tempfile.TemporaryDirectory() as tmp:
++            path = os.path.join(tmp, 'epoch.json')
++            proc = run_python(*argv, path, env=env)
++            try:
++                with open(path, encoding='utf-8') as f:
++                    raw = json.load(f)
++            except (OSError, ValueError):
++                return proc  # (it died before its first statement was done: the test has its exit status to go by)
++
++        self.hold(label, EpochReport(raw['epoch'], raw['inputs']))
++        return proc
++
++    def run(self, script: str, *args: str, label: str = '') -> subprocess.CompletedProcess[str]:
++        """`script` (as `python -c`) with `args`, held to the epoch of this test's first process."""
++
++        return self.run_argv('-c', instrumented(script), *args, label=label)
+diff --git a/paal/hir/vault/tests/test_extended.py b/paal/hir/vault/tests/test_extended.py
+index 42111c2..be4ad4c 100644
+--- a/paal/hir/vault/tests/test_extended.py
++++ b/paal/hir/vault/tests/test_extended.py
+@@ -8,8 +8,6 @@ Extended cross-process & cross-arch regression tests for `paal.hir.vault`:
+ """
+ import json
+ import os
+-import subprocess
+-import sys
+ import tempfile
+ import textwrap
+ 
+@@ -21,14 +19,14 @@ from ..loader import patch_arm64_raw
+ from ..stubs_cache import build_relocatable_stubs
+ from ..stubs_cache import decode_stub_bundle
+ from ..stubs_cache import encode_stub_bundle
++from ._phases import PATIENCE
++from ._phases import Phases
++from ._phases import instrumented
+ 
+ 
+ ##
+ 
+ 
+-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
+-
+-
+ def test_stubs_cache_amd64_and_arm64() -> None:
+     """Build, persist, reload, and execute through cached direct-entry + generator stubs, plus arm64 cross-arch."""
+ 
+@@ -85,11 +83,10 @@ def test_stubs_cache_amd64_and_arm64() -> None:
+                 paal.uninstall()
+         """)
+ 
++        phases = Phases()
++
+         def run_phase(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -203,15 +200,14 @@ def test_standalone_main_script_and_exec_cross_process() -> None:
+         script_path = os.path.join(d, 'standalone_user_app.py')
+         cache_dir = os.path.join(d, 'cache')
+         with open(script_path, 'w', encoding='utf-8') as f:
+-            f.write(script_src)
++            f.write(instrumented(script_src))
++
++        phases = Phases()
+ 
+         def run(phase: str) -> dict:
+             env = dict(os.environ)
+             env['PYTHONPATH'] = os.getcwd() + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+-            p = subprocess.run(
+-                [sys.executable, script_path, cache_dir, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE), env=env,
+-            )
++            p = phases.run_argv(script_path, cache_dir, phase, label=phase, env=env)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -284,11 +280,10 @@ def test_stdlib_subset_cross_process_reload() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, phase],
+-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -337,11 +332,10 @@ def test_stubs_cache_corrupt_file_recovery() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -407,11 +401,10 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(phase: str, warm_dc: bool = False) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, phase, '1' if warm_dc else '0'],
+-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, phase, '1' if warm_dc else '0', label=f'{phase}/{warm_dc}')
+             assert p.returncode == 0, f'[{phase}/{warm_dc}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -478,7 +471,7 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
+                 for _ in range(8):
+                     for _ in range(12):
+                         assert compute_vec(v) == expected
+-                    assert wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
++                    assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                     md = paal.get_compiled_metadata(compute_vec.__code__)
+                     if (
+                         md and md.get("tier") == "optimizing" and not md.get("held_back")
+@@ -490,9 +483,9 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
+                 # Just enough calls to trigger ONE compile request (threshold=2):
+                 for _ in range(4):
+                     assert compute_vec(v) == expected
+-                deadline = time.perf_counter() + 15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
++                deadline = time.perf_counter() + 120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
+                 while time.perf_counter() < deadline:
+-                    wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
++                    wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                     if paal.get_compiled_metadata(compute_vec.__code__) is not None:
+                         break
+                     time.sleep(0.01)
+@@ -511,11 +504,10 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(shifted: int) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, str(shifted)],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, str(shifted), label=f'shifted={shifted}')
+             assert p.returncode == 0, f'[shifted={shifted}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -571,7 +563,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
+         # Simulate worker crash: fallback returns cleanly on first call, restarts worker cleanly on next call!
+         assert cli._proc is not None
+         cli._proc.kill()
+-        cli._proc.wait(timeout=int(5 * _PATIENCE))
++        cli._proc.wait(timeout=int(5 * PATIENCE))
+         a_fb = compile_relocatable(
+             _fixtures.fn_arith_and_float.__code__, made, target=Target('amd64', 'linux'),
+             direct_entries=True, use_deps=False, reloc_worker=pool,
+@@ -617,11 +609,10 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
+             paal.uninstall()
+     """)
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, d, phase],
+-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
+-            )
++            p = phases.run(runner, d, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+diff --git a/paal/hir/vault/tests/test_hir_features.py b/paal/hir/vault/tests/test_hir_features.py
+index 65a62a9..945f4ef 100644
+--- a/paal/hir/vault/tests/test_hir_features.py
++++ b/paal/hir/vault/tests/test_hir_features.py
+@@ -9,27 +9,22 @@ Tests all three runtime configurations:
+ - eager boot-time `preload_modules` on `_fixtures`!
+ """
+ import json
+-import os
+-import subprocess
+-import sys
+ import tempfile
+ import textwrap
+ 
+ import pytest
+ 
+ from . import _fixtures
++from ._phases import Phases
+ 
+ 
+ ##
+ 
+ 
+-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
+-
+-
+ _RUNNER = textwrap.dedent("""
+ import json, sys, time
+ import paal, paal.runtime
+-from paal.hir.vault import CacheConfig, register_engine, preload_modules
++from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
+ 
+ cache_dir = sys.argv[1]
+ phase = sys.argv[2]
+@@ -115,6 +110,7 @@ try:
+             "native_calls": st["native_calls"],
+             "deopts": st["deopts"],
+             "tier": md.get("tier") if md else None,
++            "saved": bool(eng.store.load_variants(code_key_hex(fn.__code__))),
+             "from_cache": bool(md.get("from_disk_cache")) if md else False,
+         }
+ 
+@@ -133,14 +129,8 @@ finally:
+ """)
+ 
+ 
+-def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
+-    p = subprocess.run(
+-        [sys.executable, '-c', _RUNNER, cache_dir, phase, mode],
+-        capture_output=True,
+-        text=True,
+-        check=False,
+-        timeout=int(60 * _PATIENCE),
+-    )
++def _run_phase(phases: Phases, cache_dir: str, phase: str, mode: str) -> dict:
++    p = phases.run(_RUNNER, cache_dir, phase, mode, label=phase)
+     assert p.returncode == 0, f'[{phase}/{mode}] rc={p.returncode}\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}'
+     for line in p.stdout.splitlines():
+         if line.startswith('JSON_RESULT:'):
+@@ -151,22 +141,24 @@ def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
+ @pytest.mark.parametrize('mode', ['call_stats', 'direct', 'hookless', 'preload'])
+ def test_cross_process_full_hir_matrix(mode: str) -> None:
+     with tempfile.TemporaryDirectory() as d:
+-        train = _run_phase(d, 'train', mode)
++        phases = Phases()
++        train = _run_phase(phases, d, 'train', mode)
+         assert not train['cache_errors'], f'cache_errors on train/{mode}: {train["cache_errors"]}'
+         assert not train['engine_errors'], f'engine_errors on train/{mode}: {train["engine_errors"]}'
+         assert train['stats']['saved'] >= 17, f'too few saved on train/{mode}: {train["stats"]}'
+         # Note: `_fixtures` also calls stdlib helpers (e.g. `functools.cached_property.__get__`, `dataclasses`,
+         # `abc` internals) which may include `<locals>` helpers; assert ALL 17 workload functions themselves saved!
+-        train_saved_workloads = [
+-            name for name, info in train['funcs'].items()
+-            if info['tier'] == 'optimizing'
+-        ]
++        # (By what is on disk, not by tier: optimizing code that is `held_back` for a callee's profile is not saved -
++        # with the machine several times oversubscribed a function can be left that way for good, optimized before
++        # its one callee had first-tier code - and code that was saved may since have been compiled again.)
++        train_saved_workloads = [name for name, info in train['funcs'].items() if info['saved']]
+         # Note: in `hookless` mode, stock `HirEngine` keeps `fn_spliced_exception` at tier `'first'` once
+         # `run_all_workloads` optimizes; all other modes reach optimizing tier on 17/17 workloads.
+         min_train = len(_fixtures.ALL_WORKLOAD_FUNCS) - (1 if mode == 'hookless' else 0)
+-        assert len(train_saved_workloads) >= min_train, train['funcs']
++        unsaved = sorted(set(train['funcs']) - set(train_saved_workloads))
++        assert len(train_saved_workloads) >= min_train, f'not saved on train/{mode}: {unsaved} {train["stats"]}'
+ 
+-        reload = _run_phase(d, 'reload', mode)
++        reload = _run_phase(phases, d, 'reload', mode)
+         assert not reload['cache_errors'], f'cache_errors on reload/{mode}: {reload["cache_errors"]}'
+         assert not reload['engine_errors'], f'engine_errors on reload/{mode}: {reload["engine_errors"]}'
+         assert reload['results'] == train['results']
+diff --git a/paal/hir/vault/tests/test_modern.py b/paal/hir/vault/tests/test_modern.py
+index 355fc42..dc99262 100644
+--- a/paal/hir/vault/tests/test_modern.py
++++ b/paal/hir/vault/tests/test_modern.py
+@@ -8,16 +8,14 @@ Tests verifying `paal/hir/vault` against modern `paal` features:
+ """
+ import json
+ import os
+-import subprocess
+-import sys
+ import tempfile
+ import textwrap
+ 
+-
+-##
++from ._phases import Phases
++from ._phases import run_python
+ 
+ 
+-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
++##
+ 
+ 
+ def test_codecache_off_by_default_and_no_eager_import() -> None:
+@@ -34,10 +32,7 @@ def test_codecache_off_by_default_and_no_eager_import() -> None:
+         finally:
+             paal.uninstall()
+     """)
+-    p = subprocess.run(
+-        [sys.executable, '-c', script],
+-        capture_output=True, text=True, check=False, timeout=int(30 * _PATIENCE),
+-    )
++    p = run_python('-c', script)  # (not one of `Phases`: saying its epoch would import the very package)
+     assert p.returncode == 0, f'rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+ 
+ 
+@@ -88,7 +83,7 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
+                     fl_mod.leaf_arith(j, j + 1)
+                     direct_bump(j)
+                 res = fl_mod.drive_frameless(25)
+-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
++                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+             fresh_bump = fl_mod.make_counter(0)
+             res = fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9)
+ 
+@@ -121,17 +116,14 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
+     with tempfile.TemporaryDirectory() as d:
+         mod_dir = f'{d}/mod'
+         cache_dir = f'{d}/cache'
+-        import os  # noqa: PLC0415
+-
+         os.makedirs(mod_dir)
+         with open(f'{mod_dir}/fl_mod.py', 'w', encoding='utf-8') as f:
+             f.write(mod_src)
+ 
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -203,7 +195,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
+             res = None
+             for _ in range(rounds):
+                 res = ll_mod.use_ll_builtins(xs, 'Hello')
+-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
++                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+             res = ll_mod.use_ll_builtins(xs, 'Hello')
+             md = paal.get_compiled_metadata(ll_mod.use_ll_builtins.__code__) or {}
+             st = _rt.get_code_state(ll_mod.use_ll_builtins.__code__)
+@@ -222,17 +214,14 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
+     with tempfile.TemporaryDirectory() as d:
+         mod_dir = f'{d}/mod'
+         cache_dir = f'{d}/cache'
+-        import os  # noqa: PLC0415
+-
+         os.makedirs(mod_dir)
+         with open(f'{mod_dir}/ll_mod.py', 'w', encoding='utf-8') as f:
+             f.write(mod_src)
+ 
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -297,11 +286,10 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', script, d, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(script, d, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+@@ -425,7 +413,7 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
+             res = None
+             for _ in range(rounds):
+                 res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
++                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+             res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+             md = paal.get_compiled_metadata(waves_mod.waves_kernel.__code__) or {}
+             st = _rt.get_code_state(waves_mod.waves_kernel.__code__)
+@@ -442,19 +430,16 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
+     """)
+ 
+     with tempfile.TemporaryDirectory() as d:
+-        import os  # noqa: PLC0415
+-
+         mod_dir = f'{d}/mod'
+         cache_dir = f'{d}/cache'
+         os.makedirs(mod_dir)
+         with open(f'{mod_dir}/waves_mod.py', 'w', encoding='utf-8') as f:
+             f.write(mod_src)
+ 
++        phases = Phases()
++
+         def run(phase: str) -> dict:
+-            p = subprocess.run(
+-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
+-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+             for ln in p.stdout.splitlines():
+                 if ln.startswith('JSON_RESULT:'):
+diff --git a/paal/hir/vault/tests/test_soundness.py b/paal/hir/vault/tests/test_soundness.py
+index 0001445..f8efcbc 100644
+--- a/paal/hir/vault/tests/test_soundness.py
++++ b/paal/hir/vault/tests/test_soundness.py
+@@ -1,9 +1,6 @@
+ """Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests."""
+ import concurrent.futures
+ import json
+-import os
+-import subprocess
+-import sys
+ import tempfile
+ import textwrap
+ 
+@@ -16,15 +13,12 @@ from ...runtime.tiers import TIERS
+ from ..loader import patch_arm64_text
+ from ..reloc import compile_relocatable
+ from . import _fixtures
++from ._phases import Phases
+ 
+ 
+ ##
+ 
+ 
+-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
+-# 1. Two-process bit-for-bit .text determinism across ASLR + shifted type/func versions
+-
+-
+ _WARM_SNIPPET = """
+ def _warm_all():
+     for _rnd in range(20):
+@@ -48,54 +42,107 @@ def _warm_all():
+             break
+ """
+ 
+-_DET_SCRIPT = _WARM_SNIPPET + textwrap.dedent("""
+-import hashlib, json, sys, time
+-import paal, paal.runtime
+-from paal.hir.vault import CacheConfig, register_engine, code_key_hex
+ 
+-cache_dir = sys.argv[1]
+-shift = int(sys.argv[2])
++##
++# 1. Two-process bit-for-bit .text determinism across ASLR + shifted type/func versions
++
++
++# What is compared is the relocatable code of ONE compile, made twice: each process records every workload function
++# over the same calls (`paal.hir.testing.record`: first-tier code made and run here, nothing in the background - the
++# session's threshold is out of reach) and makes its optimizing code from that. The inputs are then the same in both
++# processes, and the text may differ by nothing but what relocation leaves in it.
++#
++# (It used to compare what two warmed-up sessions happened to end on. Which compile a function ends on depends on
++# when the compile thread reaches it - before a site has seen all its types and so into a storm and a recompile
++# without that site, or after - and with the suite's other workers on the machine two processes ended differently:
++# `fn_isinstance_and_abc` and `fn_own_dict_and_delete`, in two runs of eight on a machine twice oversubscribed.)
++_DET_SCRIPT = textwrap.dedent("""
++import hashlib, json, sys
++import paal
++from paal.hir.runtime.compiling import Inputs, plan_sites
++from paal.hir.runtime.tiers import OPTIMIZING
++from paal.hir.testing import record
++from paal.hir.vault import UncacheableError, compile_relocatable
++from paal.hir.vault.artifact import FuncVersionSlot, KeysVersionSlot, TypeVersionSlot
++
++shift = int(sys.argv[1])
+ if shift:
+     _dummies = [type(f"_DetShift{i}", (), {"x": i}) for i in range(shift)]
+     for d in _dummies:
+         paal._rt.type_version(d)
+ 
+-from paal.hir.vault.tests import _fixtures
+-
+-cfg = CacheConfig(cache_dir=cache_dir)
+-eng = register_engine(cfg, name="hir-det")
+-paal.install(engine="hir-det", threshold=2, compile_workers=0, direct_entries=True)
++from paal.hir.vault.tests import _fixtures as fx
++
++CALLS = [
++    (fx.fn_arith_and_float, lambda: (20,)),
++    (fx.fn_big_int_and_bits, lambda: (10,)),
++    (fx.fn_virtual_iters, lambda: ([1, 2, 3, 4, 5], (10, 20, 30))),
++    (fx.fn_attrs_and_slots, lambda: (10,)),
++    (fx.fn_own_dict_and_delete, lambda: (7,)),
++    (fx.fn_records, lambda: (10,)),
++    (fx.fn_polymorphic, lambda: ([fx.PolyA(1), fx.PolyB(2), fx.PolyC(3), fx.PolyA(4), fx.PolyB(5), fx.PolyC(6)],)),
++    (fx.fn_calls_and_builtins, lambda: ("  HelloWorld123  ", 5)),
++    (fx.fn_map_partial, lambda: ([1, 2, 3, 4],)),
++    (fx.fn_isinstance_and_abc, lambda: ([1, "hi", 2.5, fx.Rect(3, 4), {"a": 1}, True, fx.Point(1, 2)],)),
++    (fx.fn_enum_compare, lambda: (fx.Color.GREEN, 5)),
++    (fx.fn_globals_and_module, lambda: (9,)),
++    (fx.fn_closure_caller, lambda: (15,)),
++    (fx.fn_generator_sum, lambda: (12,)),
++    (fx.fn_spliced_exception, lambda: ([1, 2, -1, 3, -5, 4],)),
++    (fx.fn_mutate_dep_target, lambda: (6,)),
++    (fx.fn_bound_method_attr, lambda: (fx.Point(3, 4),)),
++]
++assert [fn for fn, _ in CALLS] == list(fx.ALL_WORKLOAD_FUNCS)
++
++paal.install(engine="hir", threshold=10**9, compile_workers=0, direct_entries=True)
+ try:
+-    _warm_all()
+     shas = {}
+-    for fn in _fixtures.ALL_WORKLOAD_FUNCS:
+-        arts = eng.store.load_variants(code_key_hex(fn.__code__))
+-        if arts:
+-            shas[fn.__name__] = hashlib.sha256(arts[0].text_bytes).hexdigest()
+-    print("SHAS:" + json.dumps(shas))
++    versions = {}
++    refused = {}
++    for fn, args in CALLS:
++        profile = record(fn, [args])
++        dicts = (fn.__globals__, fn.__builtins__)
++        made = Inputs(
++            tier=OPTIMIZING,
++            profile=profile,
++            dicts=dicts,
++            site_plans=plan_sites(fn.__code__, profile, global_dicts=(id(dicts[0]), id(dicts[1]))),
++        )
++        try:
++            art = compile_relocatable(fn.__code__, made, direct_entries=True)
++        except UncacheableError as e:
++            refused[fn.__name__] = e.reason
++            continue
++        h = hashlib.sha256(art.text_bytes)
++        slots = art.patch_slots
++        if art.frameless is not None:
++            h.update(art.frameless.text_bytes)
++            slots += art.frameless.patch_slots
++        shas[fn.__name__] = h.hexdigest()
++        versions[fn.__name__] = sum(isinstance(s, (TypeVersionSlot, KeysVersionSlot, FuncVersionSlot)) for s in slots)
++    print("RESULT:" + json.dumps({"shas": shas, "versions": versions, "refused": refused}))
+ finally:
+     paal.uninstall()
+ """)
+ 
+ 
+ def test_two_process_bit_identical_text() -> None:
+-    with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
+-        p1 = subprocess.run(
+-            [sys.executable, '-c', _DET_SCRIPT, d1, '0'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
+-        p2 = subprocess.run(
+-            [sys.executable, '-c', _DET_SCRIPT, d2, '300'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
+-        assert p1.returncode == 0, p1.stderr
+-        assert p2.returncode == 0, p2.stderr
+-        s1 = json.loads(next(l[5:] for l in p1.stdout.splitlines() if l.startswith('SHAS:')))
+-        s2 = json.loads(next(l[5:] for l in p2.stdout.splitlines() if l.startswith('SHAS:')))
+-        common = sorted(set(s1) & set(s2))
+-        assert len(common) >= 15, f'common={common}'
+-        mismatches = {k: (s1[k], s2[k]) for k in common if s1[k] != s2[k]}
+-        assert not mismatches, f'non-deterministic .text bytes across processes: {mismatches}'
++    phases = Phases()
++    out = []
++    for shift in ('0', '300'):
++        p = phases.run(_DET_SCRIPT, shift, label=f'shift={shift}')
++        assert p.returncode == 0, f'[shift={shift}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
++        out.append(json.loads(next(l[7:] for l in p.stdout.splitlines() if l.startswith('RESULT:'))))
++    r1, r2 = out
++    assert r1['refused'] == r2['refused'], (r1['refused'], r2['refused'])
++    assert sorted(r1['shas']) == sorted(r2['shas'])
++    assert len(r1['shas']) >= 15, f'compiled={sorted(r1["shas"])} refused={r1["refused"]}'
++    # (made from what was recorded, not from nothing: the code is specialized on types and their keys, whose
++    # versions the second process has shifted - there is something for relocation to get wrong)
++    assert r1['versions'] == r2['versions'], (r1['versions'], r2['versions'])
++    assert sum(r1['versions'].values()) >= 10, r1['versions']
++    mismatches = {k: (v, r2['shas'][k]) for k, v in r1['shas'].items() if v != r2['shas'][k]}
++    assert not mismatches, f'non-deterministic .text bytes across processes: {mismatches}'
+ 
+ 
+ ##
+@@ -160,15 +207,10 @@ finally:
+ 
+ def test_post_reload_mutations_deopt_cleanly() -> None:
+     with tempfile.TemporaryDirectory() as d:
+-        p1 = subprocess.run(
+-            [sys.executable, '-c', _MUTATION_SCRIPT, d, 'train'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        phases = Phases()
++        p1 = phases.run(_MUTATION_SCRIPT, d, 'train', label='train')
+         assert p1.returncode == 0, f'{p1.stdout}\n{p1.stderr}'
+-        p2 = subprocess.run(
+-            [sys.executable, '-c', _MUTATION_SCRIPT, d, 'reload'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        p2 = phases.run(_MUTATION_SCRIPT, d, 'reload', label='reload')
+         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
+         assert 'MUTATIONS_OK' in p2.stdout
+ 
+@@ -257,18 +299,13 @@ def test_shifted_field_layout_rejected_safely() -> None:
+     """
+ 
+     with tempfile.TemporaryDirectory() as d:
+-        p1 = subprocess.run(
+-            [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '0'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        phases = Phases()
++        p1 = phases.run(_SWAP_LAYOUT_SCRIPT, d, '0', label='shifted=0')
+         assert p1.returncode == 0, p1.stderr
+         i1 = json.loads(next(l[10:] for l in p1.stdout.splitlines() if l.startswith('SWAP_INFO:')))
+         assert i1['stats']['saved'] >= 2, i1
+ 
+-        p2 = subprocess.run(
+-            [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '1'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        p2 = phases.run(_SWAP_LAYOUT_SCRIPT, d, '1', label='shifted=1')
+         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
+         i2 = json.loads(next(l[10:] for l in p2.stdout.splitlines() if l.startswith('SWAP_INFO:')))
+         assert i2['stats']['load_failures'] >= 2, f'expected validation failures on shifted layouts: {i2}'
+@@ -335,15 +372,10 @@ finally:
+ 
+ def test_reloaded_code_zero_refcount_leaks() -> None:
+     with tempfile.TemporaryDirectory() as d:
+-        p1 = subprocess.run(
+-            [sys.executable, '-c', _LEAK_SCRIPT, d, 'train'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        phases = Phases()
++        p1 = phases.run(_LEAK_SCRIPT, d, 'train', label='train')
+         assert p1.returncode == 0, p1.stderr
+-        p2 = subprocess.run(
+-            [sys.executable, '-c', _LEAK_SCRIPT, d, 'reload'],
+-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
+-        )
++        p2 = phases.run(_LEAK_SCRIPT, d, 'reload', label='reload')
+         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
+         assert 'LEAK_OK' in p2.stdout
+ 
+@@ -426,14 +458,10 @@ finally:
+ 
+ def test_concurrent_8_processes_shared_cache() -> None:
+     with tempfile.TemporaryDirectory() as d:
++        phases = Phases()
++
+         def run_one(wid: int) -> tuple[int, str, str]:
+-            p = subprocess.run(
+-                [sys.executable, '-c', _STRESS_WORKER, d, str(wid)],
+-                capture_output=True,
+-                text=True,
+-                check=False,
+-                timeout=int(60 * _PATIENCE),
+-            )
++            p = phases.run(_STRESS_WORKER, d, str(wid), label=f'worker {wid}')
+             return p.returncode, p.stdout, p.stderr
+ 
+         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+diff --git a/paal/hir/vault/tests/test_unit.py b/paal/hir/vault/tests/test_unit.py
+index a5256d6..fdcf1d5 100644
+--- a/paal/hir/vault/tests/test_unit.py
++++ b/paal/hir/vault/tests/test_unit.py
+@@ -1,7 +1,5 @@
+ """Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
+ import ctypes
+-import subprocess
+-import sys
+ import tempfile
+ import typing as ta
+ 
+@@ -27,6 +25,7 @@ from ..artifact import encode_artifact
+ from ..artifact import encode_variants
+ from ..epoch import compute_epoch
+ from ..epoch import current_epoch
++from ..epoch import epoch_inputs
+ from ..keys import VariantSpec
+ from ..keys import code_digest
+ from ..keys import code_key_hex
+@@ -38,6 +37,11 @@ from ..refs import SymbolizeError
+ from ..refs import resolve_ref
+ from ..store import DiskCacheStore
+ from . import _fixtures
++from ._phases import EpochChangedError
++from ._phases import EpochReport
++from ._phases import Phases
++from ._phases import current_report
++from ._phases import describe_change
+ 
+ 
+ ##
+@@ -45,16 +49,39 @@ from . import _fixtures
+ 
+ def test_epoch_deterministic_and_salted() -> None:
+     e1 = current_epoch()
+-    e2 = compute_epoch()
+     assert len(e1) == 16
+-    assert e1 == e2
+     assert compute_epoch(extra_salt='v2') != e1
+-    # Must match across separate subprocesses despite ASLR!
+-    sub = subprocess.check_output(
+-        [sys.executable, '-c', 'from paal.hir.vault import current_epoch; print(current_epoch())'],
+-        text=True,
+-    ).strip()
+-    assert sub == e1
++
++    # The same in this process when taken again, and in another despite ASLR. What it is made from is compared, not
++    # the two hashes: when they differ - a source saved while the suite runs is enough - the failure names the input.
++    was = current_report()
++    again = epoch_inputs()
++    assert again == was.inputs, describe_change('this process', was, 'this process, again', EpochReport('?', again))
++
++    phases = Phases()
++    phases.hold('this process', was)
++    p = phases.run('from paal.hir.vault import current_epoch; print(current_epoch())', label='another process')
++    assert p.returncode == 0, p.stderr
++    assert p.stdout.strip() == e1
++
++
++def test_epoch_inputs_name_what_changed() -> None:
++    inputs = epoch_inputs()
++    assert {'python', '_rt', 'object_layout', 'paal/hir/vault/epoch.py', 'paal/__init__.py'} <= inputs.keys()
++    assert not any('/tests/' in k for k in inputs)
++
++    was = EpochReport('aaaa', {'_rt': '1', 'paal/hir/a.py': '2', 'paal/hir/b.py': '3'})
++    now = EpochReport('bbbb', {'_rt': '1', 'paal/hir/a.py': '9', 'paal/hir/c.py': '4'})
++    text = describe_change('train', was, 'reload', now)
++    assert 'changed: paal/hir/a.py' in text
++    assert 'added:   paal/hir/c.py' in text
++    assert 'removed: paal/hir/b.py' in text
++
++    phases = Phases()
++    phases.hold('train', was)
++    phases.hold('train again', was)
++    with pytest.raises(EpochChangedError, match=r"'train' was made from epoch aaaa and 'reload' from bbbb"):
++        phases.hold('reload', now)
+ 
+ 
+ def test_code_key_type_sensitivity() -> None:
+diff --git a/x/vaulttrain.py b/x/vaulttrain.py
+new file mode 100644
+index 0000000..fa99bb3
+--- /dev/null
++++ b/x/vaulttrain.py
+@@ -0,0 +1,127 @@
++"""
++The train phase of the vault's feature-matrix test (paal/hir/vault/tests/test_hir_features.py), several at once on a
++few CPUs, with the compiles of the workload functions and of the `Poly*` methods traced: which trains end with a
++workload function that has nothing saved, and the order its compiles and its callees' came in.
++
++    ./python x/vaulttrain.py                          # 16 trains, mode `direct`, on CPUs 0-3, the test's 12 rounds
++    ./python x/vaulttrain.py call_stats 16 0-3 40     # ... mode, how many, which CPUs, rounds
++
++For the failure it was written for: with the machine several times oversubscribed, `test_cross_process_full_hir_matrix`
++fails now and then with `not saved on train/<mode>: ['fn_polymorphic']`. The compile queue is then far behind the
++program, and `fn_polymorphic` gets its optimizing code - `held_back`, so not saved - before `PolyA.calc`, which it
++waits for, has any code at all. More rounds (the last argument) say whether it is ever compiled again.
++
++What it showed (2026-12-03, this container: 48 CPUs, plain 3.15.2t; 16 trains on 4 CPUs, 40 rounds):
++
++- `direct`: 3 of 16 trains in one batch, none in two others. In each of the three `fn_polymorphic` was optimized
++  `held_back` a second or two BEFORE `PolyA.calc`'s first-tier code landed, and at the end - 600 calls later - stood
++  as it was (`retiers=0`), with `PolyA.calc` still first-tier at `native_calls=0`: its code was never entered, so it
++  recorded nothing, never reached the optimizing tier, and never woke its one caller. No train in which
++  `fn_polymorphic` was held back got past it.
++- `call_stats` (no direct entries): none of 16 with 40 rounds; with the test's 12 rounds it happens there too (the
++  rounds run out first).
++
++Not looked into: why `PolyA.calc`'s first-tier compile comes that late in those trains (`PolyB.calc`'s and
++`PolyC.calc`'s, asked for at the same moment, are made half a minute earlier), and by which path the held-back
++code calls it.
++
++Each train is the test's own runner, in a process of its own with a cache directory of its own; the trace is the
++runtime's (`add_runtime_trace_listener`), and the last lines of each are where the functions stood at the end.
++"""
++import concurrent.futures
++import json
++import os
++import subprocess
++import sys
++import tempfile
++import time
++
++
++_LISTEN = """
++import sys as _sys, time as _time
++_T0 = _time.perf_counter()
++def _watched(qn):
++    return qn == "fn_polymorphic" or (qn.startswith("Poly") and qn.endswith(".calc"))
++def _line(what, code, md):
++    st = paal._rt.get_code_state(code)
++    g = md.get if hasattr(md, "get") else (lambda _k: None)
++    print(f"TRACE {_time.perf_counter() - _T0:7.2f} {what:9} {code.co_qualname:16} tier={g('tier')} "
++          f"held_back={g('held_back')} retiers={g('retiers')} storms={g('storms')} "
++          f"native_calls={st['native_calls']} deopts={st['deopts']}", file=_sys.stderr, flush=True)
++def _listen(kind, code, payload):
++    if _watched(code.co_qualname):
++        _line(kind, code, payload)
++paal.runtime.add_runtime_trace_listener(_listen)
++"""
++
++_AT_END = """
++    for _fn in (_fixtures.fn_polymorphic, _fixtures.PolyA.calc, _fixtures.PolyB.calc, _fixtures.PolyC.calc):
++        _line("at end", _fn.__code__, paal.get_compiled_metadata(_fn.__code__) or {})
++    func_info = {}
++"""
++
++
++def _runner(rounds: int) -> str:
++    from paal.hir.vault.tests import test_hir_features  # noqa
++
++    src = test_hir_features._RUNNER  # noqa
++    for old, new in (
++            ('paal.install(**install_kw)\n', _LISTEN + 'paal.install(**install_kw)\n'),
++            ('        for rnd in range(12):\n', f'        for rnd in range({rounds}):\n'),
++            ('\n    func_info = {}\n', _AT_END),
++    ):
++        if src.count(old) != 1:
++            raise RuntimeError(f'the runner is not as this tool knew it: {old!r}')
++        src = src.replace(old, new)
++    return src
++
++
++def _train(runner: str, mode: str, cpus: str) -> tuple[float, dict | None, str]:
++    with tempfile.TemporaryDirectory() as cache_dir:
++        t0 = time.time()
++        p = subprocess.run(
++            ['taskset', '-c', cpus, sys.executable, '-c', runner, cache_dir, 'train', mode],
++            capture_output=True,
++            text=True,
++            check=False,
++            timeout=3600,
++        )
++        result = None
++        for line in p.stdout.splitlines():
++            if line.startswith('JSON_RESULT:'):
++                result = json.loads(line[len('JSON_RESULT:'):])
++        trace = '\n'.join(line for line in p.stderr.splitlines() if line.startswith('TRACE'))
++        return time.time() - t0, result, trace if result is not None else p.stderr[-2000:]
++
++
++def _main() -> None:
++    mode = sys.argv[1] if len(sys.argv) > 1 else 'direct'
++    count = int(sys.argv[2]) if len(sys.argv) > 2 else 16
++    cpus = sys.argv[3] if len(sys.argv) > 3 else '0-3'
++    rounds = int(sys.argv[4]) if len(sys.argv) > 4 else 12
++
++    runner = _runner(rounds)
++    with concurrent.futures.ThreadPoolExecutor(count) as ex:
++        trains = list(ex.map(lambda _: _train(runner, mode, cpus), range(count)))
++
++    may_stay_first = {'fn_spliced_exception'} if mode == 'hookless' else set()
++    bad = 0
++    for i, (seconds, result, trace) in enumerate(trains):
++        if result is None:
++            print(f'train {i}: {seconds:6.1f}s no result\n{trace}')
++            continue
++        unsaved = sorted({name for name, info in result['funcs'].items() if not info['saved']} - may_stay_first)
++        held = any('fn_polymorphic' in line and 'held_back=True' in line for line in trace.splitlines())
++        print(
++            f'train {i}: {seconds:6.1f}s saved={result["stats"]["saved"]} not saved: {unsaved or "-"}'
++            + (' (fn_polymorphic was held back on the way)' if held and not unsaved else ''),
++        )
++        bad += bool(unsaved)
++        if unsaved or held:
++            print('    ' + trace.replace('\n', '\n    '))
++    print(f'{bad} of {count} trains (mode {mode}, {os.cpu_count()} CPUs, kept to {cpus}, {rounds} rounds) '
++          f'left a workload function with nothing saved')
++
++
++if __name__ == '__main__':
++    _main()
