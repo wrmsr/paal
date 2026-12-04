@@ -146,3 +146,13 @@ class Abstract:
 
         if not isinstance(cls, abc.ABCMeta):
             update_abstracts(cls, force=True)
+
+
+##
+
+
+class NotInstantiable(Abstract):
+    __slots__ = ()
+
+    def __new__(cls, *args, **kwargs):  # noqa
+        raise TypeError
