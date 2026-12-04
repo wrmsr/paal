@@ -751,6 +751,8 @@ class _ClassProcessor:
             # I could probably compute this once.
             _set_new_attribute(cls, '__match_args__', tuple(f.name for f in std_init_fields))
 
+        setattr(cls, _FIELD_NAMES, _build_field_names(cls))
+
         # Rebuild class if necessary.
         ret_cls = self._cls
 
@@ -851,23 +853,7 @@ class _FieldNames(ta.NamedTuple):
     all: tuple[str, ...]  # both, in order
 
 
-_FIELD_NAMES: dict[type, _FieldNames] = {}
-_CLEAN_ALLOC: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None
-
-
-def set_clean_alloc(fn: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None) -> None:
-    """Register an optional clean-heap allocator hook for cached `_FieldNames` entries."""
-
-    global _CLEAN_ALLOC
-    _CLEAN_ALLOC = fn
-
-
-def _fields_names(cls: type) -> _FieldNames:
-    try:
-        return _FIELD_NAMES[cls]
-    except KeyError:
-        pass
-
+def _build_field_names(cls: type) -> _FieldNames:
     init: list[str] = []
     no_init: list[str] = []
     all_names: list[str] = []
@@ -879,22 +865,27 @@ def _fields_names(cls: type) -> _FieldNames:
         (init if f.init else no_init).append(f.name)
         all_names.append(f.name)
 
-    def _make() -> _FieldNames:
-        return _FieldNames(
-            init=tuple(init),
-            no_init=frozenset(no_init),
-            all=tuple(all_names),
-        )
+    return _FieldNames(
+        init=tuple(init),
+        no_init=frozenset(no_init),
+        all=tuple(all_names),
+    )
 
-    alloc = _CLEAN_ALLOC
-    out = _FIELD_NAMES[cls] = alloc(_make) if alloc is not None else _make()
-    return out
+
+_FIELD_NAMES = '__paal_dataclass_field_names__'
+
+
+def _field_names(cls: type) -> _FieldNames:
+    try:
+        return getattr(cls, _FIELD_NAMES)
+    except AttributeError:
+        return _build_field_names(cls)
 
 
 def field_names(cls: type) -> tuple[str, ...]:
     """The names of a dataclass's fields, in order (`dataclasses.fields`, less the Field objects)."""
 
-    return _fields_names(cls).all
+    return _field_names(cls).all
 
 
 def _replace(obj: T, /, **changes: ta.Any) -> T:
@@ -904,7 +895,7 @@ def _replace(obj: T, /, **changes: ta.Any) -> T:
         raise TypeError('replace() should be called on dataclass instances')
 
     cls = type(obj)
-    fns = _fields_names(cls)
+    fns = _field_names(cls)
     if fns.no_init:
         for name in changes:
             if name in fns.no_init:

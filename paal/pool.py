@@ -22,7 +22,6 @@ import typing as ta
 import weakref
 
 from . import _rt
-from .utils import dataclasses as _dc
 
 
 T = ta.TypeVar('T')
@@ -224,9 +223,6 @@ def clean_weakref(
     if callback is None:
         return run_on_clean_heap(weakref.ref, obj)
     return run_on_clean_heap(weakref.ref, obj, callback)
-
-
-_dc.set_clean_alloc(run_on_clean_heap)
 
 
 def _reset_after_fork() -> None:
