@@ -13,7 +13,7 @@ from .operands import Arm64Operand
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64Instruction:
     mnemonic: str
     operands: tuple[Arm64Operand, ...] = ()

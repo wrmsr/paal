@@ -215,7 +215,7 @@ def _count_guards(graph: Graph) -> dict[str, int]:
     return dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FunctionView:
     """Complete multi-stage snapshot of one Python function's JIT compilation."""
 

@@ -19,7 +19,7 @@ class Amd64RegisterClass(Enum):
     XMM = enum.auto()
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Amd64Register:
     name: str
     cls: Amd64RegisterClass

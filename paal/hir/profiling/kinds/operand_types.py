@@ -24,7 +24,7 @@ from ..probes import single_operands
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Seen:
     """What one operand has been."""
 

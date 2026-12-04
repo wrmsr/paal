@@ -39,7 +39,7 @@ CONTROL_KINDS: frozenset[str] = frozenset({
 })
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class StackSlot:
     """An operand-stack slot with an oparg-dependent count. `size` is an oparg expression; '' means one slot."""
 
@@ -79,7 +79,7 @@ def eval_size(expr: str, oparg: int) -> int:
     raise ValueError(f'unsupported stack-slot size expression {expr!r}')
 
 
-@dc.dataclass(frozen=True, kw_only=True)
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
 class OpInfo:
     # the (canonical) opcode name, e.g. 'BINARY_OP'
     name: str

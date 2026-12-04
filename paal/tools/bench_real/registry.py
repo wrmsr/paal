@@ -8,7 +8,7 @@ import typing as ta
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class WorkloadModule:
     name: str
 

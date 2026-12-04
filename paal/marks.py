@@ -27,7 +27,7 @@ F = ta.TypeVar('F', bound=ta.Callable[..., ta.Any])
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CompileMarks:
     """Compilation directives a code object carries in its co_consts (see module docstring)."""
 

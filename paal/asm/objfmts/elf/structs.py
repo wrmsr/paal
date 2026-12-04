@@ -19,7 +19,7 @@ SYM_SIZE = _SYM.size
 RELA_SIZE = _RELA.size
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Elf64Header:
     e_type: int
     e_machine: int
@@ -48,7 +48,7 @@ class Elf64Header:
         return cls(e_type, e_machine, e_shoff, e_shnum, e_shstrndx, e_entry, e_phoff, e_flags)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Elf64SectionHeader:
     sh_name: int
     sh_type: int
@@ -72,7 +72,7 @@ class Elf64SectionHeader:
         return cls(*_SHDR.unpack_from(data, off))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Elf64Symbol:
     st_name: int
     st_info: int
@@ -89,7 +89,7 @@ class Elf64Symbol:
         return cls(*_SYM.unpack_from(data, off))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Elf64Rela:
     r_offset: int
     r_info: int

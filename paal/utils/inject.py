@@ -33,7 +33,7 @@ type BindingOrBindings = Binding | Bindings
 # types
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Key(ta.Generic[T]):
     # Before PEP-560 typing.Generic was a metaclass with a __new__ that takes a 'cls' arg, so instantiating a dataclass
     # with kwargs (such as through dc.replace) causes `TypeError: __new__() got multiple values for argument 'cls'`.
@@ -60,6 +60,8 @@ def check_valid_key_cls(cls: T) -> T:
 
 
 class Provider(Abstract):
+    __slots__ = ()
+
     @abc.abstractmethod
     def provider_fn(self) -> ProviderFn:
         raise NotImplementedError
@@ -68,7 +70,7 @@ class Provider(Abstract):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Binding:
     key: Key
     provider: Provider
@@ -79,6 +81,8 @@ class Binding:
 
 
 class Bindings(Abstract):
+    __slots__ = ()
+
     @abc.abstractmethod
     def bindings(self) -> ta.Iterator[Binding]:
         raise NotImplementedError
@@ -130,7 +134,7 @@ class Error(Exception):
     pass
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class KeyError(Error):  # noqa
     key: Key
 
@@ -176,7 +180,7 @@ def tag(o: ta.Any, t: ta.Any) -> Key:
 # providers
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FnProvider(Provider):
     fn: ta.Any
 
@@ -190,7 +194,7 @@ class FnProvider(Provider):
         return pfn
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CtorProvider(Provider):
     cls_: type
 
@@ -204,7 +208,7 @@ class CtorProvider(Provider):
         return pfn
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ConstProvider(Provider):
     v: ta.Any
 
@@ -212,7 +216,7 @@ class ConstProvider(Provider):
         return lambda _: self.v
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SingletonProvider(Provider):
     p: Provider
 
@@ -232,7 +236,7 @@ class SingletonProvider(Provider):
         return pfn
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class LinkProvider(Provider):
     k: Key
 
@@ -246,7 +250,7 @@ class LinkProvider(Provider):
         return pfn
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ArrayProvider(Provider):
     ps: ta.Sequence[Provider]
 
@@ -267,7 +271,7 @@ class ArrayProvider(Provider):
 # bindings
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _Bindings(Bindings):
     bs: ta.Sequence[Binding] | None = None
     ps: ta.Sequence[Bindings] | None = None
@@ -328,7 +332,7 @@ def build_provider_map(bs: Bindings) -> ta.Mapping[Key, Provider]:
 # overrides
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class OverridesBindings(Bindings):
     p: Bindings
     m: ta.Mapping[Key, Binding]
@@ -376,7 +380,7 @@ class Scope(Abstract):
 
     #
 
-    @dc.dataclass(frozen=True)
+    @dc.dataclass(frozen=True, slots=True)
     class State:
         seeds: dict[Key, ta.Any]
         provisions: dict[Key, ta.Any] = dc.field(default_factory=dict)
@@ -446,7 +450,7 @@ class ContextvarScope(Scope, Abstract):
 #
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ScopedProvider(Provider):
     p: Provider
     k: Key
@@ -472,7 +476,7 @@ class ScopedProvider(Provider):
         return pfn
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _ScopeSeedProvider(Provider):
     k: Key
     sc: type[Scope]
@@ -495,7 +499,7 @@ def bind_scope(sc: type[Scope]) -> BindingOrBindings:
 #
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _ScopeSeed:
     sc: type[Scope]
     k: Key
@@ -591,7 +595,7 @@ def build_kwargs_target(
 _INJECTOR_INJECTOR_KEY: Key[Injector] = Key(Injector)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _Eager:
     key: Key
 

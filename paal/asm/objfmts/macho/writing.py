@@ -69,7 +69,7 @@ def _log2_align(alignment: int) -> int:
     return max(0, (alignment - 1).bit_length()) if alignment > 1 else 0
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _Sec:
     kind: SectionKind
     index: int          # 1-based

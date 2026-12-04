@@ -18,7 +18,7 @@ class ExceptionTableError(Exception):
     """Raised when co_exceptiontable is malformed (truncated varint, inverted range)."""
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ExceptionTableEntry:
     start: int   # first protected bytecode offset (inclusive)
     end: int     # first offset past the protected range (exclusive)

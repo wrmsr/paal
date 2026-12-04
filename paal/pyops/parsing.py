@@ -41,7 +41,7 @@ class Context(ta.NamedTuple):
         return f'<{self.owner.filename}: {self.begin}-{self.end}>'
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Node:
     context: Context | None = dc.field(init=False, compare=False, default=None)
 
@@ -77,6 +77,7 @@ Visitor = ta.Callable[['Stmt'], None]
 
 
 class Stmt:
+    __slots__ = ()
 
     def __repr__(self) -> str:
         o = io.StringIO()
@@ -94,7 +95,7 @@ class Stmt:
         raise NotImplementedError
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class IfStmt(Stmt):
     if_: lx.Token
     condition: list[lx.Token]
@@ -129,7 +130,7 @@ class IfStmt(Stmt):
             yield from self.else_body.tokens()
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class ForStmt(Stmt):
     for_: lx.Token
     header: list[lx.Token]
@@ -151,7 +152,7 @@ class ForStmt(Stmt):
         yield from self.body.tokens()
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class WhileStmt(Stmt):
     while_: lx.Token
     condition: list[lx.Token]
@@ -173,7 +174,7 @@ class WhileStmt(Stmt):
         yield from self.body.tokens()
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class MacroIfStmt(Stmt):
     condition: lx.Token
     body: list[Stmt]
@@ -207,7 +208,7 @@ class MacroIfStmt(Stmt):
                 yield from stmt.tokens()
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class BlockStmt(Stmt):
     open: lx.Token
     body: list[Stmt]
@@ -232,7 +233,7 @@ class BlockStmt(Stmt):
         yield self.close
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class SimpleStmt(Stmt):
     contents: list[lx.Token]
 
@@ -249,7 +250,7 @@ class SimpleStmt(Stmt):
     __hash__ = object.__hash__
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class StackEffect(Node):
     name: str = dc.field(compare=False)  # __eq__ only uses cond, size
     size: str = ''  # Optional `[size]`
@@ -262,18 +263,18 @@ class StackEffect(Node):
         return f"StackEffect({', '.join(repr(item) for item in items)})"
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Expression(Node):
     size: str
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class CacheEffect(Node):
     name: str
     size: int
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class OpName(Node):
     name: str
 
@@ -283,7 +284,7 @@ OutputEffect = StackEffect
 UOp = OpName | CacheEffect
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class InstHeader(Node):
     annotations: list[str]
     kind: ta.Literal['inst', 'op']
@@ -292,7 +293,7 @@ class InstHeader(Node):
     outputs: list[OutputEffect]
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class InstDef(Node):
     annotations: list[str]
     kind: ta.Literal['inst', 'op']
@@ -302,20 +303,20 @@ class InstDef(Node):
     block: BlockStmt
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Macro(Node):
     name: str
     uops: list[UOp]
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Family(Node):
     name: str
     size: str  # Variable giving the cache size in code units
     members: list[str]
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Pseudo(Node):
     name: str
     inputs: list[InputEffect]
@@ -325,7 +326,7 @@ class Pseudo(Node):
     as_sequence: bool
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class LabelDef(Node):
     name: str
     spilled: bool

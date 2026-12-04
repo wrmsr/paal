@@ -60,7 +60,7 @@ from .intrinsics import YieldValue
 ##
 
 
-@dc.dataclass(frozen=True, kw_only=True)
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
 class Recipe:
     # the pyops uop whose stack effect/properties this recipe is validated against
     semantic_uop: str

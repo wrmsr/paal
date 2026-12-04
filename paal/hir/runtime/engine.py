@@ -103,7 +103,7 @@ class HirError(ta.NamedTuple):
     traceback: str
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Plan:
     """The next compile of a function: its tier, and what the function's history says of it."""
 

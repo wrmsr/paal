@@ -206,14 +206,14 @@ class _Exit(ta.NamedTuple):
     result: Entry
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _BodyArrival:
     block: Block
     state: State
     ctx: Inline
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _BodyJoin:
     arrivals: list[_BodyArrival] = dc.field(default_factory=list)
     stack_phis: list[Phi | None] = dc.field(default_factory=list)

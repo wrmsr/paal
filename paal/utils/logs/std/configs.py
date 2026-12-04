@@ -17,7 +17,7 @@ LoggerDictLoggingConfig = ta.Dict[str, ta.Any]  # ta.TypeAlias
 ##
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class DictLoggingConfig:
     version: int = 1
     incremental: bool = False

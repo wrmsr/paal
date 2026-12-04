@@ -78,7 +78,7 @@ class _Iovec(ctypes.Structure):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Region:
     name: str
     instructions: int
@@ -86,7 +86,7 @@ class Region:
     pages: int   # distinct 4 KB pages executed from
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FunctionCode:
     qualname: str
     kind: str          # 'hir' / 'hir_first' / 'rote'
@@ -95,7 +95,7 @@ class FunctionCode:
     executed: int      # bytes of it that ran at least once
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ExecutedCode:
     """One function's machine code and what of it ran (measure(detail=True)): for attributing it (x/hirlines.py)."""
 
@@ -106,14 +106,14 @@ class ExecutedCode:
     counts: ta.Mapping[int, int]  # offset of an instruction that ran -> how many times
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CFunction:
     library: str       # the region's name ('python', 'paal _rt', 'libc', ...)
     name: str          # from the file's symbol table ('?' where it has no symbol for the address: PLT stubs, mostly)
     instructions: int
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Footprint:
     instructions: int
     regions: tuple[Region, ...]        # by instructions, descending

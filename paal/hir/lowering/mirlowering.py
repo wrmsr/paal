@@ -34,9 +34,9 @@ from ...cpy.conventions import ERROR_RAW_LABEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
-from ...llpy.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
-from ...llpy.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
-from ...llpy.containers import try_close_float_freelist_inline as _ll_try_close_float_freelist_inline
+from ...llpy.lib.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
+from ...llpy.lib.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
+from ...llpy.lib.containers import try_close_float_freelist_inline as _ll_try_close_float_freelist_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst

@@ -39,7 +39,7 @@ _INSTANCE = 6  # a type's address: an instance of it was what was called
 MAX_POLY_CALLEES = 4
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Callee:
     """What was called at a site."""
 

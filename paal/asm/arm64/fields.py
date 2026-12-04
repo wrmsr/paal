@@ -79,6 +79,8 @@ def _reloc(kind: RelocationKind, ref: SymbolRef) -> Relocation:
 
 
 class Arm64OperandField(Abstract):
+    __slots__ = ()
+
     @property
     @abc.abstractmethod
     def bit_mask(self) -> int:
@@ -112,7 +114,7 @@ _FP_KINDS: ta.AbstractSet[Arm64RegisterKind] = frozenset([
 ])
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RegField(Arm64OperandField):
     """
     A 5-bit register number. `base` is the register kind for numbers 0..30 (or 0..31 for fp views); `alt31` is what
@@ -148,7 +150,7 @@ class RegField(Arm64OperandField):
         return find_register(self.base, idx)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ImmField(Arm64OperandField):
     """A plain unsigned immediate field (brk #imm, hint #imm, lsr/asr shift amounts, ...)."""
 
@@ -173,7 +175,7 @@ class ImmField(Arm64OperandField):
         return (word >> self.shift) & ((1 << self.bits) - 1)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MovImmField(Arm64OperandField):
     """The movz/movn/movk `#imm16, lsl #hw*16` operand; hw is limited to 0..1 for 32-bit forms."""
 
@@ -209,7 +211,7 @@ class MovImmField(Arm64OperandField):
         return Arm64ShiftedImmediate(imm16, hw * 16)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MovWideAliasField(Arm64OperandField):
     """
     The immediate of the `mov Rd, #imm` wide-move aliases: matches plain ints representable as a single movz
@@ -251,7 +253,7 @@ class MovWideAliasField(Arm64OperandField):
         return v
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class LogicalImmField(Arm64OperandField):
     """The 13-bit (12 for 32-bit forms, with N pinned to 0 by the spec mask) bitmask immediate."""
 
@@ -281,7 +283,7 @@ class LogicalImmField(Arm64OperandField):
         return decode_logical_immediate(field, width=self.width)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AddSubImmField(Arm64OperandField):
     """
     The add/sub 12-bit immediate with its optional `lsl #12`, also accepting `#:lo12:sym` page-offset symbol
@@ -318,7 +320,7 @@ class AddSubImmField(Arm64OperandField):
         return imm
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ShiftAmountField(Arm64OperandField):
     """
     The shift amount of the lsl-immediate alias of ubfm: a single value spread across both immr and imms
@@ -344,7 +346,7 @@ class ShiftAmountField(Arm64OperandField):
         return self.width - 1 - ((word >> 10) & 0x3f)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BitHighField(Arm64OperandField):
     """The high half (bits 32..63) of tbz/tbnz's bit index, stored in b40 (bits 23:19) with b5 pinned to 1."""
 
@@ -362,7 +364,7 @@ class BitHighField(Arm64OperandField):
         return 32 + ((word >> 19) & 0x1f)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BranchField(Arm64OperandField):
     """
     A pc-relative branch target: an int byte delta (from the instruction itself), or - where `symbol_kind` permits -
@@ -397,7 +399,7 @@ class BranchField(Arm64OperandField):
         return sign_extend((word >> self.shift) & ((1 << self.bits) - 1), self.bits) * 4
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AdrpField(Arm64OperandField):
     """
     The adrp page operand: a page/got-page symbol reference (becoming an ADR_PAGE21/GOT_PAGE21 relocation), or an
@@ -430,7 +432,7 @@ class AdrpField(Arm64OperandField):
         return sign_extend(imm, 21) << 12
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MemUImm12Field(Arm64OperandField):
     """
     The scaled unsigned-offset addressing mode `[base, #imm]`, also accepting `[base, #:lo12:sym]` and
@@ -477,7 +479,7 @@ def _decode_base(word: int) -> Arm64Register:
     return find_register(Arm64RegisterKind.X, idx)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MemBaseField(Arm64OperandField):
     """Base-register-only addressing `[base]` (exclusives, acquire/release, LSE atomics)."""
 
@@ -499,7 +501,7 @@ class MemBaseField(Arm64OperandField):
         return Arm64MemOffset(_decode_base(word), 0)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MemPairField(Arm64OperandField):
     """The ldp/stp 7-bit scaled signed offset, in one of the three indexing modes."""
 
@@ -526,7 +528,7 @@ class MemPairField(Arm64OperandField):
         return self.mode(_decode_base(word), off)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MemSImm9Field(Arm64OperandField):
     """The single-register unscaled / pre-index / post-index 9-bit signed offset (`ldur`/`stur`, `str [sp, -16]!`)."""
 
@@ -550,7 +552,7 @@ class MemSImm9Field(Arm64OperandField):
         return self.mode(_decode_base(word), sign_extend((word >> 12) & 0x1ff, 9))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CondField(Arm64OperandField):
     """A condition-code operand (cset/csel/csinc); `invert` handles cset's inverted-condition encoding."""
 
@@ -581,7 +583,7 @@ class CondField(Arm64OperandField):
         return c
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BarrierField(Arm64OperandField):
     @property
     def bit_mask(self) -> int:
@@ -601,7 +603,7 @@ class BarrierField(Arm64OperandField):
             raise DecodingError(f'unsupported barrier domain: {v:#x}') from None
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BtiField(Arm64OperandField):
     @property
     def bit_mask(self) -> int:

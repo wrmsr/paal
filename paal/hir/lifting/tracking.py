@@ -85,7 +85,7 @@ def may_be_null(v: Value, st: State | None = None, _seen: set[Phi] | None = None
     return isinstance(v, (Null, SwapLocal, SetDiscard, StoreField))
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Entry:
     value: Value
     owned: bool = False
@@ -97,7 +97,7 @@ class TypeFact(ta.NamedTuple):
     version: int
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class State:
     stack: list[Entry]
     locals: list[Local]
@@ -162,7 +162,7 @@ class NotInlinedError(Exception):
     """A call's body turned out not to be one this lifter splices in: the call stays a call."""
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Inline:
     """
     The body of a call being spliced in. It has no frame: its locals and its stack are values only, and whatever of

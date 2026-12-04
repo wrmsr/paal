@@ -76,7 +76,7 @@ class Arm64BtiKind(Enum):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64ShiftedImmediate:
     """
     A `#imm, lsl #shift` immediate pair, as used by the wide moves (shift 0/16/32/48) and add/sub (shift 0/12).
@@ -91,7 +91,7 @@ class Arm64ShiftedImmediate:
         check.arg(self.shift >= 0, lambda: f'shifted immediate shift must be non-negative: {self.shift}')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64MemOffset:
     """`[base]` / `[base, #offset]` / `[base, #:lo12:sym]`-style addressing."""
 
@@ -99,7 +99,7 @@ class Arm64MemOffset:
     offset: int | SymbolRef = 0
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64MemPreIndex:
     """`[base, #offset]!` addressing."""
 
@@ -107,7 +107,7 @@ class Arm64MemPreIndex:
     offset: int
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64MemPostIndex:
     """`[base], #offset` addressing."""
 

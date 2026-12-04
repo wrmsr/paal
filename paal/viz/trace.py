@@ -46,7 +46,7 @@ def _infer_module(code: types.CodeType, metadata: ta.Mapping[str, ta.Any] | None
     return f'{parent}.{stem}' if parent and parent not in ('.', '/', '') else stem
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class JitEvent:
     """One recorded JIT lifecycle event on a monotonic timeline."""
 

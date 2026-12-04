@@ -27,7 +27,7 @@ def _build_register_map() -> ta.Mapping[str, Amd64Register]:
 _REGISTERS: ta.Mapping[str, Amd64Register] = _build_register_map()
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Indirect:
     """An AT&T ``*operand`` indirect call/jump target."""
 

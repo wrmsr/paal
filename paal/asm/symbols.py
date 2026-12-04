@@ -29,22 +29,22 @@ class SymbolKind(Enum):
 
 
 class SymbolDef(Abstract):
-    pass
+    __slots__ = ()
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SectionSymbolDef(SymbolDef):
     section: Section
     offset: int
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CommonSymbolDef(SymbolDef):
     size: int
     alignment: int
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class UndefinedSymbolDef(SymbolDef):
     pass
 
@@ -52,7 +52,7 @@ class UndefinedSymbolDef(SymbolDef):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Symbol:
     name: str
     binding: SymbolBinding

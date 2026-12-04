@@ -25,7 +25,7 @@ from .utils import dataclasses as dc
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Diagnostics:
     dump_il: bool = False       # print each compiled function's IL to stderr
     dump_asm: bool = False      # ... and its asm

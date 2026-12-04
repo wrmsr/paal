@@ -28,7 +28,7 @@ from .store import ProfileStore
 ##
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Record(Op):
     """`probe`'s record of `instr`, about to run: args are the operands it watches; `words`, where it is kept."""
 

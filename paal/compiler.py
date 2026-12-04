@@ -13,13 +13,13 @@ from .utils import dataclasses as dc
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CompiledCode:
     mem: _rt.CodeMemory
     metadata: ta.Mapping[str, ta.Any]
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CompileFailure:
     reason: str
     detail: str

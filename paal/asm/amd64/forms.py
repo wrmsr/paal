@@ -49,7 +49,7 @@ class EncodeFields:
         self.rel: int | Label | SymbolRef | None = None
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class DecodeFields:
     reg_num: int | None = None
     rm: ta.Any = None
@@ -62,6 +62,8 @@ class DecodeFields:
 
 
 class OperandRole(Abstract):
+    __slots__ = ()
+
     @abc.abstractmethod
     def matches(self, v: ta.Any) -> bool:
         raise NotImplementedError
@@ -79,7 +81,7 @@ def _is_int(v: ta.Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RegRole(OperandRole):
     """The ModRM.reg register operand."""
 
@@ -96,7 +98,7 @@ class RegRole(OperandRole):
         return find_register(self.cls, self.width, check.not_none(fields.reg_num))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RmRole(OperandRole):
     """The r/m slot: a register or a memory operand."""
 
@@ -119,7 +121,7 @@ class RmRole(OperandRole):
         return fields.rm
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class OpRegRole(OperandRole):
     """A register encoded in the low 3 bits of the final opcode byte (push/pop, movabs)."""
 
@@ -136,7 +138,7 @@ class OpRegRole(OperandRole):
         return find_register(self.cls, self.width, check.not_none(fields.opcode_reg))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ImmRole(OperandRole):
     """
     An immediate stored in a `size`-byte field. `opsize` is the instruction's operand size in bits: the source value
@@ -180,7 +182,7 @@ class ImmRole(OperandRole):
         return check.not_none(fields.imm)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RelRole(OperandRole):
     """
     A pc-relative branch displacement of `size` bytes - an int delta, a Label, or a symbol reference. `allow_symbol`
@@ -202,7 +204,7 @@ class RelRole(OperandRole):
         return check.not_none(fields.rel)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AccRole(OperandRole):
     """The accumulator (al/ax/eax/rax) as an implicit operand of the short eAX-immediate ALU/test forms."""
 
@@ -219,7 +221,7 @@ class AccRole(OperandRole):
         return find_register(Amd64RegisterClass.GPR, self.width, 0)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FixedRegRole(OperandRole):
     """An operand that must be a specific register and contributes nothing to the encoding (e.g. %cl for shifts)."""
 
@@ -235,7 +237,7 @@ class FixedRegRole(OperandRole):
         return self.register
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class FixedImmRole(OperandRole):
     """An operand that must be a specific immediate and contributes nothing (the literal $1 of the shift-by-1 forms)."""
 
@@ -254,7 +256,7 @@ class FixedImmRole(OperandRole):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Amd64Encoding:
     mnemonic: str
     prefixes: tuple[int, ...]      # legacy prefix bytes emitted before rex (mandatory sse prefix and/or 0x66)

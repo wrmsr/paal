@@ -35,7 +35,7 @@ def _walk(code: types.CodeType) -> ta.Iterator[types.CodeType]:
             yield from _walk(c)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Census:
     total: int        # code objects (excluding module bodies)
     compilable: int   # of which the bytecode front-end decodes

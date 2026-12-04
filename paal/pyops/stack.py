@@ -45,7 +45,7 @@ def var_size(var: StackItem) -> str:
         return '1'
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class PointerOffset:
     """
     The offset of a pointer from the reference pointer
@@ -155,7 +155,7 @@ class PointerOffset:
         return f'PointerOffset({self.to_c()})'
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Local:
     item: StackItem
     memory_offset: PointerOffset | None
@@ -469,7 +469,7 @@ def get_stack_effect(inst: Instruction | PseudoInstruction) -> Stack:
     return stack
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Storage:
     stack: Stack
     inputs: list[Local]

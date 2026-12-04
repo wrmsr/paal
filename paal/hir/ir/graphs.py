@@ -12,7 +12,7 @@ from .values import Value
 ##
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Term:
     """How a block ends."""
 
@@ -29,7 +29,7 @@ class Term:
         pass
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Jump(Term):
     target: Block
 
@@ -41,7 +41,7 @@ class Jump(Term):
             self.target = new
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
@@ -65,7 +65,7 @@ class Branch(Term):
             self.orelse = new
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
 
@@ -79,7 +79,7 @@ class Return(Term):
         self.value = repl.get(self.value, self.value)
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
@@ -92,7 +92,7 @@ class Leave(Term):
         self.state = self.state.replaced(repl)
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class ForIter(Term):
     """
     FOR_ITER on the frame as `state` has it (lowering.loops): to `body` with the next item left on the frame's stack
@@ -126,7 +126,7 @@ class ForIter(Term):
             self.body = new
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Raise(Term):
     """
     RAISE_VARARGS or RERAISE as the interpreter runs it, on the frame as `state` has it: the exception goes out of
@@ -143,7 +143,7 @@ class Raise(Term):
         self.state = self.state.replaced(repl)
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Yield(Term):
     """
     YIELD_VALUE on the frame as `state` has it (lowering.ends): the frame is left as the interpreter leaves it - to
@@ -160,7 +160,7 @@ class Yield(Term):
         self.state = self.state.replaced(repl)
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Send(Term):
     """
     SEND on the frame as `state` has it (lowering.ends): the receiver given the value on top of the stack. To
@@ -193,7 +193,7 @@ class ResumePoint(ta.NamedTuple):
     block: Block
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Dispatch(Term):
     """
     The ways into code that has more than one - the graph's first block ends in this.
@@ -233,7 +233,7 @@ class Dispatch(Term):
         self.landings = [ResumePoint(r.offset, new if r.block is old else r.block) for r in self.landings]
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Block:
     number: int
     note: str = ''
@@ -251,7 +251,7 @@ class Block:
         return self.term.successors() if self.term is not None else ()
 
 
-@dc.dataclass(eq=False, kw_only=True)
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class Graph:
     decoded: DecodedCode
     nlocalsplus: int

@@ -25,7 +25,7 @@ class Arm64RegisterKind(Enum):
     Q = enum.auto()    # 128-bit vector view (q0..q31)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Arm64Register:
     name: str
     kind: Arm64RegisterKind

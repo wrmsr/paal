@@ -9,7 +9,7 @@ from .operands import Amd64Operand
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Amd64Instruction:
     mnemonic: str
     operands: tuple[Amd64Operand, ...] = ()

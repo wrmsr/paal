@@ -94,7 +94,7 @@ _NOT_SET = object()
 
 
 class ContextKey(ta.Generic[T]):
-    @dc.dataclass(frozen=True)
+    @dc.dataclass(frozen=True, slots=True)
     class Factory(ta.Generic[U]):
         fn: ta.Callable[[Context], U]
 

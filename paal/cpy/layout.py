@@ -14,7 +14,7 @@ from ..utils import dataclasses as dc
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ObjectLayout:
     # PyObject header, free-threaded: biased refcounting. ob_tid is the owner thread's _Py_ThreadId(); the owner updates
     # ob_ref_local without atomics (UINT32_MAX = immortal), everyone else goes through ob_ref_shared.
@@ -188,7 +188,7 @@ def object_layout() -> ObjectLayout:
     return ObjectLayout(**{f.name: raw[f.name] for f in dc.fields(ObjectLayout)})
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ArrayLayout:
     """
     Runtime-probed memory layout of CPython's `array.array` object (`arrayobject`) and `struct arraydescr`, for
@@ -309,7 +309,7 @@ def array_layout() -> ArrayLayout:
         return invalid
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ByteArrayLayout:
     """
     Runtime-probed memory layout of CPython's `bytearray` object (`PyByteArrayObject`), for fast in-place

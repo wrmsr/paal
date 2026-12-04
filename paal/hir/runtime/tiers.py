@@ -18,7 +18,7 @@ from ..profiling.probes import kinds
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Tier:
     name: str
     # what its code's metadata says it is (`kind`: what the session, the tests and the tools ask after)

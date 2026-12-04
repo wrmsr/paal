@@ -52,7 +52,7 @@ from .intrinsics import XClose
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Unrecognized:
     """Why the recognizer declined to derive a recipe (the caller falls back to a hand-authored override)."""
 
@@ -123,7 +123,7 @@ _STACKREF_VALUE_OPS: dict[str, type[Intrinsic]] = {
 }
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _Env:
     # names that are operand-stack inputs (Refs)
     stack_inputs: frozenset[str]

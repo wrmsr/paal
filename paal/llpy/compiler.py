@@ -281,7 +281,7 @@ def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
 # Typed IR value wrapper & helpers
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Val:
     v: Value
     mt: MType
@@ -376,7 +376,7 @@ def _cmp_mnemonic(op: ast.cmpop, mt: MType) -> str:
     raise TypeError(f'unsupported compare op: {op!r}')
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _LoopCtx:
     hdr_label: str
     exit_label: str
@@ -384,7 +384,7 @@ class _LoopCtx:
     break_edges: list[tuple[str, dict[str, Val]]]
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _FnCtx:
     ret_mt: MType
     inline_exit: str | None

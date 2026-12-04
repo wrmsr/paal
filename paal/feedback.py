@@ -19,7 +19,7 @@ CALLEE_OPS: frozenset[str] = frozenset({
 })
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class TypeFeedback:
     """A readout of one observed operand."""
 
@@ -43,7 +43,7 @@ class TypeFeedback:
         return self.state == 'monomorphic'
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SiteFeedback:
     """A readout of one instrumented site: its op and one TypeFeedback per operand (stack order)."""
 

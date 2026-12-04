@@ -4,33 +4,33 @@ Pure-Python MIR intrinsics for exact `int` arithmetic, bitwise ops, comparisons,
 Replaces `paal_int_bitop`, `paal_int_arith`, `paal_int_unary`, `paal_int_cmp`, `paal_int_bit_length`,
 `paal_int_bit_count`, `paal_i64_bit_length`, `paal_i64_bit_count`, and `paal_is_plain_int_index` from `helpers.cc`.
 """
-from ..utils import check
-from .compiler import StubRegistry
-from .layouts import LL
-from .layouts import LONG
-from .layouts import OBJ
-from .layouts import PyLong
-from .layouts import PyObj
-from .layouts import PyType
-from .types import NULL
-from .types import bool_
-from .types import call_ptr
-from .types import cpy
-from .types import f64
-from .types import i32
-from .types import i64
-from .types import load_i64
-from .types import load_ptr
-from .types import load_u64
-from .types import mir_fn
-from .types import mir_inline
-from .types import ptr
-from .types import stack_alloc
-from .types import store_i64
-from .types import store_u64
-from .types import u32
-from .types import u64
-from .types import unlikely
+from ...utils import check
+from ..compiler import StubRegistry
+from ..layouts import LL
+from ..layouts import LONG
+from ..layouts import OBJ
+from ..layouts import PyLong
+from ..layouts import PyObj
+from ..layouts import PyType
+from ..types import NULL
+from ..types import bool_
+from ..types import call_ptr
+from ..types import cpy
+from ..types import f64
+from ..types import i32
+from ..types import i64
+from ..types import load_i64
+from ..types import load_ptr
+from ..types import load_u64
+from ..types import mir_fn
+from ..types import mir_inline
+from ..types import ptr
+from ..types import stack_alloc
+from ..types import store_i64
+from ..types import store_u64
+from ..types import u32
+from ..types import u64
+from ..types import unlikely
 
 
 ##
@@ -38,7 +38,7 @@ from .types import unlikely
 
 
 LONG_SHIFT: int = LL['long_shift']
-check.state(LONG_SHIFT == 30, 'paal.llpy.ints expects 30-bit PyLong digits')
+check.state(LONG_SHIFT == 30, 'paal.llpy.lib.ints expects 30-bit PyLong digits')
 
 LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
 LONG_SIGN_MASK: int = LONG['sign_mask']

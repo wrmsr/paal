@@ -380,13 +380,13 @@ MAX_LOOP_CALLOUTS: int = 0
 MAX_VARARGS_WRAPPER_OPS: int = 55
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _Arrival:
     block: Block  # the edge's own block: where its phi values are made
     state: State
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _Join:
     arrivals: list[_Arrival] = dc.field(default_factory=list)
     # (None: the entry is one constant whichever way the block is entered - it is that, and no phi)

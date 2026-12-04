@@ -166,7 +166,7 @@ def _oparg(expr: OpargExpr, oparg: int) -> int:
     raise TypeError(expr)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _At:
     """One instruction being run on the frame: where its operands are, and how it fails."""
 

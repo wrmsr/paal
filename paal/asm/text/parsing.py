@@ -61,7 +61,7 @@ def _section_kind(name: str) -> SectionKind | None:
     raise UnsupportedFeatureError(f'unsupported section: {name!r}')
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class _SecState:
     kind: SectionKind
     buffer: CodeBuffer

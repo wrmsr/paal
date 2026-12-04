@@ -5,7 +5,7 @@ from .utils import dataclasses as dc
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Target:
     arch: str
     platform: str

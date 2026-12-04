@@ -12,14 +12,14 @@ from . import consts
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MachoReloc:
     macho_type: int
     pcrel: int
     length: int  # log2 of byte size (2 -> 4 bytes, 3 -> 8 bytes)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MachoTarget:
     cputype: int
     cpusubtype: int

@@ -115,7 +115,7 @@ _GRAALPY_VER_RE = re.compile(r'^graalpy(?:(\d+)\.(\d+))?(-community)?-(\d+(?:\.\
 _CINDERX_PY_RE = re.compile(r'^3\.(14|15)\.(\d+)(-pgo-lto)?$')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BenchmarkEntry:
     name: str
     metafile: str
@@ -127,7 +127,7 @@ class BenchmarkEntry:
     unsupported_implementations: tuple[str, ...] = ()
 
 
-@dc.dataclass
+@dc.dataclass(slots=True)
 class SubBenchResult:
     name: str
     manifest_name: str
@@ -143,7 +143,7 @@ class SubBenchResult:
     values: list[float] = dc.field(default_factory=list)
 
 
-@dc.dataclass
+@dc.dataclass(slots=True)
 class EngineRunResult:
     manifest_name: str
     engine: str

@@ -102,7 +102,7 @@ INLINE_REFCOUNTS: ta.Any = 'hot'
 KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Generated:
     """A code object's machine code for a target, and what it was made from."""
 
@@ -227,7 +227,7 @@ def plan_sites(
 ProfileSource: ta.TypeAlias = ta.Callable[[types.CodeType], Profile | None]
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Forcing:
     """For tests (docs/74): make one instruction of the compile take the way out it otherwise seldom takes."""
 
@@ -235,7 +235,7 @@ class Forcing:
     side: int | None = None  # this one, of those with a path of their own for what may run Python, always takes it
 
 
-@dc.dataclass(frozen=True, kw_only=True)
+@dc.dataclass(frozen=True, kw_only=True, slots=True)
 class Inputs:
     """
     What one compile of a code object is made from: its tier, and what the tier is given. A tier that speculates

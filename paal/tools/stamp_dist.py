@@ -109,7 +109,7 @@ class VerificationError(StampError):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class StampSpec:
     module: str
     attr: str
@@ -206,7 +206,7 @@ def find_attr_literal(text: str, *, attr: str) -> ast.Constant:
     return value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SetAttrResult:
     old_value: str | None
     src: bytes
@@ -333,7 +333,7 @@ _WHEEL_LIB_PREFIX_PAT = re.compile(r'^[^/]+\.data/(?:purelib|platlib)/')
 _WHEEL_RECORD_PAT = re.compile(r'[^/]+\.dist-info/RECORD')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _ZipEntry:
     name: str
     central_fields: tuple[ta.Any, ...]
@@ -344,7 +344,7 @@ class _ZipEntry:
         return ta.cast(int, self.central_fields[_ZIP_CENTRAL_LOCAL_OFFSET])
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _RepackedZipMember:
     local_record: bytes
     crc: int
@@ -600,7 +600,7 @@ _TAR_CHECKSUM_FIELD = slice(148, 156)
 _TAR_CHECKSUM_LAYOUTS: ta.Sequence[bytes] = (b'%06o\0 ', b'%07o\0', b'%06o \0', b'%07o ')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _GzipFile:
     header: bytes  # Kept verbatim, through any extra field, name, comment and header checksum.
     payload: bytes
@@ -813,14 +813,14 @@ def open_archive(file_name: str, blob: bytes) -> Archive:
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AttrStamp:
     spec: StampSpec
     member: str
     old_value: str | None
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class DistStampResult:
     attr_stamps: ta.Sequence[AttrStamp]
     new_blob: bytes | None = None  # None if the dist is fine as it is.
@@ -926,7 +926,7 @@ class FileStager:
         return tmp_path
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class StampedDist:
     path: str
     attr_stamps: ta.Sequence[AttrStamp]

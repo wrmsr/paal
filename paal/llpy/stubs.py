@@ -24,14 +24,14 @@ def ensure_loaded() -> StubRegistry:
 
     with _LOAD_LOCK:
         if not _LOADED:
-            from . import builtins as ll_builtins  # noqa: PLC0415
-            from . import calls  # noqa: PLC0415
-            from . import containers  # noqa: PLC0415
-            from . import ints  # noqa: PLC0415
-            from . import mappings  # noqa: PLC0415
-            from . import runtime  # noqa: PLC0415
-            from . import seqs  # noqa: PLC0415
-            from . import typechecks  # noqa: PLC0415
+            from .lib import builtins as ll_builtins  # noqa: PLC0415
+            from .lib import calls  # noqa: PLC0415
+            from .lib import containers  # noqa: PLC0415
+            from .lib import ints  # noqa: PLC0415
+            from .lib import mappings  # noqa: PLC0415
+            from .lib import runtime  # noqa: PLC0415
+            from .lib import seqs  # noqa: PLC0415
+            from .lib import typechecks  # noqa: PLC0415
             ints.register(STUBS)
             seqs.register(STUBS)
             containers.register(STUBS)

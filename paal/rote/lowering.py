@@ -111,7 +111,7 @@ class _PadKey(ta.NamedTuple):
     restored: bool = False
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _PadSpec:
     """A landing pad to emit after all blocks: unwind from fault_depth to the handler, push the exception, jump."""
 

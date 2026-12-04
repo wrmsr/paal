@@ -7,7 +7,7 @@ from .utils import dataclasses as dc
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CodeInfo:
     code: types.CodeType
     argcount: int

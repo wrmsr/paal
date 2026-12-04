@@ -867,7 +867,7 @@ class Blk:
 # Target descriptor (qbe struct Target). Function-pointer fields hold callables.
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Target:
     name: str
     apple: bool = False

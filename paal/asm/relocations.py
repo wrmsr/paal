@@ -45,7 +45,7 @@ class SymbolRefModifier(Enum):
     PLT = enum.auto()          # amd64 @plt call
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SymbolRef:
     """An operand-level reference to a symbol by name (verbatim - no platform decoration is ever applied)."""
 
@@ -54,7 +54,7 @@ class SymbolRef:
     modifier: SymbolRefModifier = SymbolRefModifier.PLAIN
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Relocation:
     offset: int
     kind: RelocationKind

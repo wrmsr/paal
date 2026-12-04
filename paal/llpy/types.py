@@ -27,7 +27,7 @@ class CStruct:
         return f
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MType:
     name: str
     ty: Ty | None            # QBE register class (W, L, D, or None for void)
@@ -123,7 +123,7 @@ class Ptr:
 # Struct descriptors (bound to real offsetof values from `_rt`)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Field:
     offset: int
     mtype: ta.Any
@@ -133,7 +133,7 @@ class Field:
         def __set__(self, inst: object, value: ta.Any) -> None: ...
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ArrayField:
     offset: int
     elem_type: ta.Any

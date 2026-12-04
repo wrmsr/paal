@@ -21,14 +21,14 @@ from .parser import WhileStmt
 MAX_CACHED_REGISTER = 3
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class EscapingCall:
     stmt: SimpleStmt
     call: lexer.Token
     kills: lexer.Token | None
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Properties:
     escaping_calls: dict[SimpleStmt, EscapingCall]
     escapes: bool
@@ -59,7 +59,7 @@ class Properties:
     no_save_ip: bool = False
 
     def dump(self, indent: str) -> None:
-        simple_properties = self.__dict__.copy()
+        simple_properties = dc.shallow_asdict(self)
         del simple_properties['escaping_calls']
         text = 'escaping_calls:\n'
         for tkns in self.escaping_calls.values():
@@ -133,7 +133,7 @@ SKIP_PROPERTIES = Properties(
 )
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Skip:
     "Unused cache entry"
 
@@ -162,7 +162,7 @@ class Flush:
         return 0
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class StackItem:
     name: str
     size: str
@@ -180,7 +180,7 @@ class StackItem:
         return self.size or '1'
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class StackEffect:
     inputs: list[StackItem]
     outputs: list[StackItem]
@@ -189,7 +189,7 @@ class StackEffect:
         return f"({', '.join([str(i) for i in self.inputs])} -- {', '.join([str(i) for i in self.outputs])})"
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class CacheEntry:
     name: str
     size: int
@@ -198,7 +198,7 @@ class CacheEntry:
         return f'{self.name}/{self.size}'
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Uop:
     name: str
     context: parser.Context | None
@@ -274,7 +274,7 @@ Part = Uop | Skip | Flush
 CodeSection = Uop | Label
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Instruction:
     where: lexer.Token
     name: str
@@ -311,7 +311,7 @@ class Instruction:
             return False
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class PseudoInstruction:
     name: str
     stack: StackEffect
@@ -328,7 +328,7 @@ class PseudoInstruction:
         return Properties.from_list([i.properties for i in self.targets])
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Family:
     name: str
     size: str
@@ -338,7 +338,7 @@ class Family:
         print(indent, self.name, '= ', ', '.join([m.name for m in self.members]))
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class Analysis:
     instructions: dict[str, Instruction]
     uops: dict[str, Uop]

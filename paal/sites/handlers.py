@@ -33,7 +33,7 @@ _UNSEEING = frozenset({
 _PURE_INT_BINOPS = frozenset({0, 5, 10, 13, 18, 23})
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class HandlerLandingInfo:
     """What an elidable `except <exc>:` handler needs guarded before eliding the raise into its body."""
 

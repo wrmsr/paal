@@ -31,7 +31,7 @@ def _fixed16(s: str) -> bytes:
     return b + bytes(16 - len(b))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class MachHeader:
     cputype: int
     cpusubtype: int
@@ -52,7 +52,7 @@ class MachHeader:
         return cls(cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Section64:
     sectname: str
     segname: str
@@ -79,7 +79,7 @@ def _cstr(b: bytes) -> str:
     return b.split(b'\x00', 1)[0].decode('ascii')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SegmentCommand64:
     nsects: int
     vmaddr: int = 0
@@ -99,7 +99,7 @@ class SegmentCommand64:
                              self.fileoff, self.filesize, self.maxprot, self.initprot, self.nsects, self.flags)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class BuildVersionCommand:
     platform: int
     minos: int
@@ -110,7 +110,7 @@ class BuildVersionCommand:
                                    self.sdk, 0)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class SymtabCommand:
     symoff: int
     nsyms: int
@@ -121,7 +121,7 @@ class SymtabCommand:
         return _SYMTAB.pack(consts.LC_SYMTAB, _SYMTAB.size, self.symoff, self.nsyms, self.stroff, self.strsize)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class DysymtabCommand:
     ilocalsym: int
     nlocalsym: int
@@ -139,7 +139,7 @@ class DysymtabCommand:
         )
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Nlist64:
     n_strx: int
     n_type: int
@@ -155,7 +155,7 @@ class Nlist64:
         return cls(*_NLIST.unpack_from(data, off))
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RelocationInfo:
     r_address: int
     r_symbolnum: int

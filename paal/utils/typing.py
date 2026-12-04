@@ -21,7 +21,7 @@ A2 = ta.TypeVar('A2')
 #
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AnyFunc(ta.Generic[T]):
     fn: ta.Callable[..., T]
 
@@ -29,7 +29,7 @@ class AnyFunc(ta.Generic[T]):
         return self.fn(*args, **kwargs)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Func0(ta.Generic[T]):
     fn: ta.Callable[[], T]
 
@@ -37,7 +37,7 @@ class Func0(ta.Generic[T]):
         return self.fn()
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Func1(ta.Generic[A0, T]):
     fn: ta.Callable[[A0], T]
 
@@ -45,7 +45,7 @@ class Func1(ta.Generic[A0, T]):
         return self.fn(a0)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Func2(ta.Generic[A0, A1, T]):
     fn: ta.Callable[[A0, A1], T]
 
@@ -53,7 +53,7 @@ class Func2(ta.Generic[A0, A1, T]):
         return self.fn(a0, a1)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Func3(ta.Generic[A0, A1, A2, T]):
     fn: ta.Callable[[A0, A1, A2], T]
 
@@ -64,9 +64,10 @@ class Func3(ta.Generic[A0, A1, A2, T]):
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class CachedFunc0(ta.Generic[T]):
     fn: ta.Callable[[], T]
+    _value: T = dc.field(init=False, repr=False, compare=False, hash=False)
 
     def __call__(self) -> T:
         try:
@@ -79,9 +80,10 @@ class CachedFunc0(ta.Generic[T]):
         return value
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class AsyncCachedFunc0(ta.Generic[T]):
     fn: ta.Callable[[], ta.Awaitable[T]]
+    _value: T = dc.field(init=False, repr=False, compare=False, hash=False)
 
     async def __call__(self) -> T:
         try:

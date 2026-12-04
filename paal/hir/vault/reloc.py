@@ -257,7 +257,7 @@ class UncacheableError(Exception):
 # MIR helper nodes (confined strictly to paal/hir/vault)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class RelocConst(MirConst):
     """
     `MirConst` carrying explicit `PatchSlot` provenance (for 32-bit version tags that might collide numerically
@@ -268,7 +268,7 @@ class RelocConst(MirConst):
     is_u32: bool = False
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _PatchSym(MirValue):
     """Internal MIR value rendered as QBE `il.Global('__pt')`."""
 

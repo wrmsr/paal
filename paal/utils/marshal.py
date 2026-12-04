@@ -36,7 +36,7 @@ T = ta.TypeVar('T')
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ObjMarshalOptions:
     raw_bytes: bool = False
     non_strict_fields: bool = False
@@ -254,7 +254,7 @@ class IterableObjMarshaler(ObjMarshaler):
 
 
 class FieldsObjMarshaler(ObjMarshaler):
-    @dc.dataclass(frozen=True)
+    @dc.dataclass(frozen=True, slots=True)
     class Field:
         att: str
         key: str
@@ -826,7 +826,7 @@ def new_obj_marshaler_manager(**kwargs: ta.Any) -> ObjMarshalerManager:
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ObjMarshalContext:
     options: ObjMarshalOptions
     manager: ObjMarshalerManager

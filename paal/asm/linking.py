@@ -34,7 +34,7 @@ class Linker(Abstract):
         raise NotImplementedError
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class LinkedImage:
     data: bytes
     base: int

@@ -68,7 +68,7 @@ _VIRT_TUPLE2 = 12
 _OBJ = object_layout()
 
 
-@dc.dataclass()
+@dc.dataclass(slots=True)
 class ActiveCallee:
     """A lazily materialized spliced callee frame chain active across a single call-out instruction."""
 

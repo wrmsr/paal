@@ -25,7 +25,7 @@ LoggingContextInfoT = ta.TypeVar('LoggingContextInfoT', bound=LoggingContextInfo
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ListLoggerEntry:
     infos: ta.Mapping[ta.Type[LoggingContextInfo], LoggingContextInfo]
 

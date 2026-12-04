@@ -592,7 +592,7 @@ def _bench_jit(
 _COLUMNS = ('ceval', 'hir')
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _Column:
     ns: dict[str, float]                                                # per workload, ns a call
     settled_s: dict[str, float] = dc.field(default_factory=dict)        # ... seconds from install to measuring it

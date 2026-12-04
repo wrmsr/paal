@@ -12,11 +12,11 @@ from ...symbols import SymbolTable
 from ...utils import check
 from ..compiler import compile_ast
 from ..compiler import compile_stub
-from ..ints import i64_bit_count
-from ..ints import i64_bit_length
 from ..layouts import LL
 from ..layouts import OBJ
 from ..layouts import PyTuple
+from ..lib.ints import i64_bit_count
+from ..lib.ints import i64_bit_length
 from ..stubs import ensure_loaded
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_store_ptr_release
@@ -614,7 +614,7 @@ def test_emit_inline_label_prefix_collision_free() -> None:
     from ...mir.builder import FunctionBuilder  # noqa: PLC0415
     from ...mir.nodes import Ty  # noqa: PLC0415
     from ..compiler import emit_inline  # noqa: PLC0415
-    from ..seqs import list_store_unique_inline  # noqa: PLC0415
+    from ..lib.seqs import list_store_unique_inline  # noqa: PLC0415
     from ..types import MTYPES  # noqa: PLC0415
 
     syms = SymbolTable(_rt.get_helper_addrs())

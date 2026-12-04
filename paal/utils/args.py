@@ -10,7 +10,7 @@ T = ta.TypeVar('T')
 ##
 
 
-@dc.dataclass(init=False)
+@dc.dataclass(init=False, slots=True)
 class Args:
     args: ta.Sequence[ta.Any]
     kwargs: ta.Mapping[str, ta.Any]

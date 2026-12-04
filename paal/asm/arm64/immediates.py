@@ -99,7 +99,7 @@ def is_logical_immediate(value: int, *, width: int) -> bool:
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class WideMovMatch:
     mnemonic: str  # 'movz' or 'movn'
     imm: Arm64ShiftedImmediate

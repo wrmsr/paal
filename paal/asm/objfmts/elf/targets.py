@@ -12,7 +12,7 @@ from . import consts
 ##
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class ElfTarget:
     machine: int
     reloc_types: ta.Mapping[RelocationKind, int]

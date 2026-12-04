@@ -31,7 +31,7 @@ _ITSELF = 2
 MAX_RECEIVERS = 6
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Receiver:
     """What the owner of an attribute read has been."""
 

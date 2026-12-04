@@ -29,7 +29,7 @@ type Amd64Operand = ta.Union[  # Noqa
 RIP: ta.Final = Amd64Register('rip', Amd64RegisterClass.GPR, 64, -1)
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class Amd64Memory:
     base: Amd64Register | None = None
     index: Amd64Register | None = None

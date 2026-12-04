@@ -9,38 +9,38 @@ one-time `paal_abc_setup` / `paal_sga_setup` handshake populating `PaalAbcSgaSta
 import ctypes
 import sys
 
-from .compiler import StubRegistry
-from .layouts import LL
-from .layouts import OBJ
-from .layouts import ROTE
-from .layouts import PyDictValues
-from .layouts import PyObj
-from .layouts import PyTuple
-from .layouts import PyType
-from .types import NULL
-from .types import atomic_load_ptr_acquire
-from .types import atomic_load_u64_acquire
-from .types import atomic_store_u64_release
-from .types import bool_
-from .types import cpy
-from .types import i32
-from .types import i64
-from .types import load_i64
-from .types import load_ptr
-from .types import load_u32
-from .types import load_u64
-from .types import mir_fn
-from .types import mir_inline
-from .types import ptr
-from .types import rt
-from .types import stack_alloc
-from .types import store_ptr
-from .types import store_u32
-from .types import store_u64
-from .types import stub_call
-from .types import u8
-from .types import u32
-from .types import u64
+from ..compiler import StubRegistry
+from ..layouts import LL
+from ..layouts import OBJ
+from ..layouts import ROTE
+from ..layouts import PyDictValues
+from ..layouts import PyObj
+from ..layouts import PyTuple
+from ..layouts import PyType
+from ..types import NULL
+from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u64_acquire
+from ..types import atomic_store_u64_release
+from ..types import bool_
+from ..types import cpy
+from ..types import i32
+from ..types import i64
+from ..types import load_i64
+from ..types import load_ptr
+from ..types import load_u32
+from ..types import load_u64
+from ..types import mir_fn
+from ..types import mir_inline
+from ..types import ptr
+from ..types import rt
+from ..types import stack_alloc
+from ..types import store_ptr
+from ..types import store_u32
+from ..types import store_u64
+from ..types import stub_call
+from ..types import u8
+from ..types import u32
+from ..types import u64
 
 
 ##
