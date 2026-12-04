@@ -1,7 +1,5 @@
 """Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
 import ctypes
-import subprocess
-import sys
 import tempfile
 import typing as ta
 
@@ -27,6 +25,7 @@ from ..artifact import encode_artifact
 from ..artifact import encode_variants
 from ..epoch import compute_epoch
 from ..epoch import current_epoch
+from ..epoch import epoch_inputs
 from ..keys import VariantSpec
 from ..keys import code_digest
 from ..keys import code_key_hex
@@ -38,6 +37,11 @@ from ..refs import SymbolizeError
 from ..refs import resolve_ref
 from ..store import DiskCacheStore
 from . import _fixtures
+from ._phases import EpochChangedError
+from ._phases import EpochReport
+from ._phases import Phases
+from ._phases import current_report
+from ._phases import describe_change
 
 
 ##
@@ -45,16 +49,39 @@ from . import _fixtures
 
 def test_epoch_deterministic_and_salted() -> None:
     e1 = current_epoch()
-    e2 = compute_epoch()
     assert len(e1) == 16
-    assert e1 == e2
     assert compute_epoch(extra_salt='v2') != e1
-    # Must match across separate subprocesses despite ASLR!
-    sub = subprocess.check_output(
-        [sys.executable, '-c', 'from paal.hir.vault import current_epoch; print(current_epoch())'],
-        text=True,
-    ).strip()
-    assert sub == e1
+
+    # The same in this process when taken again, and in another despite ASLR. What it is made from is compared, not
+    # the two hashes: when they differ - a source saved while the suite runs is enough - the failure names the input.
+    was = current_report()
+    again = epoch_inputs()
+    assert again == was.inputs, describe_change('this process', was, 'this process, again', EpochReport('?', again))
+
+    phases = Phases()
+    phases.hold('this process', was)
+    p = phases.run('from paal.hir.vault import current_epoch; print(current_epoch())', label='another process')
+    assert p.returncode == 0, p.stderr
+    assert p.stdout.strip() == e1
+
+
+def test_epoch_inputs_name_what_changed() -> None:
+    inputs = epoch_inputs()
+    assert {'python', '_rt', 'object_layout', 'paal/hir/vault/epoch.py', 'paal/__init__.py'} <= inputs.keys()
+    assert not any('/tests/' in k for k in inputs)
+
+    was = EpochReport('aaaa', {'_rt': '1', 'paal/hir/a.py': '2', 'paal/hir/b.py': '3'})
+    now = EpochReport('bbbb', {'_rt': '1', 'paal/hir/a.py': '9', 'paal/hir/c.py': '4'})
+    text = describe_change('train', was, 'reload', now)
+    assert 'changed: paal/hir/a.py' in text
+    assert 'added:   paal/hir/c.py' in text
+    assert 'removed: paal/hir/b.py' in text
+
+    phases = Phases()
+    phases.hold('train', was)
+    phases.hold('train again', was)
+    with pytest.raises(EpochChangedError, match=r"'train' was made from epoch aaaa and 'reload' from bbbb"):
+        phases.hold('reload', now)
 
 
 def test_code_key_type_sensitivity() -> None:

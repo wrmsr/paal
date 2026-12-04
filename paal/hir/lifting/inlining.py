@@ -4,6 +4,7 @@ Call dispatch, polymorphic splitting, constructor/bound-call lifting, and CFG-le
 Extracted from `lifter.py` so `Lifter` stays focused on single-function bytecode lifting and SSA construction while
 all inlining, polymorphic dispatch, and callee-body CFG splicing live in one cohesive collaborator.
 """
+import itertools
 import opcode
 import sys
 import types
@@ -32,12 +33,14 @@ from ..ir.ops import CallBound
 from ..ir.ops import CallEx
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
+from ..ir.ops import Compare
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
+from ..ir.ops import Generic
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
@@ -49,6 +52,7 @@ from ..ir.ops import IsSame
 from ..ir.ops import IsTrue
 from ..ir.ops import Item
 from ..ir.ops import IterItem
+from ..ir.ops import Leaf
 from ..ir.ops import Length
 from ..ir.ops import LoadField
 from ..ir.ops import Null
@@ -2483,6 +2487,7 @@ class Inliner:
         callee_kept: ta.Sequence[object] = ()
         cfg_loop_callouts = 0
         cfg_mono = False
+        unprofiled_callee = False
         try:
             # the arguments, as values: a borrow of a pending local as its object
             arg_vals: list[Value] = []
@@ -2645,8 +2650,8 @@ class Inliner:
                 dict(caller.types),
             )
             profile = self._lf.profiles(code) if self._lf.profiles is not None else None
+            unprofiled_callee = profile is None and self._lf.profiles is not None
             if profile is None:
-                self._lf.graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
                 callee_calls = NO_CALL_PLANS
             else:
                 callee_calls, callee_kept = self._get_callee_plans(code, profile, decoded)
@@ -2658,6 +2663,9 @@ class Inliner:
             self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
             self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
             self._lf.decoded = decoded
+            body_cur = self._lf.cur
+            body_ops_mark = len(body_cur.ops)
+            body_blocks_mark = len(self._lf.graph.blocks)
             cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
             if not exits:
                 raise NotInlinedError('no way through it returns')
@@ -2685,17 +2693,29 @@ class Inliner:
                     if vtype is None or vtype is type(NotImplemented):
                         raise NotInlinedError('dunder binop may return NotImplemented')
 
-            if profile is None and self._lf.profiles is not None and any(
-                    isinstance(b.term, Leave) and
-                    b.term.state is not None and
-                    b.term.state.callee is not None and
-                    b.term.state.callee.instr.opinfo.name in _SPECULATED
-                    for b in self._lf.graph.blocks[blocks_mark:]
-            ):
-                # Callee has not profiled yet (`held_back` was incremented so caller will re-tier once callee
-                # profiles): do not splice a body containing speculative Leave traps that would storm and
-                # permanently despecialize the call site before re-tiering.
-                raise NotInlinedError('unprofiled callee has unlifted leave')
+            if unprofiled_callee:
+                # Callee has not profiled yet: if lifting with `EmptyProfile` left any speculative Leave trap,
+                # unspecialized loop, or generic op that a profile could specialize (`Leaf`/`Generic`/`Compare` of a
+                # speculated opcode, or an unspecialized `Call`), abort the splice and hold back so the real call stays
+                # alive to profile and optimize the callee (which then wakes this caller). Conversely, if the body is
+                # already completely typed/folded, keep the splice without incrementing `held_back` — a caller must
+                # never both inline a callee away and wait on `_waiting[callee]` for it to run.
+                spliced_blocks = self._lf.graph.blocks[body_blocks_mark:]
+                if any(
+                        (
+                            isinstance(term, Leave) and
+                            term.state is not None and
+                            term.state.callee is not None and
+                            term.state.callee.instr.opinfo.name in _SPECULATED
+                        ) or (isinstance(term, ForIter) and not term.kind)
+                        for term in (b.term for b in itertools.chain((body_cur,), spliced_blocks))
+                ) or any(
+                        (isinstance(op, (Leaf, Generic)) and op.instr.opinfo.name in _SPECULATED) or
+                        isinstance(op, Compare) or
+                        (type(op) is Call and not op.vectorcall)
+                        for op in itertools.chain(body_cur.ops[body_ops_mark:], *(b.ops for b in spliced_blocks))
+                ):
+                    raise NotInlinedError('unprofiled callee needs profile')
 
             lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
             if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
@@ -2733,6 +2753,8 @@ class Inliner:
                     elif max_co > max_cond:
                         raise NotInlinedError('too many call-outs')
         except (NotInlinedError, HirUnsupportedError):
+            if unprofiled_callee:
+                self._lf.graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
             self._lf.cur = start
             self._lf.null_done = None
             start.term = None

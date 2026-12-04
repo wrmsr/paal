@@ -22,6 +22,8 @@ from .engine import (
 from .epoch import (
     compute_epoch,
     current_epoch,
+    current_epoch_inputs,
+    epoch_inputs,
 )
 
 from .keys import (

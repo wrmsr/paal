@@ -36,7 +36,7 @@ _PAAL_SUBDIRS: tuple[str, ...] = (
     'sites',
 )
 
-_CACHED_EPOCH: str | None = None
+_CACHED: tuple[str, ta.Mapping[str, str]] | None = None
 
 
 def _is_address_field(name: str) -> bool:
@@ -51,38 +51,37 @@ def _is_address_field(name: str) -> bool:
     )
 
 
-def _hash_mapping_structural(h: ta.Any, tag: str, mapping: ta.Mapping[str, ta.Any]) -> None:
-    h.update(tag.encode('utf-8'))
-    h.update(b'\0')
+def _digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _digest_mapping_structural(mapping: ta.Mapping[str, ta.Any]) -> str:
+    parts: list[str] = []
     for k in sorted(mapping):
         if _is_address_field(k):
             continue
         v = mapping[k]
         if isinstance(v, (int, bool)):
-            h.update(f'{k}={int(v)};'.encode())
+            parts.append(f'{k}={int(v)};')
 
         elif isinstance(v, str):
-            h.update(f'{k}={v};'.encode())
+            parts.append(f'{k}={v};')
+
+    return _digest(''.join(parts).encode('utf-8'))
 
 
-def _hash_struct_fields(h: ta.Any, tag: str, obj: ta.Any) -> None:
+def _digest_struct_fields(obj: ta.Any) -> str:
     if dc.is_dataclass(obj):
         names = tuple(f.name for f in dc.fields(obj))
     else:
         names = getattr(obj, '_fields', ())
 
-    if not names:
-        return
-    _hash_mapping_structural(h, tag, {f: getattr(obj, f) for f in names})
+    return _digest_mapping_structural({f: getattr(obj, f) for f in names})
 
 
-def _hash_file(h: ta.Any, rel_name: str, path: str) -> None:
-    h.update(rel_name.encode('utf-8'))
-    h.update(b'\0')
+def _digest_file(path: str) -> str:
     with open(path, 'rb') as f:
-        data = f.read()
-    h.update(struct.pack('<Q', len(data)))
-    h.update(data)
+        return _digest(f.read())
 
 
 def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
@@ -101,36 +100,39 @@ def _iter_py_files(root: str, prefix: str) -> list[tuple[str, str]]:
     return out
 
 
-def compute_epoch(*, extra_salt: str = '') -> str:
-    """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
+def epoch_inputs(*, extra_salt: str = '') -> dict[str, str]:
+    """
+    Everything the epoch is a hash of, by name, each with a digest of its own: the interpreter, `_rt`'s binary, the
+    layouts, and every source file (the names with a `/` in them). Two processes that disagree on the epoch disagree
+    on one of these, and comparing what each was made from says which.
+    """
 
-    h = hashlib.sha256()
-    h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
-    h.update(f'{sys.version}\0{sys.abiflags}\0{sys.byteorder}\0'.encode())
+    out: dict[str, str] = {}
     gil_fn = getattr(sys, '_is_gil_enabled', None)
     gil_on = bool(gil_fn()) if gil_fn is not None else True
-    h.update(f'gil={int(gil_on)}\0machine={platform.machine()}\0'.encode())
+    out['python'] = _digest(
+        f'{sys.version}\0{sys.abiflags}\0{sys.byteorder}\0gil={int(gil_on)}\0machine={platform.machine()}\0'.encode(),
+    )
     if extra_salt:
-        h.update(f'salt={extra_salt}\0'.encode())
+        out['salt'] = _digest(extra_salt.encode('utf-8'))
 
     # Build-constant boolean delta (True - False) is baked into _bool_ref arithmetic.
-    h.update(struct.pack('<q', id(True) - id(False)))
+    out['bool_delta'] = _digest(struct.pack('<q', id(True) - id(False)))
 
     # Hash `_rt` binary directly so any C++ extension rebuild invalidates the epoch.
     rt_file = getattr(_rt, '__file__', None)
     if isinstance(rt_file, str) and os.path.isfile(rt_file):
-        _hash_file(h, '_rt', rt_file)
+        out['_rt'] = _digest_file(rt_file)
     else:
-        build_info = _rt.get_build_info()
-        _hash_mapping_structural(h, 'build_info', build_info)
+        out['_rt'] = _digest_mapping_structural(_rt.get_build_info())
 
     # Structural offsets/flags/masks (excluding ASLR addresses).
-    _hash_struct_fields(h, 'object_layout', object_layout())
-    _hash_struct_fields(h, 'entry_layout', entry_layout())
-    _hash_mapping_structural(h, 'type_layout', _rt.get_type_layout())
-    _hash_mapping_structural(h, 'long_layout', _rt.get_long_layout())
-    _hash_mapping_structural(h, 'float_layout', _rt.get_float_layout())
-    _hash_mapping_structural(h, 'll_layout', _rt.get_ll_layout())
+    out['object_layout'] = _digest_struct_fields(object_layout())
+    out['entry_layout'] = _digest_struct_fields(entry_layout())
+    out['type_layout'] = _digest_mapping_structural(_rt.get_type_layout())
+    out['long_layout'] = _digest_mapping_structural(_rt.get_long_layout())
+    out['float_layout'] = _digest_mapping_structural(_rt.get_float_layout())
+    out['ll_layout'] = _digest_mapping_structural(_rt.get_ll_layout())
 
     # Hash all relevant `paal/` source files (including `paal/hir/vault/` and `paal/llpy/`).
     paal_root = os.path.dirname(os.path.abspath(_rt.__file__ or ''))
@@ -143,17 +145,41 @@ def compute_epoch(*, extra_salt: str = '') -> str:
         for sub in _PAAL_SUBDIRS:
             files.extend(_iter_py_files(os.path.join(paal_root, sub), f'paal/{sub}'))
 
-    files.sort()
     for rel, full in files:
-        _hash_file(h, rel, full)
+        out[rel] = _digest_file(full)
 
+    return out
+
+
+def _epoch_of(inputs: ta.Mapping[str, str]) -> str:
+    h = hashlib.sha256()
+    h.update(f'paal-hir-codecache-v{CACHE_FORMAT_VERSION}\0'.encode())
+    for name in sorted(inputs):
+        h.update(f'{name}\0{inputs[name]}\0'.encode())
     return h.hexdigest()[:16]
+
+
+def compute_epoch(*, extra_salt: str = '') -> str:
+    """Compute the 16-hex-character epoch fingerprint for this exact runtime and compiler tree."""
+
+    return _epoch_of(epoch_inputs(extra_salt=extra_salt))
+
+
+def _current() -> tuple[str, ta.Mapping[str, str]]:
+    global _CACHED  # noqa: PLW0603
+    if _CACHED is None:
+        inputs = epoch_inputs()
+        _CACHED = (_epoch_of(inputs), inputs)
+    return _CACHED
 
 
 def current_epoch() -> str:
     """Process-cached epoch fingerprint."""
 
-    global _CACHED_EPOCH  # noqa: PLW0603
-    if _CACHED_EPOCH is None:
-        _CACHED_EPOCH = compute_epoch()
-    return _CACHED_EPOCH
+    return _current()[0]
+
+
+def current_epoch_inputs() -> ta.Mapping[str, str]:
+    """What the process-cached epoch was made from (`epoch_inputs`, as read when it was first asked for)."""
+
+    return _current()[1]

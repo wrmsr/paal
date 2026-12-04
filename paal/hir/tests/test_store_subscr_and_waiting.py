@@ -312,3 +312,114 @@ def test_waiting_wakes_outer_caller_when_callee_optimizes() -> None:
         assert outer([7], True) == 22
         assert outer([7], False) == 1
     gc.collect()
+
+
+class _StarvePolyA:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def calc(self) -> int:
+        return self.v + 1
+
+
+class _StarvePolyB:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def calc(self) -> int:
+        return self.v * 2
+
+
+class _StarvePureGetter:
+    def __init__(self, v: int) -> None:
+        self.v = v
+
+    def get_v(self) -> int:
+        return self.v
+
+
+def test_unprofiled_callee_does_not_self_starve_waiting() -> None:
+    """
+    Regression test for `held_back` self-starvation:
+    - An unprofiled callee whose lifted body still contains unspecialized generic ops (like `_StarvePolyA.calc`'s
+      `self.v + 1` -> `Leaf BINARY_OP`) must NOT be spliced while `profile is None`. Keeping the real call ensures
+      calling ONLY the caller still runs, profiles, and optimizes the callee, waking `_waiting` so the caller re-tiers
+      with an int-specialized splice and `held_back == 0`.
+    - An unprofiled callee whose lifted body is already completely typed/folded (like `_StarvePureGetter.get_v`'s
+      `self.v` -> `LoadField`) splices immediately with `held_back == 0` (never waiting on a call it inlined away).
+    """
+
+    def poly_caller(objs: list[object]) -> int:
+        total = 0
+        for o in objs:
+            total += o.v + o.calc()  # type: ignore[attr-defined]
+        return total
+
+    def pure_caller(objs: list[_StarvePureGetter], flag: bool) -> int:
+        if flag:
+            return objs[0].get_v()
+        return len(objs)
+
+    with hir_session(threshold=4, compile_workers=1, direct_entries=True):
+        a = _StarvePolyA(5)
+        b = _StarvePolyB(6)
+        # 1. Warm `_StarvePolyB.calc`, leave `_StarvePolyA.calc` uncompiled (< threshold=4).
+        drive(_StarvePolyB.calc, [(b,)])
+        assert (get_compiled_metadata(_StarvePolyB.calc) or {}).get('kind') == 'hir'
+        assert get_compiled_metadata(_StarvePolyA.calc) is None
+
+        # 2. Warm `poly_caller` to `hir_first` on `[b]`, record ONE call with `[a, b]` (< threshold=4 for `a.calc`),
+        # then promote `poly_caller` to `hir` while `_StarvePolyA.calc` is still uncompiled.
+        for _ in range(10):
+            assert poly_caller([b]) == 18
+        wait_jit_idle()
+        assert (get_compiled_metadata(poly_caller) or {}).get('kind') == 'hir_first'
+        assert poly_caller([a, b]) == 29
+        assert get_compiled_metadata(_StarvePolyA.calc) is None
+        for _ in range(80):
+            assert poly_caller([b]) == 18
+        wait_jit_idle()
+
+        md_mid = get_compiled_metadata(poly_caller)
+        assert md_mid is not None and md_mid.get('kind') == 'hir', md_mid
+        assert md_mid.get('held_back', 0) >= 1, md_mid
+        assert get_compiled_metadata(_StarvePolyA.calc) is None
+        g_mid = graph_of(poly_caller)
+        assert 'Leaf BINARY_OP' not in g_mid, g_mid
+        assert 'CallKnown' in g_mid, g_mid
+
+        # 3. Call ONLY `poly_caller([a, b])` (never `_StarvePolyA.calc` directly!): the real call must drive
+        # `_StarvePolyA.calc` through tier-1 -> `hir`, waking `poly_caller` into `held_back == 0` with `IntBinary add`.
+        for _ in range(12):
+            for _ in range(12):
+                assert poly_caller([a, b]) == 29
+            wait_jit_idle()
+            md_done = get_compiled_metadata(poly_caller)
+            if md_done is not None and md_done.get('kind') == 'hir' and not md_done.get('held_back'):
+                break
+        md_done = get_compiled_metadata(poly_caller)
+        assert md_done is not None and md_done.get('kind') == 'hir', md_done
+        assert md_done.get('held_back', 0) == 0, md_done
+        assert md_done.get('retiers', 0) >= 1, md_done
+        assert (get_compiled_metadata(_StarvePolyA.calc) or {}).get('kind') == 'hir'
+        g_done = graph_of(poly_caller)
+        assert 'Leaf BINARY_OP' not in g_done and 'CallKnown' not in g_done, g_done
+
+        # 4. Pure getter (`self.v` -> `LoadField` only): splices immediately when unprofiled with `held_back == 0`.
+        g0 = _StarvePureGetter(42)
+        for _ in range(10):
+            assert pure_caller([g0], False) == 1
+        wait_jit_idle()
+        assert (get_compiled_metadata(pure_caller) or {}).get('kind') == 'hir_first'
+        assert pure_caller([g0], True) == 42
+        assert get_compiled_metadata(_StarvePureGetter.get_v) is None
+        for _ in range(80):
+            assert pure_caller([g0], False) == 1
+        wait_jit_idle()
+        md_pure = get_compiled_metadata(pure_caller)
+        assert md_pure is not None and md_pure.get('kind') == 'hir', md_pure
+        assert md_pure.get('held_back', 0) == 0, md_pure
+        assert get_compiled_metadata(_StarvePureGetter.get_v) is None
+        assert ' in get_v@' in graph_of(pure_caller), graph_of(pure_caller)
+        assert pure_caller([g0], True) == 42
+    gc.collect()

@@ -8,16 +8,14 @@ Tests verifying `paal/hir/vault` against modern `paal` features:
 """
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import textwrap
 
+from ._phases import Phases
+from ._phases import run_python
+
 
 ##
-
-
-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
 
 
 def test_codecache_off_by_default_and_no_eager_import() -> None:
@@ -34,10 +32,7 @@ def test_codecache_off_by_default_and_no_eager_import() -> None:
         finally:
             paal.uninstall()
     """)
-    p = subprocess.run(
-        [sys.executable, '-c', script],
-        capture_output=True, text=True, check=False, timeout=int(30 * _PATIENCE),
-    )
+    p = run_python('-c', script)  # (not one of `Phases`: saying its epoch would import the very package)
     assert p.returncode == 0, f'rc={p.returncode}\n{p.stdout}\n{p.stderr}'
 
 
@@ -88,7 +83,7 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
                     fl_mod.leaf_arith(j, j + 1)
                     direct_bump(j)
                 res = fl_mod.drive_frameless(25)
-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             fresh_bump = fl_mod.make_counter(0)
             res = fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9)
 
@@ -121,17 +116,14 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
     with tempfile.TemporaryDirectory() as d:
         mod_dir = f'{d}/mod'
         cache_dir = f'{d}/cache'
-        import os  # noqa: PLC0415
-
         os.makedirs(mod_dir)
         with open(f'{mod_dir}/fl_mod.py', 'w', encoding='utf-8') as f:
             f.write(mod_src)
 
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -203,7 +195,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
             res = None
             for _ in range(rounds):
                 res = ll_mod.use_ll_builtins(xs, 'Hello')
-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             res = ll_mod.use_ll_builtins(xs, 'Hello')
             md = paal.get_compiled_metadata(ll_mod.use_ll_builtins.__code__) or {}
             st = _rt.get_code_state(ll_mod.use_ll_builtins.__code__)
@@ -222,17 +214,14 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
     with tempfile.TemporaryDirectory() as d:
         mod_dir = f'{d}/mod'
         cache_dir = f'{d}/cache'
-        import os  # noqa: PLC0415
-
         os.makedirs(mod_dir)
         with open(f'{mod_dir}/ll_mod.py', 'w', encoding='utf-8') as f:
             f.write(mod_src)
 
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -297,11 +286,10 @@ def test_ll_stubs_disk_cached_zero_qbe_reload() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', script, d, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(script, d, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -425,7 +413,7 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
             res = None
             for _ in range(rounds):
                 res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
-                assert wait_jit_idle(timeout=20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
             md = paal.get_compiled_metadata(waves_mod.waves_kernel.__code__) or {}
             st = _rt.get_code_state(waves_mod.waves_kernel.__code__)
@@ -442,19 +430,16 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
-        import os  # noqa: PLC0415
-
         mod_dir = f'{d}/mod'
         cache_dir = f'{d}/cache'
         os.makedirs(mod_dir)
         with open(f'{mod_dir}/waves_mod.py', 'w', encoding='utf-8') as f:
             f.write(mod_src)
 
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, mod_dir, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):

@@ -1,9 +1,6 @@
 """Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests."""
 import concurrent.futures
 import json
-import os
-import subprocess
-import sys
 import tempfile
 import textwrap
 
@@ -16,13 +13,10 @@ from ...runtime.tiers import TIERS
 from ..loader import patch_arm64_text
 from ..reloc import compile_relocatable
 from . import _fixtures
+from ._phases import Phases
 
 
 ##
-
-
-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
-# 1. Two-process bit-for-bit .text determinism across ASLR + shifted type/func versions
 
 
 _WARM_SNIPPET = """
@@ -48,54 +42,107 @@ def _warm_all():
             break
 """
 
-_DET_SCRIPT = _WARM_SNIPPET + textwrap.dedent("""
-import hashlib, json, sys, time
-import paal, paal.runtime
-from paal.hir.vault import CacheConfig, register_engine, code_key_hex
 
-cache_dir = sys.argv[1]
-shift = int(sys.argv[2])
+##
+# 1. Two-process bit-for-bit .text determinism across ASLR + shifted type/func versions
+
+
+# What is compared is the relocatable code of ONE compile, made twice: each process records every workload function
+# over the same calls (`paal.hir.testing.record`: first-tier code made and run here, nothing in the background - the
+# session's threshold is out of reach) and makes its optimizing code from that. The inputs are then the same in both
+# processes, and the text may differ by nothing but what relocation leaves in it.
+#
+# (It used to compare what two warmed-up sessions happened to end on. Which compile a function ends on depends on
+# when the compile thread reaches it - before a site has seen all its types and so into a storm and a recompile
+# without that site, or after - and with the suite's other workers on the machine two processes ended differently:
+# `fn_isinstance_and_abc` and `fn_own_dict_and_delete`, in two runs of eight on a machine twice oversubscribed.)
+_DET_SCRIPT = textwrap.dedent("""
+import hashlib, json, sys
+import paal
+from paal.hir.runtime.compiling import Inputs, plan_sites
+from paal.hir.runtime.tiers import OPTIMIZING
+from paal.hir.testing import record
+from paal.hir.vault import UncacheableError, compile_relocatable
+from paal.hir.vault.artifact import FuncVersionSlot, KeysVersionSlot, TypeVersionSlot
+
+shift = int(sys.argv[1])
 if shift:
     _dummies = [type(f"_DetShift{i}", (), {"x": i}) for i in range(shift)]
     for d in _dummies:
         paal._rt.type_version(d)
 
-from paal.hir.vault.tests import _fixtures
+from paal.hir.vault.tests import _fixtures as fx
 
-cfg = CacheConfig(cache_dir=cache_dir)
-eng = register_engine(cfg, name="hir-det")
-paal.install(engine="hir-det", threshold=2, compile_workers=0, direct_entries=True)
+CALLS = [
+    (fx.fn_arith_and_float, lambda: (20,)),
+    (fx.fn_big_int_and_bits, lambda: (10,)),
+    (fx.fn_virtual_iters, lambda: ([1, 2, 3, 4, 5], (10, 20, 30))),
+    (fx.fn_attrs_and_slots, lambda: (10,)),
+    (fx.fn_own_dict_and_delete, lambda: (7,)),
+    (fx.fn_records, lambda: (10,)),
+    (fx.fn_polymorphic, lambda: ([fx.PolyA(1), fx.PolyB(2), fx.PolyC(3), fx.PolyA(4), fx.PolyB(5), fx.PolyC(6)],)),
+    (fx.fn_calls_and_builtins, lambda: ("  HelloWorld123  ", 5)),
+    (fx.fn_map_partial, lambda: ([1, 2, 3, 4],)),
+    (fx.fn_isinstance_and_abc, lambda: ([1, "hi", 2.5, fx.Rect(3, 4), {"a": 1}, True, fx.Point(1, 2)],)),
+    (fx.fn_enum_compare, lambda: (fx.Color.GREEN, 5)),
+    (fx.fn_globals_and_module, lambda: (9,)),
+    (fx.fn_closure_caller, lambda: (15,)),
+    (fx.fn_generator_sum, lambda: (12,)),
+    (fx.fn_spliced_exception, lambda: ([1, 2, -1, 3, -5, 4],)),
+    (fx.fn_mutate_dep_target, lambda: (6,)),
+    (fx.fn_bound_method_attr, lambda: (fx.Point(3, 4),)),
+]
+assert [fn for fn, _ in CALLS] == list(fx.ALL_WORKLOAD_FUNCS)
+
+paal.install(engine="hir", threshold=10**9, compile_workers=0, direct_entries=True)
 try:
-    _warm_all()
     shas = {}
-    for fn in _fixtures.ALL_WORKLOAD_FUNCS:
-        arts = eng.store.load_variants(code_key_hex(fn.__code__))
-        if arts:
-            shas[fn.__name__] = hashlib.sha256(arts[0].text_bytes).hexdigest()
-    print("SHAS:" + json.dumps(shas))
+    versions = {}
+    refused = {}
+    for fn, args in CALLS:
+        profile = record(fn, [args])
+        dicts = (fn.__globals__, fn.__builtins__)
+        made = Inputs(
+            tier=OPTIMIZING,
+            profile=profile,
+            dicts=dicts,
+            site_plans=plan_sites(fn.__code__, profile, global_dicts=(id(dicts[0]), id(dicts[1]))),
+        )
+        try:
+            art = compile_relocatable(fn.__code__, made, direct_entries=True)
+        except UncacheableError as e:
+            refused[fn.__name__] = e.reason
+            continue
+        h = hashlib.sha256(art.text_bytes)
+        slots = art.patch_slots
+        if art.frameless is not None:
+            h.update(art.frameless.text_bytes)
+            slots += art.frameless.patch_slots
+        shas[fn.__name__] = h.hexdigest()
+        versions[fn.__name__] = sum(isinstance(s, (TypeVersionSlot, KeysVersionSlot, FuncVersionSlot)) for s in slots)
+    print("RESULT:" + json.dumps({"shas": shas, "versions": versions, "refused": refused}))
 finally:
     paal.uninstall()
 """)
 
 
 def test_two_process_bit_identical_text() -> None:
-    with tempfile.TemporaryDirectory() as d1, tempfile.TemporaryDirectory() as d2:
-        p1 = subprocess.run(
-            [sys.executable, '-c', _DET_SCRIPT, d1, '0'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
-        p2 = subprocess.run(
-            [sys.executable, '-c', _DET_SCRIPT, d2, '300'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
-        assert p1.returncode == 0, p1.stderr
-        assert p2.returncode == 0, p2.stderr
-        s1 = json.loads(next(l[5:] for l in p1.stdout.splitlines() if l.startswith('SHAS:')))
-        s2 = json.loads(next(l[5:] for l in p2.stdout.splitlines() if l.startswith('SHAS:')))
-        common = sorted(set(s1) & set(s2))
-        assert len(common) >= 15, f'common={common}'
-        mismatches = {k: (s1[k], s2[k]) for k in common if s1[k] != s2[k]}
-        assert not mismatches, f'non-deterministic .text bytes across processes: {mismatches}'
+    phases = Phases()
+    out = []
+    for shift in ('0', '300'):
+        p = phases.run(_DET_SCRIPT, shift, label=f'shift={shift}')
+        assert p.returncode == 0, f'[shift={shift}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+        out.append(json.loads(next(l[7:] for l in p.stdout.splitlines() if l.startswith('RESULT:'))))
+    r1, r2 = out
+    assert r1['refused'] == r2['refused'], (r1['refused'], r2['refused'])
+    assert sorted(r1['shas']) == sorted(r2['shas'])
+    assert len(r1['shas']) >= 15, f'compiled={sorted(r1["shas"])} refused={r1["refused"]}'
+    # (made from what was recorded, not from nothing: the code is specialized on types and their keys, whose
+    # versions the second process has shifted - there is something for relocation to get wrong)
+    assert r1['versions'] == r2['versions'], (r1['versions'], r2['versions'])
+    assert sum(r1['versions'].values()) >= 10, r1['versions']
+    mismatches = {k: (v, r2['shas'][k]) for k, v in r1['shas'].items() if v != r2['shas'][k]}
+    assert not mismatches, f'non-deterministic .text bytes across processes: {mismatches}'
 
 
 ##
@@ -160,15 +207,10 @@ finally:
 
 def test_post_reload_mutations_deopt_cleanly() -> None:
     with tempfile.TemporaryDirectory() as d:
-        p1 = subprocess.run(
-            [sys.executable, '-c', _MUTATION_SCRIPT, d, 'train'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        phases = Phases()
+        p1 = phases.run(_MUTATION_SCRIPT, d, 'train', label='train')
         assert p1.returncode == 0, f'{p1.stdout}\n{p1.stderr}'
-        p2 = subprocess.run(
-            [sys.executable, '-c', _MUTATION_SCRIPT, d, 'reload'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        p2 = phases.run(_MUTATION_SCRIPT, d, 'reload', label='reload')
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         assert 'MUTATIONS_OK' in p2.stdout
 
@@ -257,18 +299,13 @@ def test_shifted_field_layout_rejected_safely() -> None:
     """
 
     with tempfile.TemporaryDirectory() as d:
-        p1 = subprocess.run(
-            [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '0'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        phases = Phases()
+        p1 = phases.run(_SWAP_LAYOUT_SCRIPT, d, '0', label='shifted=0')
         assert p1.returncode == 0, p1.stderr
         i1 = json.loads(next(l[10:] for l in p1.stdout.splitlines() if l.startswith('SWAP_INFO:')))
         assert i1['stats']['saved'] >= 2, i1
 
-        p2 = subprocess.run(
-            [sys.executable, '-c', _SWAP_LAYOUT_SCRIPT, d, '1'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        p2 = phases.run(_SWAP_LAYOUT_SCRIPT, d, '1', label='shifted=1')
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         i2 = json.loads(next(l[10:] for l in p2.stdout.splitlines() if l.startswith('SWAP_INFO:')))
         assert i2['stats']['load_failures'] >= 2, f'expected validation failures on shifted layouts: {i2}'
@@ -335,15 +372,10 @@ finally:
 
 def test_reloaded_code_zero_refcount_leaks() -> None:
     with tempfile.TemporaryDirectory() as d:
-        p1 = subprocess.run(
-            [sys.executable, '-c', _LEAK_SCRIPT, d, 'train'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        phases = Phases()
+        p1 = phases.run(_LEAK_SCRIPT, d, 'train', label='train')
         assert p1.returncode == 0, p1.stderr
-        p2 = subprocess.run(
-            [sys.executable, '-c', _LEAK_SCRIPT, d, 'reload'],
-            capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-        )
+        p2 = phases.run(_LEAK_SCRIPT, d, 'reload', label='reload')
         assert p2.returncode == 0, f'{p2.stdout}\n{p2.stderr}'
         assert 'LEAK_OK' in p2.stdout
 
@@ -426,14 +458,10 @@ finally:
 
 def test_concurrent_8_processes_shared_cache() -> None:
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run_one(wid: int) -> tuple[int, str, str]:
-            p = subprocess.run(
-                [sys.executable, '-c', _STRESS_WORKER, d, str(wid)],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(_STRESS_WORKER, d, str(wid), label=f'worker {wid}')
             return p.returncode, p.stdout, p.stderr
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:

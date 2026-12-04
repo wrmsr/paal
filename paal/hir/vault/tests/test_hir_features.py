@@ -9,27 +9,22 @@ Tests all three runtime configurations:
 - eager boot-time `preload_modules` on `_fixtures`!
 """
 import json
-import os
-import subprocess
-import sys
 import tempfile
 import textwrap
 
 import pytest
 
 from . import _fixtures
+from ._phases import Phases
 
 
 ##
 
 
-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
-
-
 _RUNNER = textwrap.dedent("""
 import json, sys, time
 import paal, paal.runtime
-from paal.hir.vault import CacheConfig, register_engine, preload_modules
+from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
 
 cache_dir = sys.argv[1]
 phase = sys.argv[2]
@@ -115,6 +110,7 @@ try:
             "native_calls": st["native_calls"],
             "deopts": st["deopts"],
             "tier": md.get("tier") if md else None,
+            "saved": bool(eng.store.load_variants(code_key_hex(fn.__code__))),
             "from_cache": bool(md.get("from_disk_cache")) if md else False,
         }
 
@@ -133,14 +129,8 @@ finally:
 """)
 
 
-def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
-    p = subprocess.run(
-        [sys.executable, '-c', _RUNNER, cache_dir, phase, mode],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=int(60 * _PATIENCE),
-    )
+def _run_phase(phases: Phases, cache_dir: str, phase: str, mode: str) -> dict:
+    p = phases.run(_RUNNER, cache_dir, phase, mode, label=phase)
     assert p.returncode == 0, f'[{phase}/{mode}] rc={p.returncode}\nSTDOUT:\n{p.stdout}\nSTDERR:\n{p.stderr}'
     for line in p.stdout.splitlines():
         if line.startswith('JSON_RESULT:'):
@@ -151,22 +141,24 @@ def _run_phase(cache_dir: str, phase: str, mode: str) -> dict:
 @pytest.mark.parametrize('mode', ['call_stats', 'direct', 'hookless', 'preload'])
 def test_cross_process_full_hir_matrix(mode: str) -> None:
     with tempfile.TemporaryDirectory() as d:
-        train = _run_phase(d, 'train', mode)
+        phases = Phases()
+        train = _run_phase(phases, d, 'train', mode)
         assert not train['cache_errors'], f'cache_errors on train/{mode}: {train["cache_errors"]}'
         assert not train['engine_errors'], f'engine_errors on train/{mode}: {train["engine_errors"]}'
         assert train['stats']['saved'] >= 17, f'too few saved on train/{mode}: {train["stats"]}'
         # Note: `_fixtures` also calls stdlib helpers (e.g. `functools.cached_property.__get__`, `dataclasses`,
         # `abc` internals) which may include `<locals>` helpers; assert ALL 17 workload functions themselves saved!
-        train_saved_workloads = [
-            name for name, info in train['funcs'].items()
-            if info['tier'] == 'optimizing'
-        ]
+        # (By what is on disk, not by tier: optimizing code that is `held_back` for a callee's profile is not saved -
+        # with the machine several times oversubscribed a function can be left that way for good, optimized before
+        # its one callee had first-tier code - and code that was saved may since have been compiled again.)
+        train_saved_workloads = [name for name, info in train['funcs'].items() if info['saved']]
         # Note: in `hookless` mode, stock `HirEngine` keeps `fn_spliced_exception` at tier `'first'` once
         # `run_all_workloads` optimizes; all other modes reach optimizing tier on 17/17 workloads.
         min_train = len(_fixtures.ALL_WORKLOAD_FUNCS) - (1 if mode == 'hookless' else 0)
-        assert len(train_saved_workloads) >= min_train, train['funcs']
+        unsaved = sorted(set(train['funcs']) - set(train_saved_workloads))
+        assert len(train_saved_workloads) >= min_train, f'not saved on train/{mode}: {unsaved} {train["stats"]}'
 
-        reload = _run_phase(d, 'reload', mode)
+        reload = _run_phase(phases, d, 'reload', mode)
         assert not reload['cache_errors'], f'cache_errors on reload/{mode}: {reload["cache_errors"]}'
         assert not reload['engine_errors'], f'engine_errors on reload/{mode}: {reload["engine_errors"]}'
         assert reload['results'] == train['results']

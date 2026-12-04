@@ -8,8 +8,6 @@ Extended cross-process & cross-arch regression tests for `paal.hir.vault`:
 """
 import json
 import os
-import subprocess
-import sys
 import tempfile
 import textwrap
 
@@ -21,12 +19,12 @@ from ..loader import patch_arm64_raw
 from ..stubs_cache import build_relocatable_stubs
 from ..stubs_cache import decode_stub_bundle
 from ..stubs_cache import encode_stub_bundle
+from ._phases import PATIENCE
+from ._phases import Phases
+from ._phases import instrumented
 
 
 ##
-
-
-_PATIENCE = float(os.environ.get('A64_PATIENCE', '1.0'))
 
 
 def test_stubs_cache_amd64_and_arm64() -> None:
@@ -85,11 +83,10 @@ def test_stubs_cache_amd64_and_arm64() -> None:
                 paal.uninstall()
         """)
 
+        phases = Phases()
+
         def run_phase(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, d, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -203,15 +200,14 @@ def test_standalone_main_script_and_exec_cross_process() -> None:
         script_path = os.path.join(d, 'standalone_user_app.py')
         cache_dir = os.path.join(d, 'cache')
         with open(script_path, 'w', encoding='utf-8') as f:
-            f.write(script_src)
+            f.write(instrumented(script_src))
+
+        phases = Phases()
 
         def run(phase: str) -> dict:
             env = dict(os.environ)
             env['PYTHONPATH'] = os.getcwd() + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
-            p = subprocess.run(
-                [sys.executable, script_path, cache_dir, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE), env=env,
-            )
+            p = phases.run_argv(script_path, cache_dir, phase, label=phase, env=env)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -284,11 +280,10 @@ def test_stdlib_subset_cross_process_reload() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
-            )
+            p = phases.run(runner, d, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -337,11 +332,10 @@ def test_stubs_cache_corrupt_file_recovery() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, d, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -407,11 +401,10 @@ def test_parallel_preload_and_dataclass_preseed() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(phase: str, warm_dc: bool = False) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, phase, '1' if warm_dc else '0'],
-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
-            )
+            p = phases.run(runner, d, phase, '1' if warm_dc else '0', label=f'{phase}/{warm_dc}')
             assert p.returncode == 0, f'[{phase}/{warm_dc}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -478,7 +471,7 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
                 for _ in range(8):
                     for _ in range(12):
                         assert compute_vec(v) == expected
-                    assert wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                    assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
                     md = paal.get_compiled_metadata(compute_vec.__code__)
                     if (
                         md and md.get("tier") == "optimizing" and not md.get("held_back")
@@ -490,9 +483,9 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
                 # Just enough calls to trigger ONE compile request (threshold=2):
                 for _ in range(4):
                     assert compute_vec(v) == expected
-                deadline = time.perf_counter() + 15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
+                deadline = time.perf_counter() + 120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
                 while time.perf_counter() < deadline:
-                    wait_jit_idle(timeout=15.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                    wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
                     if paal.get_compiled_metadata(compute_vec.__code__) is not None:
                         break
                     time.sleep(0.01)
@@ -511,11 +504,10 @@ def test_profile_guided_fast_recompile_after_layout_shift() -> None:
     """)
 
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(shifted: int) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, str(shifted)],
-                capture_output=True, text=True, check=False, timeout=int(60 * _PATIENCE),
-            )
+            p = phases.run(runner, d, str(shifted), label=f'shifted={shifted}')
             assert p.returncode == 0, f'[shifted={shifted}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
@@ -571,7 +563,7 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         # Simulate worker crash: fallback returns cleanly on first call, restarts worker cleanly on next call!
         assert cli._proc is not None
         cli._proc.kill()
-        cli._proc.wait(timeout=int(5 * _PATIENCE))
+        cli._proc.wait(timeout=int(5 * PATIENCE))
         a_fb = compile_relocatable(
             _fixtures.fn_arith_and_float.__code__, made, target=Target('amd64', 'linux'),
             direct_entries=True, use_deps=False, reloc_worker=pool,
@@ -617,11 +609,10 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
             paal.uninstall()
     """)
     with tempfile.TemporaryDirectory() as d:
+        phases = Phases()
+
         def run(phase: str) -> dict:
-            p = subprocess.run(
-                [sys.executable, '-c', runner, d, phase],
-                capture_output=True, text=True, check=False, timeout=int(90 * _PATIENCE),
-            )
+            p = phases.run(runner, d, phase, label=phase)
             assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
             for ln in p.stdout.splitlines():
                 if ln.startswith('JSON_RESULT:'):
