@@ -10,6 +10,8 @@ not read - a variable number of operands, a local, a window built in place - sta
 import typing as ta
 
 from ...bytecode.decoding import DecodedInstr
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ...opinfo import OpInfo
 from ...opinfo import eval_size
 from ...opinfo import slot_name
@@ -24,7 +26,6 @@ from ...opinfo.intrinsics import LeafCallTable
 from ...opinfo.intrinsics import New
 from ...opinfo.intrinsics import Steal
 from ...opinfo.intrinsics import XClose
-from ...pool import run_on_clean_heap
 from ..ir.ops import Leaf
 from ..ir.ops import Null
 from ..ir.reps import Rep
@@ -147,6 +148,12 @@ _SHAPES: dict[str, LeafShape | None] = {}
 _GET_ITER_SHAPE = LeafShape(1, {'iterable': 0}, 0, 'iter', Rep.REF)
 
 
+def _warm_shape(key: str, oi: OpInfo, oparg: int) -> None:
+    if key in _SHAPES:
+        return
+    _SHAPES[key] = _shape(oi, oparg)
+
+
 def shape_of(instr: DecodedInstr) -> LeafShape | None:
     """The shape of `instr` as a leaf, or None where it is not one."""
 
@@ -160,18 +167,14 @@ def shape_of(instr: DecodedInstr) -> LeafShape | None:
         return _SHAPES[key]
     except KeyError:
         raw = _shape(oi, instr.oparg)
-        if raw is None:
-            _SHAPES[key] = None
-            return None
-        def _make_shape() -> LeafShape:
-            existing = _SHAPES.get(key)
-            if existing is not None:
-                return existing
-            made = LeafShape(raw.pops, dict(raw.inputs), raw.kept, raw.result, raw.rep)
-            _SHAPES[key] = made
-            return made
-
-        return run_on_clean_heap(_make_shape)
+        if is_scratch_thread():
+            if raw is None:
+                _SHAPES[key] = None
+            else:
+                defer_clean_warm(_warm_shape, key, oi, instr.oparg)
+            return raw
+        _SHAPES[key] = raw
+        return raw
 
 
 class LeafRules:

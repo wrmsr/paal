@@ -11,7 +11,7 @@ import ctypes
 import threading
 import typing as ta
 
-from ...pool import CleanPool
+from ...clean import CleanOpaque
 
 
 ##
@@ -43,7 +43,7 @@ class Words(ta.NamedTuple):
     n: int
 
 
-class ProfileStore:
+class ProfileStore(CleanOpaque):
     __slots__ = (
         '_lock',
         '_index',
@@ -233,17 +233,9 @@ class ProfileStore:
             return sum(v & 0xFF for v in self._index.values())
 
 
-_STORE_POOL: CleanPool[ProfileStore] = CleanPool(ProfileStore, batch=128)
-
-
 def new_profile_store() -> ProfileStore:
-    """Return a clean-heap `ProfileStore` so long-lived probe metadata never pins temporary compiler segments."""
-
-    return _STORE_POOL.acquire()
+    return ProfileStore()
 
 
 def recycle_profile_store(store: ProfileStore) -> None:
-    """Return an unused clean-heap `ProfileStore` (zero allocated probe words) to the pool."""
-
-    if not store.has_entries and not store._chunks:  # noqa: SLF001
-        _STORE_POOL.recycle(store)
+    pass

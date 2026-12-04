@@ -10,6 +10,8 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...clean import EMPTY_DICT
+from ...clean import clone_clean
 from ...sites.attributes import class_member
 from ...sites.attributes import instance_method
 from ...sites.caches import BuiltinCall
@@ -493,7 +495,7 @@ class CallPlans(ta.NamedTuple):
     records: ta.Mapping[int, tuple[RecordCtor, int]] = {}
 
 
-NO_CALL_PLANS = CallPlans({}, {}, {})
+NO_CALL_PLANS = CallPlans(EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT, EMPTY_DICT)
 
 
 class SitePlans(ta.NamedTuple):
@@ -507,3 +509,16 @@ class SitePlans(ta.NamedTuple):
     calls: CallPlans
     watch_dicts: tuple[int, int] | None
     keepalive: ta.Sequence[object]
+
+    def adopt_clean(self) -> SitePlans:
+        cp = self.calls
+        if not (cp.known or cp.c or cp.builtin or cp.dunder or cp.records or self.watch_dicts or self.keepalive):
+            return NO_SITE_PLANS
+        return SitePlans(
+            clone_clean(cp),
+            (self.watch_dicts[0], self.watch_dicts[1]) if self.watch_dicts is not None else None,
+            [x.adopt_clean() if hasattr(x, 'adopt_clean') else x for x in self.keepalive] if self.keepalive else (),
+        )
+
+
+NO_SITE_PLANS = SitePlans(NO_CALL_PLANS, None, ())

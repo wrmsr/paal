@@ -1,0 +1,402 @@
+"""
+Clean-coordinator vs. ephemeral-scratch-thread isolation for free-threaded CPython 3.15t.
+
+CPython 3.15t allocates GC-tracked objects from per-thread mimalloc heaps (`_Py_MIMALLOC_HEAP_GC` and
+`_Py_MIMALLOC_HEAP_GC_PRE`) backed by 32 MiB segments (64 KiB pages on 64-bit), and stop-the-world `gc.collect()`
+linearly scans every block slot of every live page in every non-empty segment. If a compile thread allocates tens of
+thousands of ephemeral compiler IR objects and retains even a handful of GC-tracked metadata objects on the same thread
+heap, those survivors pin peak scratch segments forever — inflating `gc.collect()` pauses 5-15x.
+
+The structural boundary here inverts that:
+- Clean `paal-jit` threads own runtime state, `CodeMap`, `codedicts`, `ProfileStore`, lazy compiler imports, and commit
+  logic, and never run scratch HIR/MIR/QBE passes.
+- Each `paal-jit` slot owns a lazy, ephemeral `ScratchRunner` thread (`paal-scratch`) that runs only the scratch compile
+  pass (`is_scratch_thread() == True`) and exits completely when idle, returning 100% of its mimalloc segments to the
+  OS.
+- On return to the clean thread, `clone_clean_metadata()` performs a single fail-closed clone/adoption of retained
+  metadata onto the clean thread's dense mimalloc heap, and drains any deferred one-shot cache warmups on the clean
+  thread.
+"""
+import _signal  # type: ignore[import-not-found]
+import threading
+import types
+import typing as ta
+
+from . import _rt
+
+
+T = ta.TypeVar('T')
+R = ta.TypeVar('R')
+
+
+##
+
+
+EMPTY_DICT: ta.Mapping[ta.Any, ta.Any] = types.MappingProxyType({})
+
+_OWN_SIGNALS: tuple[str, ...] = (
+    'SIGSEGV',
+    'SIGBUS',
+    'SIGILL',
+    'SIGFPE',
+    'SIGABRT',
+    'SIGTRAP',
+    'SIGSYS',
+)
+_ASYNC_SIGNALS: frozenset[int] = (
+    frozenset(
+        s for s in _signal.valid_signals()
+        if s not in {getattr(_signal, name) for name in _OWN_SIGNALS if hasattr(_signal, name)}
+    )
+    if hasattr(_signal, 'valid_signals') else frozenset()
+)
+
+
+def block_async_signals() -> ta.Any:
+    """Block all asynchronous signals on the current thread; return the previous mask (or None)."""
+
+    if not hasattr(_signal, 'pthread_sigmask'):
+        return None
+    return _signal.pthread_sigmask(_signal.SIG_BLOCK, _ASYNC_SIGNALS)
+
+
+def restore_signal_mask(old_mask: ta.Any) -> None:
+    if old_mask is not None and hasattr(_signal, 'pthread_sigmask'):
+        _signal.pthread_sigmask(_signal.SIG_SETMASK, old_mask)
+
+
+##
+# Scratch-thread context (strictly thread-local; zero global mutable state)
+
+
+_SCRATCH_TLS = threading.local()
+
+
+def is_scratch_thread() -> bool:
+    """Whether the current thread is an ephemeral compiler scratch thread."""
+
+    return bool(getattr(_SCRATCH_TLS, 'active', False))
+
+
+def defer_clean_warm(fn: ta.Callable[..., None], *args: ta.Any) -> None:
+    """
+    Schedule a one-shot global cache warmup (`fn(*args)`) to run on the owning clean thread once the current scratch
+    compile returns. When called outside a scratch thread, runs `fn(*args)` immediately.
+    """
+
+    deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] | None = getattr(_SCRATCH_TLS, 'deferred', None)
+    if deferred is not None:
+        deferred.append((fn, args))
+    elif args:
+        fn(*args)
+    else:
+        fn()
+
+
+##
+# Fail-closed clean-heap metadata cloning / adoption
+
+
+class CleanOpaque:
+    """Marker mixin for clean-heap objects (e.g. `ProfileStore`) that pass through `clone_clean` by identity."""
+
+    __slots__ = ()
+
+
+class CleanAdoptable(ta.Protocol):
+    """Protocol for C-resource shells (e.g. `DepSet`, `GlobalCacheCells`) that move ownership onto the clean thread."""
+
+    def adopt_clean(self) -> ta.Any: ...
+
+
+_OPAQUE_TYPES: tuple[type, ...] = (
+    CleanOpaque,
+    types.CodeType,
+    types.FunctionType,
+    types.ModuleType,
+    type,
+    types.BuiltinFunctionType,
+    types.MethodDescriptorType,
+    types.WrapperDescriptorType,
+    types.GetSetDescriptorType,
+    types.MemberDescriptorType,
+    types.ClassMethodDescriptorType,
+)
+
+
+# Exact CPython `Py_TPFLAGS_HAVE_GC` bit (`_PyType_IS_GC(tp)` in `pycore_object_alloc.h`): decides whether instances
+# are allocated in `_Py_MIMALLOC_HEAP_GC{,_PRE}` (even when `gc.is_tracked(obj)` is False for atomic tuples/frozensets).
+_TPFLAGS_HAVE_GC = 1 << 14
+
+
+def clone_clean(obj: T) -> T:
+    """
+    Fail-closed clone of a retained metadata value onto the current (clean) thread's mimalloc heap.
+
+    - Non-GC types (`not (tp.__flags__ & Py_TPFLAGS_HAVE_GC)`: `int`, `str`, `bytes`, `bytearray`, `float`, `bool`,
+      `None`, `_rt.CodeMemory`) live in `_Py_MIMALLOC_HEAP_OBJECT` and pass through by identity (preserving raw C
+      addresses baked into machine code, e.g. `bytearray` buffers).
+    - Known opaque runtime objects (`CodeType`, `FunctionType`, `ModuleType`, `type`, descriptors, `CleanOpaque`) pass
+      through by identity.
+    - `CleanAdoptable` objects transfer C ownership via `adopt_clean()`.
+    - Plain containers (`dict`, `list`, `tuple`, `NamedTuple`, `frozenset`, `set`) are reconstructed on the clean heap
+      (including atomic tuples/frozensets whose `gc.is_tracked()` is False but still reside in `_Py_MIMALLOC_HEAP_GC`).
+    - Any other GC-heap object raises `TypeError` rather than silently pinning a scratch mimalloc segment.
+    """
+
+    tp = type(obj)
+    if not (tp.__flags__ & _TPFLAGS_HAVE_GC):
+        return obj
+    if obj is EMPTY_DICT:
+        return obj
+    if isinstance(obj, _OPAQUE_TYPES):
+        return obj
+
+    adopt = getattr(obj, 'adopt_clean', None)
+    if adopt is not None:
+        return ta.cast('T', adopt())
+
+    if tp is dict:
+        if not obj:
+            return ta.cast('T', EMPTY_DICT)
+        return ta.cast('T', {clone_clean(k): clone_clean(v) for k, v in obj.items()})  # type: ignore[attr-defined]
+    if tp is list:
+        if not obj:
+            return ta.cast('T', ())
+        return ta.cast('T', [clone_clean(x) for x in obj])  # type: ignore[attr-defined]
+    if tp is tuple:
+        if not obj:
+            return ta.cast('T', ())
+        return ta.cast('T', tuple(clone_clean(x) for x in obj))  # type: ignore[attr-defined]
+    if tp is frozenset:
+        if not obj:
+            return ta.cast('T', frozenset())
+        return ta.cast('T', frozenset(clone_clean(x) for x in obj))  # type: ignore[attr-defined]
+    if tp is set:
+        return ta.cast('T', {clone_clean(x) for x in obj})  # type: ignore[attr-defined]
+    if isinstance(obj, tuple) and hasattr(tp, '_fields'):
+        return tp(*(clone_clean(x) for x in obj))
+
+    raise TypeError(f'unhandled GC-heap metadata type in clone_clean: {tp.__module__}.{tp.__qualname__}')
+
+
+_OPAQUE_SEQ_KEYS: frozenset[str] = frozenset(('pins',))
+
+
+def clone_clean_metadata(
+        md: ta.Mapping[str, ta.Any],
+        *,
+        opaque_seq_keys: frozenset[str] = _OPAQUE_SEQ_KEYS,
+) -> dict[str, ta.Any]:
+    """
+    Clone a compile-result metadata mapping onto the current (clean) thread's heap.
+
+    Always returns a fresh mutable `dict`. Keys in `opaque_seq_keys` (such as `pins`) clone only their outer list
+    container, preserving user-owned element identities verbatim.
+    """
+
+    out: dict[str, ta.Any] = {}
+    for k, v in md.items():
+        if k in opaque_seq_keys:
+            out[k] = list(v) if v else ()
+        else:
+            out[k] = clone_clean(v)
+    return out
+
+
+##
+# Single-owner ephemeral scratch thread (instantiated per `paal-jit` slot inside `JitRuntime`)
+
+
+def _drain_deferred(deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]]) -> None:
+    for cb, args in deferred:
+        if args:
+            cb(*args)
+        else:
+            cb()
+
+
+class ScratchRunner:
+    """
+    Single-owner ephemeral scratch thread that isolates temporary compiler IR allocations from a clean `paal-jit`
+    coordinator thread.
+
+    - Strictly one-way (`paal-jit` -> `paal-scratch` -> `paal-jit`): the scratch thread never calls back into the
+      coordinator, eliminating cross-thread lock-order deadlocks by construction.
+    - Starts lazily on first `run()` and exits completely on `retire()` (idle timeout or shutdown), returning 100% of
+      its mimalloc segments to the OS.
+    """
+
+    __slots__ = (
+        '_name',
+        '_thread',
+        '_req_ev',
+        '_done_ev',
+        '_stop',
+        '_fn',
+        '_res',
+        '_err',
+        '_deferred',
+    )
+
+    def __init__(self, *, name: str = 'paal-scratch') -> None:
+        super().__init__()
+
+        self._name = name
+        self._thread: threading.Thread | None = None
+        self._req_ev = threading.Event()
+        self._done_ev = threading.Event()
+        self._stop = False
+        self._fn: ta.Callable[[], ta.Any] | None = None
+        self._res: ta.Any = None
+        self._err: BaseException | None = None
+        self._deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] | None = None
+
+    @property
+    def alive(self) -> bool:
+        t = self._thread
+        return t is not None and t.is_alive()
+
+    def _loop(self) -> None:
+        _rt.set_thread_disabled(True)
+        block_async_signals()
+        hold: ta.Any = None
+        try:
+            while True:
+                self._req_ev.wait()
+                self._req_ev.clear()
+                # Drop any retained scratch objects ON `paal-scratch` so freed dicts/lists/tuples push into
+                # `paal-scratch`'s own CPython freelists (destroyed on `retire()`), never contaminating `paal-jit`'s
+                # freelists with blocks residing inside `paal-scratch`'s mimalloc segments.
+                hold = None
+                if self._stop:
+                    break
+                fn = self._fn
+                self._fn = None
+                if fn is None:
+                    self._done_ev.set()
+                    continue
+                deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] = []
+                _SCRATCH_TLS.active = True
+                _SCRATCH_TLS.deferred = deferred
+                res: ta.Any = None
+                try:
+                    res = fn()
+                    self._res = res
+                    self._err = None
+                except BaseException as e:  # noqa: BLE001
+                    res = None
+                    self._res = None
+                    self._err = e
+                finally:
+                    _SCRATCH_TLS.active = False
+                    _SCRATCH_TLS.deferred = None
+                    self._deferred = deferred or None
+                    hold = (res, self._err, deferred)
+                    fn = None
+                    res = None
+                    del deferred
+                    self._done_ev.set()
+        finally:
+            hold = None  # noqa: F841
+            self._done_ev.set()
+            _rt.set_thread_disabled(False)
+
+    def _ensure_started(self) -> threading.Thread:
+        t = self._thread
+        if t is not None and t.is_alive():
+            return t
+        self._stop = False
+        self._req_ev.clear()
+        self._done_ev.clear()
+        disable_scratch_runner_code()
+        t = threading.Thread(target=self._loop, name=self._name, daemon=True)
+        old_mask = block_async_signals()
+        try:
+            t.start()
+        finally:
+            restore_signal_mask(old_mask)
+        self._thread = t
+        return t
+
+    def _wait_done(self, t: threading.Thread) -> None:
+        while not self._done_ev.wait(timeout=1.0):
+            if self._done_ev.is_set():
+                break
+            if not t.is_alive():
+                self._fn = None
+                self._thread = None
+                raise RuntimeError(f'{self._name} thread died while servicing compile request')
+
+    @ta.overload
+    def run(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
+
+    @ta.overload
+    def run(self, fn: ta.Callable[[], R], commit: ta.Callable[[R], T]) -> T: ...
+
+    def run(
+            self,
+            fn: ta.Callable[[], R],
+            commit: ta.Callable[[R], T] | None = None,
+    ) -> R | T:
+        """
+        Execute `fn()` on the scratch thread, then run deferred clean-heap warmups and `commit(res)` on the clean
+        caller thread while `paal-scratch` still retains `hold` (preventing cross-thread freelist contamination),
+        and finally instruct `paal-scratch` to drop `hold` on its own thread before returning.
+        """
+
+        t = self._ensure_started()
+        self._done_ev.clear()
+        self._fn = fn
+        self._req_ev.set()
+        self._wait_done(t)
+
+        res = self._res
+        err = self._err
+        deferred = self._deferred
+        self._res = None
+        self._err = None
+        self._deferred = None
+
+        try:
+            if deferred:
+                _drain_deferred(deferred)
+            if err is not None:
+                raise err
+            return commit(res) if commit is not None else ta.cast('T', res)
+        finally:
+            # Drop caller references first (refcount remains >= 1 via `paal-scratch`'s `hold`), then wake
+            # `paal-scratch` with `_fn = None` so `hold = None` frees all scratch objects on `paal-scratch`.
+            res = None
+            err = None
+            deferred = None
+            if t.is_alive():
+                self._done_ev.clear()
+                self._fn = None
+                self._req_ev.set()
+                self._wait_done(t)
+
+    def retire(self) -> bool:
+        """Stop and join the scratch thread (returning True if one was running) to release all scratch segments."""
+
+        t = self._thread
+        if t is None:
+            return False
+        if t.is_alive():
+            self._stop = True
+            self._req_ev.set()
+            t.join(timeout=5.0)
+        self._thread = None
+        self._stop = False
+        self._fn = None
+        self._res = None
+        self._err = None
+        self._deferred = None
+        return True
+
+
+def disable_scratch_runner_code() -> None:
+    """Disable JIT compilation of `ScratchRunner._loop`."""
+
+    if _rt.is_installed():
+        _rt.disable_code(ScratchRunner._loop.__code__)  # noqa: SLF001

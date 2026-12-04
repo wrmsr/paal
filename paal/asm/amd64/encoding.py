@@ -12,6 +12,8 @@ costs here, and one is encoded for every instruction assembled.
 import itertools
 import typing as ta
 
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ...utils import check
 from ..errors import EncodingError
 from ..labels import Label
@@ -223,11 +225,26 @@ def _build_index(by_count: ta.Sequence[ta.Sequence[_Form]]) -> _Index:
     return {kinds: tuple(candidates) for kinds, candidates in index.items()}
 
 
+def _warm_index(mnemonic: str) -> None:
+    if mnemonic in _INDEXES:
+        return
+    by_count = _FORMS.get(mnemonic)
+    if by_count is not None:
+        _INDEXES.setdefault(mnemonic, _build_index(by_count))
+
+
 def _index(mnemonic: str) -> _Index:
+    idx = _INDEXES.get(mnemonic)
+    if idx is not None:
+        return idx
     by_count = _FORMS.get(mnemonic)
     if by_count is None:
         raise EncodingError(f'unknown amd64 mnemonic: {mnemonic!r}')
-    return _INDEXES.setdefault(mnemonic, _build_index(by_count))
+    built = _build_index(by_count)
+    if is_scratch_thread():
+        defer_clean_warm(_warm_index, mnemonic)
+        return built
+    return _INDEXES.setdefault(mnemonic, built)
 
 
 ##

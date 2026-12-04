@@ -29,9 +29,12 @@ import threading
 import time
 import types
 import typing as ta
+import weakref
 
 from ... import _rt
 from ... import engines as _paal_engines
+from ...clean import clone_clean
+from ...clean import clone_clean_metadata
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
 from ...targets import get_native_target
@@ -365,6 +368,9 @@ class CachingHirEngine(HirEngine):
             if self._compile_and_cache_single_pass(runtime, code, dicts, prev, plan):
                 return
 
+        if self.direct_entries and plan.tier.speculates:
+            ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
+
         # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
         super()._compile(runtime, code, dicts, prev, plan)
 
@@ -393,115 +399,163 @@ class CachingHirEngine(HirEngine):
         store = prev.get('profile') if prev is not None else None
         if not isinstance(store, ProfileStore):
             store = ProfileStore()
-        profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
-
-        callees: dict[types.CodeType, ProfileStore] = {}
-        callee_big_ints: dict[types.CodeType, tuple[int, ...]] = {}
-        waited_for: set[types.CodeType] = set()
-
-        def spliced_profile(callee: types.CodeType) -> ta.Any:
-            md = runtime.get_compiled_metadata(callee)
-            theirs = md.get('profile') if md is not None else None
-            if not isinstance(theirs, ProfileStore):
-                if callee is not code:
-                    waited_for.add(callee)
-                return None
-
-            callees[callee] = theirs
-            c_big = frozenset(md.get('big_int_sites', ())) if md is not None else frozenset()
-            if c_big:
-                callee_big_ints[callee] = tuple(sorted(c_big))
-            return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
 
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
-
-        site_plans = plan_sites(
-            code,
-            profile,
-            global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
-            despecialize=plan.despecialize,
-        )
-        made = Inputs(
-            tier=tier,
-            profile=profile,
-            profiles=spliced_profile,
-            recording=None,
-            dicts=dicts,
-            site_plans=site_plans,
-            observed=plan.observed,
-            despecialize=plan.despecialize,
-            big_ints=plan.big_ints,
-            managed_dict=plan.managed_dict,
-            spliced=SplicedSites(plan.quiet),
-            use_deps=plan.use_deps,
-        )
+        from ..runtime.compiling import warm_compiler  # noqa: PLC0415
 
         t0 = time.perf_counter()
+        warm_compiler(direct_entries=False)
         if self.direct_entries:
             ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
 
-        try:
-            artifact = compile_relocatable(
-                code,
-                made,
-                direct_entries=self.direct_entries,
-                settled=plan.settled,
-                use_deps=plan.use_deps,
-                reloc_worker=self._worker_pool,
-                cache_store=self.store,
-                read_only=self.config.read_only,
-            )
-            if self.config.epoch is not None:
-                artifact = dc.replace(artifact, epoch=self.config.epoch)
-            loaded = materialize_artifact(
-                artifact,
-                code,
-                own_globals=dicts[0] if dicts is not None else None,
-                own_builtins=dicts[1] if dicts is not None else None,
-                direct_entries=self.direct_entries,
-                profile_store=store,
-                verify_epoch=(self.config.epoch is None),
-                cache_store=self.store,
-                read_only=self.config.read_only,
-            )
-        except UncacheableError as e:
-            self._record_uncacheable(e.reason)
-            return False
-        except LoadError as e:
-            self._record_load_failure(f'self_load:{str(e).split(":", 1)[0]}')
-            return False
-        except Exception as e:  # noqa: BLE001
-            # Let HirEngine handle HirUnsupportedError / retries / internal errors with its exact policy!
-            from paal.hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
+        spliced = SplicedSites(plan.quiet)
+        epoch_override = self.config.epoch
 
-            if not isinstance(e, HirUnsupportedError):
+        def _compile_reloc_on_scratch() -> tuple[str, ta.Any]:
+            s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
+            s_callees: dict[types.CodeType, ProfileStore] = {}
+            s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
+            s_waited: set[types.CodeType] = set()
+
+            def spliced_profile(callee: types.CodeType) -> ta.Any:
+                cmd = runtime.get_compiled_metadata(callee)
+                theirs = cmd.get('profile') if cmd is not None else None
+                if not isinstance(theirs, ProfileStore):
+                    if callee is not code:
+                        s_waited.add(callee)
+                    return None
+
+                s_callees[callee] = theirs
+                c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
+                if c_big:
+                    s_callee_big[callee] = tuple(sorted(c_big))
+                return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
+
+            try:
+                s_site_plans = plan_sites(
+                    code,
+                    s_profile,
+                    global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+                    despecialize=plan.despecialize,
+                )
+                made = Inputs(
+                    tier=tier,
+                    profile=s_profile,
+                    profiles=spliced_profile,
+                    recording=None,
+                    dicts=dicts,
+                    site_plans=s_site_plans,
+                    observed=plan.observed,
+                    despecialize=plan.despecialize,
+                    big_ints=plan.big_ints,
+                    managed_dict=plan.managed_dict,
+                    spliced=spliced,
+                    use_deps=plan.use_deps,
+                )
+                artifact = compile_relocatable(
+                    code,
+                    made,
+                    direct_entries=self.direct_entries,
+                    settled=plan.settled,
+                    use_deps=plan.use_deps,
+                    reloc_worker=self._worker_pool,
+                    cache_store=self.store,
+                    read_only=self.config.read_only,
+                )
+                if epoch_override is not None:
+                    artifact = dc.replace(artifact, epoch=epoch_override)
+                return 'ok', (artifact, s_site_plans, s_callees, s_callee_big, s_waited)
+            except UncacheableError as e:
+                return 'uncacheable', e.reason
+            except Exception as e:  # noqa: BLE001
+                from paal.hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
+
+                if isinstance(e, HirUnsupportedError):
+                    return 'unsupported', None
                 import traceback  # noqa: PLC0415
 
-                self._record_uncacheable(f'internal:{type(e).__name__}')
-                if len(self._cache_errors) < 16:
-                    self._cache_errors.append((code.co_qualname, ''.join(traceback.format_exception(e))))
+                return 'internal', (type(e).__name__, ''.join(traceback.format_exception(e)))
 
+        def _commit_reloc_on_clean(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
+            status, payload = raw
+            if status != 'ok':
+                if status == 'internal':
+                    en, tb = payload
+                    return status, (en, tb)
+                return status, payload
+
+            artifact, s_site_plans, s_callees, s_callee_big, s_waited = payload
+            try:
+                loaded = materialize_artifact(
+                    artifact,
+                    code,
+                    own_globals=dicts[0] if dicts is not None else None,
+                    own_builtins=dicts[1] if dicts is not None else None,
+                    direct_entries=self.direct_entries,
+                    profile_store=store,
+                    verify_epoch=(epoch_override is None),
+                    cache_store=self.store,
+                    read_only=self.config.read_only,
+                )
+            except LoadError as e:
+                return 'load_error', str(e).split(':', 1)[0]
+
+            elapsed_local = time.perf_counter() - t0
+            saved_ok = False
+            save_dt = 0.0
+            if not artifact.hir_meta.held_back and elapsed_local >= self.config.min_compile_seconds:
+                ts = time.perf_counter()
+                self.store.save_artifact(artifact)
+                save_dt = time.perf_counter() - ts
+                saved_ok = True
+
+            clean_md = clone_clean_metadata(loaded.metadata)
+            return 'ok', (
+                loaded.mem,
+                clean_md,
+                clone_clean(s_site_plans),
+                dict(s_callees),
+                {k: tuple(v) for k, v in s_callee_big.items()},
+                set(s_waited),
+                elapsed_local,
+                saved_ok,
+                save_dt,
+            )
+
+        status, payload = runtime.run_scratch(
+            _compile_reloc_on_scratch,
+            commit=_commit_reloc_on_clean,
+        )
+        if status == 'uncacheable':
+            self._record_uncacheable(payload)
+            return False
+        if status == 'load_error':
+            self._record_load_failure(f'self_load:{payload}')
+            return False
+        if status == 'unsupported':
+            return False
+        if status == 'internal':
+            exc_name, tb_str = payload
+            self._record_uncacheable(f'internal:{exc_name}')
+            if len(self._cache_errors) < 16:
+                self._cache_errors.append((code.co_qualname, tb_str))
             return False
 
-        elapsed = time.perf_counter() - t0
+        loaded_mem, md, site_plans, callees, callee_big_ints, waited_for, elapsed, saved_ok, save_dt = payload
 
-        # Persist to disk when not held back waiting for callee profiles (or save even if settled).
-        if not artifact.hir_meta.held_back and elapsed >= self.config.min_compile_seconds:
-            ts = time.perf_counter()
-            self.store.save_artifact(artifact)
+        if saved_ok:
             with self._stats_lock:
                 self.stats.saved += 1
-                self.stats.save_seconds += time.perf_counter() - ts
+                self.stats.save_seconds += save_dt
 
             if self.config.use_profiles:
                 self._save_profile(code, store, dicts, runtime)
 
-        md = loaded.metadata
         md['from_disk_cache'] = False
         md['relocatable_compile'] = True
         md['compile_seconds'] = elapsed
-        md['callee_profiles'] = callees
-        md['callee_big_ints'] = callee_big_ints
+        md['callee_profiles'] = callees or {}
+        md['callee_big_ints'] = callee_big_ints or {}
         md['site_plans'] = site_plans
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
@@ -517,7 +571,7 @@ class CachingHirEngine(HirEngine):
 
         again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
         watched = runtime.runs_under_monitoring(code)
-        _rt.attach_code(code, loaded.mem, 0, md, again, watched)
+        _rt.attach_code(code, loaded_mem, 0, md, again, watched)
         landed = _rt.get_code_state(code)
         md['deopts_at_compile'] = landed['deopts']
         md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
@@ -526,30 +580,14 @@ class CachingHirEngine(HirEngine):
             if has_direct_entry(code):
                 _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
             if (fl_off := md.get('frameless_offset')) is not None:
-                _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
+                _rt.set_frameless_entry(code, loaded_mem.addr + fl_off)
 
         # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
         wake_self = False
-        waiting_keys = (
-            list(waited_for)
-            if (md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for)
-            else []
-        )
-        code_ref: ta.Any = None
-        waiting_prep: dict[int, tuple[list[ta.Any] | None, list[ta.Any]]] = {}
-        if waiting_keys:
-            from ...pool import clean_weakref  # noqa: PLC0415
-            from ...pool import new_list  # noqa: PLC0415
-
-            code_ref = clean_weakref(code)
-            for kc in waiting_keys:
-                if self._waiting.get(kc) is None:
-                    waiting_prep[id(kc)] = (self._waiting.prepare(kc), new_list())
-
-        while True:
-            retry_waiting: list[types.CodeType] = []
-            with self._waiting_lock:
-                for callee in waiting_keys:
+        with self._waiting_lock:
+            if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
+                code_ref: weakref.ref[types.CodeType] | None = None
+                for callee in waited_for:
                     callee_md = runtime.get_compiled_metadata(callee)
                     if callee_md is not None and callee_md.get('kind') == tier.kind:
                         wake_self = True
@@ -557,25 +595,16 @@ class CachingHirEngine(HirEngine):
 
                     waiters = self._waiting.get(callee)
                     if waiters is None:
-                        entry = waiting_prep.get(id(callee))
-                        if entry is None or entry[0] is None or not self._waiting.try_set_prepared(
-                            callee, entry[1], entry[0],
-                        ):
-                            retry_waiting.append(callee)
-                            continue
-                        waiters = entry[1]
-                        waiting_prep.pop(id(callee), None)
+                        waiters = []
+                        self._waiting[callee] = waiters
                     elif any(r() is code for r in waiters):
                         continue
 
+                    if code_ref is None:
+                        code_ref = weakref.ref(code)
                     waiters.append(code_ref)
 
-                if not retry_waiting:
-                    to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
-                    break
-
-            for kc in retry_waiting:
-                waiting_prep[id(kc)] = (self._waiting.prepare(kc), new_list())
+            to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
 
         if wake_self:
             _rt.request_tier_up(code)
@@ -596,33 +625,46 @@ class CachingHirEngine(HirEngine):
         if md.get('held_back') or md.get('counted_sites') or md.get('reprofile_sites'):
             return
         t0 = time.perf_counter()
-        try:
-            made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
-            if made.recording is not None:
-                return
-            artifact = compile_relocatable(
-                code,
-                made,
-                direct_entries=self.direct_entries,
-                settled=bool(md.get('settled', True)),
-                use_deps=bool(md.get('use_deps', True)),
-                reloc_worker=self._worker_pool,
-                cache_store=self.store,
-                read_only=self.config.read_only,
-            )
-            if self.config.epoch is not None:
-                artifact = dc.replace(artifact, epoch=self.config.epoch)
-            self.store.save_artifact(artifact)
+        epoch_override = self.config.epoch
+
+        def _persist_on_scratch() -> tuple[str, str]:
+            try:
+                made = made_from(md, dicts=dicts, resolve_code=runtime.resolve_code)
+                if made.recording is not None:
+                    return 'skip', ''
+                artifact = compile_relocatable(
+                    code,
+                    made,
+                    direct_entries=self.direct_entries,
+                    settled=bool(md.get('settled', True)),
+                    use_deps=bool(md.get('use_deps', True)),
+                    reloc_worker=self._worker_pool,
+                    cache_store=self.store,
+                    read_only=self.config.read_only,
+                )
+                if epoch_override is not None:
+                    artifact = dc.replace(artifact, epoch=epoch_override)
+                self.store.save_artifact(artifact)
+                return 'saved', ''
+            except UncacheableError as e:
+                return 'uncacheable', e.reason
+            except Exception:  # noqa: BLE001
+                return 'error', 'persist_error'
+
+        def _commit_persist(raw: tuple[str, str]) -> tuple[str, str]:
+            st, msg = raw
+            return st, msg
+
+        st, msg = runtime.run_scratch(_persist_on_scratch, commit=_commit_persist)
+        if st == 'saved':
             with self._stats_lock:
                 self.stats.saved += 1
                 self.stats.save_seconds += time.perf_counter() - t0
 
             if self.config.use_profiles and isinstance(md.get('profile'), ProfileStore):
                 self._save_profile(code, md['profile'], dicts, runtime)
-        except UncacheableError as e:
-            self._record_uncacheable(e.reason)
-        except Exception:  # noqa: BLE001
-            self._record_uncacheable('persist_error')
+        elif st in ('uncacheable', 'error'):
+            self._record_uncacheable(msg)
 
     def _save_profile(
             self,

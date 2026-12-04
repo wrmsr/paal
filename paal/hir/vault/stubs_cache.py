@@ -50,6 +50,16 @@ from .store import DiskCacheStore
 ##
 
 
+_PACK_U64 = struct.Struct('<Q').pack_into
+
+
+def _pack_u64s(words: ta.Sequence[int]) -> bytes:
+    buf = bytearray(8 * len(words))
+    for i, w in enumerate(words):
+        _PACK_U64(buf, i * 8, w)
+    return bytes(buf)
+
+
 _MAGIC = b'PAALST01'
 _STUB_BUILD_LOCK = threading.Lock()
 
@@ -276,7 +286,7 @@ def materialize_stub_bundle(
 
         mem.write(start, text)
         if pt_words:
-            pt_bytes = struct.pack(f'<{len(pt_words)}Q', *pt_words)
+            pt_bytes = _pack_u64s(pt_words)
             mem.write(start + p.pt_offset, pt_bytes)
 
     mem.make_executable()
@@ -301,11 +311,11 @@ def ensure_cached_entry_stubs(
         _rt.set_thread_disabled(True)
 
     try:
+        if _entries.layout().code_extra_index >= (1 << 63):
+            return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt), False
         with _entries._STUBS_LOCK:  # noqa: SLF001
             if _entries._STUBS:  # noqa: SLF001
                 return _entries._STUBS[0], False  # noqa: SLF001
-            if _entries.layout().code_extra_index >= (1 << 63):
-                return _entries.stubs(SymbolTable(_rt.get_helper_addrs()), tgt), False
 
             path = os.path.join(store.epoch_dir, f'stubs_{tgt.arch}.pcc')
             helpers: SymbolTable = CachingSymbolTable(
@@ -438,7 +448,7 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
         text = patch_arm64_raw(text, base_addr=mem.addr, pt_offset=part.pt_offset, arm64_relocs=part.arm64_relocs)
     mem.write(0, text)
     if pt_words:
-        mem.write(part.pt_offset, struct.pack(f'<{len(pt_words)}Q', *pt_words))
+        mem.write(part.pt_offset, _pack_u64s(pt_words))
     mem.make_executable()
     return CompiledStub(name=part.name, addr=mem.addr, size=total, mem=mem)
 
@@ -516,9 +526,9 @@ def ensure_cached_ll_stub(
     key = f'{name}:{arch}'
 
     path = _ll_stub_path(store, arch, name)
-    hit = reg._compiled.get(key)  # noqa: SLF001
-    if hit is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
-        return hit.addr
+    hit_addr = reg.get_compiled_addr(key)
+    if hit_addr is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
+        return hit_addr
 
     is_known = reg.has(name)
     if not is_known and not os.path.isfile(path):
@@ -526,13 +536,13 @@ def ensure_cached_ll_stub(
 
     # Coordinate directly on `reg._lock` and `reg._in_flight` (the exact same lock/in-flight map used by
     # `StubRegistry.resolve_addr`) so background JIT threads and preload threads can NEVER race to compile the
-    # same stub twice or overwrite/munmap a live `CompiledStub.mem`!
+    # same stub twice or overwrite/munmap a live `CodeMemory`!
     tid = threading.get_ident()
     while True:
         with reg._lock:  # noqa: SLF001
-            hit = reg._compiled.get(key)  # noqa: SLF001
-            if hit is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
-                return hit.addr
+            hit_addr = reg.get_compiled_addr(key)
+            if hit_addr is not None and (read_only or not reg.has(name) or os.path.isfile(path)):
+                return hit_addr
             inflight = reg._in_flight.get(key)  # noqa: SLF001
             if inflight is None:
                 ev = threading.Event()
@@ -541,29 +551,27 @@ def ensure_cached_ll_stub(
 
             owner_tid, ev = inflight
             if owner_tid == tid:
-                if hit is not None:
-                    return hit.addr
+                if hit_addr is not None:
+                    return hit_addr
                 raise RuntimeError(f'cyclic cached paal.llpy stub dependency on {name!r}')
 
         ev.wait()
 
     try:
         # 1. Try loading from disk cache (handles both registered stubs and dynamic `_ll_*` sub-stubs!).
-        if hit is None and os.path.isfile(path):
+        if hit_addr is None and os.path.isfile(path):
             try:
                 with open(path, 'rb') as f:
                     raw = f.read()
                 ep, got_arch, part = _decode_ll_stub(raw)
                 if ep == store.epoch and got_arch == arch:
                     stub = _materialize_ll_part(part, helpers, arch)
-                    with reg._lock:  # noqa: SLF001
-                        existing = reg._compiled.setdefault(key, stub)  # noqa: SLF001
-                    return existing.addr
+                    return reg.store_compiled_mem(key, stub.mem)
             except (OSError, LoadError):
                 pass
 
         if not reg.has(name):
-            return hit.addr if hit is not None else None
+            return hit_addr
 
         # 2. Cache miss (or already in memory from tier-1, not yet persisted on disk): build relocatable stub & save!
         fn, spec = reg.get_def(name)
@@ -597,15 +605,13 @@ def ensure_cached_ll_stub(
                 except OSError:
                     pass
 
-            if hit is not None:
-                return hit.addr
+            if hit_addr is not None:
+                return hit_addr
             stub = _materialize_ll_part(part, helpers, arch)
-            with reg._lock:  # noqa: SLF001
-                existing = reg._compiled.setdefault(key, stub)  # noqa: SLF001
-            return existing.addr
+            return reg.store_compiled_mem(key, stub.mem)
         except (UncacheableError, LoadError):
-            if hit is not None:
-                return hit.addr
+            if hit_addr is not None:
+                return hit_addr
 
             # Release our in-flight entry before delegating to `reg.resolve_addr` on the same thread!
             with reg._lock:  # noqa: SLF001

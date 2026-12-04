@@ -21,6 +21,16 @@ from .caches import RecordCtor
 ##
 
 
+_PACK_Q = struct.Struct('<q').pack_into
+
+
+def _pack_i64s(vals: list[int]) -> bytearray:
+    buf = bytearray(len(vals) * 8)
+    for i, v in enumerate(vals):
+        _PACK_Q(buf, i * 8, v)
+    return buf
+
+
 def _namedtuple_new(cls: type) -> types.FunctionType | None:
     # cls's generated NamedTuple __new__, recognized by structure, not name (docs/45): a strict tuple subclass of
     # metaclass type, with no __init__ of its own, defining `__new__ = lambda _cls, a, b: _tuple_new(_cls, (a, b))` -
@@ -313,7 +323,7 @@ def plan_record_ctors(
             placed: list[int] = []
             for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places)):
                 placed += [place[1] << 2, st.arg]
-            stores = bytearray(struct.pack(f'<{len(placed)}q', *placed))
+            stores = _pack_i64s(placed)
             fmap = (
                 tuple(
                     (place[1], st.arg)
@@ -341,7 +351,7 @@ def plan_record_ctors(
                 kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                 words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
 
-            stores = bytearray(struct.pack(f'<{len(words)}q', *words))
+            stores = _pack_i64s(words)
             cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
             fmap = (
                 tuple((p[2], st.arg) for st, p in zip(field_stores, ta.cast('list[tuple[str, int, int]]', planned)))

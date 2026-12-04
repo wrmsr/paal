@@ -45,7 +45,6 @@ from ...cpy.pipeline import legalize
 from ...mir.backend import assemble
 from ...mir.builder import FunctionBuilder
 from ...mir.nodes import Ty
-from ...pool import run_on_clean_heap
 from ...targets import Target
 from ...targets import get_native_target
 from ...utils import check
@@ -142,24 +141,19 @@ class Layout(ta.NamedTuple):
 
 
 _LAYOUT: list[Layout] = []
-
-
-def _load_layout() -> Layout:
-    if _LAYOUT:
-        return _LAYOUT[0]
-    made = Layout(**_rt.get_entry_layout())
-    if made.code_extra_index < 1 << 63:
-        _LAYOUT.append(made)
-    return made
+_LAYOUT_LOCK = threading.Lock()
 
 
 def layout() -> Layout:
     if _LAYOUT:
         return _LAYOUT[0]
-    raw = _rt.get_entry_layout()
-    if raw['code_extra_index'] >= 1 << 63:
-        return Layout(**raw)  # (asked before any install: the runtime has no place in a code's extras yet)
-    return run_on_clean_heap(_load_layout)
+    made = Layout(**_rt.get_entry_layout())
+    if made.code_extra_index >= 1 << 63:
+        return made  # (asked before any install: the runtime has no place in a code's extras yet)
+    with _LAYOUT_LOCK:
+        if not _LAYOUT:
+            _LAYOUT.append(made)
+        return _LAYOUT[0]
 
 
 def has_direct_entry(code: types.CodeType) -> bool:
@@ -721,44 +715,36 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
     """The process's entries and stubs, made at the first call. `helpers`: the runtime's own functions, by name."""
 
     native = target.arch == get_native_target().arch
-    if native and _STUBS:
-        return _STUBS[0]
+    with _STUBS_LOCK:
+        if native and _STUBS:
+            return _STUBS[0]
+        lay = layout()
+        parts = [
+            _direct_entry(helpers, target, mode='known'),
+            _direct_entry(helpers, target, mode='found'),
+            _direct_entry(helpers, target, mode='bound'),
+            _direct_entry(helpers, target, mode='vec'),
+            _for_iter_stub(helpers, target),
+            _send_stub(helpers, target),
+        ]
+        starts = []
+        size = 0
+        for part in parts:
+            size = -(-size // 64) * 64  # (each on a cache line of its own)
+            starts.append(size)
+            size += len(part)
 
-    # Build and allocate OUTSIDE `_STUBS_LOCK` so `layout()`, `_ensure_backend_loaded()`, and `run_on_clean_heap()`
-    # never run while holding `_STUBS_LOCK`.
-    lay = layout()
-    parts = [
-        _direct_entry(helpers, target, mode='known'),
-        _direct_entry(helpers, target, mode='found'),
-        _direct_entry(helpers, target, mode='bound'),
-        _direct_entry(helpers, target, mode='vec'),
-        _for_iter_stub(helpers, target),
-        _send_stub(helpers, target),
-    ]
-    starts = []
-    size = 0
-    for part in parts:
-        size = -(-size // 64) * 64  # (each on a cache line of its own)
-        starts.append(size)
-        size += len(part)
-
-    def _alloc_stubs() -> Stubs:
         mem = _rt.CodeMemory(size)
         for start, part in zip(starts, parts):
             mem.write(start, part)
         mem.make_executable()
-        return Stubs(mem, *(mem.addr + start for start in starts))
+        built = Stubs(mem, *(mem.addr + start for start in starts))
 
-    built = run_on_clean_heap(_alloc_stubs)
-
-    # Do not cache stubs built before `paal.install()` reserves a co_extra index, or for a non-native arch:
-    # otherwise future sessions would inherit stubs with `code_extra_index == -1` or foreign machine code.
-    if native and lay.code_extra_index < (1 << 63):
-        with _STUBS_LOCK:
-            if _STUBS:
-                return _STUBS[0]
+        # Do not cache stubs built before `paal.install()` reserves a co_extra index, or for a non-native arch:
+        # otherwise future sessions would inherit stubs with `code_extra_index == -1` or foreign machine code.
+        if native and lay.code_extra_index < (1 << 63):
             _STUBS.append(built)
-    return built
+        return built
 
 
 class _Stub:

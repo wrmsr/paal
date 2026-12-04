@@ -15,6 +15,8 @@ import types
 import typing as ta
 
 from .. import _rt
+from ..clean import defer_clean_warm
+from ..clean import is_scratch_thread
 from ..cpy.ops import Decref
 from ..cpy.ops import Incref
 from ..cpy.ops import SrAsObjBorrow
@@ -40,7 +42,6 @@ from ..mir.nodes import Phi
 from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
-from ..pool import run_on_clean_heap
 from ..targets import get_native_target
 from ..utils import check
 from ..utils import dataclasses as dc
@@ -118,17 +119,27 @@ def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
     if len(mod.body) != 1 or not isinstance(mod.body[0], ast.FunctionDef):
         raise ValueError(f'expected a single function definition for {fn!r}')
     fdef = mod.body[0]
-    # Eagerly materialize lazy CPython 3.15 `ast.AST` `__dict__`/field-list attributes here (on `paal-pool` for
-    # cached `@mir_inline` ASTs) so dirty compiler worker threads never lazily allocate dicts/lists inside them.
-    for node in ast.walk(fdef):
-        _ = node.__dict__
-        for fname in node._fields:  # noqa: SLF001
-            getattr(node, fname, None)
+    # Eagerly materialize lazy CPython 3.15 `ast.AST` `__dict__`/field-list attributes ONLY on clean threads (for
+    # cached `@mir_inline` ASTs); on a scratch thread, touching `node.__dict__` on immortal operator singletons like
+    # `ast.LShift()`/`Invert()`/`BitXor()` would attach a scratch-heap dict onto a process-immortal singleton!
+    if not is_scratch_thread():
+        for node in ast.walk(fdef):
+            _ = node.__dict__
+            for fname in node._fields:  # noqa: SLF001
+                getattr(node, fname, None)
     return fdef
 
 
 _INLINE_AST_CACHE: dict[types.FunctionType, ast.FunctionDef] = {}
 _INLINE_AST_LOCK = threading.Lock()
+
+
+def _warm_inline_fn(fn: types.FunctionType) -> None:
+    if fn in _INLINE_AST_CACHE:
+        return
+    parsed = _parse_fn(fn)
+    with _INLINE_AST_LOCK:
+        _INLINE_AST_CACHE.setdefault(fn, parsed)
 
 
 def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
@@ -137,7 +148,10 @@ def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
     cached = _INLINE_AST_CACHE.get(fn)
     if cached is not None:
         return cached
-    parsed = run_on_clean_heap(lambda: _parse_fn(fn))
+    parsed = _parse_fn(fn)
+    if is_scratch_thread():
+        defer_clean_warm(_warm_inline_fn, fn)
+        return parsed
     with _INLINE_AST_LOCK:
         return _INLINE_AST_CACHE.setdefault(fn, parsed)
 
@@ -1854,13 +1868,10 @@ def compile_stub(
     code = assemble(mir_fn, arch=a, via_text=via_text, fast=fast)
     stub_name = name or fn.__name__
 
-    def _alloc() -> CompiledStub:
-        mem = _rt.CodeMemory(len(code))
-        mem.write(0, code)
-        mem.make_executable()
-        return CompiledStub(name=stub_name, addr=mem.addr, size=len(code), mem=mem)
-
-    return run_on_clean_heap(_alloc)
+    mem = _rt.CodeMemory(len(code))
+    mem.write(0, code)
+    mem.make_executable()
+    return CompiledStub(name=stub_name, addr=mem.addr, size=len(code), mem=mem)
 
 
 class StubRegistry:
@@ -1868,11 +1879,14 @@ class StubRegistry:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._defs: dict[str, tuple[types.FunctionType, dict[str, int | bool | float] | None]] = {}
+        # Separate dicts so registering a plain sub-stub (`spec is None`) allocates zero GC-tracked tuples.
+        self._def_fns: dict[str, types.FunctionType] = {}
+        self._def_specs: dict[str, dict[str, int | bool | float]] = {}
         self._fast: set[str] = set()
         self._fn_names: dict[types.FunctionType, str] = {}
-        # Keyed by non-GC `str` (`f'{name}:{arch}'`) so cached stub entries never pin temporary segments.
-        self._compiled: dict[str, CompiledStub] = {}
+        # Keyed by non-GC `str` (`f'{name}:{arch}'`) -> non-GC `_rt.CodeMemory` so lazy stub compilation on an
+        # ephemeral scratch thread leaves zero surviving GC-tracked objects!
+        self._compiled_mems: dict[str, _rt.CodeMemory] = {}
         self._in_flight: dict[str, tuple[int, threading.Event]] = {}
 
     def register(
@@ -1884,7 +1898,11 @@ class StubRegistry:
             fast: bool = False,
     ) -> None:
         fn_obj = check.isinstance(fn, types.FunctionType)
-        self._defs[name] = (fn_obj, spec)
+        self._def_fns[name] = fn_obj
+        if spec is not None:
+            self._def_specs[name] = spec
+        else:
+            self._def_specs.pop(name, None)
         if fast:
             self._fast.add(name)
         else:
@@ -1894,27 +1912,41 @@ class StubRegistry:
             self._fn_names[fn_obj] = name
 
     def names(self) -> tuple[str, ...]:
-        return tuple(self._defs)
+        return tuple(self._def_fns)
 
     def has(self, name: str) -> bool:
-        return name in self._defs
+        return name in self._def_fns
 
     def get_def(self, name: str) -> tuple[types.FunctionType, dict[str, int | bool | float] | None]:
-        return self._defs[name]
+        return self._def_fns[name], self._def_specs.get(name)
+
+    @property
+    def _defs(self) -> dict[str, tuple[types.FunctionType, dict[str, int | bool | float] | None]]:
+        return {k: (fn, self._def_specs.get(k)) for k, fn in self._def_fns.items()}
+
+    def get_compiled_addr(self, key: str) -> int | None:
+        mem = self._compiled_mems.get(key)
+        return mem.addr if mem is not None else None
+
+    def store_compiled_mem(self, key: str, mem: _rt.CodeMemory) -> int:
+        with self._lock:
+            existing = self._compiled_mems.setdefault(key, mem)
+        return existing.addr
 
     def resolve_addr(self, name: str, syms: ta.Mapping[str, int], *, arch: str | None = None) -> int | None:
-        entry = self._defs.get(name)
-        if entry is None:
+        fn = self._def_fns.get(name)
+        if fn is None:
             return None
+        spec = self._def_specs.get(name)
         a = arch or get_native_target().arch
         key = f'{name}:{a}'
-        hit = self._compiled.get(key)
+        hit = self._compiled_mems.get(key)
         if hit is not None:
             return hit.addr
         tid = threading.get_ident()
         while True:
             with self._lock:
-                hit = self._compiled.get(key)
+                hit = self._compiled_mems.get(key)
                 if hit is not None:
                     return hit.addr
                 inflight = self._in_flight.get(key)
@@ -1930,8 +1962,6 @@ class StubRegistry:
             ev.wait()
 
         try:
-            fn, spec = entry
-
             def _resolve_sub(sub_fn: types.FunctionType) -> int:
                 with self._lock:
                     sub_name = self._fn_names.get(sub_fn)
@@ -1950,9 +1980,7 @@ class StubRegistry:
                 fast=name in self._fast,
                 stub_resolver=_resolve_sub,
             )
-            with self._lock:
-                existing = self._compiled.setdefault(key, stub)
-            return existing.addr
+            return self.store_compiled_mem(key, stub.mem)
         finally:
             with self._lock:
                 self._in_flight.pop(key, None)

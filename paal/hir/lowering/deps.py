@@ -5,7 +5,6 @@ guard in a compiled artifact, zeroed atomically by CPython's dict/type/function 
 import types
 
 from ... import _rt
-from ...pool import CleanPool
 
 
 ##
@@ -140,6 +139,21 @@ class DepSet:
             # Mutate the clean-heap list in place instead of allocating a new tuple on the compiler thread's heap.
             self._keep[:] = uniq
 
+    def adopt_clean(self) -> DepSet:
+        """Move ownership of this C watcher block into a fresh `DepSet` allocated on the current (clean) thread."""
+
+        out = DepSet()
+        out._addr = self._addr
+        out._release = self._release
+        out._keep = list(self._keep) if self._keep else ()
+        out._has_watched_func = self._has_watched_func
+        out._has_watched_type = self._has_watched_type
+        # Disarm the scratch shell's C finalizer ONLY; leave `_keep`/`_globals`/`_types`/`_funcs` intact so they are
+        # freed on `paal-scratch` (via `ScratchRunner`'s `hold`), never pushing scratch lists/tuples into `paal-jit`'s
+        # CPython freelists.
+        self._addr = 0
+        return out
+
     def release(self) -> None:
         addr = self._addr
         if addr:
@@ -157,22 +171,14 @@ class DepSet:
             self._keep = ()
 
 
-_DEP_POOL: CleanPool[DepSet] = CleanPool(DepSet, batch=64)
-
-
 def new_depset() -> DepSet:
-    """Return a clean-heap `DepSet` so long-lived watcher blocks never pin temporary compiler segments."""
-
-    return _DEP_POOL.acquire()
+    return DepSet()
 
 
 def recycle_depset(ds: DepSet) -> None:
-    """Return an unused clean-heap `DepSet` to the pool."""
-
     if not ds.has_deps:
         ds._globals = None  # noqa: SLF001
         ds._types = None  # noqa: SLF001
         ds._funcs = None  # noqa: SLF001
         if isinstance(ds._keep, list):  # noqa: SLF001
             ds._keep.clear()  # noqa: SLF001
-            _DEP_POOL.recycle(ds)

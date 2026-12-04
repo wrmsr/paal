@@ -6,9 +6,6 @@ The memory never moves: a word's address is good from the moment it is given unt
 object goes, which is when the compiled code's metadata does.
 """
 import ctypes
-import typing as ta
-
-from ...pool import new_list_from
 
 
 ##
@@ -66,7 +63,10 @@ class SiteWords:
             return None
         if n == 1:
             return self._blocks[0]
-        return ta.cast('list[bytearray]', new_list_from(self._blocks))
+        return list(self._blocks)
+
+    def adopt_clean(self) -> bytearray | list[bytearray] | None:
+        return self.detach()
 
     def __len__(self) -> int:
         return self._count

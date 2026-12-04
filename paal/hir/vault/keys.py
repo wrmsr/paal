@@ -13,6 +13,8 @@ import types
 import typing as ta
 import weakref
 
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ...utils import dataclasses as dc
 
 
@@ -117,6 +119,11 @@ def _append_const(parts: list[bytes], obj: object) -> None:
         _append_str(parts, f'{tp.__module__}.{tp.__qualname__}')
 
 
+def _store_digest(code: types.CodeType, digest: bytes) -> None:
+    with _DIGEST_LOCK:
+        _DIGEST_CACHE[code] = digest
+
+
 def code_digest(code: types.CodeType) -> bytes:
     """32-byte SHA-256 content digest of `code` (independent of process addresses and PYTHONHASHSEED)."""
 
@@ -144,8 +151,10 @@ def code_digest(code: types.CodeType) -> bytes:
     for c in consts:
         _append_const(parts, c)
     digest = hashlib.sha256(b''.join(parts)).digest()
-    with _DIGEST_LOCK:
-        _DIGEST_CACHE[code] = digest
+    if is_scratch_thread():
+        defer_clean_warm(_store_digest, code, digest)
+    else:
+        _store_digest(code, digest)
     return digest
 
 

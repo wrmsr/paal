@@ -177,10 +177,10 @@ def install(
         if not _rt.is_installed():
             shutdown_runtime()
         raise
-    from .pool import disable_clean_worker_code  # noqa: PLC0415
+    from .clean import disable_scratch_runner_code  # noqa: PLC0415
     from .runtime import _RUNTIME  # noqa: PLC0415
     _rt.disable_code(_RUNTIME._run.__code__)  # noqa: SLF001
-    disable_clean_worker_code()
+    disable_scratch_runner_code()
     _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
 
 

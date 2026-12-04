@@ -1,4 +1,5 @@
 """A code object to native code through the graph: lift, the passes, lower, the shared back end."""
+import threading
 import types
 import typing as ta
 
@@ -9,6 +10,7 @@ from ...bytecode.decoding import decode
 from ...bytecode.decoding import is_instrumented
 from ...bytecode.naming import bytecode_notes
 from ...bytecode.naming import sym_name
+from ...clean import EMPTY_DICT
 from ...codedicts import dicts_by_address
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
@@ -16,16 +18,9 @@ from ...cpy.pipeline import legalize
 from ...marks import marks_of
 from ...mir.backend import assemble
 from ...mir.backend import comments_enabled
-from ...pool import new_dict
-from ...pool import new_dict_from
-from ...pool import new_list_from
-from ...pool import run_on_clean_heap
 from ...qbe.check import QbeDieError
 from ...sites.attributes import plan_super_attrs
-from ...sites.caches import BuiltinCall
-from ...sites.caches import CCall
 from ...sites.caches import GlobalCacheCells
-from ...sites.caches import KnownCall
 from ...sites.caches import RecordCtor
 from ...sites.calls import plan_builtin_calls
 from ...sites.calls import plan_c_calls
@@ -58,6 +53,7 @@ from ..lifting.calls import BUILTIN_KINDS
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.lifter import lift
 from ..lifting.plans import NO_CALL_PLANS
+from ..lifting.plans import NO_SITE_PLANS
 from ..lifting.plans import CallPlans
 from ..lifting.plans import SitePlans
 from ..lifting.tracking import NO_SPLICED_SITES
@@ -181,12 +177,12 @@ def plan_calls(
         keep += kept
 
     return CallPlans(
-        known=new_dict_from(known),
-        c=new_dict_from(c),
-        builtin=new_dict_from(builtin),
-        dunder=new_dict_from(dunder),
-        records=new_dict_from(records),
-    ), new_list_from(keep)
+        known=known or EMPTY_DICT,
+        c=c or EMPTY_DICT,
+        builtin=builtin or EMPTY_DICT,
+        dunder=dunder or EMPTY_DICT,
+        records=records or EMPTY_DICT,
+    ), keep or ()
 
 
 def plan_sites(
@@ -543,7 +539,7 @@ def generate(
                 fl_machine = None
             if fl_machine is not None:
                 fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
-                fl_keep = new_list_from(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+                fl_keep = fl_parts if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
 
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
@@ -567,56 +563,52 @@ def _dispose_graph(graph: Graph) -> None:
     graph.blocks.clear()
 
 
-def _clean_site_plans(sp: SitePlans | None) -> SitePlans | None:
-    """Clone surviving `SitePlans` and its inner plan NamedTuples onto the dense clean heap."""
-
-    if sp is None:
-        return None
-    cp = sp.calls
-    if not (cp.known or cp.c or cp.builtin or cp.dunder or cp.records or sp.watch_dicts or sp.keepalive):
-        return _EMPTY_SITE_PLANS
-
-    def _clone() -> SitePlans:
-        known = {k: KnownCall(*v) for k, v in cp.known.items()} if cp.known else _EMPTY_MAP
-        c_map = {k: CCall(*v) for k, v in cp.c.items()} if cp.c else _EMPTY_MAP
-        builtin = {k: BuiltinCall(*v) for k, v in cp.builtin.items()} if cp.builtin else _EMPTY_MAP
-        dunder = {k: (v[0], v[1], v[2]) for k, v in cp.dunder.items()} if cp.dunder else _EMPTY_MAP
-        records: ta.Mapping[int, tuple[RecordCtor, int]]
-        if cp.records:
-            recs: dict[int, tuple[RecordCtor, int]] = {}
-            for k, (ctor, addr) in cp.records.items():
-                fmap = tuple((a, b) for a, b in ctor.field_map) if ctor.field_map else ()
-                fnames = frozenset(ctor.field_names) if ctor.field_names else frozenset()
-                recs[k] = (
-                    RecordCtor(
-                        ctor.type_addr,
-                        ctor.version,
-                        ctor.nfields,
-                        ctor.new_fn_addr,
-                        ctor.new_code_addr,
-                        ctor.kind,
-                        ctor.stores_addr,
-                        ctor.cell_addr,
-                        ctor.meta_addr,
-                        ctor.meta_version,
-                        fmap,
-                        fnames,
-                        ctor.init_fn,
-                    ),
-                    addr,
-                )
-            records = recs
-        else:
-            records = _EMPTY_MAP
-        watch = (sp.watch_dicts[0], sp.watch_dicts[1]) if sp.watch_dicts is not None else None
-        keep = list(sp.keepalive) if sp.keepalive else ()
-        return SitePlans(CallPlans(known, c_map, builtin, dunder, records), watch, keep)
-
-    return run_on_clean_heap(_clone)
+_WARM_LOCK = threading.Lock()
+_WARMED_BASE = False
+_WARMED_LAYOUT = False
+_WARMED_STUBS = False
 
 
-_EMPTY_MAP: ta.Mapping[ta.Any, ta.Any] = types.MappingProxyType({})
-_EMPTY_SITE_PLANS = SitePlans(NO_CALL_PLANS, None, ())
+def warm_compiler(*, direct_entries: bool = False) -> None:
+    """
+    Eagerly load one-shot compiler modules and global tables (`qbe`, `asm`, `llpy`, `entries`) on the clean `paal-jit`
+    coordinator thread before dispatching scratch compiles so those permanent objects never land in scratch segments.
+    """
+
+    global _WARMED_BASE, _WARMED_LAYOUT, _WARMED_STUBS
+    installed = _rt.is_installed()
+    if _WARMED_BASE and (not installed or (_WARMED_LAYOUT and (not direct_entries or _WARMED_STUBS))):
+        return
+
+    with _WARM_LOCK:
+        if not _WARMED_BASE:
+            import codecs  # noqa: PLC0415
+            import struct  # noqa: PLC0415
+
+            from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
+            from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
+            from ...symbols import _get_resolve_stub  # noqa: PLC0415
+
+            arch = get_native_target().arch
+            if arch in ('amd64', 'arm64'):
+                _ensure_backend_loaded(arch)
+            _get_resolve_stub()
+            _ensure_ll_loaded()
+            codecs.lookup('ascii')
+            codecs.lookup('utf-8')
+            for _fmt in ('<I', '<II', '<d', '<q', '<Q', '<BBI'):
+                struct.calcsize(_fmt)
+            _WARMED_BASE = True
+
+        if installed:
+            if not _WARMED_LAYOUT:
+                from ..lowering.entries import layout as _entry_layout  # noqa: PLC0415
+
+                _entry_layout()
+                _WARMED_LAYOUT = True
+            if direct_entries and not _WARMED_STUBS:
+                stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target())
+                _WARMED_STUBS = True
 
 
 def compile_code(
@@ -715,8 +707,8 @@ def compile_code(
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
     observed = gen.graph.observed
-    despecialized = new_list_from(sorted(gen.graph.despecialized))
-    spliced_sites = new_list_from(sorted(gen.graph.spliced))
+    despecialized = sorted(gen.graph.despecialized) if gen.graph.despecialized else ()
+    spliced_sites = sorted(gen.graph.spliced) if gen.graph.spliced else ()
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
     arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
@@ -746,12 +738,12 @@ def compile_code(
                 seen_pins.add(id(op.obj))
                 gen.graph.pins.append(op.obj)
 
-    pins = new_list_from(gen.graph.pins)
+    pins = list(gen.graph.pins) if gen.graph.pins else ()
     _dispose_graph(gen.graph)
     del gen
     reprof.sort()
-    reprofilable_sites = new_list_from(reprof)
-    md = new_dict()
+    reprofilable_sites = reprof or ()
+    md: dict[str, ta.Any] = {}
     md['kind'] = tier.kind
     md['tier'] = tier.name
     # (the words its code writes are kept for as long as the code is, whoever made the compile)
@@ -766,26 +758,34 @@ def compile_code(
     md['held_back'] = held_back
     md['observed'] = observed
     md['despecialized'] = despecialized
-    md['big_int_sites'] = new_list_from(sorted(made.big_ints))
-    md['int_binary_sites'] = new_list_from(sorted(int_binary_sites))
-    md['bitop_int_sites'] = new_list_from(sorted(bitop_int_sites))
-    md['managed_dict_sites'] = new_list_from(sorted(made.managed_dict))
-    md['inline_attr_sites'] = new_list_from(sorted(inline_attr_sites))
+    md['big_int_sites'] = sorted(made.big_ints) if made.big_ints else ()
+    md['int_binary_sites'] = sorted(int_binary_sites) if int_binary_sites else ()
+    md['bitop_int_sites'] = sorted(bitop_int_sites) if bitop_int_sites else ()
+    md['managed_dict_sites'] = sorted(made.managed_dict) if made.managed_dict else ()
+    md['inline_attr_sites'] = sorted(inline_attr_sites) if inline_attr_sites else ()
 
     # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
     # made to count their executions, which it counts (docs/81)
     md['spliced_sites'] = spliced_sites
-    md['quiet_sites'] = new_list_from(sorted(spliced.quiet))
-    md['counted_sites'] = new_list_from(sorted(
-        made.recording.only.get(Executions.name, ()) if made.recording is not None else ()))
-    md['frame_guards'] = new_list_from(sorted(frame_guards))
-    md['site_leaves'] = new_list_from(sorted(site_leaves))
+    md['quiet_sites'] = sorted(spliced.quiet) if spliced.quiet else ()
+    counted_raw = made.recording.only.get(Executions.name, ()) if made.recording is not None else ()
+    md['counted_sites'] = sorted(counted_raw) if counted_raw else ()
+    md['frame_guards'] = sorted(frame_guards) if frame_guards else ()
+    md['site_leaves'] = sorted(site_leaves) if site_leaves else ()
     md['reprofilable_sites'] = reprofilable_sites
     md['body_cells'] = body_cells
     md['site_words'] = site_words
     md['deps'] = deps
     # (kept with the code: the plans, for a compile of the same made again; and what they bake by address)
-    md['site_plans'] = _clean_site_plans(site_plans)
+    if site_plans is None:
+        md['site_plans'] = None
+    else:
+        cp = site_plans.calls
+        has_plans = bool(
+            cp.known or cp.c or cp.builtin or cp.dunder or cp.records
+            or site_plans.watch_dicts or site_plans.keepalive,
+        )
+        md['site_plans'] = site_plans if has_plans else NO_SITE_PLANS
     md['pins'] = pins
     md['frameless_offset'] = fl_off
     md['frameless_keepalive'] = fl_keep
