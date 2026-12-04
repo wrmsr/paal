@@ -9,7 +9,6 @@ import typing as ta
 
 from ... import get_code_state
 from ... import get_compiled_metadata
-from ...engines import get_engine
 from ...testing import native_backend
 from ...testing import wait_jit_idle
 from ..engine import MAX_RECOMPILES
@@ -57,8 +56,8 @@ def _settle(fn: ta.Any, arg: ta.Any, want: ta.Any, calls: int) -> None:
     assert wait_jit_idle()
 
 
-def _looks() -> int:
-    return ta.cast(ta.Any, get_engine('rote')).looks
+def _looks(fn: ta.Any) -> int:
+    return int(_md(fn)['looks'])
 
 
 def _entries_counted(fn: ta.Any) -> int:
@@ -84,11 +83,11 @@ def test_compiled_cold_it_exits_once_and_is_compiled_again_with_the_forms() -> N
         assert 1 <= deopts <= 3, deopts
         assert set(md['cells'].exits_left().values()) == {EXIT_BUDGET}
         # ... and it settles: more calls, no more exits, no more compiles - and nobody looking, or counting entries
-        recompiles, looks, counted = md['recompiles'], _looks(), _entries_counted(f)
+        recompiles, looks, counted = md['recompiles'], _looks(f), _entries_counted(f)
         _settle(f, P(5, 6), 11, 5000)
         assert get_code_state(f)['deopts'] == deopts
         assert _md(f)['recompiles'] == recompiles
-        assert _looks() == looks
+        assert _looks(f) == looks
         assert _entries_counted(f) == counted
 
 
@@ -154,13 +153,13 @@ def test_a_function_is_not_compiled_again_for_ever() -> None:
         # as if it had been compiled again as often as a function may be: what the interpreter learns next - slots,
         # strings - is asked for and looked at as ever, and nothing comes of it but the right answers
         ta.cast('dict[str, ta.Any]', md)['recompiles'] = MAX_RECOMPILES
-        looks = _looks()
+        looks = _looks(f)
         for _ in range(3):
             _settle(f, S('a', 'b'), 'ab', 300)
         md = _md(f)
         assert md['recompiles'] == MAX_RECOMPILES
         assert forms_compiled(md) == {'LOAD_ATTR_INSTANCE_VALUE', 'BINARY_OP_ADD_INT'}, md['sites']
-        assert _looks() > looks
+        assert _looks(f) > looks
         assert f(P(1, 2)) == 3
         assert f(S(3, 4)) == 7
 

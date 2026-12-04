@@ -10,6 +10,7 @@ M12 tests:
 """
 import enum
 import sys
+import types
 import typing as ta
 
 import pytest
@@ -21,6 +22,25 @@ from ..testing import hir_session
 
 
 ##
+
+
+_F = ta.TypeVar('_F', bound=ta.Callable[..., ta.Any])
+
+
+def _fresh(fn: _F) -> _F:
+    """Clone `fn` with a fresh `PyCodeObject` so parametrized `[False, True]` runs don't share JIT state."""
+
+    raw = ta.cast('types.FunctionType', fn)
+    clone = types.FunctionType(
+        raw.__code__.replace(),
+        raw.__globals__,
+        raw.__name__,
+        raw.__defaults__,
+        raw.__closure__,
+    )
+    clone.__qualname__ = raw.__qualname__
+    clone.__kwdefaults__ = raw.__kwdefaults__
+    return ta.cast('_F', clone)
 
 
 class _CtxA:
@@ -100,19 +120,23 @@ class _FrozenBox:
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_load_special_and_context_manager_splicing(direct: bool) -> None:
+    @_fresh
     def use_ctx(c: _CtxA) -> int:
         with c as val:
             return val + 1
         return 0
 
+    @_fresh
     def use_poly(c: object) -> int:
         with c as val:  # type: ignore[attr-defined]
             return val + 1
 
+    @_fresh
     def use_cls_static(c: _CtxClassMethod) -> int:
         with c as val:
             return val + 2
 
+    @_fresh
     def use_with_exc(c: _CtxA, fail: bool) -> int:
         with c as val:
             if fail:
@@ -156,15 +180,19 @@ def test_load_special_and_context_manager_splicing(direct: bool) -> None:
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_custom_getitem_and_enum_subscript_splicing(direct: bool) -> None:
+    @_fresh
     def read_map(m: _LookupMap, k: str) -> int:
         return m[k]
 
+    @_fresh
     def read_stateful(m: _StatefulMap, k: str) -> int:
         return m[k]
 
+    @_fresh
     def read_enum_const(name: str) -> _Color:
         return _Color[name]
 
+    @_fresh
     def read_enum_param(cls: type[_Color], name: str) -> _Color:
         return cls[name]
 
@@ -208,9 +236,11 @@ def test_custom_getitem_and_enum_subscript_splicing(direct: bool) -> None:
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_enum_property_splicing_and_invalidation(direct: bool) -> None:
+    @_fresh
     def get_name(c: _Color) -> str:
         return c.name
 
+    @_fresh
     def get_value(c: _Color) -> int:
         return c.value
 
@@ -218,9 +248,11 @@ def test_enum_property_splicing_and_invalidation(direct: bool) -> None:
         X = 10
 
         @enum.property
+        @_fresh
         def doubled(self) -> int:
             return self._value_ * 2
 
+    @_fresh
     def read_doubled(e: _LocalEnum) -> int:
         return e.doubled
 
@@ -244,18 +276,22 @@ def test_enum_property_splicing_and_invalidation(direct: bool) -> None:
 
 @pytest.mark.parametrize('direct', [False, True])
 def test_build_empty_dict_and_object_delattr(direct: bool) -> None:
+    @_fresh
     def make_dict(k: str, v: int) -> dict[str, int]:
         d: dict[str, int] = {}
         d[k] = v
         return d
 
+    @_fresh
     def set_and_del(box: _FrozenBox, val: int) -> None:
         object.__setattr__(box, '_extra', val)
         object.__delattr__(box, '_extra')
 
+    @_fresh
     def del_in_callee(box: _FrozenBox) -> None:
         object.__delattr__(box, '_extra')
 
+    @_fresh
     def outer_del(box: _FrozenBox, val: int) -> bool:
         object.__setattr__(box, '_extra', val)
         del_in_callee(box)
@@ -285,6 +321,7 @@ def test_build_empty_dict_and_object_delattr(direct: bool) -> None:
 @pytest.mark.parametrize('direct', [False, True])
 def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> None:
     # Large target so it cannot be spliced; exercises CALL_VEC direct entry (plain function, bound method, defaults).
+    @_fresh
     def target_fn(a: int, b: int = 10, c: int = 20) -> int:
         t = a + b + c
         for _ in range(1):
@@ -319,9 +356,11 @@ def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> Non
         return t - 26
 
     class _TargetObj:
+        @_fresh
         def __init__(self, base: int) -> None:
             self.base = base
 
+        @_fresh
         def meth(self, a: int, b: int = 5) -> int:
             t = self.base + a + b
             for _ in range(1):
@@ -354,15 +393,19 @@ def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> Non
                 raise RuntimeError('neg_meth')
             return t - 25
 
+    @_fresh
     def forward(fn: object, *args: object, **kwargs: object) -> object:
         return fn(*args, **kwargs)  # type: ignore[operator]
 
+    @_fresh
     def call_via_forward(fn: object, x: int) -> object:
         return forward(fn, x)
 
+    @_fresh
     def call_via_forward2(fn: object, x: int, y: int) -> object:
         return forward(fn, x, y)
 
+    @_fresh
     def inspect_frame(x: int) -> str:
         t = x
         t += 1
@@ -395,12 +438,15 @@ def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> Non
     # Unprofiled callee with speculated op inside: caller holds back until callee profiles, then splices cleanly
     # with zero storm / zero despecialization.
     class _Holder:
+        @_fresh
         def __init__(self, n: int) -> None:
             self.n = n
 
+        @_fresh
         def inner(self) -> int:
             return self.n + 1
 
+        @_fresh
         def outer(self) -> int:
             return self.inner() + self.inner()
 

@@ -91,19 +91,22 @@ class RoteEngine:
         snap = snapshot.take(code)
         cells = None
         recompiles = 0
+        looks = 0
         if prev is not None:
             snap = _with_compiled(snap, prev['sites'])
             if prev['recompiles'] >= MAX_RECOMPILES or not _stale(prev['sites'], snap):
                 # a look: nothing the code there is lacks
                 self.looks += 1
+                ta.cast('dict[str, ta.Any]', prev)['looks'] = prev.get('looks', 0) + 1
                 runtime.engine_compiled_nothing()
                 return
 
             cells = prev['cells']
             recompiles = prev['recompiles'] + 1
+            looks = prev.get('looks', 0)
 
         began = time.perf_counter()
-        compiled = compile_code(code, snap, prev=cells, metadata={'recompiles': recompiles})
+        compiled = compile_code(code, snap, prev=cells, metadata={'recompiles': recompiles, 'looks': looks})
         if isinstance(compiled, CompileFailure):
             runtime.engine_failed(code, compiled, keep_code=prev is not None)
             return
