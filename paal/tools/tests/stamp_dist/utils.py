@@ -13,6 +13,9 @@ from ...stamp_dist import parse_stamp_specs
 ##
 
 
+SUBPROCESS_TIMEOUT_S = 5 * 60
+
+
 def read_file(path: str) -> bytes:
     with open(path, 'rb') as f:
         return f.read()
