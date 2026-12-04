@@ -321,16 +321,49 @@ def ob_tid(o):
     return ctypes.c_uint64.from_address(id(o)).value
 
 
+def current_py_tid():
+    # `_Py_ThreadId()` differs from `threading.get_ident()` on Darwin arm64 (`tpidrro_el0` vs `pthread_self()`),
+    # whereas `_Py_NewReference` stores `_Py_ThreadId()` directly into `PyObject.ob_tid` at offset 0 on every platform.
+    return ob_tid(object())
+
+
 def discover_segment_tid_layout():
     probe = (object(),)
+    my_tid = current_py_tid()
     gc.collect()
-    my_tid = threading.get_ident()
-    assert ob_tid(probe) == my_tid, f'unexpected PyObject.ob_tid layout: {ob_tid(probe)} != {my_tid}'
-    for shift in (25, 22):
-        seg = id(probe) & ~((1 << shift) - 1)
-        for off in range(0, 1024, 8):
-            if ctypes.c_uint64.from_address(seg + off).value == my_tid:
-                return shift, off
+    assert my_tid != 0 and ob_tid(probe) == my_tid, f'unexpected PyObject.ob_tid layout: {ob_tid(probe)} != {my_tid}'
+
+    # Cross-check with a helper thread while it is live so we verify both `ob_tid` and `mi_segment_t.thread_id`.
+    ready = threading.Event()
+    done = threading.Event()
+    other = [0, None]
+
+    def _helper():
+        other[0] = current_py_tid()
+        other[1] = (object(),)
+        ready.set()
+        done.wait()
+
+    ht = threading.Thread(target=_helper)
+    ht.start()
+    ready.wait()
+    try:
+        other_tid, other_probe = other[0], other[1]
+        assert other_tid != 0 and other_tid != my_tid
+        for shift in (25, 22):
+            mask = ~((1 << shift) - 1)
+            seg = id(probe) & mask
+            other_seg = id(other_probe) & mask
+            for off in range(0, 1024, 8):
+                if (
+                    ctypes.c_uint64.from_address(seg + off).value == my_tid
+                    and ctypes.c_uint64.from_address(other_seg + off).value == other_tid
+                ):
+                    return shift, off
+    finally:
+        other[1] = None
+        done.set()
+        ht.join()
     raise RuntimeError('could not locate mi_segment_t.thread_id')
 
 
@@ -343,6 +376,7 @@ def seg_tid(o):
 
 
 scratch_tids = set()
+scratch_tid_box = [0]
 fl_hits = []
 orig_run = clean.ScratchRunner.run
 
@@ -368,13 +402,18 @@ step = [0]
 def wrapped_run(self, fn, commit=None):
     step[0] += 1
     n = step[0]
-    t = self._ensure_started()
-    if t.ident:
-        scratch_tids.add(t.ident)
     check_freelist(f'step {n} BEFORE')
+
+    def _wrapped_fn():
+        scratch_tid_box[0] = current_py_tid()
+        return fn()
+
     try:
-        return orig_run(self, fn, commit=commit)
+        return orig_run(self, _wrapped_fn, commit=commit)
     finally:
+        tid = scratch_tid_box[0]
+        if tid:
+            scratch_tids.add(tid)
         check_freelist(f'step {n} AFTER')
 
 
@@ -588,6 +627,7 @@ while not prt._RUNTIME.is_idle():
     time.sleep(0.01)
 
 # Phase 1: stamp `ob_tid = segment->thread_id` while `paal-scratch` is still live.
+assert scratch_tids, 'no scratch thread tid captured'
 gc.collect()
 suspects = {id(o) for o in gc.get_objects() if ob_tid(o) in scratch_tids}
 
