@@ -163,9 +163,15 @@ def shape_of(instr: DecodedInstr) -> LeafShape | None:
         if raw is None:
             _SHAPES[key] = None
             return None
-        shape = run_on_clean_heap(lambda: LeafShape(raw.pops, dict(raw.inputs), raw.kept, raw.result, raw.rep))
-        _SHAPES[key] = shape
-        return shape
+        def _make_shape() -> LeafShape:
+            existing = _SHAPES.get(key)
+            if existing is not None:
+                return existing
+            made = LeafShape(raw.pops, dict(raw.inputs), raw.kept, raw.result, raw.rep)
+            _SHAPES[key] = made
+            return made
+
+        return run_on_clean_heap(_make_shape)
 
 
 class LeafRules:

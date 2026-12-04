@@ -530,13 +530,26 @@ class CachingHirEngine(HirEngine):
 
         # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
         wake_self = False
-        with self._waiting_lock:
-            if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                from ...pool import clean_weakref  # noqa: PLC0415
-                from ...pool import new_list  # noqa: PLC0415
+        waiting_keys = (
+            list(waited_for)
+            if (md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for)
+            else []
+        )
+        code_ref: ta.Any = None
+        waiting_prep: dict[int, tuple[list[ta.Any] | None, list[ta.Any]]] = {}
+        if waiting_keys:
+            from ...pool import clean_weakref  # noqa: PLC0415
+            from ...pool import new_list  # noqa: PLC0415
 
-                code_ref = None
-                for callee in waited_for:
+            code_ref = clean_weakref(code)
+            for kc in waiting_keys:
+                if self._waiting.get(kc) is None:
+                    waiting_prep[id(kc)] = (self._waiting.prepare(kc), new_list())
+
+        while True:
+            retry_waiting: list[types.CodeType] = []
+            with self._waiting_lock:
+                for callee in waiting_keys:
                     callee_md = runtime.get_compiled_metadata(callee)
                     if callee_md is not None and callee_md.get('kind') == tier.kind:
                         wake_self = True
@@ -544,16 +557,25 @@ class CachingHirEngine(HirEngine):
 
                     waiters = self._waiting.get(callee)
                     if waiters is None:
-                        waiters = new_list()
-                        self._waiting[callee] = waiters
+                        entry = waiting_prep.get(id(callee))
+                        if entry is None or entry[0] is None or not self._waiting.try_set_prepared(
+                            callee, entry[1], entry[0],
+                        ):
+                            retry_waiting.append(callee)
+                            continue
+                        waiters = entry[1]
+                        waiting_prep.pop(id(callee), None)
                     elif any(r() is code for r in waiters):
                         continue
 
-                    if code_ref is None:
-                        code_ref = clean_weakref(code)
                     waiters.append(code_ref)
 
-            to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
+                if not retry_waiting:
+                    to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
+                    break
+
+            for kc in retry_waiting:
+                waiting_prep[id(kc)] = (self._waiting.prepare(kc), new_list())
 
         if wake_self:
             _rt.request_tier_up(code)

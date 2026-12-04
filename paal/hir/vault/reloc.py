@@ -429,7 +429,7 @@ def _known_process_independent_imms() -> frozenset[int]:
         _OBJ.stackref_obj_mask,
         _LONG.get('both_compact_limit', 0),
         _LONG.get('sign_mask', 0),
-        entry_layout().interp_monitors_offset + 8,
+        (raw_ent := _rt.get_entry_layout())['interp_monitors_offset'] + 8,
         _OBJ.monitoring_local_tools_offset + 8,
     }
 
@@ -442,10 +442,8 @@ def _known_process_independent_imms() -> frozenset[int]:
                 vals.add(v)
                 vals.add(~v)
 
-    ent = entry_layout()
-    for fname in ent._fields:
+    for fname, v in raw_ent.items():
         if not (fname.endswith('_addr') or fname in ('stackref_none', 'deopt_sentinel', 'code_extra_index')):
-            v = getattr(ent, fname)
             if isinstance(v, int):
                 vals.add(v)
                 vals.add(~v)

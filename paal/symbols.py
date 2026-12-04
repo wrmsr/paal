@@ -61,17 +61,20 @@ def cpython_symbol_addr(name: str) -> int:
 _RESOLVE_STUB: ta.Callable[[str, ta.Mapping[str, int]], int | None] | None = None
 
 
-def _get_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
+def _load_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
     global _RESOLVE_STUB
+    if _RESOLVE_STUB is not None:
+        return _RESOLVE_STUB
+    from .llpy.stubs import resolve_stub  # noqa: PLC0415
+
+    _RESOLVE_STUB = resolve_stub
+    return resolve_stub
+
+
+def _get_resolve_stub() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
     fn = _RESOLVE_STUB
     if fn is None:
-        def _imp() -> ta.Callable[[str, ta.Mapping[str, int]], int | None]:
-            from .llpy.stubs import resolve_stub  # noqa: PLC0415
-
-            return resolve_stub
-
-        fn = run_on_clean_heap(_imp)
-        _RESOLVE_STUB = fn
+        fn = run_on_clean_heap(_load_resolve_stub)
     return fn
 
 

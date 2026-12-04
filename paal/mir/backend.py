@@ -112,18 +112,20 @@ _LOADED_BACKEND_ARCHES: set[str] = set()
 
 
 def _load_backend_arch(arch: str) -> None:
+    if arch in _LOADED_BACKEND_ARCHES:
+        return
     from ..asm.arches import Arch  # noqa: PLC0415
     from ..qbe import driver as _qbe_driver  # noqa: F401, PLC0415
     from ..qbe import util as _qbe_util  # noqa: F401, PLC0415
     from ..qbe.asmemit import AsmOut  # noqa: PLC0415
     _qbe_target(arch)
     AsmOut(Arch.ARM64 if arch == 'arm64' else Arch.AMD64)
+    _LOADED_BACKEND_ARCHES.add(arch)
 
 
 def _ensure_backend_loaded(arch: str) -> None:
     if arch not in _LOADED_BACKEND_ARCHES:
         run_on_clean_heap(_load_backend_arch, arch)
-        _LOADED_BACKEND_ARCHES.add(arch)
 
 
 def _context(

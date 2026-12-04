@@ -117,21 +117,47 @@ class CodeMap(ta.Generic[V]):
             return None
         return ta.cast('V', entry[1])
 
-    def __setitem__(self, code: types.CodeType, value: V) -> None:
+    def prepare(self, code: types.CodeType) -> list[ta.Any] | None:
+        """If `code` is not yet present, pre-allocate its clean-heap slot `[ref, None]` outside any lock."""
+
         key = id(code)
+        entry = self._entries.get(key)
+        if entry is not None and entry[0]() is code:
+            return None
+        ref = run_on_clean_heap(_CodeRef, code, self._cb, key)
+        slot = new_list()
+        slot.append(ref)
+        slot.append(None)
+        return slot
+
+    def try_set_prepared(self, code: types.CodeType, value: V, slot: list[ta.Any] | None) -> bool:
+        """Insert/update `code -> value` without calling `run_on_clean_heap` under lock. Returns False on race."""
+
+        key = id(code)
+        old: ta.Any = None
+        discard: ta.Any = None
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None and entry[0]() is code:
-                old: ta.Any = entry[1]
+                old = entry[1]
                 entry[1] = value
-            else:
+                discard = slot
+                ok = True
+            elif slot is not None:
                 old = entry
-                ref = run_on_clean_heap(lambda: _CodeRef(code, self._cb, key))
-                slot = new_list()
-                slot.append(ref)
-                slot.append(value)
+                slot[1] = value
                 self._entries[key] = slot
-        del old
+                ok = True
+            else:
+                ok = False
+        del old, discard
+        return ok
+
+    def __setitem__(self, code: types.CodeType, value: V) -> None:
+        while True:
+            slot = self.prepare(code)
+            if self.try_set_prepared(code, value, slot):
+                return
 
     def pop(self, code: types.CodeType) -> V | None:
         key = id(code)
@@ -461,11 +487,14 @@ class JitRuntime:
         `optimizing`: counted with the optimizing compiles (`optimized_compiles`: what a soak reports).
         """
 
-        with self._lock:
-            self._failures.pop(code)
-            self._compiled_metadata[code] = metadata
-            if optimizing:
-                self._optimized += 1
+        while True:
+            slot = self._compiled_metadata.prepare(code)
+            with self._lock:
+                if self._compiled_metadata.try_set_prepared(code, metadata, slot):
+                    self._failures.pop(code)
+                    if optimizing:
+                        self._optimized += 1
+                    break
         if self._trace_listeners:
             self._notify_trace('compiled', code, metadata)
 
@@ -475,10 +504,13 @@ class JitRuntime:
         still runs - the code is marked failed: the interpreter runs it from here on.
         """
 
-        with self._lock:
-            self._failures[code] = failure
-            if not keep_code:
-                self._compiled_metadata.pop(code)
+        while True:
+            slot = self._failures.prepare(code)
+            with self._lock:
+                if self._failures.try_set_prepared(code, failure, slot):
+                    if not keep_code:
+                        self._compiled_metadata.pop(code)
+                    break
         if not keep_code:
             _rt.mark_failed(code, failure.reason)
         if self._trace_listeners:
@@ -536,10 +568,13 @@ class JitRuntime:
         )
         ready = _rt.get_code_state(code)['state'] == 'READY'
 
-        with self._lock:
-            self._failures[code] = failure
-            if not ready:
-                self._compiled_metadata.pop(code)
+        while True:
+            slot = self._failures.prepare(code)
+            with self._lock:
+                if self._failures.try_set_prepared(code, failure, slot):
+                    if not ready:
+                        self._compiled_metadata.pop(code)
+                    break
 
         if not ready:
             _rt.mark_failed(code, failure.reason)

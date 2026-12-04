@@ -104,18 +104,25 @@ def _module_at(globals_addr: int) -> types.ModuleType | None:
     # the module whose namespace is the dict at this address, if one is. Looked up in what the last pass over
     # sys.modules found; a miss with modules imported since makes another pass - on a compile thread, a few
     # thousand entries, nothing stopped for it.
-    with _CODE_DICTS_LOCK:
-        for again in (False, True):
+    for again in (False, True):
+        with _CODE_DICTS_LOCK:
             ref = _MODULES_BY_DICT.get(globals_addr)
             mod = ref() if ref is not None else None
             if mod is not None and id(_MODULE_DICT.__get__(mod)) == globals_addr:
                 return mod
             if again or len(sys.modules) == _MODULES_INDEXED[0]:
                 return None
-            mods = [m for m in sys.modules.values() if issubclass(type(m), types.ModuleType)]
-            _MODULES_INDEXED[0] = len(sys.modules)
+            snap = list(sys.modules.values())
+            n_mods = len(snap)
+            mods = [m for m in snap if issubclass(type(m), types.ModuleType)]
+
+        # Allocate weakrefs on the clean heap OUTSIDE `_CODE_DICTS_LOCK` so GC/weakref callbacks on `paal-pool`
+        # never block on this thread's RLock.
+        pairs = run_on_clean_heap(lambda: [(id(_MODULE_DICT.__get__(m)), weakref.ref(m)) for m in mods])
+
+        with _CODE_DICTS_LOCK:
+            _MODULES_INDEXED[0] = n_mods
             _MODULES_BY_DICT.clear()
-            pairs = run_on_clean_heap(lambda: [(id(_MODULE_DICT.__get__(m)), weakref.ref(m)) for m in mods])
             _MODULES_BY_DICT.update(pairs)
     return None
 
@@ -168,37 +175,60 @@ def note_function_dicts(
     key = id(code)
     module = _module_of(globals_, builtins_)
 
-    with _CODE_DICTS_LOCK:
-        old = _CODE_DICTS.get(key)
-        if old is not None and old[0]() is not code:
-            old = None
-        several = False
-        if old is not None:
-            was = _noted_dicts(code, old)
-            several = bool(old[3]) or (was is not None and (was[0] is not globals_ or was[1] is not builtins_))
-            if function_ref is None and not several:
-                function_ref = old[1]
-            old[1] = function_ref
-            if module is not None:
-                if old[2] is None or old[2]() is not module:
-                    old[2] = clean_weakref(module)
+    slot: list[ta.Any] | None = None
+    dref: _DictsRef | None = None
+    mref: weakref.ref[types.ModuleType] | None = None
+
+    while True:
+        need_entry = False
+        need_mref = False
+
+        with _CODE_DICTS_LOCK:
+            old = _CODE_DICTS.get(key)
+            if old is not None and old[0]() is not code:
+                old = None
+            several = False
+            if old is not None:
+                if module is not None and (old[2] is None or old[2]() is not module) and mref is None:
+                    need_mref = True
+                else:
+                    was = _noted_dicts(code, old)
+                    several = bool(old[3]) or (was is not None and (was[0] is not globals_ or was[1] is not builtins_))
+                    if function_ref is None and not several:
+                        function_ref = old[1]
+                    old[1] = function_ref
+                    if module is not None:
+                        if old[2] is None or old[2]() is not module:
+                            old[2] = mref
+                    else:
+                        old[2] = None
+                    old[3] = several
+                    return several
+            elif slot is None or dref is None or (module is not None and mref is None):
+                need_entry = True
             else:
-                old[2] = None
-            old[3] = several
-        else:
-            slot = new_list()
-            dref, mref = run_on_clean_heap(
-                lambda: (
-                    _DictsRef(code, _drop_code_dicts, key),
-                    weakref.ref(module) if module is not None else None,
-                ),
-            )
-            slot.append(dref)
-            slot.append(function_ref)
-            slot.append(mref)
-            slot.append(several)
-            _CODE_DICTS[key] = slot
-    return several
+                slot.append(dref)
+                slot.append(function_ref)
+                slot.append(mref)
+                slot.append(several)
+                _CODE_DICTS[key] = slot
+                return several
+
+        # Allocate clean-heap objects OUTSIDE `_CODE_DICTS_LOCK`.
+        if need_entry:
+            if slot is None:
+                slot = new_list()
+            if dref is None:
+                dref, mref = run_on_clean_heap(
+                    lambda: (
+                        _DictsRef(code, _drop_code_dicts, key),
+                        weakref.ref(module) if (module is not None and mref is None) else mref,
+                    ),
+                )
+            elif module is not None and mref is None:
+                mref = clean_weakref(module)
+        elif need_mref and module is not None:
+            mref = clean_weakref(module)
 
 
 def note_other_dicts(code: types.CodeType, globals_addr: int, builtins_addr: int) -> bool:

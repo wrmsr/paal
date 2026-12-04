@@ -975,47 +975,88 @@ class HirEngine:
             gained_big = bool(
                 plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ()),
             )
-            code_ref: weakref.ref[types.CodeType] | None = None
+            splicer_keys = [c for c in callees if c is not code]
+            waiting_keys = (
+                list(waited_for)
+                if (md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for)
+                else []
+            )
+            code_ref: weakref.ref[types.CodeType] | None = (
+                clean_weakref(code) if (splicer_keys or waiting_keys) else None
+            )
+            splicer_prep: dict[int, tuple[list[ta.Any] | None, list[weakref.ref[types.CodeType]]]] = {}
+            waiting_prep: dict[int, tuple[list[ta.Any] | None, list[weakref.ref[types.CodeType]]]] = {}
 
-            def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
-                nonlocal code_ref
+            def _ensure_prepped(
+                    cmap: CodeMap[list[weakref.ref[types.CodeType]]],
+                    keys: list[types.CodeType],
+                    prep: dict[int, tuple[list[ta.Any] | None, list[weakref.ref[types.CodeType]]]],
+            ) -> None:
+                for kc in keys:
+                    kid = id(kc)
+                    if kid not in prep and cmap.get(kc) is None:
+                        prep[kid] = (cmap.prepare(kc), new_list())
+
+            def _try_add_weak(
+                    cmap: CodeMap[list[weakref.ref[types.CodeType]]],
+                    key_code: types.CodeType,
+                    prep: dict[int, tuple[list[ta.Any] | None, list[weakref.ref[types.CodeType]]]],
+            ) -> bool:
                 refs = cmap.get(key_code)
                 if refs is None:
-                    refs = new_list()
-                    cmap[key_code] = refs
+                    entry = prep.get(id(key_code))
+                    if entry is None:
+                        return False
+                    slot, refs = entry
+                    if slot is None or not cmap.try_set_prepared(key_code, refs, slot):
+                        return False
+                    prep.pop(id(key_code), None)
                 else:
                     alive = [r for r in refs if r() is not None]
                     if len(alive) != len(refs):
                         refs[:] = alive
                     for r in refs:
                         if r() is code:
-                            return
-                if code_ref is None:
-                    code_ref = clean_weakref(code)
-                refs.append(code_ref)
+                            return True
+                if code_ref is not None:
+                    refs.append(code_ref)
+                return True
 
-            with self._waiting_lock:
-                for spliced_callee in callees:
-                    if spliced_callee is not code:
-                        _add_weak(self._splicers, spliced_callee)
+            while True:
+                _ensure_prepped(self._splicers, splicer_keys, splicer_prep)
+                _ensure_prepped(self._waiting, waiting_keys, waiting_prep)
+                retry_splicers: list[types.CodeType] = []
+                retry_waiting: list[types.CodeType] = []
 
-                if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                    for callee in waited_for:
-                        callee_md = runtime.get_compiled_metadata(callee)
-                        if callee_md is not None and callee_md.get('kind') == tier.kind:
-                            wake_self = True
-                            break
+                with self._waiting_lock:
+                    for spliced_callee in splicer_keys:
+                        if not _try_add_weak(self._splicers, spliced_callee, splicer_prep):
+                            retry_splicers.append(spliced_callee)
 
-                        _add_weak(self._waiting, callee)
+                    if not retry_splicers and waiting_keys:
+                        for callee in waiting_keys:
+                            callee_md = runtime.get_compiled_metadata(callee)
+                            if callee_md is not None and callee_md.get('kind') == tier.kind:
+                                wake_self = True
+                                break
+                            if not _try_add_weak(self._waiting, callee, waiting_prep):
+                                retry_waiting.append(callee)
 
-                to_wake: list[types.CodeType] = []
-                for ref in self._waiting.pop(code) or ():
-                    if (caller := ref()) is not None:
-                        to_wake.append(caller)
-                if gained_big:
-                    for ref in self._splicers.get(code) or ():
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
+                    if not retry_splicers and not retry_waiting:
+                        to_wake: list[types.CodeType] = []
+                        for ref in self._waiting.pop(code) or ():
+                            if (caller := ref()) is not None:
+                                to_wake.append(caller)
+                        if gained_big:
+                            for ref in self._splicers.get(code) or ():
+                                if (caller := ref()) is not None and caller not in to_wake:
+                                    to_wake.append(caller)
+                        break
+
+                for kc in retry_splicers:
+                    splicer_prep[id(kc)] = (self._splicers.prepare(kc), new_list())
+                for kc in retry_waiting:
+                    waiting_prep[id(kc)] = (self._waiting.prepare(kc), new_list())
 
             if wake_self:
                 _rt.request_tier_up(code)
