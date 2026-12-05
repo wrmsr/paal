@@ -30,6 +30,7 @@ Architecture:
      `.text` patching needed!
    - `arm64`: save raw `.text` + `Arm64RelocSpec`s targeting `'__pt'` for fast load-time `Arm64Linker` patching!
 """
+import contextlib
 import ctypes
 import functools
 import struct
@@ -214,6 +215,7 @@ from .validation import GetSetCheck
 from .validation import GlobalValueCheck
 from .validation import ImmortalCheck
 from .validation import ImmutableVectorcallCheck
+from .validation import InlineKeysPreseed
 from .validation import LruCacheCheck
 from .validation import NoDictCheck
 from .validation import RecordCtorCheck
@@ -559,6 +561,7 @@ def _analyze_graph(
     pin_refs: list[ObjRef] = []
     seen_pin_refs: set[ObjRef] = set()
     obj_by_id: dict[int, object] = {}
+    cls_by_ref: dict[ObjRef, type] = {}
 
     def add_val(v: ValidationRecord) -> None:
         if v not in seen_validations:
@@ -578,6 +581,8 @@ def _analyze_graph(
 
         oid = id(obj)
         obj_by_id[oid] = obj
+        if issubclass(type(obj), type):
+            cls_by_ref.setdefault(ref, ta.cast(type, obj))
         addr_map.setdefault(oid, ObjAddrSlot(ref, addend=0, tag_or=0))
         addr_map.setdefault(oid | _OBJ.stackref_tag_refcnt,
                             ObjAddrSlot(ref, addend=0, tag_or=_OBJ.stackref_tag_refcnt))
@@ -1353,6 +1358,29 @@ def _analyze_graph(
                             raise UncacheableError('leaf_call_table_unknown_index', repr(intr.index))
 
                         addr_map.setdefault(base + idx_val * 8, HelperSlot(intr.table, addend=idx_val * 8))
+
+    # Prepend `InlineKeysPreseed` records for every inline-values class whose `_ht_cached_keys` layout is checked,
+    # so cold-boot `preload_modules` can pre-seed plain (non-dataclass) classes and trailing method-assigned attributes
+    # in exact compile-time order before `FieldPlanCheck` / `StorePlanCheck` / `DeletePlanCheck` / `UnshadowedCheck`.
+    preseeds: list[ValidationRecord] = []
+    seen_preseed_cls: set[ObjRef] = set()
+    for vrec in validations:
+        p_cref: ObjRef | None = None
+        if isinstance(vrec, FieldPlanCheck) and vrec.plan_kind in ('instance', 'own_value'):
+            p_cref = vrec.cls
+        elif isinstance(vrec, StorePlanCheck) and not vrec.slot:
+            p_cref = vrec.cls
+        elif isinstance(vrec, (DeletePlanCheck, UnshadowedCheck)):
+            p_cref = vrec.cls
+        if p_cref is not None and p_cref not in seen_preseed_cls:
+            seen_preseed_cls.add(p_cref)
+            tcls_p = cls_by_ref.get(p_cref)
+            if tcls_p is not None:
+                ikeys = _rt.type_inline_keys(tcls_p)
+                if ikeys:
+                    preseeds.append(InlineKeysPreseed(p_cref, ikeys))
+    if preseeds:
+        validations = preseeds + validations
 
     return _Analysis(
         sym=sym,
@@ -2489,9 +2517,13 @@ def _assemble_relocatable(
 
     records = _render_reloc_records(fn, n_slots)
     if worker is not None:
-        cli = worker.get() if hasattr(worker, 'get') else worker
-        il_text = _qbe_il.render(records)
-        wres = cli.run(il_text, fn.name, n_slots, arch)
+        cm = worker.lease() if hasattr(worker, 'lease') else contextlib.nullcontext(worker)
+        with cm as cli:
+            if hasattr(cli, 'run_records'):
+                wres = cli.run_records(records, fn.name, n_slots, arch)
+            else:
+                il_text = _qbe_il.render(records)
+                wres = cli.run(il_text, fn.name, n_slots, arch)
         if wres is not None:
             return wres
 

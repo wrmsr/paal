@@ -53,6 +53,7 @@ from .validation import GetSetCheck
 from .validation import GlobalValueCheck
 from .validation import ImmortalCheck
 from .validation import ImmutableVectorcallCheck
+from .validation import InlineKeysPreseed
 from .validation import LruCacheCheck
 from .validation import NoDictCheck
 from .validation import RecordCtorCheck
@@ -404,6 +405,7 @@ _DC_CLASSES: tuple[type, ...] = (
     RecordCtorCheck,
     ImmortalCheck,
     ImmutableVectorcallCheck,
+    InlineKeysPreseed,
 )
 
 _DC_TO_TAG: dict[type, int] = {cls: i for i, cls in enumerate(_DC_CLASSES)}

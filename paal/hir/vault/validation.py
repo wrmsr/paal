@@ -11,6 +11,7 @@ Any mismatch fails closed -> clean cache miss and normal JIT compilation.
 import ctypes
 import functools
 import sys
+import threading
 import types
 import typing as ta
 
@@ -39,8 +40,66 @@ from .refs import resolve_ref
 
 
 _OBJ = object_layout()
+_TYPE_LAYOUT = _rt.get_type_layout()
+_INLINE_MANAGED_HEAP = (
+    (1 << 9) | _TYPE_LAYOUT['inline_values_flag'] | _TYPE_LAYOUT['managed_dict_flag']
+)
 _IMMUTABLETYPE = 1 << 8
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+_PRESEED_LOCK = threading.Lock()
+
+
+def _maybe_preseed_inline_keys(cls: type, keys: tuple[str, ...]) -> None:
+    """
+    Pre-seed a heap type's split inline shared keys (`_ht_cached_keys`) with the exact attribute order observed at
+    compile time when the type has not been instantiated yet (or when CPython only pre-seeded a strict `__init__`
+    prefix and later methods add trailing attributes). Safe & fail-closed: skips classes defining `__del__`, skips
+    data descriptors, and never alters a diverging existing prefix (subsequent `FieldPlanCheck` / `StorePlanCheck`
+    will reject any real layout mismatch).
+    """
+
+    if not keys or (cls.__flags__ & _INLINE_MANAGED_HEAP) != _INLINE_MANAGED_HEAP:
+        return
+    cur = _rt.type_inline_keys(cls)
+    if cur is not None and len(cur) >= len(keys):
+        return
+
+    with _PRESEED_LOCK:
+        cur = _rt.type_inline_keys(cls)
+        if cur is not None:
+            if len(cur) >= len(keys) or keys[:len(cur)] != cur:
+                return
+            missing = keys[len(cur):]
+        else:
+            missing = keys
+
+        mro = cls.__mro__
+        for base in mro[:-1]:
+            btd = type.__dict__['__dict__'].__get__(base)
+            if '__del__' in btd:
+                return
+
+        to_set: list[str] = []
+        for fname in missing:
+            is_descr = False
+            for base in mro[:-1]:
+                btd = type.__dict__['__dict__'].__get__(base)
+                if fname in btd and hasattr(type(btd[fname]), '__set__'):
+                    is_descr = True
+                    break
+            if not is_descr:
+                to_set.append(fname)
+
+        if not to_set:
+            return
+
+        try:
+            inst: object = object.__new__(cls)
+            for fname in to_set:
+                object.__setattr__(inst, fname, None)
+            del inst
+        except Exception:  # noqa: BLE001, S110
+            pass
 
 
 class ValidationError(Exception):
@@ -69,6 +128,14 @@ class TypeCheck(ValidationRecord):
 
     cls: ObjRef
     require_immutable: bool = False
+
+
+@dc.dataclass(frozen=True, slots=True)
+class InlineKeysPreseed(ValidationRecord):
+    """Pre-seed an uninstantiated heap type's `_ht_cached_keys` before `FieldPlanCheck` / `StorePlanCheck`."""
+
+    cls: ObjRef
+    keys: tuple[str, ...]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -390,6 +457,12 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'type_version is 0 for {tcls}')
         if rec.require_immutable and not (tcls.__flags__ & _IMMUTABLETYPE):
             raise ValidationError(f'type {tcls} is no longer immutable')
+        return
+
+    if isinstance(rec, InlineKeysPreseed):
+        cls = resolve_ref(rec.cls, ctx)
+        if issubclass(type(cls), type):
+            _maybe_preseed_inline_keys(ta.cast(type, cls), rec.keys)
         return
 
     if isinstance(rec, FieldPlanCheck):

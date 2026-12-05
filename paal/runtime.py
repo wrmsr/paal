@@ -275,10 +275,24 @@ class JitRuntime:
     def _live_thread_count_locked(self) -> int:
         return len(self._threads) + sum(1 for r in self._runners if r.alive)
 
-    def _refresh_st_head_if_idle(self) -> None:
+    def _refresh_st_head_if_idle(self) -> bool:
         with self._lock:
             if self._threads and not self._stop_event.is_set() and self._busy == 0:
-                _rt.refresh_st_head(self._live_thread_count_locked())
+                return _rt.refresh_st_head(self._live_thread_count_locked())
+            return True
+
+    def refresh_st_head(self, *, retries: int = 10) -> bool:
+        """
+        Re-snapshot the single-threaded fast-path head after temporary helper threads (e.g. parallel vault preload)
+        have joined. Retries briefly while CPython's `PyThreadState_DeleteCurrent()` finishes unlinking exited threads.
+        """
+
+        for i in range(max(1, retries)):
+            if self._refresh_st_head_if_idle():
+                return True
+            if i + 1 < retries:
+                time.sleep(0.001 * (i + 1))
+        return False
 
     @ta.overload
     def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
@@ -368,8 +382,9 @@ class JitRuntime:
                     if need_st_refresh and (idle - st_refresh_at) in (2, 5, 10, 20, 40):
                         # `thread.join()` returns once Python's `_tstate_lock` is released, which can race slightly
                         # ahead of CPython's `PyThreadState_DeleteCurrent()` unlinking `interp->threads.head`.
-                        self._refresh_st_head_if_idle()
-                        if idle - st_refresh_at >= 40:
+                        if self._refresh_st_head_if_idle() and idle - st_refresh_at >= 5:
+                            need_st_refresh = False
+                        elif idle - st_refresh_at >= 40:
                             need_st_refresh = False
                     stop.wait(_IDLE_POLL_S if idle < _IDLE_SETTLED_AFTER else _IDLE_SETTLED_POLL_S)
                     continue
@@ -400,7 +415,9 @@ class JitRuntime:
                         if self._busy == 0:
                             _rt.set_workers_busy(False)
                             if self._threads and not self._stop_event.is_set():
-                                _rt.refresh_st_head(self._live_thread_count_locked())
+                                if not _rt.refresh_st_head(self._live_thread_count_locked()):
+                                    need_st_refresh = True
+                                    st_refresh_at = 0
         finally:
             _WORKER_TLS.in_worker = False
             _WORKER_TLS.scratch = None

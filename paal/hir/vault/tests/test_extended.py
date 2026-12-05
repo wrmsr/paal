@@ -626,3 +626,213 @@ def test_reloc_worker_bit_identical_amd64_and_arm64() -> None:
         assert tr['stats']['saved'] >= 15
         assert rl['stats']['hits'] >= 15
         assert rl['stats']['load_failures'] == 0
+
+
+def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
+    """
+    Verify:
+      1. `InlineKeysPreseed` pre-seeds uninstantiated plain subclasses (`ht_cached_keys is None`) AND extends
+         classes with trailing attributes set outside `__init__` (`ht_cached_keys` strict prefix), while refusing
+         classes with `__del__` and failing closed on diverging prefixes.
+      2. `preload_modules(..., workers=4)` restores `paal_st_head == interp_threads_head` upon return and hydrates
+         saved `ProfileStore` on preloaded artifacts.
+      3. `RelocWorkerPool.lease()` reuses subprocesses across distinct threads (never leaking 1 worker per thread).
+    """
+
+    import builtins
+    import threading
+
+    from ...profiling.profile import EmptyProfile
+    from ...runtime.compiling import Inputs
+    from ...runtime.tiers import OPTIMIZING
+    from ..reloc import compile_relocatable
+    from ..worker import create_worker_pool
+    from . import _fixtures
+
+    # Part A: RelocWorkerPool.lease() across 6 sequential threads spawns only 1 subprocess (not 6!).
+    api.install(engine='hir', threshold=10**9, compile_workers=0)
+    pool = create_worker_pool()
+    try:
+        made = Inputs(tier=OPTIMIZING, profile=EmptyProfile(), dicts=(_fixtures.__dict__, builtins.__dict__))
+        tgt = Target('amd64', 'linux')
+        ref = compile_relocatable(
+            _fixtures.fn_arith_and_float.__code__, made, target=tgt, direct_entries=True, use_deps=False,
+        )
+
+        def run_in_fresh_thread() -> bytes:
+            a = compile_relocatable(
+                _fixtures.fn_arith_and_float.__code__,
+                made,
+                target=tgt,
+                direct_entries=True,
+                use_deps=False,
+                reloc_worker=pool,
+            )
+            return a.text_bytes
+
+        for _ in range(4):
+            res_holder: list[bytes] = []
+            th = threading.Thread(target=lambda: res_holder.append(run_in_fresh_thread()))
+            th.start()
+            th.join()
+            assert res_holder == [ref.text_bytes]
+        assert len(pool._clients) == 1, f'expected 1 leased worker across 4 threads, got {len(pool._clients)}'
+    finally:
+        pool.close_all()
+        api.shutdown()
+
+    # Part B: Cross-process InlineKeysPreseed (plain inherited subclass + trailing attr + __del__ safety + shift)
+    # plus `paal_st_head` preservation after `preload_modules(..., workers=4)` and hydrated `md['profile']`.
+    mod_src = textwrap.dedent("""
+        class BasePlain:
+            def __init__(self, x: int) -> None:
+                self.x = x
+
+        class SubPlain(BasePlain):
+            def read(self) -> int:
+                return self.x + 10
+
+        class TrailingAttr:
+            def __init__(self, a: int) -> None:
+                self.a = a
+
+            def setup_and_read(self, extra: int) -> int:
+                self._ctx = extra
+                return self.a + self._ctx
+
+        DEL_CALLS = 0
+
+        class WithDel:
+            def __init__(self, v: int) -> None:
+                self.v = v
+
+            def __del__(self) -> None:
+                global DEL_CALLS
+                DEL_CALLS += 1
+
+            def read(self) -> int:
+                return self.v * 2
+
+        def drive_sub(o: SubPlain) -> int:
+            return o.read()
+
+        def drive_trailing(o: TrailingAttr, extra: int) -> int:
+            return o.setup_and_read(extra)
+
+        def drive_del(o: WithDel) -> int:
+            return o.read()
+
+        # Pad module to >= 64 code objects so `preload_modules(..., workers=4)` exercises its `ThreadPoolExecutor` path!
+        for _i in range(64):
+            exec(f'def _pad_{_i}(x: int) -> int: return x + {_i}')
+    """)
+
+    runner = textwrap.dedent("""
+        import ctypes, json, sys, time
+        import paal, paal.runtime
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import ik_mod
+
+        if phase == 'reload_shift':
+            # Force a diverging attribute order BEFORE preload so InlineKeysPreseed fails closed!
+            dummy = ik_mod.SubPlain.__new__(ik_mod.SubPlain)
+            object.__setattr__(dummy, 'other_first', 1)
+            object.__setattr__(dummy, 'x', 2)
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'), use_profiles=True)
+        eng = register_engine(cfg, name='hir-ik-test')
+        paal.install(engine='hir-ik-test', threshold=2, compile_workers=2, direct_entries=True)
+        try:
+            if phase == 'train':
+                s = ik_mod.SubPlain(5)
+                t = ik_mod.TrailingAttr(7)
+                w = ik_mod.WithDel(9)
+                for _ in range(8):
+                    for _ in range(12):
+                        assert ik_mod.drive_sub(s) == 15
+                        assert ik_mod.drive_trailing(t, 3) == 10
+                        assert ik_mod.drive_del(w) == 18
+                    dl = time.perf_counter() + 20.0 * float(__import__('os').environ.get('A64_PATIENCE', '1.0'))
+                    while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
+                        time.sleep(0.01)
+                print('JSON_RESULT:' + json.dumps({
+                    'saved': eng.stats.saved,
+                    'errors': eng._cache_errors,
+                }))
+            else:
+                sub_keys_before = _rt.type_inline_keys(ik_mod.SubPlain)
+                tr_keys_before = _rt.type_inline_keys(ik_mod.TrailingAttr)
+                del_calls_before = ik_mod.DEL_CALLS
+                preload = preload_modules(eng, ('ik_mod',), workers=4, warm_dataclasses=True)
+                ll = _rt.get_ll_layout()
+                ih = ctypes.c_uint64.from_address(ll['interp_threads_head_addr']).value
+                sh = ctypes.c_uint64.from_address(ll['st_head_addr']).value
+                md_sub = paal.get_compiled_metadata(ik_mod.drive_sub.__code__) or {}
+                md_tr = paal.get_compiled_metadata(ik_mod.drive_trailing.__code__) or {}
+                md_del = paal.get_compiled_metadata(ik_mod.drive_del.__code__) or {}
+                del_calls_after_preload = ik_mod.DEL_CALLS
+                prof_sub = md_sub.get('profile')
+                prof_nonempty = bool(
+                    prof_sub is not None and
+                    any(prof_sub.offsets(k) for k in ('operand_types', 'receivers', 'callees', 'executions'))
+                )
+                # Execute loaded functions to verify exact behavior!
+                assert ik_mod.drive_sub(ik_mod.SubPlain(5)) == 15
+                assert ik_mod.drive_trailing(ik_mod.TrailingAttr(7), 3) == 10
+                assert ik_mod.drive_del(ik_mod.WithDel(9)) == 18
+                print('JSON_RESULT:' + json.dumps({
+                    'sub_keys_before': list(sub_keys_before) if sub_keys_before else None,
+                    'tr_keys_before': list(tr_keys_before) if tr_keys_before else None,
+                    'sub_preloaded': bool(md_sub.get('from_disk_cache')),
+                    'tr_preloaded': bool(md_tr.get('from_disk_cache')),
+                    'del_preloaded': bool(md_del.get('from_disk_cache')),
+                    'del_calls_during_preload': del_calls_after_preload - del_calls_before,
+                    'st_head_ok': ih == sh and sh != 0,
+                    'prof_nonempty': prof_nonempty,
+                    'preload': preload,
+                    'errors': eng._cache_errors,
+                }))
+        finally:
+            eng.close()
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = os.path.join(d, 'mods')
+        cache_dir = os.path.join(d, 'cache')
+        os.makedirs(mod_dir, exist_ok=True)
+        with open(os.path.join(mod_dir, 'ik_mod.py'), 'w') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors']
+        assert tr['saved'] >= 3
+
+        rl = run('reload')
+        assert not rl['errors']
+        assert rl['sub_keys_before'] is None
+        assert rl['sub_preloaded'] is True
+        assert rl['tr_preloaded'] is True
+        assert rl['del_calls_during_preload'] == 0
+        assert rl['st_head_ok'] is True
+        assert rl['prof_nonempty'] is True
+
+        sh = run('reload_shift')
+        assert not sh['errors']
+        # Diverging inline key order on SubPlain must fail closed!
+        assert sh['sub_preloaded'] is False
+        assert sh['tr_preloaded'] is True

@@ -486,6 +486,8 @@ class Lifter(Lifting):
         self._despecialized = frozenset(despecialize)
         self._big_ints = frozenset(big_ints)
         self._managed_dict = frozenset(managed_dict)
+        self._callee_despecialized: frozenset[int] = frozenset()
+        self._callee_managed_dict: frozenset[int] = frozenset()
 
         # The code is compiled for `dicts` and for no others: its entry asks that the frame runs with that very
         # pair (the lowering's check, docs/76), so what a global is *in those dicts* is what it is for the frame.
@@ -616,6 +618,22 @@ class Lifter(Lifting):
         self._big_ints = value
 
     @property
+    def callee_despecialized(self) -> frozenset[int]:
+        return self._callee_despecialized
+
+    @callee_despecialized.setter
+    def callee_despecialized(self, value: frozenset[int]) -> None:
+        self._callee_despecialized = value
+
+    @property
+    def callee_managed_dict(self) -> frozenset[int]:
+        return self._callee_managed_dict
+
+    @callee_managed_dict.setter
+    def callee_managed_dict(self, value: frozenset[int]) -> None:
+        self._callee_managed_dict = value
+
+    @property
     def inline(self) -> Inline | None:
         return self._inline
 
@@ -691,7 +709,7 @@ class Lifter(Lifting):
             if instr.offset in self._managed_dict:
                 return True
 
-        elif self._inline.call_state.instr.offset in self._managed_dict:
+        elif self._inline.call_state.instr.offset in self._managed_dict or instr.offset in self._callee_managed_dict:
             return True
 
         return _rt.type_keys_overflowed(cls)
@@ -3111,7 +3129,11 @@ class Lifter(Lifting):
 
             if (
                     cond in ('eq', 'ne') and not self._observed and self._speculates and
-                    (self._inline is not None or instr.offset not in self._despecialized) and
+                    (
+                        instr.offset not in self._callee_despecialized
+                        if self._inline is not None
+                        else instr.offset not in self._despecialized
+                    ) and
                     left.value.rep is Rep.REF and left.local is None and
                     right.value.rep is Rep.REF and right.local is None and
                     not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
@@ -3276,6 +3298,17 @@ class Lifter(Lifting):
                 return
 
             self._as_itself(instr)
+
+        elif self._inline is not None and instr.offset in self._callee_despecialized and name in _SPECULATED:
+            # Propagate callee storm despecialization into spliced bodies: keep direct non-speculative calls when
+            # possible, else abort splicing so the caller invokes the callee's own compiled code with Generic fallback.
+            if name == 'CALL' and self._calls.call(instr, speculate=False):
+                return
+
+            if name == 'CALL_KW' and self._calls.call_kw(instr):
+                return
+
+            raise NotInlinedError('callee site despecialized')
 
         elif name == 'LOAD_FAST_BORROW':
             self._load_fast(arg, borrow=True, instr=instr)
@@ -3720,13 +3753,21 @@ class Lifter(Lifting):
         if (
                 opname in ('BUILD_LIST', 'BUILD_MAP') and n == 0 and len(st.stack) >= 1 and
                 not self._observed and self._speculates and self._recorder is None and
-                (self._inline is not None or instr.offset not in self._despecialized)
+                (
+                    instr.offset not in self._callee_despecialized
+                    if self._inline is not None
+                    else instr.offset not in self._despecialized
+                )
         ):
             nxt = self.next_in_block(instr)
             if (
                     nxt is not None and nxt.opinfo.name == 'COMPARE_OP' and
                     (cmp_cond := _COMPARE.get(nxt.oparg >> 5)) in ('eq', 'ne') and
-                    (self._inline is not None or nxt.offset not in self._despecialized)
+                    (
+                        nxt.offset not in self._callee_despecialized
+                        if self._inline is not None
+                        else nxt.offset not in self._despecialized
+                    )
             ):
                 lhs = st.stack[-1]
                 if (
@@ -5005,7 +5046,7 @@ class Lifter(Lifting):
     ) -> int | None:
         if self._recorder is not None or self._observed:
             return None
-        if not in_inline and last.offset in self._despecialized:
+        if last.offset in (self._callee_despecialized if in_inline else self._despecialized):
             return None
         counts = self._profile.read(Branches, last.offset)
         if counts is None:

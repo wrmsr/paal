@@ -267,6 +267,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PySequence_Tuple': (ptr, (ptr,)),
     'PyNumber_Add': (ptr, (ptr, ptr)),
     'PyNumber_InPlaceAdd': (ptr, (ptr, ptr)),
+    'PyNumber_InPlaceOr': (ptr, (ptr, ptr)),
     'PyObject_RichCompareBool': (i32, (ptr, ptr, i32)),
     'PyMapping_GetOptionalItem': (i32, (ptr, ptr, ptr)),
     'PyObject_GetBuffer': (i32, (ptr, ptr, i32)),

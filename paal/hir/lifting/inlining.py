@@ -948,6 +948,8 @@ class Inliner:
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         )
         outer_big_ints = self._lf.big_ints
+        outer_callee_despec = self._lf.callee_despecialized
+        outer_callee_md = self._lf.callee_managed_dict
         outer_inline = self._lf.inline
         start = self._lf.cur
         mark, pins, blocks_mark = len(start.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
@@ -986,6 +988,8 @@ class Inliner:
             self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
             self._lf.profile = profile if profile is not None else EmptyProfile()
             self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+            self._lf.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
+            self._lf.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
             self._lf.calls = CallRules(self._lf, NO_CALL_PLANS)
             self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
             self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
@@ -1012,6 +1016,8 @@ class Inliner:
                 self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
             ) = outer
             self._lf.big_ints = outer_big_ints
+            self._lf.callee_despecialized = outer_callee_despec
+            self._lf.callee_managed_dict = outer_callee_md
             return False
 
         (
@@ -1019,6 +1025,8 @@ class Inliner:
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         ) = outer
         self._lf.big_ints = outer_big_ints
+        self._lf.callee_despecialized = outer_callee_despec
+        self._lf.callee_managed_dict = outer_callee_md
         self._lf.graph.pins.append(code)
 
         ends: list[tuple[Block, State]] = []
@@ -1296,6 +1304,8 @@ class Inliner:
                 self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
             )
             outer_big_ints = self._lf.big_ints
+            outer_callee_despec = self._lf.callee_despecialized
+            outer_callee_md = self._lf.callee_managed_dict
             start_blk = self._lf.cur
             mark, pins, blocks_mark = len(start_blk.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
             taken_mark = set(self._lf.taken)
@@ -1417,6 +1427,8 @@ class Inliner:
                 self._lf.state, self._lf.code, self._lf.inline = inner_init, gen_code, ctx
                 self._lf.profile = profile if profile is not None else EmptyProfile()
                 self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+                self._lf.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
+                self._lf.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
                 self._lf.calls = CallRules(self._lf, NO_CALL_PLANS)
                 self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
                 self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
@@ -1747,6 +1759,8 @@ class Inliner:
                     self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
                 ) = outer
                 self._lf.big_ints = outer_big_ints
+                self._lf.callee_despecialized = outer_callee_despec
+                self._lf.callee_managed_dict = outer_callee_md
                 raise
 
             except (NotInlinedError, HirUnsupportedError):
@@ -1762,6 +1776,8 @@ class Inliner:
                     self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
                 ) = outer
                 self._lf.big_ints = outer_big_ints
+                self._lf.callee_despecialized = outer_callee_despec
+                self._lf.callee_managed_dict = outer_callee_md
                 return False
 
             (
@@ -1769,6 +1785,8 @@ class Inliner:
                 self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
             ) = outer
             self._lf.big_ints = outer_big_ints
+            self._lf.callee_despecialized = outer_callee_despec
+            self._lf.callee_managed_dict = outer_callee_md
             self._lf.graph.pins.append(gen_code)
             if branch_targets is not None:
                 ex_lbl_t, short_lbl_t = branch_targets
@@ -2545,6 +2563,8 @@ class Inliner:
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         )
         outer_big_ints = self._lf.big_ints
+        outer_callee_despec = self._lf.callee_despecialized
+        outer_callee_md = self._lf.callee_managed_dict
         outer_inline = self._lf.inline
         start = self._lf.cur
         mark, pins, blocks_mark = len(start.ops), len(self._lf.graph.pins), len(self._lf.graph.blocks)
@@ -2744,6 +2764,8 @@ class Inliner:
             self._lf.state, self._lf.code, self._lf.inline = inner, code, ctx
             self._lf.profile = profile if profile is not None else EmptyProfile()
             self._lf.big_ints = profile.big_int_sites() if profile is not None else frozenset()
+            self._lf.callee_despecialized = profile.despecialized_sites() if profile is not None else frozenset()
+            self._lf.callee_managed_dict = profile.managed_dict_sites() if profile is not None else frozenset()
             self._lf.calls = CallRules(self._lf, callee_calls)
             self._lf.ordered = sorted(decoded.instrs, key=lambda i: i.offset)
             self._lf.at = {i.offset: n for n, i in enumerate(self._lf.ordered)}
@@ -2866,6 +2888,8 @@ class Inliner:
                 self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
             ) = outer
             self._lf.big_ints = outer_big_ints
+            self._lf.callee_despecialized = outer_callee_despec
+            self._lf.callee_managed_dict = outer_callee_md
             return False
 
         (
@@ -2873,6 +2897,8 @@ class Inliner:
             self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
         ) = outer
         self._lf.big_ints = outer_big_ints
+        self._lf.callee_despecialized = outer_callee_despec
+        self._lf.callee_managed_dict = outer_callee_md
         self._lf.graph.pins += [func, code, *callee_kept]
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
         if resumed_at is not None and not self._resumes_at(resumed_at):

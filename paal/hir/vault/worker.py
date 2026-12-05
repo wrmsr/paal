@@ -11,6 +11,7 @@ Mirrors `paal.mir.textstage.WorkerTextStage`, keeping zero edits to `paal/`:
 """
 import _signal  # type: ignore[import-not-found]
 import atexit
+import contextlib
 import io
 import os
 import pickle
@@ -24,8 +25,10 @@ from ...asm.arches import Arch
 from ...asm.bits import align_up
 from ...asm.linking import Amd64Linker
 from ...asm.linking import link_module
+from ...asm.modules import Module
 from ...asm.sections import SectionKind
 from ...qbe import driver as _qbe_driver
+from ...qbe import il as _qbe_il
 from ...qbe import util as _qbe_util
 from ...qbe.asmemit import AsmOut
 from .artifact import Arm64RelocSpec
@@ -75,27 +78,12 @@ def _read_msg(f: ta.BinaryIO) -> object:
     return pickle.loads(payload)  # noqa: S301  (our own subprocess, our own private pipe)
 
 
-def assemble_il_text_relocatable(
-        il_text: str,
+def _finish_reloc_module(
+        mod: Module,
         fn_name: str,
         n_slots: int,
         arch: str,
 ) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
-    """
-    Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
-    `(text_bytes, pt_offset, arm64_reloc_tuples)`.
-    """
-
-    ctx = _qbe_util.Context()
-    _qbe_util.set_target(ctx, _make_qbe_target(arch))
-    ctx.options['ssa_input'] = True
-    ctx.options['comments'] = False
-    ctx.options['textonly'] = True
-    ctx.options['trusted_ir'] = True
-    out = AsmOut(_ASM_ARCHES[arch])
-    _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
-    mod = out.finish(ctx)
-
     sections = {s.kind: s for s in mod.sections}
     text_sec = sections.get(SectionKind.TEXT)
     if text_sec is None:
@@ -130,6 +118,50 @@ def assemble_il_text_relocatable(
     raise ValueError(f'unsupported_arch:{arch}')
 
 
+def assemble_records_relocatable(
+        records: ta.Sequence[_qbe_il.Record],
+        fn_name: str,
+        n_slots: int,
+        arch: str,
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+    """
+    Build QBE IR directly from binary IL records + `.rodata` `$__pt`, compile through QBE+ASM, and return
+    `(text_bytes, pt_offset, arm64_reloc_tuples)` without text rendering or reparsing.
+    """
+
+    ctx = _qbe_util.Context()
+    _qbe_util.set_target(ctx, _make_qbe_target(arch))
+    ctx.options['ssa_input'] = True
+    ctx.options['comments'] = False
+    ctx.options['textonly'] = True
+    ctx.options['trusted_ir'] = True
+    out = AsmOut(_ASM_ARCHES[arch])
+    _qbe_driver.Driver(ctx, None, asm=out).build(records, '<paal-cache>')
+    return _finish_reloc_module(out.finish(ctx), fn_name, n_slots, arch)
+
+
+def assemble_il_text_relocatable(
+        il_text: str,
+        fn_name: str,
+        n_slots: int,
+        arch: str,
+) -> tuple[bytes, int, tuple[tuple[int, int, int], ...]]:
+    """
+    Parse QBE IL text + `.rodata` `$__pt`, compile through QBE+ASM, and return
+    `(text_bytes, pt_offset, arm64_reloc_tuples)`.
+    """
+
+    ctx = _qbe_util.Context()
+    _qbe_util.set_target(ctx, _make_qbe_target(arch))
+    ctx.options['ssa_input'] = True
+    ctx.options['comments'] = False
+    ctx.options['textonly'] = True
+    ctx.options['trusted_ir'] = True
+    out = AsmOut(_ASM_ARCHES[arch])
+    _qbe_driver.Driver(ctx, None, asm=out).parse(io.StringIO(il_text), '<paal-cache>')
+    return _finish_reloc_module(out.finish(ctx), fn_name, n_slots, arch)
+
+
 class RelocWorkerClient:
     """Persistent subprocess client for one compile thread (mirroring `WorkerTextStage`)."""
 
@@ -159,23 +191,12 @@ class RelocWorkerClient:
             env=env,
         )
 
-    def run(
-            self,
-            il_text: str,
-            fn_name: str,
-            n_slots: int,
-            arch: str,
-    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
-        """
-        Send `(il_text, fn_name, n_slots, arch)` to the worker subprocess.
-        Returns `None` if the worker pipe failed (caller should fall back in-process).
-        """
-
+    def _exchange(self, msg: object) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
         try:
             if self._proc is None or self._proc.poll() is not None:
                 self._proc = self._start()
             proc = self._proc
-            _write_msg(ta.cast(ta.BinaryIO, proc.stdin), (il_text, fn_name, n_slots, arch))
+            _write_msg(ta.cast(ta.BinaryIO, proc.stdin), msg)
             reply = _read_msg(ta.cast(ta.BinaryIO, proc.stdout))
         except (OSError, EOFError, pickle.PickleError):
             self.fallbacks += 1
@@ -193,6 +214,34 @@ class RelocWorkerClient:
         text_bytes, pt_off, reloc_tuples = reply[1], reply[2], reply[3]
         return text_bytes, pt_off, tuple(Arm64RelocSpec(o, k, a) for o, k, a in reloc_tuples)
 
+    def run(
+            self,
+            il_text: str,
+            fn_name: str,
+            n_slots: int,
+            arch: str,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+        """
+        Send `(il_text, fn_name, n_slots, arch)` to the worker subprocess.
+        Returns `None` if the worker pipe failed (caller should fall back in-process).
+        """
+
+        return self._exchange((il_text, fn_name, n_slots, arch))
+
+    def run_records(
+            self,
+            records: ta.Sequence[_qbe_il.Record],
+            fn_name: str,
+            n_slots: int,
+            arch: str,
+    ) -> tuple[bytes, int, tuple[Arm64RelocSpec, ...]] | None:
+        """
+        Send binary QBE IL `records` directly to the worker subprocess (skipping text render/reparse).
+        Returns `None` if the worker pipe failed (caller should fall back in-process).
+        """
+
+        return self._exchange(('records', records, fn_name, n_slots, arch))
+
     def close(self) -> None:
         proc, self._proc = self._proc, None
         if proc is None:
@@ -208,30 +257,65 @@ class RelocWorkerClient:
 
 
 class RelocWorkerPool:
-    """Thread-local pool of `RelocWorkerClient`s with guaranteed process-exit cleanup."""
+    """
+    Reusable checkout pool of `RelocWorkerClient`s with guaranteed process-exit cleanup.
+
+    Unlike `threading.local()`, a lease/free-list pool reuses idle worker subprocesses across ephemeral `ScratchRunner`
+    threads so at most `N` (peak concurrency) subprocesses are ever spawned instead of leaking one per scratch thread.
+    """
 
     def __init__(self, *, preload_cache_dir: str | None = None) -> None:
         super().__init__()
 
         self._preload_cache_dir = preload_cache_dir
-        self._local = threading.local()
         self._lock = threading.Lock()
         self._clients: list[RelocWorkerClient] = []
+        self._idle: list[RelocWorkerClient] = []
+        self._closed = False
+
+    @contextlib.contextmanager
+    def lease(self) -> ta.Iterator[RelocWorkerClient]:
+        with self._lock:
+            if self._idle:
+                cli = self._idle.pop()
+            else:
+                cli = RelocWorkerClient(preload_cache_dir=self._preload_cache_dir)
+                self._clients.append(cli)
+        try:
+            yield cli
+        finally:
+            close_now = False
+            with self._lock:
+                if self._closed:
+                    close_now = True
+                else:
+                    self._idle.append(cli)
+            if close_now:
+                cli.close()
 
     def get(self) -> RelocWorkerClient:
-        cli = getattr(self._local, 'client', None)
-        if cli is None:
+        with self._lock:
+            if self._idle:
+                return self._idle[-1]
+            if self._clients:
+                return self._clients[0]
             cli = RelocWorkerClient(preload_cache_dir=self._preload_cache_dir)
-            self._local.client = cli
-            with self._lock:
-                self._clients.append(cli)
-
-        return cli
+            self._clients.append(cli)
+            self._idle.append(cli)
+            return cli
 
     def close_all(self) -> None:
         with self._lock:
+            self._closed = True
             clients = list(self._clients)
             self._clients.clear()
+            self._idle.clear()
+
+        with _POOLS_LOCK:
+            try:
+                _ACTIVE_POOLS.remove(self)
+            except ValueError:
+                pass
 
         for cli in clients:
             cli.close()
@@ -268,9 +352,12 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
     installed_jit = False
     if preload_cache_dir and os.path.isdir(preload_cache_dir):
         try:
-            # FIXME
             import paal  # noqa: PLC0415
-            import paal.qbe.parse  # noqa: F401, PLC0415
+            import paal.qbe.amd64.isel  # noqa: F401, PLC0415
+            import paal.qbe.amd64.targ  # noqa: F401, PLC0415
+            import paal.qbe.arm64.isel  # noqa: F401, PLC0415
+            import paal.qbe.arm64.targ  # noqa: F401, PLC0415
+            import paal.qbe.build  # noqa: F401, PLC0415
 
             from .engine import CacheConfig  # noqa: PLC0415
             from .engine import preload_modules  # noqa: PLC0415
@@ -293,8 +380,14 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
                 break
 
             try:
-                il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
-                text_bytes, pt_off, relocs = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
+                if isinstance(req, tuple) and len(req) == 5 and req[0] == 'records':
+                    _, records, fn_name, n_slots, arch = ta.cast(
+                        'tuple[str, ta.Sequence[_qbe_il.Record], str, int, str]', req,
+                    )
+                    text_bytes, pt_off, relocs = assemble_records_relocatable(records, fn_name, n_slots, arch)
+                else:
+                    il_text, fn_name, n_slots, arch = ta.cast('tuple[str, str, int, str]', req)
+                    text_bytes, pt_off, relocs = assemble_il_text_relocatable(il_text, fn_name, n_slots, arch)
                 _write_msg(stdout, ('ok', text_bytes, pt_off, relocs))
             except Exception as e:  # noqa: BLE001
                 _write_msg(stdout, ('error', f'{type(e).__name__}: {e}'))

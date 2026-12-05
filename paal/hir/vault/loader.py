@@ -260,6 +260,7 @@ def _alloc_runtime_parts(
 
     body_cells: GlobalCacheCells | None = None
     if body_cell_specs:
+        _rt.global_watch_available()
         body_cells = GlobalCacheCells(
             range(len(body_cell_specs)),
             alloc=_rt.global_cells_alloc,
@@ -535,6 +536,8 @@ def materialize_artifact(
             'profile': store,
             'callee_profiles': {},
             'callee_big_ints': {},
+            'callee_despecialized': {},
+            'callee_managed_dict': {},
             'site_plans': None,
             'frame_guards': hm.frame_guards,
             'site_leaves': hm.site_leaves,

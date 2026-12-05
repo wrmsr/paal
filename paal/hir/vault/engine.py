@@ -22,7 +22,6 @@ Modes & lifecycle:
    collect their live `types.CodeType` objects (functions, methods, properties — zero imports, zero heap scans!),
    and immediately validate + materialize + attach every cached artifact BEFORE the first compilation request!
 """
-import concurrent.futures as cf
 import functools
 import sys
 import threading
@@ -236,6 +235,7 @@ class CachingHirEngine(HirEngine):
                 v.variant.arch != tgt.arch,
                 v.variant.entry_mode != live_mode,
                 v.variant.direct_entries != want_de,
+                v.hir_meta.held_back,
                 v.variant.observed,
             ),
         )
@@ -265,6 +265,20 @@ class CachingHirEngine(HirEngine):
                 continue
 
             md = loaded.metadata
+            if self.config.use_profiles:
+                raw_prof = self.store.load_profile_bytes(key)
+                if raw_prof is not None:
+                    from .profiles import deserialize_profile  # noqa: PLC0415
+
+                    hydrated = deserialize_profile(
+                        raw_prof,
+                        code,
+                        own_globals=own_g,
+                        own_builtins=own_b,
+                        verify_epoch=(self.config.epoch is None),
+                    )
+                    if hydrated is not None:
+                        md['profile'] = hydrated
             md['counts_at_compile'] = {}
             md['compile_seconds'] = time.perf_counter() - t0
 
@@ -438,6 +452,8 @@ class CachingHirEngine(HirEngine):
             s_profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
             s_callees: dict[types.CodeType, ProfileStore] = {}
             s_callee_big: dict[types.CodeType, tuple[int, ...]] = {}
+            s_callee_despec: dict[types.CodeType, tuple[int, ...]] = {}
+            s_callee_md: dict[types.CodeType, tuple[int, ...]] = {}
             s_waited: set[types.CodeType] = set()
 
             def spliced_profile(callee: types.CodeType) -> ta.Any:
@@ -452,7 +468,22 @@ class CachingHirEngine(HirEngine):
                 c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
                 if c_big:
                     s_callee_big[callee] = tuple(sorted(c_big))
-                return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
+                c_reprof = (
+                    frozenset(off for off, _ in cmd.get('reprofile_sites', ())) if cmd is not None else frozenset()
+                )
+                c_despec = (frozenset(cmd.get('despecialized', ())) - c_reprof) if cmd is not None else frozenset()
+                if c_despec:
+                    s_callee_despec[callee] = tuple(sorted(c_despec))
+                c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
+                if c_md:
+                    s_callee_md[callee] = tuple(sorted(c_md))
+                return RecordedProfile(
+                    theirs,
+                    resolve_code=runtime.resolve_code,
+                    big_ints=c_big,
+                    despecialized=c_despec,
+                    managed_dict=c_md,
+                )
 
             try:
                 s_site_plans = plan_sites(
@@ -487,7 +518,7 @@ class CachingHirEngine(HirEngine):
                 )
                 if epoch_override is not None:
                     artifact = dc.replace(artifact, epoch=epoch_override)
-                return 'ok', (artifact, s_site_plans, s_callees, s_callee_big, s_waited)
+                return 'ok', (artifact, s_site_plans, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited)
             except UncacheableError as e:
                 return 'uncacheable', e.reason
             except Exception as e:  # noqa: BLE001
@@ -507,7 +538,7 @@ class CachingHirEngine(HirEngine):
                     return status, (en, tb)
                 return status, payload
 
-            artifact, s_site_plans, s_callees, s_callee_big, s_waited = payload
+            artifact, s_site_plans, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited = payload
             try:
                 loaded = materialize_artifact(
                     artifact,
@@ -526,7 +557,12 @@ class CachingHirEngine(HirEngine):
             elapsed_local = time.perf_counter() - t0
             saved_ok = False
             save_dt = 0.0
-            if not artifact.hir_meta.held_back and elapsed_local >= self.config.min_compile_seconds:
+            should_save = elapsed_local >= self.config.min_compile_seconds
+            if should_save and artifact.hir_meta.held_back:
+                existing = self.store.load_variants(artifact.code_digest.hex())
+                if any(v.variant == artifact.variant and not v.hir_meta.held_back for v in existing):
+                    should_save = False
+            if should_save:
                 ts = time.perf_counter()
                 self.store.save_artifact(artifact)
                 save_dt = time.perf_counter() - ts
@@ -539,6 +575,8 @@ class CachingHirEngine(HirEngine):
                 clone_clean(s_site_plans),
                 dict(s_callees),
                 {k: tuple(v) for k, v in s_callee_big.items()},
+                {k: tuple(v) for k, v in s_callee_despec.items()},
+                {k: tuple(v) for k, v in s_callee_md.items()},
                 set(s_waited),
                 elapsed_local,
                 saved_ok,
@@ -564,7 +602,10 @@ class CachingHirEngine(HirEngine):
                 self._cache_errors.append((code.co_qualname, tb_str))
             return False
 
-        loaded_mem, md, site_plans, callees, callee_big_ints, waited_for, elapsed, saved_ok, save_dt = payload
+        (
+            loaded_mem, md, site_plans, callees, callee_big_ints, callee_despecialized, callee_managed_dict,
+            waited_for, elapsed, saved_ok, save_dt,
+        ) = payload
 
         if saved_ok:
             with self._stats_lock:
@@ -579,6 +620,8 @@ class CachingHirEngine(HirEngine):
         md['compile_seconds'] = elapsed
         md['callee_profiles'] = callees or {}
         md['callee_big_ints'] = callee_big_ints or {}
+        md['callee_despecialized'] = callee_despecialized or {}
+        md['callee_managed_dict'] = callee_managed_dict or {}
         md['site_plans'] = site_plans
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
@@ -595,10 +638,18 @@ class CachingHirEngine(HirEngine):
         again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
         watched = runtime.runs_under_monitoring(code)
         _rt.attach_code(code, loaded_mem, 0, md, again, watched)
-        landed = _rt.get_code_state(code)
-        md['deopts_at_compile'] = landed['deopts']
-        md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
-        md['native_calls_at_compile'] = landed['native_calls']
+        if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
+            md['deopts_at_compile'] = prev['deopts_at_compile']
+            prev_ds = prev.get('deopt_sites_at_compile', {})
+            md['deopt_sites_at_compile'] = dict(prev_ds) if prev_ds else {}
+            md['native_calls_at_compile'] = prev.get(
+                'native_calls_at_compile', _rt.get_code_state(code)['native_calls'],
+            )
+        else:
+            landed = _rt.get_code_state(code)
+            md['deopts_at_compile'] = landed['deopts']
+            md['deopt_sites_at_compile'] = dict(landed['deopt_sites'])
+            md['native_calls_at_compile'] = landed['native_calls']
         if self.direct_entries and not again and not watched:
             if has_direct_entry(code):
                 _rt.set_direct_entry(code, entry_stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
@@ -607,9 +658,30 @@ class CachingHirEngine(HirEngine):
 
         # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
         wake_self = False
+        prev_reprof = frozenset(off for off, _ in prev.get('reprofile_sites', ())) if prev is not None else frozenset()
+        gained_splice_guard = bool(
+            (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
+            (
+                frozenset(md.get('despecialized', ())) -
+                (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
+            ) or
+            (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())),
+        )
         with self._waiting_lock:
+            code_ref: weakref.ref[types.CodeType] | None = None
+            for spliced_callee in callees:
+                if spliced_callee is not code:
+                    srefs = self._splicers.get(spliced_callee)
+                    if srefs is None:
+                        srefs = []
+                        self._splicers[spliced_callee] = srefs
+                    elif any(r() is code for r in srefs):
+                        continue
+                    if code_ref is None:
+                        code_ref = weakref.ref(code)
+                    srefs.append(code_ref)
+
             if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                code_ref: weakref.ref[types.CodeType] | None = None
                 for callee in waited_for:
                     callee_md = runtime.get_compiled_metadata(callee)
                     if callee_md is not None and callee_md.get('kind') == tier.kind:
@@ -628,6 +700,10 @@ class CachingHirEngine(HirEngine):
                     waiters.append(code_ref)
 
             to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
+            if gained_splice_guard:
+                for ref in self._splicers.get(code) or ():
+                    if (caller := ref()) is not None and caller not in to_wake:
+                        to_wake.append(caller)
             if md.get('frameless_offset') is not None:
                 self_sa = _rt.code_state_addr(code)
                 for ref in self._fl_waiting.pop(self_sa, ()):
@@ -667,7 +743,7 @@ class CachingHirEngine(HirEngine):
             dicts: tuple[dict, dict] | None,
             md: ta.Mapping[str, ta.Any],
     ) -> None:
-        if md.get('held_back') or md.get('counted_sites') or md.get('reprofile_sites'):
+        if md.get('counted_sites') or md.get('reprofile_sites'):
             return
         t0 = time.perf_counter()
         epoch_override = self.config.epoch
@@ -689,6 +765,10 @@ class CachingHirEngine(HirEngine):
                 )
                 if epoch_override is not None:
                     artifact = dc.replace(artifact, epoch=epoch_override)
+                if artifact.hir_meta.held_back:
+                    existing = self.store.load_variants(artifact.code_digest.hex())
+                    if any(v.variant == artifact.variant and not v.hir_meta.held_back for v in existing):
+                        return 'skip', ''
                 self.store.save_artifact(artifact)
                 return 'saved', ''
             except UncacheableError as e:
@@ -971,16 +1051,46 @@ def preload_modules(
         if n_workers <= 1 or len(pairs) < 64:
             loaded, skipped, missing = load_chunk(pairs, disable_thread=False)
         else:
+            # Spawn raw `_thread` workers so no `threading.Thread` bootstrap/Condition/Event Python frames run
+            # before `_worker_entry` sets `paal_rt_tls_disabled = True` (avoiding spurious compiles & st_head churn).
+            import _thread  # noqa: PLC0415
+
             step = (len(pairs) + n_workers - 1) // n_workers
             chunks = [pairs[i:i + step] for i in range(0, len(pairs), step)]
-            loaded = skipped = missing = 0
-            with cf.ThreadPoolExecutor(max_workers=len(chunks)) as pool:
-                futs = [pool.submit(load_chunk, ch, disable_thread=True) for ch in chunks]
-                for fut in futs:
-                    ll, ls, lm = fut.result()
-                    loaded += ll
-                    skipped += ls
-                    missing += lm
+            results: list[tuple[int, int, int] | None] = [None] * len(chunks)
+            errors: list[BaseException] = []
+            dones = [_thread.allocate_lock() for _ in chunks]
+            for lk in dones:
+                lk.acquire()
+
+            def _worker_entry(
+                    idx: int,
+                    ch: list[tuple[types.CodeType, tuple[dict[str, ta.Any], dict[str, ta.Any]]]],
+                    done_lk: ta.Any,
+            ) -> None:
+                _rt.set_thread_disabled(True)
+                try:
+                    results[idx] = load_chunk(ch, disable_thread=False)
+                except BaseException as exc:  # noqa: BLE001
+                    errors.append(exc)
+                finally:
+                    _rt.set_thread_disabled(False)
+                    done_lk.release()
+
+            _rt.disable_code(_worker_entry.__code__)
+            for i, ch in enumerate(chunks):
+                _thread.start_new_thread(_worker_entry, (i, ch, dones[i]))
+            for lk in dones:
+                lk.acquire()
+                lk.release()
+            if errors:
+                raise errors[0]
+            loaded = sum(r[0] for r in results if r is not None)
+            skipped = sum(r[1] for r in results if r is not None)
+            missing = sum(r[2] for r in results if r is not None)
+            # Re-snapshot `paal_st_head` after the temporary preload threads exit so preloaded
+            # functions keep single-threaded lock-free fast paths instead of seeing a stale `st_head == 0`.
+            runtime.refresh_st_head()
 
         return {
             'total_codes': len(pairs),

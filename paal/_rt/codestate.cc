@@ -702,7 +702,7 @@ paal_rt_refresh_st_head(PyObject *Py_UNUSED(module), PyObject *arg)
     uintptr_t expected = paal_rt_compute_st_head(worker_count);
     _Py_atomic_store_uintptr_release(&paal_st_expected_head, expected);
     _Py_atomic_store_uintptr_release(&paal_st_head, expected);
-    Py_RETURN_NONE;
+    return PyBool_FromLong(expected != 0);
 }
 
 

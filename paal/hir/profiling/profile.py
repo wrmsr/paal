@@ -96,6 +96,16 @@ class Profile(Abstract):
 
         return frozenset()
 
+    def despecialized_sites(self) -> frozenset[int]:
+        """Offsets in this code object despecialized after deopt storms (propagated into spliced bodies)."""
+
+        return frozenset()
+
+    def managed_dict_sites(self) -> frozenset[int]:
+        """Offsets in this code object promoted to managed-dict fallback (propagated into spliced bodies)."""
+
+        return frozenset()
+
     def receiver_pair(self, offset: int) -> tuple[type, type] | None:
         """
         For the attribute read at `offset`: the two instance types its owner has been when bimorphic; None otherwise.

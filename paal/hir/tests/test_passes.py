@@ -1035,9 +1035,15 @@ def whichmodule_like(flag, items):
     )
 
     # Structural IR assertions + multi-threaded shared-dict stress test for inline probe-0
+    # Use fresh `FakeLogger` / `silent_loop` code objects so `FakeLogger.debug` does not carry stale
+    # `despecialized` state from the earlier `check(..., [mk_enabled, ...])` storm run.
+    ns_ir: dict = {'__name__': 'paal_hir_wave4_ir'}
+    exec(compile(src, '<hir-wave4-ir>', 'exec'), ns_ir)  # noqa: S102
+    fake_logger_ir = ns_ir['FakeLogger']
+    sl_f = ns_ir['silent_loop']
+
     with hir_session(direct_entries=True):
-        sl_f = types.FunctionType(silent_loop.__code__.replace(), silent_loop.__globals__, 'silent_loop')
-        drive(sl_f, [mk_silent])
+        drive(sl_f, [lambda: (5, fake_logger_ir(False), 'hi')])
         g_sl = graph_of(sl_f)
         # All 4 logger.debug() calls hoisted to 1 DictItem + 2 BoolOf in preheader, 0 CheckBreaker in loop.
         assert g_sl.count('DictItem') == 1, g_sl
@@ -1045,9 +1051,9 @@ def whichmodule_like(flag, items):
         assert g_sl.count('CheckBreaker') == 1, g_sl  # only `range(n)` before the loop, 0 inside the loop
 
         # Dynamically flipping enabled & disabled must still produce exact results.
-        lg_on = fake_logger(True)
+        lg_on = fake_logger_ir(True)
         assert sl_f(3, lg_on, 'hello') == 12
-        lg_dis = fake_logger(True)
+        lg_dis = fake_logger_ir(True)
         lg_dis.disabled = True
         assert sl_f(3, lg_dis, 'hello') == 0
 

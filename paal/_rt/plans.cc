@@ -217,6 +217,64 @@ paal_rt_type_keys_overflowed(PyObject *module, PyObject *arg)
 }
 
 
+// Ordered tuple of interned attribute names currently in a heap type's split inline shared keys, or None when the type
+// has no inline shared keys (not inline-managed, uninitialized, or empty).
+PyObject *
+paal_rt_type_inline_keys(PyObject *module, PyObject *arg)
+{
+    if (!PyType_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "type_inline_keys expects a type");
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(arg);
+    if (!paal_is_inline_managed_heap(type)) {
+        Py_RETURN_NONE;
+    }
+    PyDictKeysObject *keys = reinterpret_cast<PyHeapTypeObject *>(type)->ht_cached_keys;
+    if (keys == nullptr || keys->dk_kind != DICT_KEYS_SPLIT) {
+        Py_RETURN_NONE;
+    }
+    constexpr Py_ssize_t kMaxInline = 64;
+    PyObject *buf[kMaxInline];
+    Py_ssize_t count = 0;
+    bool ok = true;
+    PyMutex_Lock(&keys->dk_mutex);
+    Py_ssize_t nentries = keys->dk_nentries;
+    if (nentries > 0 && nentries <= kMaxInline) {
+        PyDictUnicodeEntry *entries = DK_UNICODE_ENTRIES(keys);
+        for (Py_ssize_t i = 0; i < nentries; i++) {
+            PyObject *k = entries[i].me_key;
+            if (k == nullptr || !PyUnicode_CheckExact(k)) {
+                ok = false;
+                break;
+            }
+            buf[count++] = Py_NewRef(k);
+        }
+    }
+    else {
+        ok = false;
+    }
+    PyMutex_Unlock(&keys->dk_mutex);
+    if (!ok || count == 0) {
+        for (Py_ssize_t i = 0; i < count; i++) {
+            Py_DECREF(buf[i]);
+        }
+        Py_RETURN_NONE;
+    }
+    PyObject *tup = PyTuple_New(count);
+    if (tup == nullptr) {
+        for (Py_ssize_t i = 0; i < count; i++) {
+            Py_DECREF(buf[i]);
+        }
+        return nullptr;
+    }
+    for (Py_ssize_t i = 0; i < count; i++) {
+        PyTuple_SET_ITEM(tup, i, buf[i]);
+    }
+    return tup;
+}
+
+
 // The version a spliced body's guard compares a function's with (docs/74): the one MAKE_FUNCTION gives every function
 // made from this code object, and that any change to the function - its code, its defaults, its closure, its
 // vectorcall - clears for good. 0 when the code has none.

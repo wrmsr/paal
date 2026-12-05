@@ -58,6 +58,7 @@ from ..types import sr
 from ..types import sr_as_obj_borrow
 from ..types import sr_as_obj_steal
 from ..types import sr_close
+from ..types import sr_new
 from ..types import sr_steal
 from ..types import sr_try_new_compare_strong
 from ..types import stack_alloc
@@ -233,6 +234,20 @@ def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
         return True
     o = PyObj(obj)
     return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
+
+
+@mir_inline
+def is_thread_local_obj(obj: ptr, tid: u64) -> bool_:
+    o = PyObj(obj)
+    return o.ob_tid == tid and (o.ob_gc_bits & GC_BITS_SHARED) == 0 and o.ob_ref_shared == 0
+
+
+@mir_inline
+def unlock_pair(need_a: bool_, a: ptr, need_b: bool_, b: ptr) -> None:
+    if need_b:
+        mutex_unlock(b)
+    if need_a:
+        mutex_unlock(a)
 
 
 @mir_inline
@@ -1359,10 +1374,19 @@ def ll_contains_dict_exact_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, ti
 @mir_inline
 def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i32, default: ptr, tid: u64) -> ptr:
     mp = PyDict(dict_obj)
+    owned: bool_ = mp.ob_tid == tid and (mp.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(dict_obj, tid)
+    if not owned:
+        if unlikely(not mutex_trylock(dict_obj)):
+            return NULL
+
     if unlikely((mp.ma_watcher_tag & DICT_WATCHER_MASK) != 0 or mp.ma_values != NULL):
+        if not owned:
+            mutex_unlock(dict_obj)
         return NULL
 
     if mp.ma_used == 0:
+        if not owned:
+            mutex_unlock(dict_obj)
         if default != NULL:
             incref(default, tid)
         return default
@@ -1370,10 +1394,14 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
     keys: ptr = mp.ma_keys
     dk = PyDictKeys(keys)
     if unlikely(dk.dk_refcnt != 1):
+        if not owned:
+            mutex_unlock(dict_obj)
         return NULL
     kind: u8 = dk.dk_kind
     if kind == DICT_KEYS_UNICODE:
         if is_str == 0:
+            if not owned:
+                mutex_unlock(dict_obj)
             if default != NULL:
                 incref(default, tid)
             return default
@@ -1394,9 +1422,26 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                 if match:
                     old_v: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF)
                     if old_v == NULL:
+                        if not owned:
+                            mutex_unlock(dict_obj)
                         if default != NULL:
                             incref(default, tid)
                         return default
+
+                    if not owned:
+                        # Only delete directly on thread-local dicts (no concurrent lock-free readers);
+                        # truly cross-thread shared dicts fall back to CPython for QSBR-safe key retirement.
+                        if unlikely(not is_thread_local_obj(dict_obj, tid)):
+                            mutex_unlock(dict_obj)
+                            return NULL
+                        dictkeys_set_index(keys, i, DKIX_DUMMY)
+                        atomic_store_ptr_release(ep + DICT_UNICODE_ENTRY_VAL_OFF, NULL)
+                        atomic_store_ptr_release(ep + DICT_UNICODE_ENTRY_KEY_OFF, NULL)
+                        mp.ma_used = mp.ma_used - 1
+                        dk.dk_version = u32(0)
+                        mutex_unlock(dict_obj)
+                        decref(ek, tid)
+                        return old_v
 
                     dictkeys_set_index(keys, i, DKIX_DUMMY)
                     store_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF, NULL)
@@ -1407,6 +1452,8 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                     return old_v
 
             elif ix == DKIX_EMPTY:
+                if not owned:
+                    mutex_unlock(dict_obj)
                 if default != NULL:
                     incref(default, tid)
                 return default
@@ -1428,18 +1475,37 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                 if not gmatch and load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) == h and gek != NULL:
                     eq: i32 = pure_key_equal_k(key_kind, gek, key)
                     if eq < 0:
+                        if not owned:
+                            mutex_unlock(dict_obj)
                         return NULL
                     gmatch = eq == 1
 
                 if gmatch:
                     gold_v: ptr = load_ptr(gep, DICT_KEY_ENTRY_VAL_OFF)
                     if gold_v == NULL:
+                        if not owned:
+                            mutex_unlock(dict_obj)
                         if default != NULL:
                             incref(default, tid)
                         return default
 
                     if gek != key and not is_nofin_pure(gek):
+                        if not owned:
+                            mutex_unlock(dict_obj)
                         return NULL
+                    if not owned:
+                        if unlikely(not is_thread_local_obj(dict_obj, tid)):
+                            mutex_unlock(dict_obj)
+                            return NULL
+                        dictkeys_set_index(keys, gi, DKIX_DUMMY)
+                        atomic_store_ptr_release(gep + DICT_KEY_ENTRY_VAL_OFF, NULL)
+                        atomic_store_ptr_release(gep + DICT_KEY_ENTRY_KEY_OFF, NULL)
+                        mp.ma_used = mp.ma_used - 1
+                        dk.dk_version = u32(0)
+                        mutex_unlock(dict_obj)
+                        decref(gek, tid)
+                        return gold_v
+
                     dictkeys_set_index(keys, gi, DKIX_DUMMY)
                     store_ptr(gep, DICT_KEY_ENTRY_KEY_OFF, NULL)
                     store_ptr(gep, DICT_KEY_ENTRY_VAL_OFF, NULL)
@@ -1449,6 +1515,8 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
                     return gold_v
 
             elif gix == DKIX_EMPTY:
+                if not owned:
+                    mutex_unlock(dict_obj)
                 if default != NULL:
                     incref(default, tid)
                 return default
@@ -1456,18 +1524,14 @@ def dict_pop_dispatch(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, is_str: i3
             gperturb >>= 5
             gi = gmask & (gi * 5 + gperturb + 1)
 
+    if not owned:
+        mutex_unlock(dict_obj)
     return NULL
 
 
 @mir_fn
 def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: u64) -> ptr:
-    mp = PyDict(dict_obj)
-    if unlikely(
-            mp.ob_type != DICT_TYPE_ADDR
-            or mp.ob_tid != tid
-            or (mp.ob_gc_bits & GC_BITS_SHARED) != 0
-            or not is_unique_unlocked(dict_obj, tid),
-    ):
+    if unlikely(PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         return NULL
     if key_kind == KEY_STR:
         return dict_pop_dispatch(KEY_STR, dict_obj, key, str_hash_fast(key), 1, default, tid)
@@ -1482,15 +1546,108 @@ def ll_dict_pop_pure(key_kind: i32, dict_obj: ptr, key: ptr, default: ptr, tid: 
 
 @mir_fn
 def ll_dict_pop_pure_kh(key_kind: i32, dict_obj: ptr, key: ptr, h: i64, default: ptr, tid: u64) -> ptr:
-    mp = PyDict(dict_obj)
-    if unlikely(
-            mp.ob_type != DICT_TYPE_ADDR
-            or mp.ob_tid != tid
-            or (mp.ob_gc_bits & GC_BITS_SHARED) != 0
-            or not is_unique_unlocked(dict_obj, tid),
-    ):
+    if unlikely(PyObj(dict_obj).ob_type != DICT_TYPE_ADDR):
         return NULL
     return dict_pop_dispatch(key_kind, dict_obj, key, h, 1 if key_kind == KEY_STR else 0, default, tid)
+
+
+@mir_fn
+def ll_dict_iter_step(
+        dict_obj: ptr,
+        mode: i32,
+        pos_ptr: ptr,
+        used_ptr: ptr,
+        rem_ptr: ptr,
+        next_slot: ptr,
+        val_home: ptr,
+        tid: u64,
+) -> i32:
+    if unlikely(mutex_trylock(dict_obj) == 0):
+        return -1
+
+    mp = PyDict(dict_obj)
+    if unlikely(mp.ma_used != load_i64(used_ptr)):
+        mutex_unlock(dict_obj)
+        return -1
+
+    keys: ptr = mp.ma_keys
+    values: ptr = mp.ma_values
+    dk = PyDictKeys(keys)
+    nentries: i64 = dk.dk_nentries
+    dk_kind: u8 = dk.dk_kind
+    entries: ptr = dictkeys_entries(keys)
+    pos: i64 = load_i64(pos_ptr)
+    rem: i64 = load_i64(rem_ptr)
+
+    if values == NULL:
+        stride: i64 = 0
+        koff: i64 = 0
+        voff: i64 = 0
+        if dk_kind == u8(DICT_KEYS_UNICODE):
+            stride = DICT_UNICODE_ENTRY_SIZE
+            koff = DICT_UNICODE_ENTRY_KEY_OFF
+            voff = DICT_UNICODE_ENTRY_VAL_OFF
+        elif dk_kind == u8(DICT_KEYS_GENERAL):
+            stride = DICT_KEY_ENTRY_SIZE
+            koff = DICT_KEY_ENTRY_KEY_OFF
+            voff = DICT_KEY_ENTRY_VAL_OFF
+        else:
+            mutex_unlock(dict_obj)
+            return -1
+
+        while u64(pos) < u64(nentries):
+            ep: ptr = entries + pos * stride
+            val: ptr = load_ptr(ep + voff)
+            if val != NULL:
+                if unlikely(rem <= 0):
+                    mutex_unlock(dict_obj)
+                    return -1
+                store_i64(pos_ptr, pos + 1)
+                store_i64(rem_ptr, rem - 1)
+                if mode == 1:
+                    store_sr(next_slot, sr_new(val, tid))
+                else:
+                    key: ptr = load_ptr(ep + koff)
+                    store_sr(next_slot, sr_new(key, tid))
+                    if mode == 2:
+                        store_sr(val_home, sr_new(val, tid))
+                mutex_unlock(dict_obj)
+                return 1
+            pos += 1
+    else:
+        if unlikely(dk_kind != u8(DICT_KEYS_UNICODE)):
+            mutex_unlock(dict_obj)
+            return -1
+        cap: i64 = i64(PyDictValues(values).capacity)
+        if unlikely(u64(nentries) > u64(cap)):
+            mutex_unlock(dict_obj)
+            return -1
+        while u64(pos) < u64(nentries):
+            sval: ptr = load_ptr(values + DICTVALUES_VALUES_OFF + pos * 8)
+            if sval != NULL:
+                if unlikely(rem <= 0):
+                    mutex_unlock(dict_obj)
+                    return -1
+                store_i64(pos_ptr, pos + 1)
+                store_i64(rem_ptr, rem - 1)
+                if mode == 1:
+                    store_sr(next_slot, sr_new(sval, tid))
+                else:
+                    skey: ptr = load_ptr(entries + pos * DICT_UNICODE_ENTRY_SIZE + DICT_UNICODE_ENTRY_KEY_OFF)
+                    store_sr(next_slot, sr_new(skey, tid))
+                    if mode == 2:
+                        store_sr(val_home, sr_new(sval, tid))
+                mutex_unlock(dict_obj)
+                return 1
+            pos += 1
+
+    if unlikely(rem != 0):
+        mutex_unlock(dict_obj)
+        return -1
+    store_i64(pos_ptr, -1)
+    store_i64(rem_ptr, 0)
+    mutex_unlock(dict_obj)
+    return 0
 
 
 ##
@@ -2039,6 +2196,23 @@ def ll_set_discard_pure_kh(key_kind: i32, s_obj: ptr, key: ptr, h: i64, old_out:
     return set_discard_dispatch(key_kind, s_obj, key, h, old_out, tid)
 
 
+@mir_inline
+def _set_copy_pure_into(out: ptr, src: ptr, tid: u64) -> bool_:
+    ss = PySet(src)
+    n: i64 = ss.mask + 1
+    tbl: ptr = ss.table
+    i: i64 = 0
+    while i < n:
+        k: ptr = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
+        if k != NULL and k != SET_DUMMY_ADDR:
+            if not is_pure_key_elem(k) or set_add_owned_kh(
+                    out, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), tid,
+            ) == 0:
+                return False
+        i += 1
+    return True
+
+
 @mir_fn
 def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
     sa = PySet(a)
@@ -2046,52 +2220,58 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
     if unlikely(sa.ob_type != SET_TYPE_ADDR or sb.ob_type != SET_TYPE_ADDR):
         return NULL
 
-    if unlikely(
-            sa.ob_tid != tid
-            or (sa.ob_gc_bits & GC_BITS_SHARED) != 0
-            or not is_unique_unlocked(a, tid)
-            or sb.ob_tid != tid
-            or (sb.ob_gc_bits & GC_BITS_SHARED) != 0
-            or not is_unique_unlocked(b, tid),
-    ):
-        return NULL
-
-    if kind == 0:
-        if sa.used == 0:
-            out0: ptr = cpy.PySet_New(b)
-            if unlikely(out0 == NULL):
-                cpy.PyErr_Clear()
-            return out0
-
-        if sb.used == 0 or a == b:
-            out1: ptr = cpy.PySet_New(a)
-            if unlikely(out1 == NULL):
-                cpy.PyErr_Clear()
-            return out1
-
-        small_p: ptr = a if sa.mask <= sb.mask else b
-        big_o: ptr = b if small_p == a else a
-        out: ptr = cpy.PySet_New(big_o)
-        if unlikely(out == NULL):
-            cpy.PyErr_Clear()
+    need_a: bool_ = not (
+        sa.ob_tid == tid and (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
+    )
+    need_b: bool_ = a != b and not (
+        sb.ob_tid == tid and (sb.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(b, tid)
+    )
+    if need_a:
+        if unlikely(not mutex_trylock(a)):
+            return NULL
+    if need_b:
+        if unlikely(not mutex_trylock(b)):
+            if need_a:
+                mutex_unlock(a)
             return NULL
 
-        small_s = PySet(small_p)
-        n: i64 = small_s.mask + 1
-        tbl: ptr = small_s.table
-        i: i64 = 0
-        while i < n:
-            k: ptr = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
-            if k != NULL and k != SET_DUMMY_ADDR:
-                if not is_pure_key_elem(k) or set_add_owned_kh(
-                        out, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), tid,
-                ) == 0:
-                    decref(out, tid)
-                    return NULL
+    if kind == 0:
+        if not need_a and not need_b:
+            if sa.used == 0:
+                out0: ptr = cpy.PySet_New(b)
+                if unlikely(out0 == NULL):
+                    cpy.PyErr_Clear()
+                return out0
 
-            i += 1
+            if sb.used == 0 or a == b:
+                out1: ptr = cpy.PySet_New(a)
+                if unlikely(out1 == NULL):
+                    cpy.PyErr_Clear()
+                return out1
 
-        return out
+            small_p: ptr = a if sa.mask <= sb.mask else b
+            big_o: ptr = b if small_p == a else a
+            out: ptr = cpy.PySet_New(big_o)
+            if unlikely(out == NULL):
+                cpy.PyErr_Clear()
+                return NULL
+
+            if not _set_copy_pure_into(out, small_p, tid):
+                decref(out, tid)
+                return NULL
+            return out
+
+        out_l: ptr = cpy.PySet_New(NULL)
+        if unlikely(out_l == NULL):
+            cpy.PyErr_Clear()
+            unlock_pair(need_a, a, need_b, b)
+            return NULL
+        if not _set_copy_pure_into(out_l, a, tid) or (a != b and not _set_copy_pure_into(out_l, b, tid)):
+            unlock_pair(need_a, a, need_b, b)
+            decref(out_l, tid)
+            return NULL
+        unlock_pair(need_a, a, need_b, b)
+        return out_l
 
     if kind == 1:
         small_p = a if sa.mask <= sb.mask else b
@@ -2099,89 +2279,106 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         out = cpy.PySet_New(NULL)
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
+            unlock_pair(need_a, a, need_b, b)
             return NULL
 
         small_s = PySet(small_p)
         if small_s.used == 0 or PySet(big_p).used == 0:
+            unlock_pair(need_a, a, need_b, b)
             return out
-        n = small_s.mask + 1
-        tbl = small_s.table
-        i = 0
+        n: i64 = small_s.mask + 1
+        tbl: ptr = small_s.table
+        i: i64 = 0
         while i < n:
-            k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
+            k: ptr = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if not is_pure_key_elem(k):
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
                 eh: i64 = load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF)
                 found: i32 = set_probe_owned_kh(KEY_ANY, big_p, k, eh, NULL)
                 if found < 0:
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
                 if found == 1 and set_add_owned_kh(out, k, eh, tid) == 0:
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
             i += 1
 
+        unlock_pair(need_a, a, need_b, b)
         return out
 
     if kind == 2:
-        if sb.used == 0:
-            out_a: ptr = cpy.PySet_New(a)
-            if unlikely(out_a == NULL):
-                cpy.PyErr_Clear()
-            return out_a
-
         if sa.used == 0 or a == b:
+            unlock_pair(need_a, a, need_b, b)
             out_e: ptr = cpy.PySet_New(NULL)
             if unlikely(out_e == NULL):
                 cpy.PyErr_Clear()
             return out_e
 
-        if sa.used > sb.used * 4:
-            out = cpy.PySet_New(a)
-            if unlikely(out == NULL):
-                cpy.PyErr_Clear()
-                return NULL
+        if not need_a and not need_b:
+            if sb.used == 0:
+                out_a: ptr = cpy.PySet_New(a)
+                if unlikely(out_a == NULL):
+                    cpy.PyErr_Clear()
+                return out_a
 
-            sout = PySet(out)
-            hit_buf: ptr = stack_alloc(8)
-            nb: i64 = sb.mask + 1
-            btbl: ptr = sb.table
-            i = 0
-            while i < nb:
-                k = load_ptr(btbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
-                if k != NULL and k != SET_DUMMY_ADDR:
-                    if not is_pure_key_elem(k):
-                        decref(out, tid)
-                        return NULL
+            if sa.used > sb.used * 4:
+                out = cpy.PySet_New(a)
+                if unlikely(out == NULL):
+                    cpy.PyErr_Clear()
+                    return NULL
 
-                    found = set_probe_owned_kh(
-                        KEY_ANY, out, k, load_i64(btbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), hit_buf,
-                    )
-                    if found < 0:
-                        decref(out, tid)
-                        return NULL
+                sout = PySet(out)
+                hit_buf: ptr = stack_alloc(8)
+                nb: i64 = sb.mask + 1
+                btbl: ptr = sb.table
+                i = 0
+                while i < nb:
+                    k = load_ptr(btbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
+                    if k != NULL and k != SET_DUMMY_ADDR:
+                        if not is_pure_key_elem(k):
+                            decref(out, tid)
+                            return NULL
 
-                    if found == 1:
-                        hit: ptr = load_ptr(hit_buf)
-                        old_k: ptr = load_ptr(hit, SETENTRY_KEY_OFF)
-                        store_i64(hit, SETENTRY_HASH_OFF, -1)
-                        sout.used = sout.used - 1
-                        atomic_store_ptr_release(hit + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
-                        decref(old_k, tid)
+                        found = set_probe_owned_kh(
+                            KEY_ANY, out, k, load_i64(btbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), hit_buf,
+                        )
+                        if found < 0:
+                            decref(out, tid)
+                            return NULL
 
-                i += 1
+                        if found == 1:
+                            hit: ptr = load_ptr(hit_buf)
+                            old_k: ptr = load_ptr(hit, SETENTRY_KEY_OFF)
+                            store_i64(hit, SETENTRY_HASH_OFF, -1)
+                            sout.used = sout.used - 1
+                            atomic_store_ptr_release(hit + SETENTRY_KEY_OFF, SET_DUMMY_ADDR)
+                            decref(old_k, tid)
 
-            return out
+                    i += 1
+
+                return out
 
         out = cpy.PySet_New(NULL)
         if unlikely(out == NULL):
             cpy.PyErr_Clear()
+            unlock_pair(need_a, a, need_b, b)
             return NULL
+
+        if sb.used == 0:
+            if not _set_copy_pure_into(out, a, tid):
+                unlock_pair(need_a, a, need_b, b)
+                decref(out, tid)
+                return NULL
+            unlock_pair(need_a, a, need_b, b)
+            return out
 
         n = sa.mask + 1
         tbl = sa.table
@@ -2190,25 +2387,30 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if not is_pure_key_elem(k):
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
                 eh = load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF)
                 found = set_probe_owned_kh(KEY_ANY, b, k, eh, NULL)
                 if found < 0:
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
                 if found == 0 and set_add_owned_kh(out, k, eh, tid) == 0:
+                    unlock_pair(need_a, a, need_b, b)
                     decref(out, tid)
                     return NULL
 
             i += 1
 
+        unlock_pair(need_a, a, need_b, b)
         return out
 
     if kind == 4:
         if sb.used == 0 or a == b:
+            unlock_pair(need_a, a, need_b, b)
             incref(a, tid)
             return a
 
@@ -2218,23 +2420,38 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
         while i < n:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR and not is_pure_key_elem(k):
+                unlock_pair(need_a, a, need_b, b)
                 return NULL
             i += 1
+
+        # Under `need_a`, avoid calling `cpy.PySet_Add(a, ...)` while holding `a`'s mutex (would deadlock on resize).
+        if need_a and (u64(sa.fill) + u64(sb.used)) * 5 >= u64(sa.mask) * 3:
+            both_local: bool_ = is_thread_local_obj(a, tid) and is_thread_local_obj(b, tid)
+            unlock_pair(need_a, a, need_b, b)
+            if not both_local:
+                return NULL
+            ior_res: ptr = cpy.PyNumber_InPlaceOr(a, b)
+            if unlikely(ior_res == NULL):
+                cpy.PyErr_Clear()
+            return ior_res
 
         i = 0
         while i < n:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if set_add_owned_kh(a, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), tid) == 0:
+                    unlock_pair(need_a, a, need_b, b)
                     return NULL
 
             i += 1
 
+        unlock_pair(need_a, a, need_b, b)
         incref(a, tid)
         return a
 
     if kind == 5:
         if sa.used == 0 or a == b:
+            unlock_pair(need_a, a, need_b, b)
             incref(a, tid)
             return a
 
@@ -2247,6 +2464,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                 if not is_nofin_pure(k) or set_probe_owned_kh(
                         KEY_ANY, b, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), NULL,
                 ) < 0:
+                    unlock_pair(need_a, a, need_b, b)
                     return NULL
 
             i += 1
@@ -2263,17 +2481,28 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
 
             i += 1
 
+        unlock_pair(need_a, a, need_b, b)
         incref(a, tid)
         return a
 
     if kind == 6:
         if sa.used == 0 or sb.used == 0:
+            unlock_pair(need_a, a, need_b, b)
             incref(a, tid)
             return a
 
         if a == b:
             if not set_all_nofin_pure(a):
+                unlock_pair(need_a, a, need_b, b)
                 return NULL
+            if need_a:
+                a_local: bool_ = is_thread_local_obj(a, tid)
+                unlock_pair(need_a, a, need_b, b)
+                if not a_local:
+                    return NULL
+                cpy.PySet_Clear(a)
+                incref(a, tid)
+                return a
             cpy.PySet_Clear(a)
             incref(a, tid)
             return a
@@ -2286,13 +2515,16 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
             k = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
             if k != NULL and k != SET_DUMMY_ADDR:
                 if not is_pure_key_elem(k):
+                    unlock_pair(need_a, a, need_b, b)
                     return NULL
                 found = set_probe_owned_kh(
                     KEY_ANY, a, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), hit_buf2,
                 )
                 if found < 0:
+                    unlock_pair(need_a, a, need_b, b)
                     return NULL
                 if found == 1 and not is_nofin_pure(load_ptr(load_ptr(hit_buf2), SETENTRY_KEY_OFF)):
+                    unlock_pair(need_a, a, need_b, b)
                     return NULL
 
             i += 1
@@ -2313,18 +2545,26 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
 
             i += 1
 
+        unlock_pair(need_a, a, need_b, b)
         incref(a, tid)
         return a
 
     if kind == 3 or kind == 7:
         if not set_all_nofin_pure(a) or not set_all_nofin_pure(b):
+            unlock_pair(need_a, a, need_b, b)
             return NULL
+        if need_a or need_b:
+            xor_local: bool_ = is_thread_local_obj(a, tid) and is_thread_local_obj(b, tid)
+            unlock_pair(need_a, a, need_b, b)
+            if not xor_local:
+                return NULL
         xor_fn: ptr = ptr(SET_NB_XOR if kind == 3 else SET_NB_INPLACE_XOR)
         xres: ptr = call_ptr(xor_fn, ptr, (ptr, a), (ptr, b))
         if unlikely(xres == NULL):
             cpy.PyErr_Clear()
         return xres
 
+    unlock_pair(need_a, a, need_b, b)
     return NULL
 
 
@@ -2338,13 +2578,25 @@ def ll_set_isdisjoint_pure(a: ptr, b: ptr, tid: u64) -> i32:
     b_set: bool_ = tb == SET_TYPE_ADDR
     if unlikely((not a_set and ta != FROZENSET_TYPE_ADDR) or (not b_set and tb != FROZENSET_TYPE_ADDR)):
         return -1
-    if a_set and (sa.ob_tid != tid or (sa.ob_gc_bits & GC_BITS_SHARED) != 0 or not is_unique_unlocked(a, tid)):
-        return -1
-    if b_set and (sb.ob_tid != tid or (sb.ob_gc_bits & GC_BITS_SHARED) != 0 or not is_unique_unlocked(b, tid)):
-        return -1
+    need_a: bool_ = a_set and not (
+        sa.ob_tid == tid and (sa.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(a, tid)
+    )
+    need_b: bool_ = b_set and a != b and not (
+        sb.ob_tid == tid and (sb.ob_gc_bits & GC_BITS_SHARED) == 0 and is_unique_unlocked(b, tid)
+    )
+    if need_a:
+        if unlikely(not mutex_trylock(a)):
+            return -1
+    if need_b:
+        if unlikely(not mutex_trylock(b)):
+            if need_a:
+                mutex_unlock(a)
+            return -1
     if sa.used == 0 or sb.used == 0:
+        unlock_pair(need_a, a, need_b, b)
         return 1
     if a == b:
+        unlock_pair(need_a, a, need_b, b)
         return 0
     small_p: ptr = a if sa.mask <= sb.mask else b
     big_p: ptr = b if small_p == a else a
@@ -2356,17 +2608,21 @@ def ll_set_isdisjoint_pure(a: ptr, b: ptr, tid: u64) -> i32:
         k: ptr = load_ptr(tbl, i * SETENTRY_SIZE + SETENTRY_KEY_OFF)
         if k != NULL and k != SET_DUMMY_ADDR:
             if not is_pure_key_elem(k):
+                unlock_pair(need_a, a, need_b, b)
                 return -1
             found: i32 = set_probe_owned_kh(
                 KEY_ANY, big_p, k, load_i64(tbl, i * SETENTRY_SIZE + SETENTRY_HASH_OFF), NULL,
             )
             if found < 0:
+                unlock_pair(need_a, a, need_b, b)
                 return -1
             if found == 1:
+                unlock_pair(need_a, a, need_b, b)
                 return 0
 
         i += 1
 
+    unlock_pair(need_a, a, need_b, b)
     return 1
 
 
@@ -3545,6 +3801,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_dict_probe_locked', ll_dict_probe_locked)
     reg.register('ll_dict_store_shared', ll_dict_store_shared)
     reg.register('ll_dict_probe_any_noout', ll_dict_probe_any_noout)
+    reg.register('ll_dict_iter_step', ll_dict_iter_step)
     reg.register('ll_set_probe_pure', ll_set_probe_pure)
 
     # Tuple equality

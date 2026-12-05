@@ -207,3 +207,92 @@ def test_threaded_weak_value_dict_copy_and_mutations() -> None:
         for th in threads:
             th.join()
         assert not errors, errors
+
+
+def test_freethreaded_dict_pop_set_binops_and_virtual_dict_iter_zero_deopt() -> None:
+    """
+    When extra threads exist (e.g. background compile workers or user threads so `paal_st_head != interp_threads_head`)
+    and containers have `refcount > 1`, `DictPop`, `set` binops, `set.isdisjoint`, and `VirtualDictIter` must take
+    their free-threaded `mutex_trylock` path with ZERO deopts and exact results.
+    """
+
+    from ... import _rt
+
+    def pop_ops(d, k1, k2):
+        d[k1] = 10
+        v1 = d.pop(k1, -1)
+        v2 = d.pop(k2, -1)
+        return v1 + v2
+
+    def set_ops(a, b):
+        u = a | b
+        i = a & b
+        s = a - b
+        x = a ^ b
+        dj = a.isdisjoint(b)
+        c = set(a)
+        c |= b
+        c &= u
+        c -= s
+        c ^= x
+        return len(u) + len(i) + len(s) + len(x) + len(c) + int(dj)
+
+    def iter_keys(d):
+        return {k for k in d if k >= 2}
+
+    def iter_vals(d):
+        tot = 0
+        for v in d.values():
+            tot += v
+        return tot
+
+    def iter_items(d):
+        tot = 0
+        for k, v in d.items():
+            tot += k + v
+        return tot
+
+    with hir_session():
+        d_int = {1: 10, 2: 20, 3: 30}
+        d_str = {'a': 1, 'b': 2}
+        sa = {1, 2, 3, 4}
+        sb = {3, 4, 5, 6}
+        sc = {7, 8}
+
+        drive(pop_ops, [(d_int, 99, 100), (d_str, 'x', 'y')])
+        drive(set_ops, [(sa, sb), (sa, sc)])
+        drive(iter_keys, [(d_int,), ({},)])
+        drive(iter_vals, [(d_int,), ({},)])
+        drive(iter_items, [(d_int,), ({},)])
+
+        assert 'VirtualDictIter' in graph_of(iter_keys)
+        assert 'VirtualDictIter' in graph_of(iter_vals)
+        assert 'VirtualDictIter' in graph_of(iter_items)
+
+        stop = threading.Event()
+        ready = threading.Event()
+
+        def bg() -> None:
+            ready.set()
+            stop.wait()
+
+        bg_t = threading.Thread(target=bg)
+        bg_t.start()
+        ready.wait()
+        try:
+            fns = (pop_ops, set_ops, iter_keys, iter_vals, iter_items)
+            before = {fn.__name__: _rt.get_code_state(fn.__code__)['deopts'] for fn in fns}
+            for _ in range(80):
+                assert pop_ops(d_int, 99, 100) == 9
+                assert pop_ops(d_str, 'x', 'y') == 9
+                assert set_ops(sa, sb) == 6 + 2 + 2 + 4 + 4 + 0
+                assert set_ops(sa, sc) == 6 + 0 + 4 + 6 + 4 + 1
+                assert iter_keys(d_int) == {2, 3}
+                assert iter_vals(d_int) == 60
+                assert iter_items(d_int) == 66
+            for fn in fns:
+                delta = _rt.get_code_state(fn.__code__)['deopts'] - before[fn.__name__]
+                assert delta == 0, f'{fn.__name__} deopted {delta}x under active background thread!'
+        finally:
+            stop.set()
+            bg_t.join()

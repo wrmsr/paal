@@ -569,16 +569,42 @@ def for_iter_virtual_dict(
 
     b = e.b
     if not frozen:
-        tid_ok, mtx_ok, st_ok = e.cont(), e.cont(), e.cont()
-        b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, deopt_lbl)
+        tid_ok, mtx_ok, uniq_chk, uniq_sh, fast_ok = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+        locked = e.cont(cold=True)
+        b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, locked)
         b.block(tid_ok)
         mtx = b.load(b.add(dict_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
-        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), mtx_ok, deopt_lbl)
+        b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), mtx_ok, locked)
         b.block(mtx_ok)
         hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
         st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
-        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), st_ok, deopt_lbl)
-        b.block(st_ok)
+        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast_ok, uniq_chk)
+        b.block(uniq_chk)
+        ref_loc = b.load_u32(b.add(dict_obj, _OBJ.ob_ref_local_offset))
+        b.jnz(b.cmp('ceql', ref_loc, 1, ty=Ty.W), uniq_sh, locked)
+        b.block(uniq_sh)
+        ref_sh = b.load(b.add(dict_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', ref_sh, 0, ty=Ty.W), fast_ok, locked)
+        b.block(locked, cold=True)
+        step_rc = check.not_none(b.call(
+            e.helper('ll_dict_iter_step'),
+            [
+                (Ty.L, dict_obj),
+                (Ty.W, MirConst(mode)),
+                (Ty.L, pos_home),
+                (Ty.L, used_home),
+                (Ty.L, rem_home),
+                (Ty.L, next_slot),
+                (Ty.L, val_home if val_home is not None else MirConst(0)),
+                (Ty.L, b.tid),
+            ],
+            ty=Ty.W,
+        ))
+        not_hit = e.cont(cold=True)
+        b.jnz(b.cmp('ceqw', step_rc, 1, ty=Ty.W), body, not_hit)
+        b.block(not_hit, cold=True)
+        b.jnz(b.cmp('ceqw', step_rc, 0, ty=Ty.W), exhausted, deopt_lbl)
+        b.block(fast_ok)
         used = b.load(b.add(dict_obj, _OBJ.dict_used_offset), ty=Ty.L)
         start_used = b.load(used_home, ty=Ty.L)
         used_ok = e.cont()

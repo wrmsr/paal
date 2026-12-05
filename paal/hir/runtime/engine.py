@@ -317,11 +317,20 @@ class HirEngine:
         prev_callees: ta.Mapping[types.CodeType, ta.Any] = prev.get('callee_profiles', {})
         if runtime is not None and prev_callees:
             prev_c_big: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_big_ints', {})
+            prev_c_despec: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_despecialized', {})
+            prev_c_md: ta.Mapping[types.CodeType, ta.Sequence[int]] = prev.get('callee_managed_dict', {})
             for callee_code in prev_callees:
                 callee_md = runtime.get_compiled_metadata(callee_code)
                 if callee_md is not None:
                     now_big = frozenset(callee_md.get('big_int_sites', ()))
-                    if now_big - frozenset(prev_c_big.get(callee_code, ())):
+                    c_reprof = frozenset(off for off, _ in callee_md.get('reprofile_sites', ()))
+                    now_despec = frozenset(callee_md.get('despecialized', ())) - c_reprof
+                    now_md = frozenset(callee_md.get('managed_dict_sites', ()))
+                    if (
+                            (now_big - frozenset(prev_c_big.get(callee_code, ()))) or
+                            (now_despec - frozenset(prev_c_despec.get(callee_code, ()))) or
+                            (now_md - frozenset(prev_c_md.get(callee_code, ())))
+                    ):
                         return Plan(
                             tier,
                             observed=observed,
@@ -336,6 +345,7 @@ class HirEngine:
                             dep_invalidations=int(prev.get('dep_invalidations', 0)),
                             reprofiles=reprofiles,
                             instant_reprofiles=instant_reprofiles,
+                            keep_deopt_base=True,
                         )
 
         counted: tuple[int, ...] = ()
@@ -825,6 +835,8 @@ class HirEngine:
             # drop to refcount 0 on `paal-jit` (preventing CPython 3.15t cross-thread freelist contamination).
             s_callees: dict[types.CodeType, ProfileStore] = {}
             s_callee_big: dict[types.CodeType, ta.Sequence[int]] = {}
+            s_callee_despec: dict[types.CodeType, ta.Sequence[int]] = {}
+            s_callee_md: dict[types.CodeType, ta.Sequence[int]] = {}
             s_waited: set[types.CodeType] = set()
             if tier.speculates:
                 s_profile: Profile = RecordedProfile(store, resolve_code=runtime.resolve_code)
@@ -842,7 +854,22 @@ class HirEngine:
                     c_big = frozenset(cmd.get('big_int_sites', ())) if cmd is not None else frozenset()
                     if c_big:
                         s_callee_big[callee] = sorted(c_big)
-                    return RecordedProfile(theirs, resolve_code=runtime.resolve_code, big_ints=c_big)
+                    c_reprof = (
+                        frozenset(off for off, _ in cmd.get('reprofile_sites', ())) if cmd is not None else frozenset()
+                    )
+                    c_despec = (frozenset(cmd.get('despecialized', ())) - c_reprof) if cmd is not None else frozenset()
+                    if c_despec:
+                        s_callee_despec[callee] = sorted(c_despec)
+                    c_md = frozenset(cmd.get('managed_dict_sites', ())) if cmd is not None else frozenset()
+                    if c_md:
+                        s_callee_md[callee] = sorted(c_md)
+                    return RecordedProfile(
+                        theirs,
+                        resolve_code=runtime.resolve_code,
+                        big_ints=c_big,
+                        despecialized=c_despec,
+                        managed_dict=c_md,
+                    )
 
                 cur_made = dc.replace(base_made, profile=s_profile, profiles=spliced_profile)
             elif hints_snap is not None:
@@ -870,7 +897,7 @@ class HirEngine:
                             direct_entries=self.direct_entries and tier.speculates,
                             check_stop=lambda: runtime.is_stopping,
                         )
-                        return 'ok', (out, s_callees, s_callee_big, s_waited)
+                        return 'ok', (out, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited)
                     except HirUnsupportedError as e:
                         # one instruction whose typed form cannot be made: compiled again with it lifted as itself
                         given_up = cur_made.despecialize
@@ -887,12 +914,14 @@ class HirEngine:
             if status != 'ok':
                 a, b = payload
                 return status, (a, b)
-            s_compiled, s_callees, s_callee_big, s_waited = payload
+            s_compiled, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited = payload
             return 'ok', (
                 s_compiled.mem,
                 clone_clean_metadata(s_compiled.metadata),
                 dict(s_callees),
                 {k: list(v) for k, v in s_callee_big.items()},
+                {k: list(v) for k, v in s_callee_despec.items()},
+                {k: list(v) for k, v in s_callee_md.items()},
                 set(s_waited),
             )
 
@@ -918,12 +947,14 @@ class HirEngine:
             self._cannot(runtime, code, dicts, prev, plan, hinted, 'internal_error', tb_str)
             return
 
-        compiled_mem, md, callees, callee_big_ints, waited_for = payload
+        compiled_mem, md, callees, callee_big_ints, callee_despecialized, callee_managed_dict, waited_for = payload
 
         md['profile'] = store
         md['miss_store'] = miss_store
         md['callee_profiles'] = callees or EMPTY_DICT
         md['callee_big_ints'] = callee_big_ints or EMPTY_DICT
+        md['callee_despecialized'] = callee_despecialized or EMPTY_DICT
+        md['callee_managed_dict'] = callee_managed_dict or EMPTY_DICT
         md['retiers'] = plan.retiers
         md['storms'] = plan.storms
         md['settled'] = plan.settled
@@ -1029,8 +1060,17 @@ class HirEngine:
 
         if tier.speculates:
             wake_self = False
-            gained_big = bool(
-                plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ()),
+            now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
+            prev_reprof = (
+                frozenset(off for off, _ in prev.get('reprofile_sites', ())) if prev is not None else frozenset()
+            )
+            gained_splice_guard = bool(
+                (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
+                (
+                    (frozenset(md.get('despecialized', ())) - now_reprof) -
+                    (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
+                ) or
+                (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())),
             )
             code_ref: weakref.ref[types.CodeType] | None = None
 
@@ -1069,7 +1109,7 @@ class HirEngine:
                 for ref in self._waiting.pop(code) or ():
                     if (caller := ref()) is not None:
                         to_wake.append(caller)
-                if gained_big:
+                if gained_splice_guard:
                     for ref in self._splicers.get(code) or ():
                         if (caller := ref()) is not None and caller not in to_wake:
                             to_wake.append(caller)

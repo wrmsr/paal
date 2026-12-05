@@ -48,11 +48,15 @@ class RecordedProfile(Profile):
             *,
             resolve_code: ResolveCode | None = None,
             big_ints: frozenset[int] = frozenset(),
+            despecialized: frozenset[int] = frozenset(),
+            managed_dict: frozenset[int] = frozenset(),
     ) -> None:
         super().__init__()
 
         self._store = store
         self._big_ints = big_ints
+        self._despecialized = despecialized
+        self._managed_dict = managed_dict
 
         # A readout is a point of rest (docs/63): the types running code noted since the last one are held weakly
         # from here on, and an address resolves to the type noted at it while that type lives. One answer an
@@ -90,6 +94,12 @@ class RecordedProfile(Profile):
 
     def big_int_sites(self) -> frozenset[int]:
         return self._big_ints
+
+    def despecialized_sites(self) -> frozenset[int]:
+        return self._despecialized
+
+    def managed_dict_sites(self) -> frozenset[int]:
+        return self._managed_dict
 
     def read(self, probe: type[Probe[T]], offset: int) -> T | None:
         key = (probe.name, offset)

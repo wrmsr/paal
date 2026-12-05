@@ -1448,6 +1448,8 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("A type's version tag, assigned if it had none; 0 when none can be.")},
     {"type_keys_overflowed", paal_rt_type_keys_overflowed, METH_O,
      PyDoc_STR("Whether a heap type's inline split keys have hit SHARED_KEYS_MAX_SIZE.")},
+    {"type_inline_keys", paal_rt_type_inline_keys, METH_O,
+     PyDoc_STR("Ordered tuple of attribute names in a heap type's inline split shared keys, or None.")},
     {"code_version", paal_rt_code_version, METH_O,
      PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0.")},
     {"plan_instance_attr", paal_rt_plan_instance_attr, METH_VARARGS,

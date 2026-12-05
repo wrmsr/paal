@@ -477,3 +477,56 @@ def test_call_vec_direct_entry_and_unprofiled_callee_retier(direct: bool) -> Non
         assert h.outer() == 12
         g_o = graph_of(_Holder.outer)
         assert 'LoadField' in g_o, g_o
+
+
+def test_spliced_callee_despecialized_propagates_to_caller() -> None:
+    """
+    When a spliced callee storms and despecializes an internal site, its caller must wake up, propagate the
+    callee's `despecialized` site set, and stop re-specializing that site instead of deopt-storming forever.
+    """
+
+    from ... import _rt
+    from ... import api
+    from ...testing import wait_jit_idle
+
+    @_fresh
+    def f1(x: int) -> int:
+        return x + 1
+
+    @_fresh
+    def f2(x: int) -> int:
+        return x + 2
+
+    @_fresh
+    def inner_call(fn: ta.Callable[[int], int], x: int) -> int:
+        return fn(x)
+
+    @_fresh
+    def outer_call(fn: ta.Callable[[int], int], x: int) -> int:
+        return inner_call(fn, x) * 2
+
+    with hir_session(direct_entries=True):
+        drive(f1, [(1,)])
+        drive(inner_call, [(f1, 1)])
+        drive(outer_call, [(f1, 1)])
+        assert outer_call(f1, 5) == 12
+        assert 'IntBinary add' in graph_of(outer_call)
+
+        # Storm ONLY `inner_call` on `f2` (`outer_call` has never seen `f2` yet!): `inner_call` despecializes its
+        # `CALL` site and wakes `outer_call` via `_splicers`, propagating `callee_despecialized`.
+        for _ in range(3):
+            for _ in range(80):
+                assert inner_call(f2, 5) == 7
+            wait_jit_idle()
+
+        imd = api.get_compiled_metadata(inner_call.__code__)
+        omd = api.get_compiled_metadata(outer_call.__code__)
+        assert imd is not None and imd.get('despecialized'), imd
+        assert omd is not None and inner_call.__code__ in omd.get('callee_despecialized', {}), omd
+
+        d0 = _rt.get_code_state(outer_call.__code__)['deopts']
+        for _ in range(60):
+            assert outer_call(f1, 5) == 12
+            assert outer_call(f2, 5) == 14
+        d1 = _rt.get_code_state(outer_call.__code__)['deopts']
+        assert d1 == d0, f'outer_call deopted {d1 - d0}x despite callee_despecialized propagation!'

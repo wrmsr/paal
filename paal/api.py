@@ -152,36 +152,48 @@ def install(
     # Start compile worker threads BEFORE enabling the eval-frame hook so worker bootstrap frames
     # (`threading.Thread._bootstrap*`, `run`, `JitRuntime._run`) already have `paal_rt_tls_disabled = True` and never
     # enter `paal_eval_frame` or enqueue stdlib `threading` internals for compilation.
-    start_runtime(compile_workers)
-    try:
-        if hookless:
-            _rt.install(
-                threshold=threshold,
-                call_stats=call_stats,
-                fresh=fresh,
-                hookless=True,
-                monitoring_disable=sys.monitoring.DISABLE,
-            )
-            if _rt.entry_mode() != 'vectorcall':
-                raise RuntimeError('paal is installed with its eval-frame hook: shut it down before installing without')
-            try:
-                hookless_session.begin()
-            except BaseException:
-                _rt.uninstall()  # (the optimizer's monitoring tool id is somebody else's: nothing is left installed)
-                raise
-        else:
-            _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
-            if _rt.entry_mode() != 'hook':
-                raise RuntimeError('paal is installed with no eval-frame hook: shut it down before installing with one')
-    except BaseException:
-        if not _rt.is_installed():
-            shutdown_runtime()
-        raise
     from .clean import disable_scratch_runner_code  # noqa: PLC0415
     from .runtime import _RUNTIME  # noqa: PLC0415
-    _rt.disable_code(_RUNTIME._run.__code__)  # noqa: SLF001
-    disable_scratch_runner_code()
-    _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
+
+    start_runtime(compile_workers)
+    # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
+    # internal setup helpers (`disable_scratch_runner_code`, `_refresh_st_head_if_idle`) never enqueue themselves.
+    _rt.set_thread_disabled(True)
+    try:
+        try:
+            if hookless:
+                _rt.install(
+                    threshold=threshold,
+                    call_stats=call_stats,
+                    fresh=fresh,
+                    hookless=True,
+                    monitoring_disable=sys.monitoring.DISABLE,
+                )
+                if _rt.entry_mode() != 'vectorcall':
+                    raise RuntimeError(
+                        'paal is installed with its eval-frame hook: shut it down before installing without',
+                    )
+                try:
+                    hookless_session.begin()
+                except BaseException:
+                    # (the optimizer's monitoring tool id is somebody else's: nothing is left installed)
+                    _rt.uninstall()
+                    raise
+            else:
+                _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
+                if _rt.entry_mode() != 'hook':
+                    raise RuntimeError(
+                        'paal is installed with no eval-frame hook: shut it down before installing with one',
+                    )
+        except BaseException:
+            if not _rt.is_installed():
+                shutdown_runtime()
+            raise
+        _rt.disable_code(_RUNTIME._run.__code__)  # noqa: SLF001
+        disable_scratch_runner_code()
+        _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
+    finally:
+        _rt.set_thread_disabled(False)
 
 
 def uninstall() -> None:

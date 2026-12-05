@@ -292,6 +292,8 @@ def made_from(
 
     callees: ta.Mapping[types.CodeType, ProfileStore] = md.get('callee_profiles', {})
     callee_big_map: ta.Mapping[types.CodeType, ta.Sequence[int]] = md.get('callee_big_ints', {})
+    callee_despec_map: ta.Mapping[types.CodeType, ta.Sequence[int]] = md.get('callee_despecialized', {})
+    callee_md_map: ta.Mapping[types.CodeType, ta.Sequence[int]] = md.get('callee_managed_dict', {})
     # (one picture a callee, for every compile made from these inputs: its recording may still be going on)
     pictures: dict[types.CodeType, Profile] = {}
 
@@ -304,6 +306,8 @@ def made_from(
                 callees[callee],
                 resolve_code=resolve_code,
                 big_ints=frozenset(callee_big_map.get(callee, ())),
+                despecialized=frozenset(callee_despec_map.get(callee, ())),
+                managed_dict=frozenset(callee_md_map.get(callee, ())),
             )
 
         return pictures[callee]
