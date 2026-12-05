@@ -31,6 +31,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import BackEdge
+from ..ir.ops import BisectInt
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
@@ -51,6 +52,7 @@ from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallGetter
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import Chr
@@ -65,6 +67,7 @@ from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import Generic
@@ -108,12 +111,14 @@ from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Ord
+from ..ir.ops import PolyEq
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
@@ -139,6 +144,7 @@ from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleCompare
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
@@ -238,6 +244,8 @@ _BORROWING_OPS = (
     BytesToInt,
     TupleEqual,
     Tuple2Eq,
+    TupleCompare,
+    PolyEq,
     ListSlice,
     Length,
     Item,
@@ -261,6 +269,8 @@ _BORROWING_OPS = (
     ListRepeat,
     DictItem,
     DictGet,
+    DictLookupTuple2,
+    BisectInt,
     DictPop,
     Contains,
     LoadField,
@@ -268,6 +278,7 @@ _BORROWING_OPS = (
     LoadTupleItem,
     TupleItem,
     LoadClass,
+    LoadTypeName,
     TypeOf,
     WeakrefGet,
     WeakrefNew,
@@ -297,12 +308,14 @@ _FRESH_OWNED_OPS = (
     CallBuiltin,
     CallC,
     CallGetter,
+    CallLruCache,
     CallMapCtor,
     CallRecord,
     Chr,
     DictGet,
     DictItem,
     DictIterVal,
+    DictLookupTuple2,
     DictPop,
     Dup,
     GetIter,
@@ -315,6 +328,7 @@ _FRESH_OWNED_OPS = (
     ListRepeat,
     ListSlice,
     LoadClass,
+    LoadTypeName,
     LoadField,
     LoadGetSet,
     LoadStack,
@@ -353,6 +367,8 @@ def _op_borrows_arg(op: Op, v: Value) -> bool:
     if isinstance(op, StoreField) and op.keeps:
         return not (op.owned and op.args[1] is v)
     if isinstance(op, CallC) and op.pure:
+        return True
+    if isinstance(op, CallLruCache):
         return True
     if isinstance(op, CallRecord) and op.pure:
         return True

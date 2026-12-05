@@ -7,7 +7,11 @@ import functools
 
 from ... import _rt
 from ...cpy.layout import object_layout
+from ...llpy import emit_inline
+from ...llpy.lib.mappings import lru_cache_hit_inline as _ll_lru_cache_hit_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Temp
 from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
@@ -20,6 +24,7 @@ from ..ir.ops import CallC
 from ..ir.ops import CallEx
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
@@ -56,6 +61,19 @@ from .rules import lowers
 
 
 _OBJ = object_layout()
+_LONG = _rt.get_long_layout()
+_LL = _rt.get_ll_layout()
+_GUARD_TYPE_ADDRS: dict[type, int] = {
+    int: _LONG['int_type_addr'],
+    float: _LL['float_type_addr'],
+    bool: _OBJ.bool_type_addr,
+    str: _OBJ.unicode_type_addr,
+    bytes: _OBJ.bytes_type_addr,
+    bytearray: _OBJ.bytearray_type_addr,
+    list: _OBJ.list_type_addr,
+    tuple: _OBJ.tuple_type_addr,
+    type(None): _OBJ.none_type_addr,
+}
 _TYPE = _rt.get_type_layout()
 _partial_inited = False
 
@@ -1072,6 +1090,45 @@ def _c_convention(
     return check.not_none(b.call(meth, [(Ty.L, cself), (Ty.L, MirConst(0))], ty=Ty.L))
 
 
+@lowers(CallLruCache)
+def _call_lru_cache(e: Emitter, op: CallLruCache) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    wrapper_val = b.copy(id(op.wrapper))
+    key_obj = e.obj(op.args[2])
+    exact = {'key': op.key_cls} if op.key_cls in (str, int) else None
+    fast = check.not_none(emit_inline(
+        _ll_lru_cache_hit_inline,
+        b,
+        {},
+        [
+            (wrapper_val, _LL_MTYPES['ptr']),
+            (key_obj, _LL_MTYPES['ptr']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
+        arch=e.arch,
+        label_prefix=e.cont(),
+        exact=exact,
+    ))
+    fast_blk = check.not_none(b.cur_block).label
+    contended = e.cont(cold=True)
+    done = e.cont()
+    b.jnz(b.cmp('ceql', fast, 1, ty=Ty.W), contended, done)
+    b.block(contended, cold=True)
+    slow = check.not_none(b.call(
+        e.helper('ll_lru_cache_hit_locked'),
+        [(Ty.L, wrapper_val), (Ty.L, key_obj), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
+    slow_blk = check.not_none(b.cur_block).label
+    b.jmp(done)
+    b.block(done)
+    res = b.tmp()
+    b.emit(MirPhi(res, Ty.L, ((fast_blk, fast), (slow_blk, slow))))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), state)
+    return b.sr_steal(res)
+
+
 @lowers(CallC)
 def _call_c(e: Emitter, op: CallC) -> MirValue | None:
     # CPython's CALL_BUILTIN_O / _FAST / _FAST_WITH_KEYWORDS and CALL_METHOD_DESCRIPTOR_O / _NOARGS / _FAST /
@@ -1085,7 +1142,35 @@ def _call_c(e: Emitter, op: CallC) -> MirValue | None:
         pure_target = check.not_none(op.target)
         state = check.not_none(op.state)
         args = [e.obj(a) for a in op.args[2:]]
-        cself = e.obj(op.args[1]) if pure_target.self_addr is None else MirConst(pure_target.self_addr)
+        cself: MirValue
+        if op.bound_descr is not None:
+            callee = e.obj(op.args[0])
+            want_tp = _OBJ.cmethod_type_addr if pure_target.cls_addr else _OBJ.builtin_function_type_addr
+            tp_ok = e.cont()
+            b.jnz(b.cmp('ceql', _type(e, callee), MirConst(want_tp), ty=Ty.W), tp_ok, e.leave(state))
+            b.block(tp_ok)
+            ml_ok = e.cont()
+            got_ml = b.load(b.add(callee, _OBJ.cfunction_ml_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', got_ml, MirConst(op.bound_ml), ty=Ty.W), ml_ok, e.leave(state))
+            b.block(ml_ok)
+            if not isinstance(op.args[1], Null):
+                null_ok = e.cont()
+                b.jnz(b.cmp('ceql', e.val(op.args[1]), b.sr_null(), ty=Ty.W), null_ok, e.leave(state))
+                b.block(null_ok)
+            cself = b.load(b.add(callee, _OBJ.cfunction_self_offset), ty=Ty.L)
+        else:
+            cself = e.obj(op.args[1]) if pure_target.self_addr is None else MirConst(pure_target.self_addr)
+        for g_idx, g_types in op.arg_guards:
+            g_tp = _type(e, args[g_idx])
+            g_ok = e.cont()
+            g_miss = e.leave(state)
+            for ti, g_cls in enumerate(g_types):
+                last = ti == len(g_types) - 1
+                g_next = g_miss if last else e.cont()
+                b.jnz(b.cmp('ceql', g_tp, MirConst(_GUARD_TYPE_ADDRS[g_cls]), ty=Ty.W), g_ok, g_next)
+                if not last:
+                    b.block(g_next)
+            b.block(g_ok)
         res: MirValue
         if op.ll_helper is not None:
             res = check.not_none(b.call(
@@ -1249,6 +1334,39 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
         if op.kind == 'weakref_call':
             return b.sr_steal(check.not_none(
                 b.call(e.helper('paal_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L)))
+
+        if op.kind in ('all', 'any'):
+            truth_fl = check.not_none(b.call(
+                e.helper('paal_builtin_all' if op.kind == 'all' else 'paal_builtin_any'),
+                [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))],
+                ty=Ty.W,
+            ))
+            ok_aa, err_aa = e.cont(), e.cont(cold=True)
+            b.jnz(b.cmp('csltw', truth_fl, 0, ty=Ty.W), err_aa, ok_aa)
+            b.block(err_aa, cold=True)
+            e.emit_frameless_throw(op.instr, state)
+            b.block(ok_aa)
+            return e.bool_ref(truth_fl)
+
+        if op.kind == 'bool1':
+            truth_b = check.not_none(b.call(e.helper('PyObject_IsTrue'), [(Ty.L, e.obj(op.args[2]))], ty=Ty.W))
+            ok_b, err_b = e.cont(), e.cont(cold=True)
+            b.jnz(b.cmp('csltw', truth_b, 0, ty=Ty.W), err_b, ok_b)
+            b.block(err_b, cold=True)
+            e.emit_frameless_throw(op.instr, state)
+            b.block(ok_b)
+            return e.bool_ref(truth_b)
+
+        if op.kind in ('list1', 'tuple1'):
+            h_fl = 'paal_builtin_list' if op.kind == 'list1' else 'paal_builtin_tuple'
+            built_fl = check.not_none(b.call(
+                e.helper(h_fl), [(Ty.L, e.tstate), (Ty.L, e.obj(op.args[2]))], ty=Ty.L))
+            ok_c, err_c = e.cont(), e.cont(cold=True)
+            b.jnz_nonnull(built_fl, ok_c, err_c)
+            b.block(err_c, cold=True)
+            e.emit_frameless_throw(op.instr, state)
+            b.block(ok_c)
+            return b.sr_steal(built_fl)
 
         check.state(op.kind == 'len')
         arg = e.obj(op.args[2])

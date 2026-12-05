@@ -35,6 +35,7 @@ from ..ir.ops import ConstInt
 from ..ir.ops import Contains
 from ..ir.ops import ContainsListInt
 from ..ir.ops import DictItem
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import Dup
 from ..ir.ops import FloatCompare
 from ..ir.ops import GetIter
@@ -576,6 +577,34 @@ class BuiltinRules:
         seen = lf.profile.operand_types(instr.offset) or (None, None)
         kind = lf.taken_for(container, seen[0])
         if kind in (dict, frozendict):
+            reraise_only = (
+                lf.inline is None and instr.handler is not None and
+                lf.speculates and lf.is_reraise_only_handler(instr)
+            )
+            if (
+                    isinstance(index.value, VirtualTuple) and len(index.value.args) == 2 and
+                    (instr.handler is None or reraise_only) and
+                    all(
+                        a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
+                        for a in index.value.args
+                    )
+            ):
+                state = lf.frame_state(instr)
+                if self._exactly(container.value, kind, state):
+                    k0_v, k1_v = index.value.args
+                    item = lf.emit(DictLookupTuple2(
+                        mode='item',
+                        frozen=kind is frozendict,
+                        k0_cls=lf.known_type(k0_v),
+                        k1_cls=lf.known_type(k1_v),
+                        args=[container.value, k0_v, k1_v],
+                        state=state,
+                    ))
+                    del st.stack[-2:]
+                    st.stack.append(Entry(item, owned=True))
+                    lf.release(instr, [container.value] if container.owned else [])
+                    return True
+
             if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
                 index = st.stack[-1] = lf.as_object(index)
             if index.value.rep is not Rep.REF or index.local is not None:
@@ -587,9 +616,11 @@ class BuiltinRules:
             landing = None
             if lf.inline is None and instr.handler is not None:
                 # Inside `try: d[k] except KeyError:`, elide the exception into a Landing where the handler cannot
-                # observe the exception; otherwise stay generic so missing keys do not cause deopt storms.
+                # observe the exception. Inside a pure `try: ... finally:` (reraise-only handler), missing keys are
+                # uncaught errors so speculative `DictItem(landing=None)` is safe. Otherwise stay generic so missing
+                # keys in `except KeyError as e:` do not cause deopt storms.
                 landing = lf.landing(instr, state, 'KeyError')
-                if landing is None:
+                if landing is None and not reraise_only:
                     return False
 
             elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:

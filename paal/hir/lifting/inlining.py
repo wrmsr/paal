@@ -57,8 +57,11 @@ from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Leaf
 from ..ir.ops import Length
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
 from ..ir.ops import Null
+from ..ir.ops import PolyEq
 from ..ir.ops import Resumed
 from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
@@ -614,6 +617,54 @@ class Inliner:
 
         if self._lf.observed:
             return False
+
+        # Runtime `*args` tuple/list forwarding into a `CO_VARARGS`-only `Const` function/method:
+        # e.g. `_check_all_lowercase(*parts)` inside `_SepStringCasing.join(self, *parts)`.
+        if (
+                isinstance(kw_v, (Null, VirtualEmptyDict)) and
+                not isinstance(args_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                args_v.rep is Rep.REF and
+                isinstance(recv_v, Null) and
+                isinstance(func_v, Const)
+        ):
+            obj = func_v.obj
+            va_fn: types.FunctionType | None = None
+            va_self: object = _NO_BOUND_SELF
+            if type(obj) is types.FunctionType:
+                va_fn = obj
+            elif type(obj) is types.MethodType and type(obj.__func__) is types.FunctionType:
+                va_fn = obj.__func__
+                va_self = obj.__self__
+
+            if va_fn is not None:
+                va_code = va_fn.__code__
+                need_pos = 1 if va_self is not _NO_BOUND_SELF else 0
+                caller_code = self._lf.code
+                caller_va_idx = (
+                    caller_code.co_argcount + caller_code.co_kwonlyargcount
+                    if (caller_code.co_flags & _CO_VARARGS) else -1
+                )
+                arg_is_tuple_or_list = (
+                    self._lf.known_type(args_v) in (tuple, list) or
+                    (isinstance(args_v, LoadLocal) and args_v.index == caller_va_idx)
+                )
+                if (
+                        arg_is_tuple_or_list and
+                        (va_code.co_flags & (_CO_VARARGS | _CO_VARKEYWORDS | _CO_OPTIMIZED)) ==
+                        (_CO_VARARGS | _CO_OPTIMIZED) and
+                        va_code.co_kwonlyargcount == 0 and
+                        va_code.co_argcount == need_pos and
+                        self._lf.call_splice_function(
+                            instr,
+                            va_fn,
+                            need_pos,
+                            4,
+                            explicit_args=(),
+                            bound_self=va_self,
+                            varargs_tuple=args_v,
+                        )
+                ):
+                    return True
 
         if isinstance(func_v, VirtualBoundMethod):
             if (
@@ -2293,6 +2344,7 @@ class Inliner:
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._lf.call_splice_function(
@@ -2306,6 +2358,7 @@ class Inliner:
             guard_self=guard_self,
             guard_other=guard_other,
             guard_prop=guard_prop,
+            guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
         )
 
@@ -2341,7 +2394,9 @@ class Inliner:
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            varargs_tuple: Value | None = None,
     ) -> bool:
         """
         The body of `func` in place of `instr`, which takes the top `window` entries of the stack - the last
@@ -2382,6 +2437,16 @@ class Inliner:
             return False
         if has_varargs and npos - argcount > 8:
             return False
+        if varargs_tuple is not None:
+            if not has_varargs or has_varkw or nkw or npos != argcount:
+                return False
+            vt_known = self._lf.known_type(varargs_tuple)
+            if vt_known not in (tuple, list, None):
+                return False
+            if vt_known is list and self._lf.inline is not None:
+                return False
+            if vt_known is None and not _rt.type_version(tuple):
+                return False
 
         # Pre-validate positional, keyword, default, and kwdefault binding before touching the graph.
         func_defaults = func.__defaults__
@@ -2526,8 +2591,13 @@ class Inliner:
                 call_state = dc.replace(call_state, drops=(*call_state.drops, extra_drop))
             if guard_self is not None:
                 self._lf.guard_type(guard_self[0], guard_self[1], guard_self[2], call_state)
+            if guard_is is not None:
+                self._lf.emit_at(GuardIs(args=[guard_is[0]], obj=guard_is[1], state=call_state))
+                self._lf.graph.pins.append(guard_is[1])
             if guard_other is not None and len(arg_vals) >= 2 and arg_vals[1].rep is Rep.REF:
                 self._lf.guard_type(arg_vals[1], guard_other[0], guard_other[1], call_state)
+            if varargs_tuple is not None and self._lf.known_type(varargs_tuple) is None:
+                self._lf.guard_type(varargs_tuple, tuple, _rt.type_version(tuple), call_state)
 
             if guard_prop is not None:
                 p_obj, p_ver, fget_off, fget_valid, p_getter = guard_prop
@@ -2585,15 +2655,21 @@ class Inliner:
                     params[i] = self._lf.emit_at(Const(obj=kw_val, type=fixed_type(kw_val)))
                     self._lf.graph.pins.append(kw_val)
 
+            va_from_list = varargs_tuple is not None and self._lf.known_type(varargs_tuple) is list
+            va_slot = -1
             if has_varargs:
-                extra = arg_vals[argcount:npos]
-                # Never nest a VirtualTuple/VirtualEmptyDict inside another VirtualTuple.
-                clean_extra = [
-                    self._lf.boxed(Entry(v, owned=False)).value
-                    if isinstance(v, (VirtualTuple, VirtualEmptyDict)) else v
-                    for v in extra
-                ]
-                params.append(self._lf.emit_at(VirtualTuple(args=clean_extra)))
+                if varargs_tuple is not None:
+                    va_slot = len(params)
+                    params.append(varargs_tuple)
+                else:
+                    extra = arg_vals[argcount:npos]
+                    # Never nest a VirtualTuple/VirtualEmptyDict inside another VirtualTuple.
+                    clean_extra = [
+                        self._lf.boxed(Entry(v, owned=False)).value
+                        if isinstance(v, (VirtualTuple, VirtualEmptyDict)) else v
+                        for v in extra
+                    ]
+                    params.append(self._lf.emit_at(VirtualTuple(args=clean_extra)))
 
             if has_varkw:
                 params.append(self._lf.emit_at(VirtualEmptyDict()))
@@ -2622,6 +2698,10 @@ class Inliner:
                     start.term = Branch(cond=self._lf.emit_at(ConstBool(value=True)), then=first, orelse=resumed)
                     self._lf.cur = first
                     ctx.resumed = resumed
+                    if va_from_list and varargs_tuple is not None:
+                        va_tup = self._lf.emit_at(ListToTuple(args=[varargs_tuple], state=call_state))
+                        params[va_slot] = va_tup
+                        ctx.owned_locals.add(va_slot)
             else:
                 parent_cal = check.not_none(call_state.callee)
                 parent_frame = dc.replace(
@@ -2652,6 +2732,8 @@ class Inliner:
                 dict(caller.floats),
                 dict(caller.types),
             )
+            if va_slot >= 0 and isinstance(va_v := params[va_slot], Value) and (tver := _rt.type_version(tuple)):
+                inner.types[va_v] = TypeFact(tuple, tver)
             profile = self._lf.profiles(code) if self._lf.profiles is not None else None
             unprofiled_callee = profile is None and self._lf.profiles is not None
             if profile is None:
@@ -2681,9 +2763,23 @@ class Inliner:
                 ):
                     raise NotInlinedError('dunder binop ran python / done leave')
 
+                require_bool = instr.opinfo.name == 'COMPARE_OP' and bool(instr.oparg & 16)
                 for way in exits:
                     val = way.result.value
-                    if val.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL):
+                    if val.rep is Rep.BOOL:
+                        continue
+                    if require_bool:
+                        if isinstance(val, Const) and type(val.obj) is bool:
+                            continue
+                        vtype_b = val.type
+                        if vtype_b is None:
+                            tf_b = way.state.types.get(val)
+                            if tf_b is not None:
+                                vtype_b = tf_b.cls
+                        if vtype_b is not bool:
+                            raise NotInlinedError('dunder compare may return non-bool')
+                        continue
+                    if val.rep in (Rep.INT, Rep.FLOAT):
                         continue
                     if isinstance(val, Const) and val.obj is not NotImplemented:
                         continue
@@ -2714,7 +2810,7 @@ class Inliner:
                         for term in (b.term for b in itertools.chain((body_cur,), spliced_blocks))
                 ) or any(
                         (isinstance(op, (Leaf, Generic)) and op.instr.opinfo.name in _SPECULATED) or
-                        isinstance(op, Compare) or
+                        isinstance(op, (Compare, PolyEq)) or
                         (type(op) is Call and not op.vectorcall)
                         for op in itertools.chain(body_cur.ops[body_ops_mark:], *(b.ops for b in spliced_blocks))
                 ):

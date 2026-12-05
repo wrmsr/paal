@@ -201,7 +201,11 @@ def test_receivers_are_up_to_four_types_or_one_class_itself() -> None:
         assert itself.read(Receivers, red) == Receiver(1, type, itself=Color)
         assert itself.receiver(red) is Color and itself.operand_types(red) == (type,)
         classes = record(read_red, [(Color,), (Shade,)])
-        assert classes.read(Receivers, red) == Receiver(7) and classes.receiver(red) is None
+        assert classes.read(Receivers, red) == Receiver(2, itself_classes=(Color, Shade))
+        assert classes.receiver(red) is None and classes.receiver_classes(red) == (Color, Shade)
+        many_cls = [type(f'C{i}', (), {'red': i}) for i in range(7)]
+        many_classes = record(read_red, [(c,) for c in many_cls])
+        assert many_classes.read(Receivers, red) == Receiver(7) and many_classes.receiver_classes(red) is None
         mixed = record(read_red, [(Color,), (Color(),)])
         assert mixed.read(Receivers, red) == Receiver(7)
         never = record(read_red, [])

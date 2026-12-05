@@ -224,6 +224,9 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         fl_first_home = b.alloc8(8)
         fl_rest_home = b.alloc8(8)
 
+    if bound:
+        fl_res_home = b.alloc8(8)
+
     if found:
         src_args_home = b.alloc8(8)
         dst_base_home = b.alloc8(8)
@@ -274,6 +277,45 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         given = b.and_(params['oparg'], 0xFFFFFFFF)
         want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
         must(b.cmp('ceql', want, given, ty=Ty.W))
+        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset))
+        b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
+        b.block('fl_check_arity')
+        b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
+        b.block('fl_check_breaker')
+        must(b.cmp(
+            'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
+        b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_dispatch')
+        b.block('fl_dispatch')
+        b.jnz(b.cmp('culel', given, 3, ty=Ty.W), 'fl_le3', 'fl_gt3')
+        b.block('fl_le3')
+        b.jnz(b.cmp('culel', given, 2, ty=Ty.W), 'fl_le2', 'fl_call_3')
+        b.block('fl_le2')
+        b.jnz(b.cmp('ceql', given, 1, ty=Ty.W), 'fl_call_1', 'fl_call_2')
+        b.block('fl_gt3')
+        b.jnz(b.cmp('culel', given, 5, ty=Ty.W), 'fl_45', 'fl_67')
+        b.block('fl_45')
+        b.jnz(b.cmp('ceql', given, 4, ty=Ty.W), 'fl_call_4', 'fl_call_5')
+        b.block('fl_67')
+        b.jnz(b.cmp('ceql', given, 6, ty=Ty.W), 'fl_call_6', 'fl_call_7')
+        for arity in range(8):
+            b.block(f'fl_call_{arity}')
+            fl_cargs_b: list[tuple[Ty, ta.Any]] = [(Ty.L, tstate), (Ty.L, function), (Ty.L, tid)]
+            for idx_a in range(arity):
+                fl_cargs_b.append((Ty.L, b.and_(b.load(b.add(window, 8 * (idx_a + 1))), ~lay.stackref_tag_refcnt)))
+            fl_rb = check.not_none(b.call(fl, fl_cargs_b, ty=Ty.L))
+            b.store(fl_rb, fl_res_home)
+            b.jmp('fl_after')
+        b.block('fl_after')
+        fl_res_b = b.load(fl_res_home)
+        b.jnz(b.cmp('cugtl', fl_res_b, 4, ty=Ty.W), 'fl_ok', 'fl_slow')
+        b.block('fl_ok')
+        b.ret(fl_res_b)
+        b.block('fl_slow', cold=True)
+        b.jnz(b.cmp('ceql', fl_res_b, 2, ty=Ty.W), 'args_checked', 'fl_resume')
+        b.block('fl_resume', cold=True)
+        b.ret(check.not_none(b.call(
+            b.copy(helpers['paal_hir_frameless_finish']), [(Ty.L, tstate), (Ty.L, caller)], ty=Ty.L)))
+        b.block('args_checked')
         args = b.add(window, 8)
 
     elif found or vec:

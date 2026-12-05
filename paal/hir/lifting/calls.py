@@ -11,6 +11,7 @@ one step - or, with no plan, the runtime's general call. What the graph knows of
 callable is not asked what it is.
 """
 import abc
+import bisect
 import builtins
 import collections
 import ctypes
@@ -28,18 +29,23 @@ from ... import _rt
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
+from ...cpy.layout import lru_cache_layout
 from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
 from ..ir.ops import AbcToken
+from ..ir.ops import AllocInstance
+from ..ir.ops import BisectInt
+from ..ir.ops import BoolNot
 from ..ir.ops import BoxBool
 from ..ir.ops import BytesToInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallKnown
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Chr
@@ -49,6 +55,7 @@ from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
@@ -69,6 +76,7 @@ from ..ir.ops import IntToFloat
 from ..ir.ops import IntToStr
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
+from ..ir.ops import IsNone
 from ..ir.ops import IsSubclass
 from ..ir.ops import IsSubclassKnown
 from ..ir.ops import Length
@@ -488,144 +496,293 @@ def _ll_kw_builtin_kind(obj: object, has_self: bool, nargs: int, kwnames: object
     return None
 
 
-def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool, type | None] | None:
+_PURE_C_ENCODINGS: frozenset[str] = frozenset({
+    'utf-8',
+    'utf8',
+    'ascii',
+    'latin-1',
+    'latin1',
+    'iso-8859-1',
+    'iso8859-1',
+})
+
+
+def _build_pure_bound_ml_map() -> dict[int, tuple[object, CTarget]]:
+    descrs: tuple[object, ...] = (
+        io.BytesIO.read,
+        io.BytesIO.write,
+        io.BytesIO.tell,
+        io.BytesIO.seek,
+        io.BytesIO.getvalue,
+        io.StringIO.write,
+        io.StringIO.getvalue,
+        list.append,
+        list.pop,
+        list.copy,
+        list.reverse,
+        bytearray.append,
+        bytearray.extend,
+        bytearray.copy,
+        bytearray.clear,
+        bytearray.count,
+        bytearray.find,
+        bytearray.rfind,
+        bytearray.index,
+        bytearray.rindex,
+        bytearray.startswith,
+        bytearray.endswith,
+        re.Pattern.match,
+        re.Pattern.search,
+        re.Pattern.fullmatch,
+        re.Match.start,
+        re.Match.end,
+        re.Match.span,
+        re.Match.groups,
+        re.Match.groupdict,
+        struct.Struct.pack,
+        struct.Struct.unpack,
+        struct.Struct.unpack_from,
+        str.encode,
+        bytes.decode,
+        dict.keys,
+        dict.values,
+        dict.items,
+        dict.copy,
+        set.copy,
+        collections.deque.pop,
+        collections.deque.popleft,
+    )
+    out: dict[int, tuple[object, CTarget]] = {}
+    for d in descrs:
+        if type(d) is not types.MethodDescriptorType:
+            continue
+        ml = _word(id(d) + _OBJ.method_descr_method_offset)
+        if not ml:
+            continue
+        flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+        meth = _word(ml + _OBJ.methoddef_meth_offset)
+        cls_addr = id(d.__objclass__)
+        fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
+        meth_fast = flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)
+        if fast or meth_fast or flags in (_OBJ.meth_o, _OBJ.meth_noargs):
+            out[ml] = (d, CTarget(meth, flags, None, cls_addr if meth_fast else 0))
+    return out
+
+
+_PURE_BOUND_ML_MAP: dict[int, tuple[object, CTarget]] = _build_pure_bound_ml_map()
+
+
+def is_truthy_or_none(v: Value) -> bool:
+    """True when `v` is proven to be either `None` or an always-truthy builtin object (e.g. `re.Match`)."""
+
+    if isinstance(v, CallC):
+        if v.bound_descr in _RE_PATTERN_MATCH:
+            return True
+        if v.args and isinstance(v.args[0], Const) and v.args[0].obj in _RE_PATTERN_MATCH:
+            return True
+    return False
+
+
+def _pure_c_info(
+        obj: object,
+        arg_types: tuple[type | None, ...],
+        *,
+        arg_vals: tuple[Value, ...] = (),
+        allow_guards: bool = True,
+) -> tuple[bool, type | None, tuple[tuple[int, tuple[type, ...]], ...]] | None:
     """
     If calling `obj` (a `CTarget`) with arguments of exact types `arg_types` is strictly proven to execute pure C
-    with zero Python callbacks, zero frame inspection, and zero `__del__` execution, return `(mutates, ret_type)`
-    where `mutates` is True if visible state changes (e.g. `list.pop`, `StringIO.write`) and `ret_type` is the exact
-    guaranteed return type (or None if polymorphic). Otherwise None.
+    with zero Python callbacks, zero frame inspection, and zero `__del__` execution, return
+    `(mutates, ret_type, arg_guards)` where `mutates` is True if visible state changes, `ret_type` is the exact
+    guaranteed return type (or None if polymorphic), and `arg_guards` lists `(arg_index, allowed_types)` inline
+    runtime type checks required for any statically-unknown (`None`) argument. Otherwise None.
     """
 
     n = len(arg_types)
 
+    def _chk(reqs: ta.Sequence[tuple[int, tuple[type, ...]]]) -> tuple[tuple[int, tuple[type, ...]], ...] | None:
+        guards: list[tuple[int, tuple[type, ...]]] = []
+        for idx, allowed in reqs:
+            t = arg_types[idx]
+            if t in allowed:
+                continue
+            if t is None and allow_guards:
+                guards.append((idx, allowed))
+            else:
+                return None
+        return tuple(guards)
+
     if obj is builtins.id:
-        return (False, int) if n == 1 else None
+        return (False, int, ()) if n == 1 else None
 
     if obj is abc.get_cache_token:
-        return (False, int) if n == 0 else None
+        return (False, int, ()) if n == 0 else None
 
     if obj in _JSON_ENCODE_STR:
-        return (False, str) if n == 1 else None
+        return (False, str, ()) if n == 1 else None
 
     if obj is io.StringIO.write:
-        return (True, int) if n == 1 else None
+        return (True, int, ()) if n == 1 else None
 
     if obj is io.StringIO.getvalue:
-        return (False, str) if n == 0 else None
+        return (False, str, ()) if n == 0 else None
 
     if obj is io.BytesIO.getvalue:
-        return (False, bytes) if n == 0 else None
+        return (False, bytes, ()) if n == 0 else None
 
     if obj is io.BytesIO.read:
-        return (True, bytes) if n == 0 or (n == 1 and arg_types[0] in (int, _NONE_TYPE)) else None
+        if n == 0:
+            return (True, bytes, ())
+        if n == 1 and (g := _chk(((0, (int, _NONE_TYPE)),))) is not None:
+            return (True, bytes, g)
+        return None
 
     if obj is io.BytesIO.tell:
-        return (False, int) if n == 0 else None
+        return (False, int, ()) if n == 0 else None
 
     if obj is io.BytesIO.seek:
-        return (True, int) if n in (1, 2) and all(t is int for t in arg_types) else None
+        if n in (1, 2) and (g := _chk([(i, (int,)) for i in range(n)])) is not None:
+            return (True, int, g)
+        return None
 
     if obj is io.BytesIO.write:
-        return (True, int) if n == 1 and arg_types[0] in (bytes, bytearray) else None
+        if n == 1 and (g := _chk(((0, (bytes, bytearray)),))) is not None:
+            return (True, int, g)
+        return None
+
+    if obj is list.append:
+        return (True, _NONE_TYPE, ()) if n == 1 else None
 
     if obj is list.pop:
-        return (True, None) if n == 0 or (n == 1 and arg_types[0] is int) else None
+        if n == 0:
+            return (True, None, ())
+        if n == 1 and (g := _chk(((0, (int,)),))) is not None:
+            return (True, None, g)
+        return None
 
     if obj is list.reverse:
-        return (True, _NONE_TYPE) if n == 0 else None
+        return (True, _NONE_TYPE, ()) if n == 0 else None
 
     if obj is list.copy:
-        return (False, list) if n == 0 else None
+        return (False, list, ()) if n == 0 else None
 
     if obj is bytearray.copy:
-        return (False, bytearray) if n == 0 else None
+        return (False, bytearray, ()) if n == 0 else None
 
     if obj is bytearray.clear:
-        return (True, _NONE_TYPE) if n == 0 else None
+        return (True, _NONE_TYPE, ()) if n == 0 else None
 
     if obj is bytearray.append:
-        return (True, _NONE_TYPE) if n == 1 and arg_types[0] is int else None
+        if n == 1 and (g := _chk(((0, (int,)),))) is not None:
+            return (True, _NONE_TYPE, g)
+        return None
 
     if obj is bytearray.extend:
-        return (True, _NONE_TYPE) if n == 1 and arg_types[0] in (bytes, bytearray) else None
+        if n == 1 and (g := _chk(((0, (bytes, bytearray)),))) is not None:
+            return (True, _NONE_TYPE, g)
+        return None
 
     if obj is str.encode:
-        return (False, bytes) if n == 0 else None
+        if n == 0:
+            return (False, bytes, ())
+        if (
+                n == 1 and arg_vals and isinstance(arg_vals[0], Const) and
+                type(arg_vals[0].obj) is str and
+                arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
+        ):
+            return (False, bytes, ())
+        return None
 
     if obj is bytes.decode:
-        return (False, str) if n == 0 else None
+        if n == 0:
+            return (False, str, ())
+        if (
+                n == 1 and arg_vals and isinstance(arg_vals[0], Const) and
+                type(arg_vals[0].obj) is str and
+                arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
+        ):
+            return (False, str, ())
+        return None
 
     if obj is set.copy:
-        return (False, set) if n == 0 else None
+        return (False, set, ()) if n == 0 else None
 
     if obj is collections.deque.pop or obj is collections.deque.popleft:
-        return (True, None) if n == 0 else None
+        return (True, None, ()) if n == 0 else None
 
     if obj in _DICT_ZERO_ARG:
         ret = dict if obj is dict.copy else frozendict if obj is frozendict.copy else None
-        return (False, ret) if n == 0 else None
+        return (False, ret, ()) if n == 0 else None
 
     if obj in _STR_ZERO_ARG:
-        return (False, bool if obj in _STR_BOOL_ZERO else str) if n == 0 else None
+        return (False, bool if obj in _STR_BOOL_ZERO else str, ()) if n == 0 else None
 
     if obj in _BYTES_ZERO_ARG:
-        return (False, bytes) if n == 0 else None
+        return (False, bytes, ()) if n == 0 else None
 
     if obj in _STR_STRIP:
-        return (False, str) if n <= 1 else None
+        return (False, str, ()) if n <= 1 else None
 
     if obj in _STR_SEARCH:
         rt = bool if obj in _STR_BOOL_SEARCH else int
         if n == 1:
-            return (False, rt)
-        if n in (2, 3) and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
-            return (False, rt)
+            return (False, rt, ())
+        if n in (2, 3) and (g := _chk([(i, (int, _NONE_TYPE)) for i in range(1, n)])) is not None:
+            return (False, rt, g)
         return None
 
     if obj in _STR_SPLIT:
         if n <= 1:
-            return (False, list)
-        if n == 2 and arg_types[1] is int:
-            return (False, list)
+            return (False, list, ())
+        if n == 2 and (g := _chk(((1, (int,)),))) is not None:
+            return (False, list, g)
         return None
 
     if obj is str.replace:
-        if n == 2 or (n == 3 and arg_types[2] is int):
-            return (False, str)
+        if n == 2:
+            return (False, str, ())
+        if n == 3 and (g := _chk(((2, (int,)),))) is not None:
+            return (False, str, g)
         return None
 
     if obj in _STR_ONE_STR:
-        return (False, tuple if obj in (str.partition, str.rpartition) else str) if n == 1 else None
+        return (False, tuple if obj in (str.partition, str.rpartition) else str, ()) if n == 1 else None
 
     if obj is str.join:
-        return (False, str) if n == 1 and arg_types[0] in (list, tuple) else None
+        if n == 1 and (g := _chk(((0, (list, tuple)),))) is not None:
+            return (False, str, g)
+        return None
 
     if obj is int.to_bytes:
-        return (False, bytes) if n == 1 and arg_types[0] is int else None
+        if n == 1 and (g := _chk(((0, (int,)),))) is not None:
+            return (False, bytes, g)
+        return None
 
     if obj in _BYTES_STRIP:
-        return (False, bytes) if n == 0 or (n == 1 and arg_types[0] in (bytes, _NONE_TYPE)) else None
+        if n == 0:
+            return (False, bytes, ())
+        if n == 1 and (g := _chk(((0, (bytes, _NONE_TYPE)),))) is not None:
+            return (False, bytes, g)
+        return None
 
     if obj in _BYTES_SEARCH:
         rt = bool if obj in _BYTES_BOOL_SEARCH else int
-        first_ok = arg_types[0] in (bytes, int) if obj in _BYTES_INT_SEARCH else arg_types[0] is bytes
-        if n == 1 and first_ok:
-            return (False, rt)
-        if n in (2, 3) and first_ok and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
-            return (False, rt)
+        first_allowed: tuple[type, ...] = (bytes, int) if obj in _BYTES_INT_SEARCH else (bytes,)
+        if 1 <= n <= 3 and (
+                g := _chk([(0, first_allowed), *((i, (int, _NONE_TYPE)) for i in range(1, n))])
+        ) is not None:
+            return (False, rt, g)
         return None
 
     if obj in _BYTEARRAY_SEARCH:
         rt_ba = bool if obj in _BYTEARRAY_BOOL_SEARCH else int
-        first_ba_ok = (
-            arg_types[0] in (bytes, bytearray, int)
-            if obj in _BYTEARRAY_INT_SEARCH
-            else arg_types[0] in (bytes, bytearray)
+        first_ba_allowed: tuple[type, ...] = (
+            (bytes, bytearray, int) if obj in _BYTEARRAY_INT_SEARCH else (bytes, bytearray)
         )
-        if n == 1 and first_ba_ok:
-            return (False, rt_ba)
-        if n in (2, 3) and first_ba_ok and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
-            return (False, rt_ba)
+        if 1 <= n <= 3 and (
+                g := _chk([(0, first_ba_allowed), *((i, (int, _NONE_TYPE)) for i in range(1, n))])
+        ) is not None:
+            return (False, rt_ba, g)
         return None
 
     if obj in _RE_PATTERN_MATCH or (
@@ -633,40 +790,50 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
             type(getattr(obj, '__self__', None)) is re.Pattern and
             getattr(obj, '__name__', None) in ('match', 'search', 'fullmatch')
     ):
-        if 1 <= n <= 3 and arg_types[0] is str and all(t is int for t in arg_types[1:]):
-            return (False, None)
+        if 1 <= n <= 3 and (g := _chk([(0, (str,)), *((i, (int,)) for i in range(1, n))])) is not None:
+            return (False, None, g)
         return None
 
     if obj in _RE_MATCH_POS:
         ret_t: type = tuple if obj is re.Match.span else int
-        return (False, ret_t) if n == 0 or (n == 1 and arg_types[0] is int) else None
+        if n == 0:
+            return (False, ret_t, ())
+        if n == 1 and (g := _chk(((0, (int,)),))) is not None:
+            return (False, ret_t, g)
+        return None
 
     if obj is re.Match.group:
-        return (False, None) if all(t in (int, str) for t in arg_types) else None
+        if (g := _chk([(i, (int, str)) for i in range(n)])) is not None:
+            return (False, None, g)
+        return None
 
     if obj is re.Match.groups:
-        return (False, tuple) if n <= 1 else None
+        return (False, tuple, ()) if n <= 1 else None
 
     if obj is re.Match.groupdict:
-        return (False, dict) if n <= 1 else None
+        return (False, dict, ()) if n <= 1 else None
 
     if obj is struct.calcsize:
-        return (False, int) if n == 1 and arg_types[0] in (str, bytes) else None
+        if n == 1 and (g := _chk(((0, (str, bytes)),))) is not None:
+            return (False, int, g)
+        return None
 
     if obj is struct.pack:
-        if n >= 1 and arg_types[0] in (str, bytes) and all(t in _STRUCT_PACK_ARG_TYPES for t in arg_types[1:]):
-            return (False, bytes)
+        pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
+        if n >= 1 and (g := _chk([(0, (str, bytes)), *((i, pack_t) for i in range(1, n))])) is not None:
+            return (False, bytes, g)
         return None
 
     if obj is struct.unpack:
-        return (False, tuple) if n == 2 and arg_types[0] in (str, bytes) and arg_types[1] in (bytes, bytearray) else None
+        if n == 2 and (g := _chk(((0, (str, bytes)), (1, (bytes, bytearray))))) is not None:
+            return (False, tuple, g)
+        return None
 
     if obj is struct.unpack_from:
-        if (
-                n in (2, 3) and arg_types[0] in (str, bytes) and arg_types[1] in (bytes, bytearray) and
-                (n == 2 or arg_types[2] is int)
-        ):
-            return (False, tuple)
+        if n in (2, 3) and (
+                g := _chk([(0, (str, bytes)), (1, (bytes, bytearray)), *((2, (int,)) for _ in range(n - 2))])
+        ) is not None:
+            return (False, tuple, g)
         return None
 
     if obj is struct.Struct.pack or (
@@ -674,38 +841,53 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
             type(getattr(obj, '__self__', None)) is struct.Struct and
             getattr(obj, '__name__', None) == 'pack'
     ):
-        return (False, bytes) if all(t in _STRUCT_PACK_ARG_TYPES for t in arg_types) else None
+        pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
+        if (g := _chk([(i, pack_t) for i in range(n)])) is not None:
+            return (False, bytes, g)
+        return None
 
     if obj is struct.Struct.unpack or (
             (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
             type(getattr(obj, '__self__', None)) is struct.Struct and
             getattr(obj, '__name__', None) == 'unpack'
     ):
-        return (False, tuple) if n == 1 and arg_types[0] in (bytes, bytearray) else None
+        if n == 1 and (g := _chk(((0, (bytes, bytearray)),))) is not None:
+            return (False, tuple, g)
+        return None
 
     if obj is struct.Struct.unpack_from or (
             (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
             type(getattr(obj, '__self__', None)) is struct.Struct and
             getattr(obj, '__name__', None) == 'unpack_from'
     ):
-        if n in (1, 2) and arg_types[0] in (bytes, bytearray) and (n == 1 or arg_types[1] is int):
-            return (False, tuple)
+        if n in (1, 2) and (g := _chk([(0, (bytes, bytearray)), *((1, (int,)) for _ in range(n - 1))])) is not None:
+            return (False, tuple, g)
         return None
 
     if obj in _MATH_PURE_1_FLOAT:
-        return (False, float) if n == 1 and arg_types[0] in (int, float) else None
+        if n == 1 and (g := _chk(((0, (int, float)),))) is not None:
+            return (False, float, g)
+        return None
 
     if obj in _MATH_PURE_1_BOOL:
-        return (False, bool) if n == 1 and arg_types[0] in (int, float) else None
+        if n == 1 and (g := _chk(((0, (int, float)),))) is not None:
+            return (False, bool, g)
+        return None
 
     if obj in _MATH_PURE_1_INT:
-        return (False, int) if n == 1 and arg_types[0] in (int, float) else None
+        if n == 1 and (g := _chk(((0, (int, float)),))) is not None:
+            return (False, int, g)
+        return None
 
     if obj in _MATH_PURE_2_FLOAT:
-        return (False, float) if n == 2 and all(t in (int, float) for t in arg_types) else None
+        if n == 2 and (g := _chk(((0, (int, float)), (1, (int, float))))) is not None:
+            return (False, float, g)
+        return None
 
     if obj is math.frexp:
-        return (False, tuple) if n == 1 and arg_types[0] in (int, float) else None
+        if n == 1 and (g := _chk(((0, (int, float)),))) is not None:
+            return (False, tuple, g)
+        return None
 
     return None
 
@@ -1436,6 +1618,30 @@ class CallRules:
         want_cls = frozendict if frozen else dict
         if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not want_cls:
             return False
+        if isinstance(key_e.value, VirtualTuple) and len(key_e.value.args) == 2:
+            k0_v, k1_v = key_e.value.args
+            if k0_v.rep is Rep.REF and k1_v.rep is Rep.REF and not isinstance(
+                    k0_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
+            ) and not isinstance(
+                    k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
+            ):
+                if nargs == 1:
+                    def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+                else:
+                    def_e = st.stack[-1] = lf.as_object(st.stack[-1])
+                val = lf.emit(DictLookupTuple2(
+                    mode='get',
+                    frozen=frozen,
+                    k0_cls=lf.known_type(k0_v),
+                    k1_cls=lf.known_type(k1_v),
+                    args=[recv.value, k0_v, k1_v, def_e.value],
+                    state=lf.frame_state(instr),
+                ))
+                del st.stack[-n_in:]
+                st.stack.append(Entry(val, owned=True))
+                lf.release(instr, [e.value for e in (recv, def_e) if e.owned and e.value.rep is Rep.REF])
+                return True
+
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         key_cls = lf.known_type(key_e.value)
@@ -1667,6 +1873,14 @@ class CallRules:
 
         if x.value.rep is not Rep.REF or x.local is not None:
             return False
+
+        if is_truthy_or_none(x.value):
+            flag = lf.emit(BoolNot(args=[lf.emit(IsNone(args=[x.value]))]))
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            if x.owned:
+                lf.release(instr, [x.value])
+            return True
 
         cls = lf.known_type(x.value)
         if cls is None and lf.inline is None and not lf.observed:
@@ -2051,9 +2265,10 @@ class CallRules:
         ):
             arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
             arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
-            info = _pure_c_info(callee.obj, arg_types)
+            arg_vals = tuple(e.value for e in arg_entries)
+            info = _pure_c_info(callee.obj, arg_types, arg_vals=arg_vals, allow_guards=speculate)
             if info is not None:
-                mutates, ret_type = info
+                mutates, ret_type, arg_guards = info
                 base_idx = len(st.stack) - n_in
                 for idx in range(base_idx, len(st.stack)):
                     st.stack[idx] = lf.as_object(st.stack[idx])
@@ -2066,6 +2281,7 @@ class CallRules:
                     pure=True,
                     mutates=mutates,
                     ll_helper=ll_helper,
+                    arg_guards=arg_guards,
                     args=[e.value for e in window],
                     instr=instr,
                     state=lf.frame_state(instr, next_instr=then),
@@ -2076,6 +2292,158 @@ class CallRules:
                 st.stack.append(Entry(result, owned=True))
                 if mutates and lf.inline is not None:
                     lf.inline.done = True
+                lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        # Dynamic bound pure C methods (e.g. `self._fp_read(n)`, `self._fp_write(b)`, `append(x)`): the bound
+        # `PyCFunctionObject`/`PyCMethodObject` instance varies per receiver, while its static `PyMethodDef*` (`m_ml`)
+        # is constant and already recorded by `Callees`. Guard `ob_type` + `m_ml` + `receiver is NULL` + `arg_guards`,
+        # load `m_self` directly, and invoke the C function without frame sync or callee-frame push (frameless-safe).
+        if (
+                target is None and not many and speculate and not lf.observed and
+                not isinstance(callee, Const) and
+                (lf.inline is None or lf.inline.resumed is not None)
+        ):
+            cal = lf.profile.read(Callees, instr.offset)
+            if (
+                    cal is not None and cal.kind == 'builtin' and
+                    (bentry := _PURE_BOUND_ML_MAP.get(cal.addr)) is not None
+            ):
+                bdescr, btarget = bentry
+                bflags = btarget.flags
+                if (
+                        bflags in (
+                            _OBJ.meth_fastcall,
+                            _OBJ.meth_fastcall | _OBJ.meth_keywords,
+                            _OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords,
+                        ) or
+                        (bflags == _OBJ.meth_o and nargs == 1) or
+                        (bflags == _OBJ.meth_noargs and nargs == 0)
+                ):
+                    arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
+                    arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
+                    arg_vals = tuple(e.value for e in arg_entries)
+                    info = _pure_c_info(bdescr, arg_types, arg_vals=arg_vals, allow_guards=True)
+                    if info is not None:
+                        mutates, ret_type, arg_guards = info
+                        base_idx = len(st.stack) - n_in
+                        for idx in range(base_idx, len(st.stack)):
+                            st.stack[idx] = lf.as_object(st.stack[idx])
+                        window = st.stack[base_idx:]
+                        then = lf.after(instr)
+                        lf.pin(bdescr)
+                        result = lf.emit(CallC(
+                            method=False,
+                            target=btarget,
+                            pure=True,
+                            mutates=mutates,
+                            ll_helper=_PURE_C_LL_HELPERS.get((bdescr, nargs)),
+                            arg_guards=arg_guards,
+                            bound_descr=bdescr,
+                            bound_ml=cal.addr,
+                            args=[e.value for e in window],
+                            instr=instr,
+                            state=lf.frame_state(instr, next_instr=then),
+                            observed=False,
+                            type=ret_type,
+                        ))
+                        del st.stack[base_idx:]
+                        st.stack.append(Entry(result, owned=True))
+                        if mutates and lf.inline is not None:
+                            lf.inline.done = True
+                        lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+                        return True
+
+        # Fast `object.__new__(Cls)` -> inline `AllocInstance(Cls)` (e.g. `LineStart.__new__(LineStart)` in
+        # `.clone()` / `__copy__`): enables lock-free `StoreField(fresh=True)`, framelessness, and splicing.
+        if (
+                speculate and nargs == 1 and not lf.observed and isinstance(callee, Const) and
+                callee.obj is object.__new__ and isinstance(receiver, Null)
+        ):
+            cls_e = st.stack[-1]
+            if isinstance(cls_e.value, Const) and type(cls_e.value.obj) is type:
+                cls_t = cls_e.value.obj
+                if _rt.plan_ctor_alloc(cls_t) and (ver := _rt.type_version(cls_t)):
+                    state = lf.frame_state(instr)
+                    lf.emit(GuardClassVersion(args=[cls_e.value], version=ver, state=state))
+                    lf.pin(cls_t)
+                    inst = lf.emit(AllocInstance(cls=cls_t, version=ver, instr=instr, state=state))
+                    del st.stack[-n_in:]
+                    st.stack.append(Entry(inst, owned=True))
+                    st.types[inst] = TypeFact(cls_t, ver)
+                    return True
+
+        # Pure free-threaded binary search for `bisect.bisect_right` / `bisect.bisect_left` on `tuple[int]`/`list[int]`:
+        if (
+                speculate and nargs == 2 and not lf.observed and isinstance(callee, Const) and
+                isinstance(receiver, Null) and callee.obj in (bisect.bisect_right, bisect.bisect_left) and
+                (lf.inline is None or lf.inline.resumed is not None)
+        ):
+            base_idx = len(st.stack) - n_in
+            lst_e = st.stack[-2]
+            x_e = st.stack[-1]
+            if (
+                    lst_e.value.rep is Rep.REF and
+                    not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    lf.known_type(lst_e.value) in (None, list, tuple) and
+                    (
+                        x_e.value.rep is Rep.INT or (
+                            x_e.value.rep is Rep.REF and
+                            not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                            lf.known_type(x_e.value) in (None, int)
+                        )
+                    )
+            ):
+                if lst_e.local is not None:
+                    lst_e = st.stack[-2] = lf.as_object(lst_e)
+                if x_e.value.rep is not Rep.INT and x_e.local is not None:
+                    x_e = st.stack[-1] = lf.as_object(x_e)
+                state = lf.frame_state(instr)
+                x_i64 = lf.int_of(x_e, state)
+                window = st.stack[base_idx:]
+                res = lf.emit(BisectInt(
+                    right=(callee.obj is bisect.bisect_right),
+                    args=[lst_e.value, x_i64],
+                    state=state,
+                ))
+                del st.stack[base_idx:]
+                st.stack.append(Entry(res, owned=False))
+                lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        # Fast cache-hit lookup for 1-arg unbounded `@functools.cache` (`maxsize=None`, `typed=False`):
+        # zero tuple allocation, zero Python callbacks, frameless-safe & callsite-specialized on `key_cls`.
+        if (
+                speculate and nargs == 1 and not lf.observed and isinstance(callee, Const) and
+                isinstance(receiver, Null) and (lf.inline is None or lf.inline.resumed is not None)
+        ):
+            lru_lay = lru_cache_layout()
+            wobj = callee.obj
+            w_any: ta.Any = wobj
+            if (
+                    lru_lay.valid and type(wobj) is lru_lay.wrapper_type and
+                    w_any.cache_info().maxsize is None and not w_any.cache_parameters().get('typed') and
+                    w_any.cache_info().hits > 0
+            ):
+                base_idx = len(st.stack) - n_in
+                for idx in range(base_idx, len(st.stack)):
+                    st.stack[idx] = lf.as_object(st.stack[idx])
+                window = st.stack[base_idx:]
+                arg_cls = lf.known_type(window[2].value)
+                if arg_cls not in (str, int):
+                    arg_cls = None
+                then = lf.after(instr)
+                lf.pin(wobj)
+                result = lf.emit(CallLruCache(
+                    wrapper=wobj,
+                    key_cls=arg_cls,
+                    args=[e.value for e in window],
+                    instr=instr,
+                    state=lf.frame_state(instr, next_instr=then),
+                    observed=False,
+                ))
+                del st.stack[base_idx:]
+                st.stack.append(Entry(result, owned=True))
                 lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
                 return True
 

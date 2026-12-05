@@ -194,7 +194,7 @@ def test_leaves_are_the_interpreters_on_every_way_out() -> None:
 
 @pytest.mark.parametrize(('name', 'typical', 'what'), [
     ('contains', [(1, [1, 2]), ('a', 'abc')], 'Leaf CONTAINS_OP'),
-    ('store', [lambda: (bytearray(b'abc'), 0, 65)], 'Leaf STORE_SUBSCR'),
+    ('store', [lambda: (memoryview(bytearray(b'abc')), 0, 65)], 'Leaf STORE_SUBSCR'),
     ('setcomp', [([1, 2, 1],)], 'Leaf SET_ADD'),
     ('dictcomp', [([1, 2],)], 'Leaf MAP_ADD'),
     ('iterate', [({1: 2},), ((1, 2),)], 'Leaf GET_ITER'),

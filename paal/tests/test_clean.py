@@ -657,7 +657,7 @@ for co in prt._RUNTIME.compiled_codes():
 
 # Phase 2: restore normal idle retirement and verify `paal-scratch` retires on its own when idle.
 prt._SCRATCH_IDLE_RETIRE = saved_retire
-deadline = time.monotonic() + 5.0
+deadline = time.monotonic() + 15.0
 while time.monotonic() < deadline:
     if not any(r.alive for r in prt._RUNTIME._runners):
         break

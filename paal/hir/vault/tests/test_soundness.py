@@ -336,14 +336,22 @@ try:
         preload_modules(eng, ("paal.hir.vault.tests._fixtures",))
         assert eng.stats.preloaded >= 15, eng.stats.snapshot()
         # Warm up and drain any lazy background compiles before measuring steady-state block delta!
-        for _ in range(4):
+        for _ in range(10):
             c_prev = paal.runtime._RUNTIME.compiles
             for _ in range(20):
                 _fixtures.run_all_workloads()
             dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:
                 time.sleep(0.01)
-            if paal.runtime._RUNTIME.compiles == c_prev:
+            if (
+                paal.runtime._RUNTIME.compiles == c_prev
+                and all(
+                    (md := paal.get_compiled_metadata(fn.__code__)) is not None
+                    and md.get("tier") == "optimizing"
+                    and not md.get("held_back")
+                    for fn in _fixtures.ALL_WORKLOAD_FUNCS
+                )
+            ):
                 break
         gc.collect()
         rc_point_before = sys.getrefcount(_fixtures.Point)

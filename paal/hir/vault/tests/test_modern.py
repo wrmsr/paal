@@ -38,8 +38,26 @@ def test_codecache_off_by_default_and_no_eager_import() -> None:
 
 def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
     mod_src = textwrap.dedent("""
+        import io
+        import struct
+
         def leaf_arith(a, b):
             return (a * 3 + b) ^ (a - b)
+
+        class StreamBox:
+            __slots__ = ('_fp_read', '_fp_write')
+
+            def __init__(self, bio):
+                self._fp_read = bio.read
+                self._fp_write = bio.write
+
+            def roundtrip(self, s, *, scale=2):
+                try:
+                    raw = self._fp_read(2)
+                    n = self._fp_write(s.encode('utf-8'))
+                    return n * scale + (struct.unpack('>H', raw)[0] if len(raw) == 2 else 0)
+                except struct.error:
+                    return -1
 
         def make_counter(start):
             acc = start
@@ -59,7 +77,7 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
     """)
 
     runner = textwrap.dedent("""
-        import json, sys, time
+        import io, json, sys, time
         import paal
         from paal import _rt
         from paal.hir.vault import CacheConfig, register_engine
@@ -82,17 +100,24 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
                 for j in range(12):
                     fl_mod.leaf_arith(j, j + 1)
                     direct_bump(j)
+                    sb = fl_mod.StreamBox(io.BytesIO(b'\\x01\\x02'))
+                    sb.roundtrip('hi', scale=3)
                 res = fl_mod.drive_frameless(25)
                 assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
             fresh_bump = fl_mod.make_counter(0)
-            res = fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9)
+            sb_final = fl_mod.StreamBox(io.BytesIO(b'\\x01\\x02'))
+            res = (
+                fl_mod.drive_frameless(25) + fl_mod.leaf_arith(7, 3) + fresh_bump(5) + fresh_bump(9) +
+                sb_final.roundtrip('ok', scale=4)
+            )
 
-            # Inspect leaf_arith, bump (inner code of make_counter), and drive_frameless
+            # Inspect leaf_arith, bump (inner code of make_counter), StreamBox.roundtrip, and drive_frameless
             bump_code = next(c for c in fl_mod.make_counter.__code__.co_consts if hasattr(c, 'co_code'))
             info = {}
             for name, code in (
                 ('leaf_arith', fl_mod.leaf_arith.__code__),
                 ('bump', bump_code),
+                ('roundtrip', fl_mod.StreamBox.roundtrip.__code__),
                 ('drive_frameless', fl_mod.drive_frameless.__code__),
             ):
                 md = paal.get_compiled_metadata(code) or {}
@@ -134,7 +159,8 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
         assert not tr['errors']
         assert tr['info']['leaf_arith']['has_frameless'] is True
         assert tr['info']['bump']['has_frameless'] is True
-        assert tr['stats']['saved'] >= 3
+        assert tr['info']['roundtrip']['has_frameless'] is True, tr['info']
+        assert tr['stats']['saved'] >= 4
 
         rl = run('reload')
         assert not rl['errors']
@@ -145,6 +171,9 @@ def test_frameless_entry_and_store_deref_cached_cross_process() -> None:
         assert rl['info']['bump']['from_cache'] is True
         assert rl['info']['bump']['has_frameless'] is True
         assert rl['info']['bump']['deopts'] == 0
+        assert rl['info']['roundtrip']['from_cache'] is True, rl['info']
+        assert rl['info']['roundtrip']['has_frameless'] is True, rl['info']
+        assert rl['info']['roundtrip']['deopts'] == 0, rl['info']
         assert rl['info']['drive_frameless']['from_cache'] is True
         assert rl['info']['drive_frameless']['deopts'] == 0
 
@@ -373,12 +402,59 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
 
     mod_src = textwrap.dedent("""
         import array
+        import bisect
+        import dataclasses
+        import functools
         import math
+
+        @dataclasses.dataclass(order=True, slots=True)
+        class OrderKey:
+            a: int
+            b: str
+
+        class CloneBox:
+            __slots__ = ('v',)
+
+            def __init__(self, v):
+                self.v = v
+
+            def clone(self):
+                c = CloneBox.__new__(CloneBox)
+                c.v = self.v
+                return c
+
+        class BaseItem:
+            BASE_BONUS = 5
+
+            def __init__(self, x):
+                self.x = x
+
+            @property
+            def score(self):
+                return self.x * 2
+
+        class BonusItem(BaseItem):
+            @property
+            def score(self):
+                return super().score + super().BASE_BONUS
+
+        @functools.cache
+        def cached_weight(s):
+            return len(s) * 7
+
+        def _va_total(*xs):
+            t = 0
+            for x in xs:
+                t += x
+            return t
+
+        def va_wrap(*xs):
+            return _va_total(*xs) + len(xs)
 
         def apply_cfunc(fn, x):
             return fn(x)
 
-        def waves_kernel(arr, raw, ba, tup, s, d, flag):
+        def waves_kernel(arr, raw, ba, tup, s, d, t2d, item, flag):
             if flag:
                 return -999
             acc = 0.0
@@ -394,8 +470,27 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
             rep = s * 3
             so = ord(s[0]) + ord(s[1]) + len(rep)
             dv = d['a'] + d.get('b', 0)
+            t2v = t2d.get((s, 2), 0) + (1 if (s, 2) in t2d else 0)
+            lru_v = cached_weight(s)
+            cmp_v = 1 if OrderKey(1, s) < OrderKey(2, s) else 0
+            tname_v = len(type(item).__name__)
+            sup_v = item.score
+            bis_v = bisect.bisect_right(tup, 25) + bisect.bisect_left(tup, 20)
+            cl_v = CloneBox(4).clone().v
+            comp_v = sum([x + 1 for x in tup])
+            va_v = va_wrap(1, 2, 3)
+            pe_v = 1 if (s == '' or s == [] or s == {} or s is None) else 2
+            tf_c = 0
+            try:
+                tf_v = d['a']
+            finally:
+                tf_c += 1
             tr = math.sin(acc) + math.cos(acc) + apply_cfunc(math.sin, 0.5)
-            return int(acc * 2.0) + bi + ba_v + tup_v + so + dv + int(tr * 100.0)
+            return (
+                int(acc * 2.0) + bi + ba_v + tup_v + so + dv + t2v +
+                lru_v + cmp_v + tname_v + sup_v + bis_v + cl_v + comp_v + va_v + pe_v + tf_v + tf_c +
+                int(tr * 100.0)
+            )
     """)
 
     runner = textwrap.dedent("""
@@ -409,6 +504,9 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
         sys.path.insert(0, mod_dir)
         import waves_mod
 
+        waves_mod.cached_weight('AB')
+        waves_mod.cached_weight('AB')
+
         cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
         eng = register_engine(cfg, name='hir-waves-cc')
         paal.install(engine='hir-waves-cc', threshold=4, direct_entries=True, call_stats=True)
@@ -418,12 +516,14 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
             ba = bytearray(b'\\x01\\x02\\x03\\x04')
             tup = (10, 20, 30, 40)
             d = {'a': 10, 'b': 20}
+            t2d = {('AB', 2): 77}
+            item = waves_mod.BonusItem(6)
             rounds = 16 if phase == 'train' else 6
             res = None
             for _ in range(rounds):
-                res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, False)
+                res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, t2d, item, False)
                 assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
-            res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, False)
+            res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, t2d, item, False)
             md = paal.get_compiled_metadata(waves_mod.waves_kernel.__code__) or {}
             st = _rt.get_code_state(waves_mod.waves_kernel.__code__)
             print('JSON_RESULT:' + json.dumps({

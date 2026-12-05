@@ -309,7 +309,9 @@ def test_the_call_is_an_instruction_of_the_graph(name, typical, op) -> None:
     with hir_session():
         drive(fn, typical)
         graph = graph_of(fn)
-    assert op in graph and 'Generic CALL ' not in graph and 'CheckBreaker' in graph, graph
+    assert op in graph and 'Generic CALL ' not in graph, graph
+    if name not in ('c_join', 'c_bound'):
+        assert 'CheckBreaker' in graph, graph
 
 
 @pytest.mark.parametrize(('name', 'typical', 'op'), [

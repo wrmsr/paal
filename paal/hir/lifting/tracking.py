@@ -8,6 +8,7 @@ import types
 import typing as ta
 import weakref
 
+from ...cpy.layout import lru_cache_layout
 from ...utils import dataclasses as dc
 from ..ir.ops import Dup
 from ..ir.ops import LoadStack
@@ -267,6 +268,7 @@ def is_definition(obj: object) -> bool:
         tp is types.BuiltinFunctionType or
         tp is types.WrapperDescriptorType or
         tp is _CMETHOD_TYPE or
+        tp is lru_cache_layout().wrapper_type or
         tp is types.ModuleType or
         issubclass(tp, type)
     )

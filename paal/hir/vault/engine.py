@@ -279,6 +279,14 @@ class CachingHirEngine(HirEngine):
                     _rt.set_direct_entry(code, known_stub)
                 if (fl_off := md.get('frameless_offset')) is not None:
                     _rt.set_frameless_entry(code, loaded.mem.addr + fl_off)
+                    with self._waiting_lock:
+                        fl_woken = [
+                            c for r in self._fl_waiting.pop(_rt.code_state_addr(code), ())
+                            if (c := r()) is not None
+                        ]
+                    for c in fl_woken:
+                        if c is not code:
+                            _rt.request_tier_up(c)
 
             if runtime is not None:
                 runtime.engine_compiled(code, md, optimizing=True)
@@ -620,6 +628,28 @@ class CachingHirEngine(HirEngine):
                     waiters.append(code_ref)
 
             to_wake = [caller for ref in (self._waiting.pop(code) or ()) if (caller := ref()) is not None]
+            if md.get('frameless_offset') is not None:
+                self_sa = _rt.code_state_addr(code)
+                for ref in self._fl_waiting.pop(self_sa, ()):
+                    if (caller := ref()) is not None and caller not in to_wake:
+                        to_wake.append(caller)
+            elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
+                if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
+                    wake_self = True
+                else:
+                    fl_ref: weakref.ref[types.CodeType] | None = None
+                    for sa in fl_waits:
+                        if _rt.state_frameless_status(sa) == 1:
+                            continue
+                        wrefs = self._fl_waiting.get(sa)
+                        if wrefs is None:
+                            wrefs = []
+                            self._fl_waiting[sa] = wrefs
+                        elif any(r() is code for r in wrefs):
+                            continue
+                        if fl_ref is None:
+                            fl_ref = weakref.ref(code)
+                        wrefs.append(fl_ref)
 
         if wake_self:
             _rt.request_tier_up(code)

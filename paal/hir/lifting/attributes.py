@@ -24,15 +24,18 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IsSame
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
+from ..ir.ops import TypeOf
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -55,6 +58,7 @@ from .plans import plan_property_setter
 from .plans import plan_special_method
 from .plans import plan_store
 from .plans import plan_super
+from .plans import plan_super_attr
 from .rules import Lifting
 from .tracking import Entry
 from .tracking import Inline
@@ -145,6 +149,11 @@ class AttributeRules:
         if itself is not None:
             return self._off_class(instr, owner, name, itself, known=False)
 
+        poly_classes = lf.profile.receiver_classes(instr.offset)
+        if poly_classes is not None:
+            if self._polymorphic_class(instr, owner, name, poly_classes):
+                return True
+
         known = lf.known_type(v)
         seen = lf.profile.operand_types(instr.offset)
         cls = known if known is not None else seen[0] if seen else None
@@ -156,15 +165,79 @@ class AttributeRules:
                     lf.release(instr, [v])
                 return True
 
+            if (
+                    name in ('__name__', '__qualname__') and not (instr.oparg & 1) and
+                    lf.paired_null(instr) is None and isinstance(v, TypeOf) and
+                    (tver := _rt.type_version(type))
+            ):
+                lf.guard_type(v, type, tver, lf.frame_state(instr))
+                res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
+                st.stack[-1] = Entry(res, owned=True)
+                if owner.owned:
+                    lf.release(instr, [v])
+                return True
+
             poly = lf.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly)
             return False
 
+        if (
+                cls is type and name in ('__name__', '__qualname__') and
+                not (instr.oparg & 1) and lf.paired_null(instr) is None and
+                (tver := _rt.type_version(type))
+        ):
+            lf.guard_type(v, type, tver, lf.frame_state(instr))
+            res = lf.emit(LoadTypeName(args=[v], qualname=(name == '__qualname__')))
+            st.stack[-1] = Entry(res, owned=True)
+            if owner.owned:
+                lf.release(instr, [v])
+            return True
+
         if not self._off_instance(instr, owner, name, cls):
             return False
         if lf.inline is not None and known is not None and (not seen or seen[0] is None):
             lf.inline.monomorphized = True
+        return True
+
+    def _polymorphic_class(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
+        """Polymorphic inline cache (2 to 6 classes) for `cls.attr` when Receivers recorded distinct class objects."""
+
+        if len(classes) < 2 or len(set(classes)) != len(classes):
+            return False
+        lf = self._l
+        method_form = bool(instr.oparg & 1)
+        null = None if method_form else lf.paired_null(instr)
+        use_paired_null = (
+            null is not None and
+            all(plan_class_member(c, name) is not None for c in classes)
+        )
+        owner_v = owner.value
+
+        arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
+        last_i = len(classes) - 1
+        for i, cls in enumerate(classes):
+            def make_cond(c: type = cls) -> Value:
+                lf.pin(c)
+                return lf.emit(IsSame(args=[owner_v, lf.emit(Const(obj=c, type=type))]))
+
+            def run_arm(c: type = cls, checked: bool = i < last_i) -> bool:
+                return self._off_class(
+                    instr,
+                    lf.state.stack[-1],
+                    name,
+                    c,
+                    known=checked,
+                    allow_paired_null=use_paired_null,
+                    skip_paired_null=False,
+                )
+
+            arms.append((make_cond if i < last_i else None, run_arm, f'cls {cls.__name__}'))
+
+        if not lf.split_polymorphic(arms, join_note='cls attr join'):
+            return False
+        if use_paired_null and null is not None:
+            lf.skip(null)
         return True
 
     def _polymorphic(self, instr: DecodedInstr, owner: Entry, name: str, classes: tuple[type, ...]) -> bool:
@@ -283,11 +356,21 @@ class AttributeRules:
             # (a metaclass other than `type`: it has nothing of the name while it is as it was)
             lf.guard_type(owner, type(cls), meta_version, state)
 
-    def _off_class(self, instr: DecodedInstr, owner: Entry, name: str, cls: type, *, known: bool) -> bool:
+    def _off_class(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            cls: type,
+            *,
+            known: bool,
+            allow_paired_null: bool = True,
+            skip_paired_null: bool = True,
+    ) -> bool:
         lf = self._l
         st = lf.state
         method_form = bool(instr.oparg & 1)
-        null = None if method_form else lf.paired_null(instr)
+        null = None if (method_form or not allow_paired_null) else lf.paired_null(instr)
         state = lf.frame_state(instr)
 
         if method_form or null is not None:
@@ -298,7 +381,7 @@ class AttributeRules:
                 lf.pin(member.member)
                 func = lf.emit(Const(obj=member.member, type=fixed_type(member.member)))
                 st.stack[-1] = Entry(func)
-                if null is not None:
+                if null is not None and skip_paired_null:
                     lf.skip(null)
 
                 if member.bound:
@@ -309,6 +392,24 @@ class AttributeRules:
                         lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
 
                 return True
+
+            if name == '__new__' and type(cls) is type and (ver := _rt.type_version(cls)):
+                found_new: object = None
+                for k in cls.__mro__:
+                    if '__new__' in k.__dict__:
+                        found_new = k.__dict__['__new__']
+                        break
+                if found_new is object.__new__:
+                    self._guard_class(owner.value, cls, ver, 0, state, known=known)
+                    lf.pin(object.__new__)
+                    func = lf.emit(Const(obj=object.__new__, type=fixed_type(object.__new__)))
+                    st.stack[-1] = Entry(func)
+                    if null is not None and skip_paired_null:
+                        lf.skip(null)
+                    st.stack.append(Entry(lf.emit(Null())))
+                    if owner.owned:
+                        lf.release(instr, [owner.value], then=lf.after(null) if null is not None else None)
+                    return True
 
             if method_form:
                 return False
@@ -814,16 +915,15 @@ class AttributeRules:
 
     def load_super(self, instr: DecodedInstr) -> bool:
         """
-        LOAD_SUPER_ATTR, method form (`super().m(...)` or `super(Cls, self).m(...)`): the global, the owner class
-        (from `__class__` cell or explicit `Cls`), and `self`. Resolves the method directly at compile time for a
-        monomorphic or 2..6-way polymorphic receiver `self` — zero `super` object, zero MRO walk, enabling splicing
-        and `CallKnown`.
+        LOAD_SUPER_ATTR: method form (`super().m(...)` or `super(Cls, self).m(...)`) and non-method property/constant
+        form (`super().prop`, `super().CONST`). Resolves directly at compile time for a monomorphic or 2..6-way
+        polymorphic receiver `self` — zero `super` object, zero MRO walk, enabling splicing and `CallKnown`.
         """
 
         lf = self._l
         st = lf.state
-        if not (instr.oparg & 1) or len(st.stack) < 3:
-            return False  # (plain non-method attribute form)
+        if len(st.stack) < 3:
+            return False
         named, cls, me = st.stack[-3], st.stack[-2], st.stack[-1]
         if not (isinstance(named.value, Const) and named.value.obj is super):
             return False
@@ -831,7 +931,6 @@ class AttributeRules:
             return False
         explicit_owner = cls.value.obj if (isinstance(cls.value, Const) and isinstance(cls.value.obj, type)) else None
         if (instr.oparg & 2) and explicit_owner is None:
-            # Explicit 2-arg `super(a, b)` where `a` is not a known constant class: guard `a` only if profiled? Skip.
             return False
 
         fact = st.types.get(me.value)
@@ -843,7 +942,51 @@ class AttributeRules:
                 return self._polymorphic_super(instr, poly, explicit_owner)
             return False
 
+        if not (instr.oparg & 1):
+            return self._load_super_attr_for(instr, of, explicit_owner)
         return self._load_super_for(instr, of, explicit_owner)
+
+    def _load_super_attr_for(
+            self,
+            instr: DecodedInstr,
+            of: type,
+            explicit_owner: type | None,
+    ) -> bool:
+        lf = self._l
+        st = lf.state
+        cls, me = st.stack[-2], st.stack[-1]
+        plan = plan_super_attr(of, lf.code, lf.code.co_names[instr.oparg >> 2], explicit_owner=explicit_owner)
+        if plan is None:
+            return False
+        need_cls_guard = not (isinstance(cls.value, Const) and cls.value.obj is plan.owner)
+        if plan.getter is not None:
+            if not lf.can_call_out(instr) or not _rt.code_state_addr(plan.getter.__code__):
+                return False
+            if lf.splice(
+                    instr,
+                    plan.getter,
+                    1,
+                    3,
+                    guard_self=(me.value, of, plan.version),
+                    guard_is=(cls.value, plan.owner) if need_cls_guard else None,
+            ):
+                lf.pin(of)
+                lf.pin(plan.owner)
+                return True
+            return False
+
+        state = lf.frame_state(instr)
+        if need_cls_guard:
+            lf.emit(GuardIs(args=[cls.value], obj=plan.owner, state=state))
+        lf.guard_type(me.value, of, plan.version, state)
+        lf.pin(plan.owner)
+        lf.pin(plan.found)
+        del st.stack[-3:]
+        st.stack.append(Entry(lf.emit(Const(obj=plan.found, type=fixed_type(plan.found)))))
+        to_rel = [e.value for e in (cls, me) if e.owned]
+        if to_rel:
+            lf.release(instr, to_rel)
+        return True
 
     def _load_super_for(
             self,
@@ -895,22 +1038,25 @@ class AttributeRules:
             def run_arm(c: type = cls_i, v: int = ver_i, checked: bool = i < last_i) -> bool:
                 if checked:
                     lf.state.types[me_v] = TypeFact(c, v)
+                if not (instr.oparg & 1):
+                    return self._load_super_attr_for(instr, c, explicit_owner)
                 return self._load_super_for(instr, c, explicit_owner)
 
             arms.append((make_cond if i < last_i else None, run_arm, f'super {cls_i.__name__}'))
 
         if not lf.split_polymorphic(arms, join_note='super join'):
             return False
-        fn_val = lf.state.stack[-2].value
-        if (
-                isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
-                all(isinstance(c, Const) for c in fn_val.incoming)
-        ):
-            lf.state.poly_types[fn_val] = tuple(
-                (c.obj, me_v, TypeFact(cls_i, ver_i))
-                for c, cls_i, ver_i in zip(fn_val.incoming, classes, versions)
-                if isinstance(c, Const)
-            )
+        if instr.oparg & 1:
+            fn_val = lf.state.stack[-2].value
+            if (
+                    isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
+                    all(isinstance(c, Const) for c in fn_val.incoming)
+            ):
+                lf.state.poly_types[fn_val] = tuple(
+                    (c.obj, me_v, TypeFact(cls_i, ver_i))
+                    for c, cls_i, ver_i in zip(fn_val.incoming, classes, versions)
+                    if isinstance(c, Const)
+                )
 
         return True
 

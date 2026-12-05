@@ -95,7 +95,7 @@ def test_operands_that_have_been_other_things_stay_the_instruction() -> None:
     with hir_session():
         drive(fresh, [('ab', 'ab'), ('ab', 5), (None, 'ab')])
         graph = graph_of(fresh)
-    assert 'StrEqual' not in graph and 'Generic COMPARE_OP' in graph, graph
+    assert 'StrEqual' not in graph and ('Generic COMPARE_OP' in graph or 'PolyEq' in graph), graph
 
 
 def test_str_slice() -> None:

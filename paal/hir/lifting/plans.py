@@ -391,6 +391,37 @@ class SuperPlan(ta.NamedTuple):
 _METHOD_DESCRIPTOR = 1 << 17
 
 
+class SuperAttrPlan(ta.NamedTuple):
+    """
+    Non-method `super().name` or `super(Owner, self).name` resolved past `owner` in `cls.__mro__`:
+    either a `@property` (`getter` is a Python `FunctionType`, or `enum.property` with `prop_obj` guarded)
+    or a plain non-descriptor class constant (`getter` is None, `found` is the constant value).
+    """
+
+    owner: type
+    version: int
+    found: object
+    getter: ta.Any = None
+
+
+def _owns_code(val: object, code: types.CodeType) -> bool:
+    if type(val) is types.FunctionType:
+        return val.__code__ is code
+    if type(val) is property:
+        return any(type(f) is types.FunctionType and f.__code__ is code for f in (val.fget, val.fset, val.fdel))
+    if type(val) is classmethod or type(val) is staticmethod:
+        f = val.__func__
+        return type(f) is types.FunctionType and f.__code__ is code
+    return False
+
+
+def _super_owner(cls: type, code: types.CodeType, explicit_owner: type | None) -> type | None:
+    mro = cls.__mro__
+    if explicit_owner is not None:
+        return explicit_owner if explicit_owner in mro else None
+    return next((k for k in mro if any(_owns_code(v, code) for v in k.__dict__.values())), None)
+
+
 def plan_super(
         cls: type,
         code: types.CodeType,
@@ -405,19 +436,10 @@ def plan_super(
 
     if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
         return None
+    owner = _super_owner(cls, code, explicit_owner)
+    if owner is None:
+        return None
     mro = cls.__mro__
-    owner: type | None
-    if explicit_owner is not None:
-        if explicit_owner not in mro:
-            return None
-        owner = explicit_owner
-    else:
-        owner = next((
-            k for k in mro
-            if any(type(v) is types.FunctionType and v.__code__ is code for v in k.__dict__.values())), None)
-        if owner is None:
-            return None
-
     found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
     if found is None or not (type(found).__flags__ & _METHOD_DESCRIPTOR):
         return None
@@ -425,6 +447,40 @@ def plan_super(
     if not version:
         return None
     return SuperPlan(owner, version, found)
+
+
+def plan_super_attr(
+        cls: type,
+        code: types.CodeType,
+        name: str,
+        *,
+        explicit_owner: type | None = None,
+) -> SuperAttrPlan | None:
+    """
+    Non-method `super().name` or `super(Owner, self).name` for a `self` of exact type `cls`:
+    resolves a `@property` (with Python `fget`) or plain non-descriptor class constant past `owner` in `cls.__mro__`.
+    """
+
+    if issubclass(cls, type) or cls.__getattribute__ is not object.__getattribute__:
+        return None
+    owner = _super_owner(cls, code, explicit_owner)
+    if owner is None:
+        return None
+    mro = cls.__mro__
+    found = next((k.__dict__[name] for k in mro[mro.index(owner) + 1:] if name in k.__dict__), None)
+    if found is None:
+        return None
+    version = _rt.type_version(cls)
+    if not version:
+        return None
+    if type(found) is property:
+        getter = found.fget
+        if type(getter) is not types.FunctionType:
+            return None
+        return SuperAttrPlan(owner, version, found, getter=getter)
+    if not hasattr(type(found), '__get__'):
+        return SuperAttrPlan(owner, version, found)
+    return None
 
 
 class StorePlan(ta.NamedTuple):

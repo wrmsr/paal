@@ -40,6 +40,7 @@ class Receiver:
     second: type | None = None  # the second, where there were at least two instance types
     itself: type | None = None  # the one class the owner itself always was
     types: tuple[type, ...] = ()  # the 2..6 resolved instance types when polymorphic
+    itself_classes: tuple[type, ...] = ()  # the 2..6 resolved classes when owner was polymorphic classes
 
     @property
     def one(self) -> type | None:
@@ -95,7 +96,11 @@ class Receivers(Probe[Receiver]):
             return Receiver(1, look.type(first))
 
         if any(w & _ITSELF for w in raw):
-            return Receiver(MAX_RECEIVERS + 1)  # (multiple classes, or a class and an instance: nothing to plan on)
+            if all(w & _ITSELF for w in raw):
+                resolved_cls = tuple(look.type(w & ~_ITSELF) for w in raw)
+                if not any(c is None for c in resolved_cls):
+                    return Receiver(len(raw), itself_classes=ta.cast('tuple[type, ...]', resolved_cls))
+            return Receiver(MAX_RECEIVERS + 1)  # (mixed class and instance, or dead class: nothing to plan on)
         resolved = tuple(look.type(w) for w in raw)
         if any(t is None for t in resolved):
             return Receiver(len(raw), resolved[0], resolved[1])

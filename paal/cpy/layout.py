@@ -6,6 +6,7 @@ surfaces as different numbers here rather than as a silent miscompile.
 import array
 import ctypes
 import functools
+import gc
 
 from .. import _rt
 from ..utils import dataclasses as dc
@@ -419,6 +420,64 @@ def bytearray_layout() -> ByteArrayLayout:
             ob_start_offset=start_off,
             ob_exports_offset=exports_off,
         )
+
+    except Exception:  # noqa: BLE001
+        return invalid
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LruCacheLayout:
+    """
+    Runtime-probed memory layout of CPython's `functools._lru_cache_wrapper` (`lru_cache_object`) for inline
+    fast-path cache-hit lookups on unbounded (`maxsize=None`, `typed=False`) `@functools.cache` callables.
+    """
+
+    valid: bool
+    wrapper_type: type | None
+    cache_offset: int
+    hits_offset: int
+
+
+@functools.cache
+def lru_cache_layout() -> LruCacheLayout:
+    invalid = LruCacheLayout(valid=False, wrapper_type=None, cache_offset=0, hits_offset=0)
+    try:
+        @functools.cache
+        def _probe(x: int) -> int:
+            return x + 1
+
+        try:
+            _probe(10)
+            _probe(10)
+            _probe(10)  # hits == 2, misses == 1
+            refs = [o for o in gc.get_referents(_probe) if type(o) is dict and 10 in o]
+            if len(refs) != 1:
+                return invalid
+            cache_id = id(refs[0])
+            base = id(_probe)
+            cache_offs = [
+                off for off in range(0, 256, 8)
+                if ctypes.c_void_p.from_address(base + off).value == cache_id
+            ]
+            hits_before = [
+                off for off in range(0, 256, 8)
+                if ctypes.c_ssize_t.from_address(base + off).value == 2
+            ]
+            _probe(10)  # hits == 3
+            hits_offs = [
+                off for off in hits_before
+                if ctypes.c_ssize_t.from_address(base + off).value == 3
+            ]
+            if len(cache_offs) != 1 or len(hits_offs) != 1:
+                return invalid
+            return LruCacheLayout(
+                valid=True,
+                wrapper_type=type(_probe),
+                cache_offset=cache_offs[0],
+                hits_offset=hits_offs[0],
+            )
+        finally:
+            _probe.cache_clear()
 
     except Exception:  # noqa: BLE001
         return invalid

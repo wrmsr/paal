@@ -55,9 +55,12 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import Contains
 from ..ir.ops import DeleteField
+from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
@@ -108,6 +111,7 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleCompare
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
@@ -383,6 +387,9 @@ class EscapeAnalysis(Pass):
             changed = True
             if self._virtualize_records(graph):
                 order = graph.reachable()
+
+        if self._rewrite_tuple2_dict_lookups(graph, order):
+            changed = True
 
         if self._virtualize_alloc_instances(graph, order):
             changed = True
@@ -2830,6 +2837,18 @@ class EscapeAnalysis(Pass):
             i = 0
             while i < len(b.ops):
                 op = b.ops[i]
+                if (
+                        isinstance(op, TupleCompare) and op.left_n == 0 and op.right_n == 0 and
+                        isinstance(op.args[0], BuildTuple) and isinstance(op.args[1], BuildTuple) and
+                        use_blocks.get(op.args[0]) == {b} and use_blocks.get(op.args[1]) == {b}
+                ):
+                    if EscapeAnalysis._try_virtualize_tuple_compare_pair(graph, b, i, op):
+                        changed = True
+                        use_blocks.pop(op.args[0], None)
+                        use_blocks.pop(op.args[1], None)
+                        i = 0
+                        continue
+
                 if isinstance(op, BuildTuple) and use_blocks.get(op) == {b}:
                     if EscapeAnalysis._try_virtualize_tuple(graph, b, i, op):
                         changed = True
@@ -2839,6 +2858,192 @@ class EscapeAnalysis(Pass):
                 i += 1
 
         return changed
+
+    @staticmethod
+    def _try_virtualize_tuple_compare_pair(graph: Graph, b: Block, i_cmp: int, cmp_op: TupleCompare) -> bool:
+        bt_l = cmp_op.args[0]
+        bt_r = cmp_op.args[1]
+        if not isinstance(bt_l, BuildTuple) or not isinstance(bt_r, BuildTuple) or bt_l is bt_r:
+            return False
+        n = len(bt_l.args)
+        if n not in (2, 3) or len(bt_r.args) != n:
+            return False
+        for bt in (bt_l, bt_r):
+            if any(v is bt for phi in b.phis for v in phi.incoming):
+                return False
+            if b.term is not None and any(v is bt for v in b.term.operands()):
+                return False
+
+        i_l = i_r = -1
+        for j in range(i_cmp):
+            if b.ops[j] is bt_l:
+                i_l = j
+            elif b.ops[j] is bt_r:
+                i_r = j
+        if i_l < 0 or i_r < 0:
+            return False
+
+        first_i = min(i_l, i_r)
+        # Find last uses of bt_l and bt_r in `b`.
+        last_l = last_r = -1
+        for j in range(first_i + 1, len(b.ops)):
+            ops_v = b.ops[j].operands()
+            if any(v is bt_l for v in ops_v):
+                last_l = j
+            if any(v is bt_r for v in ops_v):
+                last_r = j
+        if last_l <= i_cmp or last_r <= i_cmp:
+            return False
+
+        # Recognize either a paired Release([bt_a, bt_b]) + Release([bt_b]) or two independent single kills.
+        paired_release = False
+        kill_indices: set[int]
+        if last_l == last_r - 1 or last_r == last_l - 1:
+            k1_i = min(last_l, last_r)
+            k2_i = max(last_l, last_r)
+            k1, k2 = b.ops[k1_i], b.ops[k2_i]
+            first_bt = bt_l if k1_i == last_l else bt_r
+            second_bt = bt_r if first_bt is bt_l else bt_l
+            if (
+                    isinstance(k1, Release) and not k1.observed and
+                    k1.args == [first_bt, second_bt] and
+                    (k1.state is None or not any(sv in (bt_l, bt_r) for sv in k1.state.values())) and
+                    isinstance(k2, Release) and not k2.observed and
+                    k2.args == [second_bt] and
+                    (k2.state is None or not any(sv in (bt_l, bt_r) for sv in k2.state.values()))
+            ):
+                paired_release = True
+                kill_indices = {k1_i, k2_i}
+            elif _is_single_kill(k1, first_bt) and _is_single_kill(k2, second_bt):
+                kill_indices = {k1_i, k2_i}
+            else:
+                return False
+        elif last_l != last_r and _is_single_kill(b.ops[last_l], bt_l) and _is_single_kill(b.ops[last_r], bt_r):
+            kill_indices = {last_l, last_r}
+        else:
+            return False
+
+        last_kill = max(kill_indices)
+        l_kinds = ['ssa' if own else classify_src(b, i_l, a) for a, own in zip(bt_l.args, bt_l.owned)]
+        r_kinds = ['ssa' if own else classify_src(b, i_r, a) for a, own in zip(bt_r.args, bt_r.owned)]
+        deleted_indices: set[int] = set()
+
+        for j in range(first_i + 1, last_kill):
+            if j in (i_l, i_r, i_cmp) or j in kill_indices:
+                continue
+            mid = b.ops[j]
+            if not is_non_clobbering(mid):
+                return False
+            if isinstance(mid, (LoadField, DeleteField, DictItem)) and mid.landing is not None:
+                return False
+            if j > i_l and j < last_l:
+                for a, kind in zip(bt_l.args, l_kinds):
+                    if op_kills_src(mid, a, kind):
+                        return False
+            if j > i_r and j < last_r:
+                for a, kind in zip(bt_r.args, r_kinds):
+                    if op_kills_src(mid, a, kind):
+                        return False
+
+            if any(a is bt_l or a is bt_r for a in mid.args):
+                if isinstance(mid, GuardType) and mid.cls is tuple and mid.args[0] in (bt_l, bt_r):
+                    deleted_indices.add(j)
+                    continue
+                if isinstance(mid, GuardTupleLen) and mid.size == n and mid.args[0] in (bt_l, bt_r):
+                    deleted_indices.add(j)
+                    continue
+                return False
+
+            if mid.state is not None:
+                if _state_has_ctor_inst(mid.state, bt_l) or _state_has_ctor_inst(mid.state, bt_r):
+                    return False
+                if j > i_l and j < last_l and any(bt_l.owned) and not any(v is bt_l for v in mid.state.values()):
+                    return False
+                if j > i_r and j < last_r and any(bt_r.owned) and not any(v is bt_r for v in mid.state.values()):
+                    return False
+
+        if cmp_op.state is not None and (
+                _state_has_ctor_inst(cmp_op.state, bt_l) or _state_has_ctor_inst(cmp_op.state, bt_r)
+        ):
+            return False
+
+        vt_l = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_l.args))))
+        vt_r = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_r.args))))
+        stolen_l = [a for a, own in zip(bt_l.args, bt_l.owned) if own]
+        stolen_r = [a for a, own in zip(bt_r.args, bt_r.owned) if own]
+
+        def _rewrite_st(st: FrameState | None) -> FrameState | None:
+            if st is None:
+                return None
+            if any(v is bt_l for v in st.values()):
+                st = _replace_virtual_tuple_state(st, bt_l, vt_l, stolen_l)
+            if any(v is bt_r for v in st.values()):
+                st = _replace_virtual_tuple_state(st, bt_r, vt_r, stolen_r)
+            return st
+
+        new_cmp = ta.cast(Op, graph.add(TupleCompare(
+            op=cmp_op.op,
+            left_n=n,
+            right_n=n,
+            args=[*bt_l.args, *bt_r.args],
+            state=_rewrite_st(cmp_op.state),
+        )))
+
+        new_span: list[Op] = []
+        for j in range(first_i, last_kill + 1):
+            if j in deleted_indices:
+                continue
+            if j == i_l:
+                new_span.append(vt_l)
+                continue
+            if j == i_r:
+                new_span.append(vt_r)
+                continue
+            if j == i_cmp:
+                new_span.append(new_cmp)
+                continue
+            if paired_release and j in kill_indices:
+                if j == min(kill_indices):
+                    k1 = ta.cast(Release, b.ops[j])
+                    all_stolen = (
+                        [*stolen_l, *stolen_r] if k1.args[0] is bt_l else [*stolen_r, *stolen_l]
+                    )
+                    for m in range(len(all_stolen)):
+                        new_span.append(ta.cast(Op, graph.add(
+                            Release(args=all_stolen[m:], at=k1.at, state=k1.state),
+                        )))
+                continue
+            if j == last_l:
+                kl = b.ops[j]
+                if isinstance(kl, Close):
+                    for a in stolen_l:
+                        new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                elif isinstance(kl, Release):
+                    for m in range(len(stolen_l)):
+                        new_span.append(ta.cast(Op, graph.add(
+                            Release(args=stolen_l[m:], at=kl.at, state=kl.state),
+                        )))
+                continue
+            if j == last_r:
+                kr = b.ops[j]
+                if isinstance(kr, Close):
+                    for a in stolen_r:
+                        new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                elif isinstance(kr, Release):
+                    for m in range(len(stolen_r)):
+                        new_span.append(ta.cast(Op, graph.add(
+                            Release(args=stolen_r[m:], at=kr.at, state=kr.state),
+                        )))
+                continue
+
+            mid = b.ops[j]
+            if mid.state is not None:
+                mid.state = _rewrite_st(mid.state)
+            new_span.append(mid)
+
+        b.ops[first_i:last_kill + 1] = new_span
+        graph.replace({cmp_op: new_cmp})
+        return True
 
     @staticmethod
     def _try_virtualize_tuple(graph: Graph, b: Block, i_def: int, bt: BuildTuple) -> bool:
@@ -2897,6 +3102,27 @@ class EscapeAnalysis(Pass):
                 ):
                     pass
 
+                elif (
+                        isinstance(mid, TupleCompare) and n == 2 and mid.left_n == 0 and mid.right_n == 0 and
+                        ((mid.args[0] is bt and mid.args[1] is not bt) or
+                         (mid.args[1] is bt and mid.args[0] is not bt))
+                ):
+                    pass
+
+                elif (
+                        n == 2 and
+                        all(a.rep is Rep.REF and not isinstance(a, _VIRTUAL_OPS) for a in bt.args) and
+                        (
+                            (isinstance(mid, DictGet) and mid.args[1] is bt and
+                             mid.args[0] is not bt and mid.args[2] is not bt) or
+                            (isinstance(mid, DictItem) and mid.landing is None and mid.args[1] is bt and
+                             mid.args[0] is not bt) or
+                            (isinstance(mid, Contains) and mid.kind in (dict, frozendict) and mid.args[0] is bt and
+                             mid.args[1] is not bt)
+                        )
+                ):
+                    pass
+
                 elif (k := _extract_index(mid, bt)) is not None:
                     extracts.setdefault(k, []).append(j)
 
@@ -2904,7 +3130,7 @@ class EscapeAnalysis(Pass):
                     return False
 
             if mid.state is not None:
-                if _state_has_ctor_inst(mid.state, bt):
+                if _state_has_ctor_inst(mid.state, bt) or any(v is bt for _, v in mid.state.pending):
                     return False
 
                 if any(v is bt for v in mid.state.values()):
@@ -2982,6 +3208,87 @@ class EscapeAnalysis(Pass):
                 repl[mid] = t2
                 continue
 
+            if (
+                    isinstance(mid, TupleCompare) and n == 2 and mid.left_n == 0 and mid.right_n == 0 and
+                    (mid.args[0] is bt or mid.args[1] is bt)
+            ):
+                tstate = (
+                    _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
+                    if mid.state is not None else None
+                )
+                if mid.args[0] is bt:
+                    tc = ta.cast(Op, graph.add(TupleCompare(
+                        op=mid.op,
+                        left_n=2,
+                        right_n=0,
+                        args=[bt.args[0], bt.args[1], mid.args[1]],
+                        state=tstate,
+                    )))
+                else:
+                    tc = ta.cast(Op, graph.add(TupleCompare(
+                        op=mid.op,
+                        left_n=0,
+                        right_n=2,
+                        args=[mid.args[0], bt.args[0], bt.args[1]],
+                        state=tstate,
+                    )))
+                new_span.append(tc)
+                repl[mid] = tc
+                continue
+
+            if isinstance(mid, DictGet) and n == 2 and mid.args[1] is bt:
+                tstate = (
+                    _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
+                    if mid.state is not None else None
+                )
+                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    mode='get',
+                    frozen=mid.frozen,
+                    k0_cls=bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None,
+                    k1_cls=bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None,
+                    args=[mid.args[0], bt.args[0], bt.args[1], mid.args[2]],
+                    state=tstate,
+                )))
+                new_span.append(dl)
+                repl[mid] = dl
+                continue
+
+            if isinstance(mid, DictItem) and n == 2 and mid.landing is None and mid.args[1] is bt:
+                tstate = (
+                    _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
+                    if mid.state is not None else None
+                )
+                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    mode='item',
+                    frozen=mid.frozen,
+                    k0_cls=bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None,
+                    k1_cls=bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None,
+                    args=[mid.args[0], bt.args[0], bt.args[1]],
+                    state=tstate,
+                )))
+                new_span.append(dl)
+                repl[mid] = dl
+                continue
+
+            if isinstance(mid, Contains) and n == 2 and mid.kind in (dict, frozendict) and mid.args[0] is bt:
+                tstate = (
+                    _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
+                    if mid.state is not None else None
+                )
+                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    mode='contains',
+                    frozen=mid.kind is frozendict,
+                    negate=mid.negate,
+                    k0_cls=bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None,
+                    k1_cls=bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None,
+                    args=[mid.args[1], bt.args[0], bt.args[1]],
+                    state=tstate,
+                    rep=Rep.BOOL,
+                )))
+                new_span.append(dl)
+                repl[mid] = dl
+                continue
+
             if (k := _extract_index(mid, bt)) is not None:
                 if k in movable:
                     repl[mid] = bt.args[k]
@@ -3012,6 +3319,328 @@ class EscapeAnalysis(Pass):
         b.ops[i_def:i_kill + 1] = new_span
         if repl:
             graph.replace(repl)
+        return True
+
+    @staticmethod
+    def _rewrite_tuple2_dict_lookups(graph: Graph, order: list[Block]) -> bool:
+        """
+        Cross-block scalar replacement for non-escaping 2-tuple `BuildTuple(k0, k1)` used solely as a key to
+        `DictGet` / `DictItem(landing=None)` / `Contains(dict|frozendict)` (for example `key = (name, arity)` hoisted
+        before a `while env is not None: env.functions.get(key)` loop). Rewrites every lookup to zero-allocation
+        `DictLookupTuple2` and replaces `BuildTuple` with `VirtualTuple` + `stolen` drops/closes.
+        """
+
+        idom = dominators(order)
+
+        def _doms(a: Block, b: Block) -> bool:
+            at: Block | None = b
+            while at is not None:
+                if at is a:
+                    return True
+                at = idom.get(at)
+
+            return False
+
+        changed = False
+        for b_def in order:
+            if not b_def.ops:
+                continue
+            i = 0
+            while i < len(b_def.ops):
+                op = b_def.ops[i]
+                if isinstance(op, BuildTuple) and len(op.args) == 2:
+                    if EscapeAnalysis._try_virtualize_tuple2_dict_lookup(graph, order, _doms, b_def, i, op):
+                        changed = True
+                i += 1
+
+        return changed
+
+    @staticmethod
+    def _try_virtualize_tuple2_dict_lookup(
+            graph: Graph,
+            order: list[Block],
+            _doms: ta.Callable[[Block, Block], bool],
+            b_def: Block,
+            i_def: int,
+            bt: BuildTuple,
+    ) -> bool:
+        if any(a.rep is not Rep.REF or isinstance(a, _VIRTUAL_OPS) for a in bt.args):
+            return False
+
+        # Elements must remain valid & unclobbered across blocks: either stolen-owned by `bt`, `Const`,
+        # or a `LoadLocal(idx)` never overwritten inside `bt`'s live region.
+        watch_locals: set[int] = set()
+        owned_elems: set[Value] = set()
+        for a, own in zip(bt.args, bt.owned):
+            if own:
+                owned_elems.add(a)
+            elif isinstance(a, Const):
+                pass
+            elif isinstance(a, LoadLocal):
+                watch_locals.add(a.index)
+            else:
+                return False
+
+        def _is_bt_kill(op: Op) -> bool:
+            if isinstance(op, Close):
+                return op.args[0] is bt
+            if isinstance(op, Release) and not op.observed:
+                return (
+                    op.args[0] is bt and
+                    not any(a is bt for a in op.args[1:]) and
+                    (op.state is None or not any(sv is bt for sv in op.state.values()))
+                )
+            return False
+
+        # Trace `bt`'s live region forward from `(b_def, i_def + 1)` stopping at kills of `bt`.
+        # Map each live block `lb` -> `(start_idx, stop_idx_exclusive, killed_in_block)`.
+        live_span: dict[Block, tuple[int, int, bool]] = {}
+        work: list[tuple[Block, int]] = [(b_def, i_def + 1)]
+        while work:
+            lb, start_i = work.pop()
+            if lb in live_span:
+                continue
+            if lb is not b_def and not _doms(b_def, lb):
+                return False
+            kill_i = -1
+            for j in range(start_i, len(lb.ops)):
+                if _is_bt_kill(lb.ops[j]):
+                    kill_i = j
+                    break
+            if kill_i >= 0:
+                live_span[lb] = (start_i, kill_i + 1, True)
+                continue
+
+            live_span[lb] = (start_i, len(lb.ops), False)
+            term = lb.term
+            if isinstance(term, Leave):
+                if _state_has_ctor_inst(term.state, bt) or any(v is bt for _, v in term.state.pending):
+                    return False
+                if owned_elems and not any(v is bt for v in term.state.values()):
+                    return False
+                continue
+
+            if isinstance(term, (Jump, Branch)):
+                if any(v is bt for v in term.operands()):
+                    return False
+                for s in term.successors():
+                    if s is b_def:
+                        return False
+                    if s not in live_span:
+                        work.append((s, 0))
+                continue
+
+            if isinstance(term, ForIter):
+                if _state_has_ctor_inst(term.state, bt) or any(v is bt for _, v in term.state.pending):
+                    return False
+                if len(term.state.stack) >= 2 and term.state.stack[-2].value is bt:
+                    return False
+                if owned_elems and not any(v is bt for v in term.state.values()):
+                    return False
+                for s in term.successors():
+                    if s is b_def:
+                        return False
+                    if s not in live_span:
+                        work.append((s, 0))
+                continue
+
+            # `Return` / `Raise` / `Yield` / `Send` / `Dispatch` while `bt` is still live.
+            return False
+
+        # Validate every block/op in `order`: zero uses of `bt` outside `live_span`, and only supported uses inside.
+        has_lookup = False
+        has_kill = False
+        back_edges: list[BackEdge] = []
+        for b in order:
+            if any(v is bt for p in b.phis for v in p.incoming):
+                return False
+
+            span = live_span.get(b)
+            if span is None:
+                for op in b.ops:
+                    if any(v is bt for v in op.operands()):
+                        return False
+                if b.term is not None and any(v is bt for v in b.term.operands()):
+                    return False
+                continue
+
+            s_lo, s_hi, killed = span
+            # Ensure no uses of `bt` outside `[s_lo, s_hi)` in `b` (except `b_def.ops[i_def]` itself).
+            for j in range(s_lo):
+                if b is b_def and j == i_def:
+                    continue
+                if any(v is bt for v in b.ops[j].operands()):
+                    return False
+            for j in range(s_hi, len(b.ops)):
+                if any(v is bt for v in b.ops[j].operands()):
+                    return False
+            if killed and b.term is not None and any(v is bt for v in b.term.operands()):
+                return False
+
+            for j in range(s_lo, s_hi):
+                op = b.ops[j]
+                if watch_locals:
+                    if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index in watch_locals:
+                        return False
+                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                        return False
+                if owned_elems and isinstance(op, (Close, Release)) and op.args[0] in owned_elems:
+                    return False
+
+                if _is_bt_kill(op):
+                    has_kill = True
+                    continue
+
+                if any(a is bt for a in op.args):
+                    if isinstance(op, GuardType) and op.cls is tuple and op.args[0] is bt:
+                        pass
+                    elif isinstance(op, GuardTupleLen) and op.size == 2 and op.args[0] is bt:
+                        pass
+                    elif (
+                            (isinstance(op, DictGet) and op.args[1] is bt and
+                             op.args[0] is not bt and op.args[2] is not bt) or
+                            (isinstance(op, DictItem) and op.landing is None and op.args[1] is bt and
+                             op.args[0] is not bt) or
+                            (isinstance(op, Contains) and op.kind in (dict, frozendict) and op.args[0] is bt and
+                             op.args[1] is not bt)
+                    ):
+                        has_lookup = True
+                    elif (
+                            isinstance(op, Release) and not op.observed and
+                            op.args[0] is not bt and any(a is bt for a in op.args[1:])
+                    ):
+                        pass
+                    else:
+                        return False
+
+                if op.state is not None:
+                    if any(v is bt for v in op.state.values()):
+                        if isinstance(op, BackEdge):
+                            if _state_has_ctor_inst(op.state, bt) or any(v is bt for _, v in op.state.pending):
+                                return False
+                            back_edges.append(op)
+                        elif (
+                                not _is_cold_state_op(op) or
+                                _state_has_ctor_inst(op.state, bt) or
+                                any(v is bt for _, v in op.state.pending)
+                        ):
+                            return False
+                    elif owned_elems and op.LEAVES:
+                        return False
+
+        if not has_lookup or (owned_elems and not has_kill):
+            return False
+
+        # All checks passed: replace `bt` with `VirtualTuple` and rewrite all lookups, kills, and cold FrameStates.
+        vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
+        stolen = [a for a, own in zip(bt.args, bt.owned) if own]
+        k0_cls = bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None
+        k1_cls = bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None
+        repl: dict[Value, Value] = {}
+
+        b_def.ops[i_def] = vt
+
+        for lb, (s_lo, s_hi, killed) in live_span.items():
+            new_mid: list[Op] = []
+            for j in range(s_lo, s_hi):
+                op = lb.ops[j]
+                if isinstance(op, GuardType) and op.cls is tuple and op.args[0] is bt:
+                    continue
+                if isinstance(op, GuardTupleLen) and op.size == 2 and op.args[0] is bt:
+                    continue
+                if _is_bt_kill(op):
+                    if stolen:
+                        if isinstance(op, Close):
+                            for a in stolen:
+                                new_mid.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                        elif isinstance(op, Release):
+                            rest = op.args[1:]
+                            for m in range(len(stolen)):
+                                new_mid.append(ta.cast(Op, graph.add(
+                                    Release(args=[*stolen[m:], *rest], at=op.at, state=op.state),
+                                )))
+                    continue
+
+                if isinstance(op, DictGet) and op.args[1] is bt:
+                    tstate = (
+                        _replace_virtual_tuple_state(op.state, bt, vt, stolen)
+                        if op.state is not None else None
+                    )
+                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                        mode='get',
+                        frozen=op.frozen,
+                        k0_cls=k0_cls,
+                        k1_cls=k1_cls,
+                        args=[op.args[0], bt.args[0], bt.args[1], op.args[2]],
+                        state=tstate,
+                    )))
+                    new_mid.append(dl)
+                    repl[op] = dl
+                    continue
+
+                if isinstance(op, DictItem) and op.landing is None and op.args[1] is bt:
+                    tstate = (
+                        _replace_virtual_tuple_state(op.state, bt, vt, stolen)
+                        if op.state is not None else None
+                    )
+                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                        mode='item',
+                        frozen=op.frozen,
+                        k0_cls=k0_cls,
+                        k1_cls=k1_cls,
+                        args=[op.args[0], bt.args[0], bt.args[1]],
+                        state=tstate,
+                    )))
+                    new_mid.append(dl)
+                    repl[op] = dl
+                    continue
+
+                if isinstance(op, Contains) and op.kind in (dict, frozendict) and op.args[0] is bt:
+                    tstate = (
+                        _replace_virtual_tuple_state(op.state, bt, vt, stolen)
+                        if op.state is not None else None
+                    )
+                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                        mode='contains',
+                        frozen=op.kind is frozendict,
+                        negate=op.negate,
+                        k0_cls=k0_cls,
+                        k1_cls=k1_cls,
+                        args=[op.args[1], bt.args[0], bt.args[1]],
+                        state=tstate,
+                        rep=Rep.BOOL,
+                    )))
+                    new_mid.append(dl)
+                    repl[op] = dl
+                    continue
+
+                if isinstance(op, Release) and not op.observed and any(a is bt for a in op.args[1:]):
+                    new_rargs: list[Value] = [op.args[0]]
+                    for a in op.args[1:]:
+                        if a is bt:
+                            new_rargs.extend(stolen)
+                        else:
+                            new_rargs.append(a)
+                    op.args = new_rargs
+
+                if op.state is not None and any(v is bt for v in op.state.values()):
+                    op.state = _replace_virtual_tuple_state(op.state, bt, vt, stolen)
+                new_mid.append(op)
+
+            lb.ops[s_lo:s_hi] = new_mid
+
+            if not killed and lb.term is not None:
+                if isinstance(lb.term, Leave) and lb.term.state is not None and any(
+                        v is bt for v in lb.term.state.values()
+                ):
+                    lb.term.state = _replace_virtual_tuple_state(lb.term.state, bt, vt, stolen)
+                elif isinstance(lb.term, ForIter) and any(v is bt for v in lb.term.state.values()):
+                    lb.term.state = _replace_virtual_tuple_state(lb.term.state, bt, vt, stolen)
+
+        if repl:
+            graph.replace(repl)
+        for be in back_edges:
+            be.deopt_on_pending = True
         return True
 
     @staticmethod

@@ -726,14 +726,68 @@ class CalleeResumer:
                     )
                     lo.set_sp(base)
 
+                elif call.opinfo.name == 'COMPARE_OP':
+                    check.state(window == 2)
+                    cmp_res = check.not_none(b.call(
+                        lo.helper('PyObject_RichCompare'),
+                        [
+                            (Ty.L, b.sr_as_obj_borrow(made_window[0])),
+                            (Ty.L, b.sr_as_obj_borrow(made_window[1])),
+                            (Ty.W, MirConst(call.oparg >> 5)),
+                        ],
+                        ty=Ty.L,
+                    ))
+                    b.call(
+                        lo.helper('paal_close_slots'),
+                        [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(window))],
+                        ty=None,
+                    )
+                    lo.set_sp(base)
+                    if call.oparg & 16:
+                        ok_cmp, bad_cmp = lo.cont(cold=True), lo.cont(cold=True)
+                        b.jnz_nonnull(cmp_res, ok_cmp, bad_cmp)
+                        b.block(bad_cmp, cold=True)
+                        self._emit_resumed_exit(state, outermost, MirConst(0), made)
+                        b.block(ok_cmp, cold=True)
+                        truth = check.not_none(b.call(
+                            lo.helper('PyObject_IsTrue'), [(Ty.L, cmp_res)], ty=Ty.W))
+                        b.call(lo.helper('Py_DecRef'), [(Ty.L, cmp_res)], ty=None)
+                        good_t, err_t = lo.cont(cold=True), lo.cont(cold=True)
+                        b.jnz(b.cmp('csltw', truth, 0, ty=Ty.W), err_t, good_t)
+                        b.block(err_t, cold=True)
+                        self._emit_resumed_exit(state, outermost, MirConst(0), made)
+                        b.block(good_t, cold=True)
+                        true_lbl, false_lbl = lo.cont(cold=True), lo.cont(cold=True)
+                        b.jnz(truth, true_lbl, false_lbl)
+                        b.block(true_lbl, cold=True)
+                        self._emit_resumed_exit(state, outermost, b.copy(id(True)), made)
+                        b.block(false_lbl, cold=True)
+                        self._emit_resumed_exit(state, outermost, b.copy(id(False)), made)
+                        return
+                    result = cmp_res
+
                 else:
                     # ... or, the body being a property's getter, the getter called after all: its frame pushed with
                     # the owner moved in, through its code's runtime state (CPython's LOAD_ATTR_PROPERTY, as the
                     # built-in tier calls a getter it does not splice: docs/55) - the guards this code has made are
                     # the read's. Where that code has no state to be entered through, the interpreter's own attribute
                     # read of the owner, lent to it: the reference made for it given up after, its slot emptied first.
-                    check.state(call.opinfo.name == 'LOAD_ATTR' and window == 1)
+                    check.state(
+                        (call.opinfo.name == 'LOAD_ATTR' and window == 1) or
+                        (call.opinfo.name == 'LOAD_SUPER_ATTR' and window == 3),
+                    )
                     entered_through = _rt.code_state_addr(outermost.func.__code__)
+                    if call.opinfo.name == 'LOAD_SUPER_ATTR':
+                        check.state(bool(entered_through))
+                        b.call(
+                            lo.helper('paal_close_slots'),
+                            [(Ty.L, lo.slot(lo.nlp + base)), (Ty.L, MirConst(2))],
+                            ty=None,
+                        )
+                        me_sr = b.load(lo.slot(lo.nlp + base + 2), ty=Ty.L)
+                        b.store(b.sr_null(), lo.slot(lo.nlp + base + 2), ty=Ty.L)
+                        b.store(me_sr, lo.slot(lo.nlp + base), ty=Ty.L)
+
                     if entered_through:
                         result = check.not_none(b.call(
                             lo.helper('paal_call_getter'),

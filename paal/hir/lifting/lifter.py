@@ -129,6 +129,7 @@ from ..ir.ops import MakeContainer
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
+from ..ir.ops import PolyEq
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import SetBinop
@@ -141,6 +142,7 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleCompare
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleSlice
@@ -167,6 +169,7 @@ from .attributes import AttributeRules
 from .builtins import SUBSCR
 from .builtins import BuiltinRules
 from .calls import CallRules
+from .calls import is_truthy_or_none
 from .errors import HirUnsupportedError
 from .inlining import NO_BOUND_SELF
 from .inlining import Inliner
@@ -258,6 +261,37 @@ _COMPARE: ta.Mapping[int, str] = {
     4: 'gt',
     5: 'ge',
 }
+_DUNDER_COMPARES: ta.Mapping[str, str] = {
+    'lt': '__lt__',
+    'le': '__le__',
+    'eq': '__eq__',
+    'ne': '__ne__',
+    'gt': '__gt__',
+    'ge': '__ge__',
+}
+_POLY_EQ_BUILTINS = frozenset({
+    type(None),
+    str,
+    int,
+    bool,
+    float,
+    list,
+    tuple,
+    dict,
+    frozendict,
+    bytes,
+    bytearray,
+    set,
+    frozenset,
+})
+_POLY_EQ_SAME_SKIP = frozenset({
+    list,
+    dict,
+    frozendict,
+    set,
+    frozenset,
+    float,
+})
 _IDENTITY_EQ_TYPES: tuple[type, ...] = (
     type,
     type(None),
@@ -528,6 +562,7 @@ class Lifter(Lifting):
         # a loop's first block -> the locals the loop's blocks store to: the kind of machine number every store to it
         # looks to be of, or None
         self._loops: dict[str, dict[int, Rep | None]] = {}
+        self._loop_members: dict[str, frozenset[str]] = {}
         self._loop_number_locals: frozenset[int] = frozenset()
         self._cur: Block = None  # type: ignore[assignment]
         self._state: State = None  # type: ignore[assignment]
@@ -818,7 +853,9 @@ class Lifter(Lifting):
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            varargs_tuple: Value | None = None,
     ) -> bool:
         return self._splice_function(
             instr,
@@ -837,7 +874,9 @@ class Lifter(Lifting):
             guard_self=guard_self,
             guard_other=guard_other,
             guard_prop=guard_prop,
+            guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            varargs_tuple=varargs_tuple,
         )
 
     @staticmethod
@@ -1424,6 +1463,7 @@ class Lifter(Lifting):
             if self._by_label[header].instrs[0].offset in self._despecialized:
                 found = dict.fromkeys(found)  # (stored to in the loop, and that is all that is said of each)
             self._loops[header] = found
+            self._loop_members[header] = frozenset(body)
 
         self._loop_number_locals = frozenset(
             index for found in self._loops.values() for index, rep in found.items() if rep is not None
@@ -1956,6 +1996,29 @@ class Lifter(Lifting):
         st.locals[index] = UNBOUND
         return True
 
+    def _load_fast_and_clear(self, index: int) -> bool:
+        if self._inline is not None:
+            return self._load_fast_and_clear_in_body(index)
+        if self._observed:
+            return False
+        st = self._state
+        if any(e.local == index for e in st.stack):
+            self._materialize_local(index)
+        cur = st.locals[index]
+        st.live.pop(index, None)
+        if cur is UNBOUND:
+            st.stack.append(Entry(self._emit(Null()), owned=False))
+            return True
+        if is_pending(cur):
+            self._emit(StoreLocal(index=index, args=[self._emit(Null())]))
+            st.stack.append(Entry(ta.cast(Value, cur), owned=False))
+            st.locals[index] = UNBOUND
+            return True
+        old = self._emit(SwapLocal(index=index, args=[self._emit(Null())]))
+        st.stack.append(Entry(old, owned=True))
+        st.locals[index] = UNBOUND
+        return True
+
     def _load_fast_and_clear_in_body(self, index: int) -> bool:
         ctx = self._inline
         if ctx is None:
@@ -2032,7 +2095,14 @@ class Lifter(Lifting):
             return None
 
         value = self._owned(entry)
-        st.locals[index] = value
+        if isinstance(value, Null):
+            st.locals[index] = UNBOUND
+        elif isinstance(value, SwapLocal):
+            # A value restored from `LOAD_FAST_AND_CLEAR`'s `SwapLocal(Null)` may be NULL at runtime: never cache it
+            # as a non-NULL SSA local.
+            st.locals[index] = None
+        else:
+            st.locals[index] = value
         if old_safe:
             self._emit(StoreLocal(index=index, args=[value]))
             return None
@@ -2387,12 +2457,16 @@ class Lifter(Lifting):
 
         elif (
                 instr.oparg in (5, 18) and not self._observed and
-                ((lt is str and rt is int) or (lt is int and rt is str))
+                ((lt is str and rt in (int, None)) or (lt in (int, None) and rt is str))
         ):
             str_e, n_e = (left, right) if lt is str else (right, left)
             if (
                     str_e.value.rep is Rep.REF and str_e.local is None and
-                    not isinstance(str_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    not isinstance(str_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    (n_e.value.rep is Rep.INT or (
+                        n_e.value.rep is Rep.REF and n_e.local is None and
+                        not isinstance(n_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    ))
             ):
                 ver = _rt.type_version(str)
                 if self._type_of(str_e) is str or ver:
@@ -2717,6 +2791,31 @@ class Lifter(Lifting):
         return False
 
     @staticmethod
+    def _is_poly_eq_safe_cls(tp: type) -> bool:
+        return tp in _POLY_EQ_BUILTINS or (
+            getattr(tp, '__eq__', None) is object.__eq__ and getattr(tp, '__ne__', None) is object.__ne__
+        )
+
+    @classmethod
+    def _can_poly_eq(cls, lt: type | None, rt: type | None) -> bool:
+        if lt is not None and not cls._is_poly_eq_safe_cls(lt):
+            return False
+        if rt is not None and not cls._is_poly_eq_safe_cls(rt):
+            return False
+        if lt is not None and rt is not None:
+            if lt is rt and lt in _POLY_EQ_SAME_SKIP:
+                return False
+            pair = {lt, rt}
+            if (
+                    pair <= {bytes, bytearray} or
+                    pair <= {set, frozenset} or
+                    pair <= {dict, frozendict} or
+                    (float in pair and pair <= {int, bool, float})
+            ):
+                return False
+        return True
+
+    @staticmethod
     def _is_compact_entry(entry: Entry, st: State) -> bool:
         return (
             entry.value.rep is Rep.INT or entry.value in st.ints or
@@ -2892,6 +2991,33 @@ class Lifter(Lifting):
             return
 
         elif (
+                cond in ('lt', 'le', 'gt', 'ge') and lt is tuple and rt is tuple and
+                self._exact_pair(left, right, tuple, state)
+        ):
+            res_tc = self._emit(TupleCompare(op=cond, args=[left.value, right.value], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(res_tc))
+            self._release(instr, [e.value for e in (left, right) if e.owned])
+            return
+
+        elif (
+                cond in ('eq', 'ne') and lt is type(None) and rt is type(None) and
+                left.value.rep is Rep.REF and left.local is None and
+                right.value.rep is Rep.REF and right.local is None and
+                not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            if self._type_of(left) is not type(None):
+                self._emit(GuardIs(args=[left.value], obj=None, state=state))
+            if self._type_of(right) is not type(None):
+                self._emit(GuardIs(args=[right.value], obj=None, state=state))
+            result = self._emit(ConstBool(value=(cond == 'eq')))
+            del st.stack[-2:]
+            st.stack.append(Entry(result))
+            self._release(instr, [e.value for e in (left, right) if e.owned])
+            return
+
+        elif (
                 cond in ('eq', 'ne') and lt is not None and lt is rt and lt not in (int, float, str) and
                 (lt is sentinel or (
                     getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__
@@ -2914,59 +3040,119 @@ class Lifter(Lifting):
             self._release(instr, [e.value for e in (left, right) if e.owned])
             return
 
-        elif (
-                cond in ('eq', 'ne') and not self._observed and bool(instr.oparg & 16) and
-                self._inline is None and self.can_call_out(instr) and
-                left.value.rep is Rep.REF and left.local is None and
-                right.value.rep is Rep.REF and right.local is None and
-                not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                (id_info := self._identity_const(right, 1) or self._identity_const(left, 0)) is not None
-        ):
-            side, const_cls, const_ver = id_info
-            if const_ver:
-                const_v = right.value if side == 1 else left.value
-                self._guard_type(const_v, const_cls, const_ver, state)
-                self.pin(const_cls)
-
-            self.call_out()
-            left, right = st.stack[-2], st.stack[-1]
-            then = self._after(instr)
-            result = self._emit(Compare(
-                args=[left.value, right.value],
-                instr=instr,
-                op=instr.oparg >> 5,
-                as_bool=True,
-                identity_side=side,
-                state=self._frame_state(instr),
-                rep=Rep.BOOL,
-            ))
-            del st.stack[-2:]
-            st.stack.append(Entry(result))
-            self._release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
-            self.ran_python(then)
-            return
-
-        elif self._inline is not None and self.can_call_out(instr):
-            self.call_out()
-            left, right = st.stack[-2], st.stack[-1]
-            as_bool = bool(instr.oparg & 16)
-            then = self._after(instr)
-            result = self._emit(Compare(
-                args=[left.value, right.value],
-                instr=instr,
-                op=instr.oparg >> 5,
-                as_bool=as_bool,
-                state=self._frame_state(instr, next_instr=then),
-                rep=Rep.BOOL if as_bool else Rep.REF,
-            ))
-            del st.stack[-2:]
-            st.stack.append(Entry(result, owned=not as_bool))
-            self._release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
-            self.ran_python(then)
-            return
-
         else:
+            if (
+                    not self._observed and cond is not None and cond in _DUNDER_COMPARES and
+                    self.can_call_out(instr) and
+                    lt is not None and rt is not None and (rt is lt or not issubclass(rt, lt)) and
+                    left.value.rep is Rep.REF and left.local is None and
+                    not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    (dunder := plan_dunder_method(lt, _DUNDER_COMPARES[cond])) is not None
+            ):
+                guard_other: tuple[type, int] | None = None
+                other_ok = True
+                if right.value.rep is Rep.REF and right.local is None and self._type_of(right) is not rt:
+                    rt_ver = _rt.type_version(rt)
+                    if rt_ver:
+                        guard_other = (rt, rt_ver)
+                    else:
+                        other_ok = False
+
+                if other_ok and self.splice(
+                        instr, dunder.func, 2, 2,
+                        guard_self=(left.value, lt, dunder.version),
+                        guard_other=guard_other,
+                        forbid_not_implemented=True,
+                ):
+                    self.pin(lt)
+                    if guard_other is not None:
+                        self.pin(rt)
+                    if instr.oparg & 16:
+                        top = st.stack[-1]
+                        if top.value.rep is not Rep.BOOL:
+                            if isinstance(top.value, Const):
+                                st.stack[-1] = Entry(self._emit(ConstBool(value=bool(top.value.obj))))
+                            else:
+                                st.stack[-1] = Entry(self._emit(IsTrue(args=[top.value])))
+                    return
+
+            if (
+                    cond in ('eq', 'ne') and not self._observed and bool(instr.oparg & 16) and
+                    self._inline is None and self.can_call_out(instr) and
+                    left.value.rep is Rep.REF and left.local is None and
+                    right.value.rep is Rep.REF and right.local is None and
+                    not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    (id_info := self._identity_const(right, 1) or self._identity_const(left, 0)) is not None
+            ):
+                side, const_cls, const_ver = id_info
+                if const_ver:
+                    const_v = right.value if side == 1 else left.value
+                    self._guard_type(const_v, const_cls, const_ver, state)
+                    self.pin(const_cls)
+
+                self.call_out()
+                left, right = st.stack[-2], st.stack[-1]
+                then = self._after(instr)
+                result = self._emit(Compare(
+                    args=[left.value, right.value],
+                    instr=instr,
+                    op=instr.oparg >> 5,
+                    as_bool=True,
+                    identity_side=side,
+                    state=self._frame_state(instr),
+                    rep=Rep.BOOL,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(result))
+                self._release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
+                self.ran_python(then)
+                return
+
+            if (
+                    cond in ('eq', 'ne') and not self._observed and self._speculates and
+                    (self._inline is not None or instr.offset not in self._despecialized) and
+                    left.value.rep is Rep.REF and left.local is None and
+                    right.value.rep is Rep.REF and right.local is None and
+                    not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    self._can_poly_eq(lt, rt)
+            ):
+                neg = cond == 'ne'
+                if isinstance(right.value, Const) and right.value.obj is None:
+                    res_pe = self._emit(PolyEq(mode='none', negate=neg, args=[left.value], state=state))
+                elif isinstance(left.value, Const) and left.value.obj is None:
+                    res_pe = self._emit(PolyEq(mode='none', negate=neg, args=[right.value], state=state))
+                elif self.known_type(right.value) is str:
+                    res_pe = self._emit(PolyEq(mode='str', negate=neg, args=[left.value, right.value], state=state))
+                elif self.known_type(left.value) is str:
+                    res_pe = self._emit(PolyEq(mode='str', negate=neg, args=[right.value, left.value], state=state))
+                else:
+                    res_pe = self._emit(PolyEq(mode='obj', negate=neg, args=[left.value, right.value], state=state))
+                del st.stack[-2:]
+                st.stack.append(Entry(res_pe))
+                self._release(instr, [e.value for e in (left, right) if e.owned])
+                return
+
+            if self._inline is not None and self.can_call_out(instr):
+                self.call_out()
+                left, right = st.stack[-2], st.stack[-1]
+                as_bool = bool(instr.oparg & 16)
+                then = self._after(instr)
+                result = self._emit(Compare(
+                    args=[left.value, right.value],
+                    instr=instr,
+                    op=instr.oparg >> 5,
+                    as_bool=as_bool,
+                    state=self._frame_state(instr, next_instr=then),
+                    rep=Rep.BOOL if as_bool else Rep.REF,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(result, owned=not as_bool))
+                self._release(instr, [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF])
+                self.ran_python(then)
+                return
+
             self._as_itself(instr)
             return
 
@@ -3110,7 +3296,7 @@ class Lifter(Lifting):
             self._load_fast(arg >> 4, borrow=False, instr=instr, guard=False)
             self._load_fast(arg & 15, borrow=False, instr=instr, guard=False)
 
-        elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear_in_body(arg):
+        elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear(arg):
             pass
 
         elif name == 'DELETE_FAST' and self._delete_fast_in_body(arg, instr):
@@ -3531,6 +3717,38 @@ class Lifter(Lifting):
                 self._release(instr, [e.value for e in pieces if e.owned])
                 return True
 
+        if (
+                opname in ('BUILD_LIST', 'BUILD_MAP') and n == 0 and len(st.stack) >= 1 and
+                not self._observed and self._speculates and self._recorder is None and
+                (self._inline is not None or instr.offset not in self._despecialized)
+        ):
+            nxt = self.next_in_block(instr)
+            if (
+                    nxt is not None and nxt.opinfo.name == 'COMPARE_OP' and
+                    (cmp_cond := _COMPARE.get(nxt.oparg >> 5)) in ('eq', 'ne') and
+                    (self._inline is not None or nxt.offset not in self._despecialized)
+            ):
+                lhs = st.stack[-1]
+                if (
+                        lhs.value.rep is Rep.REF and lhs.local is None and
+                        not isinstance(lhs.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                ):
+                    prof_cmp = self._profile.operand_types(nxt.offset) or (None, None)
+                    lhs_t = self._guess(lhs, prof_cmp[0])
+                    if lhs_t is None or self._is_poly_eq_safe_cls(lhs_t):
+                        state = self._frame_state(instr)
+                        res = self._emit(PolyEq(
+                            mode='empty_list' if opname == 'BUILD_LIST' else 'empty_dict',
+                            negate=cmp_cond == 'ne',
+                            args=[lhs.value],
+                            state=state,
+                        ))
+                        st.stack[-1] = Entry(res)
+                        if lhs.owned:
+                            self._release(nxt, [lhs.value])
+                        self.take(nxt)
+                        return True
+
         if opname == 'BUILD_TUPLE' and n == 0:
             st.stack.append(Entry(self._emit(Const(obj=(), type=tuple))))
             return True
@@ -3696,6 +3914,12 @@ class Lifter(Lifting):
             return True
 
         if self._type_of(top) is bool:
+            return True
+        if is_truthy_or_none(top.value):
+            flag = self._emit(BoolNot(args=[self._emit(IsNone(args=[top.value]))]))
+            st.stack[-1] = Entry(flag)
+            if top.owned:
+                self._release(instr, [top.value])
             return True
         seen = self._profile.operand_types(instr.offset)
         if not seen or seen[0] is not bool or top.value.rep is not Rep.REF or top.local is not None:
@@ -3985,6 +4209,7 @@ class Lifter(Lifting):
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
     ) -> bool:
         return self._inliner.splice(
@@ -3998,6 +4223,7 @@ class Lifter(Lifting):
             guard_self=guard_self,
             guard_other=guard_other,
             guard_prop=guard_prop,
+            guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
         )
 
@@ -4020,7 +4246,9 @@ class Lifter(Lifting):
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            varargs_tuple: Value | None = None,
     ) -> bool:
         return self._inliner.splice_function(
             instr,
@@ -4039,7 +4267,9 @@ class Lifter(Lifting):
             guard_self=guard_self,
             guard_other=guard_other,
             guard_prop=guard_prop,
+            guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            varargs_tuple=varargs_tuple,
         )
 
     def _meet(self, block: Block, ends: ta.Sequence[tuple[Block, State]]) -> State:
@@ -4733,6 +4963,37 @@ class Lifter(Lifting):
 
         return False
 
+    def is_reraise_only_handler(self, instr: DecodedInstr) -> bool:
+        if instr.handler is None:
+            return False
+        start = f'bb{instr.handler.target}'
+        if start not in self._by_label:
+            return False
+        seen: set[str] = set()
+        work = [start]
+        while work:
+            lbl = work.pop()
+            if lbl in seen:
+                continue
+            seen.add(lbl)
+            if len(seen) > 16:
+                return False
+            blk = self._by_label.get(lbl)
+            if blk is None or not blk.instrs:
+                return False
+            for ins in blk.instrs:
+                if ins.opinfo.name in ('CHECK_EXC_MATCH', 'POP_EXCEPT', 'CLEANUP_THROW'):
+                    return False
+            ctrl = blk.instrs[-1].opinfo.control
+            if ctrl == 'reraise':
+                continue
+            if ctrl in ('return', 'yield', 'send'):
+                return False
+            for s in blk.successors:
+                if s not in seen:
+                    work.append(s)
+        return bool(seen)
+
     def cold_branch_way(
             self,
             last: DecodedInstr,
@@ -4775,8 +5036,11 @@ class Lifter(Lifting):
             return None
 
         if not in_inline:
-            # Never prune a top-level branch arm that can reach a loop header or exception handler, since a
-            # dispatch-entered handler or back-edge later in RPO could still target a skipped loop header.
+            # Never prune a top-level branch arm that can reach an unopened loop header, exception handler, or
+            # yield/send resume point. Reaching an already-opened enclosing loop header (e.g. a cold `elif` tail
+            # continuing the loop) is safe: simply stop walking past that header.
+            cur_site = self._site(last)
+            cur_label = cur_site[0].label if cur_site is not None else ''
             seen: set[str] = set()
             work = [cold_lbl]
             while work:
@@ -4784,10 +5048,19 @@ class Lifter(Lifting):
                 if lbl in seen or lbl == hot_lbl:
                     continue
                 seen.add(lbl)
-                if lbl in self._loops or lbl in self._handlers or lbl in self._landing_entries:
+                if lbl in self._loops:
+                    if (
+                            lbl in self._joins and self._joins[lbl].opened and
+                            cur_label in self._loop_members.get(lbl, ())
+                    ):
+                        continue
+                    return None
+                if lbl in self._handlers or lbl in self._landing_entries:
                     return None
                 blk = by_label.get(lbl)
                 if blk is not None:
+                    if blk.instrs and blk.instrs[-1].opinfo.control in ('yield', 'send'):
+                        return None
                     for s in self._ways(blk):
                         if s not in seen:
                             work.append(s)

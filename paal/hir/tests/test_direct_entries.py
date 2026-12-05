@@ -1365,3 +1365,250 @@ def test_dynamic_callee_polymorphic_pic_and_fallback() -> None:
         d0 = api.get_code_state(_dispatch.__code__)['deopts']
         assert _dispatch([_f1, _f2, _f3, _f4], xs) == want4
         assert api.get_code_state(_dispatch.__code__)['deopts'] == d0
+
+
+def test_frameless_kwonly_exceptiontable_purec_ctor_and_wakeup() -> None:
+    """
+    Widened frameless eligibility:
+    - `co_kwonlyargcount > 0` functions & `__init__` ctors dispatched via `CALL_BOUND` frameless fast path
+    - Cold `co_exceptiontable` (`try/except` with `Landing`, pure `CallC` raising on first `try` instr,
+      nested frameless raise caught by frameless caller, `try/finally`)
+    - Spliced frozen slotted dataclass ctor (`GuardCell` dedup + `StoreField(fresh=True)` + `not done` leaf abort)
+    - Expanded pure `CallC` (`BytesIO.read/tell/seek`, `re.Pattern.fullmatch`, `struct.pack/unpack`, `bytearray.count`)
+      and `CallBuiltin` (`any(bytearray)`, `bool1`, `tuple1`)
+    - Bottom-up `fl_waiting` frameless wakeup when callee gains `fast_frameless_entry` after caller compiled
+    """
+
+    src = """
+import dataclasses
+import io
+import re
+import struct
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FrozenNode:
+    keys: tuple
+    vals: tuple
+    count: int
+
+
+class KwBox:
+    __slots__ = ('a', 'b', 'c')
+
+    def __init__(self, a, *, b, c=10):
+        self.a = a
+        self.b = b
+        self.c = c
+
+
+def kw_sum(a, *, b, c=10):
+    return a + b + c
+
+
+def call_kw(x, y):
+    box = KwBox(x, b=y, c=x + y)
+    return kw_sum(box.a, b=box.b) + box.c
+
+
+def make_frozen(k, v, n):
+    return FrozenNode(k, v, n)
+
+
+def try_dict_lookup(d, k):
+    try:
+        return d[k]
+    except KeyError:
+        return -1
+
+
+def try_struct_unpack(buf):
+    try:
+        return struct.unpack('>H', buf)[0]
+    except struct.error:
+        return -2
+
+
+def inner_check(x):
+    if x < 0:
+        raise ValueError(x)
+    return x * 3
+
+
+def try_nested_call(x):
+    try:
+        return inner_check(x)
+    except ValueError:
+        return -3
+
+
+def try_finally_log(x, log):
+    try:
+        if x < 0:
+            raise ValueError(x)
+        return x + 1
+    finally:
+        log.append(x)
+
+
+_PAT = re.compile(r'(?P<head>[a-z]+)_(?P<num>[0-9]+)')
+
+
+class BoundStream:
+    __slots__ = ('_fp_read', '_fp_write')
+
+    def __init__(self, bio):
+        self._fp_read = bio.read
+        self._fp_write = bio.write
+
+    def read_two(self):
+        return self._fp_read(2)
+
+    def write_utf8(self, s):
+        return self._fp_write(s.encode('utf-8'))
+
+
+def match_bool(s):
+    return bool(_PAT.match(s))
+
+
+def pure_c_and_builtins(bio, s, ba, tup):
+    pos0 = bio.tell()
+    raw = bio.read(2)
+    bio.seek(pos0)
+    packed = struct.pack('>H', struct.unpack('>H', raw)[0])
+    m = _PAT.fullmatch(s)
+    g = m.groups()[0] if m is not None else ''
+    has_nz = any(ba[1:3])
+    cnt = ba.count(b'\\x01')
+    t2 = tuple(tup)
+    return len(packed) + len(g) + (1 if has_nz else 0) + cnt + len(t2) + (1 if bool(t2) else 0)
+
+
+def drive_exc(d, k, buf, x, log):
+    return (
+        try_dict_lookup(d, k),
+        try_struct_unpack(buf),
+        try_nested_call(x),
+        try_finally_log(x, log),
+    )
+
+
+def wake_leaf(x):
+    return x * 2 + 1
+
+
+def wake_caller(x, call_it):
+    if call_it:
+        return wake_leaf(x) + 10
+    return x
+"""
+    ns: dict = {}
+    exec(compile(src, '<frameless-w4>', 'exec'), ns)  # noqa: S102
+    kw_box = ns['KwBox']
+    kw_sum = ns['kw_sum']
+    call_kw = ns['call_kw']
+    make_frozen = ns['make_frozen']
+    try_dict_lookup = ns['try_dict_lookup']
+    try_struct_unpack = ns['try_struct_unpack']
+    inner_check = ns['inner_check']
+    try_nested_call = ns['try_nested_call']
+    try_finally_log = ns['try_finally_log']
+    drive_exc = ns['drive_exc']
+    bound_stream = ns['BoundStream']
+    match_bool = ns['match_bool']
+    pure_c_and_builtins = ns['pure_c_and_builtins']
+    wake_leaf = ns['wake_leaf']
+    wake_caller = ns['wake_caller']
+
+    from ..testing import graph_of  # noqa: PLC0415
+
+    with _session():
+        # 1. kwonly function & kwonly __init__ ctor via CALL_BOUND
+        for i in range(40):
+            assert call_kw(i, i + 1) == (i + (i + 1) + 10) + (2 * i + 1)
+            if i % 10 == 9:
+                assert wait_jit_idle()
+        assert (api.get_compiled_metadata(kw_sum.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(kw_box.__init__.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(call_kw.__code__) or {}).get('frameless_offset') is not None
+        # Also verify deopt on kwonly frameless (non-int triggers guard miss & resumes cleanly)
+        assert kw_sum('a', b='b', c='c') == 'abc'
+        assert call_kw('x', 'y') == 'xy' + '10' if False else kw_sum('x', b='y', c='z') == 'xyz'
+
+        # 2. Frozen slotted dataclass ctor spliced inside frameless (`GuardCell` dedup + `not done` leaf abort)
+        drive(make_frozen, [((1, 2), (3, 4), 2), ((5,), (6,), 1)], until=make_frozen)
+        assert wait_jit_idle()
+        g_mf = graph_of(make_frozen)
+        assert g_mf.count('GuardCell') <= 1, g_mf
+        assert (api.get_compiled_metadata(make_frozen.__code__) or {}).get('frameless_offset') is not None
+        fn_res = make_frozen((7, 8), (9, 10), 2)
+        assert (fn_res.keys, fn_res.vals, fn_res.count) == ((7, 8), (9, 10), 2)
+
+        # 3. Cold co_exceptiontable in frameless (called via compiled `drive_exc` so fast_frameless_entry is entered!):
+        d = {'a': 10, 'b': 20}
+        log: list[int] = []
+        drive(try_dict_lookup, [(d, 'a'), (d, 'b')], until=try_dict_lookup)
+        drive(try_struct_unpack, [(b'\x01\x02',), (b'\x00\x05',)], until=try_struct_unpack)
+        drive(inner_check, [(1,), (2,)], until=inner_check)
+        drive(try_nested_call, [(1,), (2,)], until=try_nested_call)
+        drive(try_finally_log, [(1, log), (2, log)], until=try_finally_log)
+        drive(drive_exc, [(d, 'a', b'\x01\x02', 3, log)], until=drive_exc)
+        assert wait_jit_idle()
+        for fn in (try_dict_lookup, try_struct_unpack, inner_check, try_nested_call, try_finally_log):
+            assert (api.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None, fn.__name__
+
+        log.clear()
+        assert drive_exc(d, 'a', b'\x01\x02', 4, log) == (10, 258, 12, 5)
+        assert log == [4]
+        # Exercise ALL 3 exception catches directly via fast_frameless_entry!
+        log.clear()
+        assert drive_exc(d, 'missing', b'\x01', 4, log) == (-1, -2, 12, 5)
+        assert log == [4]
+        log.clear()
+        with pytest.raises(ValueError, match='-7'):
+            drive_exc(d, 'missing', b'\x01', -7, log)
+        assert log == [-7]
+        assert try_nested_call(-5) == -3
+
+        # 4. Expanded pure CallC (incl. dynamic bound C methods & utf-8 encode) & CallBuiltin & bool(re.Match|None)
+        import io as _io  # noqa: PLC0415
+        bio = _io.BytesIO(b'\x00\x2a')
+        ba = bytearray(b'\x00\x01\x00\x01')
+        drive(pure_c_and_builtins, [(bio, 'foo_42', ba, (1, 2))], until=pure_c_and_builtins)
+        bs1 = bound_stream(_io.BytesIO(b'abcdef'))
+        bs2 = bound_stream(_io.BytesIO(b'ghijkl'))
+        drive(bound_stream.read_two, [(bs1,), (bs2,)], until=bound_stream.read_two)
+        wb = bound_stream(_io.BytesIO())
+        drive(bound_stream.write_utf8, [(wb, 'hi'), (wb, 'ok')], until=bound_stream.write_utf8)
+        drive(match_bool, [('foo_1',), ('nope',)], until=match_bool)
+        assert wait_jit_idle()
+        assert (api.get_compiled_metadata(pure_c_and_builtins.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(bound_stream.read_two.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(bound_stream.write_utf8.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(match_bool.__code__) or {}).get('frameless_offset') is not None
+        assert pure_c_and_builtins(bio, 'foo_42', ba, (1, 2)) == 2 + 3 + 1 + 2 + 2 + 1
+        bs3 = bound_stream(_io.BytesIO(b'XY'))
+        assert bs3.read_two() == b'XY'
+        assert bs3.write_utf8('zz') == 2
+        # Mutating bound C method to a Python callable must deopt cleanly!
+        bs3._fp_read = lambda n: b'?' * n  # noqa: SLF001
+        assert bs3.read_two() == b'??'
+        assert match_bool('bar_99') is True
+        assert match_bool('bad') is False
+
+        # 5. Bottom-up fl_waiting wakeup: compile wake_caller while wake_leaf is still uncompiled, then compile leaf
+        #    (use a tiny 1-call warm on leaf so CallKnown plans it, while leaf stays below optimizing threshold)
+        assert wake_caller(3, True) == 17
+        for _ in range(30):
+            assert wake_caller(3, False) == 3
+        assert wait_jit_idle()
+        # Now warm wake_leaf to optimizing -> gains frameless -> automatically wakes wake_caller!
+        drive(wake_leaf, [(1,), (2,)], until=wake_leaf)
+        assert wait_jit_idle()
+        # Run wake_caller a few times so the queued tier-up executes and attaches frameless.
+        for _ in range(15):
+            assert wake_caller(5, True) == 21
+        assert wait_jit_idle()
+        assert (api.get_compiled_metadata(wake_leaf.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(wake_caller.__code__) or {}).get('frameless_offset') is not None

@@ -148,6 +148,7 @@ from .entries import layout as entry_layout
 from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
 from .frameless import frameless_params
+from .frameless import frameless_reachable
 from .frameless import is_frameless_op_allowed
 from .frameless import is_reachable_const_none
 from .frameless import reachable_from
@@ -340,7 +341,10 @@ class Lowerer(Emitter):
         self._h = helpers
         self._names: tuple[str, ...] = code.co_names
         # the function being made, and the frame it runs as: the two things its code is called with
-        self._b = FrameFunctionBuilder(name, params=frameless_params(code.co_argcount) if frameless else None)
+        self._b = FrameFunctionBuilder(
+            name,
+            params=frameless_params(code.co_argcount + code.co_kwonlyargcount) if frameless else None,
+        )
         if notes is not None:
             self._b.fn.meta['comments'] = True  # (docs/47: bytecode notes and the graph's headings, in the asm)
         self._notes = notes
@@ -1765,6 +1769,9 @@ class Lowerer(Emitter):
         """
 
         b = self._b
+        if self._fl is not None:
+            self._fl.emit_resume_exit(state)
+            return
         objects = self._flush(state)
         for depth, entry in enumerate(state.stack):
             if self._held.get(self._nlp + depth) != entry:
@@ -2501,7 +2508,10 @@ class Lowerer(Emitter):
                     b.jmp(done)
                 else:
                     dict_hit = self._cont(cold=True)
-                    absent_tgt = absent_lbl if op.landing is not None else (empty_lbl if op.cold_attr else miss_lbl)
+                    absent_tgt = (
+                        absent_lbl if op.landing is not None
+                        else (empty_lbl if (op.cold_attr and self._fl is None) else miss_lbl)
+                    )
                     b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
                     b.block(dict_hit, cold=True)
                     b.store(b.sr_steal(dres), home, ty=Ty.L)
@@ -3462,6 +3472,7 @@ class Lowerer(Emitter):
         order = (
             reachable_from(self._fl.coro_start)
             if self._fl is not None and self._fl.coro_start is not None
+            else frameless_reachable(self._graph) if self._fl is not None
             else self._graph.reachable()
         )
         self._is_small = len(order) <= 24
@@ -3631,6 +3642,7 @@ class Lowerer(Emitter):
         entry_blk = (
             self._fl.coro_start
             if self._fl is not None and self._fl.coro_start is not None
+            else order[0] if self._fl is not None
             else self._graph.entry
         )
         b.jmp(self._label(entry_blk))

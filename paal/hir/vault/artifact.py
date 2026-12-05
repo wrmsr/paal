@@ -53,6 +53,7 @@ from .validation import GetSetCheck
 from .validation import GlobalValueCheck
 from .validation import ImmortalCheck
 from .validation import ImmutableVectorcallCheck
+from .validation import LruCacheCheck
 from .validation import NoDictCheck
 from .validation import RecordCtorCheck
 from .validation import RuntimeSetupCheck
@@ -399,6 +400,7 @@ _DC_CLASSES: tuple[type, ...] = (
     GlobalValueCheck,
     CellValueCheck,
     CTargetCheck,
+    LruCacheCheck,
     RecordCtorCheck,
     ImmortalCheck,
     ImmutableVectorcallCheck,

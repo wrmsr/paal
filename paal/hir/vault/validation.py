@@ -176,6 +176,13 @@ class CTargetCheck(ValidationRecord):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class LruCacheCheck(ValidationRecord):
+    """Verify `CallLruCache.wrapper` is still an unbounded, untyped `functools._lru_cache_wrapper`."""
+
+    wrapper_ref: ObjRef
+
+
+@dc.dataclass(frozen=True, slots=True)
 class RecordCtorCheck(ValidationRecord):
     """Verify `CallRecord`: class still plans as the exact same NamedTuple/dataclass record constructor."""
 
@@ -588,6 +595,18 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
         _, flags, _, cls_addr = extracted
         if flags != rec.flags or (cls_addr != 0) != rec.has_cls:
             raise ValidationError(f'CTarget flags/cls mismatch: {flags} != {rec.flags}')
+        return
+
+    if isinstance(rec, LruCacheCheck):
+        from ...cpy.layout import lru_cache_layout as _lru_layout  # noqa: PLC0415
+
+        lay = _lru_layout()
+        wobj = resolve_ref(rec.wrapper_ref, ctx)
+        if not lay.valid or type(wobj) is not lay.wrapper_type:
+            raise ValidationError(f'LruCacheCheck failed for {type(wobj)}')
+        w_any: ta.Any = wobj
+        if w_any.cache_info().maxsize is not None or w_any.cache_parameters().get('typed'):
+            raise ValidationError(f'LruCacheCheck failed for {type(wobj)}')
         return
 
     if isinstance(rec, RecordCtorCheck):

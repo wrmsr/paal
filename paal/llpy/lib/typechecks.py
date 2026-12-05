@@ -661,6 +661,13 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
     return known
 
 
+@mir_fn
+def ll_type_name(cls: ptr, qualname: i32) -> ptr:
+    if qualname != 0:
+        return cpy.PyType_GetQualName(cls)
+    return cpy.PyType_GetName(cls)
+
+
 ##
 # Registration
 
@@ -674,5 +681,6 @@ def register(reg: StubRegistry) -> None:
             paal_issubclass_remembered,
             paal_isinstance_site4,
             ll_isinstance_abc_site,
+            ll_type_name,
     ):
         reg.register(fn.__name__, fn)

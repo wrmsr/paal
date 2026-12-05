@@ -103,6 +103,7 @@ from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import Const
@@ -213,6 +214,7 @@ from .validation import GetSetCheck
 from .validation import GlobalValueCheck
 from .validation import ImmortalCheck
 from .validation import ImmutableVectorcallCheck
+from .validation import LruCacheCheck
 from .validation import NoDictCheck
 from .validation import RecordCtorCheck
 from .validation import RuntimeSetupCheck
@@ -395,6 +397,11 @@ def _known_process_independent_imms() -> frozenset[int]:
         0x0F0F_0F0F_0F0F_0F0F,
         0x0101_0101_0101_0101,
         0x9E37_79B9_7F4A_7C15,  # golden-ratio 64-bit hash multiplier (paal/llpy/{mappings,typechecks}.py)
+        11400714785074694791,  # _PyTuple_HASH_XXPRIME_1 (paal/llpy/lib/mappings.py)
+        14029467366897019727,  # _PyTuple_HASH_XXPRIME_2
+        2870177450012600261,   # _PyTuple_HASH_XXPRIME_5
+        2 ^ (2870177450012600261 ^ 3527539),  # 2-tuple length mix
+        1546275796,            # tuplehash -1 replacement
         0xFFFF_FFFF,
         0xFFFF_FFFF_FFFF_FFFF,
         1 << 29,
@@ -1255,14 +1262,22 @@ def _analyze_graph(
                     raise UncacheableError('call_builtin_unknown_target', f'{op.kind}')
                 add_pin(register_obj(bobj))
 
+            elif isinstance(op, CallLruCache):
+                wref = register_obj(op.wrapper)
+                add_pin(wref)
+                add_val(LruCacheCheck(wref))
+
             elif isinstance(op, CallC):
                 if op.target is not None:
-                    callee_obj = op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None
+                    callee_obj = (
+                        op.bound_descr if op.bound_descr is not None
+                        else (op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None)
+                    )
                     if callee_obj is None:
                         raise UncacheableError('call_c_target_no_const_callee')
                     cal_ref = register_obj(callee_obj)
                     add_pin(cal_ref)
-                    is_method = op.target.self_addr is None
+                    is_method = op.bound_descr is not None or op.target.self_addr is None
                     extracted = extract_c_target(callee_obj, is_method=is_method)
                     if extracted is None or extracted[0] != op.target.meth or extracted[1] != op.target.flags:
                         raise UncacheableError('call_c_target_extract_mismatch')
@@ -1272,6 +1287,8 @@ def _analyze_graph(
                         addr_map.setdefault(op.target.self_addr, CTargetSlot(cal_ref, is_method, 'self'))
                     if op.target.cls_addr:
                         addr_map.setdefault(op.target.cls_addr, CTargetSlot(cal_ref, is_method, 'cls'))
+                    if op.bound_ml:
+                        addr_map.setdefault(op.bound_ml, CTargetSlot(cal_ref, True, 'ml'))
 
             elif isinstance(op, (CallRecord, VirtualRecord)):
                 ctor = op.ctor

@@ -73,6 +73,7 @@ from ..lowering.entries import stubs
 from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
 from ..lowering.frameless import can_frameless_coro
+from ..lowering.frameless import frameless_waiting_states
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
@@ -128,6 +129,8 @@ class Generated:
     frameless_keepalive: ta.Any = ()
     # compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) to materialize on clean commit
     deferred_tuples: tuple[tuple[bytearray, tuple[ta.Any, ...]], ...] = ()
+    # callee state addresses solely blocking `can_frameless` (so engine can retier once they gain frameless)
+    fl_wait_states: tuple[int, ...] = ()
 
 
 def plan_calls(
@@ -499,6 +502,7 @@ def generate(
     fl_machine: bytes | None = None
     fl_keep: ta.Any = ()
     coro_start = None
+    fl_wait_states: tuple[int, ...] = ()
 
     if (
             direct_entries and
@@ -506,48 +510,53 @@ def generate(
             force is None and
             target is None and
             len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
-            (made.recording is None or not made.recording.only) and
-            (can_frameless(graph, code) or (coro_start := can_frameless_coro(graph, code)) is not None)
+            (made.recording is None or not made.recording.only)
     ):
-        fl_lowerer = Lowerer(
-            graph,
-            code,
-            helpers=helpers,
-            name=sym_name(code, tier.kind) + '_fl',
-            notes=bytecode_notes(code) if comments else None,
-            header=None,
-            site_plans=site_plans,
-            direct_entries=direct_entries,
-            use_deps=made.use_deps,
-            arch=tgt.arch,
-            frameless=True,
-            coro_start=coro_start,
-            miss_store=made.miss_store,
-            check_abort=abort_cb,
-        )
+        fl_eligible = can_frameless(graph, code)
+        if not fl_eligible:
+            coro_start = can_frameless_coro(graph, code)
+        if not fl_eligible and coro_start is None:
+            fl_wait_states = frameless_waiting_states(graph, code)
+        if fl_eligible or coro_start is not None:
+            fl_lowerer = Lowerer(
+                graph,
+                code,
+                helpers=helpers,
+                name=sym_name(code, tier.kind) + '_fl',
+                notes=bytecode_notes(code) if comments else None,
+                header=None,
+                site_plans=site_plans,
+                direct_entries=direct_entries,
+                use_deps=made.use_deps,
+                arch=tgt.arch,
+                frameless=True,
+                coro_start=coro_start,
+                miss_store=made.miss_store,
+                check_abort=abort_cb,
+            )
 
-        try:
-            fl_ir = fl_lowerer.lower()
-        except UnsupportedError:
-            fl_ir = None
-        finally:
-            fl_cells = fl_lowerer.body_cells
-            fl_words = fl_lowerer.words.detach()
-            fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
-            fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
-            fl_lowerer.dispose()
-
-        if fl_ir is not None:
-            fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
             try:
-                fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
-            except QbeDieError:
-                fl_machine = None
-            if fl_machine is not None:
-                fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
-                fl_keep = fl_parts if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
-                if fl_deferred_tuples:
-                    lowerer.deferred_tuples.extend(fl_deferred_tuples)
+                fl_ir = fl_lowerer.lower()
+            except UnsupportedError:
+                fl_ir = None
+            finally:
+                fl_cells = fl_lowerer.body_cells
+                fl_words = fl_lowerer.words.detach()
+                fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
+                fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
+                fl_lowerer.dispose()
+
+            if fl_ir is not None:
+                fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
+                try:
+                    fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
+                except QbeDieError:
+                    fl_machine = None
+                if fl_machine is not None:
+                    fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
+                    fl_keep = fl_parts if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+                    if fl_deferred_tuples:
+                        lowerer.deferred_tuples.extend(fl_deferred_tuples)
 
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
@@ -555,7 +564,8 @@ def generate(
         lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
         lowerer.deps if lowerer.deps.has_deps else None,
         fl_machine, fl_keep,
-        tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else ())
+        tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
+        fl_wait_states)
 
 
 def _dispose_graph(graph: Graph) -> None:
@@ -601,6 +611,7 @@ def warm_compiler(
 
             from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
             from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
+            from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
             from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
             from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
             from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
@@ -612,6 +623,7 @@ def warm_compiler(
             _object_layout()
             _array_layout()
             _bytearray_layout()
+            _lru_cache_layout()
             _get_resolve_stub()
             _ensure_ll_loaded()
             codecs.lookup('ascii')
@@ -780,6 +792,7 @@ def compile_code(
                 gen.graph.pins.append(op.obj)
 
     deferred_tuples = gen.deferred_tuples
+    fl_wait_states = gen.fl_wait_states
     pins = list(gen.graph.pins) if gen.graph.pins else ()
     if deferred_tuples and not is_scratch_thread():
         pins_list = list(pins)
@@ -842,6 +855,8 @@ def compile_code(
         md['deferred_tuples'] = deferred_tuples
     md['frameless_offset'] = fl_off
     md['frameless_keepalive'] = fl_keep
+    if fl_wait_states:
+        md['fl_wait_states'] = fl_wait_states
     if metadata:
         md.update(metadata)
     return CompiledCode(mem, md)

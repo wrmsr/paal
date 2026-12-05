@@ -31,6 +31,7 @@ from ..ir.ops import BytesConcat
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
 from ..ir.ops import CallC
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
 from ..ir.ops import Chr
 from ..ir.ops import Close
@@ -42,6 +43,7 @@ from ..ir.ops import Contains
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
@@ -76,6 +78,7 @@ from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
@@ -147,11 +150,13 @@ _FRESH_OWNED_OPS = (
     BytesConcat,
     BytesSlice,
     CallC,
+    CallLruCache,
     CallRecord,
     Chr,
     DictGet,
     DictItem,
     DictIterVal,
+    DictLookupTuple2,
     DictPop,
     Dup,
     GetIter,
@@ -168,6 +173,7 @@ _FRESH_OWNED_OPS = (
     LoadGetSet,
     LoadStack,
     LoadTupleItem,
+    LoadTypeName,
     MakeBoundMethod,
     MakeGen1,
     ReadGlobal,

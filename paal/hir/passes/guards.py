@@ -27,6 +27,7 @@ from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
@@ -47,6 +48,7 @@ from ..ir.ops import BytesSlice
 from ..ir.ops import BytesSliceToInt
 from ..ir.ops import BytesToInt
 from ..ir.ops import CallC
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
 from ..ir.ops import Chr
 from ..ir.ops import Close
@@ -60,6 +62,7 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
@@ -119,12 +122,14 @@ from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Ord
+from ..ir.ops import PolyEq
 from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
@@ -150,6 +155,7 @@ from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleCompare
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
@@ -251,6 +257,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BytesToInt,
     TupleEqual,
     Tuple2Eq,
+    TupleCompare,
+    PolyEq,
     ListSlice,
     ListSliceStep,
     ListReversePrefix,
@@ -270,6 +278,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StoreArrayInt,
     DictItem,
     DictGet,
+    DictLookupTuple2,
+    BisectInt,
     DictPop,
     Contains,
     ContainsListInt,
@@ -311,6 +321,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IsInstanceKnown,
     IsSubclassKnown,
     LoadClass,
+    LoadTypeName,
     LoadField,
     LoadGetSet,
     LoadTupleItem,
@@ -446,6 +457,8 @@ def is_non_clobbering(op: Op) -> bool:
     if type(op) in _NON_CLOBBERING:
         return True
     if isinstance(op, (CallC, CallRecord)) and op.pure:
+        return True
+    if isinstance(op, CallLruCache):
         return True
     return isinstance(op, StoreField) and (op.keeps or op.fresh)
 
@@ -586,6 +599,24 @@ class EliminateGuards(Pass):
                     ot = oarg.type if oarg.type in (str, bytes) else seen_imm_cls.get(oarg)
                     if ot in (str, bytes):
                         op.kind = ot
+
+                elif isinstance(op, DictLookupTuple2):
+                    if op.k0_cls is None:
+                        a0 = _strip_dup(op.args[1])
+                        t0 = a0.type if a0.type in (str, int, bytes, bool, type(None)) else seen_imm_cls.get(a0)
+                        if t0 in (str, int, bytes, bool, type(None)):
+                            op.k0_cls = t0
+                    if op.k1_cls is None:
+                        a1 = _strip_dup(op.args[2])
+                        t1 = a1.type if a1.type in (str, int, bytes, bool, type(None)) else seen_imm_cls.get(a1)
+                        if t1 in (str, int, bytes, bool, type(None)):
+                            op.k1_cls = t1
+
+                elif isinstance(op, CallLruCache) and op.key_cls is None:
+                    karg = _strip_dup(op.args[2])
+                    kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
+                    if kt in (str, int):
+                        op.key_cls = kt
 
                 kept.append(op)
 

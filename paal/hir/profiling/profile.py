@@ -80,6 +80,17 @@ class Profile(Abstract):
             return owner.types
         return None
 
+    def receiver_classes(self, offset: int) -> tuple[type, ...] | None:
+        """
+        For the attribute read at `offset`: the 2 to 6 distinct class objects its owner itself has been
+        (`cls._PAT` across subclasses); None otherwise.
+        """
+
+        owner = self.read(Receivers, offset)
+        if owner is not None and 2 <= owner.things <= 6 and len(owner.itself_classes) == owner.things:
+            return owner.itself_classes
+        return None
+
     def big_int_sites(self) -> frozenset[int]:
         """Offsets in this code object known to see >59-bit ints (propagated into spliced bodies)."""
 

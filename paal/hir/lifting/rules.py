@@ -218,6 +218,7 @@ class Lifting(Abstract):
             guard_self: tuple[Value, type, int] | None = None,
             guard_other: tuple[type, int] | None = None,
             guard_prop: tuple[object, int, int, int, object] | None = None,
+            guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
     ) -> bool:
         """
@@ -314,6 +315,12 @@ class Lifting(Abstract):
         None (the else branch). Merges all arm end states into a join block; rolls back completely and returns False
         if any arm fails.
         """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def is_reraise_only_handler(self, instr: DecodedInstr) -> bool:
+        """Whether `instr`'s exception handler is a `finally:`/cleanup handler that never catches exceptions."""
 
         raise NotImplementedError
 

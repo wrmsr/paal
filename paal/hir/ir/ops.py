@@ -1185,6 +1185,45 @@ class Tuple2Eq(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+class TupleCompare(Op):
+    """
+    Lexicographic ordering comparison (`lt`, `le`, `gt`, `ge`) of exact `tuple`s or virtual 2/3-tuple element packs
+    (`left_n`/`right_n`: 0 = tuple object, >0 = unpacked elements of a virtual tuple). Leaves through `state` on
+    unsupported element types or big ints. Runs no Python.
+    """
+
+    op: str
+    left_n: int = 0
+    right_n: int = 0
+    rep: Rep | None = Rep.BOOL
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        if self.left_n or self.right_n:
+            return f'{self.op} {self.left_n}:{self.right_n}'
+        return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class PolyEq(Op):
+    """
+    Fast pure-C polymorphic `==` / `!=` on general objects (`mode`: `'obj'`, `'str'`, `'none'`, `'empty_list'`,
+    `'empty_dict'`). Handles core builtins & identity-eq types with zero allocations and leaves cleanly via `state`
+    on uncertain comparisons (custom `__eq__`, non-empty same-container, `int == float`, etc.). Runs no Python.
+    """
+
+    mode: str = 'obj'
+    negate: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'{self.mode} {"ne" if self.negate else "eq"}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class ListSlice(Op):
     """
     `args[0][args[1]:args[2]]` for an exact `list` and machine ints (`none_mask`: bit 0 = start None, bit 1 = stop
@@ -1574,6 +1613,47 @@ class DictGet(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+class BisectInt(Op):
+    """
+    Pure free-threaded binary search (`bisect.bisect_right` / `bisect.bisect_left`) on an exact `list` of compact
+    `int`s and an unboxed `int` target `x`: `args=(lst, x)` -> unboxed `Rep.INT` insertion index. Leaves cleanly
+    through `state` on lock contention or any non-compact-`int` element; runs no Python.
+    """
+
+    right: bool = True
+    rep: Rep | None = Rep.INT
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return 'right' if self.right else 'left'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class DictLookupTuple2(Op):
+    """
+    Zero-allocation 2-tuple-key dict lookup (`mode`: `'get'` -> `args=(d, k0, k1, default)`, `'item'` ->
+    `args=(d, k0, k1)`, `'contains'` -> `args=(d, k0, k1)`) lowered via callsite-specialized `@mir_inline`
+    `dict_lookup_tuple2_inline` (`exact={'dict_obj', 'k0', 'k1'}`). Leaves through `state` on non-scalar element
+    types, big ints, or `KeyError` (`item` mode). Runs no Python.
+    """
+
+    mode: str
+    frozen: bool = False
+    negate: bool = False
+    k0_cls: type | None = None
+    k1_cls: type | None = None
+    rep: Rep | None = Rep.REF
+
+    LEAVES = True
+
+    def attrs(self) -> str:
+        t0 = self.k0_cls.__name__ if self.k0_cls is not None else '?'
+        t1 = self.k1_cls.__name__ if self.k1_cls is not None else '?'
+        return f'{self.mode} {"frozendict" if self.frozen else "dict"} ({t0},{t1})'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class DictPop(Op):
     """
     `args[0].pop(args[1][, args[2]])` on a thread-owned unwatched combined exact `dict` with a pure key: pure C
@@ -1681,6 +1761,24 @@ class LoadClass(Op):
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class LoadTypeName(Op):
+    """
+    `args[0].__name__` (or `__qualname__`) on a `type` guarded to have metaclass `type` (`PyType_GetName` /
+    `PyType_GetQualName`). Returns an owned `str` without Python callbacks.
+    """
+
+    qualname: bool = False
+    rep: Rep | None = Rep.REF
+    type: type | None = str
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = False
+
+    def attrs(self) -> str:
+        return '__qualname__' if self.qualname else '__name__'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1952,6 +2050,9 @@ class CallC(Call):
     pure: bool = False
     mutates: bool = False
     ll_helper: str | None = None
+    arg_guards: tuple[tuple[int, tuple[type, ...]], ...] = ()
+    bound_descr: object | None = None
+    bound_ml: int = 0
 
     MEETS = True
     SCRATCH = 10  # the argument vector (8), then the function's PyMethodDef and its self where they are read
@@ -1963,6 +2064,22 @@ class CallC(Call):
             (' pure' if self.pure else '') +
             (f' {self.ll_helper}' if self.ll_helper else '')
         )
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class CallLruCache(Call):
+    """
+    Fast cache-hit lookup for a 1-arg unbounded `@functools.cache` (`maxsize=None`, `typed=False`) wrapper:
+    inlines `lru_cache_hit_inline` specialized on `key_cls` (`str` / `int`) with zero tuple allocation and zero
+    Python callbacks; leaves cleanly through `state` on cache miss or non-str/int argument.
+    """
+
+    wrapper: object
+    key_cls: type | None = None
+
+    def attrs(self) -> str:
+        kt = self.key_cls.__name__ if self.key_cls is not None else '?'
+        return f'{super().attrs()} lru_cache ({kt})'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

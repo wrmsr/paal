@@ -652,9 +652,14 @@ def _resolve_patch_slot(
         obj = resolve_ref(slot.callable_ref, ctx)
         extra_pins.append(obj)
         if slot.field == 'ml':
-            if type(obj) is not types.BuiltinFunctionType:
-                raise LoadError(f'CTargetSlot ml target is not BuiltinFunctionType: {type(obj)}')
-            val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
+            if slot.is_method:
+                if type(obj) is not types.MethodDescriptorType:
+                    raise LoadError(f'CTargetSlot ml target is not MethodDescriptorType: {type(obj)}')
+                val = ctypes.c_void_p.from_address(id(obj) + _OBJ.method_descr_method_offset).value or 0
+            else:
+                if type(obj) is not types.BuiltinFunctionType:
+                    raise LoadError(f'CTargetSlot ml target is not BuiltinFunctionType: {type(obj)}')
+                val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
             if not val:
                 raise LoadError('CTargetSlot ml is 0')
             return val

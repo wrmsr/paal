@@ -22,6 +22,7 @@ from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadTupleItem
+from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import StoreField
@@ -100,6 +101,20 @@ def _load_class(e: Emitter, op: LoadClass) -> MirValue | None:
     cls = check.not_none(b.call(e.helper('paal_load_class'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L))
     e.must(b.cmp('cnel', cls, 0, ty=Ty.W), check.not_none(op.state))
     return b.sr_steal(cls)
+
+
+@lowers(LoadTypeName)
+def _load_type_name(e: Emitter, op: LoadTypeName) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_type_name'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.W, MirConst(1 if op.qualname else 0))],
+        ty=Ty.L,
+    ))
+    ok = e.cont()
+    b.jnz_nonnull(res, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(res)
 
 
 @lowers(MakeBoundMethod)

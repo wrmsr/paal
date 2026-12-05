@@ -8,6 +8,7 @@ bypass `PyObject_Hash` for cached `str` hashes and compact `int` keys.
 """
 import ctypes
 
+from ...cpy.layout import lru_cache_layout
 from ...symbols import cpython_symbol_addr
 from ..compiler import StubRegistry
 from ..layouts import LL
@@ -134,9 +135,20 @@ LONG_SIGN_MASK: int = LONG['sign_mask']
 LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+CS_SIZE: int = LL['critical_section_size']
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
 STACKREF_NULL: int = OBJ.stackref_null
+
+_LRU_LAY = lru_cache_layout()
+LRU_CACHE_DICT_OFF: int = _LRU_LAY.cache_offset
+LRU_CACHE_HITS_OFF: int = _LRU_LAY.hits_offset
+
+_TUPLE_XXP1: int = 11400714785074694791
+_TUPLE_XXP2: int = 14029467366897019727
+_TUPLE_XXP5: int = 2870177450012600261
+_TUPLE_LEN2_MIX: int = 2 ^ (_TUPLE_XXP5 ^ 3527539)
+_TUPLE_HASH_NEG1_FIX: int = 1546275796
 
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 ASCII_OBJECT_SIZE: int = OBJ.ascii_object_size
@@ -3037,6 +3049,486 @@ def ll_resolve_method(obj: ptr, name: ptr, tid: u64) -> ptr:
 
 
 ##
+# Specialized inline 2-tuple dict lookup & unbounded `@functools.cache` hit path (free-threaded, zero ST_HEAD_ADDR)
+
+
+@mir_inline
+def _t2_is_pure_scalar(obj: ptr) -> bool_:
+    tp: ptr = PyObj(obj).ob_type
+    return tp in (UNICODE_TYPE_ADDR, INT_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR) or obj == NONE_ADDR
+
+
+@mir_inline
+def _t2_scalar_hash(obj: ptr) -> i64:
+    tp: ptr = PyObj(obj).ob_type
+    if tp == UNICODE_TYPE_ADDR:
+        return str_hash_fast(obj)
+    if tp == INT_TYPE_ADDR:
+        return compact_int_hash_fast(obj)
+    if tp == BOOL_TYPE_ADDR:
+        return 1 if obj == TRUE_ADDR else 0
+    return cpy.PyObject_Hash(obj)
+
+
+@mir_inline
+def _t2_mix_hash(h0: i64, h1: i64) -> i64:
+    acc: u64 = u64(_TUPLE_XXP5)
+    acc = acc + u64(h0) * u64(_TUPLE_XXP2)
+    acc = (acc << u64(31)) | (acc >> u64(33))
+    acc = acc * u64(_TUPLE_XXP1)
+    acc = acc + u64(h1) * u64(_TUPLE_XXP2)
+    acc = (acc << u64(31)) | (acc >> u64(33))
+    acc = acc * u64(_TUPLE_XXP1)
+    acc = acc + u64(_TUPLE_LEN2_MIX)
+    if unlikely(acc == u64(U64_MAX)):
+        return i64(_TUPLE_HASH_NEG1_FIX)
+    return i64(acc)
+
+
+@mir_inline
+def _t2_elem_eq(stored: ptr, probe: ptr, ibuf: ptr) -> i32:
+    # Returns 1 (equal), 0 (not equal), or -1 (uncertain -> bail to interpreter).
+    # `ibuf` is a 16-byte stack scratch buffer allocated OUTSIDE any enclosing loop.
+    if stored == probe:
+        return 1
+    tp: ptr = PyObj(probe).ob_type
+    stp: ptr = PyObj(stored).ob_type
+    if tp == UNICODE_TYPE_ADDR:
+        if stp == UNICODE_TYPE_ADDR:
+            return cpy.PyUnicode_Equal(stored, probe)
+        if (
+                stp in (INT_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR, TUPLE_TYPE_ADDR, FLOAT_TYPE_ADDR) or
+                stored == NONE_ADDR
+        ):
+            return 0
+        return -1
+
+    if tp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
+        if stp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
+            if try_int64(stored, ibuf) and try_int64(probe, ibuf + 8):
+                return 1 if load_i64(ibuf) == load_i64(ibuf + 8) else 0
+            return -1
+        if stp in (UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, TUPLE_TYPE_ADDR) or stored == NONE_ADDR:
+            return 0
+        return -1
+
+    if tp == BYTES_TYPE_ADDR:
+        if stp == BYTES_TYPE_ADDR:
+            nb: i64 = PyBytes(probe).ob_size
+            if nb != PyBytes(stored).ob_size:
+                return 0
+            if nb == 0:
+                return 1
+            return 1 if cpy.memcmp(stored + BYTES_SVAL_OFF, probe + BYTES_SVAL_OFF, u64(nb)) == 0 else 0
+        if (
+                stp in (UNICODE_TYPE_ADDR, INT_TYPE_ADDR, BOOL_TYPE_ADDR, TUPLE_TYPE_ADDR, FLOAT_TYPE_ADDR) or
+                stored == NONE_ADDR
+        ):
+            return 0
+        return -1
+
+    if probe == NONE_ADDR:
+        if stp in (UNICODE_TYPE_ADDR, INT_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR, TUPLE_TYPE_ADDR, FLOAT_TYPE_ADDR):
+            return 0
+        return -1
+
+    return -1
+
+
+@mir_inline
+def _dict_probe_tuple2_lock_held(
+        dict_obj: ptr, k0: ptr, k1: ptr, default: ptr, mode: i32, tid: u64,
+) -> ptr:
+    mp = PyDict(dict_obj)
+    if mp.ma_used == 0:
+        if mode == 0:
+            incref(default, tid)
+            return default
+        if mode == 2:
+            return NONE_ADDR
+        return NULL
+
+    keys: ptr = mp.ma_keys
+    dk = PyDictKeys(keys)
+    if dk.dk_kind != DICT_KEYS_GENERAL:
+        if mode == 0:
+            incref(default, tid)
+            return default
+        if mode == 2:
+            return NONE_ADDR
+        return NULL
+
+    h0: i64 = _t2_scalar_hash(k0)
+    h1: i64 = _t2_scalar_hash(k1)
+    if unlikely(h0 == -1 or h1 == -1):
+        return NULL
+    h: i64 = _t2_mix_hash(h0, h1)
+    ibuf: ptr = stack_alloc(16)
+    mask: u64 = (u64(1) << u64(dk.dk_log2_size)) - 1
+    perturb: u64 = u64(h)
+    i: u64 = perturb & mask
+    entries: ptr = dictkeys_entries(keys)
+    while True:
+        ix: i64 = dictkeys_get_index(keys, i)
+        if ix == DKIX_EMPTY:
+            if mode == 0:
+                incref(default, tid)
+                return default
+            if mode == 2:
+                return NONE_ADDR
+            return NULL
+
+        if ix >= 0:
+            ep: ptr = entries + ix * DICT_KEY_ENTRY_SIZE
+            ek: ptr = load_ptr(ep, DICT_KEY_ENTRY_KEY_OFF)
+            if ek != NULL and load_i64(ep, DICT_KEY_ENTRY_HASH_OFF) == h:
+                ektp: ptr = PyObj(ek).ob_type
+                if ektp == TUPLE_TYPE_ADDR and PyTuple(ek).ob_size == 2:
+                    t0: ptr = PyTuple(ek).ob_item[0]
+                    e0: i32 = _t2_elem_eq(t0, k0, ibuf)
+                    if e0 < 0:
+                        return NULL
+                    if e0 == 1:
+                        t1: ptr = PyTuple(ek).ob_item[1]
+                        e1: i32 = _t2_elem_eq(t1, k1, ibuf)
+                        if e1 < 0:
+                            return NULL
+                        if e1 == 1:
+                            val: ptr = load_ptr(ep, DICT_KEY_ENTRY_VAL_OFF)
+                            if val == NULL:
+                                if mode == 0:
+                                    incref(default, tid)
+                                    return default
+                                if mode == 2:
+                                    return NONE_ADDR
+                                return NULL
+                            if mode == 2:
+                                return TRUE_ADDR
+                            incref(val, tid)
+                            return val
+                elif (
+                        ektp not in (
+                            UNICODE_TYPE_ADDR, INT_TYPE_ADDR, BYTES_TYPE_ADDR,
+                            BOOL_TYPE_ADDR, FLOAT_TYPE_ADDR, TUPLE_TYPE_ADDR,
+                        ) and ek != NONE_ADDR
+                ):
+                    return NULL
+
+        perturb = perturb >> u64(5)
+        i = (i * u64(5) + perturb + u64(1)) & mask
+
+
+@mir_fn
+def ll_dict_lookup_tuple2_locked(
+        dict_obj: ptr, k0: ptr, k1: ptr, default: ptr, mode: i32, tid: u64,
+) -> ptr:
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, dict_obj)
+    res: ptr = _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
+    cpy.PyCriticalSection_End(cs)
+    return res
+
+
+@mir_inline
+def dict_lookup_tuple2_inline(
+        dict_obj: ptr, k0: ptr, k1: ptr, default: ptr, mode: i32, tid: u64,
+) -> ptr:
+    if unlikely(not _t2_is_pure_scalar(k0) or not _t2_is_pure_scalar(k1)):
+        return NULL
+    if PyObj(dict_obj).ob_type == FROZENDICT_TYPE_ADDR:
+        return _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
+    o = PyObj(dict_obj)
+    if (
+            o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0 and
+            load_u8(dict_obj, OB_MUTEX_OFF) == u8(0)
+    ):
+        return _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
+    if mutex_trylock(dict_obj + OB_MUTEX_OFF):
+        res: ptr = _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
+        mutex_unlock(dict_obj + OB_MUTEX_OFF)
+        return res
+    return ptr(1)
+
+
+@mir_inline
+def _lru_cache_probe_lock_held(cache: ptr, key: ptr, h: i64, tid: u64) -> ptr:
+    mp = PyDict(cache)
+    if mp.ma_used == 0:
+        return NULL
+    keys: ptr = mp.ma_keys
+    dk = PyDictKeys(keys)
+    kind: u8 = dk.dk_kind
+    mask: u64 = (u64(1) << u64(dk.dk_log2_size)) - 1
+    perturb: u64 = u64(h)
+    i: u64 = perturb & mask
+    entries: ptr = dictkeys_entries(keys)
+    if kind == DICT_KEYS_UNICODE:
+        if PyObj(key).ob_type != UNICODE_TYPE_ADDR:
+            return NULL
+        while True:
+            ix: i64 = dictkeys_get_index(keys, i)
+            if ix == DKIX_EMPTY:
+                return NULL
+            if ix >= 0:
+                ep: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
+                ek: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_KEY_OFF)
+                if ek == key or (ek != NULL and PyUnicode(ek).hash == h and cpy.PyUnicode_Equal(ek, key) != 0):
+                    val: ptr = load_ptr(ep, DICT_UNICODE_ENTRY_VAL_OFF)
+                    if val == NULL:
+                        return NULL
+                    incref(val, tid)
+                    return val
+            perturb = perturb >> u64(5)
+            i = (i * u64(5) + perturb + u64(1)) & mask
+
+    if kind == DICT_KEYS_GENERAL:
+        ibuf: ptr = stack_alloc(16)
+        while True:
+            gix: i64 = dictkeys_get_index(keys, i)
+            if gix == DKIX_EMPTY:
+                return NULL
+            if gix >= 0:
+                gep: ptr = entries + gix * DICT_KEY_ENTRY_SIZE
+                gek: ptr = load_ptr(gep, DICT_KEY_ENTRY_KEY_OFF)
+                if gek != NULL and load_i64(gep, DICT_KEY_ENTRY_HASH_OFF) == h:
+                    eq: i32 = _t2_elem_eq(gek, key, ibuf)
+                    if eq < 0:
+                        return NULL
+                    if eq == 1:
+                        gval: ptr = load_ptr(gep, DICT_KEY_ENTRY_VAL_OFF)
+                        if gval == NULL:
+                            return NULL
+                        incref(gval, tid)
+                        return gval
+            perturb = perturb >> u64(5)
+            i = (i * u64(5) + perturb + u64(1)) & mask
+
+    return NULL
+
+
+@mir_fn
+def ll_lru_cache_hit_locked(wrapper: ptr, key: ptr, tid: u64) -> ptr:
+    tp: ptr = PyObj(key).ob_type
+    h: i64 = 0
+    if tp == UNICODE_TYPE_ADDR:
+        h = str_hash_fast(key)
+    elif tp == INT_TYPE_ADDR:
+        h = compact_int_hash_fast(key)
+    else:
+        return NULL
+    if unlikely(h == -1):
+        return NULL
+    cs1: ptr = stack_alloc(CS_SIZE)
+    cs2: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs1, wrapper)
+    cache: ptr = load_ptr(wrapper, LRU_CACHE_DICT_OFF)
+    val: ptr = NULL
+    if cache != NULL:
+        cpy.PyCriticalSection_Begin(cs2, cache)
+        val = _lru_cache_probe_lock_held(cache, key, h, tid)
+        if val != NULL:
+            store_i64(wrapper, LRU_CACHE_HITS_OFF, load_i64(wrapper, LRU_CACHE_HITS_OFF) + 1)
+        cpy.PyCriticalSection_End(cs2)
+    cpy.PyCriticalSection_End(cs1)
+    return val
+
+
+@mir_inline
+def lru_cache_hit_inline(wrapper: ptr, key: ptr, tid: u64) -> ptr:
+    tp: ptr = PyObj(key).ob_type
+    h: i64 = 0
+    if tp == UNICODE_TYPE_ADDR:
+        h = str_hash_fast(key)
+    elif tp == INT_TYPE_ADDR:
+        h = compact_int_hash_fast(key)
+    else:
+        return NULL
+
+    if unlikely(h == -1):
+        return NULL
+    if mutex_trylock(wrapper + OB_MUTEX_OFF):
+        cache: ptr = load_ptr(wrapper, LRU_CACHE_DICT_OFF)
+        if unlikely(cache == NULL):
+            mutex_unlock(wrapper + OB_MUTEX_OFF)
+            return NULL
+        if mutex_trylock(cache + OB_MUTEX_OFF):
+            val: ptr = _lru_cache_probe_lock_held(cache, key, h, tid)
+            if val != NULL:
+                store_i64(wrapper, LRU_CACHE_HITS_OFF, load_i64(wrapper, LRU_CACHE_HITS_OFF) + 1)
+            mutex_unlock(cache + OB_MUTEX_OFF)
+            mutex_unlock(wrapper + OB_MUTEX_OFF)
+            return val
+        mutex_unlock(wrapper + OB_MUTEX_OFF)
+    return ptr(1)
+
+
+##
+# Fast polymorphic equality (`==` / `!=`) & unallocated empty-list / empty-dict comparisons
+
+
+@mir_inline
+def _obj_eq_family(obj: ptr) -> i32:
+    """
+    Classify `obj` into a mutually-disjoint equality family for fast `==` / `!=`:
+      0 = NoneType
+      1 = str
+      2 = list
+      3 = tuple
+      4 = dict | frozendict
+      5 = int | bool | float (numeric tower)
+      6 = bytes | bytearray (buffer tower)
+      7 = set | frozenset
+      8 = identity-eq (object.__eq__ / type.__eq__: equal ONLY to self, never to 0..7 or other 8)
+     -1 = unknown / custom __eq__ (must fall back to CPython)
+    """
+
+    if obj == NONE_ADDR:
+        return 0
+    tp: ptr = PyObj(obj).ob_type
+    if tp == UNICODE_TYPE_ADDR:
+        return 1
+    if tp == LIST_TYPE_ADDR:
+        return 2
+    if tp == TUPLE_TYPE_ADDR:
+        return 3
+    if tp in (DICT_TYPE_ADDR, FROZENDICT_TYPE_ADDR):
+        return 4
+    if tp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR, FLOAT_TYPE_ADDR):
+        return 5
+    if tp in (BYTES_TYPE_ADDR, BYTEARRAY_TYPE_ADDR):
+        return 6
+    if tp in (SET_TYPE_ADDR, FROZENSET_TYPE_ADDR):
+        return 7
+    if is_identity_eq(obj):
+        return 8
+    return -1
+
+
+@mir_inline
+def poly_eq_inline(a: ptr, b: ptr) -> i32:
+    """
+    Fast pure-C polymorphic `a == b` returning `1` (equal), `0` (not equal), or `-1` (uncertain -> CPython).
+    Callsite-specializable via `emit_inline(..., exact={'b': str})` etc.
+    """
+
+    if a == b:
+        if a == NONE_ADDR:
+            return 1
+        ta_id: ptr = PyObj(a).ob_type
+        if ta_id in (
+            UNICODE_TYPE_ADDR,
+            INT_TYPE_ADDR,
+            BOOL_TYPE_ADDR,
+            LIST_TYPE_ADDR,
+            TUPLE_TYPE_ADDR,
+            DICT_TYPE_ADDR,
+            FROZENDICT_TYPE_ADDR,
+            BYTES_TYPE_ADDR,
+            BYTEARRAY_TYPE_ADDR,
+            SET_TYPE_ADDR,
+            FROZENSET_TYPE_ADDR,
+        ):
+            return 1
+        if is_identity_eq(a):
+            return 1
+        return -1
+
+    ta: ptr = PyObj(a).ob_type
+    tb: ptr = PyObj(b).ob_type
+    if ta == UNICODE_TYPE_ADDR and tb == UNICODE_TYPE_ADDR:
+        return cpy.PyUnicode_Equal(a, b)
+
+    if ta in (INT_TYPE_ADDR, BOOL_TYPE_ADDR) and tb in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
+        buf_a: ptr = stack_alloc(8)
+        buf_b: ptr = stack_alloc(8)
+        if try_int64(a, buf_a) and try_int64(b, buf_b):
+            return 1 if load_i64(buf_a) == load_i64(buf_b) else 0
+        if try_uint64(a, buf_a) and try_uint64(b, buf_b):
+            return 1 if load_u64(buf_a) == load_u64(buf_b) else 0
+        return -1
+
+    if ta == BYTES_TYPE_ADDR and tb == BYTES_TYPE_ADDR:
+        nb: i64 = PyBytes(a).ob_size
+        if nb != PyBytes(b).ob_size:
+            return 0
+        if nb == 0:
+            return 1
+        return 1 if cpy.memcmp(a + BYTES_SVAL_OFF, b + BYTES_SVAL_OFF, u64(nb)) == 0 else 0
+
+    fa: i32 = _obj_eq_family(a)
+    if fa < 0:
+        return -1
+    fb: i32 = _obj_eq_family(b)
+    if fb < 0:
+        return -1
+    if fa != fb or fa == 8:
+        return 0
+    if fa == 2:
+        sa: i64 = PyList(a).ob_size
+        sb: i64 = PyList(b).ob_size
+        if sa == 0 or sb == 0:
+            return 1 if sa == sb else 0
+    elif fa == 4:
+        da: i64 = PyDict(a).ma_used
+        db: i64 = PyDict(b).ma_used
+        if da == 0 or db == 0:
+            return 1 if da == db else 0
+    return -1
+
+
+@mir_fn
+def ll_poly_eq_obj(a: ptr, b: ptr) -> i32:
+    return poly_eq_inline(a, b)
+
+
+@mir_fn
+def ll_poly_eq_str(a: ptr, s: ptr) -> i32:
+    """Fast `a == s` where `s` is proven exact `str`."""
+
+    if a == s:
+        return 1
+    if PyObj(a).ob_type == UNICODE_TYPE_ADDR:
+        return cpy.PyUnicode_Equal(a, s)
+    if _obj_eq_family(a) >= 0:
+        return 0
+    return -1
+
+
+@mir_fn
+def ll_poly_eq_none(a: ptr) -> i32:
+    """Fast `a == None`."""
+
+    if a == NONE_ADDR:
+        return 1
+    if _obj_eq_family(a) >= 0:
+        return 0
+    return -1
+
+
+@mir_fn
+def ll_poly_eq_empty_list(a: ptr) -> i32:
+    """Fast `a == []` without allocating `[]`."""
+
+    if PyObj(a).ob_type == LIST_TYPE_ADDR:
+        return 1 if PyList(a).ob_size == 0 else 0
+    if _obj_eq_family(a) >= 0:
+        return 0
+    return -1
+
+
+@mir_fn
+def ll_poly_eq_empty_dict(a: ptr) -> i32:
+    """Fast `a == {}` (handles both `dict` and `frozendict`) without allocating `{}`."""
+
+    tp: ptr = PyObj(a).ob_type
+    if tp in (DICT_TYPE_ADDR, FROZENDICT_TYPE_ADDR):
+        return 1 if PyDict(a).ma_used == 0 else 0
+    if _obj_eq_family(a) >= 0:
+        return 0
+    return -1
+
+
+##
 # Registration
 
 
@@ -3111,3 +3603,10 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_store_attr_values_named', ll_store_attr_values_named)
     reg.register('ll_store_attr_values_keep_named', ll_store_attr_values_keep_named)
     reg.register('ll_resolve_method', ll_resolve_method)
+    reg.register('ll_dict_lookup_tuple2_locked', ll_dict_lookup_tuple2_locked)
+    reg.register('ll_lru_cache_hit_locked', ll_lru_cache_hit_locked)
+    reg.register('ll_poly_eq_obj', ll_poly_eq_obj)
+    reg.register('ll_poly_eq_str', ll_poly_eq_str)
+    reg.register('ll_poly_eq_none', ll_poly_eq_none)
+    reg.register('ll_poly_eq_empty_list', ll_poly_eq_empty_list)
+    reg.register('ll_poly_eq_empty_dict', ll_poly_eq_empty_dict)

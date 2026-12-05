@@ -159,6 +159,7 @@ class HirEngine:
         # compiler worker threads never pin 4 MB mimalloc segments with `DictRemover` / `WeakSet` objects).
         self._waiting_lock = threading.Lock()
         self._waiting: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
+        self._fl_waiting: dict[int, list[weakref.ref[types.CodeType]]] = {}
         # callees whose body was spliced into callers -> callers to wake if that callee later learns big_int_sites
         self._splicers: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
 
@@ -649,6 +650,28 @@ class HirEngine:
             pass  # (the count's or re-profile's time is up with no storm: read above, and re-optimized)
 
         elif not prev.get('held_back') or retiers >= MAX_RETIERS:
+            fl_waits = prev.get('fl_wait_states')
+            if (
+                    fl_waits and prev.get('frameless_offset') is None and retiers < MAX_RETIERS and
+                    all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
+            ):
+                retiers += 1
+                return Plan(
+                    tier,
+                    observed=observed,
+                    despecialize=despecialize,
+                    big_ints=big_ints,
+                    managed_dict=managed_dict,
+                    storms=storms,
+                    retiers=retiers,
+                    counted=counted,
+                    quiet=quiet,
+                    use_deps=bool(prev.get('use_deps', True)),
+                    dep_invalidations=int(prev.get('dep_invalidations', 0)),
+                    reprofiles=reprofiles,
+                    instant_reprofiles=instant_reprofiles,
+                    keep_deopt_base=True,
+                )
             return None
 
         else:
@@ -1050,6 +1073,32 @@ class HirEngine:
                     for ref in self._splicers.get(code) or ():
                         if (caller := ref()) is not None and caller not in to_wake:
                             to_wake.append(caller)
+
+                if md.get('frameless_offset') is not None:
+                    self_sa = _rt.code_state_addr(code)
+                    for ref in self._fl_waiting.pop(self_sa, ()):
+                        if (caller := ref()) is not None and caller not in to_wake:
+                            to_wake.append(caller)
+                elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
+                    if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
+                        wake_self = True
+                    else:
+                        for sa in fl_waits:
+                            if _rt.state_frameless_status(sa) == 1:
+                                continue
+                            wrefs = self._fl_waiting.get(sa)
+                            if wrefs is None:
+                                wrefs = []
+                                self._fl_waiting[sa] = wrefs
+                            else:
+                                alive_w = [r for r in wrefs if r() is not None]
+                                if len(alive_w) != len(wrefs):
+                                    wrefs[:] = alive_w
+                                if any(r() is code for r in wrefs):
+                                    continue
+                            if code_ref is None:
+                                code_ref = weakref.ref(code)
+                            wrefs.append(code_ref)
 
             if wake_self:
                 _rt.request_tier_up(code)

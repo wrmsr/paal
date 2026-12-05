@@ -1,14 +1,19 @@
 import abc
+import bisect
 import collections.abc
 import concurrent.futures
+import dataclasses as dc
 import functools
 import math
+import re
 import sys
 import textwrap
 import typing as ta
 
 import pytest
 
+from ... import api
+from ...testing import wait_jit_idle
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -1808,3 +1813,800 @@ def test_virtual_tuple_slice_iter() -> None:
         assert sum_window((1, 2)) == 2
         assert sum_window(()) == 0
         assert sum_window((1, 2, 3.5, 4, 5)) == 9.5
+
+
+def test_poly_class_pic_type_name_super_prop_and_tuple_compare() -> None:
+    """
+    Wave 5A:
+    - Polymorphic class-identity `LOAD_ATTR` PIC (`cls._PAT.fullmatch(s)` across 4 subclasses -> frameless)
+    - Megamorphic `type(x).__name__` / `__qualname__` (`LoadTypeName` -> frameless, custom metaclass deopts)
+    - Non-method `LOAD_SUPER_ATTR` (`super().cost` property splicing & `super().BASE` const -> frameless)
+    - `TupleCompare` + `EscapeAnalysis` pair & single-side `BuildTuple` elision (`@dataclass(order=True)`,
+      int/str/float/bytes, NaN identity vs distinct NaN, unequal lengths, big int / TypeError fallback -> frameless)
+    """
+
+    ns: dict[str, ta.Any] = {}
+    exec(  # noqa: S102
+        textwrap.dedent("""
+            import dataclasses
+            import re
+
+            class _CaseBase:
+                _PAT: re.Pattern[str]
+
+                @classmethod
+                def match(cls, s: str) -> bool:
+                    return bool(cls._PAT.fullmatch(s))
+
+            class _Snake(_CaseBase):
+                _PAT = re.compile(r'[a-z0-9]+(?:_[a-z0-9]+)*')
+
+            class _Kebab(_CaseBase):
+                _PAT = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+
+            class _Upper(_CaseBase):
+                _PAT = re.compile(r'[A-Z0-9]+(?:_[A-Z0-9]+)*')
+
+            class _Dot(_CaseBase):
+                _PAT = re.compile(r'[a-z0-9]+(?:\\.[a-z0-9]+)*')
+
+            class _Slash(_CaseBase):
+                _PAT = re.compile(r'[a-z0-9]+(?:/[a-z0-9]+)*')
+
+            class _MetaName(type):
+                @property
+                def __name__(cls) -> str:
+                    return 'CUSTOM_META_NAME'
+
+            class _MetaObj(metaclass=_MetaName):
+                pass
+
+            def get_type_name(obj) -> str:
+                return type(obj).__name__
+
+            def get_type_qual(obj) -> str:
+                return type(obj).__qualname__
+
+            class _BaseLine:
+                __slots__ = ('qty', 'price')
+                TAX = 5
+
+                def __init__(self, qty: int, price: int) -> None:
+                    self.qty = qty
+                    self.price = price
+
+                @property
+                def cost(self) -> int:
+                    return self.qty * self.price
+
+            class _DiscLine(_BaseLine):
+                __slots__ = ('disc',)
+
+                def __init__(self, qty: int, price: int, disc: int) -> None:
+                    super().__init__(qty, price)
+                    self.disc = disc
+
+                @property
+                def cost(self) -> int:
+                    return super().cost - self.disc * self.price + super().TAX
+
+            @dataclasses.dataclass(order=True, slots=True)
+            class _Key2:
+                a: int
+                b: str
+
+            @dataclasses.dataclass(order=True, slots=True)
+            class _Key3:
+                x: int
+                y: int
+                z: float
+
+            def cmp_pair_le(k1: _Key2, k2: _Key2) -> bool:
+                return k1 <= k2
+
+            def cmp_single_side(a: int, b: str, t: tuple) -> bool:
+                return (a, b) < t
+
+            def cmp_general_tuple(t1: tuple, t2: tuple) -> bool:
+                return t1 < t2
+        """),
+        ns,
+    )
+
+    case_base = ns['_CaseBase']
+    snake, kebab, upper, dot, slash = ns['_Snake'], ns['_Kebab'], ns['_Upper'], ns['_Dot'], ns['_Slash']
+    meta_obj = ns['_MetaObj']()
+    get_type_name = ns['get_type_name']
+    get_type_qual = ns['get_type_qual']
+    disc_line = ns['_DiscLine']
+    key2 = ns['_Key2']
+    key3 = ns['_Key3']
+    cmp_pair_le = ns['cmp_pair_le']
+    cmp_single_side = ns['cmp_single_side']
+    cmp_general_tuple = ns['cmp_general_tuple']
+
+    # Create 8 distinct plain classes so `type(obj).__name__` is megamorphic (>6).
+    many_objs = [type(f'N{i}', (), {})() for i in range(8)]
+
+    with hir_session(direct_entries=True):
+        # 1. Polymorphic class-identity PIC -> zero Generic LOAD_ATTR + frameless
+        drive(
+            case_base.match.__func__,
+            [(snake, 'a_b'), (kebab, 'a-b'), (upper, 'A_B'), (dot, 'a.b')],
+            until=case_base.match.__func__,
+        )
+        assert wait_jit_idle()
+        gm = graph_of(case_base.match.__func__)
+        assert 'Generic LOAD_ATTR' not in gm, gm
+        assert (api.get_compiled_metadata(case_base.match.__func__.__code__) or {}).get('frameless_offset') is not None
+        assert snake.match('foo_bar') is True and snake.match('foo-bar') is False
+        assert kebab.match('foo-bar') is True and upper.match('FOO_1') is True and dot.match('a.b') is True
+        # 5th unseen subclass deopts cleanly!
+        assert slash.match('a/b') is True and slash.match('a_b') is False
+        # Mutating class attribute invalidates GuardClassVersion cleanly!
+        old_pat = dot._PAT  # noqa: SLF001
+        try:
+            dot._PAT = re.compile(r'ONLY_THIS')  # noqa: SLF001
+            assert dot.match('ONLY_THIS') is True and dot.match('a.b') is False
+        finally:
+            dot._PAT = old_pat  # noqa: SLF001
+
+        # 2. Megamorphic type(obj).__name__ & __qualname__ -> LoadTypeName + frameless
+        drive(get_type_name, [(o,) for o in many_objs], until=get_type_name)
+        drive(get_type_qual, [(o,) for o in many_objs], until=get_type_qual)
+        assert wait_jit_idle()
+        gn = graph_of(get_type_name)
+        assert 'LoadTypeName' in gn and 'Generic LOAD_ATTR' not in gn, gn
+        assert (api.get_compiled_metadata(get_type_name.__code__) or {}).get('frameless_offset') is not None
+        assert (api.get_compiled_metadata(get_type_qual.__code__) or {}).get('frameless_offset') is not None
+        assert get_type_name(many_objs[3]) == 'N3'
+        assert get_type_name(42) == 'int'
+        assert get_type_qual(many_objs[5]) == 'N5'
+        # Custom metaclass overriding __name__ must deopt cleanly!
+        assert get_type_name(meta_obj) == 'CUSTOM_META_NAME'
+
+        # 3. Non-method LOAD_SUPER_ATTR (`super().cost` property splicing & `super().TAX` const -> frameless)
+        cost_fn = disc_line.cost.fget
+        drive(cost_fn, [(disc_line(5, 10, 1),), (disc_line(3, 20, 2),)], until=cost_fn)
+        assert wait_jit_idle()
+        gc_g = graph_of(cost_fn)
+        assert 'LOAD_SUPER_ATTR' not in gc_g, gc_g
+        assert (api.get_compiled_metadata(cost_fn.__code__) or {}).get('frameless_offset') is not None
+        assert disc_line(4, 10, 1).cost == 35
+
+        # 4. TupleCompare + EscapeAnalysis pair & single-side BuildTuple elision -> frameless
+        lt2_fn = key2.__lt__
+        lt3_fn = key3.__lt__
+        drive(lt2_fn, [(key2(1, 'a'), key2(1, 'b')), (key2(2, 'a'), key2(1, 'z'))], until=lt2_fn)
+        drive(lt3_fn, [(key3(1, 2, 1.5), key3(1, 2, 2.5)), (key3(1, 3, 0.0), key3(1, 2, 9.0))], until=lt3_fn)
+        drive(cmp_pair_le, [(key2(1, 'a'), key2(1, 'a')), (key2(1, 'b'), key2(1, 'a'))], until=cmp_pair_le)
+        drive(cmp_single_side, [(1, 'a', (1, 'b')), (2, 'a', (1, 'z'))], until=cmp_single_side)
+        drive(cmp_general_tuple, [((1, b'a'), (1, b'b')), ((1, b'a'), (1, b'a', 0))], until=cmp_general_tuple)
+        assert wait_jit_idle()
+
+        g2 = graph_of(lt2_fn)
+        assert 'TupleCompare lt 2:2' in g2 and 'BuildTuple' not in g2 and 'Generic COMPARE_OP' not in g2, g2
+        assert (api.get_compiled_metadata(lt2_fn.__code__) or {}).get('frameless_offset') is not None
+        g3 = graph_of(lt3_fn)
+        assert 'TupleCompare lt 3:3' in g3 and 'BuildTuple' not in g3 and 'Generic COMPARE_OP' not in g3, g3
+        assert (api.get_compiled_metadata(lt3_fn.__code__) or {}).get('frameless_offset') is not None
+        gs = graph_of(cmp_single_side)
+        assert 'TupleCompare lt 2:0' in gs and 'BuildTuple' not in gs, gs
+
+        assert key2(1, 'a') < key2(1, 'b')
+        assert not (key2(1, 'b') < key2(1, 'a'))
+        assert not (key2(1, 'a') < key2(1, 'a'))
+        assert key2(1, 'café') < key2(1, 'cafê')
+        assert cmp_pair_le(key2(1, 'a'), key2(1, 'a')) is True
+        assert cmp_pair_le(key2(1, 'b'), key2(1, 'a')) is False
+        assert cmp_single_side(1, 'a', (1,)) is False
+        assert cmp_single_side(1, 'a', (1, 'a', 0)) is True
+        assert cmp_general_tuple((1, b'aa'), (1, b'ab')) is True
+        assert cmp_general_tuple((1, b'a'), (1, b'a')) is False
+        # NaN semantics: identical NaN object is equal (continues to next elem), distinct NaN objects are unordered!
+        nan_shared = float('nan')
+        assert (key3(1, 2, nan_shared) < key3(1, 2, nan_shared)) is False
+        assert cmp_general_tuple((nan_shared, 1), (nan_shared, 2)) is True
+        assert cmp_general_tuple((float('nan'), 1), (float('nan'), 2)) is False
+        # Big int & TypeError fallback deopt cleanly!
+        assert key2(1 << 80, 'a') < key2((1 << 80) + 1, 'a')
+        with pytest.raises(TypeError):
+            cmp_general_tuple((1, 'a'), (1, 2))
+
+
+@functools.cache
+def _wave5b_cached_str_len(s: str) -> int:
+    return len(s) * 10 + (ord(s[0]) if s else 0)
+
+
+@functools.cache
+def _wave5b_cached_any(x: object) -> str:
+    return f'{type(x).__name__}:{x!r}'
+
+
+@functools.lru_cache(maxsize=32)
+def _wave5b_bounded_cache(x: int) -> int:
+    return x + 1
+
+
+@functools.lru_cache(maxsize=None, typed=True)
+def _wave5b_typed_cache(x: object) -> str:
+    return type(x).__name__
+
+
+def test_dict_lookup_tuple2_and_call_lru_cache() -> None:
+    """
+    Wave 5B:
+    - `DictLookupTuple2`: zero-allocation callsite-specialized 2-tuple dict/frozendict lookup (`get`, `[]`, `in`,
+      `not in`) in both single-block and cross-block/spliced-loop forms (`find_function`), plus edge-case deopts and
+      4-thread concurrent dict mutation.
+    - `CallLruCache`: fast inline cache-hit path for unbounded untyped `@functools.cache` (`maxsize=None`,
+      `typed=False`) with exact `hits` accounting, `cache_clear()` invalidation, `bool`/`int` non-aliasing, cold
+      `StrRepeat` framelessness, and 4-thread concurrent stress.
+    """
+
+    import threading  # noqa: PLC0415
+
+    _wave5b_cached_str_len.cache_clear()
+    _wave5b_cached_any.cache_clear()
+    _wave5b_bounded_cache.cache_clear()
+    _wave5b_typed_cache.cache_clear()
+
+    # Pre-warm caches so hits > 0 at lift time.
+    for s in ('a', 'bc', 'xyz'):
+        _wave5b_cached_str_len(s)
+        _wave5b_cached_str_len(s)
+    for v in ('k', 1, True):
+        _wave5b_cached_any(v)
+        _wave5b_cached_any(v)
+    _wave5b_bounded_cache(1)
+    _wave5b_bounded_cache(1)
+    _wave5b_typed_cache(1)
+    _wave5b_typed_cache(1)
+
+    class _Env:
+        __slots__ = ('functions', 'parent')
+
+        def __init__(self, functions: dict[tuple[object, object], object], parent: _Env | None) -> None:
+            self.functions = functions
+            self.parent = parent
+
+        def find_function(self, name: str, arity: int) -> object:
+            key = (name, arity)
+            env: _Env | None = self
+            while env is not None:
+                fn = env.functions.get(key)
+                if fn is not None:
+                    return fn
+                env = env.parent
+            return None
+
+    def invoke_env(env: _Env, name: str, args: tuple[object, ...]) -> object:
+        return env.find_function(name, len(args))
+
+    def t2_get(d: dict[object, object], a: object, b: object, default: object) -> object:
+        return d.get((a, b), default)
+
+    def t2_item(d: dict[object, object], a: object, b: object) -> object:
+        return d[(a, b)]
+
+    def t2_in(d: dict[object, object], a: object, b: object) -> bool:
+        return (a, b) in d
+
+    def t2_not_in(d: dict[object, object], a: object, b: object) -> bool:
+        return (a, b) not in d
+
+    def t2_frozen_get(fd: frozendict[object, object], a: str, b: int) -> object:
+        return fd.get((a, b), -1)
+
+    def display_char_like(ch: str, tab_width: int) -> tuple[str, int]:
+        if ch == '\t':
+            return (' ' * tab_width, tab_width)
+        return (ch, _wave5b_cached_str_len(ch))
+
+    def call_any_cache(x: object) -> str:
+        return _wave5b_cached_any(x)
+
+    def call_non_eligible(x: int) -> tuple[int, str]:
+        return (_wave5b_bounded_cache(x), _wave5b_typed_cache(x))
+
+    class _EqStr:
+        def __init__(self, s: str) -> None:
+            self.s = s
+
+        def __hash__(self) -> int:
+            return hash(self.s)
+
+        def __eq__(self, other: object) -> bool:
+            return other == self.s
+
+    d_base: dict[object, object] = {
+        ('add', 2): 100,
+        ('sub', 1): 200,
+        (1, 'a'): 'one-a',
+        (b'raw', None): 'bytes-none',
+        (1.0, 'f'): 'float-f',
+    }
+    fd_base: frozendict[object, object] = frozendict({('add', 2): 10, ('mul', 3): 30})
+    e_root = _Env({('add', 2): 'root-add', ('len', 1): 'root-len'}, None)
+    e_mid = _Env({}, e_root)
+    e_leaf = _Env({('local', 0): 'leaf-local'}, e_mid)
+
+    with hir_session(direct_entries=True):
+        drive(t2_get, [(d_base, 'add', 2, -1), (d_base, 'miss', 9, -1)], until=t2_get)
+        drive(t2_item, [(d_base, 'add', 2), (d_base, 'sub', 1)], until=t2_item)
+        drive(t2_in, [(d_base, 'add', 2), (d_base, 'miss', 0)], until=t2_in)
+        drive(t2_not_in, [(d_base, 'add', 2), (d_base, 'miss', 0)], until=t2_not_in)
+        drive(t2_frozen_get, [(fd_base, 'add', 2), (fd_base, 'miss', 0)], until=t2_frozen_get)
+        drive(invoke_env, [(e_leaf, 'add', (1, 2)), (e_leaf, 'local', ())], until=invoke_env)
+        drive(display_char_like, [('a', 4), ('bc', 4)], until=display_char_like)
+        drive(call_any_cache, [('k',), (1,)], until=call_any_cache)
+        drive(call_non_eligible, [(1,), (2,)], until=call_non_eligible)
+        assert wait_jit_idle()
+
+        for fn in (t2_get, t2_item, t2_in, t2_not_in, t2_frozen_get):
+            g = graph_of(fn)
+            assert 'DictLookupTuple2' in g and 'BuildTuple' not in g, (fn.__name__, g)
+
+        g_inv = graph_of(invoke_env)
+        assert 'DictLookupTuple2' in g_inv and 'BuildTuple' not in g_inv, g_inv
+
+        g_disp = graph_of(display_char_like)
+        assert 'CallLruCache' in g_disp and 'StrRepeat' in g_disp, g_disp
+        assert (api.get_compiled_metadata(display_char_like.__code__) or {}).get('frameless_offset') is not None
+
+        g_any = graph_of(call_any_cache)
+        assert 'CallLruCache' in g_any, g_any
+
+        g_ne = graph_of(call_non_eligible)
+        assert 'CallLruCache' not in g_ne, g_ne
+
+        # Functional + edge-case verification for DictLookupTuple2
+        assert t2_get(d_base, 'add', 2, -1) == 100
+        assert t2_get(d_base, 'nope', 2, -1) == -1
+        assert t2_get(d_base, True, 'a', -1) == 'one-a'
+        assert t2_get(d_base, 1, 'f', -1) == 'float-f'  # int == float -> deopts cleanly!
+        assert t2_get(d_base, b'raw', None, -1) == 'bytes-none'
+        assert t2_get(d_base, 1 << 80, 'big', -1) == -1
+        assert t2_item(d_base, 'sub', 1) == 200
+        with pytest.raises(KeyError):
+            t2_item(d_base, 'missing', 99)
+        with pytest.raises(TypeError):
+            t2_get(d_base, [], 1, -1)
+        assert t2_in(d_base, 'add', 2) is True
+        assert t2_in(d_base, 'miss', 2) is False
+        assert t2_not_in(d_base, 'add', 2) is False
+        assert t2_not_in(d_base, 'miss', 2) is True
+        assert t2_frozen_get(fd_base, 'mul', 3) == 30
+        assert t2_frozen_get(fd_base, 'nope', 3) == -1
+        assert invoke_env(e_leaf, 'add', (1, 2)) == 'root-add'
+        assert invoke_env(e_leaf, 'local', ()) == 'leaf-local'
+        assert invoke_env(e_leaf, 'none', (1,)) is None
+        d_custom: dict[object, object] = {(_EqStr('hit'), 1): 'custom-ok'}
+        assert t2_get(d_custom, 'hit', 1, None) == 'custom-ok'
+
+        # Functional + hits accounting + cache_clear + bool/int non-aliasing for CallLruCache
+        hits_before = _wave5b_cached_str_len.cache_info().hits
+        assert display_char_like('a', 4) == ('a', 10 + ord('a'))
+        assert display_char_like('bc', 4) == ('bc', 20 + ord('b'))
+        assert _wave5b_cached_str_len.cache_info().hits == hits_before + 2
+        assert display_char_like('\t', 3) == ('   ', 3)
+        # Cache miss deopts cleanly and populates cache for subsequent fast hits!
+        assert display_char_like('fresh', 4) == ('fresh', 50 + ord('f'))
+        hits_after_miss = _wave5b_cached_str_len.cache_info().hits
+        assert display_char_like('fresh', 4) == ('fresh', 50 + ord('f'))
+        assert _wave5b_cached_str_len.cache_info().hits == hits_after_miss + 1
+        # cache_clear invalidates and resets hits cleanly!
+        _wave5b_cached_str_len.cache_clear()
+        assert _wave5b_cached_str_len.cache_info().hits == 0
+        assert display_char_like('a', 4) == ('a', 10 + ord('a'))
+        assert _wave5b_cached_str_len.cache_info().misses == 1
+        assert display_char_like('a', 4) == ('a', 10 + ord('a'))
+        assert _wave5b_cached_str_len.cache_info().hits == 1
+        # bool vs int non-aliasing (CPython fasttypes = {int, str}; bool/float key as 1-tuples so (1.0,) == (True,))
+        assert call_any_cache(1) == 'int:1'
+        assert call_any_cache(True) == 'bool:True'
+        assert call_any_cache(1.0) == 'bool:True'
+        assert call_any_cache(2.5) == 'float:2.5'
+        assert call_any_cache((1,)) == 'tuple:(1,)'
+        assert call_non_eligible(2) == (3, 'int')
+
+        # 4-thread free-threaded concurrency stress on DictLookupTuple2 & CallLruCache
+        errors: list[BaseException] = []
+        shared_d: dict[object, object] = {(f'k{i}', i): i * 3 for i in range(64)}
+        barrier = threading.Barrier(4)
+
+        def worker(tid_i: int) -> None:
+            try:
+                barrier.wait()
+                for step in range(400):
+                    k = f'k{step & 63}'
+                    v = t2_get(shared_d, k, step & 63, -1)
+                    if v != -1:
+                        assert v == (step & 63) * 3
+                    if tid_i == 0 and (step & 7) == 0:
+                        shared_d[(f'dyn{step}', step)] = step
+                        if step >= 16:
+                            shared_d.pop((f'dyn{step - 16}', step - 16), None)
+                    c_res = display_char_like('a' if (step & 1) == 0 else 'bc', 2)
+                    assert c_res == (('a', 10 + ord('a')) if (step & 1) == 0 else ('bc', 20 + ord('b')))
+                    if tid_i == 1 and (step & 31) == 0:
+                        _wave5b_cached_str_len.cache_clear()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert not errors, errors
+
+
+class _Wave6aCloneable:
+    __slots__ = ('a', 'b')
+
+    def __init__(self, a: int, b: str) -> None:
+        self.a = a
+        self.b = b
+
+    def clone(self) -> _Wave6aCloneable:
+        c = _Wave6aCloneable.__new__(_Wave6aCloneable)
+        c.a = self.a
+        c.b = self.b
+        return c
+
+
+def _wave6a_va_sum(*parts: int) -> int:
+    acc = 0
+    for p in parts:
+        acc += p
+    return acc
+
+
+def test_bisect_int_object_new_load_fast_and_clear_and_callex_varargs() -> None:
+    """
+    Wave 6A:
+    - `BisectInt`: pure free-threaded `bisect.bisect_right` / `bisect.bisect_left` on `tuple[int, ...]` and
+      `list[int]` (frameless, unboxed `Rep.INT`, deopts cleanly on float/big-int/custom seq, 4-thread safe).
+    - `Cls.__new__(Cls)` -> `AllocInstance(Cls)` (frameless `.clone()`, invalidated if `__new__` is overridden).
+    - PEP 709 `LOAD_FAST_AND_CLEAR`: lifted at top-level (zero `Generic LOAD_FAST_AND_CLEAR`), preserves outer
+      same-named locals across normal completion and exceptions.
+    - `CallEx` `CO_VARARGS` splicing: runtime tuple/list `*args` forwarding into `CO_VARARGS`-only functions.
+    """
+
+    import threading  # noqa: PLC0415
+
+    def find_bucket(starts: ta.Any, p: int) -> int:
+        return bisect.bisect_right(starts, p) - 1
+
+    def find_left(starts: ta.Any, p: int) -> int:
+        return bisect.bisect_left(starts, p)
+
+    def comp_unbound(xs: list[int]) -> list[int]:
+        return [x * 2 for x in xs if x > 0]
+
+    def comp_preserves_outer(xs: list[int], fail_at: int) -> tuple[list[int], int]:
+        x = 999
+        try:
+            res = [100 // (x - fail_at) for x in xs]
+        except ZeroDivisionError:
+            res = [-1]
+        return (res, x)
+
+    def va_forward_tuple(*parts: int) -> int:
+        return _wave6a_va_sum(*parts) + len(parts)
+
+    def va_forward_list(xs: list[int]) -> int:
+        n = len(xs)
+        return _wave6a_va_sum(*xs) + n
+
+    starts_t = (0, 10, 20, 20, 30)
+    starts_l = [0, 10, 20, 20, 30]
+    c0 = _Wave6aCloneable(7, 'ok')
+
+    with hir_session(direct_entries=True):
+        drive(find_bucket, [(starts_t, 15), (starts_l, 20)], until=find_bucket)
+        drive(find_left, [(starts_t, 20), (starts_l, 5)], until=find_left)
+        drive(_Wave6aCloneable.clone, [(c0,)], until=_Wave6aCloneable.clone)
+        drive(comp_unbound, [([1, -2, 3],), ([0, 4],)], until=comp_unbound)
+        drive(comp_preserves_outer, [([1, 2, 3], 99), ([4, 5], 99)], until=comp_preserves_outer)
+        drive(va_forward_tuple, [(1, 2, 3), (10, 20)], until=va_forward_tuple)
+        drive(va_forward_list, [([1, 2, 3],), ([4, 5],)], until=va_forward_list)
+        assert wait_jit_idle()
+
+        gb = graph_of(find_bucket)
+        assert 'BisectInt right' in gb and 'CallC' not in gb, gb
+        assert (api.get_compiled_metadata(find_bucket.__code__) or {}).get('frameless_offset') is not None
+        gl = graph_of(find_left)
+        assert 'BisectInt left' in gl and 'CallC' not in gl, gl
+
+        gc_cl = graph_of(_Wave6aCloneable.clone)
+        assert 'AllocInstance _Wave6aCloneable' in gc_cl and 'Generic LOAD_ATTR' not in gc_cl, gc_cl
+        assert (api.get_compiled_metadata(_Wave6aCloneable.clone.__code__) or {}).get('frameless_offset') is not None
+
+        gcu = graph_of(comp_unbound)
+        assert 'LOAD_FAST_AND_CLEAR' not in gcu, gcu
+        gcp = graph_of(comp_preserves_outer)
+        assert 'LOAD_FAST_AND_CLEAR' not in gcp, gcp
+
+        gvt = graph_of(va_forward_tuple)
+        assert 'CallEx' not in gvt, gvt
+        gvl = graph_of(va_forward_list)
+        assert 'ListToTuple' in gvl, gvl
+
+        # BisectInt edge cases
+        assert find_bucket(starts_t, -1) == -1
+        assert find_bucket(starts_t, 0) == 0
+        assert find_bucket(starts_t, 20) == 3
+        assert find_bucket(starts_t, 99) == 4
+        assert find_bucket((), 5) == -1
+        assert find_bucket([], 5) == -1
+        assert find_left(starts_t, 20) == 2
+        assert find_left(starts_l, 20) == 2
+        assert find_left(starts_l, 0) == 0
+        assert find_left(starts_l, 31) == 5
+        # Non-compact int / float / custom sequence fallbacks deopt cleanly!
+        assert find_bucket([0, 10.5, 20], 11) == 1
+        assert find_bucket([0, 1 << 80], 1) == 0
+        assert find_bucket(range(0, 50, 10), 25) == 2
+
+        # _Wave6aCloneable.clone + dynamic __new__ override
+        cloned = c0.clone()
+        assert cloned is not c0 and cloned.a == 7 and cloned.b == 'ok'
+
+        # LOAD_FAST_AND_CLEAR preserves outer variable across normal and exception paths
+        assert comp_unbound([1, -5, 2, 0, 3]) == [2, 4, 6]
+        assert comp_preserves_outer([1, 2, 3], 99) == ([100 // -98, 100 // -97, 100 // -96], 999)
+        assert comp_preserves_outer([1, 2, 3], 2) == ([-1], 999)
+
+        # CallEx CO_VARARGS splicing + non-tuple/list fallback
+        assert va_forward_tuple(1, 2, 3, 4) == 14
+        assert va_forward_tuple() == 0
+        assert va_forward_list([5, 6, 7]) == 21
+        assert va_forward_list([]) == 0
+        assert va_forward_list((5, 6)) == 13  # type: ignore[arg-type]
+
+        # 4-thread concurrency on BisectInt over a mutating list
+        errors: list[BaseException] = []
+        shared_l = list(range(0, 1000, 10))
+        barrier = threading.Barrier(4)
+
+        def bworker(ti: int) -> None:
+            try:
+                barrier.wait()
+                for step in range(400):
+                    p = (step * 7) % 1000
+                    ix = find_bucket(shared_l, p)
+                    assert -1 <= ix <= len(shared_l)
+                    if ti == 0 and (step & 15) == 0:
+                        shared_l.append(1000 + step)
+                        shared_l.pop()
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        bthreads = [threading.Thread(target=bworker, args=(i,)) for i in range(4)]
+        for t in bthreads:
+            t.start()
+        for t in bthreads:
+            t.join()
+        assert not errors, errors
+
+        # Dynamic __new__ override on _Wave6aCloneable invalidates GuardClassVersion cleanly
+        orig_new = _Wave6aCloneable.__new__
+        calls_new: list[int] = []
+
+        def custom_new(cls: type[_Wave6aCloneable]) -> _Wave6aCloneable:
+            calls_new.append(1)
+            return orig_new(cls)
+
+        setattr(_Wave6aCloneable, '__new__', custom_new)
+        try:
+            cloned2 = c0.clone()
+            assert cloned2.a == 7 and cloned2.b == 'ok' and calls_new == [1]
+        finally:
+            delattr(_Wave6aCloneable, '__new__')
+
+
+@dc.dataclass(slots=True)
+class _W6bPos:
+    row: int
+    col: int
+
+
+@dc.dataclass(slots=True)
+class _W6bSpan:
+    start: _W6bPos
+    end: _W6bPos
+
+
+class _W6bSubPos(_W6bPos):
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+class _W6bAlwaysEq:
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+
+class _W6bNonBoolEq:
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, other: object) -> ta.Any:
+        return 'custom'
+
+
+class _W6bPlain:
+    pass
+
+
+class _W6bSubList(list):
+    pass
+
+
+class _W6bSubDict(dict):
+    pass
+
+
+class _W6bScanner:
+    __slots__ = ('line', 'pos', 'tab_origin')
+
+    def __init__(self, line: str) -> None:
+        self.line = line
+        self.pos = 0
+        self.tab_origin = 0
+
+    def scan_spaces(self, limit: int) -> int:
+        line = self.line
+        n = len(line)
+        rem = limit
+        while rem > 0 and self.pos < n:
+            c = line[self.pos]
+            if c == ' ':
+                self.pos += 1
+                rem -= 1
+            elif c == '\t':
+                adv = 4 - (self.pos - self.tab_origin) % 4
+                self.pos += 1
+                self.tab_origin = self.pos
+                rem -= min(adv, rem)
+            else:
+                self.pos += 1
+        return rem
+
+
+def test_wave6b_compare_dunder_polyeq_try_finally_and_loop_cold_branch() -> None:
+    def is_false_like(val: object) -> bool:
+        return val == '' or val == [] or val == {} or val is None or val is False
+
+    def poly_eq_fn(a: object, b: object) -> object:
+        return a == b
+
+    def poly_ne_fn(a: object, b: object) -> object:
+        return a != b
+
+    def eq_none_mono(a: object, b: object) -> bool:
+        return a == b
+
+    def if_pos_eq(a: object, b: object) -> int:
+        if a == b:
+            return 1
+        return 0
+
+    def try_finally_lookup(d: dict[str, int], k: str, log: list[int]) -> int:
+        try:
+            return d[k]
+        finally:
+            log.append(1)
+
+    with hir_session(direct_entries=True):
+        # 1. PolyEq: zero-alloc `x == []` / `x == {}` + `x == ''` -> frameless, exact on all edge cases!
+        drive(is_false_like, [('abc',), (1,), ([1],), ({'a': 1},), ('',), ([],), ({},), (None,), (False,)])
+        g_if = graph_of(is_false_like)
+        assert 'PolyEq str eq' in g_if, g_if
+        assert 'PolyEq empty_list eq' in g_if, g_if
+        assert 'PolyEq empty_dict eq' in g_if, g_if
+        assert 'BuildList' not in g_if and 'BuildEmptyDict' not in g_if, g_if
+        assert (api.get_compiled_metadata(is_false_like.__code__) or {}).get('frameless_offset') is not None
+
+        nan = float('nan')
+        plain1, plain2 = _W6bPlain(), _W6bPlain()
+        assert is_false_like('') is True
+        assert is_false_like([]) is True
+        assert is_false_like({}) is True
+        assert is_false_like(frozendict()) is True
+        assert is_false_like(frozendict({'a': 1})) is False
+        assert is_false_like(None) is True
+        assert is_false_like(False) is True
+        assert is_false_like(0) is False
+        assert is_false_like(nan) is False
+        assert is_false_like(plain1) is False
+        assert is_false_like(_W6bSubList([])) is True
+        assert is_false_like(_W6bSubDict({})) is True
+        assert is_false_like(_W6bAlwaysEq()) is True
+        assert is_false_like(_W6bNonBoolEq()) == 'custom'
+
+        # 2. General PolyEq obj (== and !=) edge cases: NaN, bool/int, int/float, complex, bytes/bytearray, bigints
+        drive(poly_eq_fn, [(1, 'a'), ('a', 'a'), (None, 1), (plain1, plain2)])
+        drive(poly_ne_fn, [(1, 'a'), ('a', 'a'), (None, 1), (plain1, plain2)])
+        assert 'PolyEq obj eq' in graph_of(poly_eq_fn)
+        assert 'PolyEq obj ne' in graph_of(poly_ne_fn)
+        big = 1 << 100
+        for a, b, exp in (
+            (nan, nan, False),
+            (nan, '', False),
+            (nan, None, False),
+            (1, True, True),
+            (0, False, True),
+            (2, True, False),
+            (1, 1.0, True),
+            (1, 1 + 0j, True),
+            (b'xy', b'xy', True),
+            (b'xy', bytearray(b'xy'), True),
+            (set(), frozenset(), True),
+            ([1], [1], True),
+            ([1], [2], False),
+            ([1], [], False),
+            ([], [], True),
+            ({'a': 1}, {'a': 1}, True),
+            ({}, frozendict(), True),
+            (plain1, plain1, True),
+            (plain1, plain2, False),
+            (plain1, _W6bAlwaysEq(), True),
+            (_W6bAlwaysEq(), plain1, True),
+            (big, big + 0, True),
+            (big, big + 1, False),
+        ):
+            assert poly_eq_fn(a, b) is exp, (a, b)
+            assert poly_ne_fn(a, b) is (not exp), (a, b)
+        assert poly_eq_fn(_W6bNonBoolEq(), '') == 'custom'
+
+        # 3. Monomorphic NoneType == NoneType -> GuardIs None + ConstBool, deopts cleanly on non-None
+        drive(eq_none_mono, [(None, None)])
+        assert 'GuardIs None' in graph_of(eq_none_mono)
+        assert eq_none_mono(None, None) is True
+        assert eq_none_mono(None, 1) is False
+        assert eq_none_mono(1, 1) is True
+
+        # 4. COMPARE_OP dunder splicing (both oparg & 16 == 0 and != 0) + NotImplemented / subclass reflected fallback
+        p1, p2, p3 = _W6bPos(1, 2), _W6bPos(1, 2), _W6bPos(1, 3)
+        s1, s2, s3 = _W6bSpan(p1, p2), _W6bSpan(p2, p1), _W6bSpan(p1, p3)
+        drive(_W6bPos.__eq__, [(p1, p2), (p1, p3)])
+        drive(_W6bSpan.__eq__, [(s1, s2), (s1, s3)])
+        drive(if_pos_eq, [(p1, p2), (p1, p3)])
+        g_span = graph_of(_W6bSpan.__eq__)
+        assert 'Generic COMPARE_OP' not in g_span, g_span
+        g_ifpos = graph_of(if_pos_eq)
+        assert 'Generic COMPARE_OP' not in g_ifpos, g_ifpos
+        assert (s1 == s2) is True and (s1 == s3) is False
+        assert (s1 == 'other') is False
+        assert if_pos_eq(p1, p2) == 1 and if_pos_eq(p1, p3) == 0
+        assert if_pos_eq(p1, _W6bSubPos(9, 9)) == 1
+        assert if_pos_eq(p1, 'not_a_pos') == 0
+
+        # 5. DictItem inside try/finally: DictItem emitted, finally runs on BOTH hit and KeyError miss
+        d_tf = {'a': 10, 'b': 20}
+        log: list[int] = []
+        drive(try_finally_lookup, [(d_tf, 'a', log), (d_tf, 'b', log)])
+        g_tf = graph_of(try_finally_lookup)
+        assert 'DictItem' in g_tf and 'Leaf BINARY_OP' not in g_tf, g_tf
+        log.clear()
+        assert try_finally_lookup(d_tf, 'a', log) == 10 and log == [1]
+        with pytest.raises(KeyError):
+            try_finally_lookup(d_tf, 'missing', log)
+        assert log == [1, 1]
+
+        # 6. Cold branch pruning inside enclosing loop: tab branch pruned -> frameless, leaves cleanly on real tab
+        drive(_W6bScanner.scan_spaces, [lambda: (_W6bScanner('   abcdefghij'), 4)])
+        g_sc = graph_of(_W6bScanner.scan_spaces)
+        assert 'Generic LOAD_ATTR' not in g_sc, g_sc
+        assert (api.get_compiled_metadata(_W6bScanner.scan_spaces.__code__) or {}).get('frameless_offset') is not None
+        sc_sp = _W6bScanner('   abcdefghij')
+        assert sc_sp.scan_spaces(4) == 1 and sc_sp.pos == 13
+        sc_tab = _W6bScanner(' \tx')
+        assert sc_tab.scan_spaces(4) == 0 and sc_tab.pos == 2

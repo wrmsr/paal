@@ -52,6 +52,7 @@ from .ops import LoadField
 from .ops import MakeContainer
 from .ops import MaterializeLocal
 from .ops import Op
+from .ops import PolyEq
 from .ops import Release
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
@@ -327,6 +328,11 @@ def verify(graph: Graph) -> None:
                 )
                 if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want_si)):
                     raise VerifyError(f'{what} takes (REF, INT, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+
+            if isinstance(op, PolyEq):
+                want_n = 1 if op.mode in ('none', 'empty_list', 'empty_dict') else 2
+                if len(op.args) != want_n or any(a.rep is not Rep.REF for a in op.args):
+                    raise VerifyError(f'{what} takes {want_n} REF args, has {[a.rep for a in op.args]}')
 
             if isinstance(op, (Compare, MakeContainer)) and op.state is None:
                 raise VerifyError(f'{what} has no frame state')

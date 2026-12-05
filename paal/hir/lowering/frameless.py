@@ -57,6 +57,7 @@ from ..ir.ops import CallC
 from ..ir.ops import CallEx
 from ..ir.ops import CallGetter
 from ..ir.ops import CallKnown
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import Compare
@@ -70,6 +71,7 @@ from ..ir.ops import Leaf
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
+from ..ir.ops import LoadField
 from ..ir.ops import LoadStack
 from ..ir.ops import MakeContainer
 from ..ir.ops import MakeGen1
@@ -266,6 +268,8 @@ def is_frameless_op_allowed(
         return False
     if isinstance(op, StoreField) and not (op.fresh or op.keeps):
         return False
+    if isinstance(op, LoadField) and op.cold_attr:
+        return False
 
     if isinstance(op, CallKnown):
         total = op.instr.oparg + (1 if op.has_self else 0)
@@ -313,7 +317,11 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
         return False, ()
     if code.co_nlocals > FRAMELESS_MAX_LOCALS:
         return False, ()
-    order = reachable_from(graph.entry)
+    root_term = graph.entry.term
+    if isinstance(root_term, Dispatch):
+        if root_term.resumes or graph.entry.ops:
+            return False, ()
+    order = frameless_reachable(graph)
     if len(order) > FRAMELESS_MAX_BLOCKS:
         return False, ()
     rset = set(order)
@@ -394,7 +402,7 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
                 leaf_abort_only = (
                     not st.callee.done and
                     src_op is not None and
-                    not isinstance(src_op, _NON_LEAF_ABORT_OPS)
+                    (isinstance(src_op, CallLruCache) or not isinstance(src_op, _NON_LEAF_ABORT_OPS))
                 )
                 if not leaf_abort_only:
                     for cf in st.callee.chain():
@@ -416,6 +424,13 @@ def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, .
     """Callee `state_addr`s solely blocking `can_frameless(graph, code)`, or `()` if eligible or otherwise blocked."""
 
     return _check_frameless(graph, code)[1]
+
+
+def frameless_reachable(graph: Graph) -> list[Block]:
+    """Blocks reachable along normal control flow from `graph.entry` (skipping `Dispatch.handlers`)."""
+
+    start = graph.entry.term.start if isinstance(graph.entry.term, Dispatch) else graph.entry
+    return reachable_from(start)
 
 
 def reachable_from(start: Block) -> list[Block]:

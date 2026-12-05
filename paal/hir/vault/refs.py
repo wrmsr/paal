@@ -23,6 +23,7 @@ import types
 import typing as ta
 import weakref
 
+from ...cpy.layout import lru_cache_layout
 from ...cpy.layout import object_layout
 from ...utils import dataclasses as dc
 from .keys import code_digest
@@ -1018,6 +1019,17 @@ class RefSymbolizer:
             if type(inner_fn) is types.FunctionType:
                 mod = inner_fn.__module__
                 qname = inner_fn.__qualname__
+                if type(mod) is str and type(qname) is str and '<locals>' not in qname:
+                    qcand = QualnameRef(mod, qname)
+                    if self._verify(qcand, obj):
+                        return qcand
+
+        # 10c. `functools._lru_cache_wrapper` (module-level or class-level `@functools.cache` / `@lru_cache`)
+        if tp is lru_cache_layout().wrapper_type:
+            inner = getattr(obj, '__wrapped__', None)
+            if type(inner) is types.FunctionType:
+                mod = inner.__module__
+                qname = inner.__qualname__
                 if type(mod) is str and type(qname) is str and '<locals>' not in qname:
                     qcand = QualnameRef(mod, qname)
                     if self._verify(qcand, obj):

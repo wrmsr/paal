@@ -862,3 +862,66 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
 
         assert (found > 0) == (kind is frozendict)
         del m0, m1
+
+    # Wave 5B: `dict_lookup_tuple2_inline` & `lru_cache_hit_inline` specialize away ob_type / locking checks.
+    from ..lib.mappings import dict_lookup_tuple2_inline  # noqa: PLC0415
+    from ..lib.mappings import lru_cache_hit_inline  # noqa: PLC0415
+
+    i32_t = MTYPES['i32']
+
+    def build_t2(exact: dict[str, type] | None) -> Function:
+        fb = FunctionBuilder(
+            't2',
+            ret=Ty.L,
+            params=[(Ty.L, 'd'), (Ty.L, 'k0'), (Ty.L, 'k1'), (Ty.L, 'df'), (Ty.W, 'm'), (Ty.L, 'tid')],
+        )
+        fb.block('entry')
+        t2_args = [
+            (fb.param('d'), p), (fb.param('k0'), p), (fb.param('k1'), p),
+            (fb.param('df'), p), (fb.param('m'), i32_t), (fb.param('tid'), u),
+        ]
+        fb.ret(emit_inline(dict_lookup_tuple2_inline, fb, syms, t2_args, exact=exact))
+        return fb.fn
+
+    t2_gen = build_t2(None)
+    t2_dict_si = build_t2({'dict_obj': dict, 'k0': str, 'k1': int})
+    t2_frozen_si = build_t2({'dict_obj': frozendict, 'k0': str, 'k1': int})
+    assert len(t2_dict_si.blocks) < len(t2_gen.blocks)
+    assert len(t2_frozen_si.blocks) < len(t2_dict_si.blocks)
+
+    def build_lru(exact: dict[str, type] | None) -> Function:
+        fb = FunctionBuilder('lru', ret=Ty.L, params=[(Ty.L, 'w'), (Ty.L, 'k'), (Ty.L, 'tid')])
+        fb.block('entry')
+        lru_args = [(fb.param('w'), p), (fb.param('k'), p), (fb.param('tid'), u)]
+        fb.ret(emit_inline(lru_cache_hit_inline, fb, syms, lru_args, exact=exact))
+        return fb.fn
+
+    lru_gen = build_lru(None)
+    lru_str = build_lru({'key': str})
+    lru_int = build_lru({'key': int})
+    assert len(lru_str.blocks) < len(lru_gen.blocks)
+    assert len(lru_int.blocks) < len(lru_gen.blocks)
+
+    # Wave 6B: `poly_eq_inline` specializes away type/family checks when `exact={'b': str}` (and compiles cross-arch).
+    from ..lib.mappings import ll_poly_eq_empty_dict  # noqa: PLC0415
+    from ..lib.mappings import ll_poly_eq_empty_list  # noqa: PLC0415
+    from ..lib.mappings import ll_poly_eq_none  # noqa: PLC0415
+    from ..lib.mappings import ll_poly_eq_obj  # noqa: PLC0415
+    from ..lib.mappings import ll_poly_eq_str  # noqa: PLC0415
+    from ..lib.mappings import poly_eq_inline  # noqa: PLC0415
+
+    def build_pe(exact: dict[str, type] | None) -> Function:
+        fb = FunctionBuilder('pe', ret=Ty.W, params=[(Ty.L, 'a'), (Ty.L, 'b')])
+        fb.block('entry')
+        fb.ret(emit_inline(poly_eq_inline, fb, syms, [(fb.param('a'), p), (fb.param('b'), p)], exact=exact))
+        return fb.fn
+
+    pe_gen = build_pe(None)
+    pe_str = build_pe({'b': str})
+    assert len(pe_str.blocks) < len(pe_gen.blocks)
+    for pe_fn in (ll_poly_eq_obj, ll_poly_eq_str, ll_poly_eq_none, ll_poly_eq_empty_list, ll_poly_eq_empty_dict):
+        for arch in ('amd64', 'arm64'):
+            m_pe = compile_ast(pe_fn, syms, arch=arch)
+            c1 = assemble(m_pe, arch=arch, via_text=False)
+            c2 = assemble(m_pe, arch=arch, via_text=True)
+            assert c1 == c2 and len(c1) > 0, (pe_fn.__name__, arch)

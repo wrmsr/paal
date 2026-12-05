@@ -15,6 +15,7 @@ from ..layouts import OBJ
 from ..layouts import PyBuffer
 from ..layouts import PyBytes
 from ..layouts import PyDict
+from ..layouts import PyFloat
 from ..layouts import PyList
 from ..layouts import PyMemoryView
 from ..layouts import PyObj
@@ -74,6 +75,7 @@ from ..types import u16
 from ..types import u32
 from ..types import u64
 from ..types import unlikely
+from .ints import try_int64
 from .mappings import INTERP_THREADS_HEAD_ADDR
 from .mappings import INTERP_THREADS_HEAD_OFF
 from .mappings import ST_HEAD_ADDR
@@ -1894,12 +1896,215 @@ def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
     return ok
 
 
+@mir_inline
+def _elem_order_cmp(a: ptr, b: ptr) -> i32:
+    # Returns: -2 = bail/slow, -1 = a < b, 0 = a == b, 1 = a > b, 2 = unordered (NaN).
+    if a == b:
+        return 0
+    ta: ptr = PyObj(a).ob_type
+    tb: ptr = PyObj(b).ob_type
+    if ta == INT_TYPE_ADDR and tb == INT_TYPE_ADDR:
+        buf: ptr = stack_alloc(16)
+        if not try_int64(a, buf) or not try_int64(b, buf + 8):
+            return -2
+        ai: i64 = load_i64(buf)
+        bi: i64 = load_i64(buf + 8)
+        if ai < bi:
+            return -1
+        if ai > bi:
+            return 1
+        return 0
+
+    if ta == UNICODE_TYPE_ADDR and tb == UNICODE_TYPE_ADDR:
+        ua = PyUnicode(a)
+        ub = PyUnicode(b)
+        if (
+                (ua.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE and
+                (ub.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE
+        ):
+            la: i64 = ua.length
+            lb: i64 = ub.length
+            mn: i64 = la if la < lb else lb
+            if mn > 0:
+                c: i32 = cpy.memcmp(a + ASCII_OBJECT_SIZE, b + ASCII_OBJECT_SIZE, u64(mn))
+                if c != 0:
+                    return -1 if c < 0 else 1
+            if la < lb:
+                return -1
+            if la > lb:
+                return 1
+            return 0
+        uc: i32 = cpy.PyUnicode_Compare(a, b)
+        if uc < 0:
+            return -1
+        if uc > 0:
+            return 1
+        return 0
+
+    if ta == FLOAT_TYPE_ADDR and tb == FLOAT_TYPE_ADDR:
+        af: f64 = PyFloat(a).ob_fval
+        bf: f64 = PyFloat(b).ob_fval
+        if af < bf:
+            return -1
+        if af > bf:
+            return 1
+        if af == bf:
+            return 0
+        return 2
+
+    if ta == BYTES_TYPE_ADDR and tb == BYTES_TYPE_ADDR:
+        bla: i64 = PyBytes(a).ob_size
+        blb: i64 = PyBytes(b).ob_size
+        bmn: i64 = bla if bla < blb else blb
+        if bmn > 0:
+            bc: i32 = cpy.memcmp(a + BYTES_SVAL_OFF, b + BYTES_SVAL_OFF, u64(bmn))
+            if bc != 0:
+                return -1 if bc < 0 else 1
+        if bla < blb:
+            return -1
+        if bla > blb:
+            return 1
+        return 0
+
+    return -2
+
+
+@mir_inline
+def _apply_order_op(op_code: i32, cmp_res: i32) -> i32:
+    # op_code: 0 = lt, 1 = le, 2 = gt, 3 = ge
+    if cmp_res == -2:
+        return -1
+    if cmp_res == 2:
+        return 0
+    if op_code == 0:
+        return 1 if cmp_res < 0 else 0
+    if op_code == 1:
+        return 1 if cmp_res <= 0 else 0
+    if op_code == 2:
+        return 1 if cmp_res > 0 else 0
+    return 1 if cmp_res >= 0 else 0
+
+
+@mir_fn
+def ll_tuple_order_cmp(op_code: i32, a: ptr, b: ptr) -> i32:
+    na: i64 = PyTuple(a).ob_size
+    nb: i64 = PyTuple(b).ob_size
+    n: i64 = na if na < nb else nb
+    ia: ptr = a + TUPLE_ITEMS_OFF
+    ib: ptr = b + TUPLE_ITEMS_OFF
+    i: i64 = 0
+    while i < n:
+        c: i32 = _elem_order_cmp(load_ptr(ia, i * 8), load_ptr(ib, i * 8))
+        if c != 0:
+            return _apply_order_op(op_code, c)
+        i = i + 1
+    lc: i32 = -1 if na < nb else (1 if na > nb else 0)
+    return _apply_order_op(op_code, lc)
+
+
+@mir_fn
+def ll_tuple2_vs_tuple_order_cmp(op_code: i32, a0: ptr, a1: ptr, other: ptr, swapped: i32) -> i32:
+    nb: i64 = PyTuple(other).ob_size
+    if nb == 0:
+        lc0: i32 = -1 if swapped != 0 else 1
+        return _apply_order_op(op_code, lc0)
+    ib: ptr = other + TUPLE_ITEMS_OFF
+    b0: ptr = load_ptr(ib, 0)
+    c0: i32 = _elem_order_cmp(b0, a0) if swapped != 0 else _elem_order_cmp(a0, b0)
+    if c0 != 0:
+        return _apply_order_op(op_code, c0)
+    if nb == 1:
+        lc1: i32 = -1 if swapped != 0 else 1
+        return _apply_order_op(op_code, lc1)
+    b1: ptr = load_ptr(ib, 8)
+    c1: i32 = _elem_order_cmp(b1, a1) if swapped != 0 else _elem_order_cmp(a1, b1)
+    if c1 != 0:
+        return _apply_order_op(op_code, c1)
+    if nb == 2:
+        return _apply_order_op(op_code, 0)
+    lc2: i32 = 1 if swapped != 0 else -1
+    return _apply_order_op(op_code, lc2)
+
+
+@mir_fn
+def ll_tuple2_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, b0: ptr, b1: ptr) -> i32:
+    c0: i32 = _elem_order_cmp(a0, b0)
+    if c0 != 0:
+        return _apply_order_op(op_code, c0)
+    c1: i32 = _elem_order_cmp(a1, b1)
+    return _apply_order_op(op_code, c1)
+
+
+@mir_fn
+def ll_tuple3_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, a2: ptr, b0: ptr, b1: ptr, b2: ptr) -> i32:
+    c0: i32 = _elem_order_cmp(a0, b0)
+    if c0 != 0:
+        return _apply_order_op(op_code, c0)
+    c1: i32 = _elem_order_cmp(a1, b1)
+    if c1 != 0:
+        return _apply_order_op(op_code, c1)
+    c2: i32 = _elem_order_cmp(a2, b2)
+    return _apply_order_op(op_code, c2)
+
+
+@mir_fn
+def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
+    # Free-threaded pure binary search for `bisect.bisect_right` / `bisect.bisect_left` on `tuple[int, ...]` or
+    # `list[int]`. Returns insertion index `>= 0`, or `-1` to bail cleanly on other types, lock contention, or
+    # non-compact-int elements.
+    o = PyObj(seq)
+    tp: ptr = o.ob_type
+    locked: i32 = 0
+    hi: i64 = 0
+    items: ptr = NULL
+    if tp == TUPLE_TYPE_ADDR:
+        hi = PyTuple(seq).ob_size
+        items = seq + TUPLE_ITEMS_OFF
+    elif tp == LIST_TYPE_ADDR:
+        if not (
+                o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0 and
+                load_u8(seq, OB_MUTEX_OFF) == u8(0)
+        ):
+            if not mutex_trylock(seq + OB_MUTEX_OFF):
+                return -1
+            locked = 1
+        hi = PyList(seq).ob_size
+        items = PyList(seq).ob_item
+    else:
+        return -1
+
+    lo: i64 = 0
+    ibuf: ptr = stack_alloc(8)
+    while lo < hi:
+        mid: i64 = (lo + hi) >> 1
+        elem: ptr = load_ptr(items, mid * 8)
+        if unlikely(elem == NULL or PyObj(elem).ob_type != INT_TYPE_ADDR or not try_int64(elem, ibuf)):
+            if locked != 0:
+                mutex_unlock(seq + OB_MUTEX_OFF)
+            return -1
+        ev: i64 = load_i64(ibuf)
+        if is_right != 0:
+            if x < ev:
+                hi = mid
+            else:
+                lo = mid + 1
+        elif ev < x:
+            lo = mid + 1
+        else:
+            hi = mid
+
+    if locked != 0:
+        mutex_unlock(seq + OB_MUTEX_OFF)
+    return lo
+
+
 ##
 # Registration
 
 
 def register(reg: StubRegistry) -> None:
     reg.register('ll_list_item', ll_list_item)
+    reg.register('ll_bisect_int', ll_bisect_int)
     reg.register('paal_str_item', paal_str_item)
     reg.register('paal_str_slice', paal_str_slice)
     reg.register('paal_bytes_slice', paal_bytes_slice)
@@ -1916,6 +2121,10 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_tuple_concat', ll_tuple_concat)
     reg.register('ll_list_to_tuple', ll_list_to_tuple)
     reg.register('ll_tuple_splice', ll_tuple_splice)
+    reg.register('ll_tuple_order_cmp', ll_tuple_order_cmp)
+    reg.register('ll_tuple2_vs_tuple_order_cmp', ll_tuple2_vs_tuple_order_cmp)
+    reg.register('ll_tuple2_pair_order_cmp', ll_tuple2_pair_order_cmp)
+    reg.register('ll_tuple3_pair_order_cmp', ll_tuple3_pair_order_cmp)
     reg.register('paal_list_slice', paal_list_slice)
     reg.register('ll_list_slice', ll_list_slice)
     reg.register('ll_list_slice_step', ll_list_slice_step)

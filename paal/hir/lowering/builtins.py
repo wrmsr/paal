@@ -12,6 +12,7 @@ from ...llpy import emit_inline
 from ...llpy.lib.builtins import ord_fast_inline as _ll_ord_fast_inline
 from ...llpy.lib.ints import i64_bit_count as _ll_i64_bit_count
 from ...llpy.lib.ints import i64_bit_length as _ll_i64_bit_length
+from ...llpy.lib.mappings import dict_lookup_tuple2_inline as _ll_dict_lookup_tuple2_inline
 from ...llpy.lib.mappings import dict_probe0_contains_gen_inline as _ll_dict_probe0_contains_gen_inline
 from ...llpy.lib.mappings import dict_probe0_contains_str_inline as _ll_dict_probe0_contains_str_inline
 from ...llpy.lib.mappings import dict_probe0_gen_inline as _ll_dict_probe0_gen_inline
@@ -42,6 +43,7 @@ from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
@@ -64,6 +66,7 @@ from ..ir.ops import ContainsListInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
+from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
@@ -95,6 +98,7 @@ from ..ir.ops import ListToTuple
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
 from ..ir.ops import Ord
+from ..ir.ops import PolyEq
 from ..ir.ops import SetAdd
 from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
@@ -113,6 +117,7 @@ from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleCompare
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
@@ -382,6 +387,91 @@ def _tuple2_eq(e: Emitter, op: Tuple2Eq) -> MirValue | None:
     ))
     e.must(b.cmp('csgew', eq, 0, ty=Ty.W), check.not_none(op.state))
     return b.cmp('ceqw' if op.negate else 'cnew', eq, 0, ty=Ty.W)
+
+
+@lowers(PolyEq)
+def _poly_eq(e: Emitter, op: PolyEq) -> MirValue | None:
+    b = e.b
+    if op.mode == 'empty_list':
+        res = check.not_none(b.call(
+            e.helper('ll_poly_eq_empty_list'),
+            [(Ty.L, e.obj(op.args[0]))],
+            ty=Ty.W,
+        ))
+    elif op.mode == 'empty_dict':
+        res = check.not_none(b.call(
+            e.helper('ll_poly_eq_empty_dict'),
+            [(Ty.L, e.obj(op.args[0]))],
+            ty=Ty.W,
+        ))
+    elif op.mode == 'none':
+        res = check.not_none(b.call(
+            e.helper('ll_poly_eq_none'),
+            [(Ty.L, e.obj(op.args[0]))],
+            ty=Ty.W,
+        ))
+    elif op.mode == 'str':
+        res = check.not_none(b.call(
+            e.helper('ll_poly_eq_str'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+            ty=Ty.W,
+        ))
+    else:
+        res = check.not_none(b.call(
+            e.helper('ll_poly_eq_obj'),
+            [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+            ty=Ty.W,
+        ))
+    e.must(b.cmp('csgew', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('ceqw' if op.negate else 'cnew', res, 0, ty=Ty.W)
+
+
+_TUPLE_ORDER_CODES: dict[str, int] = {'lt': 0, 'le': 1, 'gt': 2, 'ge': 3}
+
+
+@lowers(TupleCompare)
+def _tuple_compare(e: Emitter, op: TupleCompare) -> MirValue | None:
+    b = e.b
+    code = MirConst(_TUPLE_ORDER_CODES[op.op])
+    ln, rn = op.left_n, op.right_n
+    if ln == 0 and rn == 0:
+        rc = check.not_none(b.call(
+            e.helper('ll_tuple_order_cmp'),
+            [(Ty.W, code), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1]))],
+            ty=Ty.W,
+        ))
+    elif ln == 2 and rn == 0:
+        rc = check.not_none(b.call(
+            e.helper('ll_tuple2_vs_tuple_order_cmp'),
+            [(Ty.W, code), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])),
+             (Ty.L, e.obj(op.args[2])), (Ty.W, MirConst(0))],
+            ty=Ty.W,
+        ))
+    elif ln == 0 and rn == 2:
+        rc = check.not_none(b.call(
+            e.helper('ll_tuple2_vs_tuple_order_cmp'),
+            [(Ty.W, code), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2])),
+             (Ty.L, e.obj(op.args[0])), (Ty.W, MirConst(1))],
+            ty=Ty.W,
+        ))
+    elif ln == 2 and rn == 2:
+        rc = check.not_none(b.call(
+            e.helper('ll_tuple2_pair_order_cmp'),
+            [(Ty.W, code), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])),
+             (Ty.L, e.obj(op.args[2])), (Ty.L, e.obj(op.args[3]))],
+            ty=Ty.W,
+        ))
+    elif ln == 3 and rn == 3:
+        rc = check.not_none(b.call(
+            e.helper('ll_tuple3_pair_order_cmp'),
+            [(Ty.W, code), (Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.obj(op.args[2])),
+             (Ty.L, e.obj(op.args[3])), (Ty.L, e.obj(op.args[4])), (Ty.L, e.obj(op.args[5]))],
+            ty=Ty.W,
+        ))
+    else:
+        raise AssertionError(f'unsupported TupleCompare shape {ln}:{rn}')
+    e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
+    return b.cmp('cnew', rc, 0, ty=Ty.W)
 
 
 @lowers(ListSlice)
@@ -956,6 +1046,79 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
 
     e.must(b.cmp('cnel', item, 0, ty=Ty.W), state)
     return b.sr_steal(item)
+
+
+@lowers(DictLookupTuple2)
+def _dict_lookup_tuple2(e: Emitter, op: DictLookupTuple2) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    dict_obj = e.obj(op.args[0])
+    k0_obj = e.obj(op.args[1])
+    k1_obj = e.obj(op.args[2])
+    mode_i = 0 if op.mode == 'get' else (1 if op.mode == 'item' else 2)
+    def_obj = e.obj(op.args[3]) if op.mode == 'get' else MirConst(0)
+    dict_cls: type = frozendict if op.frozen else dict
+    exact = _exact(dict_obj=dict_cls, k0=op.k0_cls, k1=op.k1_cls)
+    fast = check.not_none(emit_inline(
+        _ll_dict_lookup_tuple2_inline,
+        b,
+        {},
+        [
+            (dict_obj, _LL_MTYPES['ptr']),
+            (k0_obj, _LL_MTYPES['ptr']),
+            (k1_obj, _LL_MTYPES['ptr']),
+            (def_obj, _LL_MTYPES['ptr']),
+            (MirConst(mode_i), _LL_MTYPES['i32']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
+        arch=e.arch,
+        label_prefix=e.cont(),
+        exact=exact,
+    ))
+    fast_blk = check.not_none(b.cur_block).label
+    contended = e.cont(cold=True)
+    done = e.cont()
+    b.jnz(b.cmp('ceql', fast, 1, ty=Ty.W), contended, done)
+    b.block(contended, cold=True)
+    slow = check.not_none(b.call(
+        e.helper('ll_dict_lookup_tuple2_locked'),
+        [
+            (Ty.L, dict_obj),
+            (Ty.L, k0_obj),
+            (Ty.L, k1_obj),
+            (Ty.L, def_obj),
+            (Ty.W, MirConst(mode_i)),
+            (Ty.L, e.tid),
+        ],
+        ty=Ty.L,
+    ))
+    slow_blk = check.not_none(b.cur_block).label
+    b.jmp(done)
+    b.block(done)
+    res = b.tmp()
+    b.emit(MirPhi(res, Ty.L, ((fast_blk, fast), (slow_blk, slow))))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), state)
+    if op.mode == 'contains':
+        return b.cmp('ceql' if op.negate else 'cnel', res, MirConst(id(None)), ty=Ty.W)
+    return b.sr_steal(res)
+
+
+@lowers(BisectInt)
+def _bisect_int(e: Emitter, op: BisectInt) -> MirValue | None:
+    b = e.b
+    state = check.not_none(op.state)
+    res = check.not_none(b.call(
+        e.helper('ll_bisect_int'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.W, MirConst(1 if op.right else 0)),
+            (Ty.L, e.tid),
+        ],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('csgel', res, 0, ty=Ty.W), state)
+    return res
 
 
 @lowers(DictGet)
