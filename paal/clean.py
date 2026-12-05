@@ -18,6 +18,8 @@ The structural boundary here inverts that:
   thread.
 """
 import _signal  # type: ignore[import-not-found]
+import _thread
+import struct
 import threading
 import types
 import typing as ta
@@ -181,6 +183,7 @@ def clone_clean(obj: T) -> T:
 
 
 _OPAQUE_SEQ_KEYS: frozenset[str] = frozenset(('pins',))
+_PACK_U64 = struct.Struct('<Q').pack_into
 
 
 def clone_clean_metadata(
@@ -192,15 +195,31 @@ def clone_clean_metadata(
     Clone a compile-result metadata mapping onto the current (clean) thread's heap.
 
     Always returns a fresh mutable `dict`. Keys in `opaque_seq_keys` (such as `pins`) clone only their outer list
-    container, preserving user-owned element identities verbatim.
+    container, preserving user-owned element identities verbatim. Any `deferred_tuples` entries
+    `((cell_bytearray, items), ...)` are materialized as clean-heap tuples, written into their 8-byte cells, and
+    pinned in `out['pins']`.
     """
 
     out: dict[str, ta.Any] = {}
+    deferred_tuples: ta.Sequence[tuple[bytearray, tuple[ta.Any, ...]]] = ()
     for k, v in md.items():
-        if k in opaque_seq_keys:
+        if k == 'deferred_tuples':
+            deferred_tuples = v
+        elif k in opaque_seq_keys:
             out[k] = list(v) if v else ()
         else:
             out[k] = clone_clean(v)
+
+    if deferred_tuples:
+        pins_list = list(out.get('pins') or ())
+        for cell, items in deferred_tuples:
+            # Force a fresh tuple allocation on the clean thread (`tuple(existing_tuple)` is a no-op in CPython).
+            clean_t = tuple(x for x in items)
+            _PACK_U64(cell, 0, id(clean_t))
+            pins_list.append(cell)
+            pins_list.append(clean_t)
+        out['pins'] = pins_list
+
     return out
 
 
@@ -229,9 +248,10 @@ class ScratchRunner:
 
     __slots__ = (
         '_name',
-        '_thread',
-        '_req_ev',
-        '_done_ev',
+        '_alive',
+        '_req_lock',
+        '_done_lock',
+        '_exit_lock',
         '_stop',
         '_fn',
         '_res',
@@ -243,9 +263,12 @@ class ScratchRunner:
         super().__init__()
 
         self._name = name
-        self._thread: threading.Thread | None = None
-        self._req_ev = threading.Event()
-        self._done_ev = threading.Event()
+        self._alive = False
+        self._req_lock = _thread.allocate_lock()
+        self._req_lock.acquire()
+        self._done_lock = _thread.allocate_lock()
+        self._done_lock.acquire()
+        self._exit_lock: _thread.LockType | None = None
         self._stop = False
         self._fn: ta.Callable[[], ta.Any] | None = None
         self._res: ta.Any = None
@@ -254,17 +277,15 @@ class ScratchRunner:
 
     @property
     def alive(self) -> bool:
-        t = self._thread
-        return t is not None and t.is_alive()
+        return self._alive
 
-    def _loop(self) -> None:
+    def _loop(self, exit_lock: _thread.LockType) -> None:
         _rt.set_thread_disabled(True)
         block_async_signals()
         hold: ta.Any = None
         try:
             while True:
-                self._req_ev.wait()
-                self._req_ev.clear()
+                self._req_lock.acquire()
                 # Drop any retained scratch objects ON `paal-scratch` so freed dicts/lists/tuples push into
                 # `paal-scratch`'s own CPython freelists (destroyed on `retire()`), never contaminating `paal-jit`'s
                 # freelists with blocks residing inside `paal-scratch`'s mimalloc segments.
@@ -274,7 +295,7 @@ class ScratchRunner:
                 fn = self._fn
                 self._fn = None
                 if fn is None:
-                    self._done_ev.set()
+                    self._done_lock.release()
                     continue
                 deferred: list[tuple[ta.Callable[..., None], tuple[ta.Any, ...]]] = []
                 _SCRATCH_TLS.active = True
@@ -296,36 +317,48 @@ class ScratchRunner:
                     fn = None
                     res = None
                     del deferred
-                    self._done_ev.set()
+                    self._done_lock.release()
         finally:
             hold = None  # noqa: F841
-            self._done_ev.set()
-            _rt.set_thread_disabled(False)
+            self._alive = False
+            if self._done_lock.locked():
+                try:
+                    self._done_lock.release()
+                except RuntimeError:
+                    pass
+            # Keep `_rt.set_thread_disabled(True)` through thread exit so teardown never triggers JIT hooks.
+            exit_lock.release()
 
-    def _ensure_started(self) -> threading.Thread:
-        t = self._thread
-        if t is not None and t.is_alive():
-            return t
+    def _ensure_started(self) -> None:
+        if self._alive:
+            return
         self._stop = False
-        self._req_ev.clear()
-        self._done_ev.clear()
+        if not self._req_lock.locked():
+            self._req_lock.acquire()
+        if not self._done_lock.locked():
+            self._done_lock.acquire()
+        exit_lock = _thread.allocate_lock()
+        exit_lock.acquire()
+        self._exit_lock = exit_lock
+        self._alive = True
         disable_scratch_runner_code()
-        t = threading.Thread(target=self._loop, name=self._name, daemon=True)
         old_mask = block_async_signals()
         try:
-            t.start()
+            _thread.start_new_thread(self._loop, (exit_lock,))
+        except BaseException:
+            self._alive = False
+            self._exit_lock = None
+            exit_lock.release()
+            raise
         finally:
             restore_signal_mask(old_mask)
-        self._thread = t
-        return t
 
-    def _wait_done(self, t: threading.Thread) -> None:
-        while not self._done_ev.wait(timeout=1.0):
-            if self._done_ev.is_set():
-                break
-            if not t.is_alive():
+    def _wait_done(self) -> None:
+        while not self._done_lock.acquire(timeout=1.0):
+            if not self._alive:
+                if self._done_lock.acquire(blocking=False):
+                    return
                 self._fn = None
-                self._thread = None
                 raise RuntimeError(f'{self._name} thread died while servicing compile request')
 
     @ta.overload
@@ -345,11 +378,10 @@ class ScratchRunner:
         and finally instruct `paal-scratch` to drop `hold` on its own thread before returning.
         """
 
-        t = self._ensure_started()
-        self._done_ev.clear()
+        self._ensure_started()
         self._fn = fn
-        self._req_ev.set()
-        self._wait_done(t)
+        self._req_lock.release()
+        self._wait_done()
 
         res = self._res
         err = self._err
@@ -370,28 +402,32 @@ class ScratchRunner:
             res = None
             err = None
             deferred = None
-            if t.is_alive():
-                self._done_ev.clear()
+            if self._alive:
                 self._fn = None
-                self._req_ev.set()
-                self._wait_done(t)
+                self._req_lock.release()
+                self._wait_done()
 
     def retire(self) -> bool:
         """Stop and join the scratch thread (returning True if one was running) to release all scratch segments."""
 
-        t = self._thread
-        if t is None:
+        exit_lock = self._exit_lock
+        if exit_lock is None:
             return False
-        if t.is_alive():
+        if self._alive:
             self._stop = True
-            self._req_ev.set()
-            t.join(timeout=5.0)
-        self._thread = None
+            self._req_lock.release()
+        exit_lock.acquire(timeout=5.0)
+        self._exit_lock = None
+        self._alive = False
         self._stop = False
         self._fn = None
         self._res = None
         self._err = None
         self._deferred = None
+        self._req_lock = _thread.allocate_lock()
+        self._req_lock.acquire()
+        self._done_lock = _thread.allocate_lock()
+        self._done_lock.acquire()
         return True
 
 

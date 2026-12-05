@@ -262,6 +262,9 @@ class Graph:
     # objects the lowered code refers to by address and the code object does not keep alive itself: the compiled
     # code's metadata holds them for as long as the code
     pins: list[ta.Any] = dc.field(default_factory=list)
+    # `id(tup)` for tuples synthesized during lifting on `paal-scratch` (e.g. `classes_asked_about`): lowered via a
+    # deferred 8-byte cell populated with a clean-heap tuple on commit so scratch GC pages are never pinned.
+    synth_tuples: set[int] = dc.field(default_factory=set)
     # lifted to read the frame again after anything that can run Python, asking nothing (the lifter's `observed`)
     observed: bool = False
     # The instructions (by offset) lifted as themselves whatever the profile says: code made from an earlier graph

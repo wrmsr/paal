@@ -11,6 +11,9 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_freevars
+from ...bytecode.codeattrs import code_varnames
+from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
@@ -237,7 +240,7 @@ class Inliner:
 
         # (a closure's is: its free variables are read from the cells of the function the body is of - which is
         # known as an object wherever a body is spliced. One that makes cells of its own is not.)
-        return not (code.co_flags & _CO_NOT_PLAIN or code.co_cellvars)
+        return not (code.co_flags & _CO_NOT_PLAIN or has_cellvars(code))
 
     @staticmethod
     def _is_plain_coro(code: types.CodeType) -> bool:
@@ -245,7 +248,7 @@ class Inliner:
 
         return (
             (code.co_flags & _CO_NOT_PLAIN) == _CO_COROUTINE and
-            not code.co_cellvars and
+            not has_cellvars(code) and
             len(code.co_code) >= 4 and
             code.co_code[0] == _RETURN_GENERATOR and
             code.co_code[2] == _POP_TOP
@@ -712,7 +715,7 @@ class Inliner:
         defaults = func_defaults or ()
         func_kwdefaults = func.__kwdefaults__
         kw_slots: list[int] = []
-        param_names = code.co_varnames
+        param_names = code_varnames(code)
         filled = [False] * total_params
         for i in range(npos):
             filled[i] = True
@@ -875,7 +878,7 @@ class Inliner:
                 code.co_argcount != nparams or
                 code.co_kwonlyargcount != 0 or
                 (code.co_flags & (_CO_VARARGS | _CO_VARKEYWORDS)) != 0 or
-                len(code.co_freevars) != (len(cells) if cells is not None else 0)
+                len(code_freevars(code)) != (len(cells) if cells is not None else 0)
         ):
             return False
 
@@ -922,7 +925,7 @@ class Inliner:
             )
             inner = State(
                 [],
-                [*arg_vals, *([UNBOUND] * (len(code.co_varnames) - nparams))],
+                [*arg_vals, *([UNBOUND] * (code.co_nlocals - nparams))],
                 dict(caller.ints),
                 dict(caller.floats),
                 dict(caller.types),
@@ -1044,7 +1047,7 @@ class Inliner:
         if ginfo is None or not self._lf.is_local_func_unescaped(fn_val):
             return False
         gen_code, cells = ginfo
-        if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
+        if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
             return False
         src_val = st.stack[-1].value
         if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
@@ -1082,7 +1085,7 @@ class Inliner:
         if ginfo is None or not self._lf.is_local_func_unescaped(fn_val):
             return False
         gen_code, cells = ginfo
-        if len(gen_code.co_freevars) != (len(cells) if cells is not None else 0):
+        if len(code_freevars(gen_code)) != (len(cells) if cells is not None else 0):
             return False
         src_val = st.stack[-1].value
         if src_val.rep is not Rep.REF or isinstance(src_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
@@ -1354,7 +1357,7 @@ class Inliner:
                 )
                 inner_init = State(
                     [elem_entry],
-                    [UNBOUND] * len(gen_code.co_varnames),
+                    [UNBOUND] * gen_code.co_nlocals,
                     dict(caller.ints),
                     dict(caller.floats),
                     dict(caller.types),
@@ -2385,7 +2388,7 @@ class Inliner:
         defaults = func_defaults or ()
         func_kwdefaults = func.__kwdefaults__
         kw_slots: list[int] = []
-        param_names = code.co_varnames
+        param_names = code_varnames(code)
         filled = [False] * (argcount + kwonly)
         for i in range(min(npos, argcount)):
             filled[i] = True
@@ -2644,7 +2647,7 @@ class Inliner:
 
             inner = State(
                 [],
-                params + [UNBOUND] * (len(code.co_varnames) - total_params),
+                params + [UNBOUND] * (code.co_nlocals - total_params),
                 dict(caller.ints),
                 dict(caller.floats),
                 dict(caller.types),
@@ -3154,7 +3157,7 @@ class Inliner:
                         note(instr.oparg, None)
 
                     elif name in _LOCAL_WRITERS:
-                        for index in range(len(self._lf.code.co_varnames)):
+                        for index in range(self._lf.code.co_nlocals):
                             note(index, None)
 
             stores[header] = found

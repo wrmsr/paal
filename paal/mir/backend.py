@@ -123,6 +123,9 @@ def _ensure_backend_loaded(arch: str) -> None:
         from ..qbe import util as _qbe_util  # noqa: F401, PLC0415
         from ..qbe.asmemit import AsmOut  # noqa: PLC0415
         _qbe_target(arch)
+        if arch == 'amd64':
+            from ..qbe.amd64 import targ as _amd64_targ  # noqa: PLC0415
+            _amd64_targ.amd64_op()
         AsmOut(Arch.ARM64 if arch == 'arm64' else Arch.AMD64)
         _LOADED_BACKEND_ARCHES.add(arch)
 

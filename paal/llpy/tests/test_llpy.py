@@ -14,6 +14,8 @@ from ..compiler import compile_ast
 from ..compiler import compile_stub
 from ..layouts import LL
 from ..layouts import OBJ
+from ..layouts import PyList
+from ..layouts import PyObj
 from ..layouts import PyTuple
 from ..lib.ints import i64_bit_count
 from ..lib.ints import i64_bit_length
@@ -26,7 +28,9 @@ from ..types import casb
 from ..types import i32
 from ..types import i64
 from ..types import incref
+from ..types import load_ptr
 from ..types import mir_fn
+from ..types import mir_inline
 from ..types import mutex_trylock
 from ..types import mutex_unlock
 from ..types import ptr
@@ -36,6 +40,30 @@ from ..types import unlikely
 
 
 _NULL: int = 0
+_TUPLE_TYPE: int = id(tuple)
+_LIST_TYPE: int = id(list)
+
+
+@mir_inline
+def _type_of(obj: ptr) -> ptr:
+    return PyObj(obj).ob_type
+
+
+@mir_inline
+def _first_of_any(seq: ptr, other: ptr) -> ptr:
+    # One function for every kind of sequence, finding out which it has: its first item, or 1 for a kind it does not
+    # know. `other` is another object: what is said of `seq` is not said of it.
+    tp: ptr = _type_of(seq)
+    alias = PyList(seq)
+    if tp == _TUPLE_TYPE:
+        first: ptr = PyTuple(seq).ob_item[0]
+    elif alias.ob_type == _LIST_TYPE:
+        first = load_ptr(alias.ob_item, 0)
+    else:
+        return ptr(1)
+    if _type_of(other) != _TUPLE_TYPE:
+        return first
+    return other
 
 
 @mir_fn
@@ -710,3 +738,127 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
     assert issub_rem(SubPlain, (int, Plain)) == 1
     assert issub_rem(Plain, (int, str)) == 0
     assert issub_rem(42, int) == -1  # non-type returns -1
+
+
+def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
+    """
+    `emit_inline(..., exact={param: cls})`: the function's reads of that object's `ob_type` - its own, a helper's,
+    through a cast - are the type's address, the tests on it are decided, and the arms for other types are not there.
+    The code answers as the code that looks does.
+    """
+
+    import collections  # noqa: PLC0415
+    import types  # noqa: PLC0415
+    import typing as ta  # noqa: PLC0415
+
+    from ...cpy.pipeline import legalize  # noqa: PLC0415
+    from ...mir.builder import FunctionBuilder  # noqa: PLC0415
+    from ...mir.nodes import Cmp  # noqa: PLC0415
+    from ...mir.nodes import Const  # noqa: PLC0415
+    from ...mir.nodes import Function  # noqa: PLC0415
+    from ...mir.nodes import Load  # noqa: PLC0415
+    from ...mir.nodes import Ty  # noqa: PLC0415
+    from ...targets import get_native_target  # noqa: PLC0415
+    from ..compiler import emit_inline  # noqa: PLC0415
+    from ..compiler import exact_type_addr  # noqa: PLC0415
+    from ..lib.mappings import dict_probe0_str_inline  # noqa: PLC0415
+    from ..types import MTYPES  # noqa: PLC0415
+
+    syms = SymbolTable(_rt.get_helper_addrs())
+    arch = get_native_target().arch
+    p, i, u = MTYPES['ptr'], MTYPES['i64'], MTYPES['u64']
+
+    def run(fn: Function, proto: ta.Any) -> tuple[object, ta.Any]:
+        code = assemble(legalize(fn, syms), arch=arch)
+        mem = _rt.CodeMemory(len(code))
+        mem.write(0, code)
+        mem.make_executable()
+        return mem, proto(mem.addr)
+
+    # The function that looks: two tests of a type, and the loads for them.
+
+    def first_of(exact: dict[str, type] | None) -> Function:
+        b = FunctionBuilder('first_of', ret=Ty.L, params=[(Ty.L, 'seq'), (Ty.L, 'other')])
+        b.block('entry')
+        b.ret(emit_inline(_first_of_any, b, syms, [(b.param('seq'), p), (b.param('other'), p)], exact=exact))
+        return b.fn
+
+    def type_tests(fn: Function) -> int:
+        # (of `seq`'s type: `other`'s is tested against the tuple type too, once, in every version)
+        return sum(
+            isinstance(ins, Cmp) and ins.rhs in (Const(_TUPLE_TYPE), Const(_LIST_TYPE))
+            for blk in fn.blocks for ins in blk.insts
+        ) - 1
+
+    def loads(fn: Function) -> int:
+        return sum(isinstance(ins, Load) for blk in fn.blocks for ins in blk.insts)
+
+    looking = first_of(None)
+    assert (type_tests(looking), loads(looking)) == (2, 6)
+    proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)
+    a, c, d = object(), object(), object()
+    tup, lst, other = (a, 2), [c, 4], (d,)
+    keep = [run(looking, proto)]
+    assert keep[0][1](tup, lst) == id(a)
+    assert keep[0][1](lst, lst) == id(c)
+    assert keep[0][1](tup, other) == id(other)
+    assert keep[0][1]({}, lst) == 1
+    for cls, seq, first, its_loads in ((tuple, tup, a, 2), (list, lst, c, 3)):
+        told = first_of({'seq': cls})
+        assert type_tests(told) == 0, cls  # (none of `seq`: through the helper, and through the other cast of it)
+        assert loads(told) == its_loads, cls  # (its own item's, and `other`'s type: no read of its type, no other arm)
+        assert len(told.blocks) < len(looking.blocks)
+        keep.append(run(told, proto))
+        assert keep[-1][1](seq, lst) == id(first)
+        assert keep[-1][1](seq, other) == id(other)  # (`other`'s type is still looked at)
+
+    # Only the interpreter's own types, only of objects, only of parameters the function has.
+    refused: list[dict[str, type]] = [
+        {'seq': collections.namedtuple('P', 'x')},  # noqa: PYI024
+        {'seq': types.ModuleType},
+        {'seq': type('Heap', (), {})},
+        {'nope': tuple},
+    ]
+    for bad in refused:
+        with pytest.raises(TypeError):
+            first_of(bad)
+    b = FunctionBuilder('bad', ret=Ty.L, params=[(Ty.L, 'x')])
+    b.block('entry')
+    with pytest.raises(TypeError):
+        emit_inline(i64_bit_count, b, syms, [(b.param('x'), i)], exact={'x': int})
+    assert exact_type_addr(frozendict) == id(frozendict)
+
+    # A helper the optimizing tier inlines (docs/104): a frozendict's lookup needs neither the owner's thread id nor
+    # the shared-table validation a dict's does, and told it is one has neither.
+
+    def probe(exact: dict[str, type] | None) -> Function:
+        b = FunctionBuilder('probe', ret=Ty.L, params=[(Ty.L, 'd'), (Ty.L, 'key'), (Ty.L, 'h'), (Ty.L, 'tid')])
+        b.block('entry')
+        args = [(b.param('d'), p), (b.param('key'), p), (b.param('h'), i), (b.param('tid'), u)]
+        b.ret(emit_inline(dict_probe0_str_inline, b, syms, args, exact=exact))
+        return b.fn
+
+    probe_proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_uint64)
+    values = {f'key{n}': object() for n in range(64)}
+    keys = [*values, *(f'absent{n}' for n in range(64))]
+    kinds: list[type] = [dict, frozendict]
+    for kind in kinds:
+        mapping = kind(values)
+        looks, knows = probe(None), probe({'dict_obj': kind})
+        assert len(knows.blocks) < len(looks.blocks), kind
+        if kind is frozendict:
+            assert 2 * len(knows.blocks) < len(looks.blocks) + 4
+        (m0, f0), (m1, f1) = run(looks, probe_proto), run(knows, probe_proto)
+        found = 0
+        for tid in (0, 1):  # (never the owner's: a dict's lookup is then the slow path's, a frozendict's is not)
+            for k in keys:
+                r0, r1 = f0(id(mapping), id(k), hash(k), tid), f1(id(mapping), id(k), hash(k), tid)
+                assert r0 == r1, (kind, k)
+                if r0 not in (None, 1):
+                    assert r0 == id(values[k])
+                    found += 1
+                    for r in (r0, r1):
+                        ctypes.pythonapi.Py_DecRef(ctypes.c_void_p(r))  # (an owned reference)
+
+        assert (found > 0) == (kind is frozendict)
+        del m0, m1

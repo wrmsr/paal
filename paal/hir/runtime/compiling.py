@@ -1,4 +1,5 @@
 """A code object to native code through the graph: lift, the passes, lower, the shared back end."""
+import struct
 import threading
 import types
 import typing as ta
@@ -11,6 +12,8 @@ from ...bytecode.decoding import is_instrumented
 from ...bytecode.naming import bytecode_notes
 from ...bytecode.naming import sym_name
 from ...clean import EMPTY_DICT
+from ...clean import clone_clean
+from ...clean import is_scratch_thread
 from ...codedicts import dicts_by_address
 from ...codeinfo import CodeInfo
 from ...compiler import CompiledCode
@@ -123,6 +126,8 @@ class Generated:
     # optional frameless register-passing entry bytes + keepalives (body_cells, site_words, deps)
     frameless_machine: bytes | None = None
     frameless_keepalive: ta.Any = ()
+    # compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) to materialize on clean commit
+    deferred_tuples: tuple[tuple[bytearray, tuple[ta.Any, ...]], ...] = ()
 
 
 def plan_calls(
@@ -529,6 +534,7 @@ def generate(
             fl_cells = fl_lowerer.body_cells
             fl_words = fl_lowerer.words.detach()
             fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
+            fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
             fl_lowerer.dispose()
 
         if fl_ir is not None:
@@ -540,13 +546,16 @@ def generate(
             if fl_machine is not None:
                 fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
                 fl_keep = fl_parts if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+                if fl_deferred_tuples:
+                    lowerer.deferred_tuples.extend(fl_deferred_tuples)
 
     return Generated(
         normal_machine, graph, format_graph(graph) if with_text else '',
         len(ops) - generic, generic,
         lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
         lowerer.deps if lowerer.deps.has_deps else None,
-        fl_machine, fl_keep)
+        fl_machine, fl_keep,
+        tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else ())
 
 
 def _dispose_graph(graph: Graph) -> None:
@@ -569,10 +578,16 @@ _WARMED_LAYOUT = False
 _WARMED_STUBS = False
 
 
-def warm_compiler(*, direct_entries: bool = False) -> None:
+def warm_compiler(
+        *,
+        direct_entries: bool = False,
+        run_scratch: ta.Callable[..., ta.Any] | None = None,
+) -> None:
     """
     Eagerly load one-shot compiler modules and global tables (`qbe`, `asm`, `llpy`, `entries`) on the clean `paal-jit`
     coordinator thread before dispatching scratch compiles so those permanent objects never land in scratch segments.
+    When `run_scratch` is provided, the 6 direct-entry stubs are compiled on the ephemeral scratch thread and only the
+    tiny `Stubs` namedtuple is committed onto the clean heap, keeping the clean coordinator's mimalloc heap dense.
     """
 
     global _WARMED_BASE, _WARMED_LAYOUT, _WARMED_STUBS
@@ -583,8 +598,10 @@ def warm_compiler(*, direct_entries: bool = False) -> None:
     with _WARM_LOCK:
         if not _WARMED_BASE:
             import codecs  # noqa: PLC0415
-            import struct  # noqa: PLC0415
 
+            from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
+            from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
+            from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
             from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
             from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
             from ...symbols import _get_resolve_stub  # noqa: PLC0415
@@ -592,6 +609,9 @@ def warm_compiler(*, direct_entries: bool = False) -> None:
             arch = get_native_target().arch
             if arch in ('amd64', 'arm64'):
                 _ensure_backend_loaded(arch)
+            _object_layout()
+            _array_layout()
+            _bytearray_layout()
             _get_resolve_stub()
             _ensure_ll_loaded()
             codecs.lookup('ascii')
@@ -607,7 +627,26 @@ def warm_compiler(*, direct_entries: bool = False) -> None:
                 _entry_layout()
                 _WARMED_LAYOUT = True
             if direct_entries and not _WARMED_STUBS:
-                stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target())
+                from ..lowering import entries as _entries  # noqa: PLC0415
+
+                tgt = get_native_target()
+                with _entries._STUBS_LOCK:  # noqa: SLF001
+                    if not _entries._STUBS:  # noqa: SLF001
+                        lay = _entries.layout()
+                        if run_scratch is not None and lay.code_extra_index < (1 << 63):
+                            def _build() -> _entries.Stubs:
+                                return _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+
+                            def _commit(built: _entries.Stubs) -> _entries.Stubs:
+                                clean_built = clone_clean(built)
+                                _entries._STUBS.append(clean_built)  # noqa: SLF001
+                                return clean_built
+
+                            run_scratch(_build, _commit)
+                        else:
+                            built = _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+                            if lay.code_extra_index < (1 << 63):
+                                _entries._STUBS.append(built)  # noqa: SLF001
                 _WARMED_STUBS = True
 
 
@@ -731,14 +770,26 @@ def compile_code(
 
     # Pin every `Const`/`ConstFloat` object embedded by raw address into native code: CPython's `code.replace()` can
     # re-intern `co_consts` in place and drop an earlier float/const object that the code object used to hold.
+    # Skip compile-synthesized tuples (`synth_tuples`), which are materialized on the clean heap via `deferred_tuples`.
+    synth_tuples = gen.graph.synth_tuples
     seen_pins = {id(p) for p in gen.graph.pins}
     for blk in gen.graph.blocks:
         for op in blk.ops:
-            if isinstance(op, (Const, ConstFloat)) and id(op.obj) not in seen_pins:
+            if isinstance(op, (Const, ConstFloat)) and id(op.obj) not in seen_pins and id(op.obj) not in synth_tuples:
                 seen_pins.add(id(op.obj))
                 gen.graph.pins.append(op.obj)
 
+    deferred_tuples = gen.deferred_tuples
     pins = list(gen.graph.pins) if gen.graph.pins else ()
+    if deferred_tuples and not is_scratch_thread():
+        pins_list = list(pins)
+        for cell, items in deferred_tuples:
+            clean_t = tuple(x for x in items)
+            struct.pack_into('<Q', cell, 0, id(clean_t))
+            pins_list.append(cell)
+            pins_list.append(clean_t)
+        pins = pins_list
+        deferred_tuples = ()
     _dispose_graph(gen.graph)
     del gen
     reprof.sort()
@@ -787,6 +838,8 @@ def compile_code(
         )
         md['site_plans'] = site_plans if has_plans else NO_SITE_PLANS
     md['pins'] = pins
+    if deferred_tuples:
+        md['deferred_tuples'] = deferred_tuples
     md['frameless_offset'] = fl_off
     md['frameless_keepalive'] = fl_keep
     if metadata:

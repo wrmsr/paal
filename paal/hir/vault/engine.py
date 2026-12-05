@@ -220,7 +220,12 @@ class CachingHirEngine(HirEngine):
         # Prefer variants matching direct_entries & watched_dicts.
         want_de = self.direct_entries
         if want_de:
-            st_obj, _ = ensure_cached_entry_stubs(self.store, target=tgt, read_only=self.config.read_only)
+            st_obj, _ = ensure_cached_entry_stubs(
+                self.store,
+                target=tgt,
+                read_only=self.config.read_only,
+                run_scratch=runtime.run_scratch if runtime is not None else None,
+            )
             known_stub = st_obj.known
         else:
             known_stub = 0
@@ -369,7 +374,11 @@ class CachingHirEngine(HirEngine):
                 return
 
         if self.direct_entries and plan.tier.speculates:
-            ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
+            ensure_cached_entry_stubs(
+                self.store,
+                read_only=self.config.read_only,
+                run_scratch=runtime.run_scratch if runtime is not None else None,
+            )
 
         # Standard HirEngine compilation (tier-1, recording, or fallback when single-pass refused/uncacheable).
         super()._compile(runtime, code, dicts, prev, plan)
@@ -400,13 +409,19 @@ class CachingHirEngine(HirEngine):
         if not isinstance(store, ProfileStore):
             store = ProfileStore()
 
+        from ...bytecode.codeattrs import warm_code_attrs  # noqa: PLC0415
         from ..lifting.tracking import SplicedSites  # noqa: PLC0415
         from ..runtime.compiling import warm_compiler  # noqa: PLC0415
 
         t0 = time.perf_counter()
         warm_compiler(direct_entries=False)
+        warm_code_attrs(code)
         if self.direct_entries:
-            ensure_cached_entry_stubs(self.store, read_only=self.config.read_only)
+            ensure_cached_entry_stubs(
+                self.store,
+                read_only=self.config.read_only,
+                run_scratch=runtime.run_scratch if runtime is not None else None,
+            )
 
         spliced = SplicedSites(plan.quiet)
         epoch_override = self.config.epoch

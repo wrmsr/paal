@@ -7,6 +7,7 @@ frame chains, cold resuming exits, and in-body side-exit paths live in one cohes
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_nlocalsplus
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...mir import Ty
@@ -433,7 +434,7 @@ class CalleeResumer:
             lo.end_virt_cache()
 
         ck_lp = b.add(prev, _OBJ.frame_localsplus_offset)
-        ck_nlp = ta.cast(int, _rt.get_code_info(chain[-1].func.__code__)['nlocalsplus'])
+        ck_nlp = code_nlocalsplus(chain[-1].func.__code__)
         lo.active_callee = ActiveCallee(
             state=state,
             chain=chain,

@@ -39,6 +39,8 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayItem
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
@@ -99,6 +101,7 @@ from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -122,6 +125,7 @@ from ..ir.ops import SetFuncAttr
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -130,12 +134,16 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -212,9 +220,17 @@ _BORROWING_OPS = (
     StrConcat,
     StrEqual,
     StrOrdItem,
+    StrRepeat,
     StrSlice,
+    ListToTuple,
+    TupleConcat,
+    TupleSlice,
+    TupleSplice,
     Ord,
     ByteArrayExtend,
+    ByteArrayItem,
+    ByteArraySlice,
+    StoreByteArrayItem,
     BytesConcat,
     BytesEqual,
     BytesSlice,
@@ -274,6 +290,7 @@ _FRESH_OWNED_OPS = (
     BuildEmptyDict,
     BuildList,
     BuildTuple,
+    ByteArraySlice,
     BytesConcat,
     BytesSlice,
     Call,
@@ -308,9 +325,14 @@ _FRESH_OWNED_OPS = (
     Resumed,
     SetBinop,
     StrConcat,
+    StrRepeat,
     StrSlice,
     SwapLocal,
+    ListToTuple,
+    TupleConcat,
     TupleItem,
+    TupleSlice,
+    TupleSplice,
     TypeOf,
     UnpackItem,
     VirtualDictIter,
@@ -685,9 +707,11 @@ class OptimizeRefcounts(Pass):
                     BoxFloat,
                     IntToStr,
                     StrConcat,
+                    StrRepeat,
                     StrSlice,
                     BytesConcat,
                     BytesSlice,
+                    ByteArraySlice,
                     IntBitop,
                     IntArithObj,
                     IntUnary,

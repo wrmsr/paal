@@ -17,6 +17,7 @@ import typing as ta
 from .. import _rt
 from ..clean import defer_clean_warm
 from ..clean import is_scratch_thread
+from ..cpy.layout import object_layout
 from ..cpy.ops import Decref
 from ..cpy.ops import Incref
 from ..cpy.ops import SrAsObjBorrow
@@ -278,6 +279,30 @@ def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
 
 
 ##
+# What an inline site says of the objects it passes (`emit_inline`'s `exact`)
+
+
+_OB_TYPE_OFFSET = object_layout().ob_type_offset
+_TPFLAGS_IMMUTABLETYPE = 1 << 8
+_TPFLAGS_HEAPTYPE = 1 << 9
+
+
+def exact_type_addr(cls: type) -> int:
+    """
+    What `ob_type` holds in an object that is exactly a `cls`, for the classes it can be said of once and for all: the
+    interpreter's own static types. No object of one becomes anything else (`__class__` is refused) and the type lives
+    as long as the process, so its address is a constant of the code. Not a heap type (a class statement's, a
+    namedtuple's: `__class__` may be assigned), and not a module (the one static type whose objects may change class).
+    """
+
+    check.isinstance(cls, type)
+    flags = cls.__flags__
+    if (flags & _TPFLAGS_HEAPTYPE) or not (flags & _TPFLAGS_IMMUTABLETYPE) or issubclass(cls, types.ModuleType):
+        raise TypeError(f'not a type an object is exactly of for good: {cls!r}')
+    return id(cls)
+
+
+##
 # Typed IR value wrapper & helpers
 
 
@@ -420,6 +445,9 @@ class _Compiler:
         self._fns: list[_FnCtx] = []
         self._cold_depth = 0
         self._ast_cache: dict[types.FunctionType, ast.FunctionDef] = {}
+        # the objects the inline site vouched for: the MIR value that points at one -> its type's address. By the
+        # value, not the name: it is the same object under a cast, another name, a helper's parameter.
+        self._exact: dict[Value, int] = {}
 
     def _fdef(self, fn: types.FunctionType) -> ast.FunctionDef:
         fd = self._ast_cache.get(fn)
@@ -672,6 +700,11 @@ class _Compiler:
             if isinstance(fld, ArrayField):
                 addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
                 return Val(addr, _PTR)
+
+            if node.attr == 'ob_type' and (tp := self._exact.get(base.v)) is not None:
+                # known at the site: a constant like any other, and the tests on it and their dead arms fold away
+                check.state(fld.offset == _OB_TYPE_OFFSET and fld.mtype is _PTR)
+                return Val(Const(tp), _PTR, tp)
 
             addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
             return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op), fld.mtype)
@@ -1743,16 +1776,28 @@ class _Compiler:
             ns: dict[str, ta.Any],
             args: ta.Sequence[tuple[Value, MType]],
             spec_keys: set[str],
+            exact: ta.Mapping[str, type] | None = None,
     ) -> Value | None:
         ret_mt = self._resolve_mtype(fdef.returns, ns)
         rt_params = [p for p in fdef.args.args if p.arg not in spec_keys]
         if len(args) != len(rt_params):
             raise TypeError(f'{fn.__name__} expects {len(rt_params)} runtime args, got {len(args)}')
         exit_lbl = self.new_label(f'inl_done_{fn.__name__}')
+        exact_left = dict(exact) if exact else {}
         for p, (av, amt) in zip(rt_params, args):
             pmt = self._resolve_mtype(p.annotation, ns)
             cv = av.value if isinstance(av, Const) else None
-            self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
+            pv = self._env[p.arg] = self._cast(Val(av, amt, cv), pmt)
+            if (cls := exact_left.pop(p.arg, None)) is not None:
+                if pmt is not _PTR and pmt.struct is None:
+                    raise TypeError(f'{fn.__name__}: `exact` is of an object, and {p.arg!r} is a {pmt.name}')
+                tp = exact_type_addr(cls)
+                # (by the parameter's own value - what its reads go through, whatever the cast made of the argument)
+                if self._exact.setdefault(pv.v, tp) != tp:
+                    raise TypeError(f'{fn.__name__}: {p.arg!r} is said to be exactly of two types')
+
+        if exact_left:
+            raise TypeError(f'{fn.__name__} has no runtime parameters {sorted(exact_left)}')
 
         declared = _scan_declared_types(fdef.body, lambda a: self._resolve_mtype(a, ns))
         ctx = _FnCtx(ret_mt=ret_mt, inline_exit=exit_lbl, inline_returns=[], ns=ns, declared=declared)
@@ -1829,8 +1874,19 @@ def emit_inline(
         arch: str | None = None,
         label_prefix: str = 'inl',
         stub_resolver: ta.Callable[[types.FunctionType], int] | None = None,
+        exact: ta.Mapping[str, type] | None = None,
 ) -> Value | None:
-    """Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`."""
+    """
+    Emit a `@mir_inline` / `@mir_fn` function inline directly into an active `FunctionBuilder`.
+
+    What the site knows and the function would otherwise find out as it runs is said here, and the function is
+    compiled for it - tests on it decided, the arms not taken never lowered:
+
+     - `spec`: a parameter's value, a constant (the parameter is not passed). A `Const` among `args` does the same.
+     - `exact`: a parameter's object is exactly of a type - `{'dict_obj': frozendict}` - where the code around the
+       site has seen to it (a guard, how the object was made). Every read of that object's `ob_type` is then the
+       type's address, in the function and in what it inlines. Only for the types `exact_type_addr` takes.
+    """
 
     fn_obj = check.isinstance(fn, types.FunctionType)
     fdef = _parse_inline_fn(fn_obj)
@@ -1839,7 +1895,7 @@ def emit_inline(
         ns.update(spec)
     a = arch or get_native_target().arch
     cc = _Compiler(b, syms, arch=a, label_prefix=label_prefix, alloc_block=b.fn.blocks[0], stub_resolver=stub_resolver)
-    return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set())
+    return cc.lower_inline_entry(fn_obj, fdef, ns, args, set(spec) if spec else set(), exact)
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -711,6 +711,31 @@ _STUBS: list[Stubs] = []
 _STUBS_LOCK = threading.Lock()
 
 
+def build_stubs_uninstalled(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
+    """Build the 6 direct-entry / generator stubs without installing them into `_STUBS`."""
+
+    parts = [
+        _direct_entry(helpers, target, mode='known'),
+        _direct_entry(helpers, target, mode='found'),
+        _direct_entry(helpers, target, mode='bound'),
+        _direct_entry(helpers, target, mode='vec'),
+        _for_iter_stub(helpers, target),
+        _send_stub(helpers, target),
+    ]
+    starts = []
+    size = 0
+    for part in parts:
+        size = -(-size // 64) * 64  # (each on a cache line of its own)
+        starts.append(size)
+        size += len(part)
+
+    mem = _rt.CodeMemory(size)
+    for start, part in zip(starts, parts):
+        mem.write(start, part)
+    mem.make_executable()
+    return Stubs(mem, *(mem.addr + start for start in starts))
+
+
 def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
     """The process's entries and stubs, made at the first call. `helpers`: the runtime's own functions, by name."""
 
@@ -719,26 +744,7 @@ def stubs(helpers: ta.Mapping[str, int], target: Target) -> Stubs:
         if native and _STUBS:
             return _STUBS[0]
         lay = layout()
-        parts = [
-            _direct_entry(helpers, target, mode='known'),
-            _direct_entry(helpers, target, mode='found'),
-            _direct_entry(helpers, target, mode='bound'),
-            _direct_entry(helpers, target, mode='vec'),
-            _for_iter_stub(helpers, target),
-            _send_stub(helpers, target),
-        ]
-        starts = []
-        size = 0
-        for part in parts:
-            size = -(-size // 64) * 64  # (each on a cache line of its own)
-            starts.append(size)
-            size += len(part)
-
-        mem = _rt.CodeMemory(size)
-        for start, part in zip(starts, parts):
-            mem.write(start, part)
-        mem.make_executable()
-        built = Stubs(mem, *(mem.addr + start for start in starts))
+        built = build_stubs_uninstalled(helpers, target)
 
         # Do not cache stubs built before `paal.install()` reserves a co_extra index, or for a non-native arch:
         # otherwise future sessions would inherit stubs with `code_extra_index == -1` or foreign machine code.

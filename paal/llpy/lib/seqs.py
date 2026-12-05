@@ -20,6 +20,7 @@ from ..layouts import PyMemoryView
 from ..layouts import PyObj
 from ..layouts import PySet
 from ..layouts import PyTuple
+from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
@@ -122,6 +123,8 @@ UNICODE_KIND_2BYTE: int = LL['unicode_kind_2byte']
 UNICODE_KIND_4BYTE: int = LL['unicode_kind_4byte']
 EMPTY_STR_ADDR: int = id('')
 EMPTY_BYTES_ADDR: int = id(b'')
+EMPTY_TUPLE_ADDR: int = id(())
+TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 
 BYTES_SVAL_OFF: int = LL['bytes_sval_offset']
 PY_SSIZE_T_MAX: int = (1 << 63) - 1
@@ -212,6 +215,81 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
     if unlikely(u64(idx) >= u64(sz)):
         return -1
     return i64(b.ob_sval[idx])
+
+
+@mir_inline
+def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
+    """
+    Free-threaded inline `bytearray[idx]`: returns `0..255` on hit, `-1` on out-of-bounds (leave),
+    or `-2` on lock contention / unavailable layout (cold fallback to `ll_bytearray_item`).
+    """
+
+    if unlikely(BA_VALID == 0):
+        return -2
+    o = PyObj(ba)
+    if (
+            o.ob_ref_local == u32(1)
+            and o.ob_tid == tid
+            and o.ob_ref_shared == 0
+            and load_u8(ba, OB_MUTEX_OFF) == u8(0)
+    ):
+        sz0: i64 = load_i64(ba, BA_SIZE_OFF)
+        if idx < 0:
+            idx += sz0
+        if unlikely(u64(idx) >= u64(sz0)):
+            return -1
+        return i64(load_u8(load_ptr(ba, BA_START_OFF), idx))
+
+    if unlikely(not mutex_trylock(ba)):
+        return -2
+    sz: i64 = load_i64(ba, BA_SIZE_OFF)
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        mutex_unlock(ba)
+        return -1
+    val: i64 = i64(load_u8(load_ptr(ba, BA_START_OFF), idx))
+    mutex_unlock(ba)
+    return val
+
+
+@mir_inline
+def bytearray_store_inline(ba: ptr, idx: i64, val: i64, tid: u64) -> i32:
+    """
+    Free-threaded inline `bytearray[idx] = val`: returns `1` on hit, `-1` on out-of-bounds or
+    `val` outside `0..255` (leave), or `-2` on lock contention / unavailable layout (cold fallback).
+    """
+
+    if unlikely(u64(val) >= u64(256)):
+        return -1
+    if unlikely(BA_VALID == 0):
+        return -2
+    o = PyObj(ba)
+    if (
+            o.ob_ref_local == u32(1)
+            and o.ob_tid == tid
+            and o.ob_ref_shared == 0
+            and load_u8(ba, OB_MUTEX_OFF) == u8(0)
+    ):
+        sz0: i64 = load_i64(ba, BA_SIZE_OFF)
+        if idx < 0:
+            idx += sz0
+        if unlikely(u64(idx) >= u64(sz0)):
+            return -1
+        store_u8(load_ptr(ba, BA_START_OFF), idx, u8(val))
+        return 1
+
+    if unlikely(not mutex_trylock(ba)):
+        return -2
+    sz: i64 = load_i64(ba, BA_SIZE_OFF)
+    if idx < 0:
+        idx += sz
+    if unlikely(u64(idx) >= u64(sz)):
+        mutex_unlock(ba)
+        return -1
+    store_u8(load_ptr(ba, BA_START_OFF), idx, u8(val))
+    mutex_unlock(ba)
+    return 1
 
 
 @mir_inline
@@ -712,6 +790,366 @@ def paal_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
         return 0
     cpy.Py_DecRef(res)
     return 1
+
+
+@mir_fn
+def ll_bytearray_item(ba: ptr, idx: i64) -> i64:
+    if unlikely(BA_VALID == 0):
+        return -1
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, ba)
+    sz: i64 = load_i64(ba, BA_SIZE_OFF)
+    if idx < 0:
+        idx += sz
+    out: i64 = -1
+    if likely(u64(idx) < u64(sz)):
+        out = i64(load_u8(load_ptr(ba, BA_START_OFF), idx))
+    cpy.PyCriticalSection_End(cs)
+    return out
+
+
+@mir_fn
+def ll_bytearray_store(ba: ptr, idx: i64, val: i64) -> i32:
+    if unlikely(u64(val) >= u64(256) or BA_VALID == 0):
+        return 0
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, ba)
+    sz: i64 = load_i64(ba, BA_SIZE_OFF)
+    if idx < 0:
+        idx += sz
+    ok: i32 = 0
+    if likely(u64(idx) < u64(sz)):
+        store_u8(load_ptr(ba, BA_START_OFF), idx, u8(val))
+        ok = 1
+    cpy.PyCriticalSection_End(cs)
+    return ok
+
+
+@mir_fn
+def ll_bytearray_slice(ba: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
+    if unlikely(BA_VALID == 0):
+        return NULL
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, ba)
+    n: i64 = load_i64(ba, BA_SIZE_OFF)
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+
+    elif lo > n:
+        lo = n
+
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+
+    elif hi > n:
+        hi = n
+
+    cnt: i64 = hi - lo
+    if cnt <= 0:
+        res: ptr = cpy.PyByteArray_FromStringAndSize(EMPTY_BYTES_ADDR + BYTES_SVAL_OFF, 0)
+    else:
+        res = cpy.PyByteArray_FromStringAndSize(load_ptr(ba, BA_START_OFF) + lo, cnt)
+    cpy.PyCriticalSection_End(cs)
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+    return res
+
+
+@mir_fn
+def ll_str_repeat(s: ptr, n: i64) -> ptr:
+    if n <= 0:
+        return EMPTY_STR_ADDR
+    u = PyUnicode(s)
+    slen: i64 = u.length
+    if slen == 0:
+        return EMPTY_STR_ADDR
+    if n == 1:
+        cpy.Py_IncRef(s)
+        return s
+    if (
+            likely(slen == 1 and n <= 4096)
+            and likely((u.state & UNICODE_COMPACT_ASCII_MASK) == UNICODE_COMPACT_ASCII_VALUE)
+    ):
+        ch: i32 = i32(load_u8(s + ASCII_OBJECT_SIZE, 0))
+        out: ptr = cpy.PyUnicode_New(n, i32(127))
+        if unlikely(out == NULL):
+            cpy.PyErr_Clear()
+            return NULL
+        cpy.memset(out + ASCII_OBJECT_SIZE, ch, u64(n))
+        return out
+    res: ptr = cpy.PySequence_Repeat(s, n)
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+    return res
+
+
+@mir_fn
+def ll_tuple_slice(t: ptr, start: i64, stop: i64, none_mask: i32, tid: u64) -> ptr:
+    n: i64 = PyTuple(t).ob_size
+    lo: i64 = 0 if (none_mask & 1) != 0 else start
+    hi: i64 = n if (none_mask & 2) != 0 else stop
+    if lo < 0:
+        lo += n
+        if lo < 0:
+            lo = 0
+
+    elif lo > n:
+        lo = n
+
+    if hi < 0:
+        hi += n
+        if hi < 0:
+            hi = 0
+
+    elif hi > n:
+        hi = n
+
+    cnt: i64 = hi - lo
+    if cnt <= 0:
+        return EMPTY_TUPLE_ADDR
+
+    if lo == 0 and hi == n:
+        incref(t, tid)
+        return t
+
+    out: ptr = cpy.PyTuple_New(cnt)
+    if unlikely(out == NULL):
+        cpy.PyErr_Clear()
+        return NULL
+
+    src: ptr = t + TUPLE_ITEMS_OFF + lo * 8
+    dst: ptr = out + TUPLE_ITEMS_OFF
+    gc_flags: u64 = u64(0)
+    i: i64 = 0
+    while i < cnt:
+        item: ptr = load_ptr(src, i * 8)
+        incref(item, tid)
+        gc_flags |= PyType(PyObj(item).ob_type).tp_flags
+        store_ptr(dst, i * 8, item)
+        i += 1
+
+    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
+        cpy.PyObject_GC_UnTrack(out)
+    return out
+
+
+@mir_fn
+def ll_tuple_concat(a: ptr, b: ptr, tid: u64) -> ptr:
+    na: i64 = PyTuple(a).ob_size
+    nb: i64 = PyTuple(b).ob_size
+    if na == 0:
+        incref(b, tid)
+        return b
+
+    if nb == 0:
+        incref(a, tid)
+        return a
+
+    if unlikely(na > PY_SSIZE_T_MAX - nb):
+        return NULL
+
+    out: ptr = cpy.PyTuple_New(na + nb)
+    if unlikely(out == NULL):
+        cpy.PyErr_Clear()
+        return NULL
+
+    dst: ptr = out + TUPLE_ITEMS_OFF
+    src_a: ptr = a + TUPLE_ITEMS_OFF
+    src_b: ptr = b + TUPLE_ITEMS_OFF
+    gc_flags: u64 = u64(0)
+    i: i64 = 0
+    while i < na:
+        item_a: ptr = load_ptr(src_a, i * 8)
+        incref(item_a, tid)
+        gc_flags |= PyType(PyObj(item_a).ob_type).tp_flags
+        store_ptr(dst, i * 8, item_a)
+        i += 1
+
+    j: i64 = 0
+    while j < nb:
+        item_b: ptr = load_ptr(src_b, j * 8)
+        incref(item_b, tid)
+        gc_flags |= PyType(PyObj(item_b).ob_type).tp_flags
+        store_ptr(dst, (na + j) * 8, item_b)
+        j += 1
+
+    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
+        cpy.PyObject_GC_UnTrack(out)
+    return out
+
+
+@mir_fn
+def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
+    hdr = PyObj(lst)
+    if likely(
+            hdr.ob_ref_local == u32(1) and hdr.ob_tid == tid and
+            hdr.ob_ref_shared == i64(0) and load_u8(lst, OB_MUTEX_OFF) == u8(0),
+    ):
+        l_obj = PyList(lst)
+        n: i64 = l_obj.ob_size
+        if n == 0:
+            return EMPTY_TUPLE_ADDR
+
+        out: ptr = cpy.PyTuple_New(n)
+        if unlikely(out == NULL):
+            cpy.PyErr_Clear()
+            return NULL
+
+        src: ptr = l_obj.ob_item
+        dst: ptr = out + TUPLE_ITEMS_OFF
+        gc_flags: u64 = u64(0)
+        i: i64 = 0
+        while i < n:
+            item: ptr = load_ptr(src, i * 8)
+            incref(item, tid)
+            gc_flags |= PyType(PyObj(item).ob_type).tp_flags
+            store_ptr(dst, i * 8, item)
+            i += 1
+
+        if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
+            cpy.PyObject_GC_UnTrack(out)
+        return out
+
+    res: ptr = cpy.PyList_AsTuple(lst)
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+    return res
+
+
+@mir_fn
+def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
+    cs: ptr = stack_alloc(CS_SIZE)
+    locked_lst: ptr = NULL
+    total: i64 = 0
+    p: i64 = 0
+    while p < nparts:
+        base: ptr = desc + p * 32
+        kind: i64 = load_i64(base, 0)
+        cnt: i64 = 1
+        if kind == -2:
+            obj: ptr = load_ptr(base, 8)
+            tp: ptr = PyObj(obj).ob_type
+            if likely(tp == TUPLE_TYPE_ADDR):
+                n: i64 = PyTuple(obj).ob_size
+                store_i64(base, 16, 0)
+                store_i64(base, 24, n)
+                cnt = n
+            elif tp == LIST_TYPE_ADDR:
+                hdr = PyObj(obj)
+                if not (
+                        hdr.ob_ref_local == u32(1) and hdr.ob_tid == tid and
+                        hdr.ob_ref_shared == i64(0) and load_u8(obj, OB_MUTEX_OFF) == u8(0)
+                ):
+                    if locked_lst == NULL:
+                        cpy.PyCriticalSection_Begin(cs, obj)
+                        locked_lst = obj
+                    elif locked_lst != obj:
+                        cpy.PyCriticalSection_End(cs)
+                        return NULL
+                n_l: i64 = PyList(obj).ob_size
+                store_i64(base, 0, -3)
+                store_i64(base, 24, n_l)
+                cnt = n_l
+            else:
+                if locked_lst != NULL:
+                    cpy.PyCriticalSection_End(cs)
+                return NULL
+
+        elif kind >= 0:
+            obj_s: ptr = load_ptr(base, 8)
+            n_s: i64 = PyTuple(obj_s).ob_size
+            lo: i64 = 0 if (kind & 1) != 0 else load_i64(base, 16)
+            hi: i64 = n_s if (kind & 2) != 0 else load_i64(base, 24)
+            if lo < 0:
+                lo += n_s
+                if lo < 0:
+                    lo = 0
+
+            elif lo > n_s:
+                lo = n_s
+
+            if hi < 0:
+                hi += n_s
+                if hi < 0:
+                    hi = 0
+
+            elif hi > n_s:
+                hi = n_s
+
+            cnt = hi - lo
+            if cnt < 0:
+                cnt = 0
+            store_i64(base, 16, lo)
+            store_i64(base, 24, cnt)
+
+        if unlikely(cnt > PY_SSIZE_T_MAX - total):
+            if locked_lst != NULL:
+                cpy.PyCriticalSection_End(cs)
+            return NULL
+        total += cnt
+        p += 1
+
+    if total == 0:
+        if locked_lst != NULL:
+            cpy.PyCriticalSection_End(cs)
+        return EMPTY_TUPLE_ADDR
+
+    out: ptr = cpy.PyTuple_New(total)
+    if unlikely(out == NULL):
+        if locked_lst != NULL:
+            cpy.PyCriticalSection_End(cs)
+        cpy.PyErr_Clear()
+        return NULL
+
+    dst: ptr = out + TUPLE_ITEMS_OFF
+    pos: i64 = 0
+    gc_flags: u64 = u64(0)
+    p = 0
+    while p < nparts:
+        base2: ptr = desc + p * 32
+        kind2: i64 = load_i64(base2, 0)
+        obj2: ptr = load_ptr(base2, 8)
+        if kind2 == -1:
+            incref(obj2, tid)
+            gc_flags |= PyType(PyObj(obj2).ob_type).tp_flags
+            store_ptr(dst, pos * 8, obj2)
+            pos += 1
+        elif kind2 == -3:
+            cnt_l: i64 = load_i64(base2, 24)
+            src_l: ptr = PyList(obj2).ob_item
+            il: i64 = 0
+            while il < cnt_l:
+                el_l: ptr = load_ptr(src_l, il * 8)
+                incref(el_l, tid)
+                gc_flags |= PyType(PyObj(el_l).ob_type).tp_flags
+                store_ptr(dst, (pos + il) * 8, el_l)
+                il += 1
+            pos += cnt_l
+        else:
+            lo2: i64 = load_i64(base2, 16)
+            cnt2: i64 = load_i64(base2, 24)
+            src2: ptr = obj2 + TUPLE_ITEMS_OFF + lo2 * 8
+            i2: i64 = 0
+            while i2 < cnt2:
+                el: ptr = load_ptr(src2, i2 * 8)
+                incref(el, tid)
+                gc_flags |= PyType(PyObj(el).ob_type).tp_flags
+                store_ptr(dst, (pos + i2) * 8, el)
+                i2 += 1
+            pos += cnt2
+        p += 1
+
+    if locked_lst != NULL:
+        cpy.PyCriticalSection_End(cs)
+    if (gc_flags & u64(TPFLAGS_HAVE_GC)) == u64(0):
+        cpy.PyObject_GC_UnTrack(out)
+    return out
 
 
 @mir_fn
@@ -1470,6 +1908,14 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_bytes_concat3', paal_bytes_concat3)
     reg.register('paal_bytes_join_arr', paal_bytes_join_arr)
     reg.register('paal_bytearray_iadd_bytes', paal_bytearray_iadd_bytes)
+    reg.register('ll_bytearray_item', ll_bytearray_item)
+    reg.register('ll_bytearray_store', ll_bytearray_store)
+    reg.register('ll_bytearray_slice', ll_bytearray_slice)
+    reg.register('ll_str_repeat', ll_str_repeat)
+    reg.register('ll_tuple_slice', ll_tuple_slice)
+    reg.register('ll_tuple_concat', ll_tuple_concat)
+    reg.register('ll_list_to_tuple', ll_list_to_tuple)
+    reg.register('ll_tuple_splice', ll_tuple_splice)
     reg.register('paal_list_slice', paal_list_slice)
     reg.register('ll_list_slice', ll_list_slice)
     reg.register('ll_list_slice_step', ll_list_slice_step)

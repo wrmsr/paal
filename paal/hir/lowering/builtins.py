@@ -19,6 +19,8 @@ from ...llpy.lib.mappings import dict_probe0_str_inline as _ll_dict_probe0_str_i
 from ...llpy.lib.mappings import int_hash_inline as _ll_int_hash_inline
 from ...llpy.lib.mappings import ptr_hash_inline as _ll_ptr_hash_inline
 from ...llpy.lib.mappings import str_hash_inline as _ll_str_hash_inline
+from ...llpy.lib.seqs import bytearray_item_inline as _ll_bytearray_item_inline
+from ...llpy.lib.seqs import bytearray_store_inline as _ll_bytearray_store_inline
 from ...llpy.lib.seqs import bytes_item_inline as _ll_bytes_item_inline
 from ...llpy.lib.seqs import bytes_slice_to_int_inline as _ll_bytes_slice_to_int_inline
 from ...llpy.lib.seqs import bytes_to_int_inline as _ll_bytes_to_int_inline
@@ -47,6 +49,8 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayItem
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
@@ -87,6 +91,7 @@ from ..ir.ops import ListRepeat
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
 from ..ir.ops import ListSliceStep
+from ..ir.ops import ListToTuple
 from ..ir.ops import MakeGen1
 from ..ir.ops import Null
 from ..ir.ops import Ord
@@ -97,17 +102,22 @@ from ..ir.ops import SetFuncAttr
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
@@ -125,6 +135,17 @@ _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
 _SCALAR_PURE_KEYS: frozenset[type] = frozenset({str, int, bytes, type, bool, type(None)})
+
+
+def _exact(**types: type | None) -> dict[str, type] | None:
+    """
+    `emit_inline`'s `exact`: the helper's parameters whose objects are exactly of a type the graph has established -
+    by the instruction's own contract (`DictItem`: a dict, or a frozendict where `frozen`) or by what a pass wrote on
+    it (`Ord.kind`). The helper is then compiled knowing it: its own look at `ob_type`, and whatever only another
+    type would need, is not emitted (docs/104).
+    """
+
+    return {name: cls for name, cls in types.items() if cls is not None} or None
 
 
 def _deque_len_call(e: Emitter, obj: MirValue) -> MirValue:
@@ -728,12 +749,15 @@ def _inline_dict_hash(
 
 def _emit_dict_probe0_ref(
         e: Emitter,
+        dict_cls: type,
         dict_obj: MirValue,
         key_obj: MirValue,
         h: MirValue,
         is_str: bool,
         is_int: bool,
 ) -> MirValue:
+    """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
+
     if is_str:
         return check.not_none(emit_inline(
             _ll_dict_probe0_str_inline,
@@ -747,6 +771,7 @@ def _emit_dict_probe0_ref(
             ],
             arch=e.arch,
             label_prefix=e.cont(),
+            exact=_exact(dict_obj=dict_cls),
         ))
 
     return check.not_none(emit_inline(
@@ -762,17 +787,21 @@ def _emit_dict_probe0_ref(
         ],
         arch=e.arch,
         label_prefix=e.cont(),
+        exact=_exact(dict_obj=dict_cls),
     ))
 
 
 def _emit_dict_probe0_contains(
         e: Emitter,
+        dict_cls: type,
         dict_obj: MirValue,
         key_obj: MirValue,
         h: MirValue,
         is_str: bool,
         is_int: bool,
 ) -> MirValue:
+    """`dict_cls`: what `dict_obj` is exactly - `dict` or `frozendict`, by the instruction's guard."""
+
     if is_str:
         return check.not_none(emit_inline(
             _ll_dict_probe0_contains_str_inline,
@@ -786,6 +815,7 @@ def _emit_dict_probe0_contains(
             ],
             arch=e.arch,
             label_prefix=e.cont(),
+            exact=_exact(dict_obj=dict_cls),
         ))
 
     return check.not_none(emit_inline(
@@ -801,6 +831,7 @@ def _emit_dict_probe0_contains(
         ],
         arch=e.arch,
         label_prefix=e.cont(),
+        exact=_exact(dict_obj=dict_cls),
     ))
 
 
@@ -814,7 +845,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
 
     if op.landing is not None:
         if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
-            fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+            fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
             fast_sr = b.sr_steal(fast)
             fast_blk = check.not_none(b.cur_block).label
             not_hit, slow, absent, done = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True), e.cont()
@@ -876,7 +907,7 @@ def _dict_item(e: Emitter, op: DictItem) -> MirValue | None:
         return b.sr_steal(item)
 
     if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
-        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+        fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
         fast_sr = b.sr_steal(fast)
         fast_blk = check.not_none(b.cur_block).label
         done, slow = e.cont(), e.cont(cold=True)
@@ -936,7 +967,7 @@ def _dict_get(e: Emitter, op: DictGet) -> MirValue | None:
     kh = _const_key_hash(e, op.args[1])
 
     if e.inline_fast and (ih := _inline_dict_hash(e, op.args[1], key_obj, op.key_type)) is not None:
-        fast = _emit_dict_probe0_ref(e, dict_obj, key_obj, *ih)
+        fast = _emit_dict_probe0_ref(e, frozendict if op.frozen else dict, dict_obj, key_obj, *ih)
         fast_sr = b.sr_steal(fast)
         fast_blk = check.not_none(b.cur_block).label
         not_hit, miss, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
@@ -1258,7 +1289,7 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
     elif op.kind in (dict, frozendict):
         kh = _const_key_hash(e, needle_v)
         if e.inline_fast and (ih := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None:
-            fast_rc = _emit_dict_probe0_contains(e, haystack, needle, *ih)
+            fast_rc = _emit_dict_probe0_contains(e, check.not_none(op.kind), haystack, needle, *ih)
             fast_blk = check.not_none(b.cur_block).label
             done, slow = e.cont(), e.cont(cold=True)
             b.jnz(b.cmp('csgew', fast_rc, 0, ty=Ty.W), done, slow)
@@ -1413,6 +1444,174 @@ def _bytes_item(e: Emitter, op: BytesItem) -> MirValue | None:
     ))
     e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
     return val
+
+
+@lowers(ByteArrayItem)
+def _bytearray_item(e: Emitter, op: ByteArrayItem) -> MirValue | None:
+    b = e.b
+    ba, idx = e.obj(op.args[0]), e.val(op.args[1])
+    state = check.not_none(op.state)
+    if not e.inline_fast:
+        val = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+        e.must(b.cmp('csgel', val, 0, ty=Ty.W), state)
+        return val
+
+    fast = check.not_none(emit_inline(
+        _ll_bytearray_item_inline,
+        b,
+        {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
+        [(ba, _LL_MTYPES['ptr']), (idx, _LL_MTYPES['i64']), (e.tid, _LL_MTYPES['u64'])],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    fast_blk = check.not_none(b.cur_block).label
+    done, slow_or_oob, contended = e.cont(), e.cont(cold=True), e.cont(cold=True)
+    b.jnz(b.cmp('csgel', fast, 0, ty=Ty.W), done, slow_or_oob)
+    b.block(slow_or_oob, cold=True)
+    b.jnz(b.cmp('ceql', fast, -2, ty=Ty.W), contended, e.leave(state))
+    b.block(contended, cold=True)
+    slow = check.not_none(b.call(e.helper('ll_bytearray_item'), [(Ty.L, ba), (Ty.L, idx)], ty=Ty.L))
+    e.must(b.cmp('csgel', slow, 0, ty=Ty.W), state)
+    slow_blk = check.not_none(b.cur_block).label
+    b.jmp(done)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((fast_blk, fast), (slow_blk, slow))))
+    return out
+
+
+@lowers(StoreByteArrayItem)
+def _store_bytearray_item(e: Emitter, op: StoreByteArrayItem) -> MirValue | None:
+    b = e.b
+    ba, idx, val = e.obj(op.args[0]), e.val(op.args[1]), e.val(op.args[2])
+    state = check.not_none(op.state)
+    if not e.inline_fast:
+        ok = check.not_none(b.call(
+            e.helper('ll_bytearray_store'), [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)], ty=Ty.W))
+        e.must(ok, state)
+        return None
+
+    rc = check.not_none(emit_inline(
+        _ll_bytearray_store_inline,
+        b,
+        {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
+        [
+            (ba, _LL_MTYPES['ptr']),
+            (idx, _LL_MTYPES['i64']),
+            (val, _LL_MTYPES['i64']),
+            (e.tid, _LL_MTYPES['u64']),
+        ],
+        arch=e.arch,
+        label_prefix=e.cont(),
+    ))
+    done, slow_or_oob, contended = e.cont(), e.cont(cold=True), e.cont(cold=True)
+    b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), done, slow_or_oob)
+    b.block(slow_or_oob, cold=True)
+    b.jnz(b.cmp('ceqw', rc, -2, ty=Ty.W), contended, e.leave(state))
+    b.block(contended, cold=True)
+    ok = check.not_none(b.call(
+        e.helper('ll_bytearray_store'), [(Ty.L, ba), (Ty.L, idx), (Ty.L, val)], ty=Ty.W))
+    e.must(ok, state)
+    b.jmp(done)
+    b.block(done)
+    return None
+
+
+@lowers(ByteArraySlice)
+def _bytearray_slice(e: Emitter, op: ByteArraySlice) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_bytearray_slice'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.W, MirConst(op.none_mask)),
+        ],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(StrRepeat)
+def _str_repeat(e: Emitter, op: StrRepeat) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_str_repeat'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.val(op.args[1]))],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(TupleSlice)
+def _tuple_slice(e: Emitter, op: TupleSlice) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_tuple_slice'),
+        [
+            (Ty.L, e.obj(op.args[0])),
+            (Ty.L, e.val(op.args[1])),
+            (Ty.L, e.val(op.args[2])),
+            (Ty.W, MirConst(op.none_mask)),
+            (Ty.L, e.tid),
+        ],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(TupleConcat)
+def _tuple_concat(e: Emitter, op: TupleConcat) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_tuple_concat'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(ListToTuple)
+def _list_to_tuple(e: Emitter, op: ListToTuple) -> MirValue | None:
+    b = e.b
+    res = check.not_none(b.call(
+        e.helper('ll_list_to_tuple'),
+        [(Ty.L, e.obj(op.args[0])), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
+
+
+@lowers(TupleSplice)
+def _tuple_splice(e: Emitter, op: TupleSplice) -> MirValue | None:
+    b = e.b
+    scratch = e.scratch
+    ai = 0
+    for p, kind in enumerate(op.kinds):
+        base = p * 32
+        b.store(MirConst(kind), scratch if base == 0 else b.add(scratch, base), ty=Ty.L)
+        b.store(e.obj(op.args[ai]), b.add(scratch, base + 8), ty=Ty.L)
+        if kind < 0:
+            ai += 1
+        else:
+            if (kind & 1) == 0:
+                b.store(e.val(op.args[ai + 1]), b.add(scratch, base + 16), ty=Ty.L)
+            if (kind & 2) == 0:
+                b.store(e.val(op.args[ai + 2]), b.add(scratch, base + 24), ty=Ty.L)
+            ai += 3
+    res = check.not_none(b.call(
+        e.helper('ll_tuple_splice'),
+        [(Ty.L, scratch), (Ty.L, MirConst(len(op.kinds))), (Ty.L, e.tid)],
+        ty=Ty.L,
+    ))
+    e.must(b.cmp('cnel', res, 0, ty=Ty.W), check.not_none(op.state))
+    return b.sr_steal(res)
 
 
 _ARR = array_layout()
@@ -1957,6 +2156,7 @@ def _ord(e: Emitter, op: Ord) -> MirValue | None:
         [(e.obj(op.args[0]), _LL_MTYPES['ptr'])],
         arch=e.arch,
         label_prefix=e.cont(),
+        exact=_exact(obj=op.kind),
     ))
     e.must(b.cmp('csgel', ch, 0, ty=Ty.W), check.not_none(op.state))
     return ch

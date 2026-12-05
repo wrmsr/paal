@@ -52,6 +52,8 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayItem
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
@@ -113,6 +115,7 @@ from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
 from ..ir.ops import ListReversePrefix
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
@@ -133,6 +136,7 @@ from ..ir.ops import SetFuncAttr
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -141,10 +145,14 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -205,8 +213,14 @@ _NON_NULL_DEFS = (
     Resumed,
     SetBinop,
     StrConcat,
+    StrRepeat,
     StrSlice,
+    ByteArraySlice,
+    ListToTuple,
+    TupleConcat,
     TupleItem,
+    TupleSlice,
+    TupleSplice,
     TypeOf,
     UnpackItem,
     VirtualDictIter,
@@ -228,6 +242,14 @@ _PROVES_NON_NULL_ARG0 = (
     GuardNonNull,
     IntArithObj,
     ListRepeat,
+    StrRepeat,
+    ByteArrayItem,
+    StoreByteArrayItem,
+    ByteArraySlice,
+    ListToTuple,
+    TupleSlice,
+    TupleConcat,
+    TupleSplice,
     LoadField,
     LoadTupleItem,
     SetAdd,
@@ -285,6 +307,14 @@ _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
     StoreArrayInt,
     BoolOf,
     ByteArrayExtend,
+    ByteArrayItem,
+    ByteArraySlice,
+    StoreByteArrayItem,
+    StrRepeat,
+    ListToTuple,
+    TupleSlice,
+    TupleConcat,
+    TupleSplice,
     BytesConcat,
     BytesEqual,
     BytesItem,

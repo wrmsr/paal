@@ -36,7 +36,9 @@ from ..ir.graphs import Yield
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
+from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -51,26 +53,35 @@ from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import DeleteField
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
+from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardFunction
+from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
+from ..ir.ops import IntCompare
+from ..ir.ops import IntUnary
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
+from ..ir.ops import IsSame
 from ..ir.ops import Item
 from ..ir.ops import Leaf
 from ..ir.ops import Length
@@ -79,6 +90,7 @@ from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
 from ..ir.ops import ListSliceStep
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -96,8 +108,11 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
@@ -423,6 +438,15 @@ class EscapeAnalysis(Pass):
 
         if self._fuse_list_reverse_prefix(graph, order):
             changed = True
+
+        if self._fuse_tuple_splices(graph, order):
+            changed = True
+
+        # Clear temporary BuildList rewind states on any non-fused BuildList before the second OptimizeRefcounts.
+        for b in order:
+            for op in b.ops:
+                if isinstance(op, BuildList) and op.state is not None:
+                    op.state = None
 
         return changed
 
@@ -3421,6 +3445,7 @@ class EscapeAnalysis(Pass):
                 isinstance(op, VirtualSeqIter) and not op.reverse and not op.sliced and (
                     (op.kind is list and isinstance(op.args[0], ListSlice)) or
                     (op.kind is bytes and isinstance(op.args[0], BytesSlice)) or
+                    (op.kind is tuple and isinstance(op.args[0], TupleSlice)) or
                     (
                         op.kind is tuple and isinstance(op.args[0], Leaf) and (
                             (op.args[0].instr.opinfo.name == 'BINARY_SLICE' and len(op.args[0].args) == 3) or
@@ -3453,10 +3478,10 @@ class EscapeAnalysis(Pass):
             if def_block not in index:
                 continue
             sl = vsi.args[0]
-            if not isinstance(sl, (ListSlice, BytesSlice, Leaf)):
+            if not isinstance(sl, (ListSlice, BytesSlice, TupleSlice, Leaf)):
                 continue
             is_tuple_sl = isinstance(sl, Leaf)
-            is_immut_sl = isinstance(sl, (BytesSlice, Leaf))
+            is_immut_sl = isinstance(sl, (BytesSlice, TupleSlice, Leaf))
 
             try:
                 i_sl = def_block.ops.index(sl)
@@ -5544,4 +5569,536 @@ class EscapeAnalysis(Pass):
         )))
         b.ops[i_map:k + 1] = [fused]
         graph.replace({ctor_op: fused})
+        return True
+
+    @staticmethod
+    def _is_safe_splice_inner_op(op: Op) -> bool:
+        if isinstance(op, LoadField):
+            return op.landing is None and not op.cold_attr
+        return isinstance(op, (
+            Const,
+            ConstInt,
+            ConstBool,
+            ConstFloat,
+            Null,
+            LoadLocal,
+            TupleItem,
+            LoadTupleItem,
+            Item,
+            Length,
+            GuardType,
+            GuardIs,
+            GuardFieldIs,
+            GuardNonNull,
+            GuardClassVersion,
+            GuardTupleLen,
+            GuardListOrTuple,
+            GuardNoFrameObject,
+            GuardNoDict,
+            UnboxInt,
+            UnboxFloat,
+            UnboxNumber,
+            BoxInt,
+            BoxFloat,
+            BoxBool,
+            BoolOf,
+            BoolToInt,
+            BoolNot,
+            IntBinary,
+            IntUnary,
+            IntCompare,
+            FloatBinary,
+            FloatCompare,
+            IsNone,
+            IsSame,
+            Dup,
+            TupleSlice,
+            TupleSplice,
+        ))
+
+    @staticmethod
+    def _rewound_state(base: FrameState, extra_drops: ta.Sequence[Value]) -> FrameState:
+        if not extra_drops:
+            return base
+        return FrameState(
+            base.instr,
+            base.stack,
+            base.pending,
+            base.live,
+            (*base.drops, *extra_drops),
+            base.callee,
+        )
+
+    @staticmethod
+    def _extract_splice_parts(op: TupleSlice | TupleSplice) -> list[tuple[int, tuple[Value, ...]]]:
+        if isinstance(op, TupleSlice):
+            return [(op.none_mask, (op.args[0], op.args[1], op.args[2]))]
+        out: list[tuple[int, tuple[Value, ...]]] = []
+        ai = 0
+        for kind in op.kinds:
+            if kind < 0:
+                out.append((kind, (op.args[ai],)))
+                ai += 1
+            else:
+                out.append((kind, (op.args[ai], op.args[ai + 1], op.args[ai + 2])))
+                ai += 3
+        return out
+
+    @staticmethod
+    def _fuse_tuple_splices(graph: Graph, order: list[Block]) -> bool:
+        """
+        Fuse single-block non-escaping tuple-building sequences into a single-allocation `TupleSplice`:
+        1. `BuildList ... (ListAppend | ListExtend(TupleSlice | exact tuple))+ ... ListToTuple`
+           (e.g. `(*t[:i], v, *t[i+1:])`, `(*t, x)`, `(x, *t)`, `(*a, *b)`).
+        2. `TupleConcat` combining at least one single-use `TupleSlice` or `TupleSplice`
+           (e.g. `t[:i] + t[i+1:]`, `a[:i] + b[j:k] + c[m:]`).
+        """
+
+        changed = False
+        for b in order:
+            # Pattern 1: BuildList ... ListToTuple -> TupleSplice
+            i = 0
+            while i < len(b.ops):
+                op = b.ops[i]
+                if isinstance(op, BuildList) and op.state is not None and op.state.callee is None:
+                    if EscapeAnalysis._try_fuse_build_list_to_tuple(graph, order, b, i, op):
+                        changed = True
+                        continue
+                i += 1
+
+            # Pattern 2: TupleConcat of TupleSlice / TupleSplice -> TupleSplice (fixpoint for chained `+`)
+            while True:
+                round_c = False
+                for j in range(len(b.ops)):
+                    op = b.ops[j]
+                    if isinstance(op, TupleConcat) and op.state is not None and op.state.callee is None:
+                        if EscapeAnalysis._try_fuse_tuple_concat(graph, order, b, j, op):
+                            changed = True
+                            round_c = True
+                            break
+                if not round_c:
+                    break
+
+        return changed
+
+    @staticmethod
+    def _try_fuse_build_list_to_tuple(
+            graph: Graph,
+            order: list[Block],
+            b: Block,
+            i: int,
+            bl: BuildList,
+    ) -> bool:
+        bl_state = bl.state
+        if bl_state is None or bl_state.callee is not None:
+            return False
+
+        # Find unique ListToTuple(bl) in this block.
+        j = -1
+        for k in range(i + 1, len(b.ops)):
+            ok_op = b.ops[k]
+            if isinstance(ok_op, ListToTuple) and ok_op.args[0] is bl:
+                j = k
+                break
+        if j < 0:
+            return False
+
+        ltt = ta.cast(ListToTuple, b.ops[j])
+        if ltt.state is None or ltt.state.callee is not None:
+            return False
+        if bl_state.instr.handler != ltt.state.instr.handler:
+            return False
+
+        # Verify `bl` never escapes: no uses in Phis, terminators, other blocks, or after `j` except Close/Release.
+        for ob in order:
+            for phi in ob.phis:
+                if any(v is bl for v in phi.incoming):
+                    return False
+            if ob.term is not None and any(v is bl for v in ob.term.operands()):
+                return False
+            if ob is not b:
+                for o in ob.ops:
+                    if any(v is bl for v in o.operands()):
+                        return False
+
+        post_bl_rel_idxs: list[int] = []
+        post_rel_op: Release | None = None
+        for k in range(j + 1, len(b.ops)):
+            o = b.ops[k]
+            if o.state is not None and any(sv is bl for sv in o.state.values()):
+                return False
+            if any(a is bl for a in o.args):
+                if isinstance(o, Close) or (isinstance(o, Release) and not o.observed):
+                    post_bl_rel_idxs.append(k)
+                    if k == j + 1 and isinstance(o, Release) and o.state is not None and o.state.callee is None:
+                        post_rel_op = o
+                else:
+                    return False
+
+        # Identify single-use TupleSlice ops inside (i, j) consumed solely by ListExtend(bl, sl).
+        span_set = set(b.ops[i + 1:j])
+        extend_slices: dict[Op, int] = {}
+        for k in range(i + 1, j):
+            o = b.ops[k]
+            if isinstance(o, ListExtend) and o.args[0] is bl:
+                seq = o.args[1]
+                if isinstance(seq, TupleSlice) and seq in span_set:
+                    if seq in extend_slices:
+                        extend_slices[seq] = -1  # used twice -> keep materialized
+                    else:
+                        extend_slices[seq] = k
+
+        kill_slices: set[Op] = set()
+        for sl, ext_k in extend_slices.items():
+            if ext_k < 0:
+                continue
+            sl_ok = True
+            for ob in order:
+                for phi in ob.phis:
+                    if any(v is sl for v in phi.incoming):
+                        sl_ok = False
+                        break
+                if not sl_ok:
+                    break
+                if ob.term is not None and any(v is sl for v in ob.term.operands()):
+                    sl_ok = False
+                    break
+                if ob is not b:
+                    for o in ob.ops:
+                        if any(v is sl for v in o.operands()):
+                            sl_ok = False
+                            break
+                    if not sl_ok:
+                        break
+            if not sl_ok:
+                continue
+            sl_pos = b.ops.index(sl)
+            for k, o in enumerate(b.ops):
+                if o is sl or k == ext_k:
+                    continue
+                if o.state is not None and any(sv is sl for sv in o.state.values()):
+                    # Ops strictly between `sl` and `ext_k` are either deferred/deleted or rewound to `bl_state`.
+                    if not (sl_pos < k < ext_k):
+                        sl_ok = False
+                        break
+                if any(a is sl for a in o.args):
+                    if i < k < j and (isinstance(o, Close) or (isinstance(o, Release) and not o.observed)):
+                        continue
+                    sl_ok = False
+                    break
+            if sl_ok:
+                kill_slices.add(sl)
+
+        # Collect all values needed by the eventual TupleSplice so inner releases of them are deferred past TupleSplice.
+        splice_needed_vals: set[Value] = set(bl.args)
+        item_vals: set[Value] = set(bl.args)
+        for k in range(i + 1, j):
+            o = b.ops[k]
+            if isinstance(o, ListAppend) and o.args[0] is bl:
+                splice_needed_vals.add(o.args[1])
+                item_vals.add(o.args[1])
+            elif isinstance(o, ListExtend) and o.args[0] is bl:
+                seq = o.args[1]
+                if seq in kill_slices:
+                    splice_needed_vals.update(seq.args)
+                else:
+                    splice_needed_vals.add(seq)
+
+        # Linearly validate the span and plan kept ops + rewound states + deferred releases.
+        parts: list[tuple[int, tuple[Value, ...]]] = [(-1, (a,)) for a in bl.args]
+        stolen_bl_items: list[Value] = [a for a, own in zip(bl.args, bl.owned, strict=True) if own]
+        inner_defs: set[Value] = set()
+        live_inner_owned: list[Value] = []
+        defer_close: list[Value] = []
+        defer_release: list[Value] = []
+        kept_plan: list[tuple[Op, tuple[Value, ...] | None]] = []
+
+        for k in range(i + 1, j):
+            o = b.ops[k]
+            if o in kill_slices:
+                continue
+
+            if isinstance(o, ListAppend) and o.args[0] is bl:
+                item = o.args[1]
+                if item is bl:
+                    return False
+                if o.owned:
+                    if item not in inner_defs:
+                        return False
+                    defer_close.append(item)
+                parts.append((-1, (item,)))
+                continue
+
+            if isinstance(o, ListExtend) and o.args[0] is bl:
+                seq = o.args[1]
+                if seq is bl:
+                    return False
+                if seq in kill_slices:
+                    sl_op = ta.cast(TupleSlice, seq)
+                    parts.append((sl_op.none_mask, (sl_op.args[0], sl_op.args[1], sl_op.args[2])))
+                else:
+                    parts.append((-2, (seq,)))
+                continue
+
+            if isinstance(o, Close) or (isinstance(o, Release) and not o.observed):
+                if any(a not in inner_defs and a not in kill_slices for a in o.args):
+                    return False
+                rem_args: list[Value] = []
+                for a in o.args:
+                    if a in kill_slices:
+                        continue
+                    if a in splice_needed_vals:
+                        if isinstance(o, Close) or a in item_vals:
+                            defer_close.append(a)
+                        else:
+                            defer_release.append(a)
+                    else:
+                        rem_args.append(a)
+                if rem_args:
+                    # Only allow side-effect-free `Close` in place inside the rewound span.
+                    if not isinstance(o, Close):
+                        return False
+                    for a in rem_args:
+                        if a in live_inner_owned:
+                            live_inner_owned.remove(a)
+                    kept_plan.append((o, None))
+                continue
+
+            if EscapeAnalysis._is_safe_splice_inner_op(o) and not any(a is bl for a in o.args):
+                if o.state is not None:
+                    if o.state.callee is not None or o.state.instr.handler != bl_state.instr.handler:
+                        return False
+                    kept_plan.append((o, tuple(live_inner_owned)))
+                else:
+                    kept_plan.append((o, None))
+                inner_defs.add(o)
+                if o.rep is Rep.REF and not isinstance(o, (Const, Null, LoadLocal, BoxBool)):
+                    live_inner_owned.append(o)
+                continue
+
+            return False
+
+        if not (1 <= len(parts) <= 8):
+            return False
+        if defer_release and post_rel_op is None:
+            return False
+
+        sp_kinds = tuple(pk for pk, _ in parts)
+        sp_args = [v for _, vs in parts for v in vs]
+        sp_state = EscapeAnalysis._rewound_state(bl_state, live_inner_owned)
+        sp = ta.cast(Op, graph.add(TupleSplice(kinds=sp_kinds, args=sp_args, state=sp_state)))
+
+        kept_ops: list[Op] = []
+        for ko, snap in kept_plan:
+            if snap is not None:
+                ko.state = EscapeAnalysis._rewound_state(bl_state, snap)
+            kept_ops.append(ko)
+
+        after_ops: list[Op] = []
+        for a in (*stolen_bl_items, *defer_close):
+            after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
+        if defer_release:
+            pr = check.not_none(post_rel_op)
+            after_ops.append(ta.cast(Op, graph.add(Release(
+                args=list(defer_release),
+                at=pr.at,
+                quiet=True,
+                state=check.not_none(pr.state).replaced({ltt: sp}),
+            ))))
+
+        # Update post-j releases of `bl` before slicing `b.ops[i:j + 1]`.
+        kill_post_idxs: set[int] = set()
+        for pk in post_bl_rel_idxs:
+            po = b.ops[pk]
+            new_args = [a for a in po.args if a is not bl]
+            if new_args:
+                po.args = new_args
+            else:
+                kill_post_idxs.add(pk)
+
+        tail = [o for idx, o in enumerate(b.ops[j + 1:], start=j + 1) if idx not in kill_post_idxs]
+        b.ops[i:] = [*kept_ops, sp, *after_ops, *tail]
+        graph.replace({ltt: sp})
+        return True
+
+    @staticmethod
+    def _try_fuse_tuple_concat(
+            graph: Graph,
+            order: list[Block],
+            b: Block,
+            j: int,
+            tc: TupleConcat,
+    ) -> bool:
+        tc_state = tc.state
+        if tc_state is None or tc_state.callee is not None:
+            return False
+
+        lhs, rhs = tc.args[0], tc.args[1]
+        op_index = {o: idx for idx, o in enumerate(b.ops[:j])}
+
+        def _is_killable_side(v: Value) -> bool:
+            if not isinstance(v, (TupleSlice, TupleSplice)):
+                return False
+            if v not in op_index or v.state is None or v.state.callee is not None:
+                return False
+            if v.state.instr.handler != tc_state.instr.handler:
+                return False
+            for ob in order:
+                for phi in ob.phis:
+                    if any(pv is v for pv in phi.incoming):
+                        return False
+                if ob.term is not None and any(tv is v for tv in ob.term.operands()):
+                    return False
+                if ob is not b:
+                    for o in ob.ops:
+                        if any(av is v for av in o.operands()):
+                            return False
+            for k, o in enumerate(b.ops):
+                if o is v or k == j:
+                    continue
+                if o.state is not None and any(sv is v for sv in o.state.values()):
+                    if not (op_index[v] < k < j):
+                        return False
+                    # Intermediate leaving ops will be rewound to first_op.state (before `v` existed).
+                if any(a is v for a in o.args):
+                    if k > j and (isinstance(o, Close) or (isinstance(o, Release) and not o.observed)):
+                        continue
+                    return False
+            return True
+
+        kill_lhs = _is_killable_side(lhs)
+        kill_rhs = (rhs is not lhs) and _is_killable_side(rhs)
+        if not kill_lhs and not kill_rhs:
+            return False
+
+        kill_set: set[Op] = set()
+        if kill_lhs:
+            kill_set.add(ta.cast(Op, lhs))
+        if kill_rhs:
+            kill_set.add(ta.cast(Op, rhs))
+
+        parts: list[tuple[int, tuple[Value, ...]]] = []
+        for side, kill_s in ((lhs, kill_lhs), (rhs, kill_rhs)):
+            if kill_s:
+                parts.extend(EscapeAnalysis._extract_splice_parts(ta.cast(TupleSlice | TupleSplice, side)))
+            else:
+                parts.append((-2, (side,)))
+        if not (1 <= len(parts) <= 8):
+            return False
+
+        i_first = min(op_index[v] for v in kill_set)
+        first_op = b.ops[i_first]
+        first_state = check.not_none(first_op.state)
+
+        # Ensure all operands referenced by `parts` dominate `j` and aren't killed.
+        splice_needed_vals: set[Value] = {v for _, vs in parts for v in vs}
+        item_vals: set[Value] = {vs[0] for pk, vs in parts if pk == -1}
+
+        # Check post-j releases of killed operands (also locate post_rel_op at j + 1 if needed).
+        post_rel_idxs: list[int] = []
+        post_rel_op: Release | None = None
+        for k in range(j + 1, len(b.ops)):
+            o = b.ops[k]
+            if any(a in kill_set for a in o.args):
+                post_rel_idxs.append(k)
+                if k == j + 1 and isinstance(o, Release) and o.state is not None and o.state.callee is None:
+                    post_rel_op = o
+
+        # Check span (i_first + 1 .. j - 1): must be pure ops + kill_set + releases of inner defs.
+        inner_defs: set[Value] = set()
+        live_inner_owned: list[Value] = []
+        defer_close: list[Value] = []
+        defer_release: list[Value] = []
+        kept_plan: list[tuple[Op, tuple[Value, ...] | None]] = []
+
+        # Also check if any op in (i_first + 1 .. j - 1) releases a value defined BEFORE i_first that is needed by parts
+        # (e.g. `s1 = c[:idx]; Release c; s2 = c[idx+1:]; s1 + s2` — `c` was defined before `i_first`; if `Release c`
+        # was inside `(i_first, j)` then deferring it keeps `c` owned on `first_state.stack` on rewind).
+        # Specifically: if `a` is released in `(i_first, j)` and `a` was defined BEFORE `i_first`, we only allow it if
+        # `a` is in `splice_needed_vals` AND `a` is on `first_state.stack` with `owned=True` (so rewinding to
+        # `first_state` leaves CPython owning `a`, and after `sp` we defer `Close`/`Release(a)`!).
+        first_stack_owned = {e.value for e in first_state.stack if e.owned}
+
+        for k in range(i_first + 1, j):
+            o = b.ops[k]
+            if o in kill_set:
+                continue
+
+            if isinstance(o, Close) or (isinstance(o, Release) and not o.observed):
+                rem_args: list[Value] = []
+                for a in o.args:
+                    if a in kill_set:
+                        continue
+                    if a in splice_needed_vals:
+                        if a not in inner_defs and a not in first_stack_owned:
+                            return False
+                        if isinstance(o, Close) or a in item_vals:
+                            defer_close.append(a)
+                        else:
+                            defer_release.append(a)
+                    elif a in inner_defs:
+                        rem_args.append(a)
+                    else:
+                        return False
+                if rem_args:
+                    if not isinstance(o, Close):
+                        return False
+                    for a in rem_args:
+                        if a in live_inner_owned:
+                            live_inner_owned.remove(a)
+                    kept_plan.append((o, None))
+                continue
+
+            if EscapeAnalysis._is_safe_splice_inner_op(o) and not any(a in kill_set for a in o.args):
+                if o.state is not None:
+                    if o.state.callee is not None or o.state.instr.handler != first_state.instr.handler:
+                        return False
+                    kept_plan.append((o, tuple(live_inner_owned)))
+                else:
+                    kept_plan.append((o, None))
+                inner_defs.add(o)
+                if o.rep is Rep.REF and not isinstance(o, (Const, Null, LoadLocal, BoxBool)):
+                    live_inner_owned.append(o)
+                continue
+
+            return False
+
+        if defer_release and post_rel_op is None:
+            return False
+
+        sp_kinds = tuple(pk for pk, _ in parts)
+        sp_args = [v for _, vs in parts for v in vs]
+        sp_state = EscapeAnalysis._rewound_state(first_state, live_inner_owned)
+        sp = ta.cast(Op, graph.add(TupleSplice(kinds=sp_kinds, args=sp_args, state=sp_state)))
+
+        kept_ops: list[Op] = []
+        for ko, snap in kept_plan:
+            if snap is not None:
+                ko.state = EscapeAnalysis._rewound_state(first_state, snap)
+            kept_ops.append(ko)
+
+        after_ops: list[Op] = []
+        for a in defer_close:
+            after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
+        if defer_release:
+            pr = check.not_none(post_rel_op)
+            after_ops.append(ta.cast(Op, graph.add(Release(
+                args=list(defer_release),
+                at=pr.at,
+                quiet=True,
+                state=check.not_none(pr.state).replaced({tc: sp}),
+            ))))
+
+        kill_post_idxs: set[int] = set()
+        for pk in post_rel_idxs:
+            po = b.ops[pk]
+            new_args = [a for a in po.args if a not in kill_set]
+            if new_args:
+                po.args = new_args
+            else:
+                kill_post_idxs.add(pk)
+
+        tail = [o for idx, o in enumerate(b.ops[j + 1:], start=j + 1) if idx not in kill_post_idxs]
+        b.ops[i_first:] = [*kept_ops, sp, *after_ops, *tail]
+        graph.replace({tc: sp})
         return True

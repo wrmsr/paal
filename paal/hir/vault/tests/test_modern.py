@@ -378,17 +378,24 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
         def apply_cfunc(fn, x):
             return fn(x)
 
-        def waves_kernel(arr, raw, s, d, flag):
+        def waves_kernel(arr, raw, ba, tup, s, d, flag):
             if flag:
                 return -999
             acc = 0.0
             for i in range(len(arr)):
                 acc += arr[i]
             bi = int.from_bytes(raw[1:3], 'big')
-            so = ord(s[0]) + ord(s[1])
+            ba[0] = (ba[1] + 3) & 0xff
+            bsl = ba[0:2]
+            ba_v = bsl[0] + (1 if any(bsl) else 0)
+            tup2 = (*tup[:1], 99, *tup[2:])
+            tup3 = tup2[:2] + tup[1:3]
+            tup_v = tup3[1] + len(tup3)
+            rep = s * 3
+            so = ord(s[0]) + ord(s[1]) + len(rep)
             dv = d['a'] + d.get('b', 0)
             tr = math.sin(acc) + math.cos(acc) + apply_cfunc(math.sin, 0.5)
-            return int(acc * 2.0) + bi + so + dv + int(tr * 100.0)
+            return int(acc * 2.0) + bi + ba_v + tup_v + so + dv + int(tr * 100.0)
     """)
 
     runner = textwrap.dedent("""
@@ -408,13 +415,15 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
         try:
             arr = array.array('d', [1.25, 2.5, 3.75, 4.0])
             raw = b'\\x00\\x01\\x02\\x03'
+            ba = bytearray(b'\\x01\\x02\\x03\\x04')
+            tup = (10, 20, 30, 40)
             d = {'a': 10, 'b': 20}
             rounds = 16 if phase == 'train' else 6
             res = None
             for _ in range(rounds):
-                res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+                res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, False)
                 assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
-            res = waves_mod.waves_kernel(arr, raw, 'AB', d, False)
+            res = waves_mod.waves_kernel(arr, raw, ba, tup, 'AB', d, False)
             md = paal.get_compiled_metadata(waves_mod.waves_kernel.__code__) or {}
             st = _rt.get_code_state(waves_mod.waves_kernel.__code__)
             print('JSON_RESULT:' + json.dumps({

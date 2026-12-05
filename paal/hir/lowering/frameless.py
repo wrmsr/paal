@@ -30,6 +30,8 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import has_cellvars
+from ...bytecode.codeattrs import has_freevars
 from ...cpy.layout import object_layout
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
@@ -45,6 +47,7 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Raise
 from ..ir.graphs import Return
+from ..ir.ops import AllocInstance
 from ..ir.ops import BoxBool
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import Call
@@ -79,6 +82,7 @@ from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -94,6 +98,7 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -138,6 +143,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     StoreListSlice,
     StoreArrayInt,
     StoreArrayDouble,
+    StoreByteArrayItem,
     ListAppend,
     ListExtend,
     ByteArrayExtend,
@@ -165,6 +171,41 @@ _FRAMELESS_BUILTINS: frozenset[str] = frozenset({
     'weakref_call',
     'len',
 })
+_FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
+    bool,
+    int,
+    float,
+    str,
+    bytes,
+    bytearray,
+    list,
+    tuple,
+    dict,
+    frozendict,
+    set,
+    frozenset,
+    type(None),
+)
+# Ops whose frameless cold exits pass `offset` / `pending_drop` / `pop_stack` or throw (cannot take the
+# `not state.callee.done` fast-abort branch in `emit_resume_exit`, so `ctor_inst`/`push_null`/`discard_result`
+# on `state.callee` remain disallowed on them).
+_NON_LEAF_ABORT_OPS: tuple[type[Op], ...] = (
+    Call,
+    CallKnown,
+    CallBound,
+    CallC,
+    CallBuiltin,
+    CallRecord,
+    AllocInstance,
+    WeakrefNew,
+    Release,
+)
+
+
+def _op_never_leaves(op: Op) -> bool:
+    """True for ops whose frameless lowering never leaves or consults `op.state`."""
+
+    return isinstance(op, StoreField) and op.fresh
 
 
 def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:
@@ -208,7 +249,17 @@ def is_frameless_op_allowed(
         )
 
     if isinstance(op, CallBuiltin):
-        return op.sure and not op.observed and op.kind in _FRAMELESS_BUILTINS
+        if not (op.sure and not op.observed):
+            return False
+        if op.kind in _FRAMELESS_BUILTINS:
+            return True
+        if op.kind in ('any', 'all') and len(op.args) >= 3 and op.args[2].type in (bytes, bytearray):
+            return True
+        if op.kind == 'bool1' and len(op.args) >= 3 and op.args[2].type in _FRAMELESS_BOOL_TYPES:
+            return True
+        if op.kind in ('tuple1', 'list1') and len(op.args) >= 3 and op.args[2].type in (tuple, list):
+            return True
+        return False
     if isinstance(op, CallC) and not op.pure:
         return False
     if isinstance(op, CallRecord) and not (op.pure and len(op.args) - 2 <= op.SCRATCH):
@@ -240,34 +291,44 @@ def is_frameless_op_allowed(
     return True
 
 
-def can_frameless(graph: Graph, code: types.CodeType) -> bool:
-    """Whether `graph`/`code` can safely emit a frameless register-passing entry alongside its normal entry."""
+def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[int, ...]]:
+    """
+    Check whether `graph`/`code` can emit a frameless entry.
+    Returns `(eligible, waiting_state_addrs)`: when `eligible` is False ONLY because one or more `CallKnown` /
+    `CallBound` callees do not yet have `state_frameless_status == 1`, `waiting_state_addrs` lists their
+    `state_addr`s so the engine can retier this caller once those callees gain frameless entries.
+    """
 
     if graph.observed:
-        return False
+        return False, ()
     flags = code.co_flags
     if flags & (_CO_GEN_FLAGS | _CO_VARARGS | _CO_VARKEYWORDS):
-        return False
+        return False, ()
     if (flags & (_CO_OPTIMIZED | _CO_NEWLOCALS)) != (_CO_OPTIMIZED | _CO_NEWLOCALS):
-        return False
-    if code.co_kwonlyargcount != 0 or code.co_cellvars:
-        return False
-    if not (0 <= code.co_argcount <= FRAMELESS_MAX_ARGS):
-        return False
+        return False, ()
+    if has_cellvars(code):
+        return False, ()
+    nparams = code.co_argcount + code.co_kwonlyargcount
+    if not (0 <= nparams <= FRAMELESS_MAX_ARGS):
+        return False, ()
     if code.co_nlocals > FRAMELESS_MAX_LOCALS:
-        return False
-    if code.co_exceptiontable:
-        return False
-    order = graph.reachable()
+        return False, ()
+    order = reachable_from(graph.entry)
     if len(order) > FRAMELESS_MAX_BLOCKS:
-        return False
+        return False, ()
+    rset = set(order)
+    for blk in order:
+        if blk.phis and any(p not in rset for p in blk.preds):
+            return False, ()
+
     self_code_addr = id(code)
     self_state_addr = _rt.code_state_addr(code)
+    waits: list[int] = []
     for blk in order:
         term = blk.term
         if isinstance(term, Dispatch):
             if term.resumes:
-                return False
+                return False, ()
 
         elif isinstance(term, ForIter):
             if (
@@ -278,12 +339,12 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
                         (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
                     )
             ):
-                return False
+                return False, ()
 
         elif not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
-            return False
+            return False, ()
 
-        states: list[FrameState] = []
+        states: list[tuple[Op | None, FrameState]] = []
         bailed_raise = False
         for op in blk.ops:
             if not is_frameless_op_allowed(
@@ -292,26 +353,69 @@ def can_frameless(graph: Graph, code: types.CodeType) -> bool:
                     self_state_addr=self_state_addr,
                     block=blk,
             ):
+                # Check if blocked SOLELY by a callee without a frameless entry yet.
+                if (
+                        isinstance(op, CallKnown) and
+                        is_frameless_op_allowed(op, self_code_addr=0, self_state_addr=0, block=blk) and
+                        op.code_addr != self_code_addr and op.state_addr
+                ):
+                    waits.append(op.state_addr)
+                    if op.state is not None:
+                        states.append((op, op.state))
+                    continue
+
+                if (
+                        isinstance(op, CallBound) and
+                        is_frameless_op_allowed(op, self_code_addr=0, self_state_addr=0, block=blk) and
+                        op.state_addr != self_state_addr and op.state_addr
+                ):
+                    waits.append(op.state_addr)
+                    if op.state is not None:
+                        states.append((op, op.state))
+                    continue
+
                 if isinstance(term, Raise) and op.state is not None:
-                    states.append(op.state)
+                    states.append((None, op.state))
                     bailed_raise = True
                     break
 
-                return False
+                return False, ()
 
-            if op.state is not None:
-                states.append(op.state)
+            if op.state is not None and not _op_never_leaves(op):
+                states.append((op, op.state))
 
         if not bailed_raise and isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
-            states.append(term.state)
+            states.append((None, term.state))
 
-        for st in states:
+        for src_op, st in states:
             if st.callee is not None:
-                for cf in st.callee.chain():
-                    if cf.ctor_inst is not None or cf.push_null or cf.discard_result:
-                        return False
+                # Pure leaf-leave ops with `not st.callee.done` always abort straight to `self` at `st.instr.offset`
+                # without pushing any callee frame (so `ctor_inst`/`push_null`/`discard_result` are never used).
+                leaf_abort_only = (
+                    not st.callee.done and
+                    src_op is not None and
+                    not isinstance(src_op, _NON_LEAF_ABORT_OPS)
+                )
+                if not leaf_abort_only:
+                    for cf in st.callee.chain():
+                        if cf.ctor_inst is not None or cf.push_null or cf.discard_result:
+                            return False, ()
 
-    return True
+    if waits:
+        return False, tuple(dict.fromkeys(waits))
+    return True, ()
+
+
+def can_frameless(graph: Graph, code: types.CodeType) -> bool:
+    """Whether `graph`/`code` can safely emit a frameless register-passing entry alongside its normal entry."""
+
+    return _check_frameless(graph, code)[0]
+
+
+def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...]:
+    """Callee `state_addr`s solely blocking `can_frameless(graph, code)`, or `()` if eligible or otherwise blocked."""
+
+    return _check_frameless(graph, code)[1]
 
 
 def reachable_from(start: Block) -> list[Block]:
@@ -375,7 +479,7 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
         return None
     if (flags & (_CO_OPTIMIZED | _CO_NEWLOCALS)) != (_CO_OPTIMIZED | _CO_NEWLOCALS):
         return None
-    if code.co_kwonlyargcount != 0 or code.co_cellvars or code.co_freevars:
+    if code.co_kwonlyargcount != 0 or has_cellvars(code) or has_freevars(code):
         return None
     if not (0 <= code.co_argcount <= FRAMELESS_MAX_ARGS):
         return None
@@ -413,7 +517,7 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
 
         start_i = 2 if blk is coro_start else 0
         for op in blk.ops[start_i:]:
-            if isinstance(op, _IMPURE_CORO_OPS):
+            if isinstance(op, _IMPURE_CORO_OPS) or (isinstance(op, CallC) and op.mutates):
                 return None
 
             if isinstance(op, Release) and not op.quiet:
@@ -447,7 +551,7 @@ class FramelessHelper:
         code = lowerer.code
         self.coro_start: Block | None = coro_start
         self.coro_sync: bool = coro_start is not None
-        self.argcount: int = code.co_argcount
+        self.argcount: int = code.co_argcount + code.co_kwonlyargcount
         self.self_code_addr: int = id(code)
         self.self_state_addr: int = _rt.code_state_addr(code)
         self.func: Temp = b.param('func')
@@ -502,7 +606,7 @@ class FramelessHelper:
                 elif isinstance(op, LoadStack):
                     stack_depths.add(lo.nlp + op.depth)
 
-                if (st := op.state) is not None:
+                if (st := op.state) is not None and not _op_never_leaves(op):
                     for idx, _ in st.pending:
                         written.add(idx)
                     max_slots = max(max_slots, lo.nlp + len(st.stack))

@@ -30,6 +30,7 @@ from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesSlice
 from ..ir.ops import BytesSliceToInt
@@ -67,6 +68,7 @@ from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import MakeBoundMethod
@@ -82,9 +84,13 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
+from ..ir.ops import TupleConcat
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
@@ -160,9 +166,15 @@ _NEVER_NONE_OPS = (
     MakeBoundMethod,
     IntToStr,
     StrConcat,
+    StrRepeat,
     StrSlice,
     BytesConcat,
     BytesSlice,
+    ByteArraySlice,
+    ListToTuple,
+    TupleConcat,
+    TupleSlice,
+    TupleSplice,
     VirtualTuple,
     VirtualEmptyDict,
     VirtualBoundMethod,

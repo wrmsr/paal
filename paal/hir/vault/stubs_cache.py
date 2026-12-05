@@ -299,11 +299,14 @@ def ensure_cached_entry_stubs(
         target: Target | None = None,
         read_only: bool = False,
         disable_hook: bool = False,
+        run_scratch: ta.Callable[..., ta.Any] | None = None,
 ) -> tuple[_entries.Stubs, bool]:
     """
     Populate `paal.hir.lowering.entries._STUBS` from disk cache if present (or build relocatable stubs and save to
     disk if missing). Returns `(stubs, from_disk_cache)`.
     Pass `disable_hook=True` when calling from an application thread while `paal.install()` is active.
+    When `run_scratch` is provided, a cache-miss build runs on the ephemeral scratch thread and returns encoded bytes
+    so temporary QBE/ASM allocations never fragment the clean coordinator heap.
     """
 
     tgt = target or get_native_target()
@@ -333,17 +336,25 @@ def ensure_cached_entry_stubs(
                 except (OSError, LoadError):
                     pass
 
-            # Cache miss: build relocatable stubs once, persist atomically, and install!
-            bundle = build_relocatable_stubs(helpers, tgt, epoch=store.epoch)
+            # Cache miss: build relocatable stubs once (on scratch if available), persist atomically, and install!
+            if run_scratch is not None:
+                def _build_encoded() -> bytes:
+                    return encode_stub_bundle(build_relocatable_stubs(helpers, tgt, epoch=store.epoch))
+
+                encoded_raw: bytes = run_scratch(_build_encoded)
+                bundle = decode_stub_bundle(encoded_raw)
+            else:
+                bundle = build_relocatable_stubs(helpers, tgt, epoch=store.epoch)
+                encoded_raw = encode_stub_bundle(bundle)
             st = materialize_stub_bundle(bundle, helpers, tgt, expected_epoch=store.epoch)
             _entries._STUBS.append(st)  # noqa: SLF001
             if not read_only:
                 try:
                     os.makedirs(store.epoch_dir, exist_ok=True)
                     tmp = f'{path}.tmp.{os.getpid()}.{threading.get_ident()}'
-                    with open(tmp, 'wb') as f:
-                        f.write(encode_stub_bundle(bundle))
-                        f.flush()
+                    with open(tmp, 'wb') as wf:
+                        wf.write(encoded_raw)
+                        wf.flush()
 
                     os.replace(tmp, path)
                 except OSError:

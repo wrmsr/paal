@@ -18,12 +18,15 @@ import io
 import math
 import opcode
 import re
+import struct
 import sys
 import types
 import typing as ta
 import weakref
 
 from ... import _rt
+from ...bytecode.codeattrs import has_cellvars
+from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.layout import object_layout
 from ...sites.caches import BuiltinCall
@@ -246,6 +249,47 @@ _BYTES_SEARCH: frozenset[object] = frozenset({
     bytes.endswith,
     bytes.find,
     bytes.rfind,
+    bytes.count,
+})
+_BYTEARRAY_BOOL_SEARCH: frozenset[object] = frozenset({
+    bytearray.startswith,
+    bytearray.endswith,
+})
+_BYTEARRAY_INT_SEARCH: frozenset[object] = frozenset({
+    bytearray.find,
+    bytearray.rfind,
+    bytearray.index,
+    bytearray.rindex,
+    bytearray.count,
+})
+_BYTEARRAY_SEARCH: frozenset[object] = _BYTEARRAY_BOOL_SEARCH | _BYTEARRAY_INT_SEARCH
+_STRUCT_PACK_ARG_TYPES: frozenset[type] = frozenset({int, float, bool, bytes, bytearray})
+_MATH_PURE_1_FLOAT: frozenset[object] = frozenset({
+    math.fabs,
+    math.sqrt,
+    math.log,
+    math.log2,
+    math.log10,
+    math.exp,
+    math.sin,
+    math.cos,
+    math.tan,
+})
+_MATH_PURE_1_BOOL: frozenset[object] = frozenset({
+    math.isnan,
+    math.isinf,
+    math.isfinite,
+})
+_MATH_PURE_1_INT: frozenset[object] = frozenset({
+    math.floor,
+    math.ceil,
+    math.trunc,
+})
+_MATH_PURE_2_FLOAT: frozenset[object] = frozenset({
+    math.atan2,
+    math.hypot,
+    math.copysign,
+    math.ldexp,
 })
 _DICT_ZERO_ARG: frozenset[object] = frozenset({
     dict.keys,
@@ -260,6 +304,7 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({
     re.Pattern.match,
     re.Pattern.search,
+    re.Pattern.fullmatch,
 })
 _RE_MATCH_POS: frozenset[object] = frozenset({
     re.Match.end,
@@ -315,6 +360,7 @@ _BYTES_BOOL_SEARCH: frozenset[object] = frozenset({
 _BYTES_INT_SEARCH: frozenset[object] = frozenset({
     bytes.find,
     bytes.rfind,
+    bytes.count,
 })
 
 
@@ -328,8 +374,8 @@ def _is_coro_sync_candidate(code: types.CodeType) -> bool:
     return (
         (code.co_flags & _CO_CORO_SYNC_MASK) == _CO_CORO_SYNC_WANT and
         code.co_kwonlyargcount == 0 and
-        not code.co_cellvars and
-        not code.co_freevars and
+        not has_cellvars(code) and
+        not has_freevars(code) and
         0 <= code.co_argcount <= 5 and
         len(code.co_code) >= 4 and
         code.co_code[0] == _OP_RETURN_GENERATOR and
@@ -470,14 +516,44 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
     if obj is io.BytesIO.getvalue:
         return (False, bytes) if n == 0 else None
 
+    if obj is io.BytesIO.read:
+        return (True, bytes) if n == 0 or (n == 1 and arg_types[0] in (int, _NONE_TYPE)) else None
+
+    if obj is io.BytesIO.tell:
+        return (False, int) if n == 0 else None
+
+    if obj is io.BytesIO.seek:
+        return (True, int) if n in (1, 2) and all(t is int for t in arg_types) else None
+
     if obj is io.BytesIO.write:
         return (True, int) if n == 1 and arg_types[0] in (bytes, bytearray) else None
 
     if obj is list.pop:
         return (True, None) if n == 0 or (n == 1 and arg_types[0] is int) else None
 
+    if obj is list.reverse:
+        return (True, _NONE_TYPE) if n == 0 else None
+
     if obj is list.copy:
         return (False, list) if n == 0 else None
+
+    if obj is bytearray.copy:
+        return (False, bytearray) if n == 0 else None
+
+    if obj is bytearray.clear:
+        return (True, _NONE_TYPE) if n == 0 else None
+
+    if obj is bytearray.append:
+        return (True, _NONE_TYPE) if n == 1 and arg_types[0] is int else None
+
+    if obj is bytearray.extend:
+        return (True, _NONE_TYPE) if n == 1 and arg_types[0] in (bytes, bytearray) else None
+
+    if obj is str.encode:
+        return (False, bytes) if n == 0 else None
+
+    if obj is bytes.decode:
+        return (False, str) if n == 0 else None
 
     if obj is set.copy:
         return (False, set) if n == 0 else None
@@ -532,16 +608,30 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
 
     if obj in _BYTES_SEARCH:
         rt = bool if obj in _BYTES_BOOL_SEARCH else int
-        if n == 1 and arg_types[0] is bytes:
+        first_ok = arg_types[0] in (bytes, int) if obj in _BYTES_INT_SEARCH else arg_types[0] is bytes
+        if n == 1 and first_ok:
             return (False, rt)
-        if n in (2, 3) and arg_types[0] is bytes and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
+        if n in (2, 3) and first_ok and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
             return (False, rt)
+        return None
+
+    if obj in _BYTEARRAY_SEARCH:
+        rt_ba = bool if obj in _BYTEARRAY_BOOL_SEARCH else int
+        first_ba_ok = (
+            arg_types[0] in (bytes, bytearray, int)
+            if obj in _BYTEARRAY_INT_SEARCH
+            else arg_types[0] in (bytes, bytearray)
+        )
+        if n == 1 and first_ba_ok:
+            return (False, rt_ba)
+        if n in (2, 3) and first_ba_ok and all(t in (int, _NONE_TYPE) for t in arg_types[1:]):
+            return (False, rt_ba)
         return None
 
     if obj in _RE_PATTERN_MATCH or (
             (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
             type(getattr(obj, '__self__', None)) is re.Pattern and
-            getattr(obj, '__name__', None) in ('match', 'search')
+            getattr(obj, '__name__', None) in ('match', 'search', 'fullmatch')
     ):
         if 1 <= n <= 3 and arg_types[0] is str and all(t is int for t in arg_types[1:]):
             return (False, None)
@@ -552,7 +642,70 @@ def _pure_c_info(obj: object, arg_types: tuple[type | None, ...]) -> tuple[bool,
         return (False, ret_t) if n == 0 or (n == 1 and arg_types[0] is int) else None
 
     if obj is re.Match.group:
-        return (False, None) if all(t is int for t in arg_types) else None
+        return (False, None) if all(t in (int, str) for t in arg_types) else None
+
+    if obj is re.Match.groups:
+        return (False, tuple) if n <= 1 else None
+
+    if obj is re.Match.groupdict:
+        return (False, dict) if n <= 1 else None
+
+    if obj is struct.calcsize:
+        return (False, int) if n == 1 and arg_types[0] in (str, bytes) else None
+
+    if obj is struct.pack:
+        if n >= 1 and arg_types[0] in (str, bytes) and all(t in _STRUCT_PACK_ARG_TYPES for t in arg_types[1:]):
+            return (False, bytes)
+        return None
+
+    if obj is struct.unpack:
+        return (False, tuple) if n == 2 and arg_types[0] in (str, bytes) and arg_types[1] in (bytes, bytearray) else None
+
+    if obj is struct.unpack_from:
+        if (
+                n in (2, 3) and arg_types[0] in (str, bytes) and arg_types[1] in (bytes, bytearray) and
+                (n == 2 or arg_types[2] is int)
+        ):
+            return (False, tuple)
+        return None
+
+    if obj is struct.Struct.pack or (
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is struct.Struct and
+            getattr(obj, '__name__', None) == 'pack'
+    ):
+        return (False, bytes) if all(t in _STRUCT_PACK_ARG_TYPES for t in arg_types) else None
+
+    if obj is struct.Struct.unpack or (
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is struct.Struct and
+            getattr(obj, '__name__', None) == 'unpack'
+    ):
+        return (False, tuple) if n == 1 and arg_types[0] in (bytes, bytearray) else None
+
+    if obj is struct.Struct.unpack_from or (
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is struct.Struct and
+            getattr(obj, '__name__', None) == 'unpack_from'
+    ):
+        if n in (1, 2) and arg_types[0] in (bytes, bytearray) and (n == 1 or arg_types[1] is int):
+            return (False, tuple)
+        return None
+
+    if obj in _MATH_PURE_1_FLOAT:
+        return (False, float) if n == 1 and arg_types[0] in (int, float) else None
+
+    if obj in _MATH_PURE_1_BOOL:
+        return (False, bool) if n == 1 and arg_types[0] in (int, float) else None
+
+    if obj in _MATH_PURE_1_INT:
+        return (False, int) if n == 1 and arg_types[0] in (int, float) else None
+
+    if obj in _MATH_PURE_2_FLOAT:
+        return (False, float) if n == 2 and all(t in (int, float) for t in arg_types) else None
+
+    if obj is math.frexp:
+        return (False, tuple) if n == 1 and arg_types[0] in (int, float) else None
 
     return None
 
@@ -1911,6 +2064,7 @@ class CallRules:
                     method=target.self_addr is None,
                     target=target,
                     pure=True,
+                    mutates=mutates,
                     ll_helper=ll_helper,
                     args=[e.value for e in window],
                     instr=instr,

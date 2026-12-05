@@ -12,6 +12,10 @@ import types
 import typing as ta
 
 from .. import _rt
+from ..bytecode.codeattrs import code_freevars
+from ..bytecode.codeattrs import code_varnames
+from ..bytecode.codeattrs import has_cellvars
+from ..bytecode.codeattrs import has_freevars
 from ..bytecode.decoding import DecodedCode
 from ..feedback import CALLEE_OPS
 from ..feedback import Readout
@@ -43,9 +47,12 @@ def _namedtuple_new(cls: type) -> types.FunctionType | None:
     code = fn.__code__
     if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
         return None  # (no *args / **kwargs, keyword-only or positional-only parameters)
-    if code.co_names != ('_tuple_new',) or code.co_cellvars or code.co_freevars or code.co_nlocals != code.co_argcount:
+    if (
+            code.co_names != ('_tuple_new',) or has_cellvars(code) or has_freevars(code) or
+            code.co_nlocals != code.co_argcount
+    ):
         return None
-    params = code.co_varnames[:code.co_argcount]
+    params = code_varnames(code)[:code.co_argcount]
     want = ['RESUME', 'LOAD_GLOBAL', *(['LOAD_FAST'] * len(params)), 'BUILD_TUPLE', 'CALL', 'RETURN_VALUE']
     seen: list[str] = []
     loaded: list[str] = []
@@ -102,10 +109,11 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
     code = fn.__code__
     if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
         return None
-    if code.co_freevars or code.co_cellvars or code.co_nlocals != code.co_argcount + 1 or code.co_argcount < 2:
+    if has_freevars(code) or has_cellvars(code) or code.co_nlocals != code.co_argcount + 1 or code.co_argcount < 2:
         return None
-    params = list(code.co_varnames[:code.co_argcount])
-    held = code.co_varnames[code.co_argcount]
+    varnames = code_varnames(code)
+    params = list(varnames[:code.co_argcount])
+    held = varnames[code.co_argcount]
     self_name, args = params[0], params[1:]
     ins = [i for i in dis.get_instructions(code) if i.opname not in ('RESUME', 'NOP')]
     loads = ('LOAD_FAST', 'LOAD_FAST_BORROW')
@@ -164,7 +172,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     code = fn.__code__
     if code.co_flags & 0x0C or code.co_kwonlyargcount or code.co_posonlyargcount or fn.__kwdefaults__:
         return None
-    params = list(code.co_varnames[:code.co_argcount])
+    params = list(code_varnames(code)[:code.co_argcount])
     if len(params) < 1 or code.co_nlocals != code.co_argcount:
         return None
     ins = [i for i in dis.get_instructions(code) if i.opname not in ('COPY_FREE_VARS', 'RESUME', 'NOP')]
@@ -248,13 +256,13 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     cell = None
     is_setattr = False
     if frozen == 'object':
-        cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
+        cells = dict(zip(code_freevars(code), fn.__closure__ or ()))
         cell = cells.get('__dataclass_builtins_object__')
         if cell is None or cell.cell_contents is not object:
             return None
 
     elif frozen == 'setattr':
-        cells = dict(zip(code.co_freevars, fn.__closure__ or ()))
+        cells = dict(zip(code_freevars(code), fn.__closure__ or ()))
         cell = cells.get(setattr_cell_name or '')
         try:
             held = cell.cell_contents if cell is not None else None
@@ -265,7 +273,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
             return None
         is_setattr = True
 
-    elif code.co_freevars:
+    elif has_freevars(code):
         return None
 
     return fn, stores, cell, is_setattr

@@ -37,10 +37,13 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_cellvars
+from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.consumers import consuming_call_across
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
+from ...clean import is_scratch_thread
 from ...cpy.layout import object_layout
 from ...opinfo.intrinsics import BuildContainer
 from ...sites.handlers import HandlerLandingInfo
@@ -72,6 +75,7 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesSlice
@@ -117,6 +121,7 @@ from ..ir.ops import Length
 from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
 from ..ir.ops import ListSliceStep
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadStack
@@ -133,9 +138,12 @@ from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
+from ..ir.ops import TupleSlice
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
@@ -288,6 +296,7 @@ _NO_PYTHON = frozenset({
 })
 
 _STOPITERATION_ERROR = 3  # (pycore_intrinsics.h: INTRINSIC_STOPITERATION_ERROR)
+_LIST_TO_TUPLE = 6  # (pycore_intrinsics.h: INTRINSIC_LIST_TO_TUPLE)
 
 _ZERO = 0.0  # (a float object to read a number that means nothing out of)
 
@@ -926,6 +935,14 @@ class Lifter(Lifting):
 
     def pin(self, obj: object) -> None:
         self._graph.pins.append(obj)
+
+    def pin_synth_tuple(self, tup: tuple[ta.Any, ...]) -> None:
+        if is_scratch_thread():
+            for item in tup:
+                self._graph.pins.append(item)
+            self._graph.synth_tuples.add(id(tup))
+        else:
+            self._graph.pins.append(tup)
 
     def can_call_out(self, instr: DecodedInstr) -> bool:
         ctx = self._inline
@@ -2368,6 +2385,30 @@ class Lifter(Lifting):
             self._as_itself(instr)
             return
 
+        elif (
+                instr.oparg in (5, 18) and not self._observed and
+                ((lt is str and rt is int) or (lt is int and rt is str))
+        ):
+            str_e, n_e = (left, right) if lt is str else (right, left)
+            if (
+                    str_e.value.rep is Rep.REF and str_e.local is None and
+                    not isinstance(str_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ):
+                ver = _rt.type_version(str)
+                if self._type_of(str_e) is str or ver:
+                    if self._type_of(str_e) is not str:
+                        self._guard_type(str_e.value, str, ver, state)
+                    n_val = self._int_of(n_e, state)
+                    res_sr = self._emit(StrRepeat(args=[str_e.value, n_val], state=state))
+                    del st.stack[-2:]
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(res_sr, owned=True))
+                    return
+
+            self._as_itself(instr)
+            return
+
         elif {lt, rt} <= {int, float} and (float in (lt, rt) or op == 'div'):
             exact_div = op == 'div' and lt is int and rt is int
             result = self._emit(FloatBinary(
@@ -2394,6 +2435,16 @@ class Lifter(Lifting):
             self._release_number(left)
             self._release_number(right)
             st.stack.append(Entry(res, owned=True))
+            return
+
+        elif op == 'add' and lt is tuple and rt is tuple and not self._observed and \
+                self._exact_pair(left, right, tuple, state):
+            res_tc = self._emit(TupleConcat(args=[left.value, right.value], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(res_tc, owned=True))
+            to_rel = [e.value for e in (left, right) if e.owned and e.value.rep is Rep.REF]
+            if to_rel:
+                self._release(instr, to_rel)
             return
 
         elif (
@@ -2505,7 +2556,7 @@ class Lifter(Lifting):
 
         profiled = self._profile.operand_types(instr.offset) or (None, None, None)
         cls = self._guess(container, profiled[0])
-        if cls not in (str, list, bytes):
+        if cls not in (str, list, bytes, bytearray, tuple):
             return False
         start_none = isinstance(start.value, Const) and start.value.obj is None
         stop_none = isinstance(stop.value, Const) and stop.value.obj is None
@@ -2531,6 +2582,16 @@ class Lifter(Lifting):
             stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
             none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
             res = self._emit(BytesSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
+        elif cls is bytearray:
+            stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+            none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+            res = self._emit(ByteArraySlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
+        elif cls is tuple:
+            stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
+            none_mask = (1 if start_none else 0) | (2 if stop_none else 0)
+            res = self._emit(TupleSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
 
         else:
             stop_v = self._emit(ConstInt(value=0)) if stop_none else self._int_of(stop, state)
@@ -3236,7 +3297,7 @@ class Lifter(Lifting):
                         (co.co_flags & 0x2AF) == 0x23 and  # CO_OPTIMIZED | CO_NEWLOCALS | CO_GENERATOR
                         co.co_argcount == 1 and
                         co.co_kwonlyargcount == 0 and
-                        not co.co_cellvars and
+                        not has_cellvars(co) and
                         len(co.co_code) >= 4
                 ):
                     self._local_genexprs[fn_val] = (co, None)
@@ -3266,8 +3327,37 @@ class Lifter(Lifting):
         elif name == 'CONVERT_VALUE' and arg == 1 and (self._format_str_noop(instr) or self._format_int(instr)):
             pass
 
+        elif name == 'CALL_INTRINSIC_1' and arg == _LIST_TO_TUPLE and self._list_to_tuple(instr):
+            pass
+
         else:
             self._as_itself(instr)
+
+    def _list_to_tuple(self, instr: DecodedInstr) -> bool:
+        """CALL_INTRINSIC_1 6 (INTRINSIC_LIST_TO_TUPLE): exact `list` -> `ListToTuple`."""
+
+        st = self._state
+        if self._observed or not st.stack:
+            return False
+        top = st.stack[-1]
+        v = top.value
+        if (
+                v.rep is not Rep.REF or top.local is not None or
+                isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
+            return False
+        state = self._frame_state(instr)
+        if self._type_of(top) is not list:
+            ver = _rt.type_version(list)
+            if not ver:
+                return False
+            self._guard_type(v, list, ver, state)
+        res = self._emit(ListToTuple(args=[v], state=state))
+        st.stack.pop()
+        st.stack.append(Entry(res, owned=True))
+        if top.owned:
+            self._release(instr, [v])
+        return True
 
     def _unary_negative(self, instr: DecodedInstr) -> bool:
         st = self._state
@@ -3522,17 +3612,30 @@ class Lifter(Lifting):
                             return True
 
         if opname in ('BUILD_TUPLE', 'BUILD_LIST') and n <= 8 and len(st.stack) >= n:
+            want_bl_state = False
+            if opname == 'BUILD_LIST' and not self._observed and self._inline is None:
+                site = self._site(instr)
+                if site is not None and any(
+                        bi.opinfo.name == 'CALL_INTRINSIC_1' and bi.oparg == _LIST_TO_TUPLE
+                        for bi in site[0].instrs[site[1] + 1:]
+                ):
+                    want_bl_state = True
+
             if n == 0:
-                made = self._emit(BuildList(args=[], owned=()))
+                bl_state = self._frame_state(instr) if want_bl_state else None
+                made = self._emit(BuildList(args=[], owned=(), state=bl_state))
                 st.stack.append(Entry(made, owned=True))
                 return True
 
             taken = [self._boxed(e) for e in st.stack[len(st.stack) - n:]]
+            st.stack[len(st.stack) - n:] = taken
+            bl_state = self._frame_state(instr) if want_bl_state else None
             del st.stack[len(st.stack) - n:]
             op_cls = BuildTuple if opname == 'BUILD_TUPLE' else BuildList
             made = self._emit(op_cls(
                 args=[e.value for e in taken],
                 owned=tuple(e.owned for e in taken),
+                state=bl_state,
             ))
             st.stack.append(Entry(made, owned=True))
             return True
@@ -3668,7 +3771,7 @@ class Lifter(Lifting):
         """
 
         code = self._code
-        at = instr.oparg - (code.co_nlocals + len(code.co_cellvars))
+        at = instr.oparg - (code.co_nlocals + len(code_cellvars(code)))
         if body.local_cells is not None:
             if not 0 <= at < len(body.local_cells):
                 return False

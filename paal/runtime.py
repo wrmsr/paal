@@ -338,6 +338,7 @@ class JitRuntime:
         _WORKER_TLS.stage = stage
         try:
             while not stop.is_set():
+                taken: ta.Any = None
                 request: CompileRequest | None = None
                 is_tier_up = False
                 try:
@@ -393,7 +394,7 @@ class JitRuntime:
                             _rt.finish_compile_request(code)
                         except Exception:  # noqa: BLE001, S110
                             pass
-                    del request, code  # (an idle compile thread holds no code object)
+                    del taken, request, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
                         if self._busy == 0:

@@ -182,7 +182,9 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyUnicode_Join': (ptr, (ptr, ptr)),
     '_PyUnicode_JoinArray': (ptr, (ptr, ptr, i64)),
     'PyUnicode_JoinArray': (ptr, (ptr, ptr, i64)),
+    'PyByteArray_FromStringAndSize': (ptr, (ptr, i64)),
     'PyByteArray_Resize': (i32, (ptr, i64)),
+    'PySequence_Repeat': (ptr, (ptr, i64)),
     # Tuples, Lists, Dicts, Sets, Slices
     'PyTuple_New': (ptr, (i64,)),
     'PyTuple_GetSlice': (ptr, (ptr, i64, i64)),

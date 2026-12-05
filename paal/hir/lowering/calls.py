@@ -39,6 +39,7 @@ from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.values import Value
 from .entries import CALL_BOUND
 from .entries import CALL_FOUND
 from .entries import CALL_KNOWN
@@ -79,7 +80,7 @@ _NO_VERSION = 1 << 40
 def _remembered(
         e: Emitter,
         obj: MirValue,
-        cls: MirValue,
+        cls_val: Value,
         cached: bool,
         abc_cached: bool,
         exact_types: tuple[type, ...],
@@ -122,6 +123,7 @@ def _remembered(
         b.store(1, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(asked)
+        cls = e.obj(cls_val)
         return check.not_none(b.call(
             e.helper('ll_isinstance_abc_site'),
             [(Ty.L, obj), (Ty.L, cls), (Ty.L, at), (Ty.L, b.copy(counter_addr))],
@@ -165,9 +167,11 @@ def _remembered(
         b.store(1, e.meet_w, ty=Ty.W)
         b.jmp(done)
         b.block(asked)
+        cls = e.obj(cls_val)
         return check.not_none(b.call(
             e.helper('paal_isinstance_site4'), [(Ty.L, obj), (Ty.L, cls), (Ty.L, at)], ty=Ty.W))
 
+    cls = e.obj(cls_val)
     b.jnz(b.cmp('ceql', tp, cls, ty=Ty.W), yes, asked)
     b.block(yes)
     b.store(1, e.meet_w, ty=Ty.W)
@@ -186,9 +190,9 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     # and may raise: called with the frame in order, on a path of its own.
     b = e.b
     state = check.not_none(op.state)
-    obj, cls = e.obj(op.args[0]), e.obj(op.args[1])
+    obj = e.obj(op.args[0])
     known, full, done = e.cont(), e.cont(cold=True), e.cont()
-    remembered = _remembered(e, obj, cls, op.cached, op.abc_cached, op.exact_types, done)
+    remembered = _remembered(e, obj, op.args[1], op.cached, op.abc_cached, op.exact_types, done)
     b.jnz(b.cmp('csltw', remembered, 0, ty=Ty.W), full, known)
     b.block(known)
     b.store(remembered, e.meet_w, ty=Ty.W)
@@ -201,6 +205,7 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
     else:
         made = e.call_out_aside(op.instr, state)
         check.state(not made)  # (the lifter made every stack entry an object before this instruction)
+        cls = e.obj(op.args[1])
         answer = check.not_none(b.call(e.helper('paal_isinstance'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
         answered = e.cont(cold=True)
         b.jnz(b.cmp('csltw', answer, 0, ty=Ty.W), e.raised(op.instr, state), answered)
@@ -217,9 +222,9 @@ def _is_instance(e: Emitter, op: IsInstance) -> MirValue | None:
 def _is_instance_known(e: Emitter, op: IsInstanceKnown) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
-    obj, cls = e.obj(op.args[0]), e.obj(op.args[1])
+    obj = e.obj(op.args[0])
     done = e.cont()
-    remembered = _remembered(e, obj, cls, op.cached, op.abc_cached, op.exact_types, done)
+    remembered = _remembered(e, obj, op.args[1], op.cached, op.abc_cached, op.exact_types, done)
     e.must(b.cmp('csgew', remembered, 0, ty=Ty.W), state)  # (not known: the interpreter's to find out)
     b.store(remembered, e.meet_w, ty=Ty.W)
     b.jmp(done)

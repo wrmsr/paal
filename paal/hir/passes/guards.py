@@ -38,6 +38,8 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArrayItem
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesEqual
 from ..ir.ops import BytesItem
@@ -110,6 +112,7 @@ from ..ir.ops import ListRepeat
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import ListSlice
 from ..ir.ops import ListSliceStep
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -133,6 +136,7 @@ from ..ir.ops import SetFuncAttr
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -141,12 +145,16 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -226,8 +234,16 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StrConcat,
     StrEqual,
     StrOrdItem,
+    StrRepeat,
     StrSlice,
+    TupleConcat,
+    TupleSlice,
+    TupleSplice,
+    ListToTuple,
     ByteArrayExtend,
+    ByteArrayItem,
+    ByteArraySlice,
+    StoreByteArrayItem,
     BytesConcat,
     BytesEqual,
     BytesSlice,
@@ -385,11 +401,17 @@ _DEFINITELY_NON_NULL = (
     LoadField,
     IntToStr,
     StrConcat,
+    StrRepeat,
     BytesConcat,
     BytesSlice,
+    ByteArraySlice,
     ListSlice,
     ListRepeat,
+    ListToTuple,
     StrSlice,
+    TupleSlice,
+    TupleConcat,
+    TupleSplice,
     IntBitop,
     IntArithObj,
     IntUnary,
@@ -425,7 +447,7 @@ def is_non_clobbering(op: Op) -> bool:
         return True
     if isinstance(op, (CallC, CallRecord)) and op.pure:
         return True
-    return isinstance(op, StoreField) and op.keeps
+    return isinstance(op, StoreField) and (op.keeps or op.fresh)
 
 
 _is_non_clobbering = is_non_clobbering
@@ -552,12 +574,18 @@ class EliminateGuards(Pass):
                         if kt in (str, int):
                             op.key_type = kt
 
-                elif isinstance(op, Contains) and op.kind is dict:
+                elif isinstance(op, Contains) and op.kind in (dict, frozendict):
                     if op.key_type is None:
                         karg = _strip_dup(op.args[0])
                         kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
                         if kt in (str, int):
                             op.key_type = kt
+
+                elif isinstance(op, Ord) and op.kind is None:
+                    oarg = _strip_dup(op.args[0])
+                    ot = oarg.type if oarg.type in (str, bytes) else seen_imm_cls.get(oarg)
+                    if ot in (str, bytes):
+                        op.kind = ot
 
                 kept.append(op)
 
@@ -697,7 +725,7 @@ class EliminateGuards(Pass):
                         off = op.offset
                         stale = [
                             fk for fk in facts
-                            if (fk[0] == 'fieldis' and fk[2] == off) or (op.slot and fk[0] == 'cell')
+                            if (fk[0] == 'fieldis' and fk[2] == off) or (op.slot and not op.fresh and fk[0] == 'cell')
                         ]
                         for fk in stale:
                             facts.discard(fk)

@@ -581,6 +581,16 @@ def unsupported_try(x):
         return -1
 
 
+def isinst_work(vals):
+    s = 0
+    for x in vals:
+        if isinstance(x, (int, float)):
+            s += 1
+        elif isinstance(x, (A, B)):
+            s += 2
+    return s
+
+
 def run_workload():
     global G
     pts = [Point(i, i + 1) for i in range(20)]
@@ -590,6 +600,7 @@ def run_workload():
     s1, s2 = Slotted(3, 4), Slotted(5, 6)
     dyns = [Dyn(i) for i in range(10)]
     objs = [A(), B()] * 5
+    mixed = [1, 2.5, A(), B(), 'z', C()]
     adder = make_adder(7)
     pat = re.compile(r'\d+')
     sa, sb = list(range(15)), set(range(10, 25))
@@ -618,6 +629,7 @@ def run_workload():
             json_work({'a': 1, 'b': [2, 3]})
             unsupported_try(2)
             unsupported_try(0)
+            isinst_work(mixed)
         while not prt._RUNTIME.is_idle():
             time.sleep(0.01)
 
@@ -626,20 +638,33 @@ run_workload()
 while not prt._RUNTIME.is_idle():
     time.sleep(0.01)
 
-# Phase 1: stamp `ob_tid = segment->thread_id` while `paal-scratch` is still live.
+# Phase 1: stamp `ob_tid = segment->thread_id` while `paal-scratch` is still live (both tracked GC objects AND
+# untracked GC-heap objects like atomic `tuple`/`frozenset` reachable 1-hop or via `co_varnames` / `md['pins']`).
 assert scratch_tids, 'no scratch thread tid captured'
 gc.collect()
+HAVE_GC = 1 << 14
 suspects = {id(o) for o in gc.get_objects() if ob_tid(o) in scratch_tids}
+untracked_suspects = {}
+for parent in gc.get_objects():
+    for o in gc.get_referents(parent):
+        if (type(o).__flags__ & HAVE_GC) and not gc.is_tracked(o) and ob_tid(o) in scratch_tids:
+            untracked_suspects[id(o)] = (type(o).__qualname__, repr(o)[:80])
+for co in prt._RUNTIME.compiled_codes():
+    md = prt._RUNTIME.get_compiled_metadata(co) or {}
+    for p in (md.get('pins') or ()):
+        if (type(p).__flags__ & HAVE_GC) and ob_tid(p) in scratch_tids:
+            untracked_suspects[id(p)] = (f'pin:{type(p).__qualname__}', repr(p)[:80])
 
 # Phase 2: restore normal idle retirement and verify `paal-scratch` retires on its own when idle.
 prt._SCRATCH_IDLE_RETIRE = saved_retire
 deadline = time.monotonic() + 5.0
 while time.monotonic() < deadline:
-    if not any(t.name.startswith('paal-scratch') and t.is_alive() for t in threading.enumerate()):
+    if not any(r.alive for r in prt._RUNTIME._runners):
         break
     time.sleep(0.02)
 
-live_scratch_after_idle = [t.name for t in threading.enumerate() if t.name.startswith('paal-scratch') and t.is_alive()]
+live_scratch_after_idle = [r._name for r in prt._RUNTIME._runners if r.alive]
+threading_scratch = [t.name for t in threading.enumerate() if t.name.startswith('paal-scratch')]
 
 # Phase 3: collect twice; any surviving object from `suspects` now sits in an abandoned segment (`ob_tid == 0`).
 gc.collect()
@@ -653,6 +678,14 @@ for o in gc.get_objects():
             'repr': repr(o)[:120],
             'referrers': [(type(r).__name__, repr(r)[:80]) for r in refs[:3]],
         })
+untracked_leaks = []
+seen_u = set()
+for parent in gc.get_objects():
+    for o in gc.get_referents(parent):
+        oid = id(o)
+        if oid in untracked_suspects and oid not in seen_u and ob_tid(o) == 0:
+            seen_u.add(oid)
+            untracked_leaks.append({'info': untracked_suspects[oid], 'parent': type(parent).__name__})
 
 out = {
     'mode': mode,
@@ -663,7 +696,9 @@ out = {
     'fl_hits': fl_hits[:10],
     'leak_count': len(leaks),
     'leaks': leaks[:15],
+    'untracked_leaks': untracked_leaks[:15],
     'live_scratch_after_idle': live_scratch_after_idle,
+    'threading_scratch': threading_scratch,
 }
 paal.shutdown()
 if tmpdir is not None:
@@ -691,4 +726,8 @@ def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -
         assert out['saved'] >= 1, out
     assert out['fl_hits'] == [], f'cross-thread freelist contamination on paal-jit: {out["fl_hits"]}'
     assert out['leak_count'] == 0, f'GC-heap objects leaked in paal-scratch segments: {out["leaks"]}'
+    assert out['untracked_leaks'] == [], (
+        f'untracked GC-heap objects leaked in paal-scratch segments: {out["untracked_leaks"]}'
+    )
     assert out['live_scratch_after_idle'] == [], f'paal-scratch did not retire when idle: {out}'
+    assert out['threading_scratch'] == [], f'paal-scratch should not spawn threading.Thread: {out}'

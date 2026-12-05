@@ -760,12 +760,21 @@ class FloatAbs(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 class Ord(Op):
-    """Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss."""
+    """
+    Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss. `kind`: which
+    of the two `args[0]` is exactly, where the graph has it (a guard before, how the value was made) - the code then
+    does not look. It stands on that guard as a guard taken out for being a repeat stands on the first: by coming
+    after it. No pass moves an `Ord` (hoisting names the instructions it moves); one that would has `kind` to drop.
+    """
 
+    kind: type | None = None
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
+
+    def attrs(self) -> str:
+        return self.kind.__name__ if self.kind is not None else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1289,6 +1298,123 @@ class BytesItem(Op):
 
     ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class ByteArrayItem(Op):
+    """
+    `args[0][args[1]]` for exact `bytearray` and a machine int: free-threaded inline byte load returning `0..255`
+    as an unboxed machine int, or leaves through `state` on out-of-bounds.
+    """
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class StoreByteArrayItem(Op):
+    """
+    `args[0][args[1]] = args[2]` for exact `bytearray`, machine int index, and machine int byte value `0..255`:
+    free-threaded inline byte store, or leaves through `state` on out-of-bounds or out-of-range byte value.
+    """
+
+    rep: Rep | None = None
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class ByteArraySlice(Op):
+    """
+    `args[0][args[1]:args[2]]` for exact `bytearray` and machine ints (`none_mask`: bit 0 = start is None,
+    bit 1 = stop is None). Leaves through `state` on OOM/unavailable layout.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = bytearray
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class StrRepeat(Op):
+    """`args[0] * args[1]` for exact `str` and machine int `n`; leaves through `state` on OverflowError/OOM."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = str
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class TupleSlice(Op):
+    """
+    `args[0][args[1]:args[2]]` for exact `tuple` and machine ints (`none_mask`: bit 0 = start is None,
+    bit 1 = stop is None). Leaves through `state` on OOM.
+    """
+
+    none_mask: int = 0
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    ARG_REPS = (Rep.REF, Rep.INT, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'mask={self.none_mask}' if self.none_mask else ''
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class TupleConcat(Op):
+    """`args[0] + args[1]` for two exact `tuple`s; leaves through `state` on OverflowError/OOM."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class ListToTuple(Op):
+    """`INTRINSIC_LIST_TO_TUPLE` (`CALL_INTRINSIC_1 6`) for exact `list`; leaves through `state` on OOM."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class TupleSplice(Op):
+    """
+    Single-allocation tuple builder fusing `(*t[:i], v, *t[i+1:])`, `(*t, x)`, `t[:i] + t[i+1:]`, etc.
+    Each entry in `kinds` (1..8 parts) encodes one part:
+      - `-1`: single item (`args` consumes 1 `Rep.REF`)
+      - `-2`: whole exact `tuple` (`args` consumes 1 `Rep.REF`)
+      - `0..3`: exact `tuple` slice with `none_mask=kind` (`args` consumes `(Rep.REF, Rep.INT, Rep.INT)`)
+    Borrows all arguments; leaves through `state` on OverflowError/OOM.
+    """
+
+    kinds: tuple[int, ...] = ()
+    rep: Rep | None = Rep.REF
+    type: type | None = tuple
+
+    LEAVES = True
+    SCRATCH = 32  # up to 8 parts * 4 qwords
+
+    def attrs(self) -> str:
+        return f'kinds={list(self.kinds)}'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1824,6 +1950,7 @@ class CallC(Call):
     method: bool
     target: CTarget | None = None
     pure: bool = False
+    mutates: bool = False
     ll_helper: str | None = None
 
     MEETS = True

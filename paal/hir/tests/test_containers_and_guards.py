@@ -9,6 +9,7 @@ import typing as ta
 
 import pytest
 
+from ... import api as paal_api
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -820,3 +821,370 @@ def test_contains_set_empty_fastpath_and_ft_lockfree_dict_reads() -> None:
         for t in threads:
             t.join(timeout=30.0)
         assert not errors, errors
+
+
+def test_bytearray_ops_and_ft_concurrency() -> None:
+    """
+    Free-threaded `ByteArrayItem`, `StoreByteArrayItem` (int & bool), `ByteArraySlice` (dynamic & const slice),
+    and `any`/`all` on `bytes`/`bytearray`, including frameless eligibility and 4-thread concurrent mutation.
+    """
+
+    class _MyBA(bytearray):
+        def __getitem__(self, i: int) -> int:  # type: ignore[override]
+            return super().__getitem__(i) + 100
+
+    class _MyBytes(bytes):
+        pass
+
+    def read_ba(ba: bytearray, i: int) -> int:
+        return ba[i]
+
+    def write_ba_int(ba: bytearray, i: int, v: int) -> None:
+        ba[i] = v
+
+    def write_ba_bool(ba: bytearray, i: int, flag: bool) -> None:
+        ba[i] = flag
+
+    def slice_ba_dyn(ba: bytearray, a: int, b: int) -> bytearray:
+        return ba[a:b]
+
+    def slice_ba_const(ba: bytearray) -> tuple[bytearray, bytearray, bytearray, bytearray]:
+        return ba[1:4], ba[:2], ba[3:], ba[:]
+
+    def any_all_raw(ba: bytearray, bs: bytes) -> tuple[bool, bool, bool, bool]:
+        return any(ba), all(ba), any(bs), all(bs)
+
+    with hir_session(direct_entries=True):
+        buf = bytearray(b'\x00\x05\x0a\x14\xff')
+        drive(read_ba, [(buf, 0), (buf, -1), (buf, 2)])
+        gr = graph_of(read_ba)
+        assert 'ByteArrayItem' in gr, gr
+        assert read_ba(buf, 0) == 0
+        assert read_ba(buf, -1) == 255
+        assert read_ba(buf, -5) == 0
+        with pytest.raises(IndexError):
+            read_ba(buf, 5)
+        with pytest.raises(IndexError):
+            read_ba(buf, -6)
+        assert read_ba(_MyBA(b'\x01\x02'), 1) == 102
+        md_r = paal_api.get_compiled_metadata(read_ba.__code__) or {}
+        assert md_r.get('frameless_offset') is not None, md_r
+
+        drive(write_ba_int, [(buf, 0, 7), (buf, -1, 200)])
+        gw = graph_of(write_ba_int)
+        assert 'StoreByteArrayItem' in gw, gw
+        write_ba_int(buf, 1, 42)
+        write_ba_int(buf, -2, 99)
+        assert list(buf) == [7, 42, 10, 99, 200]
+        with pytest.raises(IndexError):
+            write_ba_int(buf, 5, 1)
+        with pytest.raises(ValueError, match='range'):
+            write_ba_int(buf, 0, 256)
+        with pytest.raises(ValueError, match='range'):
+            write_ba_int(buf, 0, -1)
+        md_w = paal_api.get_compiled_metadata(write_ba_int.__code__) or {}
+        assert md_w.get('frameless_offset') is not None, md_w
+
+        drive(write_ba_bool, [(buf, 0, True), (buf, 1, False)])
+        gwb = graph_of(write_ba_bool)
+        assert 'StoreByteArrayItem' in gwb, gwb
+        write_ba_bool(buf, 0, True)
+        write_ba_bool(buf, 1, False)
+        assert (buf[0], buf[1]) == (1, 0)
+
+        src = bytearray(b'abcdef')
+        drive(slice_ba_dyn, [(src, 1, 4), (src, 0, 6)])
+        gsd = graph_of(slice_ba_dyn)
+        assert 'ByteArraySlice' in gsd, gsd
+        sub = slice_ba_dyn(src, 1, 4)
+        assert type(sub) is bytearray and sub == bytearray(b'bcd')
+        sub[0] = 90
+        assert src == bytearray(b'abcdef')
+        assert slice_ba_dyn(src, -3, -1) == bytearray(b'de')
+        assert slice_ba_dyn(src, 4, 2) == bytearray()
+        assert slice_ba_dyn(src, -100, 100) == bytearray(b'abcdef')
+
+        drive(slice_ba_const, [(src,)])
+        gsc = graph_of(slice_ba_const)
+        assert 'ByteArraySlice' in gsc, gsc
+        assert slice_ba_const(src) == (
+            bytearray(b'bcd'),
+            bytearray(b'ab'),
+            bytearray(b'def'),
+            bytearray(b'abcdef'),
+        )
+
+        drive(any_all_raw, [(bytearray(b'\x00\x01'), b'\x01\x02'), (bytearray(b'\x00\x00'), b'\x00\x00')])
+        assert any_all_raw(bytearray(), b'') == (False, True, False, True)
+        assert any_all_raw(bytearray(b'\x00\x00\x00'), b'\x00\x00') == (False, False, False, False)
+        assert any_all_raw(bytearray(b'\x00\x01\x00'), b'\x00\x05') == (True, False, True, False)
+        assert any_all_raw(bytearray(b'\x01\xff'), b'\x01\xff') == (True, True, True, True)
+        assert any_all_raw(_MyBA(b'\x00\x01'), _MyBytes(b'\x01\x02')) == (True, False, True, True)
+
+        # Free-threaded 4-thread concurrency: thread-unique fast path + aliased mutex_trylock + contended resize.
+        def unique_roundtrip(n: int) -> int:
+            ba = bytearray(n)
+            for i in range(n):
+                ba[i] = (i * 7 + 3) & 0xff
+            tot = 0
+            for i in range(n):
+                tot += ba[i]
+            return tot
+
+        def shared_rw(ba: bytearray, n: int) -> int:
+            tot = 0
+            for i in range(n):
+                ba[i] = i & 0xff
+                tot += ba[i]
+            return tot
+
+        drive(unique_roundtrip, [(16,), (32,)])
+        drive(shared_rw, [(bytearray(16), 16)])
+
+        shared_ba = bytearray(64)
+        errors: list[BaseException] = []
+        barrier = threading.Barrier(4)
+
+        def worker(tid_i: int) -> None:
+            try:
+                barrier.wait(timeout=10.0)
+                if tid_i == 0:
+                    # Resize shared_ba back and forth to force lock contention and pointer reallocation.
+                    for k in range(400):
+                        shared_ba[:] = bytes([k & 0xff]) * (64 + (k % 64))
+                else:
+                    for _ in range(300):
+                        got_u = unique_roundtrip(24)
+                        exp_u = sum((i * 7 + 3) & 0xff for i in range(24))
+                        if got_u != exp_u:
+                            raise AssertionError(f'unique mismatch: {got_u} != {exp_u}')
+                        shared_rw(shared_ba, 32)
+                        _ = slice_ba_dyn(shared_ba, 0, 16)
+            except BaseException as exc:  # noqa: BLE001
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=30.0)
+        assert not errors, errors
+
+
+def test_str_repeat() -> None:
+    """`StrRepeat` for `s * n`, `n * s`, `s *= n`, 1-char ASCII fast path, edge cases, and frameless entry."""
+
+    class _MyStr(str):
+        __slots__ = ()
+
+        def __mul__(self, n: int) -> str:  # type: ignore[override]
+            return 'sub:' + super().__mul__(n)
+
+    def rep_right(s: str, n: int) -> str:
+        return s * n
+
+    def rep_left(n: int, s: str) -> str:
+        return n * s
+
+    def rep_inplace(s: str, n: int) -> str:
+        s *= n
+        return s
+
+    with hir_session(direct_entries=True):
+        drive(rep_right, [(' ', 4), ('ab', 3)])
+        drive(rep_left, [(4, ' '), (3, 'ab')])
+        drive(rep_inplace, [('x', 5), ('yz', 2)])
+        for fn in (rep_right, rep_left, rep_inplace):
+            g = graph_of(fn)
+            assert 'StrRepeat' in g, g
+            md = paal_api.get_compiled_metadata(fn.__code__) or {}
+            assert md.get('frameless_offset') is not None, md
+
+        cases: tuple[tuple[ta.Callable[[ta.Any, ta.Any], str], ta.Any, ta.Any, str], ...] = (
+            (rep_right, ' ', 0, ''),
+            (rep_right, ' ', -5, ''),
+            (rep_right, '', 10, ''),
+            (rep_right, ' ', 1, ' '),
+            (rep_right, 'abc', 1, 'abc'),
+            (rep_right, ' ', 40, ' ' * 40),
+            (rep_right, '=', 4096, '=' * 4096),
+            (rep_right, '=', 5000, '=' * 5000),
+            (rep_right, 'ab', 5, 'ababababab'),
+            (rep_right, 'é', 4, 'éééé'),
+            (rep_right, '🚀', 3, '🚀🚀🚀'),
+            (rep_left, 0, 'x', ''),
+            (rep_left, -2, 'x', ''),
+            (rep_left, 1, 'hello', 'hello'),
+            (rep_left, 6, '-', '------'),
+            (rep_inplace, ' ', 8, '        '),
+            (rep_inplace, 'hi', 0, ''),
+        )
+        for rep_fn, a, b, expected in cases:
+            got = rep_fn(a, b)
+            assert type(got) is str and got == expected, (rep_fn, a, b, got, expected)
+
+        assert rep_right(_MyStr('a'), 3) == 'sub:aaa'
+        with pytest.raises((OverflowError, MemoryError)):
+            rep_right('ab', 1 << 60)
+
+
+def test_tuple_slice_concat_and_splice() -> None:
+    """
+    `TupleSlice`, `TupleConcat`, `ListToTuple`, and fused `TupleSplice` (`(*t[:i], v, *t[i+1:])`, `(x+1, *t)`,
+    `t[:i] + t[i+1:]`, `a[:i] + b[j:k] + c[m:]`), including mid-splice deopt rewinding, `__del__` finalizers,
+    and frameless eligibility.
+    """
+
+    class _MyTuple(tuple):
+        __slots__ = ()
+
+        def __getitem__(self, idx):
+            return ('sub', super().__getitem__(idx))
+
+    class _Holder:
+        __slots__ = ('t',)
+
+        def __init__(self, t: object) -> None:
+            self.t = t
+
+    del_count = 0
+
+    class _Fin:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            nonlocal del_count
+            del_count += 1
+
+    def slice_dyn(t: tuple, a: int, b: int) -> tuple:
+        return t[a:b]
+
+    def slice_const(t: tuple) -> tuple[tuple, tuple, tuple, tuple]:
+        return t[1:4], t[:2], t[3:], t[:]
+
+    def concat_tup(a: tuple, b: tuple) -> tuple:
+        return a + b
+
+    def list_unpack(lst: list) -> tuple:
+        return (*lst,)
+
+    def splice_replace(t: tuple, i: int, v: object) -> tuple:
+        return (*t[:i], v, *t[i + 1:])
+
+    def splice_insert(t: tuple, i: int, k: object) -> tuple:
+        return (*t[:i], k, *t[i:])
+
+    def splice_split(t: tuple, i: int, l: object, r: object) -> tuple:
+        return (*t[:i], l, r, *t[i + 1:])
+
+    def splice_delete(t: tuple, i: int) -> tuple:
+        return (*t[:i], *t[i + 1:])
+
+    def splice_append_prepend(t: tuple, x: int) -> tuple[tuple, tuple]:
+        return (*t, x), (x + 1000, *t)
+
+    def splice_holder(h: _Holder, i: int, v: object) -> tuple:
+        return (*h.t[:i], v, *h.t[i + 1:])  # type: ignore[index]
+
+    def concat_delete(t: tuple, i: int) -> tuple:
+        return t[:i] + t[i + 1:]
+
+    def concat_three(a: tuple, i: int, b: tuple, j: int, k: int, c: tuple, m: int) -> tuple:
+        return a[:i] + b[j:k] + c[m:]
+
+    def concat_holder(h: _Holder, i: int) -> tuple:
+        return h.t[:i] + h.t[i + 1:]  # type: ignore[index]
+
+    with hir_session(direct_entries=True):
+        t0 = (10, 20, 30, 40, 50)
+        drive(slice_dyn, [(t0, 1, 4), (t0, 0, 5)])
+        assert 'TupleSlice' in graph_of(slice_dyn)
+        assert slice_dyn(t0, 1, 4) == (20, 30, 40)
+        assert slice_dyn(t0, -3, -1) == (30, 40)
+        assert slice_dyn(t0, 4, 2) == ()
+        assert slice_dyn(t0, 0, 5) is t0
+        assert slice_dyn(_MyTuple((1, 2, 3)), 0, 2) == ('sub', (1, 2))
+        assert (paal_api.get_compiled_metadata(slice_dyn.__code__) or {}).get('frameless_offset') is not None
+
+        drive(slice_const, [(t0,)])
+        assert 'TupleSlice' in graph_of(slice_const)
+        assert slice_const(t0) == ((20, 30, 40), (10, 20), (40, 50), t0)
+
+        drive(concat_tup, [((1, 2), (3, 4)), ((), (5,))])
+        assert 'TupleConcat' in graph_of(concat_tup)
+        assert concat_tup((1, 2), (3, 4)) == (1, 2, 3, 4)
+        assert concat_tup((), t0) is t0
+        assert concat_tup(t0, ()) is t0
+        assert (paal_api.get_compiled_metadata(concat_tup.__code__) or {}).get('frameless_offset') is not None
+
+        drive(list_unpack, [([1, 2, 3],), ([],)])
+        assert 'TupleSplice' in graph_of(list_unpack)
+        assert list_unpack([1, 2, 3]) == (1, 2, 3)
+        assert list_unpack([]) == ()
+        assert list_unpack((4, 5)) == (4, 5)  # type: ignore[arg-type]
+        assert list_unpack(range(3)) == (0, 1, 2)  # type: ignore[arg-type]
+        assert (paal_api.get_compiled_metadata(list_unpack.__code__) or {}).get('frameless_offset') is not None
+
+        drive(splice_replace, [(t0, 2, 99), (t0, 0, 88)])
+        gsr = graph_of(splice_replace)
+        assert 'TupleSplice' in gsr and 'BuildList' not in gsr and 'ListToTuple' not in gsr, gsr
+        assert splice_replace(t0, 2, 99) == (10, 20, 99, 40, 50)
+        assert splice_replace(t0, 0, 99) == (99, 20, 30, 40, 50)
+        assert splice_replace(t0, 4, 99) == (10, 20, 30, 40, 99)
+        assert splice_replace(t0, -1, 99) == (10, 20, 30, 40, 99, 10, 20, 30, 40, 50)
+        assert (paal_api.get_compiled_metadata(splice_replace.__code__) or {}).get('frameless_offset') is not None
+
+        drive(splice_insert, [(t0, 2, 25)])
+        assert 'TupleSplice' in graph_of(splice_insert)
+        assert splice_insert(t0, 2, 25) == (10, 20, 25, 30, 40, 50)
+
+        drive(splice_split, [(t0, 2, 29, 31)])
+        assert 'TupleSplice' in graph_of(splice_split)
+        assert splice_split(t0, 2, 29, 31) == (10, 20, 29, 31, 40, 50)
+
+        drive(splice_delete, [(t0, 2)])
+        assert 'TupleSplice' in graph_of(splice_delete)
+        assert splice_delete(t0, 2) == (10, 20, 40, 50)
+        assert splice_delete((7,), 0) == ()
+
+        drive(splice_append_prepend, [(t0, 5), (t0, 999999)])
+        gap = graph_of(splice_append_prepend)
+        assert 'TupleSplice' in gap and 'BuildList' not in gap, gap
+        assert splice_append_prepend(t0, 5) == ((10, 20, 30, 40, 50, 5), (1005, 10, 20, 30, 40, 50))
+        # Mid-splice int overflow rewind test (x + 1000 overflows compact int or i64):
+        big = (1 << 63) - 10
+        assert splice_append_prepend(t0, big) == ((10, 20, 30, 40, 50, big), (big + 1000, 10, 20, 30, 40, 50))
+
+        h = _Holder(t0)
+        drive(splice_holder, [(h, 2, 77), (h, 0, 11)])
+        gsh = graph_of(splice_holder)
+        assert 'TupleSplice' in gsh and 'BuildList' not in gsh, gsh
+        assert splice_holder(h, 2, 77) == (10, 20, 77, 40, 50)
+        # Mid-splice deopt via i64 overflow on `i + 1` AND non-tuple field type guard failure:
+        assert splice_holder(h, (1 << 63) - 1, 77) == (10, 20, 30, 40, 50, 77)
+        assert splice_holder(_Holder([1, 2, 3]), 1, 9) == (1, 9, 3)
+
+        drive(concat_delete, [(t0, 2), (t0, 0)])
+        gcd = graph_of(concat_delete)
+        assert 'TupleSplice' in gcd and 'TupleConcat' not in gcd, gcd
+        assert concat_delete(t0, 2) == (10, 20, 40, 50)
+        assert concat_delete(t0, (1 << 63) - 1) == t0
+
+        drive(concat_three, [(t0, 2, (100, 200, 300), 1, 3, (7, 8, 9), 1)])
+        gc3 = graph_of(concat_three)
+        assert 'TupleSplice' in gc3 and 'TupleConcat' not in gc3, gc3
+        assert concat_three(t0, 2, (100, 200, 300), 1, 3, (7, 8, 9), 1) == (10, 20, 200, 300, 8, 9)
+
+        drive(concat_holder, [(h, 2)])
+        assert 'TupleSplice' in graph_of(concat_holder)
+        assert concat_holder(h, 2) == (10, 20, 40, 50)
+        assert concat_holder(h, (1 << 63) - 1) == t0
+
+        # Finalizer safety: tuples holding `__del__` objects (including slicing away / replacing an element).
+        del_count = 0
+        ft = (_Fin(1), _Fin(2), _Fin(3))
+        out_f = splice_replace(ft, 1, _Fin(99))
+        assert [x.tag for x in out_f] == [1, 99, 3]
+        del ft, out_f
+        assert del_count == 4, del_count

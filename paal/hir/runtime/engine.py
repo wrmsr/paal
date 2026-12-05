@@ -20,6 +20,7 @@ import typing as ta
 import weakref
 
 from ... import _rt
+from ...bytecode.codeattrs import warm_code_attrs
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean_metadata
 from ...compiler import CompileFailure
@@ -792,7 +793,8 @@ class HirEngine:
             if plan.reprofile_snap else ()
         )
 
-        warm_compiler(direct_entries=self.direct_entries and tier.speculates)
+        warm_compiler(direct_entries=self.direct_entries and tier.speculates, run_scratch=runtime.run_scratch)
+        warm_code_attrs(code)
 
         def _compile_on_scratch() -> tuple[str, ta.Any]:
             # Keep `s_profile` (`RecordedProfile._answers`), `cur_made`, `s_callees`, `s_callee_big`, `s_waited`,

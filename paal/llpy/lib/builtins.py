@@ -7,6 +7,7 @@ Python callbacks (and 2-arg bound methods) through `fast_frameless_entry` with z
 import builtins
 import ctypes
 
+from ...cpy.layout import bytearray_layout
 from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
@@ -205,6 +206,10 @@ TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
 INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
 ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+_BA_LAY = bytearray_layout()
+BA_VALID: int = 1 if _BA_LAY.valid else 0
+BA_SIZE_OFF: int = _BA_LAY.ob_size_offset
+BA_START_OFF: int = _BA_LAY.ob_start_offset
 
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
 PAAL_FUNC_VC_ADDR: int = ENTRY['function_paal_vectorcall_addr']
@@ -625,6 +630,44 @@ def _ll_builtin_all_any(tstate: ptr, iterable: ptr, is_any: bool_) -> i32:
                     return i32(0)
 
         return i32(0) if is_any else i32(1)
+
+    elif tp == BYTES_TYPE_ADDR:
+        bsz: i64 = PyBytes(iterable).ob_size
+        bptr: ptr = iterable + BYTES_SVAL_OFF
+        bi: i64 = 0
+        while bi < bsz:
+            bv: u8 = load_u8(bptr, bi)
+            bi += 1
+            if is_any:
+                if bv != u8(0):
+                    return i32(1)
+            else:
+                if bv == u8(0):
+                    return i32(0)
+
+        return i32(0) if is_any else i32(1)
+
+    elif tp == BYTEARRAY_TYPE_ADDR and BA_VALID != 0:
+        cs: ptr = stack_alloc(CS_SIZE)
+        cpy.PyCriticalSection_Begin(cs, iterable)
+        basz: i64 = load_i64(iterable, BA_SIZE_OFF)
+        baptr: ptr = load_ptr(iterable, BA_START_OFF)
+        bai: i64 = 0
+        bares: i32 = i32(0) if is_any else i32(1)
+        while bai < basz:
+            bav: u8 = load_u8(baptr, bai)
+            bai += 1
+            if is_any:
+                if bav != u8(0):
+                    bares = i32(1)
+                    break
+            else:
+                if bav == u8(0):
+                    bares = i32(0)
+                    break
+
+        cpy.PyCriticalSection_End(cs)
+        return bares
 
     elif tp == GEN_TYPE_ADDR:
         out_slot: ptr = stack_alloc(8)

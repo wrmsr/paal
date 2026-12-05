@@ -235,6 +235,15 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def pin_synth_tuple(self, tup: tuple[ta.Any, ...]) -> None:
+        """
+        Pin a compile-synthesized tuple (e.g. `isinstance(x, (A, B))`) without retaining a scratch-allocated tuple
+        on `paal-scratch`: on scratch threads, elements are pinned and the tuple is reconstructed on the clean heap.
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def settle(self, depth: int) -> Value:
         """
         The value of the stack entry `depth` from the top (1: the top) - as the one constant it is, where it is a

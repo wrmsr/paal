@@ -26,6 +26,7 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
@@ -68,6 +69,7 @@ from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListRepeat
 from ..ir.ops import ListSlice
+from ..ir.ops import ListToTuple
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
@@ -91,9 +93,13 @@ from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
 from ..ir.ops import SwapLocal
+from ..ir.ops import TupleConcat
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
+from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -137,6 +143,7 @@ _FRESH_OWNED_OPS = (
     BuildEmptyDict,
     BuildList,
     BuildTuple,
+    ByteArraySlice,
     BytesConcat,
     BytesSlice,
     CallC,
@@ -166,9 +173,14 @@ _FRESH_OWNED_OPS = (
     ReadGlobal,
     Resumed,
     StrConcat,
+    StrRepeat,
     StrSlice,
     SwapLocal,
+    ListToTuple,
+    TupleConcat,
     TupleItem,
+    TupleSlice,
+    TupleSplice,
     TypeOf,
     UnpackItem,
     VirtualDictIter,

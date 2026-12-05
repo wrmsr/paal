@@ -58,6 +58,7 @@ from .ops import StoreArrayInt
 from .ops import StoreLocal
 from .ops import StrConcat
 from .ops import SwapLocal
+from .ops import TupleSplice
 from .ops import UnboxFloat
 from .ops import UnboxInt
 from .ops import VirtualBoundMethod
@@ -288,6 +289,20 @@ def verify(graph: Graph) -> None:
             if isinstance(op, (StrConcat, BytesConcat)) and (
                     len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
                 raise VerifyError(f'{what} takes >= 2 REF arguments')
+
+            if isinstance(op, TupleSplice):
+                if not (1 <= len(op.kinds) <= 8):
+                    raise VerifyError(f'{what} expects 1..8 parts, has {len(op.kinds)}')
+                want_ts: list[Rep] = []
+                for k in op.kinds:
+                    if k in (-1, -2):
+                        want_ts.append(Rep.REF)
+                    elif 0 <= k <= 3:
+                        want_ts.extend((Rep.REF, Rep.INT, Rep.INT))
+                    else:
+                        raise VerifyError(f'{what} invalid part kind {k}')
+                if len(op.args) != len(want_ts) or any(a.rep is not r for a, r in zip(op.args, want_ts)):
+                    raise VerifyError(f'{what} args mismatch kinds={op.kinds}: {[a.rep for a in op.args]}')
 
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')

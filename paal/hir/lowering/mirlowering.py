@@ -417,6 +417,11 @@ class Lowerer(Emitter):
         self.body_cells: GlobalCacheCells | None = None
         # the words its sites' caches are (Emitter.site_words): the compile's, kept with its code
         self.words = SiteWords()
+        # Compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) lowered through 8-byte cells populated
+        # with clean-heap tuples on commit so scratch-allocated tuples never pin scratch mimalloc GC pages.
+        self._synth_tuples: frozenset[int] = frozenset(graph.synth_tuples)
+        self.deferred_tuples: list[tuple[bytearray, tuple[ta.Any, ...]]] = []
+        self._deferred_tuple_cells: dict[int, int] = {}
         # watcher-driven compile dependencies (dict keys, types, functions) sharing one validity word
         self.deps: DepSet = _EMPTY_DEPS
         self._watched_ops: set[Op] = set()
@@ -1274,10 +1279,23 @@ class Lowerer(Emitter):
             return
         self._b.set_stacktop(self._nlp + depth)
 
+    def _deferred_tuple_cell(self, tup: tuple[ta.Any, ...]) -> int:
+        key = id(tup)
+        addr = self._deferred_tuple_cells.get(key)
+        if addr is None:
+            cell = bytearray(8)
+            addr = ctypes.addressof(ctypes.c_char.from_buffer(cell))
+            self._deferred_tuple_cells[key] = addr
+            self.deferred_tuples.append((cell, tup))
+        return addr
+
     def _pinned(self, obj: ta.Any) -> MirValue:
         # an object the code names by address - a constant of the code's, a singleton - as a tagged stack reference,
         # declared immortal when it is: this build interns and immortalizes every constant but a nested code
         # object, and what is immortal needs no reference taken where it is returned or stored (docs/56)
+        if self._synth_tuples and id(obj) in self._synth_tuples and not self.relocating:
+            cell_addr = self._deferred_tuple_cell(obj)
+            return self._b.sr_borrow(self._b.load(self._b.copy(cell_addr), ty=Ty.L))
         return self._b.sr_pinned(id(obj), immortal=_is_immortal(obj))
 
     def _note(self, instr: DecodedInstr) -> None:

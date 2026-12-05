@@ -13,6 +13,9 @@ import types
 import typing as ta
 import weakref
 
+from ...bytecode.codeattrs import code_cellvars
+from ...bytecode.codeattrs import code_freevars
+from ...bytecode.codeattrs import code_varnames
 from ...clean import defer_clean_warm
 from ...clean import is_scratch_thread
 from ...utils import dataclasses as dc
@@ -143,9 +146,9 @@ def code_digest(code: types.CodeType) -> bytes:
     ))
     _append_str(parts, code.co_qualname)
     _append_strs(parts, code.co_names)
-    _append_strs(parts, code.co_varnames)
-    _append_strs(parts, code.co_freevars)
-    _append_strs(parts, code.co_cellvars)
+    _append_strs(parts, code_varnames(code))
+    _append_strs(parts, code_freevars(code))
+    _append_strs(parts, code_cellvars(code))
     consts = code.co_consts
     parts.append(_U32_PACK(len(consts)))
     for c in consts:

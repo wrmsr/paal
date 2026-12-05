@@ -16,10 +16,15 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import has_cellvars
+from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
+from ..ir.ops import ByteArrayItem
+from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
 from ..ir.ops import Close
@@ -48,11 +53,13 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import Null
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
+from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
 from ..ir.ops import StrSlice
 from ..ir.ops import Truth
 from ..ir.ops import TupleItem
+from ..ir.ops import TupleSlice
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
@@ -270,7 +277,7 @@ def _is_plain_gen1(fn: types.FunctionType) -> bool:
     return (
         (code.co_flags & _PLAIN_GEN_MASK) == _PLAIN_GEN_WANT and
         code.co_argcount == 1 and code.co_kwonlyargcount == 0 and
-        not code.co_freevars and not code.co_cellvars and
+        not has_freevars(code) and not has_cellvars(code) and
         fn.__defaults__ is None and fn.__kwdefaults__ is None and
         bool(code.co_code) and code.co_code[0] == _RETURN_GENERATOR
     )
@@ -613,6 +620,16 @@ class BuiltinRules:
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
             return True
 
+        if kind is bytearray and lf.taken_for(index, seen[1]) is int:
+            state = lf.frame_state(instr)
+            if not self._exactly(container.value, bytearray, state):
+                return False
+            ba_val = lf.emit(ByteArrayItem(args=[container.value, lf.int_of(index, state)], state=state))
+            del st.stack[-2:]
+            st.stack.append(Entry(ba_val))
+            lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
+            return True
+
         if kind is _ARRAY_TYPE and lf.taken_for(index, seen[1]) is int:
             state = lf.frame_state(instr)
             if not self._exactly(container.value, _ARRAY_TYPE, state):
@@ -630,7 +647,7 @@ class BuiltinRules:
             return True
 
         if (
-                kind is not None and kind not in (dict, frozendict, bytes, _ARRAY_TYPE) and
+                kind is not None and kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
                 kind not in ITEMS and lf.can_call_out(instr)
         ):
             dunder = plan_dunder_method(kind, '__getitem__')
@@ -640,7 +657,7 @@ class BuiltinRules:
                 return True
 
         if (
-                kind in (list, str, bytes) and not lf.observed and
+                kind in (list, str, bytes, bytearray, tuple) and not lf.observed and
                 isinstance(index.value, Const) and type(index.value.obj) is slice and
                 index.value.obj.step is None
         ):
@@ -666,6 +683,18 @@ class BuiltinRules:
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
                     res_s = lf.emit(
                         BytesSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
+                elif kind is bytearray:
+                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
+                    res_s = lf.emit(
+                        ByteArraySlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+
+                elif kind is tuple:
+                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
+                    res_s = lf.emit(
+                        TupleSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
 
                 else:
                     stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
@@ -860,7 +889,7 @@ class BuiltinRules:
         if not all(isinstance(e.value, Const) for e in items):
             return False
         asked = tuple(e.value.obj for e in items)  # type: ignore[attr-defined]
-        lf.pin(asked)
+        lf.pin_synth_tuple(asked)
         del st.stack[len(st.stack) - n:]
         st.stack.append(Entry(lf.emit(Const(obj=asked, type=tuple))))
         return True
@@ -1061,7 +1090,30 @@ class BuiltinRules:
                 lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
                 return True
 
-        if kind is not None and kind not in (dict, list, _ARRAY_TYPE) and lf.can_call_out(instr):
+        if kind is bytearray and lf.taken_for(index, seen[2]) is int:
+            ba_val_t = lf.taken_for(value, seen[0])
+            if ba_val_t in (int, bool):
+                state = lf.frame_state(instr)
+                if not self._exactly(container.value, bytearray, state):
+                    return False
+                idx = lf.int_of(index, state)
+                if ba_val_t is bool:
+                    bv = (
+                        value.value
+                        if value.value.rep is Rep.BOOL
+                        else lf.emit(BoolOf(args=[value.value], state=state))
+                    )
+                    ba_ival: Value = lf.emit(BoolToInt(args=[bv]))
+                else:
+                    ba_ival = lf.int_of(value, state)
+                lf.emit(StoreByteArrayItem(args=[container.value, idx, ba_ival], state=state))
+                del st.stack[-3:]
+                if lf.inline is not None:
+                    lf.inline.done = True
+                lf.release(instr, [e.value for e in (value, container, index) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        if kind is not None and kind not in (dict, list, bytearray, _ARRAY_TYPE) and lf.can_call_out(instr):
             dunder = plan_dunder_method(kind, '__setitem__')
             if dunder is not None and lf.splice(
                     instr, dunder.func, 3, 3, rotate_setitem=True, discard_result=True,

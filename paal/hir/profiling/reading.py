@@ -9,6 +9,8 @@ import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedCode
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ...feedback import KNOWN_BUILTINS
 from ...feedback import SiteFeedback
 from ...feedback import TypeFeedback
@@ -55,7 +57,13 @@ class RecordedProfile(Profile):
         # A readout is a point of rest (docs/63): the types running code noted since the last one are held weakly
         # from here on, and an address resolves to the type noted at it while that type lives. One answer an
         # address, for the picture's sake.
-        _rt.settle_noted_types()
+        # On ephemeral `paal-scratch` threads, defer settling to the clean `paal-jit` thread so permanent
+        # `PyWeakref_NewRef` objects never land in scratch mimalloc segments (`paal_noted_type` already resolves
+        # unsettled strong entries directly).
+        if is_scratch_thread():
+            defer_clean_warm(_rt.settle_noted_types)
+        else:
+            _rt.settle_noted_types()
         noted_at: dict[int, ta.Any] = {}
 
         def _noted(addr: int) -> ta.Any:
