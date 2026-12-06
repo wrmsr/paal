@@ -173,7 +173,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
                 fast_old = check.not_none(emit_inline(
                     _ll_store_attr_slot_keep_fast_inline,
                     b,
-                    {},
+                    {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
                     [
                         (owner_o, _LL_MTYPES['ptr']),
                         (val_sr, _LL_MTYPES['sr']),
@@ -229,7 +229,7 @@ def _store_field(e: Emitter, op: StoreField) -> MirValue | None:
             fast_old = check.not_none(emit_inline(
                 _ll_store_attr_values_keep_fast_inline,
                 b,
-                {},
+                {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
                 [
                     (owner_o, _LL_MTYPES['ptr']),
                     (val_sr, _LL_MTYPES['sr']),

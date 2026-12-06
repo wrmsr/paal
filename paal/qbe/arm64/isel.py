@@ -12,7 +12,6 @@ from ..bits import MASK32
 from ..bits import MASK64
 from ..bits import wrap32
 from ..bits import wrap64
-from ..cfg import iter_blks
 from ..check import check
 from ..check import err
 from ..check import nn
@@ -795,7 +794,8 @@ class _Arm64Isel:
         mem = fn.mem
         add = O.add
         sub = O.sub
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             for i in b.ins:
                 op = i.op
                 if (op != add and op != sub) or i.cls != KL:
@@ -872,6 +872,7 @@ class _Arm64Isel:
                             ui.arg[0 if is_load(ui.op) else 1] = MEM(len(mem) - 1)
 
                     nopify(i)
+            b = b.link
 
     def arm64_isel(self, fn: Fn) -> None:
         # assign slots to fast allocs
@@ -900,23 +901,24 @@ class _Arm64Isel:
 
         ctx = self._ctx
         sel = self._sel
-        for b in iter_blks(fn):
+        b_walk = fn.start
+        while b_walk is not None:
             ctx.curi = 0
-            for sb in (b.s1, b.s2):
+            for sb in (b_walk.s1, b_walk.s2):
                 if sb is None:
                     break
                 p = sb.phi
                 while p is not None:
                     a = 0
-                    while p.blk[a] is not b:
+                    while p.blk[a] is not b_walk:
                         a += 1
                         check(a < p.narg)
 
                     p.arg[a] = self._fixarg(p.arg[a], p.cls, True, fn)
                     p = p.link
 
-            self._seljmp(b, fn)
-            ins = b.ins
+            self._seljmp(b_walk, fn)
+            ins = b_walk.ins
             idx = len(ins)
             while idx != 0:
                 idx -= 1
@@ -926,12 +928,13 @@ class _Arm64Isel:
                     check(False)
 
                 if op == O.sel1:
-                    idx = self._selsel(fn, b, idx)
+                    idx = self._selsel(fn, b_walk, idx)
                 else:
-                    sel(i, fn, b, idx)
+                    sel(i, fn, b_walk, idx)
 
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
-            b.ins = ctx.get_ins()
+            b_walk.ins = ctx.get_ins()
+            b_walk = b_walk.link
 
         if self._ctx.debug['I']:
             sys.stderr.write('\n> After instruction selection:\n')

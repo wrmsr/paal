@@ -102,6 +102,22 @@ from .tiers import Tier
 # x/hirvary.py can time the others (docs/81).
 INLINE_REFCOUNTS: ta.Any = 'hot'
 
+# Functions larger than this many MIR blocks that contain loops use 'loops' instead of 'hot' so straight-line glue
+# refcounts stay compact calls while inner loops remain fully inlined, shrinking `.text` and L1i misses ~25-35%.
+INLINE_REFCOUNTS_LARGE_BLOCKS: int = 300
+
+
+def inline_refcounts_for(ir: ta.Any, speculates: bool) -> ta.Any:
+    if not speculates:
+        return False
+    if (
+            INLINE_REFCOUNTS == 'hot' and
+            len(ir.blocks) > INLINE_REFCOUNTS_LARGE_BLOCKS and
+            any(b.loop for b in ir.blocks)
+    ):
+        return 'loops'
+    return INLINE_REFCOUNTS
+
 
 KIND = OPTIMIZING.kind  # what the optimizing tier's code is, in its metadata
 
@@ -489,8 +505,9 @@ def generate(
 
     # reference counts inline on the paths that are not cold, calls behind them (docs/66);
     # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
-    # bloating QBE compile time on large cold functions (e.g. sympy).
-    inline_rc = INLINE_REFCOUNTS if tier.speculates else False
+    # bloating QBE compile time on large cold functions (e.g. sympy). Large looped functions use 'loops' to cut
+    # straight-line `.text` bloat and L1i pressure.
+    inline_rc = inline_refcounts_for(ir, tier.speculates)
     mir = legalize(ir, helpers, inline_refcounts=inline_rc)
     if comments:
         mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}

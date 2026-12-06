@@ -12,7 +12,6 @@ from . import dump
 from .cfg import dom
 from .cfg import fill_depth
 from .cfg import fill_loop
-from .cfg import iter_blks
 from .check import check
 from .check import die
 from .check import nn
@@ -410,7 +409,8 @@ class _Gcm:
         """Order ins within a block."""
 
         tmp = fn.tmp
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             vins: list[Ins] = []
             nins = len(b.ins)
             done = bytearray(nins)
@@ -420,6 +420,7 @@ class _Gcm:
             for idx, i in enumerate(vins):
                 i.iid = idx
             b.ins = vins
+            b = b.link
 
     def _cheap(self, i: Ins) -> bool:
         if kbase(i.cls) != 0:
@@ -451,7 +452,8 @@ class _Gcm:
         """Redistribute trivial ops to point of use to reduce register pressure; requires rpo, use; breaks use."""
 
         sinkref = self._sinkref
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             sunk: dict[int, Ref] = {}
             for i in b.ins:
                 m = _ADDRARG[i.op]
@@ -459,6 +461,7 @@ class _Gcm:
                     i.arg[m] = sinkref(fn, b, i.arg[m], sunk, True)
 
             b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
+            b = b.link
 
         if self._ctx.curi == 0:
             return False
@@ -517,13 +520,15 @@ class _Gcm:
             self._schedblk(fn)
         else:
             # No instructions moved or were inserted: SSA order is already valid; only strip any leftover nops.
-            for b in iter_blks(fn):
+            b = fn.start
+            while b is not None:
                 ins = b.ins
                 if any(i.op == _ONOP for i in ins):
                     ins = [i for i in ins if i.op != _ONOP]
                     for idx, i in enumerate(ins):
                         i.iid = idx
                     b.ins = ins
+                b = b.link
 
         if self._ctx.debug['G']:
             sys.stderr.write('\n> After GCM:\n')

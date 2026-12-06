@@ -11,7 +11,6 @@ import sys
 import typing as ta
 
 from .. import dump
-from ..cfg import iter_blks
 from ..check import check
 from ..check import die
 from ..check import err
@@ -1546,15 +1545,16 @@ class _Amd64Isel:
         self._anumber_global(num, fn)
         global_keys = set(num)
         saved: list[tuple[int, Num | None]] = []
-        for b in iter_blks(fn):
+        b_walk = fn.start
+        while b_walk is not None:
             ctx.curi = 0
-            for sb in (b.s1, b.s2):
+            for sb in (b_walk.s1, b_walk.s2):
                 if sb is None:
                     break
                 p = sb.phi
                 while p is not None:
                     a = 0
-                    while p.blk[a] is not b:
+                    while p.blk[a] is not b_walk:
                         a += 1
                         check(a < p.narg)
 
@@ -1562,9 +1562,9 @@ class _Amd64Isel:
                     p = p.link
 
             saved.clear()
-            self._anumber(num, b, fn, saved)
-            self._seljmp(b, num, fn)
-            ins = b.ins
+            self._anumber(num, b_walk, fn, saved)
+            self._seljmp(b_walk, num, fn)
+            ins = b_walk.ins
             idx = len(ins)
             while idx != 0:
                 idx -= 1
@@ -1574,9 +1574,9 @@ class _Amd64Isel:
                     check(False)
 
                 if op == _OSEL1:
-                    idx = self._selsel(fn, b, idx, num)
+                    idx = self._selsel(fn, b_walk, idx, num)
                 else:
-                    self._sel(i, num, fn, b, idx)
+                    self._sel(i, num, fn, b_walk, idx)
 
             for k_sv, v_sv in reversed(saved):
                 if v_sv is None:
@@ -1585,7 +1585,8 @@ class _Amd64Isel:
                     num[k_sv] = v_sv
 
             # (the instructions in the buffer become the block's own: nothing reads a slot before writing it)
-            b.ins = ctx.get_ins()
+            b_walk.ins = ctx.get_ins()
+            b_walk = b_walk.link
 
         if global_keys:
             tmp = fn.tmp

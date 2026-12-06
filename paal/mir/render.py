@@ -8,7 +8,29 @@ import typing as ta
 
 from ..qbe import il
 from ..qbe.bits import wrap64
+from ..qbe.ops import J
 from ..qbe.ops import O
+from ..qbe.types import CBITS
+from ..qbe.types import CON
+from ..qbe.types import KD
+from ..qbe.types import KL
+from ..qbe.types import KW
+from ..qbe.types import KX
+from ..qbe.types import SYM_ZERO
+from ..qbe.types import TMP
+from ..qbe.types import TMP0
+from ..qbe.types import Blk
+from ..qbe.types import Con
+from ..qbe.types import Fn
+from ..qbe.types import Ins as QbeIns
+from ..qbe.types import Lnk
+from ..qbe.types import Phi as QbePhi
+from ..qbe.types import R
+from ..qbe.types import Ref
+from ..qbe.types import Tmp
+from ..qbe.util import Context
+from ..qbe.util import set_inpath
+from ..qbe.util import set_lnum
 from ..utils import check
 from .nodes import Alloc
 from .nodes import Bin
@@ -205,3 +227,284 @@ def render_function(fn: Function) -> str:
     """A MIR Function as QBE IL text: ``render_records(fn)`` formatted by ``qbe.il.render``."""
 
     return il.render(render_records(fn))
+
+
+##
+# Direct MIR -> qbe.types.Fn construction (zero il.Record allocations, zero Builder dispatch).
+
+
+_TY_K: dict[Ty, int] = {
+    Ty.W: KW,
+    Ty.L: KL,
+    Ty.D: KD,
+}
+_MNEMONICS_INT: dict[str, int] = {k: int(v) for k, v in il.MNEMONICS.items()}
+_LOAD_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'load{ty.value}']) for ty in Ty}
+_STORE_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'store{ty.value}']) for ty in Ty}
+
+_OPAR = int(O.par)
+_OCOPY = int(O.copy)
+_OCASB = int(O.casb)
+_OALLOC8 = int(O.alloc8)
+_OARG = int(O.arg)
+_OCALL = int(O.call)
+_JJMP = int(J.jmp)
+_JJNZ = int(J.jnz)
+_JRET0 = int(J.ret0)
+_JRETW = int(J.retw)
+_K0 = 9
+_INT_MIN = -(1 << 63)
+_INT_MAX = (1 << 63) - 1
+
+
+def _qbe_tmpref(tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
+    r = tmph.get(name)
+    if r is not None:
+        return r
+    idx = len(tmps)
+    tmps.append(Tmp(name, None, None, 1, 1, 0, 0, -1, KX))
+    r = TMP(idx)
+    tmph[name] = r
+    return r
+
+
+def _qbe_con(con_refs: dict[int, Ref], con: list[Con], v: int) -> Ref:
+    if not (_INT_MIN <= v <= _INT_MAX):
+        v = wrap64(v)
+    r = con_refs.get(v)
+    if r is not None:
+        return r
+    idx = len(con)
+    con.append(Con(CBITS, SYM_ZERO, v))
+    r = CON(idx)
+    con_refs[v] = r
+    return r
+
+
+def _qbe_val(
+        tmph: dict[str, Ref],
+        tmps: list[Tmp],
+        con_refs: dict[int, Ref],
+        con: list[Con],
+        v: Value,
+) -> Ref:
+    if isinstance(v, Temp):
+        r = tmph.get(v.name)
+        if r is not None:
+            return r
+        return _qbe_tmpref(tmph, tmps, v.name)
+    if isinstance(v, Const):
+        return _qbe_con(con_refs, con, v.value)
+    raise TypeError(v)
+
+
+def _qbe_set_cls(tmps: list[Tmp], r: Ref, k: int) -> None:
+    t = tmps[r.val]
+    k1 = t.cls
+    if k1 == KX:
+        t.cls = k
+    elif k1 != k and ((k1 == KW and k == KL) or (k1 == KL and k == KW)):
+        t.cls = KW
+
+
+def _qbe_blk(blkh: dict[str, Blk], blks: list[Blk], cold: set[str], label: str) -> Blk:
+    b = blkh.get(label)
+    if b is not None:
+        return b
+    b = Blk()
+    b.id = len(blks)
+    blks.append(b)
+    b.name = f'{label}.cold' if label in cold else label
+    blkh[label] = b
+    return b
+
+
+def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
+    """
+    Build a ``qbe.types.Fn`` directly from a legalized MIR ``Function``, bypassing ``il.Record`` construction and
+    ``qbe.build.Builder``. Preserves exact temporary, block, and constant numbering for bit-identical codegen.
+    """
+
+    if not fn.blocks:
+        raise ValueError('empty function')
+
+    set_inpath(ctx, path)
+    set_lnum(ctx, 1)
+    ctx.typ.clear()
+    ctx.curi = 0
+
+    curf = Fn()
+    tmps = curf.tmp
+    fpr0 = ctx.T.fpr0
+    fpr_end = fpr0 + ctx.T.nfpr
+    for i in range(TMP0):
+        tmps.append(Tmp('', None, None, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL))
+
+    con = curf.con
+    con.append(Con(CBITS, SYM_ZERO, 0xDEADDEAD))  # UNDEF
+    con.append(Con(CBITS, SYM_ZERO, 0))
+    con_refs: dict[int, Ref] = {0: CON(1)}
+
+    curf.lnk = Lnk(align=16)
+    curf.leaf = True
+    curf.retty = KX
+    curf.name = fn.name
+    curf.vararg = False
+
+    ty_k = _TY_K
+    rcls = _K0 if fn.ret is None else ty_k[fn.ret]
+
+    tmph: dict[str, Ref] = {}
+    blkh: dict[str, Blk] = {}
+    blks = curf.blks
+    cold = {b.label for b in fn.blocks if b.cold}
+    want_comments = bool(ctx.options.get('comments'))
+    symbols: ta.Mapping[int, str] | None = fn.meta.get('symbols') if want_comments else None
+
+    mnemonics = _MNEMONICS_INT
+    load_ops = _LOAD_OPS_INT
+    store_ops = _STORE_OPS_INT
+
+    insb: list[QbeIns] = []
+    for p in fn.params:
+        pk = ty_k[p.ty]
+        pr = _qbe_tmpref(tmph, tmps, p.temp.name)
+        insb.append(QbeIns(_OPAR, pk, pr, [R, R]))
+        _qbe_set_cls(tmps, pr, pk)
+
+    blink: Blk | None = None
+    for block in layout(fn):
+        term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
+        curb = _qbe_blk(blkh, blks, cold, block.label)
+        if blink is None:
+            curf.start = curb
+        else:
+            blink.link = curb
+        plink: QbePhi | None = None
+
+        for inst in block.insts:
+            if isinstance(inst, Load):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                k = ty_k[inst.ty]
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
+                op = mnemonics[inst.op] if inst.op is not None else load_ops[inst.ty]
+                insb.append(QbeIns(op, k, r, [a0, R]))
+                _qbe_set_cls(tmps, r, k)
+
+            elif isinstance(inst, Store):
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.val)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
+                op = mnemonics[inst.op] if inst.op is not None else store_ops[inst.ty]
+                insb.append(QbeIns(op, KW, R, [a0, a1]))
+
+            elif isinstance(inst, Copy):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                k = ty_k[inst.ty]
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.src)
+                insb.append(QbeIns(_OCOPY, k, r, [a0, R]))
+                _qbe_set_cls(tmps, r, k)
+                if want_comments and symbols and isinstance(inst.src, Const):
+                    if (sname := symbols.get(inst.src.value)) is not None:
+                        curb.comments.append(sname.strip())
+
+            elif isinstance(inst, Call):
+                if inst.dst is not None:
+                    r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                    k = ty_k[check.not_none(inst.ty)]
+                else:
+                    r = R
+                    k = KW
+                curf.leaf = False
+                fn_ref = _qbe_val(tmph, tmps, con_refs, con, inst.fn)
+                for ca in inst.args:
+                    ar = _qbe_val(tmph, tmps, con_refs, con, ca.val)
+                    insb.append(QbeIns(_OARG, ty_k[ca.ty], R, [ar, R]))
+                insb.append(QbeIns(_OCALL, k, r, [fn_ref, R]))
+                if inst.dst is not None:
+                    _qbe_set_cls(tmps, r, k)
+                if want_comments and symbols and isinstance(inst.fn, Const):
+                    if (sname := symbols.get(inst.fn.value)) is not None:
+                        curb.comments.append(sname.strip())
+
+            elif isinstance(inst, Cmp) or isinstance(inst, Bin):  # noqa: SIM101
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                k = ty_k[inst.ty]
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(QbeIns(mnemonics[inst.op], k, r, [a0, a1]))
+                _qbe_set_cls(tmps, r, k)
+
+            elif isinstance(inst, Conv):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                k = ty_k[inst.ty]
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.src)
+                insb.append(QbeIns(mnemonics[inst.op], k, r, [a0, R]))
+                _qbe_set_cls(tmps, r, k)
+
+            elif isinstance(inst, Phi):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                k = ty_k[inst.ty]
+                pblks: list[Blk] = []
+                pargs: list[Ref] = []
+                for lbl, v in inst.incoming:
+                    pblks.append(_qbe_blk(blkh, blks, cold, lbl))
+                    pargs.append(_qbe_val(tmph, tmps, con_refs, con, v))
+                qp = QbePhi(to=r, cls=k, arg=pargs, blk=pblks)
+                if plink is None:
+                    curb.phi = qp
+                else:
+                    plink.link = qp
+                plink = qp
+                tmps[r.val].cls = k
+
+            elif isinstance(inst, Comment):
+                if want_comments:
+                    curb.comments.append(comment_text(inst.text).strip())
+
+            elif isinstance(inst, Alloc):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                a0 = _qbe_con(con_refs, con, inst.size)
+                insb.append(QbeIns(_OALLOC8, KL, r, [a0, R]))
+                _qbe_set_cls(tmps, r, KL)
+
+            elif isinstance(inst, CasB):
+                r = _qbe_tmpref(tmph, tmps, inst.dst.name)
+                a0 = _qbe_val(tmph, tmps, con_refs, con, inst.addr)
+                a1 = _qbe_val(tmph, tmps, con_refs, con, inst.packed)
+                insb.append(QbeIns(_OCASB, KW, r, [a0, a1]))
+                _qbe_set_cls(tmps, r, KW)
+
+            elif isinstance(inst, Macro):
+                raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass)')
+
+            else:
+                raise TypeError(inst)
+
+        if isinstance(term, Jmp):
+            curb.jmp.type = _JJMP
+            curb.s1 = _qbe_blk(blkh, blks, cold, term.target)
+
+        elif isinstance(term, Jnz):
+            curb.jmp.type = _JJNZ
+            curb.jmp.arg = _qbe_val(tmph, tmps, con_refs, con, term.cond)
+            curb.s1 = _qbe_blk(blkh, blks, cold, term.if_true)
+            curb.s2 = _qbe_blk(blkh, blks, cold, term.if_false)
+
+        elif isinstance(term, Ret):
+            if term.value is None:
+                curb.jmp.type = _JRET0
+            else:
+                if rcls == _K0:
+                    raise ValueError('return value in a function that returns nothing')
+                curb.jmp.type = _JRETW + rcls
+                curb.jmp.arg = _qbe_val(tmph, tmps, con_refs, con, term.value)
+
+        else:
+            raise TypeError(term)
+
+        curb.ins = insb
+        insb = []
+        blink = curb
+
+    curf.nblk = len(blks)
+    return curf

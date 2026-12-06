@@ -167,9 +167,9 @@ from ..lowering.mirlowering import Lowerer
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
 from ..profiling.probes import the
-from ..runtime.compiling import INLINE_REFCOUNTS
 from ..runtime.compiling import Inputs
 from ..runtime.compiling import build_graph
+from ..runtime.compiling import inline_refcounts_for
 from ..runtime.compiling import sym_name
 from .artifact import Arm64RelocSpec
 from .artifact import BodyCellSlot
@@ -302,6 +302,9 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     abc_addr = _rt.abc_counter_addr()
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
+
+    from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
+    m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
 
     # object_layout() addresses (dataclass)
     obj_lay = object_layout()
@@ -2707,7 +2710,8 @@ def compile_relocatable(
         finally:
             lowerer.dispose()
 
-        mir = legalize(ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+        inline_rc = inline_refcounts_for(ir, made.tier.speculates)
+        mir = legalize(ir, helpers, inline_refcounts=inline_rc)
 
         # `SymbolTable` lazily resolves CPython symbols and `paal/llpy` stubs during `lower` & `legalize`;
         # also pick up any newly pinned floats/cstrs from `paal.llpy.compiler`.
@@ -2819,7 +2823,9 @@ def compile_relocatable(
                         if drop_fl_imm:
                             fl_ir.meta['immortal'] = set(fl_imm) - drop_fl_imm
 
-                    fl_mir = legalize(fl_ir, helpers, inline_refcounts=INLINE_REFCOUNTS)
+                    fl_mir = legalize(
+                        fl_ir, helpers, inline_refcounts=inline_refcounts_for(fl_ir, made.tier.speculates),
+                    )
                     for hname, haddr in helpers.items():
                         if haddr:
                             fl_analysis.addr_map.setdefault(haddr, HelperSlot(hname))

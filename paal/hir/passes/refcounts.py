@@ -37,6 +37,7 @@ from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
@@ -299,6 +300,7 @@ _FRESH_OWNED_OPS = (
     BoxFloat,
     BoxInt,
     BuildEmptyDict,
+    BuildEmptySet,
     BuildList,
     BuildTuple,
     ByteArraySlice,

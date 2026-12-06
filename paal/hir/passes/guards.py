@@ -36,6 +36,7 @@ from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
@@ -288,6 +289,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BuildTuple,
     BuildList,
     BuildEmptyDict,
+    BuildEmptySet,
     AllocInstance,
     VirtualTuple,
     VirtualEmptyDict,
@@ -407,6 +409,7 @@ _DEFINITELY_NON_NULL = (
     BuildList,
     BuildTuple,
     BuildEmptyDict,
+    BuildEmptySet,
     AllocInstance,
     Item,
     LoadField,
@@ -893,5 +896,70 @@ class EliminateGuards(Pass):
                 pruned.append(op)
 
             b.ops = pruned
+
+        # Hoist `GuardCell` (e.g. dataclass `__dataclass_HAS_DEFAULT_FACTORY__` / `__dataclass_dflt_*__` checks)
+        # past pure `StoreField(fresh=True)` / container-alloc prefix ops in the same spliced constructor block so
+        # `state.callee.done` is still `False` on exit, keeping constructor callers frameless.
+        for b in by_block:
+            first_i = -1
+            entry_state = None
+            hoist_indices: list[int] = []
+            seen_cells: set[tuple[int, int]] = set()
+            drop_indices: set[int] = set()
+            for idx, op in enumerate(b.ops):
+                if first_i < 0:
+                    if (
+                            isinstance(op, StoreField) and op.fresh and
+                            op.state is not None and op.state.callee is not None and not op.state.callee.done
+                    ):
+                        first_i = idx
+                        entry_state = op.state
+                    elif isinstance(op, GuardCell):
+                        seen_cells.add((id(op.cell), id(op.obj)))
+                    continue
+
+                if isinstance(op, GuardCell):
+                    ckey = (id(op.cell), id(op.obj))
+                    if ckey in seen_cells:
+                        drop_indices.add(idx)
+                        continue
+                    seen_cells.add(ckey)
+                    if (
+                            op.state is not None and op.state.callee is not None and
+                            entry_state is not None and entry_state.callee is not None and
+                            op.state.callee.func is entry_state.callee.func and
+                            op.state.callee.parent is entry_state.callee.parent
+                    ):
+                        hoist_indices.append(idx)
+                    continue
+
+                if (
+                        (isinstance(op, StoreField) and op.fresh) or
+                        isinstance(op, (
+                            BuildList,
+                            BuildEmptyDict,
+                            BuildEmptySet,
+                            Const,
+                            ConstInt,
+                            ConstBool,
+                            Dup,
+                            Null,
+                        ))
+                ):
+                    continue
+                break
+
+            if entry_state is not None and (hoist_indices or drop_indices):
+                moved = set(hoist_indices) | drop_indices
+                hoisted_ops: list[Op] = []
+                for idx in hoist_indices:
+                    gc_op = b.ops[idx]
+                    gc_op.state = entry_state
+                    hoisted_ops.append(gc_op)
+                b.ops = [
+                    *b.ops[:first_i],
+                    *hoisted_ops,
+                    *(op for idx, op in enumerate(b.ops[first_i:], first_i) if idx not in moved),
+                ]
 
         return True

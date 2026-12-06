@@ -1,6 +1,5 @@
 """Rebuild cheap addresses and integer constants after global scheduling, before selection (docs/67)."""
 from .bits import wrap64
-from .cfg import iter_blks
 from .cfg import loopiter
 from .load import loadsz
 from .load import storesz
@@ -44,7 +43,8 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
     definitions: list[tuple[Ins, int]] = []
     uses = [0] * fn.ntmp
     defs = [0] * fn.ntmp
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         phi = b.phi
         while phi is not None:
             defs[phi.to.val] += 1
@@ -59,6 +59,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
             for r in i.arg:
                 if r.type == RTMP and r.val >= TMP0:
                     uses[r.val] += 1
+        b = b.link
 
     candidates: dict[int, Ins] = {}
     def_loop: dict[int, int] = {}
@@ -93,7 +94,15 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         return False
 
     loop_with_call: set[int] = set()
-    if fn.nblk > 0 and len(fn.rpo) >= fn.nblk and any(b.loop > 1 for b in iter_blks(fn)):
+    has_loop = False
+    if fn.nblk > 0 and len(fn.rpo) >= fn.nblk:
+        b = fn.start
+        while b is not None:
+            if b.loop > 1:
+                has_loop = True
+                break
+            b = b.link
+    if has_loop:
         has_call = [any(i.op == O.call for i in b.ins) for b in fn.rpo[:fn.nblk]]
         hdr_has_call: set[int] = set()
 
@@ -109,7 +118,8 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
 
             loopiter(fn, _mark_blk)
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         in_call_free_loop = b.loop > 1 and b.id not in loop_with_call
         out: list[Ins] = []
         local: dict[int, Ref] = {}
@@ -156,10 +166,12 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                 local.clear()
 
         b.ins = out
+        b = b.link
 
     remaining: set[int] = set()
     work: list[Ref] = []
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         for i in b.ins:
             work.extend(i.arg)
         work.append(b.jmp.arg)
@@ -167,6 +179,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
         while pphi is not None:
             work.extend(pphi.arg)
             pphi = pphi.link
+        b = b.link
 
     while work:
         r = work.pop()
@@ -178,8 +191,10 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
             work.append(m.base)
             work.append(m.index)
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         b.ins = [i for i in b.ins if i.to.val not in candidates or i.to.val in remaining]
+        b = b.link
     return True
 
 
@@ -449,7 +464,13 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
          `[base + imm]` and delete the `add`/`sub` (and its spill) from the hot path.
     """
 
-    has_cold = any(b.name.endswith('.cold') for b in iter_blks(fn))
+    has_cold = False
+    b_scan = fn.start
+    while b_scan is not None:
+        if b_scan.name.endswith('.cold'):
+            has_cold = True
+            break
+        b_scan = b_scan.link
     if not has_cold:
         return False
 

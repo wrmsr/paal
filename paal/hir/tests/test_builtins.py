@@ -1220,3 +1220,168 @@ def test_wave5d2_unboxed_bitops_big_int_promotion_and_callee_propagation() -> No
     check(reg_mask_ops, [(8,), (32,)], [(0,), (58,), (63,)])
     check(shift_63, [(1 << 63,), (0,)], [(-1,), (1 << 70,)])
     check(invert_big, [(0,), (42,)], [(-(1 << 59),), (1 << 70,)])
+
+
+def test_layer1_dict_copy_set_resize_array_q_u64_invert_and_leaf_isinstance() -> None:
+    """
+    Layer 1 regression suite:
+    - `dict.copy()` (`ll_dict_copy`) on compact + sparse (post-deletion) dicts with zero deopts.
+    - `set.add()` resize while held by a list (`ob_ref_local > 1`) with zero deopts.
+    - Inlined `DictItem` inside a callee `try/except KeyError` (hit + miss, zero deopts).
+    - Leaf-class exact `isinstance` fast path: dynamic subclassing after compilation + custom `__class__` proxy.
+    - `array('q')` hoisted `ArrayBuf`/`ArrayLen`/`ArrayIntItem`/`StoreArrayInt` + inline `len(array)` +
+      out-of-compact-range `array('q')` fallback + `u64 & ~u64` with bit 63 set in `paal_int_bitop`.
+    """
+
+    import array as _array  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    def copy_sparse_dict(d: dict[int, int]) -> dict[int, int]:
+        return d.copy()
+
+    def grow_shared_set(holder: list[set[int]], n: int) -> int:
+        s = holder[0]
+        for i in range(n):
+            s.add(i)
+        return len(s)
+
+    def lookup_or_default(d: dict[str, int], k: str) -> int:
+        try:
+            return d[k]
+        except KeyError:
+            return -1
+
+    def caller_dict_try(d: dict[str, int], keys: list[str]) -> int:
+        tot = 0
+        for k in keys:
+            tot += lookup_or_default(d, k)
+        return tot
+
+    class LeafA:
+        __slots__ = ('v',)
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class LeafB:
+        __slots__ = ('v',)
+
+        def __init__(self, v: int) -> None:
+            self.v = v
+
+    class FakeProxy:
+        @property  # type: ignore[misc]
+        def __class__(self):
+            return LeafA
+
+    def classify_leaf(x: object) -> int:
+        if isinstance(x, LeafA):
+            return 1
+        if isinstance(x, LeafB):
+            return 2
+        return 0
+
+    def or_words_q(dst: _array.array, src: _array.array) -> int:
+        n = len(dst)
+        changed = 0
+        for i in range(n):
+            old = dst[i]
+            nv = old | src[i]
+            if nv != old:
+                dst[i] = nv
+                changed = 1
+        return changed
+
+    def bit_and_not_u64(a: int, b: int) -> int:
+        return a & ~b
+
+    # Build a sparse dict (many deletions) that previously triggered CPython 3.15t's PyDict_Copy spin.
+    sparse: dict[int, int] = {i: i * 3 for i in range(100)}
+    for i in range(0, 100, 2):
+        del sparse[i]
+
+    with hir_session():
+        # 1. ll_dict_copy
+        drive(copy_sparse_dict, [(sparse,), ({1: 10, 2: 20},), ({},)])
+        d_dc = _rt.get_code_state(copy_sparse_dict.__code__)['deopts']
+        c_sp = copy_sparse_dict(sparse)
+        assert c_sp == sparse and c_sp is not sparse
+        assert copy_sparse_dict({}) == {}
+        assert _rt.get_code_state(copy_sparse_dict.__code__)['deopts'] == d_dc
+
+        # 2. SetAdd shared resize
+        drive(grow_shared_set, [lambda: ([set()], 40), lambda: ([set()], 80)])
+        d_gs = _rt.get_code_state(grow_shared_set.__code__)['deopts']
+        shared_holder: list[set[int]] = [set()]
+        assert grow_shared_set(shared_holder, 200) == 200
+        assert len(shared_holder[0]) == 200
+        assert _rt.get_code_state(grow_shared_set.__code__)['deopts'] == d_gs
+
+        # 3. Inlined DictItem inside callee try/except KeyError
+        drive(lookup_or_default, [({'a': 10, 'b': 20}, 'a'), ({'a': 10}, 'missing')])
+        drive(caller_dict_try, [({'a': 10, 'b': 20}, ['a', 'x', 'b', 'y'])])
+        d_dt = _rt.get_code_state(caller_dict_try.__code__)['deopts']
+        assert caller_dict_try({'a': 10, 'b': 20}, ['a', 'z', 'b']) == 29
+        assert _rt.get_code_state(caller_dict_try.__code__)['deopts'] == d_dt
+
+        # 4. Leaf IsInstance fast path + dynamic subclassing + __class__ property proxy
+        la, lb = LeafA(1), LeafB(2)
+        drive(classify_leaf, [(la,), (lb,), (42,)])
+        assert classify_leaf(la) == 1
+        assert classify_leaf(lb) == 2
+        assert classify_leaf('other') == 0
+        # Custom __class__ proxy must still satisfy isinstance(FakeProxy(), LeafA) == True!
+        assert classify_leaf(FakeProxy()) == 1
+
+        # Dynamically subclass LeafA AFTER classify_leaf is already compiled!
+        class SubLeafA(LeafA):
+            pass
+
+        assert classify_leaf(SubLeafA(9)) == 1
+        assert classify_leaf(la) == 1
+        assert classify_leaf(lb) == 2
+
+        # 5. array('q') hoisted ArrayBuf + ArrayLen + ArrayIntItem + StoreArrayInt + len(array)
+        a_dst = _array.array('q', [0, 1, 0, 1 << 50])
+        a_src = _array.array('q', [1 << 57, 1, 1 << 40, 1 << 50])
+        drive(or_words_q, [lambda: (_array.array('q', [0, 1, 0, 1 << 50]), a_src)])
+        gq = graph_of(or_words_q)
+        assert "ArrayBuf 'i'" in gq and 'ArrayIntItem' in gq and 'StoreArrayInt' in gq, gq
+        assert 'Length array' in gq, gq
+        d_q = _rt.get_code_state(or_words_q.__code__)['deopts']
+        assert or_words_q(a_dst, a_src) == 1
+        assert list(a_dst) == [1 << 57, 1, 1 << 40, 1 << 50]
+        assert or_words_q(a_dst, a_src) == 0
+        assert _rt.get_code_state(or_words_q.__code__)['deopts'] == d_q
+
+        # Out-of-compact-range array('q') values (>= 2**59 or <= -2**59) fall back cleanly!
+        big_dst = _array.array('q', [1 << 61, -(1 << 62)])
+        big_src = _array.array('q', [7, 1])
+        assert or_words_q(big_dst, big_src) == 1
+        assert list(big_dst) == [(1 << 61) | 7, (-(1 << 62)) | 1]
+
+        # 6. u64 & ~u64 with bit 63 set in paal_int_bitop
+        mask63 = 1 << 63
+        full64 = (1 << 64) - 1
+        drive(bit_and_not_u64, [(full64, mask63), (mask63 | 0xFF, 0x0F)])
+        assert bit_and_not_u64(full64, mask63) == (1 << 63) - 1
+        assert bit_and_not_u64(full64, full64) == 0
+        assert bit_and_not_u64(mask63 | 0xF0, 0xFF) == mask63
+
+    check(copy_sparse_dict, [(sparse,), ({1: 10, 2: 20},), ({},)], [({'a': 1},)])
+    check(grow_shared_set, [lambda: ([set()], 30)], [lambda: ([{1, 2}], 100)])
+    check(caller_dict_try, [({'a': 1, 'b': 2}, ['a', 'x', 'b'])], [({}, ['z'])])
+    check(
+        or_words_q,
+        [lambda: (_array.array('q', [0, 3, 1 << 45]), _array.array('q', [1 << 57, 3, 1]))],
+        [
+            lambda: (_array.array('q', [1 << 61, -(1 << 62)]), _array.array('q', [3, 5])),
+            lambda: (_array.array('i', [0, 1]), _array.array('i', [2, 1])),
+        ],
+    )
+    check(
+        bit_and_not_u64,
+        [((1 << 64) - 1, 1 << 63), ((1 << 63) | 0xFF, 0x0F)],
+        [((1 << 64) - 1, 0), (0, 1 << 63), (1 << 70, 1 << 63)],
+    )

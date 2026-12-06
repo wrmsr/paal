@@ -208,3 +208,84 @@ def test_prefer_high_places_hotter_spill_closest_to_frame_pointer(function):
     # SLOT(2) is accessed 4x vs SLOT(0) 2x, so SLOT(2) gets the higher offset (closest to %rbp).
     assert fn.tmp[1].slot == 2
     assert fn.tmp[0].slot == 0
+
+
+def test_reuse_slots_wide_bitsets_with_mixed_widths_and_alignment() -> None:
+    """Exercises `_reuse_slots_wide` (`nslot > 58`) with mixed 1-slot/2-slot spills, interference, and reuse."""
+
+    for prefer_high in (False, True):
+        fn = Fn()
+        start = cfg.new_blk(fn)
+        start.name = 'start'
+        start.jmp.type = J.ret0
+        fn.start = start
+
+        # Build 70 spill slots (> 58 wide threshold):
+        # - First 40 sequential non-overlapping 2-slot (KL) spills (all can share slot 0!)
+        # - Next 20 sequential non-overlapping 1-slot (KW) spills (all can share slot 0!)
+        # - Final 10 simultaneously live mixed spills (5 KL + 5 KW) that all interfere with each other.
+        tmps: list[Tmp] = []
+        ins: list[Ins] = []
+        cur = 0
+        seq_kl: list[int] = []
+        for _ in range(40):
+            if cur & 1:
+                cur += 1
+            tmps.append(Tmp(cls=KL, slot=cur))
+            ins.append(Ins(O.storel, KW, R, [CON_Z, SLOT(cur)]))
+            ins.append(Ins(O.copy, KL, TMP(1), [SLOT(cur), R]))
+            seq_kl.append(len(tmps) - 1)
+            cur += 2
+
+        seq_kw: list[int] = []
+        for _ in range(20):
+            tmps.append(Tmp(cls=KW, slot=cur))
+            ins.append(Ins(O.storew, KW, R, [CON_Z, SLOT(cur)]))
+            ins.append(Ins(O.copy, KW, TMP(1), [SLOT(cur), R]))
+            seq_kw.append(len(tmps) - 1)
+            cur += 1
+
+        live_kl: list[int] = []
+        live_kw: list[int] = []
+        live_slots: list[tuple[int, int]] = []  # (tmp_idx, width)
+        for _k in range(5):
+            if cur & 1:
+                cur += 1
+            tmps.append(Tmp(cls=KL, slot=cur))
+            ins.append(Ins(O.storel, KW, R, [CON_Z, SLOT(cur)]))
+            live_kl.append(len(tmps) - 1)
+            live_slots.append((len(tmps) - 1, 2))
+            cur += 2
+            tmps.append(Tmp(cls=KW, slot=cur))
+            ins.append(Ins(O.storew, KW, R, [CON_Z, SLOT(cur)]))
+            live_kw.append(len(tmps) - 1)
+            live_slots.append((len(tmps) - 1, 1))
+            cur += 1
+        # Read all 10 simultaneously live slots after all 10 are written -> full 10-clique interference.
+        for tidx, w in live_slots:
+            s = tmps[tidx].slot
+            ins.append(Ins(O.copy, KL if w == 2 else KW, TMP(1), [SLOT(s), R]))
+
+        try:
+            fn.tmp = tmps
+            fn.slot = cur
+            start.ins = ins
+            cfg.fill_cfg(fn)
+            orig_slot = fn.slot
+            assert reuse_slots(fn, 0, prefer_high=prefer_high)
+            # 5*2 + 5*1 = 15 (rounded to 16), dramatically smaller than orig_slot (>115).
+            assert fn.slot <= 16 and fn.slot < orig_slot // 5
+
+            # Every KL slot must be 2-slot (even) aligned.
+            for tidx in seq_kl + live_kl:
+                assert fn.tmp[tidx].slot % 2 == 0
+
+            # The 10 simultaneously live slots must occupy pairwise disjoint slot ranges.
+            occupied: set[int] = set()
+            for tidx, w in live_slots:
+                s = fn.tmp[tidx].slot
+                for off in range(w):
+                    assert (s + off) not in occupied
+                    occupied.add(s + off)
+        finally:
+            cfg.free_fn(fn)

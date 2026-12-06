@@ -251,6 +251,41 @@ def try_uint64(obj: ptr, out: ptr) -> bool_:
 
 
 @mir_inline
+def try_neg_u64_mask(obj: ptr, out: ptr) -> bool_:
+    """
+    If `obj` is a negative `PyLong` in `[-2**64, -1]` (e.g. `~u64_val`), store its low 64 two's-complement bits
+    (`u64(0) - magnitude`) into `out` and return True.
+    """
+
+    v = PyLong(obj)
+    tag: u64 = v.lv_tag
+    if (tag & LONG_SIGN_MASK) != 2:
+        return False
+    nd: u64 = tag >> LONG_NON_SIZE_BITS
+    if nd == 1:
+        store_u64(out, u64(0) - u64(v.ob_digit[0]))
+        return True
+
+    if nd == 2:
+        m2: u64 = (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0])
+        store_u64(out, u64(0) - m2)
+        return True
+
+    if nd == 3:
+        d2: u32 = v.ob_digit[2]
+        if d2 < 16:
+            m3: u64 = (u64(d2) << 60) | (u64(v.ob_digit[1]) << 30) | u64(v.ob_digit[0])
+            store_u64(out, u64(0) - m3)
+            return True
+
+        if d2 == 16 and v.ob_digit[1] == 0 and v.ob_digit[0] == 0:
+            store_u64(out, u64(0))
+            return True
+
+    return False
+
+
+@mir_inline
 def is_plain_int_cmp_obj(x: ptr) -> bool_:
     tp: ptr = PyObj(x).ob_type
     if tp == INT_TYPE_ADDR:
@@ -570,6 +605,10 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
             return box_u64_fast(u64(load_i64(buf_a)) & load_u64(buf_b))
         if try_uint64(a, buf_a) and try_int64(b, buf_b):
             return box_u64_fast(load_u64(buf_a) & u64(load_i64(buf_b)))
+        if try_uint64(a, buf_a) and try_neg_u64_mask(b, buf_b):
+            return box_u64_fast(load_u64(buf_a) & load_u64(buf_b))
+        if try_neg_u64_mask(a, buf_a) and try_uint64(b, buf_b):
+            return box_u64_fast(load_u64(buf_a) & load_u64(buf_b))
 
     fn: ptr = NULL
     if kind == 0:

@@ -7,7 +7,6 @@ from ..utils import dataclasses as dc
 from . import dump
 from .alias import STORESZ
 from .bits import MASK64
-from .cfg import iter_blks
 from .cfg import loopiter
 from .check import check
 from .check import die
@@ -295,8 +294,10 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             sl.append(s)
 
     # one-pass liveness analysis
-    for b in iter_blks(fn):
-        b.loop = -1
+    b_walk = fn.start
+    while b_walk is not None:
+        b_walk.loop = -1
+        b_walk = b_walk.link
     loopiter(fn, _maxrpo)
     bl: list[tuple[Ins, Ins]] = []
     br = [_Range() for _ in range(fn.nblk)]

@@ -81,7 +81,8 @@ def free_dead(fn: Fn) -> None:
 
 
 def fix_phis(f: Fn) -> None:
-    for b in iter_blks(f):
+    b = f.start
+    while b is not None:
         check(b.id < f.nblk)
         p = b.phi
         while p is not None:
@@ -97,6 +98,7 @@ def fix_phis(f: Fn) -> None:
             del p.blk[n0:]
             del p.arg[n0:]
             p = p.link
+        b = b.link
 
 
 def iter_blks(f: Fn) -> ta.Iterator[Blk]:
@@ -109,14 +111,18 @@ def iter_blks(f: Fn) -> ta.Iterator[Blk]:
 
 
 def fill_preds(f: Fn) -> None:
-    for b in iter_blks(f):
+    b = f.start
+    while b is not None:
         b.pred = []
+        b = b.link
 
-    for b in iter_blks(f):
+    b = f.start
+    while b is not None:
         if b.s1 is not None:
             b.s1.pred.append(b)
         if b.s2 is not None and b.s2 is not b.s1:
             b.s2.pred.append(b)
+        b = b.link
 
 
 def _porec(b: Blk | None, f: Fn) -> None:
@@ -163,8 +169,10 @@ def _porec(b: Blk | None, f: Fn) -> None:
 
 
 def fill_rpo(f: Fn) -> None:
-    for b in iter_blks(f):
+    b = f.start
+    while b is not None:
         b.id = -1
+        b = b.link
     f.nblk = 0
     _porec(f.start, f)
     f.rpo = ta.cast('list[Blk]', [None] * f.nblk)
@@ -211,10 +219,12 @@ def _inter(b1: Blk, b2: Blk) -> Blk:
 
 
 def fill_dom(fn: Fn) -> None:
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         b.idom = None
         b.dom = None
         b.dlink = None
+        b = b.link
 
     rpo = fn.rpo
     start = fn.start
@@ -234,11 +244,13 @@ def fill_dom(fn: Fn) -> None:
         if not ch:
             break
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         if (d := b.idom) is not None:
             check(d is not b)
             b.dlink = d.dom
             d.dom = b
+        b = b.link
 
 
 def sdom(b1: Blk, b2: Blk) -> bool:
@@ -305,10 +317,13 @@ def _addfron(a: Blk, b: Blk) -> None:
 def fill_fron(fn: Fn) -> None:
     """Fill the dominance frontier."""
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         b.fron = []
+        b = b.link
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         if b.s1 is not None:
             a = b
             while not sdom(a, b.s1):
@@ -320,6 +335,7 @@ def fill_fron(fn: Fn) -> None:
             while not sdom(a, b.s2):
                 _addfron(a, b.s2)
                 a = nn(a.idom)
+        b = b.link
 
 
 def _loopmark(hd: Blk, b: Blk, f: ta.Callable[[Blk, Blk], None]) -> None:
@@ -343,8 +359,10 @@ def _loopmark(hd: Blk, b: Blk, f: ta.Callable[[Blk, Blk], None]) -> None:
 
 
 def loopiter(fn: Fn, f: ta.Callable[[Blk, Blk], None]) -> None:
-    for b in iter_blks(fn):
-        b.visit = -1
+    b_walk = fn.start
+    while b_walk is not None:
+        b_walk.visit = -1
+        b_walk = b_walk.link
 
     for n in range(fn.nblk):
         b = fn.rpo[n]
@@ -356,13 +374,17 @@ def loopiter(fn: Fn, f: ta.Callable[[Blk, Blk], None]) -> None:
 def fill_depth(fn: Fn) -> None:
     """Dominator tree depth."""
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         b.depth = -1
+        b = b.link
 
     nn(fn.start).depth = 0
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         if b.depth != -1:
+            b = b.link
             continue
         depth = 1
         d = nn(b.idom)
@@ -377,6 +399,7 @@ def fill_depth(fn: Fn) -> None:
             depth -= 1
             d.depth = depth
             d = nn(d.idom)
+        b = b.link
 
 
 def lca(b1: Blk | None, b2: Blk | None) -> Blk:
@@ -404,8 +427,10 @@ def _multloop(hd: Blk, b: Blk) -> None:
 
 
 def fill_loop(fn: Fn) -> None:
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         b.loop = 1
+        b = b.link
     loopiter(fn, _multloop)
 
 
@@ -427,44 +452,52 @@ def simpl_jmp(fn: Fn) -> None:
     fn.nblk += 1
     ret.jmp.type = J.ret0
     uf: list[Blk | None] = [None] * fn.nblk  # union-find
-    for b in iter_blks(fn):
-        check(b.phi is None)
-        if b.jmp.type == J.ret0:
-            b.jmp.type = J.jmp
-            b.s1 = ret
+    b_walk = fn.start
+    while b_walk is not None:
+        check(b_walk.phi is None)
+        if b_walk.jmp.type == J.ret0:
+            b_walk.jmp.type = J.jmp
+            b_walk.s1 = ret
 
-        if b.nins == 0 and b.jmp.type == J.jmp:
-            b.s1 = _uffind(nn(b.s1), uf)
-            if b.s1 is not b:
-                uf[b.id] = b.s1
+        if b_walk.nins == 0 and b_walk.jmp.type == J.jmp:
+            b_walk.s1 = _uffind(nn(b_walk.s1), uf)
+            if b_walk.s1 is not b_walk:
+                uf[b_walk.id] = b_walk.s1
+        b_walk = b_walk.link
 
     last: Blk | None = None
-    for b in iter_blks(fn):
-        if b.s1 is not None:
-            b.s1 = _uffind(b.s1, uf)
-        if b.s2 is not None:
-            b.s2 = _uffind(b.s2, uf)
+    b_walk = fn.start
+    while b_walk is not None:
+        if b_walk.s1 is not None:
+            b_walk.s1 = _uffind(b_walk.s1, uf)
+        if b_walk.s2 is not None:
+            b_walk.s2 = _uffind(b_walk.s2, uf)
 
-        if b.s1 is not None and b.s1 is b.s2:
-            b.jmp.type = J.jmp
-            b.s2 = None
+        if b_walk.s1 is not None and b_walk.s1 is b_walk.s2:
+            b_walk.jmp.type = J.jmp
+            b_walk.s2 = None
 
-        last = b
+        last = b_walk
+        b_walk = b_walk.link
 
     nn(last).link = ret
 
     # Merge single-predecessor unconditional-jump chains (a -> b) of matching hot/cold polarity (or into the sole
     # return block) so post-rega edge/trampoline blocks disappear instead of emitting extra jumps and labels.
     pred_cnt: dict[int, int] = {}
-    for b in iter_blks(fn):
-        if b.s1 is not None:
-            pred_cnt[b.s1.id] = pred_cnt.get(b.s1.id, 0) + 1
-        if b.s2 is not None:
-            pred_cnt[b.s2.id] = pred_cnt.get(b.s2.id, 0) + 1
+    b_walk = fn.start
+    while b_walk is not None:
+        if b_walk.s1 is not None:
+            pred_cnt[b_walk.s1.id] = pred_cnt.get(b_walk.s1.id, 0) + 1
+        if b_walk.s2 is not None:
+            pred_cnt[b_walk.s2.id] = pred_cnt.get(b_walk.s2.id, 0) + 1
+        b_walk = b_walk.link
 
     absorbed: set[int] = set()
-    for a in iter_blks(fn):
+    a = fn.start
+    while a is not None:
         if a.id in absorbed:
+            a = a.link
             continue
 
         while a.jmp.type == J.jmp and a.s1 is not None:
@@ -486,6 +519,7 @@ def simpl_jmp(fn: Fn) -> None:
             a.s1 = b.s1
             a.s2 = b.s2
             absorbed.add(b.id)
+        a = a.link
 
 
 def _reachrec(b: Blk | None, to: Blk) -> bool:
@@ -505,8 +539,10 @@ def reaches(fn: Fn, b: Blk, to: Blk) -> bool:
 
     check(to is not None)
     r = _reachrec(b, to)
-    for b1 in iter_blks(fn):
+    b1 = fn.start
+    while b1 is not None:
         b1.visit = 0
+        b1 = b1.link
     return r
 
 
@@ -584,7 +620,8 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
         sys.stderr.write('\n> Before CFG simplification:\n')
         dump.print_fn(ctx, fn, sys.stderr)
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         if b.npred == 1:
             bb = b.pred[0]
             p = b.phi
@@ -594,10 +631,12 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 p = p.link
 
             b.phi = None
+        b = b.link
 
     jmp = [_Jmp() for _ in range(fn.nblk)]
     empty = [False] * fn.nblk
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         jmp[b.id].type = b.jmp.type
         jmp[b.id].arg = b.jmp.arg
         jmp[b.id].s1 = b.s1
@@ -607,11 +646,14 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
             if i.op != O.nop and i.op != O.dbgloc:
                 empty[b.id] = False
                 break
+        b = b.link
 
     while True:
         done = True
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             if b.id == -1:
+                b = b.link
                 continue
             j = jmp[b.id]
             if j.type == J.jmp and j.s1 is not None and j.s1.npred == 1:
@@ -652,11 +694,13 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
                 j.s1 = jj.s1
                 j.s2 = jj.s2
                 done = False
+            b = b.link
 
         if done:
             break
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         if b.id != -1:
             j = jmp[b.id]
             b.jmp.type = j.type
@@ -665,6 +709,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
             b.s2 = j.s2
             check(j.s1 is None or j.s1.id != -1)
             check(j.s2 is None or j.s2.id != -1)
+        b = b.link
 
     fill_cfg(fn)
 

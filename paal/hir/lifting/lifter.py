@@ -218,6 +218,7 @@ _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
 
 _CODEUNIT = object_layout().codeunit_size
 _CELL_REF = object_layout().cell_ref_offset
+_HAS_DEFAULT_FACTORY: object = getattr(dc, '_HAS_DEFAULT_FACTORY')
 
 _CO_VARARGS = 0x04
 _CO_VARKEYWORDS = 0x08
@@ -230,6 +231,7 @@ _ARITH: ta.Mapping[int, str] = {
     11: 'div', 24: 'div',
     8: 'pow', 21: 'pow',
 }
+_BITWISE_OPARGS = frozenset({1, 14, 7, 20, 12, 25, 3, 16, 9, 22})
 _INT_ONLY_OPS: ta.Mapping[int, str] = {
     1: 'and', 14: 'and',
     7: 'or', 20: 'or',
@@ -932,15 +934,20 @@ class Lifter(Lifting):
     def array_elem_kind(self, instr: DecodedInstr) -> type:
         return self._array_elem_kind(instr)
 
-    def _array_elem_kind(self, instr: DecodedInstr) -> type:
-        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+    def _array_consumer_kind(
+            self,
+            block: DecodedBlock,
+            start_idx: int,
+            init_depth: int = 0,
+            visited: set[int] | None = None,
+    ) -> type | None:
+        """
+        Infer `int` vs `float` (or `None` if indeterminate) for the value pushed at `start_idx` (with `init_depth`
+        items above it) by scanning forward in `block` to its direct stack consumer.
+        """
 
-        site = self._site(instr)
-        if site is None:
-            return float
-        block, idx = site
-        depth = 0
-        for nxt in block.instrs[idx + 1:]:
+        depth = init_depth
+        for nxt in block.instrs[start_idx + 1:]:
             oi = nxt.opinfo
             pops = oi.pops(nxt.oparg)
             if depth < pops:
@@ -948,6 +955,8 @@ class Lifter(Lifting):
                 name = oi.name
                 if name == 'BINARY_OP':
                     if nxt.oparg == SUBSCR and pos == 1:
+                        return int
+                    if nxt.oparg in _BITWISE_OPARGS:
                         return int
                     op = _ARITH.get(nxt.oparg)
                     if op == 'div':
@@ -959,8 +968,21 @@ class Lifter(Lifting):
                         if prof[pos] is int:
                             return int
 
-                elif name == 'STORE_SUBSCR' and pos == 2:
+                elif name == 'UNARY_INVERT':
                     return int
+
+                elif name == 'LOAD_ATTR':
+                    if self._code.co_names[nxt.oparg >> 1] in ('bit_count', 'bit_length'):
+                        return int
+
+                elif name == 'STORE_SUBSCR':
+                    if pos == 2:
+                        return int
+                    if pos == 0:
+                        prof = self._profile.operand_types(nxt.offset)
+                        nums = self._profile.operand_numbers(nxt.offset)
+                        if prof is not None and len(prof) >= 1 and prof[0] is int and not (nums and nums[0]):
+                            return int
 
                 elif name == 'COMPARE_OP':
                     prof = self._profile.operand_types(nxt.offset)
@@ -975,11 +997,67 @@ class Lifter(Lifting):
                     if cal is not None and cal.kind == 'class' and cal.cls is range:
                         return int
 
-                return float
+                elif name == 'STORE_FAST':
+                    return self._local_array_kind(nxt.oparg, visited)
+
+                elif name == 'STORE_FAST_LOAD_FAST':
+                    return self._local_array_kind(nxt.oparg >> 4, visited)
+
+                elif name == 'STORE_FAST_STORE_FAST':
+                    return self._local_array_kind((nxt.oparg >> 4) if pos == 1 else (nxt.oparg & 15), visited)
+
+                return None
 
             depth = depth - pops + oi.pushes(nxt.oparg)
 
-        return float
+        return None
+
+    def _local_array_kind(self, slot: int, visited: set[int] | None = None) -> type | None:
+        """Scan `self._decoded` for typed consumers of local `slot` to distinguish `int` vs `float` array loads."""
+
+        if visited is None:
+            visited = set()
+        if slot in visited:
+            return None
+        visited.add(slot)
+        saw_int = False
+        for blk in self._decoded.blocks:
+            for j, bi in enumerate(blk.instrs):
+                bname = bi.opinfo.name
+                if bname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
+                    if bi.oparg == slot:
+                        k = self._array_consumer_kind(blk, j, 0, visited)
+                        if k is float:
+                            return float
+                        if k is int:
+                            saw_int = True
+
+                elif bname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+                    hi, lo = bi.oparg >> 4, bi.oparg & 15
+                    if hi == slot:
+                        k = self._array_consumer_kind(blk, j, 1, visited)
+                        if k is float:
+                            return float
+                        if k is int:
+                            saw_int = True
+
+                    if lo == slot:
+                        k = self._array_consumer_kind(blk, j, 0, visited)
+                        if k is float:
+                            return float
+                        if k is int:
+                            saw_int = True
+
+        return int if saw_int else None
+
+    def _array_elem_kind(self, instr: DecodedInstr) -> type:
+        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+
+        site = self._site(instr)
+        if site is None:
+            return float
+        block, idx = site
+        return self._array_consumer_kind(block, idx, 0) or float
 
     def release(
             self,
@@ -3934,8 +4012,19 @@ class Lifter(Lifting):
         if left.value.rep is not Rep.REF or right.value.rep is not Rep.REF:
             return False  # (a machine number has no object to be the same as another: the instruction makes one)
         del st.stack[-2:]
+        lt = self.known_type(left.value)
+        rt = self.known_type(right.value)
+        disjoint = (
+            (lt is not None and rt is not None and lt is not rt) or
+            (lt in IMMUTABLE_TYPES and isinstance(right.value, Const) and type(right.value.obj) is not lt) or
+            (rt in IMMUTABLE_TYPES and isinstance(left.value, Const) and type(left.value.obj) is not rt)
+        )
         if isinstance(left.value, Const) and isinstance(right.value, Const):
             flag = self._emit(ConstBool(value=(left.value.obj is right.value.obj) ^ bool(instr.oparg & 1)))
+
+        elif disjoint:
+            flag = self._emit(ConstBool(value=bool(instr.oparg & 1)))
+
         else:
             flag = self._emit(IsSame(args=[left.value, right.value]))
             if instr.oparg & 1:
@@ -4059,7 +4148,7 @@ class Lifter(Lifting):
         except ValueError:
             return False  # (empty: the interpreter's to say so)
 
-        if is_definition(held):
+        if is_definition(held) or held is _HAS_DEFAULT_FACTORY:
             self._emit(GuardCell(cell=cell, obj=held, state=state))
             self._graph.pins.append(held)
             self._state.stack.append(Entry(self._emit(Const(obj=held, type=fixed_type(held)))))

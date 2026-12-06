@@ -18,7 +18,6 @@ from .cfg import dom
 from .cfg import dom_spans
 from .cfg import fill_cfg
 from .cfg import fill_loop
-from .cfg import iter_blks
 from .cfg import reachesnotvia
 from .check import check
 from .check import die
@@ -489,11 +488,13 @@ class _Gvn:
         self.con01[1] = get_con(1, fn)
 
         # copy.py uses the visit bit
-        for b in iter_blks(fn):
-            p = b.phi
+        b_walk = fn.start
+        while b_walk is not None:
+            p = b_walk.phi
             while p is not None:
                 p.visit = 0
                 p = p.link
+            b_walk = b_walk.link
 
         fill_loop(fn)
         if copy.narrowpars(self._ctx, fn):
@@ -504,8 +505,10 @@ class _Gvn:
         elif not self._ctx.options.get('trusted_ir'):
             ssacheck(self._ctx, fn)
 
-        for b in iter_blks(fn):
-            b.visit = 0
+        b_walk = fn.start
+        while b_walk is not None:
+            b_walk.visit = 0
+            b_walk = b_walk.link
 
         self._gvntbl = {}
         self._jnzs = {}

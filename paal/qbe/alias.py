@@ -7,7 +7,6 @@ tracking, answers may/must-alias queries, and records per-slot store masks for t
 import typing as ta
 
 from .bits import MASK64
-from .cfg import iter_blks
 from .check import check
 from .check import die
 from .check import nn
@@ -394,9 +393,11 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
         if b.jmp.type != _JRETC:
             _esc(b.jmp.arg, fn)
 
-    for b in iter_blks(fn):
-        p = b.phi
+    b_phi = fn.start
+    while b_phi is not None:
+        p = b_phi.phi
         while p is not None:
             for r in p.arg:
                 _esc(r, fn)
             p = p.link
+        b_phi = b_phi.link

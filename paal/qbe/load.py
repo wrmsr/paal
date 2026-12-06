@@ -15,7 +15,6 @@ from .alias import STORESZ
 from .alias import alias
 from .alias import escapes
 from .bits import MASK64
-from .cfg import iter_blks
 from .check import check
 from .check import die
 from .check import nn
@@ -480,7 +479,8 @@ class _LoadOpt:
         ilog.clear()
         self._inum = 0
         found: list[Ins] = []  # the loads whose contents were found: their second argument has them
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             for n, i in enumerate(b.ins):
                 sz = _LOADSZ[i.op]
                 if not sz:
@@ -493,6 +493,7 @@ class _LoadOpt:
                 i.arg[1] = r = self._def(sl, _mask(sz), b, n, l)
                 if r.type != RTMP or r.val != 0:
                     found.append(i)
+            b = b.link
 
         changed = bool(found or ilog)
         for i in found:

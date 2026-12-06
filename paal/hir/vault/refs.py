@@ -96,6 +96,7 @@ def _build_singletons() -> tuple[dict[str, object], dict[int, str]]:
         ('empty_str', ''),
         ('empty_bytes', b''),
         ('empty_frozenset', frozenset()),
+        ('dataclasses._HAS_DEFAULT_FACTORY', getattr(dc, '_HAS_DEFAULT_FACTORY')),
         ('object', object),
         ('type', type),
         ('int', int),

@@ -1,7 +1,6 @@
 """Common ABI helper — the translation of qbe's ``abi.c``."""
 import typing as ta
 
-from .cfg import iter_blks
 from .ops import NOP
 from .ops import J
 from .ops import O
@@ -40,10 +39,12 @@ _ELIMSB: ta.Sequence[int | None] = tuple(
 def elimsb(ctx: Context, fn: Fn) -> None:
     """Eliminate sub-word abi op variants for targets that treat char/short/... as words with arbitrary high bits."""
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         for i in b.ins:
             if (op := _ELIMSB[i.op]) is not None:
                 i.op = op
 
         if is_retbh(b.jmp.type):
             b.jmp.type = J.retw
+        b = b.link

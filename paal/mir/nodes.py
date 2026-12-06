@@ -60,6 +60,10 @@ class Inst:
 
     __slots__ = ()
 
+    if ta.TYPE_CHECKING:
+        @property
+        def dst(self) -> Temp | None: ...
+
 
 @dc.dataclass(frozen=True, slots=True)
 class Comment(Inst):
@@ -72,6 +76,7 @@ class Comment(Inst):
     puts it, a cold one after everything, and the asm's reader (x/hirlines.py) knows a block only by its comments.
     """
 
+    dst: ta.ClassVar[Temp | None] = None
     text: str
     heading: bool = False
 
@@ -195,6 +200,7 @@ class Store(Inst):
     for a narrower store of a ``w`` value: ``storeh`` (16 bits), ``storeb`` (8).
     """
 
+    dst: ta.ClassVar[Temp | None] = None
     ty: Ty
     val: Value
     addr: Value

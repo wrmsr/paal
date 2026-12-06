@@ -6,7 +6,6 @@ import typing as ta
 
 from .bits import ispow2
 from .bits import ulog2
-from .cfg import iter_blks
 from .check import check
 from .ops import NOP
 from .ops import O
@@ -144,7 +143,8 @@ class _Simpl:
         return idx, new
 
     def simpl(self, fn: Fn) -> None:
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             new = False
             bins = b.ins
             idx = len(bins)
@@ -155,6 +155,7 @@ class _Simpl:
 
             if new:
                 idup(b, self._ctx.get_ins())
+            b = b.link
 
 
 def simpl(ctx: Context, fn: Fn) -> None:

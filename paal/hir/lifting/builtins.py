@@ -623,6 +623,12 @@ class BuiltinRules:
                 if landing is None and not reraise_only:
                     return False
 
+            elif lf.inline is not None and instr.handler is not None:
+                # Inside a spliced callee's own try/except handler (e.g. `try: return d[k] except KeyError:`), a
+                # top-level Landing cannot catch the callee's internal handler; bail out rather than emitting a
+                # deopting DictItem(landing=None) on every missing key.
+                return False
+
             elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
                 landing = lf.landing(instr, state, 'KeyError')
 

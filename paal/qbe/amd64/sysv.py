@@ -12,7 +12,6 @@ from ..abi import ACALL
 from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
-from ..cfg import iter_blks
 from ..cfg import new_blk
 from ..check import check
 from ..check import die
@@ -734,8 +733,10 @@ class _Amd64SysvAbi:
         emit(self._ctx, O.storew, KW, R, get_con(gp, fn), ap)
 
     def amd64_sysv_abi(self, fn: Fn) -> None:
-        for b in iter_blks(fn):
-            b.visit = 0
+        b_walk = fn.start
+        while b_walk is not None:
+            b_walk.visit = 0
+            b_walk = b_walk.link
 
         # lower parameters
         b = nn(fn.start)

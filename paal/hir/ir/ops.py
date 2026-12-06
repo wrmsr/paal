@@ -2483,6 +2483,16 @@ class BuildEmptyDict(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+class BuildEmptySet(Op):
+    """Allocate a fresh empty `set` via `paal_build_set(NULL, 0)` (`PySet_New(NULL)`). Runs no Python."""
+
+    rep: Rep | None = Rep.REF
+    type: type | None = set
+
+    ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
 class AllocInstance(Op):
     """
     Allocate a fresh uninitialized instance of heap class `cls` (`tp->tp_alloc(tp, 0)` via `paal_alloc_instance`).

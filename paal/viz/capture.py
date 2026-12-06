@@ -28,9 +28,9 @@ from ..hir.lowering.entries import layout as entry_layout
 from ..hir.lowering.entries import stubs
 from ..hir.lowering.frameless import can_frameless
 from ..hir.lowering.mirlowering import Lowerer
-from ..hir.runtime.compiling import INLINE_REFCOUNTS
 from ..hir.runtime.compiling import Inputs
 from ..hir.runtime.compiling import build_graph
+from ..hir.runtime.compiling import inline_refcounts_for
 from ..hir.runtime.compiling import made_from
 from ..hir.runtime.tiers import BY_KIND
 from ..hir.runtime.tiers import OPTIMIZING
@@ -427,7 +427,7 @@ def capture_function(
     finally:
         lowerer.dispose()
 
-    inline_rc = INLINE_REFCOUNTS if tier.speculates else False
+    inline_rc = inline_refcounts_for(ir, tier.speculates)
     mir = legalize(ir, helpers, inline_refcounts=inline_rc)
     mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
     recs = render_records(mir)

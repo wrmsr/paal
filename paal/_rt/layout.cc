@@ -187,7 +187,7 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
     return Py_BuildValue(
-        "{s:n,s:k,s:k,s:n,s:n,s:k,s:n,s:n}",
+        "{s:n,s:k,s:k,s:n,s:n,s:k,s:n,s:n,s:n,s:k,s:k}",
         "version_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_version_tag)),
         "managed_dict_flag", static_cast<unsigned long>(Py_TPFLAGS_MANAGED_DICT),
         "inline_values_flag", static_cast<unsigned long>(Py_TPFLAGS_INLINE_VALUES),
@@ -199,7 +199,11 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         // puts ob_type after the split refcount fields, not at offset 0). Lets the type guard inline the shim call.
         "ob_type_offset", static_cast<Py_ssize_t>(offsetof(PyObject, ob_type)),
         // The _PyStackRef tag bits: PyStackRef_AsPyObjectBorrow(ref) is (PyObject *)(ref.bits & ~Py_TAG_BITS).
-        "stackref_tag_bits", static_cast<Py_ssize_t>(Py_TAG_BITS));
+        "stackref_tag_bits", static_cast<Py_ssize_t>(Py_TAG_BITS),
+        // Heap-type subclass dict pointer + flags for zero-subclass leaf `isinstance` fast paths.
+        "subclasses_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_subclasses)),
+        "heaptype_flag", static_cast<unsigned long>(Py_TPFLAGS_HEAPTYPE),
+        "basetype_flag", static_cast<unsigned long>(Py_TPFLAGS_BASETYPE));
 }
 
 

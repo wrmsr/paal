@@ -10,7 +10,6 @@ import sys
 from . import dump
 from .bits import MASK64
 from .bits import wrap32
-from .cfg import iter_blks
 from .cfg import loopiter
 from .check import check
 from .check import nn
@@ -78,14 +77,16 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
     loopiter(fn, _aggreg)
     if ctx.debug['S']:
         sys.stderr.write('\n> Loop information:\n')
-        for b in iter_blks(fn):
-            for pb in b.pred:
-                if b.id <= pb.id:
-                    sys.stderr.write(f'\t{b.name:<10}')
-                    sys.stderr.write(f' ({b.nlive[0]: 3d} ')
-                    sys.stderr.write(f'{b.nlive[1]: 3d}) ')
-                    dumpts(b.gen, fn.tmp, sys.stderr)
+        b_dbg = fn.start
+        while b_dbg is not None:
+            for pb in b_dbg.pred:
+                if b_dbg.id <= pb.id:
+                    sys.stderr.write(f'\t{b_dbg.name:<10}')
+                    sys.stderr.write(f' ({b_dbg.nlive[0]: 3d} ')
+                    sys.stderr.write(f'{b_dbg.nlive[1]: 3d}) ')
+                    dumpts(b_dbg.gen, fn.tmp, sys.stderr)
                     break
+            b_dbg = b_dbg.link
 
     for tn in range(fn.ntmp):
         t = fn.tmp[tn]
@@ -95,7 +96,8 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
 
     tmp = fn.tmp
     mem = fn.mem
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         p = b.phi
         while p is not None:
             t = tmp[p.to.val]
@@ -169,6 +171,8 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
         elif ja.type == RMEM:
             _tmpuse(ja, 1, n, fn)
 
+        b = b.link
+
     if ctx.debug['S']:
         sys.stderr.write('\n> Spill costs:\n')
         for n in range(TMP0, fn.ntmp):
@@ -191,7 +195,7 @@ class _Spill:
         self._locs: int = 0  # stack size used by locals
         self._slot4: int = 0  # next slot of 4 bytes
         self._slot8: int = 0  # ditto, 8 bytes
-        self._mask: list[BSet] = [BSet(), BSet()]  # class masks
+        self._gmask: int = 0  # the registers of mask 0, as bits
         self._freg: int = 0  # the registers of mask 1, as bits
         self._fset: set[int] = set()  # the temporaries of mask 1
         self._told: dict[int, set[int]] = {}  # _sethint: per register set, the temporaries hinted with it
@@ -246,10 +250,19 @@ class _Spill:
                     # Physical registers must win even if a virtual's uint cost happens to saturate at UINT_MAX.
                     end = self._call_position + 33
                     next_use = self._next_use
-                    tarr.sort(key=lambda t: (t >= TMP0, -tmp[t].cost, min(next_use.get(t, end), end)))
+                    if end < 1048576:
+                        tarr.sort(
+                            key=lambda t: (
+                                ((1 if t >= TMP0 else 0) << 52)
+                                | ((0xFFFFFFFF - tmp[t].cost) << 20)
+                                | min(next_use.get(t, end), end)
+                            ),
+                        )
+                    else:
+                        tarr.sort(key=lambda t: (t >= TMP0, -tmp[t].cost, min(next_use.get(t, end), end)))
             else:
                 fst = f
-                tarr.sort(key=lambda t: (not fst.has(t), -tmp[t].cost))
+                tarr.sort(key=lambda t: ((0 if fst.has(t) else (1 << 32)) | (0xFFFFFFFF - tmp[t].cost)))
 
         for i in range(min(k, nt)):
             b.set(tarr[i])
@@ -274,9 +287,11 @@ class _Spill:
             return
 
         b2 = BSet(len(self._tmp))
-        b2.copy(b1)
-        b1.inter(self._mask[0])
-        b2.inter(self._mask[1])
+        b2.r = b1.r & self._freg
+        b2.s = b1.s & fset if fset else set()
+        b1.r &= self._gmask
+        if b2.s:
+            b1.s -= b2.s
         self._limit(b1, t_.ngpr - k1, f)
         self._limit(b2, t_.nfpr - k2, f)
         b1.union(b2)
@@ -287,16 +302,19 @@ class _Spill:
         # of the temporaries, so what was told is remembered - per set of registers, the temporaries that have it -
         # and only the others are told. (In any order: a hint only gains bits. A phi class is what it was when this
         # pass began.)
+        us = u.s
+        if not us:
+            return
         told = self._told.get(r)
         if told is None:
             if len(self._told) >= 32:
                 self._told.clear()
             told = self._told[r] = set()
 
-        new = u.s - told
-        if new:
-            tmp = self._tmp
-            for t in new:
+        tmp = self._tmp
+        for t in us:
+            if t not in told:
+                told.add(t)
                 p = tmp[t].phi
                 if p:
                     p = phicls(t, tmp)
@@ -305,14 +323,18 @@ class _Spill:
 
                 tmp[p].hint.m |= r
 
-            told |= new
-
     def _reloads(self, u: BSet, v: BSet) -> None:
         """Reloads temporaries in u that are not in v from their slots."""
 
-        d = u.s - v.s
+        us = u.s
+        if not us:
+            return
+        vs = v.s
+        d = [t for t in us if t not in vs]
         if d:
-            for t in sorted(d):
+            if len(d) > 1:
+                d.sort()
+            for t in d:
                 emit(self._ctx, O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
 
     def _store(self, r: Ref, s: int) -> None:
@@ -346,7 +368,7 @@ class _Spill:
         u.copy(v)
         t_ = self._ctx.T
         if i != 0 and b.ins[i - 1].op == O.call:
-            v.t[0] &= MASK64 ^ nn(t_.retregs)(b.ins[i - 1].arg[1], None)
+            v.r &= MASK64 ^ nn(t_.retregs)(b.ins[i - 1].arg[1], None)
             self._call_position = i - 1
             try:
                 self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
@@ -356,10 +378,10 @@ class _Spill:
             r = 0
             for rs in t_.rsave:
                 r |= 1 << rs
-            v.t[0] |= nn(t_.argregs)(b.ins[i - 1].arg[1], None)
+            v.r |= nn(t_.argregs)(b.ins[i - 1].arg[1], None)
         else:
             self._limit2(v, 0, 0, None)
-            r = v.t[0]
+            r = v.r
 
         self._sethint(v, r)
         self._reloads(u, v)
@@ -391,8 +413,6 @@ class _Spill:
         u = BSet(ntmp)
         v = BSet(ntmp)
         w = BSet(ntmp)
-        self._mask[0] = BSet(ntmp)
-        self._mask[1] = BSet(ntmp)
         self._locs = fn.slot
         self._slot4 = 0
         self._slot8 = 0
@@ -406,12 +426,10 @@ class _Spill:
 
         # (kbase is 0 or 1 - or -1, of a temporary with no class, which indexes the second mask too)
         fset = {t for t in range(TMP0, ntmp) if kbase(tmp[t].cls) != 0}
+        gmask = (MASK64 if ntmp >= TMP0 else (1 << ntmp) - 1) & ~freg
+        self._gmask = gmask
         self._freg = freg
         self._fset = fset
-        self._mask[0].r = ((1 << min(TMP0, ntmp)) - 1) & ~freg
-        self._mask[0].s = set(range(TMP0, ntmp)) - fset
-        self._mask[1].r = freg
-        self._mask[1].s = set(fset)
 
         for bn in range(fn.nblk - 1, -1, -1):
             b = fn.rpo[bn]
@@ -432,11 +450,18 @@ class _Spill:
             if hd is not None:
                 # back-edge
                 v.zero()
-                hd.gen.t[0] |= t_.rglob  # don't spill registers
+                hd.gen.r |= t_.rglob  # don't spill registers
                 for k in range(2):
                     n = t_.ngpr if k == 0 else t_.nfpr
                     u.copy(b.out)
-                    u.inter(self._mask[k])
+                    if k == 0:
+                        u.r &= gmask
+                        if fset and u.s:
+                            u.s -= fset
+                    else:
+                        u.r &= freg
+                        if u.s:
+                            u.s &= fset
                     w.copy(u)
                     u.inter(hd.gen)
                     w.diff(hd.gen)
@@ -472,7 +497,7 @@ class _Spill:
             else:
                 v.copy(b.out)
                 if rtype(b.jmp.arg) == RCALL:
-                    v.t[0] |= nn(t_.retregs)(b.jmp.arg, None)
+                    v.r |= nn(t_.retregs)(b.jmp.arg, None)
 
             if rtype(b.jmp.arg) == RTMP:
                 t = b.jmp.arg.val
@@ -483,10 +508,16 @@ class _Spill:
                     b.jmp.arg = self._slot(t)
 
             # (live out of the block and not in a register: in a slot - which most of them have by now)
-            need = b.out.s - v.s - self._slotted
-            if need:
-                for t in sorted(need):
-                    self._slot(t)
+            bouts = b.out.s
+            if bouts:
+                vs = v.s
+                sl = self._slotted
+                need = [t for t in bouts if t not in vs and t not in sl]
+                if need:
+                    if len(need) > 1:
+                        need.sort()
+                    for t in need:
+                        self._slot(t)
 
             b.out.copy(v)
 
@@ -589,9 +620,9 @@ class _Spill:
                     self._sethint(v, r)
 
             if b is fn.start:
-                check(v.t[0] == (t_.rglob | fn.reg))
+                check(v.r == (t_.rglob | fn.reg))
             else:
-                check(v.t[0] == t_.rglob)
+                check(v.r == t_.rglob)
 
             p = b.phi
             while p is not None:
@@ -616,9 +647,11 @@ class _Spill:
 
         if self._ctx.debug['S']:
             sys.stderr.write('\n> Block information:\n')
-            for b in iter_blks(fn):
-                sys.stderr.write(f'\t{b.name:<10} ({b.loop: 5d}) ')
-                dumpts(b.out, fn.tmp, sys.stderr)
+            b_dbg2 = fn.start
+            while b_dbg2 is not None:
+                sys.stderr.write(f'\t{b_dbg2.name:<10} ({b_dbg2.loop: 5d}) ')
+                dumpts(b_dbg2.out, fn.tmp, sys.stderr)
+                b_dbg2 = b_dbg2.link
 
             sys.stderr.write('\n> After spilling:\n')
             dump.print_fn(self._ctx, fn, sys.stderr)

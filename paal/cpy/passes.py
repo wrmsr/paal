@@ -62,8 +62,8 @@ def definitions(fn: Function) -> dict[Temp, Inst]:
     out: dict[Temp, Inst] = {}
     for blk in fn.blocks:
         for inst in blk.insts:
-            d = getattr(inst, 'dst', None)
-            if isinstance(d, Temp):
+            d = inst.dst
+            if d is not None:
                 out[d] = inst
     return out
 
@@ -220,51 +220,69 @@ def sink_frame_stores(fn: Function) -> int:
         grew = False
         for blk in fn.blocks:
             for inst in blk.insts:
-                dst = getattr(inst, 'dst', None)
-                if dst is None or dst in within:
-                    continue
-                if isinstance(inst, Add) and inst.lhs in within and isinstance(inst.rhs, Const):
-                    within[dst] = within[inst.lhs]
-                    if inst.lhs in frames and inst.rhs.value in field_of_offset:
-                        raw[dst] = (field_of_offset[inst.rhs.value], inst.lhs)
-                elif isinstance(inst, Copy) and inst.src in within:
-                    within[dst] = within[inst.src]
-                elif isinstance(inst, Phi) and any(v in within for _, v in inst.incoming):
-                    within[dst] = next(within[v] for _, v in inst.incoming if v in within)
-                else:
-                    continue
-                grew = True
+                if isinstance(inst, Add):
+                    dst = inst.dst
+                    if dst not in within and inst.lhs in within and isinstance(inst.rhs, Const):
+                        within[dst] = within[inst.lhs]
+                        if inst.lhs in frames and inst.rhs.value in field_of_offset:
+                            raw[dst] = (field_of_offset[inst.rhs.value], inst.lhs)
+                        grew = True
+                elif isinstance(inst, Copy):
+                    dst = inst.dst
+                    if dst not in within and inst.src in within:
+                        within[dst] = within[inst.src]
+                        grew = True
+                elif isinstance(inst, Phi):
+                    dst = inst.dst
+                    if dst not in within:
+                        for _, pv in inst.incoming:
+                            if pv in within:
+                                within[dst] = within[pv]
+                                grew = True
+                                break
 
     def step(inst: Inst, state: _FrameState, out: list[Inst] | None) -> None:
         # one instruction's effect on the state; with `out`, also the rewritten instruction stream
-        if isinstance(inst, (SetStackTop, SetInstrPtr)):
-            key = (type(inst), inst.args[0])
-            if state.get(key) != (False, inst.args):
-                state[key] = (True, inst.args)
-            return  # (never emitted here: made at an observer, or dropped)
-        if isinstance(inst, Call):
-            if out is not None:
-                out.extend(key[0](None, args) for key, (held, args) in state.items() if held)
-            handed = {within[a.val] for a in inst.args if a.val in within}
-            if inst.fn in within:
-                handed.add(within[inst.fn])
-            for key in list(state):
-                if key[1] in handed:
-                    del state[key]
-                else:
-                    state[key] = (False, state[key][1])
-        elif observes_frame(inst):  # (a runtime op not yet expanded: it may do anything a call may)
-            if out is not None:
-                out.extend(key[0](None, args) for key, (held, args) in state.items() if held)
-            state.clear()
-        elif isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in raw:
-            state.pop(raw[inst.addr], None)
-        elif isinstance(inst, Load) and isinstance(inst.addr, Temp) and inst.addr in raw:
-            key = raw[inst.addr]
-            if key in state and state[key][0]:
+        if isinstance(inst, Macro):
+            if isinstance(inst, (SetStackTop, SetInstrPtr)):
+                key = (type(inst), inst.args[0])
+                if state.get(key) != (False, inst.args):
+                    state[key] = (True, inst.args)
+                return  # (never emitted here: made at an observer, or dropped)
+            if inst.observes_frame:  # (a runtime op not yet expanded: it may do anything a call may)
+                if state:
+                    if out is not None:
+                        for key, (held, args) in state.items():
+                            if held:
+                                out.append(key[0](None, args))
+                    state.clear()
+        elif isinstance(inst, Call):
+            if state:
                 if out is not None:
-                    out.append(key[0](None, state[key][1]))
-                state[key] = (False, state[key][1])
+                    for key, (held, args) in state.items():
+                        if held:
+                            out.append(key[0](None, args))
+                handed: set[Value] = set()
+                for a in inst.args:
+                    if a.val in within:
+                        handed.add(within[a.val])
+                if inst.fn in within:
+                    handed.add(within[inst.fn])
+                for key in list(state):
+                    if key[1] in handed:
+                        del state[key]
+                    else:
+                        state[key] = (False, state[key][1])
+        elif isinstance(inst, Store):
+            if state and isinstance(inst.addr, Temp) and inst.addr in raw:
+                state.pop(raw[inst.addr], None)
+        elif isinstance(inst, Load):
+            if state and isinstance(inst.addr, Temp) and inst.addr in raw:
+                key = raw[inst.addr]
+                if key in state and state[key][0]:
+                    if out is not None:
+                        out.append(key[0](None, state[key][1]))
+                    state[key] = (False, state[key][1])
         if out is not None:
             out.append(inst)
 

@@ -830,7 +830,7 @@ class Lowerer(Emitter):
 
     @property
     def inline_fast(self) -> bool:
-        return self._is_compact
+        return (self._is_compact or self._b.in_loop) and not self._b.cur_cold
 
     @property
     def frameless(self) -> FramelessHelper | None:

@@ -205,6 +205,7 @@ class ArrayLayout:
     descr_itemsize_offset: int
     sizeof_c_int: int
     sizeof_c_long: int
+    sizeof_c_long_long: int
 
 
 @functools.cache
@@ -220,6 +221,7 @@ def array_layout() -> ArrayLayout:
         descr_itemsize_offset=0,
         sizeof_c_int=array.array('i').itemsize,
         sizeof_c_long=array.array('l').itemsize,
+        sizeof_c_long_long=array.array('q').itemsize,
     )
 
     try:
@@ -304,6 +306,7 @@ def array_layout() -> ArrayLayout:
             descr_itemsize_offset=isz_off,
             sizeof_c_int=a_i.itemsize,
             sizeof_c_long=a_l.itemsize,
+            sizeof_c_long_long=a_q.itemsize,
         )
 
     except Exception:  # noqa: BLE001

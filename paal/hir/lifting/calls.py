@@ -11,6 +11,7 @@ one step - or, with no plan, the runtime's general call. What the graph knows of
 callable is not asked what it is.
 """
 import abc
+import array
 import bisect
 import builtins
 import collections
@@ -40,6 +41,9 @@ from ..ir.ops import AllocInstance
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolNot
 from ..ir.ops import BoxBool
+from ..ir.ops import BuildEmptyDict
+from ..ir.ops import BuildEmptySet
+from ..ir.ops import BuildList
 from ..ir.ops import BytesToInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
@@ -193,6 +197,7 @@ _LENGTHS: frozenset[type] = frozenset({
     frozendict,
     set,
     frozenset,
+    array.array,
     collections.deque,
 })
 
@@ -426,6 +431,7 @@ _PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
     (str.find, 2): 'paal_str_find2',
     (str.split, 1): 'paal_str_split1',
     (int.to_bytes, 1): 'paal_int_to_bytes1',
+    (dict.copy, 0): 'll_dict_copy',
 }
 
 _NONPURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
@@ -1174,6 +1180,31 @@ class CallRules:
 
         if callee.obj is builtins.getattr and nargs == 2 and not self._l.observed:
             return self._getattr_method(instr)
+
+        if nargs == 0 and not self._l.observed:
+            if callee.obj is list:
+                made = self._l.emit(BuildList(args=[], owned=()))
+                del st.stack[-2:]
+                st.stack.append(Entry(made, owned=True))
+                return True
+
+            if callee.obj is dict:
+                made = self._l.emit(BuildEmptyDict())
+                del st.stack[-2:]
+                st.stack.append(Entry(made, owned=True))
+                return True
+
+            if callee.obj is set:
+                made = self._l.emit(BuildEmptySet())
+                del st.stack[-2:]
+                st.stack.append(Entry(made, owned=True))
+                return True
+
+            if callee.obj is tuple:
+                made = self._l.emit(Const(obj=(), type=tuple))
+                del st.stack[-2:]
+                st.stack.append(Entry(made, owned=False))
+                return True
 
         if callee.obj is abc.get_cache_token and nargs == 0 and not self._l.observed:
             _ensure_abc_setup()

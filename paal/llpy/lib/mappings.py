@@ -2112,7 +2112,6 @@ def set_add_dispatch(key_kind: i32, s_obj: ptr, key: ptr, h: i64, tid: u64) -> i
 
     if not owned:
         mutex_unlock(s_obj)
-        return 1 if status == 1 else 0
 
     if status == 2:
         if unlikely(cpy.PySet_Add(s_obj, key) < 0):
@@ -2976,12 +2975,21 @@ def store_attr_slot_keep_fast_inline(
         return sr(0)
     if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+    if (
+            load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            or is_unique_unlocked(owner, tid)
+    ):
+        slot0: ptr = owner + offset
+        old0: ptr = load_ptr(slot0)
+        store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
+        return sr_steal(old0) if old0 != NULL else sr(STACKREF_NULL)
+    if unlikely(not mutex_trylock(owner)):
         return sr(0)
-    slot0: ptr = owner + offset
-    old0: ptr = load_ptr(slot0)
-    store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
-    return sr_steal(old0) if old0 != NULL else sr(STACKREF_NULL)
+    slot: ptr = owner + offset
+    old_val: ptr = load_ptr(slot)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(value_bits, tid))
+    mutex_unlock(owner)
+    return sr_steal(old_val) if old_val != NULL else sr(STACKREF_NULL)
 
 
 @mir_inline
@@ -2993,26 +3001,69 @@ def store_attr_values_keep_fast_inline(
         return sr(0)
     if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+    if (
+            load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            or is_unique_unlocked(owner, tid)
+    ):
+        if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL):
+            return sr(0)
+        vals: ptr = owner + PyType(tp).tp_basicsize
+        if unlikely(PyDictValues(vals).valid == 0):
+            return sr(0)
+        slot: ptr = owner + offset
+        old0: ptr = load_ptr(slot)
+        store_ptr(slot, sr_as_obj_steal(value_bits, tid))
+        if unlikely(old0 == NULL):
+            ix: i64 = (slot - (vals + DICTVALUES_VALUES_OFF)) >> 3
+            dv = PyDictValues(vals)
+            cap: i64 = i64(dv.capacity)
+            sz: i64 = i64(dv.size)
+            store_u8(vals + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
+            dv.size = u8(sz + 1)
+            return sr(STACKREF_NULL)
+
+        return sr_steal(old0)
+
+    if unlikely(not mutex_trylock(owner)):
         return sr(0)
     if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL):
+        mutex_unlock(owner)
         return sr(0)
-    vals: ptr = owner + PyType(tp).tp_basicsize
-    if unlikely(PyDictValues(vals).valid == 0):
+    vals_mt: ptr = owner + PyType(tp).tp_basicsize
+    if unlikely(PyDictValues(vals_mt).valid == 0):
+        mutex_unlock(owner)
         return sr(0)
-    slot: ptr = owner + offset
-    old0: ptr = load_ptr(slot)
-    store_ptr(slot, sr_as_obj_steal(value_bits, tid))
-    if unlikely(old0 == NULL):
-        ix: i64 = (slot - (vals + DICTVALUES_VALUES_OFF)) >> 3
-        dv = PyDictValues(vals)
-        cap: i64 = i64(dv.capacity)
-        sz: i64 = i64(dv.size)
-        store_u8(vals + DICTVALUES_VALUES_OFF + cap * 8 + sz, u8(ix))
-        dv.size = u8(sz + 1)
-        return sr(STACKREF_NULL)
+    slot_mt: ptr = owner + offset
+    old_mt: ptr = load_ptr(slot_mt)
+    if unlikely(old_mt == NULL):
+        mutex_unlock(owner)
+        return sr(0)
+    atomic_store_ptr_release(slot_mt, sr_as_obj_steal(value_bits, tid))
+    mutex_unlock(owner)
+    return sr_steal(old_mt)
 
-    return sr_steal(old0)
+
+@mir_fn
+def ll_dict_copy(d_obj: ptr) -> ptr:
+    """
+    Free-threaded `dict.copy()` bypassing CPython 3.15.2t's `PyDict_Copy` nested-critical-section `sched_yield` storm
+    when `ma_used < (dk_nentries * 2) // 3` (dictobject.c:4492-4558): fast-copy compact dicts via `PyDict_Copy`, and
+    merge sparse/non-compact dicts into a presized fresh dict via `PyDict_Merge` without an outer critical section.
+    """
+
+    mp = PyDict(d_obj)
+    used: i64 = mp.ma_used
+    vals: ptr = mp.ma_values
+    keys: ptr = atomic_load_ptr_acquire(d_obj + OBJ.dict_keys_offset)
+    if vals != NULL or used * 3 >= PyDictKeys(keys).dk_nentries * 2:
+        return cpy.PyDict_Copy(d_obj)
+    out: ptr = cpy._PyDict_NewPresized(used)  # noqa: SLF001
+    if unlikely(out == NULL):
+        return NULL
+    if unlikely(cpy.PyDict_Merge(out, d_obj, 1) < 0):
+        cpy.Py_DecRef(out)
+        return NULL
+    return out
 
 
 @mir_fn
@@ -3842,6 +3893,7 @@ def register(reg: StubRegistry) -> None:
         reg.register(f'll_set_binop_{op_name}', ll_set_binop_pure, spec={'kind': kind})
 
     reg.register('ll_set_isdisjoint_pure', ll_set_isdisjoint_pure)
+    reg.register('ll_dict_copy', ll_dict_copy)
 
     # Containment
     reg.register('paal_contains_str', paal_contains_str)

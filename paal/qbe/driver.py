@@ -241,6 +241,11 @@ class Driver:
             func=self._func,
         )
 
+    def compile_fn(self, fn: Fn) -> None:
+        """Compile a pre-built `qbe.types.Fn` directly without going through `il.Record` / `Builder`."""
+
+        self._func(fn)
+
     def build(
             self,
             records: ta.Iterable[il.Record],

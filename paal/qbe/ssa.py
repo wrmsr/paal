@@ -4,6 +4,7 @@ Use-list filling and SSA construction — the translation of qbe's ``ssa.c``.
 ``fill_use`` also stamps each instruction's per-block index into ``Ins.iid``, this port's stand-in for C pointer
 order between instructions of one block (used by ssacheck, mem.coalesce, and gcm).
 """
+import array
 import sys
 
 from ..utils import dataclasses as dc
@@ -12,7 +13,6 @@ from .cfg import dom
 from .cfg import dom_spans
 from .cfg import fill_dom
 from .cfg import fill_fron
-from .cfg import iter_blks
 from .cfg import sdom
 from .check import check
 from .check import die
@@ -116,9 +116,14 @@ def fill_use(fn: Fn) -> None:
     tmp = fn.tmp
     ntmp = len(tmp)
 
-    # the new use lists, by temporary: appended to here and counted (Tmp.nuse) at the end. A register's temporary has
-    # no list - its uses go to add_use, which drops them
-    uses: list[list[Use]] = [[] for _ in range(ntmp)]
+    # Reuse existing `tm.use` lists and `Use` objects in-place across the 5-7 `fill_use` calls per compile to avoid
+    # churning thousands of ephemeral lists and `Use` dataclasses per pass. Any excess tail slots are trimmed at the
+    # end so `len(tm.use) == tm.nuse` remains invariant.
+    empty: list[Use] = []
+    uses: list[list[Use]] = [empty] * ntmp
+    z = bytes(ntmp * 4)
+    lens = array.array('i', z)
+    counts = array.array('i', z)
     for t in range(TMP0, ntmp):
         tm = tmp[t]
         tm.def_ = None
@@ -128,9 +133,15 @@ def fill_use(fn: Fn) -> None:
         tm.cls = 0
         tm.phi = 0
         tm.width = WFULL
-        tm.use = uses[t]
+        u = tm.use
+        if u is None:
+            u = []
+            tm.use = u
+        uses[t] = u
+        lens[t] = len(u)
 
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         bid = b.id
         p = b.phi
         while p is not None:
@@ -149,7 +160,17 @@ def fill_use(fn: Fn) -> None:
                 t = pa.val
                 if pa.type == RTMP and t != 0:  # rtype(pa) == RTMP
                     if t >= TMP0:
-                        uses[t].append(Use(UPHI, bid, None, p))
+                        c = counts[t]
+                        counts[t] = c + 1
+                        ut = uses[t]
+                        if c < lens[t]:
+                            uo = ut[c]
+                            uo.type = UPHI
+                            uo.bid = bid
+                            uo.u_ins = None
+                            uo.u_phi = p
+                        else:
+                            ut.append(Use(UPHI, bid, None, p))
                     else:
                         add_use(tmp[t], UPHI, b, phi=p)
 
@@ -160,7 +181,9 @@ def fill_use(fn: Fn) -> None:
 
             p = p.link
 
-        for idx, i in enumerate(b.ins):
+        ins = b.ins
+        for idx in range(len(ins)):
+            i = ins[idx]
             i.iid = idx
             to = i.to
             if to.type != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
@@ -174,26 +197,71 @@ def fill_use(fn: Fn) -> None:
                 tm.ndef += 1
                 tm.cls = i.cls
 
-            for a in i.arg:
-                if a.type == RTMP:
-                    t = a.val
-                    if t >= TMP0:
-                        uses[t].append(Use(UINS, bid, i))
+            arg = i.arg
+            a0 = arg[0]
+            if a0.type == RTMP:
+                t = a0.val
+                if t >= TMP0:
+                    c = counts[t]
+                    counts[t] = c + 1
+                    ut = uses[t]
+                    if c < lens[t]:
+                        uo = ut[c]
+                        uo.type = UINS
+                        uo.bid = bid
+                        uo.u_ins = i
+                        uo.u_phi = None
+                    else:
+                        ut.append(Use(UINS, bid, i))
 
-                    elif t != 0:  # (0 is the null ref)
-                        add_use(tmp[t], UINS, b, ins=i)
+                elif t != 0:  # (0 is the null ref)
+                    add_use(tmp[t], UINS, b, ins=i)
+
+            a1 = arg[1]
+            if a1.type == RTMP:
+                t = a1.val
+                if t >= TMP0:
+                    c = counts[t]
+                    counts[t] = c + 1
+                    ut = uses[t]
+                    if c < lens[t]:
+                        uo = ut[c]
+                        uo.type = UINS
+                        uo.bid = bid
+                        uo.u_ins = i
+                        uo.u_phi = None
+                    else:
+                        ut.append(Use(UINS, bid, i))
+
+                elif t != 0:
+                    add_use(tmp[t], UINS, b, ins=i)
 
         a = b.jmp.arg
         if a.type == RTMP:
             t = a.val
             if t >= TMP0:
-                uses[t].append(Use(UJMP, bid))
+                c = counts[t]
+                counts[t] = c + 1
+                ut = uses[t]
+                if c < lens[t]:
+                    uo = ut[c]
+                    uo.type = UJMP
+                    uo.bid = bid
+                    uo.u_ins = None
+                    uo.u_phi = None
+                else:
+                    ut.append(Use(UJMP, bid))
 
             elif t != 0:
                 add_use(tmp[t], UJMP, b)
 
+        b = b.link
+
     for t in range(TMP0, ntmp):
-        tmp[t].nuse = len(uses[t])
+        c = counts[t]
+        tmp[t].nuse = c
+        if c < lens[t]:
+            del uses[t][c:]
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
@@ -204,7 +272,8 @@ def _defblks(fn: Fn) -> dict[int, list[Blk]]:
     """The blocks holding an instruction that defines it, per temporary - in layout order."""
 
     defblks: dict[int, list[Blk]] = {}
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         for i in b.ins:
             to = i.to
             if to.type == RTMP and to.val >= TMP0:
@@ -214,6 +283,7 @@ def _defblks(fn: Fn) -> dict[int, list[Blk]]:
 
                 elif bs[-1] is not b:
                     bs.append(b)
+        b = b.link
 
     return defblks
 
@@ -234,7 +304,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
     for t in range(TMP0, fn.ntmp):
         tm = tmp[t]
         tm.visit = 0
-        if tm.phi != 0:
+        if tm.phi != 0 or tm.ndef == 0:
             continue
 
         if tm.ndef == 1:
@@ -266,9 +336,13 @@ def _phiins(ctx: Context, fn: Fn) -> None:
                     continue
 
         if defblks is None:
+            fill_fron(fn)
+            fill_live(ctx, fn)
             defblks = _defblks(fn)
-            for b in iter_blks(fn):
-                b.visit = 0
+            b_clr = fn.start
+            while b_clr is not None:
+                b_clr.visit = 0
+                b_clr = b_clr.link
         else:
             for b in counted:
                 b.visit = 0
@@ -409,19 +483,18 @@ def ssa(ctx: Context, fn: Fn) -> bool:
     fill_dom(fn)
     if ctx.debug['N']:
         sys.stderr.write('\n> Dominators:\n')
-        for b1 in iter_blks(fn):
-            if b1.dom is None:
-                continue
-            sys.stderr.write(f'{b1.name:>10}:')
-            db: Blk | None = b1.dom
-            while db is not None:
-                sys.stderr.write(f' {db.name}')
-                db = db.dlink
+        b1 = fn.start
+        while b1 is not None:
+            if b1.dom is not None:
+                sys.stderr.write(f'{b1.name:>10}:')
+                db: Blk | None = b1.dom
+                while db is not None:
+                    sys.stderr.write(f' {db.name}')
+                    db = db.dlink
 
-            sys.stderr.write('\n')
+                sys.stderr.write('\n')
+            b1 = b1.link
 
-    fill_fron(fn)
-    fill_live(ctx, fn)
     _phiins(ctx, fn)
 
     # _renblk renames the temporaries _phiins left a visit mark on, and tests every reference in the function to find
@@ -484,7 +557,8 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
     # _usecheck spells them. Where the numbering does not stand for sdom(), _usecheck does the work.
     first, last = dom_spans(fn) or ([], [])
     nrpo = len(first)
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         p = b.phi
         while p is not None:
             r = p.to
@@ -519,6 +593,7 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
 
                 elif not lo < fu <= hi:
                     _ssa_err(ctx, t, rpo[u.bid])
+        b = b.link
 
 
 def _ssa_err(ctx: Context, t: Tmp, bu: Blk) -> None:

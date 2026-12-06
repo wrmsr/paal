@@ -19,6 +19,7 @@ import typing as ta
 from .. import diag
 from ..utils import check
 from .nodes import Function
+from .render import build_qbe_fn
 from .render import render_function
 from .render import render_records
 from .textstage import TextStageResult
@@ -97,11 +98,47 @@ def records_to_code(
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
 ) -> bytes:
-    """IL records in, machine code out: no text anywhere (docs/56, docs/57) - the normal path."""
+    """IL records in, machine code out: no text anywhere (docs/56, docs/57)."""
 
     return module_code(_qbe_to_module(
         arch,
         lambda drv: drv.build(records, _PATH),
+        trusted_ir=True,
+        fast=fast,
+        check_abort=check_abort,
+    ))
+
+
+def function_to_asm(
+        fn: Function,
+        arch: str,
+        *,
+        comments: bool = False,
+        fast: bool = False,
+) -> str:
+    """MIR Function straight to asm text via `build_qbe_fn`, skipping IL records and Builder."""
+
+    return _qbe_to_asm(
+        arch,
+        comments,
+        lambda drv: drv.compile_fn(build_qbe_fn(fn, drv.ctx, _PATH)),
+        trusted_ir=True,
+        fast=fast,
+    )
+
+
+def function_to_code(
+        fn: Function,
+        arch: str,
+        *,
+        fast: bool = False,
+        check_abort: ta.Callable[[], None] | None = None,
+) -> bytes:
+    """MIR Function straight to machine code via `build_qbe_fn`, skipping IL records and Builder - the normal path."""
+
+    return module_code(_qbe_to_module(
+        arch,
+        lambda drv: drv.compile_fn(build_qbe_fn(fn, drv.ctx, _PATH)),
         trusted_ir=True,
         fast=fast,
         check_abort=check_abort,
@@ -227,15 +264,19 @@ def assemble(
     comments = bool(fn.meta.get('comments'))
     stage = current_text_stage()
     if stage is None and not (via_text or d.il_text):
-        records = render_records(fn)
         if dump_level & PAAL_DUMP_IL:
+            records = render_records(fn)
             from ..qbe import il as _qbe_il  # noqa: PLC0415
             # (what qbe was given: the parser reads this text back to the same records)
             dump(_qbe_il.render(records))
-        if asm_text:
-            res = assemble_asm(records_to_asm(records, arch, comments=comments, fast=fast), arch, want_asm=True)
+            if asm_text:
+                res = assemble_asm(records_to_asm(records, arch, comments=comments, fast=fast), arch, want_asm=True)
+            else:
+                res = TextStageResult(records_to_code(records, arch, fast=fast, check_abort=check_abort), None)
+        elif asm_text:
+            res = assemble_asm(function_to_asm(fn, arch, comments=comments, fast=fast), arch, want_asm=True)
         else:
-            res = TextStageResult(records_to_code(records, arch, fast=fast, check_abort=check_abort), None)
+            res = TextStageResult(function_to_code(fn, arch, fast=fast, check_abort=check_abort), None)
     else:
         il = render_function(fn)
         if dump_level & PAAL_DUMP_IL:

@@ -306,3 +306,69 @@ def test_ctor_splicing_traceback_getframe_and_mutation() -> None:
         assert make_child_pos(3) == (300, 99, 'mut', 1)
     assert [n for n, _ in want_tb] == ['make_validated', '__init__']
     assert want_frame == (7, ('__init__', 7, 'CallsOut', 8))
+
+
+def test_dataclass_default_factory_and_empty_container_splicing(monkeypatch) -> None:
+    """
+    Dataclasses with `default_factory=list/dict/set` splice into straight-line `AllocInstance` +
+    `BuildList 0`/`BuildEmptyDict`/`BuildEmptySet` + `StoreField` with zero calls, zero branches, and frameless=True;
+    0-arg `list()`, `dict()`, `set()`, `tuple()` lower to pure container ops.
+    """
+
+    from ... import api  # noqa: PLC0415
+
+    src = """
+import dataclasses as dc
+
+@dc.dataclass(slots=True)
+class Node:
+    tag: int
+    items: list[int] = dc.field(default_factory=list)
+    meta: dict[str, int] = dc.field(default_factory=dict)
+    seen: set[int] = dc.field(default_factory=set)
+
+def make_node_default(tag: int) -> Node:
+    return Node(tag)
+
+def make_node_explicit(tag: int, items: list[int], meta: dict[str, int], seen: set[int]) -> Node:
+    return Node(tag, items, meta, seen)
+
+def make_empty_containers() -> tuple[list[int], dict[str, int], set[int], tuple[int, ...]]:
+    return (list(), dict(), set(), tuple())
+"""
+    ns: dict = {'__name__': 'paal_hir_dc_default_factory'}
+    exec(compile(src, '<paal_hir_dc_default_factory>', 'exec'), ns)  # noqa: S102
+    make_node_default = ns['make_node_default']
+    make_node_explicit = ns['make_node_explicit']
+    make_empty_containers = ns['make_empty_containers']
+
+    with hir_session():
+        drive(make_node_default, [(1,), (2,)])
+        gd = graph_of(make_node_default)
+        assert 'AllocInstance Node' in gd, gd
+        assert 'BuildList 0' in gd and 'BuildEmptyDict' in gd and 'BuildEmptySet' in gd, gd
+        assert 'Call ' not in gd and 'CallKnown' not in gd and 'CallC' not in gd, gd
+        assert (api.get_compiled_metadata(make_node_default.__code__) or {}).get('frameless_offset') is not None, gd
+
+        # Each call must allocate fresh independent containers (no aliasing!).
+        n1 = make_node_default(10)
+        n2 = make_node_default(20)
+        n1.items.append(1)
+        n1.meta['a'] = 2
+        n1.seen.add(3)
+        assert n2.items == [] and n2.meta == {} and n2.seen == set()
+
+        drive(make_empty_containers, [()])
+        ge = graph_of(make_empty_containers)
+        assert 'BuildList 0' in ge and 'BuildEmptyDict' in ge and 'BuildEmptySet' in ge, ge
+        assert 'Call ' not in ge and 'CallC' not in ge, ge
+        assert (api.get_compiled_metadata(make_empty_containers.__code__) or {}).get('frameless_offset') is not None, ge
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 8)
+    check(make_node_default, [(1,), (2,)], [(0,), (-9,)])
+    check(
+        make_node_explicit,
+        [lambda: (1, [10], {'k': 1}, {2}), lambda: (2, [], {}, set())],
+        [lambda: (3, [1, 2], {'a': 3}, {4, 5})],
+    )
+    check(make_empty_containers, [()], [()])

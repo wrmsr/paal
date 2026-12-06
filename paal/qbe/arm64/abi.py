@@ -13,7 +13,6 @@ from ..abi import ACALL
 from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
-from ..cfg import iter_blks
 from ..cfg import new_blk
 from ..check import check
 from ..check import die
@@ -749,8 +748,10 @@ class _Arm64Abi:
         emit(self._ctx, O.add, KL, r0, ap, get_con(28, fn))
 
     def arm64_abi(self, fn: Fn) -> None:
-        for b in iter_blks(fn):
-            b.visit = 0
+        b_walk = fn.start
+        while b_walk is not None:
+            b_walk.visit = 0
+            b_walk = b_walk.link
 
         # lower parameters
         b = nn(fn.start)
@@ -830,7 +831,8 @@ class _Arm64Abi:
     def apple_extsb(self, fn: Fn) -> None:
         """abi0 for apple target; introduces necessary sign extensions in calls and returns."""
 
-        for b in iter_blks(fn):
+        b = fn.start
+        while b is not None:
             self._ctx.curi = 0
             j = b.jmp.type
             if is_retbh(j):
@@ -871,6 +873,7 @@ class _Arm64Abi:
                 idx = i0
 
             idup(b, self._ctx.get_ins())
+            b = b.link
 
         if self._ctx.debug['A']:
             sys.stderr.write('\n> After Apple pre-ABI:\n')

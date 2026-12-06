@@ -3,12 +3,16 @@ The rules of calls that are instructions of the graph: a builtin whose answer th
 calls that are calls - made with the frame in order and the window in its slots, as the runtime's helpers and the
 interpreter find them.
 """
+import ctypes
 import functools
 
 from ... import _rt
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.lib.mappings import lru_cache_hit_inline as _ll_lru_cache_hit_inline
+from ...llpy.lib.typechecks import _CACHE_HASH_MUL as _PLAIN_CLASS_HASH_MUL
+from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR as _PLAIN_CLASS_CACHE_ADDR
+from ...llpy.lib.typechecks import PLAIN_CLASS_SHIFT as _PLAIN_CLASS_SHIFT
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
@@ -95,6 +99,17 @@ def _type_of(e: Emitter, op: TypeOf) -> MirValue | None:
 _NO_VERSION = 1 << 40
 
 
+def _is_leaf_exact_type(c: type) -> bool:
+    """True when `c` cannot have subclasses (non-basetype) or is a heap type with `tp_subclasses == NULL`."""
+
+    flags = c.__flags__
+    if not (flags & _TYPE['basetype_flag']):
+        return True
+    if not (flags & _TYPE['heaptype_flag']):
+        return False
+    return ctypes.c_void_p.from_address(id(c) + _TYPE['subclasses_offset']).value in (None, 0)
+
+
 def _remembered(
         e: Emitter,
         obj: MirValue,
@@ -154,6 +169,42 @@ def _remembered(
                 nxt = e.cont()
                 b.jnz(b.cmp('ceql', tp, id(c), ty=Ty.W), yes, nxt)
                 b.block(nxt)
+
+            if all(_is_leaf_exact_type(c) for c in exact_types):
+                # Every target class is currently subclass-free (non-basetype or heap type with
+                # `tp_subclasses == NULL`):
+                # check that no heap target gained subclasses, then hit the process-wide direct-mapped plain-`__class__`
+                # cache (`PLAIN_CLASS_CACHE_ADDR`). Eliminates 2-NO site-word thrashing across multi-class `if/elif
+                # isinstance(...)` chains with zero site words and zero C calls in steady state.
+                no = e.cont()
+                asked_cold = e.cont(cold=True)
+                for c in exact_types:
+                    if c.__flags__ & _TYPE['basetype_flag']:
+                        sub_ok = e.cont()
+                        sub_p = b.load(b.add(b.copy(id(c)), _TYPE['subclasses_offset']), ty=Ty.L)
+                        b.jnz(b.cmp('ceql', sub_p, 0, ty=Ty.W), sub_ok, asked_cold)
+                        b.block(sub_ok)
+
+                version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+                ver_ok, ent_ok = e.cont(), e.cont()
+                b.jnz(b.cmp('cnel', version, 0, ty=Ty.W), ver_ok, asked_cold)
+                b.block(ver_ok)
+                idx = b.shr(b.mul(tp, b.copy(_PLAIN_CLASS_HASH_MUL)), _PLAIN_CLASS_SHIFT)
+                ent = b.add(b.copy(_PLAIN_CLASS_CACHE_ADDR), b.shl(idx, 4))
+                b.jnz(b.cmp('ceql', b.load(ent, ty=Ty.L), tp, ty=Ty.W), ent_ok, asked_cold)
+                b.block(ent_ok)
+                b.jnz(b.cmp('ceql', b.load_u32(b.add(ent, 8)), version, ty=Ty.W), no, asked_cold)
+
+                b.block(no)
+                b.store(0, e.meet_w, ty=Ty.W)
+                b.jmp(done)
+                b.block(yes)
+                b.store(1, e.meet_w, ty=Ty.W)
+                b.jmp(done)
+                b.block(asked_cold, cold=True)
+                cls = e.obj(cls_val)
+                return check.not_none(b.call(
+                    e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
 
             words = e.site_words(4, _NO_VERSION)
             version = b.load_u32(b.add(tp, _TYPE['version_offset']))

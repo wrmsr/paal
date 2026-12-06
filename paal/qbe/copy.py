@@ -10,7 +10,6 @@ import typing as ta
 from ..utils import dataclasses as dc
 from .bits import bit
 from .bits import bitwidth
-from .cfg import iter_blks
 from .check import check
 from .check import nn
 from .ops import NOP
@@ -223,10 +222,12 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
 
     # only useful for functions with loops
     loop = False
-    for b in iter_blks(fn):
-        if b.loop > 1:
+    b_scan = fn.start
+    while b_scan is not None:
+        if b_scan.loop > 1:
             loop = True
             break
+        b_scan = b_scan.link
 
     if not loop:
         return False

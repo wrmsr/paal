@@ -5,7 +5,6 @@ import sys
 
 from . import dump
 from .cfg import if_graph
-from .cfg import iter_blks
 from .check import check
 from .gcm import pinned
 from .ops import J
@@ -43,27 +42,34 @@ def place_compares(fn: Fn) -> int:
     """
 
     moved = 0
-    for b in iter_blks(fn):
+    b = fn.start
+    while b is not None:
         r = b.jmp.arg
         if b.jmp.type != J.jnz or r.type != RTMP or r.val < TMP0:
+            b = b.link
             continue
         t = fn.tmp[r.val]
         i = t.def_
         if t.nuse != 1 or t.ndef != 1 or t.bid != b.id or i is None:
+            b = b.link
             continue
         ok, kind, _ = is_cmp(i.op)
         if not ok or kind not in (KW, KL) or i.iid == len(b.ins) - 1:
+            b = b.link
             continue
         if any(a.type != RCON and (a.type != RTMP or a.val < TMP0) for a in i.arg):
+            b = b.link
             continue
         p = i.iid
         if any(j.op in (O.call, O.casb) for j in b.ins[p + 1:]):
+            b = b.link
             continue
         del b.ins[p]
         b.ins.append(i)
         for n in range(p, len(b.ins)):
             b.ins[n].iid = n
         moved += 1
+        b = b.link
 
     return moved
 
@@ -139,16 +145,17 @@ class _Ifconvert:
             sys.stderr.write('\n> If-conversion:\n')
 
         changed = False
-        for ifb in iter_blks(fn):
+        ifb = fn.start
+        while ifb is not None:
             r = if_graph(ifb)
-            if r is None:
-                continue
-            thenb, elseb, joinb = r
-            if self._okgraph(ifb, thenb, elseb, joinb):
-                if self._ctx.debug['K']:
-                    sys.stderr.write(f'    @{ifb.name} -> @{thenb.name}, @{elseb.name} -> @{joinb.name}\n')
-                self._convert(ifb, thenb, elseb, joinb)
-                changed = True
+            if r is not None:
+                thenb, elseb, joinb = r
+                if self._okgraph(ifb, thenb, elseb, joinb):
+                    if self._ctx.debug['K']:
+                        sys.stderr.write(f'    @{ifb.name} -> @{thenb.name}, @{elseb.name} -> @{joinb.name}\n')
+                    self._convert(ifb, thenb, elseb, joinb)
+                    changed = True
+            ifb = ifb.link
 
         if self._ctx.debug['K']:
             sys.stderr.write('\n> After if-conversion:\n')

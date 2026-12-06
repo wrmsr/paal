@@ -268,6 +268,22 @@ def measure(
             if rt_mod is not None:
                 rt_mod.set_thread_disabled(True)
             try:
+                # Let any ephemeral paal-scratch compile thread retire before single-stepping begins: its exit under
+                # free-threaded CPython sets _PY_EVAL_EXPLICIT_MERGE_BIT on the main thread, which would otherwise
+                # land mid-step (PTRACE_SINGLESTEP stretches a 1us loop past the 150ms idle retire window) and trigger
+                # a spurious periodic-check handover.
+                paal_rt = sys.modules.get('paal.runtime')
+                if paal_rt is not None:
+                    rt_obj = getattr(paal_rt, '_RUNTIME', None)
+                    runners = getattr(rt_obj, '_runners', ()) if rt_obj is not None else ()
+                    if runners and getattr(rt_obj, 'is_idle', lambda: False)():
+                        dl = time.monotonic() + 1.0
+                        waited = False
+                        while any(r.alive for r in runners) and time.monotonic() < dl:
+                            waited = True
+                            time.sleep(0.01)
+                        if waited:
+                            time.sleep(0.01)
                 with open(table_path, 'wb') as f:
                     pickle.dump(_compiled_functions(), f)
             finally:

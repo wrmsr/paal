@@ -151,3 +151,65 @@ def test_concurrent_compiles_are_serialized() -> None:
     for t in threads:
         t.join()
     assert len(got) == 120 and all(got)
+
+
+def test_build_qbe_fn_matches_records_exactly() -> None:
+    from ..backend import function_to_asm  # noqa: PLC0415
+    from ..backend import function_to_code  # noqa: PLC0415
+    from ..backend import records_to_asm  # noqa: PLC0415
+    from ..backend import records_to_code  # noqa: PLC0415
+    from ..nodes import CasB  # noqa: PLC0415
+    from ..nodes import Comment  # noqa: PLC0415
+    from ..nodes import Const  # noqa: PLC0415
+    from ..nodes import Conv  # noqa: PLC0415
+    from ..nodes import Load  # noqa: PLC0415
+    from ..nodes import Phi  # noqa: PLC0415
+    from ..nodes import Store  # noqa: PLC0415
+    from ..render import render_records  # noqa: PLC0415
+
+    b = FunctionBuilder('direct_eq', ret=Ty.L, params=[(Ty.L, 'x'), (Ty.W, 'flag')])
+    b.fn.meta['symbols'] = {0x12340000: 'my_helper', 0x56780000: 'other_sym'}
+    b.block('entry')
+    b.emit(Comment('entry /* note */\nsecond line'))
+    x = b.param('x')
+    flag = b.param('flag')
+    slot = b.alloc8(16)
+    hi = b.copy(0xFFFF_FFFF_FFFF_FFFE)  # unsigned > INT64_MAX wraps to -2
+    fn_addr = b.copy(0x12340000)
+    b.emit(Store(Ty.L, x, slot))
+    b.emit(Store(Ty.W, flag, slot, op='storeb'))
+    ld_u = b.tmp()
+    b.emit(Load(ld_u, Ty.L, slot, op='loaduw'))
+    b.jnz(flag, 'hot', 'cold_arm')
+
+    b.block('hot')
+    b.emit(Comment('hot path'))
+    d = b.tmp()
+    b.emit(Conv(d, Ty.D, 'sltof', ld_u))
+    bits = b.tmp()
+    b.emit(Conv(bits, Ty.L, 'cast', d))
+    cas_res = b.tmp()
+    b.emit(CasB(cas_res, slot, Const((1 << 8) | 0)))
+    c_ret = b.call(fn_addr, [(Ty.L, bits), (Ty.W, cas_res)], ty=Ty.L)
+    assert c_ret is not None
+    b.call(Const(0x56780000), [(Ty.L, c_ret)], ty=None)
+    hot_v = b.add(c_ret, hi)
+    b.jmp('join')
+
+    b.block('cold_arm', cold=True)
+    b.emit(Comment('cold path'))
+    cold_v = b.cmp('ceql', x, 0, ty=Ty.L)
+    b.jmp('join')
+
+    b.block('join')
+    merged = b.tmp()
+    b.emit(Phi(merged, Ty.L, (('hot', hot_v), ('cold_arm', cold_v))))
+    b.ret(merged)
+
+    fn = b.fn
+    recs = render_records(fn)
+    for arch in ('amd64', 'arm64'):
+        for fast in (False, True):
+            assert function_to_code(fn, arch, fast=fast) == records_to_code(recs, arch, fast=fast)
+        for comments in (False, True):
+            assert function_to_asm(fn, arch, comments=comments) == records_to_asm(recs, arch, comments=comments)

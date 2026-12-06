@@ -24,6 +24,7 @@ from .ops import BoxBool
 from .ops import BoxFloat
 from .ops import BoxInt
 from .ops import BuildEmptyDict
+from .ops import BuildEmptySet
 from .ops import BuildList
 from .ops import BuildTuple
 from .ops import BytesConcat
@@ -233,7 +234,7 @@ def verify(graph: Graph) -> None:
             if isinstance(op, (VirtualTuple, VirtualRecord)) and any(a.rep is None for a in op.args):
                 raise VerifyError(f'{what} takes a void argument')
 
-            if isinstance(op, BuildEmptyDict) and op.args:
+            if isinstance(op, (BuildEmptyDict, BuildEmptySet)) and op.args:
                 raise VerifyError(f'{what} takes no arguments')
 
             reps = _ARG_REPS.get(type(op), type(op).ARG_REPS)
