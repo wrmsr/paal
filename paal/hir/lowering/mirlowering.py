@@ -424,7 +424,7 @@ class Lowerer(Emitter):
         # Compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) lowered through 8-byte cells populated
         # with clean-heap tuples on commit so scratch-allocated tuples never pin scratch mimalloc GC pages.
         self._synth_tuples: frozenset[int] = frozenset(graph.synth_tuples)
-        self.deferred_tuples: list[tuple[bytearray, tuple[ta.Any, ...]]] = []
+        self.deferred_tuples: list[tuple[_rt.RawWords, tuple[ta.Any, ...]]] = []
         self._deferred_tuple_cells: dict[int, int] = {}
         # watcher-driven compile dependencies (dict keys, types, functions) sharing one validity word
         self.deps: DepSet = _EMPTY_DEPS
@@ -1287,8 +1287,8 @@ class Lowerer(Emitter):
         key = id(tup)
         addr = self._deferred_tuple_cells.get(key)
         if addr is None:
-            cell = bytearray(8)
-            addr = ctypes.addressof(ctypes.c_char.from_buffer(cell))
+            cell = _rt.RawWords(1)
+            addr = cell.addr
             self._deferred_tuple_cells[key] = addr
             self.deferred_tuples.append((cell, tup))
         return addr

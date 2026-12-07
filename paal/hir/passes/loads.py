@@ -816,11 +816,11 @@ class ForwardLoads(Pass):
                                     titems[(op, idx)] = a
 
                     elif ctor.kind == 'dataclass' and ctor.stores_addr:
-                        buf = (ctypes.c_int64 * (2 * ctor.nfields)).from_address(ctor.stores_addr)
+                        base_addr = ctor.stores_addr
                         for idx in range(ctor.nfields):
-                            e = int(buf[2 * idx])
+                            e = ctypes.c_int64.from_address(base_addr + idx * 16).value
                             if not (e & 2):
-                                arg_idx = int(buf[2 * idx + 1])
+                                arg_idx = ctypes.c_int64.from_address(base_addr + idx * 16 + 8).value
                                 if 2 + arg_idx < len(op.args):
                                     a = op.args[2 + arg_idx]
                                     if _is_alive(a, alive):

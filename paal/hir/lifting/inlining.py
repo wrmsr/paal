@@ -335,7 +335,7 @@ class Inliner:
 
         del start.ops[ops_mark:]
         del self._lf.graph.pins[pins_mark:]
-        del self._lf.graph.blocks[blocks_mark:]
+        self._lf.graph.truncate_blocks(blocks_mark)
         st.types = saved_types
         return False
 
@@ -1009,7 +1009,7 @@ class Inliner:
             start.term = None
             del start.ops[mark:]
             del self._lf.graph.pins[pins:]
-            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.graph.truncate_blocks(blocks_mark)
             self._lf.taken = taken_mark
             (
                 self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
@@ -1752,7 +1752,7 @@ class Inliner:
                 start_blk.term = None
                 del start_blk.ops[mark:]
                 del self._lf.graph.pins[pins:]
-                del self._lf.graph.blocks[blocks_mark:]
+                self._lf.graph.truncate_blocks(blocks_mark)
                 self._lf.taken = taken_mark
                 (
                     self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
@@ -1769,7 +1769,7 @@ class Inliner:
                 start_blk.term = None
                 del start_blk.ops[mark:]
                 del self._lf.graph.pins[pins:]
-                del self._lf.graph.blocks[blocks_mark:]
+                self._lf.graph.truncate_blocks(blocks_mark)
                 self._lf.taken = taken_mark
                 (
                     self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
@@ -1942,7 +1942,7 @@ class Inliner:
 
             del start.ops[ops_mark:]
             del self._lf.graph.pins[pins_mark:]
-            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.graph.truncate_blocks(blocks_mark)
             st.types = saved_types
 
         if explicit_args is not None and any(a.rep in NUMBERS for a in explicit_args):
@@ -2082,7 +2082,7 @@ class Inliner:
             start.term = None
             del start.ops[ops_mark:]
             del self._lf.graph.pins[pins_mark:]
-            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.graph.truncate_blocks(blocks_mark)
             self._lf.null_done = saved_null_done
             self._lf.taken = saved_taken
             self._lf.graph.spliced = saved_spliced
@@ -2173,7 +2173,7 @@ class Inliner:
             start.term = None
             del start.ops[ops_mark:]
             del self._lf.graph.pins[pins_mark:]
-            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.graph.truncate_blocks(blocks_mark)
             self._lf.null_done = saved_null_done
             self._lf.taken = saved_taken
             self._lf.graph.spliced = saved_spliced
@@ -2881,7 +2881,7 @@ class Inliner:
             start.term = None
             del start.ops[mark:]
             del self._lf.graph.pins[pins:]
-            del self._lf.graph.blocks[blocks_mark:]
+            self._lf.graph.truncate_blocks(blocks_mark)
             self._lf.taken = taken_mark
             (
                 self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,

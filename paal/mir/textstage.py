@@ -132,6 +132,9 @@ class WorkerTextStage:
         self._proc: subprocess.Popen | None = None
         self.starts = 0          # worker processes started (observability, tests)
         self.fallbacks = 0       # requests served in-process after a worker failure
+        # Warm CPython `_pickle`'s one-shot static kwarg tuple on this clean thread so `paal-scratch` never initializes
+        # it inside an ephemeral scratch segment on first `write_message()`.
+        pickle.dumps(None, protocol=pickle.HIGHEST_PROTOCOL)
 
     def _start(self) -> subprocess.Popen:
         # the same interpreter, with this process's import path, so the worker finds the same paal

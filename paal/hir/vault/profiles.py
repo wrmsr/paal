@@ -348,6 +348,8 @@ def deserialize_profile(
 
     if populated == 0:
         return None
-    # Pin resolved types/codes/funcs on the store so noted addresses stay live.
-    store._chunks.append(keep)  # noqa: SLF001
+    # Pin resolved types/codes/funcs on the store so noted addresses stay live (skipping `code` itself to avoid cycles).
+    for obj in keep:
+        if obj is not code and not (type(obj) is types.FunctionType and obj.__code__ is code):
+            store.pin(obj)
     return store

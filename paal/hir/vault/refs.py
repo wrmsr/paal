@@ -829,20 +829,18 @@ class RefSymbolizer:
         """Seed immortal `co_consts` entries of a spliced/callee `CodeType` via `InstanceSlotAttrRef`."""
 
         cc_ref = InstanceSlotAttrRef(code_ref, 'co_consts')
-
-        def walk(tup: tuple[object, ...], parent_ref: ObjRef, depth: int = 0) -> None:
+        stack: list[tuple[tuple[object, ...], ObjRef, int]] = [(code_obj.co_consts, cc_ref, 0)]
+        while stack:
+            tup, parent_ref, depth = stack.pop()
             if depth > 3:
-                return
-
+                continue
             for idx, val in enumerate(tup):
                 oid = id(val)
                 item_ref = TupleItemRef(parent_ref, idx)
                 if oid not in SINGLETON_BY_ID and oid not in self._hints:
                     self._hints[oid] = item_ref
                 if type(val) is tuple and len(val) <= 32:
-                    walk(val, item_ref, depth + 1)
-
-        walk(code_obj.co_consts, cc_ref)
+                    stack.append((val, item_ref, depth + 1))
 
     def hint_function(self, fn: types.FunctionType) -> None:
         """Seed provenance for a function's code, co_consts, defaults, kwdefaults, and closure cells."""

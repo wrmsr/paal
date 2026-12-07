@@ -18,6 +18,7 @@
 #include "python.hh"
 
 #include <stdint.h>
+#include <unistd.h>
 
 #include "calls.hh"
 #include "codememory.hh"
@@ -30,8 +31,12 @@
 #include "raii.hh"
 #include "rt.hh"
 #include "watches.hh"
+#include "words.hh"
 
-#include "internal/pycore_ceval.h"  // _PyEval_EvalFrameDefault
+#include "internal/pycore_ceval.h"          // _PyEval_EvalFrameDefault
+#include "internal/pycore_freelist_state.h" // _Py_freelists
+#include "internal/pycore_pystate.h"        // _PyThreadStateImpl
+#include "internal/pycore_qsbr.h"           // _qsbr_thread_state, _qsbr_shared
 
 
 PaalRtState *
@@ -1315,6 +1320,107 @@ paal_rt_call_u64_func(PyObject *module, PyObject *arg)
 // === Module method table, lifecycle slots & init ===
 
 
+static void
+paal_clear_pyobj_freelist(struct _Py_freelist *fl, bool disable)
+{
+    while (fl->freelist != nullptr) {
+        PyObject *op = static_cast<PyObject *>(fl->freelist);
+        fl->freelist = *reinterpret_cast<void **>(op);
+        fl->size--;
+        Py_TYPE(op)->tp_free(op);
+    }
+    if (disable) {
+        fl->size = -1;
+    }
+}
+
+
+static PyObject *
+paal_rt_drain_thread_freelists(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs > 2) {
+        PyErr_SetString(PyExc_TypeError, "drain_thread_freelists() takes at most 2 arguments (disable, max_wait_ms)");
+        return nullptr;
+    }
+    bool disable = false;
+    long max_wait_ms = 0;
+    if (nargs >= 1) {
+        int d = PyObject_IsTrue(args[0]);
+        if (d < 0) {
+            return nullptr;
+        }
+        disable = (d != 0);
+    }
+    if (nargs >= 2) {
+        max_wait_ms = PyLong_AsLong(args[1]);
+        if (max_wait_ms == -1 && PyErr_Occurred()) {
+            return nullptr;
+        }
+        if (max_wait_ms < 0) {
+            max_wait_ms = 0;
+        }
+    }
+
+    auto *tstate = reinterpret_cast<_PyThreadStateImpl *>(PyThreadState_Get());
+    struct _Py_freelists *fls = &tstate->freelists;
+    for (int i = 0; i < PyTuple_MAXSAVESIZE; i++) {
+        paal_clear_pyobj_freelist(&fls->tuples[i], disable);
+    }
+    paal_clear_pyobj_freelist(&fls->lists, disable);
+    paal_clear_pyobj_freelist(&fls->dicts, disable);
+    paal_clear_pyobj_freelist(&fls->list_iters, disable);
+    paal_clear_pyobj_freelist(&fls->tuple_iters, disable);
+    paal_clear_pyobj_freelist(&fls->slices, disable);
+    paal_clear_pyobj_freelist(&fls->contexts, disable);
+    paal_clear_pyobj_freelist(&fls->async_gens, disable);
+    paal_clear_pyobj_freelist(&fls->async_gen_asends, disable);
+    paal_clear_pyobj_freelist(&fls->futureiters, disable);
+    paal_clear_pyobj_freelist(&fls->pycfunctionobject, disable);
+    paal_clear_pyobj_freelist(&fls->pycmethodobject, disable);
+    paal_clear_pyobj_freelist(&fls->pymethodobjects, disable);
+    paal_clear_pyobj_freelist(&fls->floats, disable);
+    paal_clear_pyobj_freelist(&fls->complexes, disable);
+    paal_clear_pyobj_freelist(&fls->ints, disable);
+    paal_clear_pyobj_freelist(&fls->ranges, disable);
+    paal_clear_pyobj_freelist(&fls->range_iters, disable);
+
+    if (max_wait_ms > 0 && tstate->qsbr != nullptr && tstate->qsbr->shared != nullptr) {
+        struct _qsbr_shared *shared = tstate->qsbr->shared;
+        // Bump wr_seq by 2 so even the final <80 KiB tail of freed pages has qsbr_goal <= wr_seq.
+        uint64_t goal = _Py_atomic_add_uint64(&shared->wr_seq, 2) + 2;
+        Py_BEGIN_ALLOW_THREADS
+        for (long waited = 0; waited < max_wait_ms; waited++) {
+            bool all_ok = true;
+            PyMutex_Lock(&shared->mutex);
+            Py_ssize_t sz = shared->size;
+            struct _qsbr_pad *arr = shared->array;
+            for (Py_ssize_t k = 0; k < sz; k++) {
+                uint64_t s = _Py_atomic_load_uint64_relaxed(&arr[k].qsbr.seq);
+                if (s != 0 && static_cast<int64_t>(s - goal) < 0) {
+                    all_ok = false;
+                    break;
+                }
+            }
+            PyMutex_Unlock(&shared->mutex);
+            if (all_ok) {
+                // Publish the verified safe read sequence so `_Py_qsbr_poll()` succeeds immediately via its fast path
+                // `goal <= shared->rd_seq` during `_mi_heap_destroy_pages()`, even if another thread re-attaches
+                // between this call returning and thread teardown.
+                uint64_t rd = _Py_atomic_load_uint64_relaxed(&shared->rd_seq);
+                while (static_cast<int64_t>(goal - rd) > 0 &&
+                       !_Py_atomic_compare_exchange_uint64(&shared->rd_seq, &rd, goal)) {
+                }
+                break;
+            }
+            usleep(1000);
+        }
+        Py_END_ALLOW_THREADS
+    }
+
+    Py_RETURN_NONE;
+}
+
+
 static PyMethodDef paal_rt_methods[] = {
     // Layouts & introspection (layout.cc)
     {"get_build_info", paal_rt_get_build_info, METH_NOARGS,
@@ -1484,6 +1590,10 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("Return runtime helper addresses for generated code.")},
     {"call_u64_func", paal_rt_call_u64_func, METH_O,
      PyDoc_STR("Call a no-argument native function returning uint64_t.")},
+    {"drain_thread_freelists",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_drain_thread_freelists)),
+     METH_FASTCALL,
+     PyDoc_STR("Drain this thread's CPython PyObject freelists (optionally disabling them and awaiting QSBR).")},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -1521,6 +1631,8 @@ paal_rt_exec(PyObject *module)
     state->threshold = 10;
     state->call_stats = 0;
     state->code_memory_type = nullptr;
+    state->raw_words_type = nullptr;
+    state->profile_store_type = nullptr;
     state->next_active = nullptr;
 
     state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
@@ -1533,6 +1645,32 @@ paal_rt_exec(PyObject *module)
     }
 
     if (PyModule_AddObjectRef(module, "CodeMemory", reinterpret_cast<PyObject *>(state->code_memory_type)) < 0) {
+        return -1;
+    }
+
+    state->raw_words_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
+        module,
+        &paal_raw_words_spec,
+        nullptr
+    ));
+    if (state->raw_words_type == nullptr) {
+        return -1;
+    }
+
+    if (PyModule_AddObjectRef(module, "RawWords", reinterpret_cast<PyObject *>(state->raw_words_type)) < 0) {
+        return -1;
+    }
+
+    state->profile_store_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
+        module,
+        &paal_profile_store_spec,
+        nullptr
+    ));
+    if (state->profile_store_type == nullptr) {
+        return -1;
+    }
+
+    if (PyModule_AddObjectRef(module, "ProfileStore", reinterpret_cast<PyObject *>(state->profile_store_type)) < 0) {
         return -1;
     }
 
@@ -1556,6 +1694,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     }
 
     Py_VISIT(state->code_memory_type);
+    Py_VISIT(state->raw_words_type);
+    Py_VISIT(state->profile_store_type);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
 
@@ -1579,6 +1719,8 @@ paal_rt_clear(PyObject *module)
     }
     paal_rt_release_detached_queues(detached);
     Py_CLEAR(state->code_memory_type);
+    Py_CLEAR(state->raw_words_type);
+    Py_CLEAR(state->profile_store_type);
     Py_CLEAR(state->monitoring_disable);
     Py_CLEAR(state->swap_pending);
 

@@ -16,6 +16,7 @@ import typing as ta
 
 from .. import _rt
 from ..clean import defer_clean_warm
+from ..clean import get_scratch_cache
 from ..clean import is_scratch_thread
 from ..cpy.layout import object_layout
 from ..cpy.ops import Decref
@@ -114,47 +115,54 @@ def _read_fn_source(fn: types.FunctionType) -> str:
     return inspect.getsource(fn)
 
 
-def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    src = textwrap.dedent(_read_fn_source(fn))
+def _parse_src(src: str, fn: types.FunctionType) -> ast.FunctionDef:
     mod = ast.parse(src)
     if len(mod.body) != 1 or not isinstance(mod.body[0], ast.FunctionDef):
         raise ValueError(f'expected a single function definition for {fn!r}')
-    fdef = mod.body[0]
-    # Eagerly materialize lazy CPython 3.15 `ast.AST` `__dict__`/field-list attributes ONLY on clean threads (for
-    # cached `@mir_inline` ASTs); on a scratch thread, touching `node.__dict__` on immortal operator singletons like
-    # `ast.LShift()`/`Invert()`/`BitXor()` would attach a scratch-heap dict onto a process-immortal singleton!
-    if not is_scratch_thread():
-        for node in ast.walk(fdef):
-            _ = node.__dict__
-            for fname in node._fields:  # noqa: SLF001
-                getattr(node, fname, None)
-    return fdef
+    return mod.body[0]
 
 
-_INLINE_AST_CACHE: dict[types.FunctionType, ast.FunctionDef] = {}
-_INLINE_AST_LOCK = threading.Lock()
+def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
+    src = textwrap.dedent(_read_fn_source(fn))
+    return _parse_src(src, fn)
 
 
-def _warm_inline_fn(fn: types.FunctionType) -> None:
-    if fn in _INLINE_AST_CACHE:
+# Cache ONLY the dedented source `str` (non-GC) globally; parsed ASTs live strictly in an ephemeral per-scratch-thread
+# cache that dies when `paal-scratch` retires (eliminating ~10,600 permanent AST/dict/list GC objects on `paal-jit`).
+_INLINE_SRC_CACHE: dict[types.FunctionType, str] = {}
+_INLINE_SRC_LOCK = threading.Lock()
+
+
+def _warm_inline_src(fn: types.FunctionType) -> None:
+    if fn in _INLINE_SRC_CACHE:
         return
-    parsed = _parse_fn(fn)
-    with _INLINE_AST_LOCK:
-        _INLINE_AST_CACHE.setdefault(fn, parsed)
+    src = textwrap.dedent(_read_fn_source(fn))
+    with _INLINE_SRC_LOCK:
+        _INLINE_SRC_CACHE.setdefault(fn, src)
 
 
 def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    """Cached AST for the small set of `@mir_inline` helpers emitted repeatedly into caller MIR."""
+    """Parse `@mir_inline` helper from cached source `str`, reusing AST within the current ephemeral scratch thread."""
 
-    cached = _INLINE_AST_CACHE.get(fn)
-    if cached is not None:
-        return cached
-    parsed = _parse_fn(fn)
-    if is_scratch_thread():
-        defer_clean_warm(_warm_inline_fn, fn)
-        return parsed
-    with _INLINE_AST_LOCK:
-        return _INLINE_AST_CACHE.setdefault(fn, parsed)
+    scratch_asts = get_scratch_cache('llpy_inline_ast')
+    if scratch_asts is not None:
+        cached_ast = scratch_asts.get(fn)
+        if cached_ast is not None:
+            return cached_ast
+
+    src = _INLINE_SRC_CACHE.get(fn)
+    if src is None:
+        src = textwrap.dedent(_read_fn_source(fn))
+        if is_scratch_thread():
+            defer_clean_warm(_warm_inline_src, fn)
+        else:
+            with _INLINE_SRC_LOCK:
+                src = _INLINE_SRC_CACHE.setdefault(fn, src)
+
+    parsed = _parse_src(src, fn)
+    if scratch_asts is not None:
+        scratch_asts[fn] = parsed
+    return parsed
 
 
 def _assigned_names(stmts: list[ast.stmt]) -> list[str]:

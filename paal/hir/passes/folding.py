@@ -277,6 +277,54 @@ def _strip_dup(v: Value) -> Value:
     return v
 
 
+def _state_has_ctor_inst(st: FrameState, v: Value) -> bool:
+    cf: CalleeFrame | None = st.callee
+    while cf is not None:
+        if cf.ctor_inst is v:
+            return True
+        cf = cf.parent
+
+    return False
+
+
+def _replace_callee_val(cf: CalleeFrame, old: Value, new: Value) -> CalleeFrame:
+    return CalleeFrame(
+        cf.func,
+        cf.instr,
+        tuple(new if v is old else v for v in cf.locals),
+        tuple(
+            StackEntry(new, False, None, False) if e.value is old else e
+            for e in cf.stack
+        ),
+        cf.resumed,
+        cf.done,
+        cf.window,
+        cf.quiet,
+        _replace_callee_val(cf.parent, old, new) if cf.parent is not None else None,
+        cf.next_offset,
+        cf.push_null,
+        cf.ctor_inst,
+        cf.discard_result,
+    )
+
+
+def _replace_state_val(st: FrameState, old: Value, new: Value) -> FrameState:
+    if not any(v is old for v in st.values()):
+        return st
+
+    return FrameState(
+        st.instr,
+        tuple(
+            StackEntry(new, False, None, False) if e.value is old else e
+            for e in st.stack
+        ),
+        st.pending,
+        st.live,
+        tuple(v for v in st.drops if v is not old),
+        _replace_callee_val(st.callee, old, new) if st.callee is not None else None,
+    )
+
+
 class FoldConstants(Pass):
     @property
     def name(self) -> str:
@@ -1399,51 +1447,6 @@ class FoldConstants(Pass):
         `UnboxNumber` and `Close`/`Release` with an unboxed `Rep.FLOAT`/`Rep.INT` Phi, eliminating heap boxing on
         polymorphic numeric joins (e.g. `int`/`float` `BINARY_OP` diamonds).
         """
-
-        def _state_has_ctor_inst(st: FrameState, v: Value) -> bool:
-            cf: CalleeFrame | None = st.callee
-            while cf is not None:
-                if cf.ctor_inst is v:
-                    return True
-                cf = cf.parent
-
-            return False
-
-        def _replace_callee_val(cf: CalleeFrame, old: Value, new: Value) -> CalleeFrame:
-            return CalleeFrame(
-                cf.func,
-                cf.instr,
-                tuple(new if v is old else v for v in cf.locals),
-                tuple(
-                    StackEntry(new, False, None, False) if e.value is old else e
-                    for e in cf.stack
-                ),
-                cf.resumed,
-                cf.done,
-                cf.window,
-                cf.quiet,
-                _replace_callee_val(cf.parent, old, new) if cf.parent is not None else None,
-                cf.next_offset,
-                cf.push_null,
-                cf.ctor_inst,
-                cf.discard_result,
-            )
-
-        def _replace_state_val(st: FrameState, old: Value, new: Value) -> FrameState:
-            if not any(v is old for v in st.values()):
-                return st
-
-            return FrameState(
-                st.instr,
-                tuple(
-                    StackEntry(new, False, None, False) if e.value is old else e
-                    for e in st.stack
-                ),
-                st.pending,
-                st.live,
-                tuple(v for v in st.drops if v is not old),
-                _replace_callee_val(st.callee, old, new) if st.callee is not None else None,
-            )
 
         # Count uses of every value once so we can verify incoming BoxFloat/BoxInt ops have `phi` as their sole use.
         use_counts: dict[Value, int] = {}

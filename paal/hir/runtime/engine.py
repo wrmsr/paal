@@ -22,6 +22,7 @@ import weakref
 from ... import _rt
 from ...bytecode.codeattrs import warm_code_attrs
 from ...clean import EMPTY_DICT
+from ...clean import clone_clean
 from ...clean import clone_clean_metadata
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
@@ -95,6 +96,29 @@ COUNTED_ENOUGH = 64
 COUNT_FOR = 256
 
 MAX_ERRORS_KEPT = 16
+
+
+def _native_keepalive(md: ta.Mapping[str, ta.Any]) -> tuple[ta.Any, ...]:
+    """
+    Minimal keepalive tuple passed to `_rt.attach_code` (and held in `retired_metadata` after a code object promotes
+    or retiers). Pins every object referenced by raw C address from generated native code while allowing superseded
+    `md` dicts, `SitePlans`/`CallPlans`, `callee_profiles`, `compile_snaps`, and diagnostics to be reclaimed at once.
+    """
+
+    sp = md.get('site_plans')
+    sp_keep = sp.keepalive if sp is not None else ()
+    items = (
+        md.get('pins'),
+        md.get('site_words'),
+        md.get('body_cells'),
+        md.get('deps'),
+        sp_keep,
+        md.get('frameless_keepalive'),
+        md.get('records_into'),
+        md.get('profile'),
+        md.get('miss_store'),
+    )
+    return tuple(x for x in items if x)
 
 
 class HirError(ta.NamedTuple):
@@ -500,7 +524,13 @@ class HirEngine:
                 if counts is None and not counted and not reprofiling and isinstance(store, ProfileStore)
                 else frozenset()
             )
-            compile_snaps: ta.Mapping[int, bytes] = prev.get('compile_snaps', {})
+            raw_snaps = prev.get('compile_snaps')
+            if isinstance(raw_snaps, tuple):
+                compile_snaps: ta.Mapping[int, bytes] = dict(zip(raw_snaps[::2], raw_snaps[1::2]))
+            elif raw_snaps:
+                compile_snaps = raw_snaps
+            else:
+                compile_snaps = EMPTY_DICT
             miss_store = prev.get('miss_store')
             if (
                     reprof_candidates and
@@ -749,7 +779,7 @@ class HirEngine:
         # the code object's profile: made with its first compile, kept with every one after
         store = prev.get('profile') if prev is not None else None
         if not isinstance(store, ProfileStore):
-            store = new_profile_store()
+            store = runtime.run_clean(new_profile_store)
         probes = () if plan.settled else tier.probes()
         only: dict[str, frozenset[int]] = {}
         if plan.counted:
@@ -789,7 +819,10 @@ class HirEngine:
                     hinted = True
                     self.hints['taken'] = self.hints.get('taken', 0) + 1
 
-        miss_store = new_profile_store() if (tier.speculates and not plan.settled and not plan.reprofile) else None
+        miss_store = (
+            runtime.run_clean(new_profile_store)
+            if (tier.speculates and not plan.settled and not plan.reprofile) else None
+        )
         base_made = Inputs(
             tier=tier,
             profile=EmptyProfile(),
@@ -806,7 +839,7 @@ class HirEngine:
         )
         began = time.perf_counter()
         pre_snaps: dict[int, bytes] | None = None
-        if tier.speculates and not plan.reprofile:
+        if tier.speculates and not plan.reprofile and not plan.settled:
             pre_snaps = {}
             for kind_bit, pname in ((0, Receivers.name), (1, OperandTypes.name)):
                 for off in store.offsets(pname):
@@ -814,20 +847,12 @@ class HirEngine:
                     if raw is not None:
                         pre_snaps[(off << 1) | kind_bit] = raw
 
-        reprof_sites_clean: ta.Any = (
-            tuple((off, pn) for off, pn in plan.reprofile)
-            if plan.reprofile else ()
+        warm_compiler(
+            direct_entries=self.direct_entries and tier.speculates,
+            run_scratch=runtime.run_scratch,
+            run_clean=runtime.run_clean,
         )
-        reprof_snap_clean: ta.Any = (
-            tuple(
-                (off, pn, tuple(old) if old is not None else None)
-                for off, pn, old in plan.reprofile_snap
-            )
-            if plan.reprofile_snap else ()
-        )
-
-        warm_compiler(direct_entries=self.direct_entries and tier.speculates, run_scratch=runtime.run_scratch)
-        warm_code_attrs(code)
+        runtime.run_clean(lambda: warm_code_attrs(code))
 
         def _compile_on_scratch() -> tuple[str, ta.Any]:
             # Keep `s_profile` (`RecordedProfile._answers`), `cur_made`, `s_callees`, `s_callee_big`, `s_waited`,
@@ -907,7 +932,8 @@ class HirEngine:
             except MemoryError:
                 raise
             except Exception as e:  # noqa: BLE001
-                return 'error', (type(e).__name__, ''.join(traceback.format_exception(e)))
+                tb_text = ''.join(traceback.TracebackException.from_exception(e, lookup_lines=False).format())
+                return 'error', (type(e).__name__, tb_text)
 
         def _commit_on_clean(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
             status, payload = raw
@@ -918,11 +944,11 @@ class HirEngine:
             return 'ok', (
                 s_compiled.mem,
                 clone_clean_metadata(s_compiled.metadata),
-                dict(s_callees),
-                {k: list(v) for k, v in s_callee_big.items()},
-                {k: list(v) for k, v in s_callee_despec.items()},
-                {k: list(v) for k, v in s_callee_md.items()},
-                set(s_waited),
+                dict(s_callees) if s_callees else EMPTY_DICT,
+                {k: tuple(v) for k, v in s_callee_big.items()} if s_callee_big else EMPTY_DICT,
+                {k: tuple(v) for k, v in s_callee_despec.items()} if s_callee_despec else EMPTY_DICT,
+                {k: tuple(v) for k, v in s_callee_md.items()} if s_callee_md else EMPTY_DICT,
+                tuple(s_waited) if s_waited else (),
             )
 
         status, payload = runtime.run_scratch(
@@ -933,7 +959,7 @@ class HirEngine:
             u_reason, u_detail = payload
             if u_reason == 'shutdown':
                 return
-            self.refused[u_reason] = self.refused.get(u_reason, 0) + 1
+            runtime.run_clean(lambda: self.refused.__setitem__(u_reason, self.refused.get(u_reason, 0) + 1))
             self._cannot(runtime, code, dicts, prev, plan, hinted, u_reason, u_detail)
             return
         if status == 'error':
@@ -941,211 +967,230 @@ class HirEngine:
             # A compile that failed for no reason it should have - this engine's bug - is kept to be looked at
             # (`errors`, and under `refused` by its type), and the function goes where a refused one goes.
             reason = f'error: {exc_name}'
-            self.refused[reason] = self.refused.get(reason, 0) + 1
-            self.errors.append(HirError(code.co_qualname, tb_str))
-            del self.errors[:-MAX_ERRORS_KEPT]
+
+            def _record_err() -> None:
+                self.refused[reason] = self.refused.get(reason, 0) + 1
+                self.errors.append(HirError(code.co_qualname, str(tb_str)))
+                del self.errors[:-MAX_ERRORS_KEPT]
+
+            runtime.run_clean(_record_err)
             self._cannot(runtime, code, dicts, prev, plan, hinted, 'internal_error', tb_str)
             return
 
         compiled_mem, md, callees, callee_big_ints, callee_despecialized, callee_managed_dict, waited_for = payload
 
-        md['profile'] = store
-        md['miss_store'] = miss_store
-        md['callee_profiles'] = callees or EMPTY_DICT
-        md['callee_big_ints'] = callee_big_ints or EMPTY_DICT
-        md['callee_despecialized'] = callee_despecialized or EMPTY_DICT
-        md['callee_managed_dict'] = callee_managed_dict or EMPTY_DICT
-        md['retiers'] = plan.retiers
-        md['storms'] = plan.storms
-        md['settled'] = plan.settled
-        md['use_deps'] = plan.use_deps
-        md['dep_invalidations'] = plan.dep_invalidations
-        md['reprofile_sites'] = reprof_sites_clean
-        md['reprofiles'] = plan.reprofiles
-        md['instant_reprofiles'] = plan.instant_reprofiles
-        md['reprofile_snap'] = reprof_snap_clean
-        md['reprofile_int_sites'] = (
-            sorted(prev.get('int_binary_sites', ()))
-            if plan.reprofile and prev is not None else ()
-        )
-        md['reprofile_attr_sites'] = (
-            sorted(prev.get('inline_attr_sites', ()))
-            if plan.reprofile and prev is not None else ()
-        )
-        md['hints'] = dict(hints_snap) if hints_snap is not None else None
-        if miss_store is not None and not miss_store.has_entries:
-            md['miss_store'] = None
-            recycle_profile_store(miss_store)
-        md['compile_seconds'] = time.perf_counter() - began
-        if pre_snaps is not None:
-            snaps_out: dict[int, bytes] = {}
-            for entry in md.get('reprofilable_sites', ()):
-                skey = (
-                    entry if isinstance(entry, int)
-                    else (entry[0] << 1) | (1 if entry[1] == OperandTypes.name else 0)
-                )
-                if skey in pre_snaps:
-                    snaps_out[skey] = pre_snaps[skey]
+        def _finish_on_clean() -> tuple[bool, list[types.CodeType]]:
+            md['profile'] = store
+            md['miss_store'] = miss_store
+            md['callee_profiles'] = callees
+            md['callee_big_ints'] = callee_big_ints
+            md['callee_despecialized'] = callee_despecialized
+            md['callee_managed_dict'] = callee_managed_dict
+            md['retiers'] = plan.retiers
+            md['storms'] = plan.storms
+            md['settled'] = plan.settled
+            md['use_deps'] = plan.use_deps
+            md['dep_invalidations'] = plan.dep_invalidations
+            md['reprofile_sites'] = (
+                tuple((clone_clean(off), pn) for off, pn in plan.reprofile)
+                if plan.reprofile else ()
+            )
+            md['reprofiles'] = plan.reprofiles
+            md['instant_reprofiles'] = plan.instant_reprofiles
+            md['reprofile_snap'] = (
+                clone_clean(tuple(
+                    (off, pn, tuple(old) if old is not None else None)
+                    for off, pn, old in plan.reprofile_snap
+                ))
+                if plan.reprofile_snap else ()
+            )
+            md['reprofile_int_sites'] = (
+                tuple(sorted(prev.get('int_binary_sites', ())))
+                if plan.reprofile and prev is not None else ()
+            )
+            md['reprofile_attr_sites'] = (
+                tuple(sorted(prev.get('inline_attr_sites', ())))
+                if plan.reprofile and prev is not None else ()
+            )
+            md['hints'] = clone_clean(dict(hints_snap)) if hints_snap is not None else None
+            if miss_store is not None and not miss_store.has_entries:
+                md['miss_store'] = None
+                recycle_profile_store(miss_store)
+            md['compile_seconds'] = time.perf_counter() - began
+            if pre_snaps is not None:
+                snaps_flat: list[int | bytes] = []
+                for entry in md.get('reprofilable_sites', ()):
+                    skey = (
+                        entry if isinstance(entry, int)
+                        else (entry[0] << 1) | (1 if entry[1] == OperandTypes.name else 0)
+                    )
+                    if skey in pre_snaps:
+                        snaps_flat.append((skey + 1) - 1 if skey > 256 else skey)
+                        snaps_flat.append(bytes(bytearray(pre_snaps[skey])))
 
-            if snaps_out:
-                md['compile_snaps'] = snaps_out
+                if snaps_flat:
+                    # Flat `(int, bytes, ...)` tuple is untracked by CPython's GC (zero `dict_traverse` overhead).
+                    md['compile_snaps'] = tuple(snaps_flat)
 
-        landed = _rt.get_code_state(code)
-        if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
-            md['deopts_at_compile'] = prev['deopts_at_compile']
-            prev_deopt_sites = prev.get('deopt_sites_at_compile', EMPTY_DICT)
-            md['deopt_sites_at_compile'] = dict(prev_deopt_sites) if prev_deopt_sites else EMPTY_DICT
-            md['native_calls_at_compile'] = prev.get('native_calls_at_compile', landed['native_calls'])
-        else:
-            md['deopts_at_compile'] = landed['deopts']
-            landed_deopt_sites = landed['deopt_sites']
-            md['deopt_sites_at_compile'] = dict(landed_deopt_sites) if landed_deopt_sites else EMPTY_DICT
-            md['native_calls_at_compile'] = landed['native_calls']
+            landed = _rt.get_code_state(code)
+            if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
+                md['deopts_at_compile'] = prev['deopts_at_compile']
+                prev_deopt_sites = prev.get('deopt_sites_at_compile', EMPTY_DICT)
+                md['deopt_sites_at_compile'] = dict(prev_deopt_sites) if prev_deopt_sites else EMPTY_DICT
+                md['native_calls_at_compile'] = prev.get('native_calls_at_compile', landed['native_calls'])
+            else:
+                md['deopts_at_compile'] = landed['deopts']
+                landed_deopt_sites = landed['deopt_sites']
+                md['deopt_sites_at_compile'] = dict(landed_deopt_sites) if landed_deopt_sites else EMPTY_DICT
+                md['native_calls_at_compile'] = landed['native_calls']
 
-        # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
-        # the count gains from here)
-        counted_sites = md.get('counted_sites', ())
-        md['counts_at_compile'] = (
-            {site: (store.read(Executions.name, site) or (0,))[0] for site in counted_sites}
-            if counted_sites else EMPTY_DICT
-        )
-        self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
-        if tier.speculates:
-            self.compiled += 1
-        runtime.engine_compiled(code, md, optimizing=tier.speculates)
+            # (a count is the code object's, and goes on from one compile to the next: this code's runs are what
+            # the count gains from here)
+            counted_sites = md.get('counted_sites', ())
+            md['counts_at_compile'] = (
+                {site: (store.read(Executions.name, site) or (0,))[0] for site in counted_sites}
+                if counted_sites else EMPTY_DICT
+            )
+            self.by_tier[tier.name] = self.by_tier.get(tier.name, 0) + 1
+            if tier.speculates:
+                self.compiled += 1
+            runtime.engine_compiled(code, md, optimizing=tier.speculates)
 
-        # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
-        if md.get('counted_sites'):
-            again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
+            # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
+            if md.get('counted_sites'):
+                again = COUNT_FOR  # (code made to count: read, and made again without, after this many calls of it)
 
-        elif md.get('reprofile_sites'):
-            again = REPROFILE_FOR  # (code re-profiling Receivers sites in-tier before upgrading to PIC)
+            elif md.get('reprofile_sites'):
+                again = REPROFILE_FOR  # (code re-profiling Receivers sites in-tier before upgrading to PIC)
 
-        elif md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for:
-            # Fallback timer only when held_back has no tracked waited_for callees; otherwise `_waiting` wakes
-            # this caller event-drivenly the instant any waited callee finishes optimizing (avoiding redundant
-            # timer-driven recompiles and immediately unlocking direct/frameless/generator fast entries).
-            again = RETIER_AFTER
-
-        else:
-            if plan.settled or tier.then is None:
-                again = 0
-
-            elif md.get('has_loop') and tier.promote_after > 2:
-                # Looped functions already gather many profile samples per single call: promote sooner.
-                again = 2
+            elif md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for:
+                # Fallback timer only when held_back has no tracked waited_for callees; otherwise `_waiting` wakes
+                # this caller event-drivenly the instant any waited callee finishes optimizing (avoiding redundant
+                # timer-driven recompiles and immediately unlocking direct/frameless/generator fast entries).
+                again = RETIER_AFTER
 
             else:
-                again = tier.promote_after
+                if plan.settled or tier.then is None:
+                    again = 0
 
-        # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
-        # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
-        # compile - a direct call is not counted - nor for code made to run with its events watched.
-        watched = runtime.runs_under_monitoring(code)
-        _rt.attach_code(code, compiled_mem, 0, md, again, watched)
-        if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
-            # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
-            # against the freshly attached code.
-            attached = _rt.get_code_state(code)
-            md['deopts_at_compile'] = attached['deopts']
-            attached_deopt_sites = attached['deopt_sites']
-            md['deopt_sites_at_compile'] = dict(attached_deopt_sites) if attached_deopt_sites else EMPTY_DICT
-            md['native_calls_at_compile'] = attached['native_calls']
+                elif md.get('has_loop') and tier.promote_after > 2:
+                    # Looped functions already gather many profile samples per single call: promote sooner.
+                    again = 2
 
-        if self.direct_entries and tier.speculates and not again and not watched:
-            if has_direct_entry(code):
-                _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
-            if (fl_off := md.get('frameless_offset')) is not None:
-                _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
-
-        if tier.speculates:
-            wake_self = False
-            now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
-            prev_reprof = (
-                frozenset(off for off, _ in prev.get('reprofile_sites', ())) if prev is not None else frozenset()
-            )
-            gained_splice_guard = bool(
-                (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
-                (
-                    (frozenset(md.get('despecialized', ())) - now_reprof) -
-                    (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
-                ) or
-                (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())),
-            )
-            code_ref: weakref.ref[types.CodeType] | None = None
-
-            def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
-                nonlocal code_ref
-                refs = cmap.get(key_code)
-                if refs is None:
-                    refs = []
-                    cmap[key_code] = refs
                 else:
-                    alive = [r for r in refs if r() is not None]
-                    if len(alive) != len(refs):
-                        refs[:] = alive
-                    for r in refs:
-                        if r() is code:
-                            return
-                if code_ref is None:
-                    code_ref = weakref.ref(code)
-                refs.append(code_ref)
+                    again = tier.promote_after
 
-            with self._waiting_lock:
-                for spliced_callee in callees:
-                    if spliced_callee is not code:
-                        _add_weak(self._splicers, spliced_callee)
+            # The direct entry (lowering.entries: one for the process) is made this code's too, once the code is
+            # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
+            # compile - a direct call is not counted - nor for code made to run with its events watched.
+            watched = runtime.runs_under_monitoring(code)
+            _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched)
+            if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
+                # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
+                # against the freshly attached code.
+                attached = _rt.get_code_state(code)
+                md['deopts_at_compile'] = attached['deopts']
+                attached_deopt_sites = attached['deopt_sites']
+                md['deopt_sites_at_compile'] = dict(attached_deopt_sites) if attached_deopt_sites else EMPTY_DICT
+                md['native_calls_at_compile'] = attached['native_calls']
 
-                if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
-                    for callee in waited_for:
-                        callee_md = runtime.get_compiled_metadata(callee)
-                        if callee_md is not None and callee_md.get('kind') == tier.kind:
-                            wake_self = True
-                            break
+            if self.direct_entries and tier.speculates and not again and not watched:
+                if has_direct_entry(code):
+                    _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
+                if (fl_off := md.get('frameless_offset')) is not None:
+                    _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
 
-                        _add_weak(self._waiting, callee)
+            wake_self = False
+            to_wake: list[types.CodeType] = []
+            if tier.speculates:
+                now_reprof = frozenset(off for off, _ in md.get('reprofile_sites', ()))
+                prev_reprof = (
+                    frozenset(off for off, _ in prev.get('reprofile_sites', ())) if prev is not None else frozenset()
+                )
+                gained_splice_guard = bool(
+                    (plan.big_ints - frozenset(prev.get('big_int_sites', ()) if prev is not None else ())) or
+                    (
+                        (frozenset(md.get('despecialized', ())) - now_reprof) -
+                        (frozenset(prev.get('despecialized', ()) if prev is not None else ()) - prev_reprof)
+                    ) or
+                    (plan.managed_dict - frozenset(prev.get('managed_dict_sites', ()) if prev is not None else ())),
+                )
+                code_ref: weakref.ref[types.CodeType] | None = None
 
-                to_wake: list[types.CodeType] = []
-                for ref in self._waiting.pop(code) or ():
-                    if (caller := ref()) is not None:
-                        to_wake.append(caller)
-                if gained_splice_guard:
-                    for ref in self._splicers.get(code) or ():
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
-
-                if md.get('frameless_offset') is not None:
-                    self_sa = _rt.code_state_addr(code)
-                    for ref in self._fl_waiting.pop(self_sa, ()):
-                        if (caller := ref()) is not None and caller not in to_wake:
-                            to_wake.append(caller)
-                elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
-                    if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
-                        wake_self = True
+                def _add_weak(cmap: CodeMap[list[weakref.ref[types.CodeType]]], key_code: types.CodeType) -> None:
+                    nonlocal code_ref
+                    refs = cmap.get(key_code)
+                    if refs is None:
+                        refs = []
+                        cmap[key_code] = refs
                     else:
-                        for sa in fl_waits:
-                            if _rt.state_frameless_status(sa) == 1:
-                                continue
-                            wrefs = self._fl_waiting.get(sa)
-                            if wrefs is None:
-                                wrefs = []
-                                self._fl_waiting[sa] = wrefs
-                            else:
-                                alive_w = [r for r in wrefs if r() is not None]
-                                if len(alive_w) != len(wrefs):
-                                    wrefs[:] = alive_w
-                                if any(r() is code for r in wrefs):
+                        alive = [r for r in refs if r() is not None]
+                        if len(alive) != len(refs):
+                            refs[:] = alive
+                        for r in refs:
+                            if r() is code:
+                                return
+                    if code_ref is None:
+                        code_ref = weakref.ref(code)
+                    refs.append(code_ref)
+
+                with self._waiting_lock:
+                    for spliced_callee in callees:
+                        if spliced_callee is not code:
+                            _add_weak(self._splicers, spliced_callee)
+
+                    if md.get('held_back') and plan.retiers < MAX_RETIERS and waited_for:
+                        for callee in waited_for:
+                            callee_md = runtime.get_compiled_metadata(callee)
+                            if callee_md is not None and callee_md.get('kind') == tier.kind:
+                                wake_self = True
+                                break
+
+                            _add_weak(self._waiting, callee)
+
+                    for ref in self._waiting.pop(code) or ():
+                        if (caller := ref()) is not None:
+                            to_wake.append(caller)
+                    if gained_splice_guard:
+                        for ref in self._splicers.get(code) or ():
+                            if (caller := ref()) is not None and caller not in to_wake:
+                                to_wake.append(caller)
+
+                    if md.get('frameless_offset') is not None:
+                        self_sa = _rt.code_state_addr(code)
+                        for ref in self._fl_waiting.pop(self_sa, ()):
+                            if (caller := ref()) is not None and caller not in to_wake:
+                                to_wake.append(caller)
+                    elif (fl_waits := md.get('fl_wait_states')) and plan.retiers < MAX_RETIERS:
+                        if all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits):
+                            wake_self = True
+                        else:
+                            for sa in fl_waits:
+                                if _rt.state_frameless_status(sa) == 1:
                                     continue
-                            if code_ref is None:
-                                code_ref = weakref.ref(code)
-                            wrefs.append(code_ref)
+                                wrefs = self._fl_waiting.get(sa)
+                                if wrefs is None:
+                                    wrefs = []
+                                    self._fl_waiting[sa] = wrefs
+                                else:
+                                    alive_w = [r for r in wrefs if r() is not None]
+                                    if len(alive_w) != len(wrefs):
+                                        wrefs[:] = alive_w
+                                    if any(r() is code for r in wrefs):
+                                        continue
+                                if code_ref is None:
+                                    code_ref = weakref.ref(code)
+                                wrefs.append(code_ref)
 
-            if wake_self:
-                _rt.request_tier_up(code)
+            return wake_self, to_wake
 
-            for caller in to_wake:
-                if caller is not code:
-                    _rt.request_tier_up(caller)
+        wake_self, to_wake = runtime.run_clean(_finish_on_clean)
+        if wake_self:
+            _rt.request_tier_up(code)
+
+        for caller in to_wake:
+            if caller is not code:
+                _rt.request_tier_up(caller)
 
     def _cannot(
             self,
@@ -1176,11 +1221,13 @@ class HirEngine:
                 runtime, code, dicts, prev, Plan(ENTRY, settled=True, observed=plan.observed, storms=plan.storms))
             return
 
-        failure = CompileFailure(reason=reason, detail=detail, instructions=format_instructions(code))
+        def _commit_failure() -> None:
+            failure = CompileFailure(reason=str(reason), detail=str(detail), instructions=format_instructions(code))
+            # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
+            # nothing attached the function is the interpreter's from here on.
+            runtime.engine_failed(code, failure, keep_code=was is not None)
 
-        # this engine's code is attached and still right - the first tier's, which goes on running: kept. With
-        # nothing attached the function is the interpreter's from here on.
-        runtime.engine_failed(code, failure, keep_code=was is not None)
+        runtime.run_clean(_commit_failure)
 
 
 # Pre-populate `dc.replace` field-name caches for `Plan` and `Inputs` on import (clean heap) so worker threads never

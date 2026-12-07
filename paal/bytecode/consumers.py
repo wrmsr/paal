@@ -27,37 +27,39 @@ def consuming_call_across(decoded: DecodedCode, block: ta.Any, k: int) -> Decode
     if not (instrs[k].oparg & 1) and start < len(instrs) and instrs[start].opinfo.name == 'PUSH_NULL':
         start += 1
     by_label = {b.label: b for b in decoded.blocks}
-    found: list[DecodedInstr] = []
-    seen: set[str] = set()
+    found: DecodedInstr | None = None
+    seen: set[str] = {block.label}
+    stack: list[tuple[str, int]] = [(block.label, start)]
 
-    def walk(label: str, from_index: int) -> bool:
+    while stack:
+        label, from_index = stack.pop()
         blk = by_label[label]
+        matched = False
         for instr in blk.instrs[from_index:]:
             if instr.handler is not None and instr.handler.level > base:
-                return False  # an exception edge we would not follow: its handler keeps the pair
+                return None  # an exception edge we would not follow: its handler keeps the pair
             if instr.opinfo.name == 'CALL' and instr.stack_depth - 2 - instr.oparg == base:
-                found.append(instr)
-                return True
+                if found is None:
+                    found = instr
+                elif found is not instr:
+                    return None
+                matched = True
+                break
             if instr.stack_depth - instr.opinfo.pops(instr.oparg) < base + 2:
-                return False
+                return None
+        if matched:
+            continue
         if blk.instrs and blk.instrs[-1].opinfo.control in ('return', 'raise', 'reraise', 'for_iter'):
-            return False
+            return None
         succs = blk.successors
         if not succs:
-            return False
+            return None
         for s in succs:
             if by_label[s].offset <= blk.offset:
-                return False  # a back-edge: the pair would be live across a loop
+                return None  # a back-edge: the pair would be live across a loop
             if s in seen:
                 continue
             seen.add(s)
-            if not walk(s, 0):
-                return False
-        return True
+            stack.append((s, 0))
 
-    seen.add(block.label)
-    if not walk(block.label, start):
-        return None
-    if not found or any(f is not found[0] for f in found):
-        return None
-    return found[0]
+    return found

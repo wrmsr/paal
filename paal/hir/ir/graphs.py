@@ -337,6 +337,27 @@ class Graph:
         post.reverse()
         return post
 
+    def truncate_blocks(self, mark: int) -> None:
+        """Dispose and remove blocks from `mark` onward, breaking Block <-> Term / Phi cycles immediately."""
+
+        blocks = self.blocks
+        for i in range(mark, len(blocks)):
+            block = blocks[i]
+            block.preds.clear()
+            for phi in block.phis:
+                phi.incoming.clear()
+            block.phis.clear()
+            block.ops.clear()
+            block.term = None
+        del blocks[mark:]
+
+    def dispose(self) -> None:
+        """Break Block <-> Term / Phi cycles across the entire graph so IR frees immediately by refcounting."""
+
+        self.truncate_blocks(0)
+        self.pins.clear()
+        self.entry = None  # type: ignore[assignment]
+
 
 def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:
     """Each block's immediate dominator (None for the entry), for blocks given in reverse postorder."""

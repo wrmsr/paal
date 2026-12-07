@@ -364,6 +364,19 @@ def _has_deeper_handler(depth: int, instrs: ta.Iterable[ta.Any]) -> bool:
     return False
 
 
+def _same_phi_obj(v: Value, target: Phi, seen: set[Value]) -> bool:
+    if v is target:
+        return True
+    if isinstance(v, Dup):
+        return _same_phi_obj(v.args[0], target, seen)
+
+    if isinstance(v, Phi) and v not in seen:
+        seen.add(v)
+        return bool(v.incoming) and all(_same_phi_obj(inc, target, seen) for inc in v.incoming)
+
+    return False
+
+
 class EscapeAnalysis(Pass):
     @property
     def name(self) -> str:
@@ -4456,18 +4469,6 @@ class EscapeAnalysis(Pass):
 
             return False
 
-        def same_obj(v: Value, target: Phi, seen: set[Value]) -> bool:
-            if v is target:
-                return True
-            if isinstance(v, Dup):
-                return same_obj(v.args[0], target, seen)
-
-            if isinstance(v, Phi) and v not in seen:
-                seen.add(v)
-                return bool(v.incoming) and all(same_obj(inc, target, seen) for inc in v.incoming)
-
-            return False
-
         # Collect values used in an owned position anywhere in the graph.
         owned_vals: set[Value] = set()
         for b in order:
@@ -4536,7 +4537,7 @@ class EscapeAnalysis(Pass):
                     kept_phis.append(phi)
                     continue
 
-                inits = [inc for inc in phi.incoming if not same_obj(inc, phi, set())]
+                inits = [inc for inc in phi.incoming if not _same_phi_obj(inc, phi, set())]
                 if len(inits) == 1 and inits[0] in where and doms(where[inits[0]], b):
                     # Verify `inits[0]` is stored into a local or otherwise kept alive (not killed before loop).
                     repl[phi] = inits[0]

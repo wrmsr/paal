@@ -143,9 +143,9 @@ class DepSet:
         """Move ownership of this C watcher block into a fresh `DepSet` allocated on the current (clean) thread."""
 
         out = DepSet()
-        out._addr = self._addr
+        out._addr = (self._addr + 1) - 1 if self._addr > 256 else self._addr
         out._release = self._release
-        out._keep = list(self._keep) if self._keep else ()
+        out._keep = tuple(self._keep) if self._keep else ()
         out._has_watched_func = self._has_watched_func
         out._has_watched_type = self._has_watched_type
         # Disarm the scratch shell's C finalizer ONLY; leave `_keep`/`_globals`/`_types`/`_funcs` intact so they are

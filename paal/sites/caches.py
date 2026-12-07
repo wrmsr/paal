@@ -146,13 +146,15 @@ class GlobalCacheCells:
         self._index = index
         self._nbytes = max(1, len(self._index)) * self._WORDS * self._WORD
         self._release: ta.Callable[[int, int], None] | None = None
-        self._buf: bytearray | None = None
+        self._buf: ta.Any = None
         if alloc is not None and release is not None:
             self._addr = alloc(self._nbytes)
             self._release = release
         else:
-            self._buf = bytearray(self._nbytes)
-            self._addr = ctypes.addressof(ctypes.c_char.from_buffer(self._buf))
+            from .. import _rt  # noqa: PLC0415
+
+            self._buf = _rt.RawWords(self._nbytes // self._WORD)
+            self._addr = self._buf.addr
 
     def adopt_clean(self) -> GlobalCacheCells:
         """Move ownership of this C cells block into a fresh `GlobalCacheCells` on the current (clean) thread."""
@@ -162,10 +164,10 @@ class GlobalCacheCells:
             ((k[0], k[1]) if type(k) is tuple else k): v
             for k, v in self._index.items()
         }
-        out._nbytes = self._nbytes
-        out._addr = self._addr
+        out._nbytes = (self._nbytes + 1) - 1 if self._nbytes > 256 else self._nbytes
+        out._addr = (self._addr + 1) - 1 if self._addr > 256 else self._addr
         out._release = self._release
-        out._buf = self._buf
+        out._buf = self._buf.adopt_clean() if self._buf is not None else None
         self._release = None
         self._addr = 0
         self._buf = None

@@ -144,7 +144,7 @@ class Generated:
     frameless_machine: bytes | None = None
     frameless_keepalive: ta.Any = ()
     # compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) to materialize on clean commit
-    deferred_tuples: tuple[tuple[bytearray, tuple[ta.Any, ...]], ...] = ()
+    deferred_tuples: tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...] = ()
     # callee state addresses solely blocking `can_frameless` (so engine can retier once they gain frameless)
     fl_wait_states: tuple[int, ...] = ()
 
@@ -410,13 +410,17 @@ def build_graph(
         calls_python=generic.runs_a_call,
         check_abort=check_abort)
 
-    verify(graph)
+    try:
+        verify(graph)
 
-    for p in default_passes() if passes is None else passes:
-        if check_abort is not None:
-            check_abort()
-        if p.run(graph):
-            verify(graph)
+        for p in default_passes() if passes is None else passes:
+            if check_abort is not None:
+                check_abort()
+            if p.run(graph):
+                verify(graph)
+    except BaseException:
+        _dispose_graph(graph)
+        raise
 
     return graph
 
@@ -452,155 +456,139 @@ def generate(
     comments = comments_enabled()  # (diagnostics only: annotations, never different code - docs/47)
     tier, site_plans = made.tier, made.site_plans
     graph = build_graph(code, made, passes=passes, direct_entries=direct_entries, check_abort=abort_cb)
-    if abort_cb is not None:
-        try:
-            abort_cb()
-        except BaseException:
-            _dispose_graph(graph)
-            raise
-    helpers = SymbolTable(_rt.get_helper_addrs())
-
-    if direct_entries and target is None:
-        # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
-        # compiled code directly and is the runtime's function for everything else (native code only: the stub is
-        # this process's, and runs in it)
-        entries = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
-        helpers[CALL_KNOWN] = entries.known
-        helpers[CALL_FOUND] = entries.found
-        helpers[CALL_BOUND] = entries.bound
-        helpers[CALL_VEC] = entries.vec
-        helpers[FOR_ITER_STUB] = entries.for_iter
-        helpers[SEND_STUB] = entries.send
-
-    lowerer = Lowerer(
-        graph,
-        code,
-        helpers=helpers,
-        name=sym_name(code, tier.kind),
-        notes=bytecode_notes(code) if comments else None,
-        header=(
-            f'paal {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
-        ) if comments else None,
-        site_plans=site_plans,
-        force_leave=force.leave if force is not None else None,
-        force_side=force.side if force is not None else None,
-        direct_entries=direct_entries,
-        use_deps=target is None and force is None and made.use_deps,
-        arch=tgt.arch,
-        fast=not tier.speculates,
-        miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
-        check_abort=abort_cb,
-    )
-
     try:
-        ir = lowerer.lower()
-    except UnsupportedError as e:
-        _dispose_graph(graph)
-        raise HirUnsupportedError(e.reason, e.detail) from None
+        if abort_cb is not None:
+            abort_cb()
+        helpers = SymbolTable(_rt.get_helper_addrs())
+
+        if direct_entries and target is None:
+            # a loop's step over a generator goes through this engine's stub (lowering.entries), which resumes
+            # compiled code directly and is the runtime's function for everything else (native code only: the stub is
+            # this process's, and runs in it)
+            entries = stubs(SymbolTable(_rt.get_helper_addrs()), tgt)
+            helpers[CALL_KNOWN] = entries.known
+            helpers[CALL_FOUND] = entries.found
+            helpers[CALL_BOUND] = entries.bound
+            helpers[CALL_VEC] = entries.vec
+            helpers[FOR_ITER_STUB] = entries.for_iter
+            helpers[SEND_STUB] = entries.send
+
+        lowerer = Lowerer(
+            graph,
+            code,
+            helpers=helpers,
+            name=sym_name(code, tier.kind),
+            notes=bytecode_notes(code) if comments else None,
+            header=(
+                f'paal {tier.kind} {code.co_qualname}  {code.co_filename}:{code.co_firstlineno}  ({tgt.arch})'
+            ) if comments else None,
+            site_plans=site_plans,
+            force_leave=force.leave if force is not None else None,
+            force_side=force.side if force is not None else None,
+            direct_entries=direct_entries,
+            use_deps=target is None and force is None and made.use_deps,
+            arch=tgt.arch,
+            fast=not tier.speculates,
+            miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
+            check_abort=abort_cb,
+        )
+
+        try:
+            ir = lowerer.lower()
+        except UnsupportedError as e:
+            raise HirUnsupportedError(e.reason, e.detail) from None
+        finally:
+            lowerer.dispose()
+
+        # reference counts inline on the paths that are not cold, calls behind them (docs/66);
+        # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
+        # bloating QBE compile time on large cold functions (e.g. sympy). Large looped functions use 'loops' to cut
+        # straight-line `.text` bloat and L1i pressure.
+        inline_rc = inline_refcounts_for(ir, tier.speculates)
+        mir = legalize(ir, helpers, inline_refcounts=inline_rc)
+        if comments:
+            mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
+        ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
+        generic = sum(1 for op in ops if isinstance(op, Generic))
+        if abort_cb is not None:
+            abort_cb()
+        normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
+        fl_machine: bytes | None = None
+        fl_keep: ta.Any = ()
+        coro_start = None
+        fl_wait_states: tuple[int, ...] = ()
+
+        if (
+                direct_entries and
+                tier.speculates and
+                force is None and
+                target is None and
+                len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
+                (made.recording is None or not made.recording.only)
+        ):
+            fl_eligible = can_frameless(graph, code)
+            if not fl_eligible:
+                coro_start = can_frameless_coro(graph, code)
+            if not fl_eligible and coro_start is None:
+                fl_wait_states = frameless_waiting_states(graph, code)
+            if fl_eligible or coro_start is not None:
+                fl_lowerer = Lowerer(
+                    graph,
+                    code,
+                    helpers=helpers,
+                    name=sym_name(code, tier.kind) + '_fl',
+                    notes=bytecode_notes(code) if comments else None,
+                    header=None,
+                    site_plans=site_plans,
+                    direct_entries=direct_entries,
+                    use_deps=made.use_deps,
+                    arch=tgt.arch,
+                    frameless=True,
+                    coro_start=coro_start,
+                    miss_store=made.miss_store,
+                    check_abort=abort_cb,
+                )
+
+                try:
+                    fl_ir = fl_lowerer.lower()
+                except UnsupportedError:
+                    fl_ir = None
+                finally:
+                    fl_cells = fl_lowerer.body_cells
+                    fl_words = fl_lowerer.words.detach()
+                    fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
+                    fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
+                    fl_lowerer.dispose()
+
+                if fl_ir is not None:
+                    fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
+                    try:
+                        fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
+                    except QbeDieError:
+                        fl_machine = None
+                    if fl_machine is not None:
+                        fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
+                        fl_keep = tuple(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
+                        if fl_deferred_tuples:
+                            lowerer.deferred_tuples.extend(fl_deferred_tuples)
+
+        return Generated(
+            normal_machine, graph, format_graph(graph) if with_text else '',
+            len(ops) - generic, generic,
+            lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
+            lowerer.deps if lowerer.deps.has_deps else None,
+            fl_machine, fl_keep,
+            tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
+            fl_wait_states)
     except BaseException:
         _dispose_graph(graph)
         raise
-    finally:
-        lowerer.dispose()
-
-    # reference counts inline on the paths that are not cold, calls behind them (docs/66);
-    # first-tier profiling code only runs a few calls before promoting, so keep its refcounts out of line to avoid
-    # bloating QBE compile time on large cold functions (e.g. sympy). Large looped functions use 'loops' to cut
-    # straight-line `.text` bloat and L1i pressure.
-    inline_rc = inline_refcounts_for(ir, tier.speculates)
-    mir = legalize(ir, helpers, inline_refcounts=inline_rc)
-    if comments:
-        mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
-    ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
-    generic = sum(1 for op in ops if isinstance(op, Generic))
-    if abort_cb is not None:
-        try:
-            abort_cb()
-        except BaseException:
-            _dispose_graph(graph)
-            raise
-    normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
-    fl_machine: bytes | None = None
-    fl_keep: ta.Any = ()
-    coro_start = None
-    fl_wait_states: tuple[int, ...] = ()
-
-    if (
-            direct_entries and
-            tier.speculates and
-            force is None and
-            target is None and
-            len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
-            (made.recording is None or not made.recording.only)
-    ):
-        fl_eligible = can_frameless(graph, code)
-        if not fl_eligible:
-            coro_start = can_frameless_coro(graph, code)
-        if not fl_eligible and coro_start is None:
-            fl_wait_states = frameless_waiting_states(graph, code)
-        if fl_eligible or coro_start is not None:
-            fl_lowerer = Lowerer(
-                graph,
-                code,
-                helpers=helpers,
-                name=sym_name(code, tier.kind) + '_fl',
-                notes=bytecode_notes(code) if comments else None,
-                header=None,
-                site_plans=site_plans,
-                direct_entries=direct_entries,
-                use_deps=made.use_deps,
-                arch=tgt.arch,
-                frameless=True,
-                coro_start=coro_start,
-                miss_store=made.miss_store,
-                check_abort=abort_cb,
-            )
-
-            try:
-                fl_ir = fl_lowerer.lower()
-            except UnsupportedError:
-                fl_ir = None
-            finally:
-                fl_cells = fl_lowerer.body_cells
-                fl_words = fl_lowerer.words.detach()
-                fl_deps = fl_lowerer.deps if fl_lowerer.deps.has_deps else None
-                fl_deferred_tuples = list(fl_lowerer.deferred_tuples)
-                fl_lowerer.dispose()
-
-            if fl_ir is not None:
-                fl_mir = legalize(fl_ir, helpers, inline_refcounts=inline_rc)
-                try:
-                    fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
-                except QbeDieError:
-                    fl_machine = None
-                if fl_machine is not None:
-                    fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
-                    fl_keep = fl_parts if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
-                    if fl_deferred_tuples:
-                        lowerer.deferred_tuples.extend(fl_deferred_tuples)
-
-    return Generated(
-        normal_machine, graph, format_graph(graph) if with_text else '',
-        len(ops) - generic, generic,
-        lowerer.leaves, lowerer.sides, lowerer.body_cells, lowerer.words,
-        lowerer.deps if lowerer.deps.has_deps else None,
-        fl_machine, fl_keep,
-        tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
-        fl_wait_states)
 
 
 def _dispose_graph(graph: Graph) -> None:
     # Break Block <-> Terminator / Phi cycles so compiled IR is reclaimed immediately by refcounting rather than
     # lingering as cyclic garbage for stop-the-world GC passes.
-    for block in graph.blocks:
-        block.preds.clear()
-        for phi in block.phis:
-            phi.incoming.clear()
-        block.phis.clear()
-        block.ops.clear()
-        block.term = None
-
-    graph.blocks.clear()
+    graph.dispose()
 
 
 _WARM_LOCK = threading.Lock()
@@ -613,74 +601,88 @@ def warm_compiler(
         *,
         direct_entries: bool = False,
         run_scratch: ta.Callable[..., ta.Any] | None = None,
+        run_clean: ta.Callable[[ta.Callable[[], ta.Any]], ta.Any] | None = None,
 ) -> None:
     """
     Eagerly load one-shot compiler modules and global tables (`qbe`, `asm`, `llpy`, `entries`) on the clean `paal-jit`
-    coordinator thread before dispatching scratch compiles so those permanent objects never land in scratch segments.
-    When `run_scratch` is provided, the 6 direct-entry stubs are compiled on the ephemeral scratch thread and only the
-    tiny `Stubs` namedtuple is committed onto the clean heap, keeping the clean coordinator's mimalloc heap dense.
+    coordinator thread (or shared `paal-clean` committer thread) before dispatching scratch compiles so those permanent
+    objects never land in scratch or per-worker dispatcher segments. When `run_scratch` is provided, the 6 direct-entry
+    stubs are compiled on the ephemeral scratch thread and only the tiny `Stubs` namedtuple is committed onto the clean
+    heap, keeping the clean coordinator's mimalloc heap dense.
     """
 
-    global _WARMED_BASE, _WARMED_LAYOUT, _WARMED_STUBS
+    global _WARMED_STUBS
     installed = _rt.is_installed()
     if _WARMED_BASE and (not installed or (_WARMED_LAYOUT and (not direct_entries or _WARMED_STUBS))):
         return
 
     with _WARM_LOCK:
-        if not _WARMED_BASE:
-            import codecs  # noqa: PLC0415
+        if not _WARMED_BASE or (installed and not _WARMED_LAYOUT):
+            def _warm_imports_and_layouts() -> None:
+                global _WARMED_BASE, _WARMED_LAYOUT
+                if not _WARMED_BASE:
+                    import codecs  # noqa: PLC0415
 
-            from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
-            from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
-            from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
-            from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
-            from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
-            from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
-            from ...symbols import _get_resolve_stub  # noqa: PLC0415
+                    try:
+                        import _colorize as _  # type: ignore[import-not-found]  # noqa: F401, PLC0415
+                    except ImportError:
+                        pass
 
-            arch = get_native_target().arch
-            if arch in ('amd64', 'arm64'):
-                _ensure_backend_loaded(arch)
-            _object_layout()
-            _array_layout()
-            _bytearray_layout()
-            _lru_cache_layout()
-            _get_resolve_stub()
-            _ensure_ll_loaded()
-            codecs.lookup('ascii')
-            codecs.lookup('utf-8')
-            for _fmt in ('<I', '<II', '<d', '<q', '<Q', '<BBI'):
-                struct.calcsize(_fmt)
-            _WARMED_BASE = True
+                    from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
+                    from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
+                    from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
+                    from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
+                    from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
+                    from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
+                    from ...symbols import _get_resolve_stub  # noqa: PLC0415
 
-        if installed:
-            if not _WARMED_LAYOUT:
-                from ..lowering.entries import layout as _entry_layout  # noqa: PLC0415
+                    arch = get_native_target().arch
+                    if arch in ('amd64', 'arm64'):
+                        _ensure_backend_loaded(arch)
+                    _object_layout()
+                    _array_layout()
+                    _bytearray_layout()
+                    _lru_cache_layout()
+                    _get_resolve_stub()
+                    _ensure_ll_loaded()
+                    codecs.lookup('ascii')
+                    codecs.lookup('utf-8')
+                    for _fmt in ('<I', '<II', '<d', '<q', '<Q', '<BBI'):
+                        struct.calcsize(_fmt)
+                    _WARMED_BASE = True
+                if installed and not _WARMED_LAYOUT:
+                    from ..lowering.entries import layout as _entry_layout  # noqa: PLC0415
 
-                _entry_layout()
-                _WARMED_LAYOUT = True
-            if direct_entries and not _WARMED_STUBS:
-                from ..lowering import entries as _entries  # noqa: PLC0415
+                    _entry_layout()
+                    _WARMED_LAYOUT = True
 
-                tgt = get_native_target()
-                with _entries._STUBS_LOCK:  # noqa: SLF001
-                    if not _entries._STUBS:  # noqa: SLF001
-                        lay = _entries.layout()
-                        if run_scratch is not None and lay.code_extra_index < (1 << 63):
-                            def _build() -> _entries.Stubs:
-                                return _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+            if run_clean is not None:
+                run_clean(_warm_imports_and_layouts)
+            else:
+                _warm_imports_and_layouts()
 
-                            def _commit(built: _entries.Stubs) -> _entries.Stubs:
-                                clean_built = clone_clean(built)
-                                _entries._STUBS.append(clean_built)  # noqa: SLF001
-                                return clean_built
+        if installed and direct_entries and not _WARMED_STUBS:
+            from ..lowering import entries as _entries  # noqa: PLC0415
 
-                            run_scratch(_build, _commit)
-                        else:
-                            built = _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
-                            if lay.code_extra_index < (1 << 63):
-                                _entries._STUBS.append(built)  # noqa: SLF001
-                _WARMED_STUBS = True
+            tgt = get_native_target()
+            with _entries._STUBS_LOCK:  # noqa: SLF001
+                if not _entries._STUBS:  # noqa: SLF001
+                    lay = _entries.layout()
+                    if run_scratch is not None and lay.code_extra_index < (1 << 63):
+                        def _build() -> _entries.Stubs:
+                            return _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+
+                        def _commit(built: _entries.Stubs) -> _entries.Stubs:
+                            clean_built = clone_clean(built)
+                            _entries._STUBS.append(clean_built)  # noqa: SLF001
+                            return clean_built
+
+                        run_scratch(_build, _commit)
+                    else:
+                        built = _entries.build_stubs_uninstalled(SymbolTable(_rt.get_helper_addrs()), tgt)
+                        if lay.code_extra_index < (1 << 63):
+                            _entries._STUBS.append(built)  # noqa: SLF001
+            _WARMED_STUBS = True
 
 
 def compile_code(
@@ -779,8 +781,8 @@ def compile_code(
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
     observed = gen.graph.observed
-    despecialized = sorted(gen.graph.despecialized) if gen.graph.despecialized else ()
-    spliced_sites = sorted(gen.graph.spliced) if gen.graph.spliced else ()
+    despecialized = tuple(sorted(gen.graph.despecialized)) if gen.graph.despecialized else ()
+    spliced_sites = tuple(sorted(gen.graph.spliced)) if gen.graph.spliced else ()
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
     arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
@@ -814,20 +816,23 @@ def compile_code(
 
     deferred_tuples = gen.deferred_tuples
     fl_wait_states = gen.fl_wait_states
-    pins = list(gen.graph.pins) if gen.graph.pins else ()
+    pins: tuple[ta.Any, ...] = tuple(gen.graph.pins) if gen.graph.pins else ()
     if deferred_tuples and not is_scratch_thread():
         pins_list = list(pins)
         for cell, items in deferred_tuples:
             clean_t = tuple(x for x in items)
-            struct.pack_into('<Q', cell, 0, id(clean_t))
+            if type(cell) is _rt.RawWords:
+                cell.write_u64(0, id(clean_t))
+            else:
+                struct.pack_into('<Q', cell, 0, id(clean_t))
             pins_list.append(cell)
             pins_list.append(clean_t)
-        pins = pins_list
+        pins = tuple(pins_list)
         deferred_tuples = ()
     _dispose_graph(gen.graph)
     del gen
     reprof.sort()
-    reprofilable_sites = reprof or ()
+    reprofilable_sites: tuple[int, ...] = tuple(reprof) if reprof else ()
     md: dict[str, ta.Any] = {}
     md['kind'] = tier.kind
     md['tier'] = tier.name
@@ -843,20 +848,20 @@ def compile_code(
     md['held_back'] = held_back
     md['observed'] = observed
     md['despecialized'] = despecialized
-    md['big_int_sites'] = sorted(made.big_ints) if made.big_ints else ()
-    md['int_binary_sites'] = sorted(int_binary_sites) if int_binary_sites else ()
-    md['bitop_int_sites'] = sorted(bitop_int_sites) if bitop_int_sites else ()
-    md['managed_dict_sites'] = sorted(made.managed_dict) if made.managed_dict else ()
-    md['inline_attr_sites'] = sorted(inline_attr_sites) if inline_attr_sites else ()
+    md['big_int_sites'] = tuple(sorted(made.big_ints)) if made.big_ints else ()
+    md['int_binary_sites'] = tuple(sorted(int_binary_sites)) if int_binary_sites else ()
+    md['bitop_int_sites'] = tuple(sorted(bitop_int_sites)) if bitop_int_sites else ()
+    md['managed_dict_sites'] = tuple(sorted(made.managed_dict)) if made.managed_dict else ()
+    md['inline_attr_sites'] = tuple(sorted(inline_attr_sites)) if inline_attr_sites else ()
 
     # the sites spliced with ways out of their own; those whose ways out are no longer counted; and, in code
     # made to count their executions, which it counts (docs/81)
     md['spliced_sites'] = spliced_sites
-    md['quiet_sites'] = sorted(spliced.quiet) if spliced.quiet else ()
+    md['quiet_sites'] = tuple(sorted(spliced.quiet)) if spliced.quiet else ()
     counted_raw = made.recording.only.get(Executions.name, ()) if made.recording is not None else ()
-    md['counted_sites'] = sorted(counted_raw) if counted_raw else ()
-    md['frame_guards'] = sorted(frame_guards) if frame_guards else ()
-    md['site_leaves'] = sorted(site_leaves) if site_leaves else ()
+    md['counted_sites'] = tuple(sorted(counted_raw)) if counted_raw else ()
+    md['frame_guards'] = tuple(sorted(frame_guards)) if frame_guards else ()
+    md['site_leaves'] = tuple(sorted(site_leaves)) if site_leaves else ()
     md['reprofilable_sites'] = reprofilable_sites
     md['body_cells'] = body_cells
     md['site_words'] = site_words

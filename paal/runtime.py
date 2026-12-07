@@ -1,4 +1,5 @@
 import atexit
+import sys
 import threading
 import time
 import traceback
@@ -9,11 +10,14 @@ import weakref
 from . import _rt
 from . import hookless
 from .bytecode.decoding import is_instrumented
+from .clean import CleanRunner
 from .clean import ScratchRunner
 from .clean import block_async_signals
 from .clean import disable_scratch_runner_code
+from .clean import drain_deferred
 from .clean import is_scratch_thread
 from .clean import restore_signal_mask
+from .clean import take_scratch_deferred
 from .codedicts import code_dicts
 from .codedicts import dicts_by_address
 from .codedicts import note_function_dicts
@@ -197,6 +201,46 @@ def _dicts_of(request: CompileRequest) -> tuple[dict, dict] | None:
     return noted.globals, noted.builtins
 
 
+def _settle_and_dicts(taken: tuple[ta.Any, ...]) -> tuple[dict, dict] | None:
+    _rt.settle_noted_types()
+    return _dicts_of(CompileRequest(taken[0], taken[1], taken[2], taken[3]))
+
+
+class _SlotDispatcher:
+    """
+    Reusable per-worker callable (allocated once on `paal-clean`) so multi-worker `paal-jit-k` threads dispatch the
+    entire `_compile_one` pipeline onto `paal-scratch` with zero temporary compiler-object allocations on `paal-jit-k`.
+    """
+
+    __slots__ = ('_rt', '_stage', 'taken')
+
+    def __init__(self, runtime: JitRuntime, stage: WorkerTextStage | None) -> None:
+        self._rt = runtime
+        self._stage = stage
+        self.taken: tuple[ta.Any, ...] | None = None
+
+    def __call__(self) -> None:
+        taken = self.taken
+        self.taken = None
+        if taken is None:
+            return
+        stage = self._stage
+        if stage is not None:
+            set_text_stage(stage)
+        code: types.CodeType = taken[0]
+        try:
+            req_dicts = self._rt.run_clean(lambda: _settle_and_dicts(taken))
+            self._rt._compile_one(code, req_dicts)  # noqa: SLF001
+        except Exception:  # noqa: BLE001
+            try:
+                self._rt._record_internal_failure(code)  # noqa: SLF001
+            except Exception:  # noqa: BLE001, S110
+                pass
+        finally:
+            if stage is not None:
+                set_text_stage(None)
+
+
 def _runs_under_monitoring(code: types.CodeType) -> bool:
     # Native code emits no monitoring events, so the hook runs a frame in the interpreter while any monitoring is active
     # (a debugger, a profiler, coverage) - except for code marked @compile_under_instrumentation, which opted in to
@@ -242,6 +286,7 @@ class JitRuntime:
         self._optimized = 0  # the optimizing compiles among them that landed (what a soak's rounds got to run)
         self._threads: list[threading.Thread] = []
         self._runners: list[ScratchRunner] = []
+        self._clean_runner: CleanRunner | None = None
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
@@ -273,7 +318,11 @@ class JitRuntime:
         return (self._swaps, self._swapped)
 
     def _live_thread_count_locked(self) -> int:
-        return len(self._threads) + sum(1 for r in self._runners if r.alive)
+        return (
+            len(self._threads)
+            + sum(1 for r in self._runners if r.alive)
+            + (1 if self._clean_runner is not None and self._clean_runner.alive else 0)
+        )
 
     def _refresh_st_head_if_idle(self) -> bool:
         with self._lock:
@@ -294,6 +343,18 @@ class JitRuntime:
                 time.sleep(0.001 * (i + 1))
         return False
 
+    def run_clean(self, fn: ta.Callable[[], T]) -> T:
+        """
+        Execute a tiny (~30 us) persistent metadata commit closure on the runtime's dedicated clean-heap committer
+        thread (when multi-worker is active) so all persistent metadata packs densely into one mimalloc segment.
+        When running single-worker or synchronously outside workers, executes `fn()` inline.
+        """
+
+        clean_runner = self._clean_runner
+        if clean_runner is not None and (getattr(_WORKER_TLS, 'in_worker', False) or is_scratch_thread()):
+            return clean_runner.run(fn)
+        return fn()
+
     @ta.overload
     def run_scratch(self, fn: ta.Callable[[], R], commit: None = None) -> R: ...
 
@@ -307,10 +368,28 @@ class JitRuntime:
     ) -> R | T:
         """
         Execute scratch compiler work (`fn()`) on this `paal-jit` slot's ephemeral `paal-scratch` thread, then run
-        `commit(res)` on the clean coordinator thread while `paal-scratch` still retains `res` (so scratch objects
-        free on `paal-scratch`, never contaminating `paal-jit`'s CPython freelists). When called outside a `paal-jit`
-        worker thread (e.g. synchronous unit tests), runs `fn()` and `commit()` directly inline.
+        `commit(res)` on the clean coordinator thread (or the shared clean-heap committer thread in multi-worker mode)
+        while `paal-scratch` still retains `res` (so scratch objects free on `paal-scratch`, never contaminating
+        clean-heap CPython freelists). When called outside a `paal-jit` worker thread (e.g. synchronous unit tests),
+        runs `fn()` and `commit()` directly inline.
         """
+
+        if is_scratch_thread():
+            res = fn()
+            if commit is None:
+                return res
+            deferred = take_scratch_deferred()
+
+            def _do_commit() -> T:
+                if deferred:
+                    drain_deferred(deferred)
+                return commit(res)
+
+            try:
+                return self.run_clean(_do_commit)
+            finally:
+                res = None  # type: ignore[assignment]
+                deferred = None
 
         runner: ScratchRunner | None = getattr(_WORKER_TLS, 'scratch', None)
         if runner is None:
@@ -318,7 +397,8 @@ class JitRuntime:
             return commit(res) if commit is not None else res
         stage: WorkerTextStage | None = getattr(_WORKER_TLS, 'stage', None)
         if stage is not None:
-            stage.ensure_started()
+            if not stage.alive:
+                self.run_clean(stage.ensure_started)
 
             def _with_stage() -> R:
                 set_text_stage(stage)
@@ -340,20 +420,26 @@ class JitRuntime:
     ) -> None:
         _rt.set_thread_disabled(True)
         _take_no_signals()
+        # Disable CPython per-thread PyObject freelists on `paal-jit` so automatic GC running on this thread can never
+        # push freed `paal-scratch` objects into `paal-jit`'s freelists (and stateless multi-worker dispatchers retain
+        # zero freelist pages while idle).
+        _rt.drain_thread_freelists(True, 0)
         ready.set()
         first = slot == 0
-        stage: WorkerTextStage | None = WorkerTextStage() if worker else None
         idle = 0
         need_st_refresh = False
         st_refresh_at = 0
         swapped_at = 0.0
         _WORKER_TLS.in_worker = True
         _WORKER_TLS.scratch = runner
+        stage: WorkerTextStage | None = self.run_clean(WorkerTextStage) if worker else None
         _WORKER_TLS.stage = stage
+        dispatcher: _SlotDispatcher | None = (
+            self.run_clean(lambda: _SlotDispatcher(self, stage)) if self._clean_runner is not None else None
+        )
         try:
             while not stop.is_set():
                 taken: ta.Any = None
-                request: CompileRequest | None = None
                 is_tier_up = False
                 try:
                     # a session with no hook (docs/74): the functions waiting to be given the entry get it, all of
@@ -366,15 +452,16 @@ class JitRuntime:
                     pass  # (as below: nothing this loop does may end the thread for want of memory)
                 try:
                     # (the types the running code noted since the last look, docs/63: held weakly from here on)
-                    _rt.settle_noted_types()
-                    if (taken := _rt.take_compile_request_for_worker()) is not None:
-                        request = CompileRequest(*taken[:4])
-                        is_tier_up = taken[4]
+                    if self._clean_runner is None:
+                        _rt.settle_noted_types()
+                    elif first and idle <= 1 and self._clean_runner.alive:
+                        self.run_clean(_rt.settle_noted_types)
+                    taken = _rt.take_compile_request_for_worker()
                 except MemoryError:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
-                if request is None:
+                if taken is None:
                     idle += 1
-                    if runner.alive and idle >= _SCRATCH_IDLE_RETIRE and not stop.is_set():
+                    if runner.alive and idle >= _SCRATCH_IDLE_RETIRE and not stop.is_set() and self._busy == 0:
                         if runner.retire():
                             self._refresh_st_head_if_idle()
                             need_st_refresh = True
@@ -395,9 +482,19 @@ class JitRuntime:
                         _rt.set_workers_busy(True)
                     self._busy += 1
                     self._compiles += 1
-                code = request.code
+                code = taken[0]
+                is_tier_up = taken[4]
                 try:
-                    self._compile_one(code, _dicts_of(request))
+                    if dispatcher is not None:
+                        if stage is not None and not stage.alive:
+                            self.run_clean(stage.ensure_started)
+                        dispatcher.taken = taken
+                        try:
+                            runner.run(dispatcher)
+                        finally:
+                            dispatcher.taken = None
+                    else:
+                        self._compile_one(code, _dicts_of(CompileRequest(taken[0], taken[1], taken[2], taken[3])))
                 except Exception:  # noqa: BLE001
                     try:
                         self._record_internal_failure(code)
@@ -409,7 +506,7 @@ class JitRuntime:
                             _rt.finish_compile_request(code)
                         except Exception:  # noqa: BLE001, S110
                             pass
-                    del taken, request, code  # (an idle compile thread holds no code object)
+                    del taken, code  # (an idle compile thread holds no code object)
                     with self._lock:
                         self._busy -= 1
                         if self._busy == 0:
@@ -522,7 +619,7 @@ class JitRuntime:
         eng = self._engine
         if eng is not None:
             return eng
-        loaded = get_engine(DEFAULT_ENGINE)
+        loaded = self.run_clean(lambda: get_engine(DEFAULT_ENGINE))
         with self._lock:
             if self._engine is None:
                 self._engine = loaded
@@ -537,20 +634,30 @@ class JitRuntime:
         return self._resolve_code(addr)
 
     def _record_internal_failure(self, code: types.CodeType) -> None:
-        failure = CompileFailure(
-            reason='internal_error',
-            detail=traceback.format_exc(),
-            instructions=format_instructions(code),
-        )
-        ready = _rt.get_code_state(code)['state'] == 'READY'
+        exc_type, exc_val, exc_tb = sys.exc_info()
 
-        with self._lock:
-            self._failures[code] = failure
+        def _commit_failure() -> CompileFailure:
+            tb = (
+                ''.join(traceback.format_exception(exc_type, exc_val, exc_tb))
+                if exc_type is not None else ''
+            )
+            failure = CompileFailure(
+                reason='internal_error',
+                detail=tb,
+                instructions=format_instructions(code),
+            )
+            ready = _rt.get_code_state(code)['state'] == 'READY'
+
+            with self._lock:
+                self._failures[code] = failure
+                if not ready:
+                    self._compiled_metadata.pop(code)
+
             if not ready:
-                self._compiled_metadata.pop(code)
+                _rt.mark_failed(code, failure.reason)
+            return failure
 
-        if not ready:
-            _rt.mark_failed(code, failure.reason)
+        failure = self.run_clean(_commit_failure)
         if self._trace_listeners:
             self._notify_trace('failed', code, failure)
 
@@ -576,8 +683,10 @@ class JitRuntime:
                     _rt.disable_code(self._run.__code__)
                     disable_scratch_runner_code()
                 ready_events = [threading.Event() for _ in range(n)]
+                self._clean_runner = CleanRunner(name='paal-clean') if n > 1 else None
+                clean_cb = self._clean_runner.run if self._clean_runner is not None else None
                 self._runners = [
-                    ScratchRunner(name=f'paal-scratch-{i}' if n > 1 else 'paal-scratch')
+                    ScratchRunner(name=f'paal-scratch-{i}' if n > 1 else 'paal-scratch', run_clean=clean_cb)
                     for i in range(n)
                 ]
                 self._threads = [
@@ -630,6 +739,12 @@ class JitRuntime:
                 thread.join(timeout=30.0)
                 if thread.is_alive():
                     raise RuntimeError('paal JIT thread did not stop')
+
+        with self._lock:
+            clean_runner = self._clean_runner
+            self._clean_runner = None
+        if clean_runner is not None:
+            clean_runner.stop()
 
 
 _RUNTIME: JitRuntime = JitRuntime()

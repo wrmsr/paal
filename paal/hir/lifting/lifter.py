@@ -5583,11 +5583,20 @@ class Lifter(Lifting):
         self._builtins = None  # type: ignore[assignment]
         self._inliner = None  # type: ignore[assignment]
         self._recorder = None
+        self._graph = None  # type: ignore[assignment]
         self._joins.clear()
         self._entry_states.clear()
         self._blocks.clear()
         self._phi_home.clear()
         self._sites.clear()
+
+    def dispose_graph(self) -> None:
+        """Dispose any partially constructed `Graph` when lifting aborts with an exception."""
+
+        graph = self._graph
+        if graph is not None:
+            self._graph = None  # type: ignore[assignment]
+            graph.dispose()
 
 
 def lift(
@@ -5639,5 +5648,8 @@ def lift(
     )
     try:
         return lifter.lift()
+    except BaseException:
+        lifter.dispose_graph()
+        raise
     finally:
         lifter.dispose()

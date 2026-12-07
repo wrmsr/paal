@@ -105,6 +105,8 @@ typedef struct PaalRtState {
     uint64_t threshold;
     int call_stats;
     PyTypeObject *code_memory_type;
+    PyTypeObject *raw_words_type;
+    PyTypeObject *profile_store_type;
     // Hookless vectorcall mode (docs/74)
     int hookless;
     PyObject *monitoring_disable;

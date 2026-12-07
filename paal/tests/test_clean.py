@@ -27,6 +27,7 @@ import pytest
 from .. import _rt
 from ..clean import EMPTY_DICT
 from ..clean import CleanOpaque
+from ..clean import CleanRunner
 from ..clean import ScratchRunner
 from ..clean import clone_clean
 from ..clean import clone_clean_metadata
@@ -221,12 +222,87 @@ def test_adopt_clean_transfers_c_ownership() -> None:
     assert adopted_sp_cells.addr(k3) == sp_addr
     assert adopted_plans.keepalive[1] is sp_pin
 
-    # 4. SiteWords: detaches backing bytearray with exact raw C buffer address preserved.
+    # 4. SiteWords: transfers backing non-GC `_rt.RawWords` with exact raw C buffer address preserved.
     sw = SiteWords()
     word_addr = sw.words(2, initial=0x1234)
     detached: ta.Any = clone_clean(sw)
-    assert isinstance(detached, bytearray)
-    assert ctypes.addressof(ctypes.c_char.from_buffer(detached)) == word_addr
+    assert isinstance(detached, _rt.RawWords)
+    assert detached.addr == word_addr
+    assert detached.read_u64(0) == 0x1234
+    assert detached.read_u64(1) == 0x1234
+
+    # 5. SitePlans keepalive containing a class (`type`) that itself defines `.adopt_clean` (self-accel regression).
+    type_plans = SitePlans(NO_CALL_PLANS, None, (SiteWords, DepSet, GlobalCacheCells))
+    adopted_type_plans = clone_clean(type_plans)
+    assert adopted_type_plans.keepalive == (SiteWords, DepSet, GlobalCacheCells)
+
+
+def test_clean_runner_lifecycle_and_reentrancy() -> None:
+    runner = CleanRunner(name='paal-clean-test')
+    assert runner.alive is False
+    main_tid = threading.get_ident()
+
+    clean_tid = runner.run(threading.get_ident)
+    assert clean_tid != main_tid
+    assert bool(runner.alive) is True
+
+    # Re-entrant call from inside `paal-clean` runs inline without deadlocking.
+    nested_tid = runner.run(lambda: runner.run(threading.get_ident))
+    assert nested_tid == clean_tid
+
+    # Exceptions propagate cleanly and leave the runner usable.
+    def boom() -> int:
+        raise RuntimeError('clean-boom')
+
+    with pytest.raises(RuntimeError, match='clean-boom'):
+        runner.run(boom)
+    assert runner.run(lambda: 99) == 99
+
+    assert runner.stop() is True
+    assert bool(runner.alive) is False
+    assert runner.stop() is False
+
+    # Lazy restart after stop.
+    restarted_tid = runner.run(threading.get_ident)
+    assert restarted_tid != main_tid
+    assert runner.stop() is True
+
+
+def test_non_gc_raw_words_and_profile_store() -> None:
+    have_gc = 1 << 14
+    assert not (_rt.RawWords.__flags__ & have_gc)
+    assert not (_rt.ProfileStore.__flags__ & have_gc)
+
+    rw = _rt.RawWords(3)
+    addr = rw.addr
+    assert rw.nwords == 3
+    assert rw.read_u64(0) == 0
+    rw.write_u64(1, 0xDEAD_BEEF_CAFE_BABE)
+    assert rw.read_u64(1) == 0xDEAD_BEEF_CAFE_BABE
+    adopted = rw.adopt_clean()
+    assert adopted is not rw
+    assert adopted.addr == addr
+    assert adopted.nwords == 3
+    assert adopted.read_u64(1) == 0xDEAD_BEEF_CAFE_BABE
+    assert rw.addr == 0
+
+    st = _rt.ProfileStore()
+    assert bool(st.has_entries) is False
+    w_addr = st.words('receivers', 12, 6)
+    assert w_addr != 0
+    assert bool(st.has_entries) is True
+    assert st.offsets('receivers') == [12]
+    assert st.read('receivers', 12) == (0, 0, 0, 0, 0, 0)
+    ctypes.c_uint64.from_address(w_addr).value = 42
+    assert st.read('receivers', 12) == (42, 0, 0, 0, 0, 0)
+    raw = st.read_bytes('receivers', 12)
+    assert raw is not None and len(raw) == 48
+
+    miss = _rt.ProfileStore()
+    m_addr = miss.words('receivers', 12, 6)
+    ctypes.c_uint64.from_address(m_addr).value = 99
+    assert st.merge_miss(miss, 'receivers', 12) is True
+    assert st.read('receivers', 12) == (42, 99, 0, 0, 0, 0)
 
 
 def test_scratch_runner_lifecycle_deferred_and_retirement() -> None:
@@ -376,7 +452,6 @@ def seg_tid(o):
 
 
 scratch_tids = set()
-scratch_tid_box = [0]
 fl_hits = []
 orig_run = clean.ScratchRunner.run
 
@@ -403,15 +478,16 @@ def wrapped_run(self, fn, commit=None):
     step[0] += 1
     n = step[0]
     check_freelist(f'step {n} BEFORE')
+    tid_box = [0]
 
     def _wrapped_fn():
-        scratch_tid_box[0] = current_py_tid()
+        tid_box[0] = current_py_tid()
         return fn()
 
     try:
         return orig_run(self, _wrapped_fn, commit=commit)
     finally:
-        tid = scratch_tid_box[0]
+        tid = tid_box[0]
         if tid:
             scratch_tids.add(tid)
         check_freelist(f'step {n} AFTER')
@@ -429,6 +505,9 @@ if mode == 'vault':
     tmpdir = tempfile.TemporaryDirectory()
     eng = register_engine(CacheConfig(cache_dir=tmpdir.name, single_pass=True), name='hir-cached-leak-test')
     paal.install(threshold=5, engine='hir-cached-leak-test')
+elif mode == 'hir-workers':
+    eng = None
+    paal.install(threshold=5, compile_workers=4)
 else:
     eng = None
     paal.install(threshold=5)
@@ -638,6 +717,10 @@ run_workload()
 while not prt._RUNTIME.is_idle():
     time.sleep(0.01)
 
+# Check `paal-clean` freelist too when running multi-worker.
+if prt._RUNTIME._clean_runner is not None:
+    prt._RUNTIME._clean_runner.run(lambda: check_freelist('paal-clean'))
+
 # Phase 1: stamp `ob_tid = segment->thread_id` while `paal-scratch` is still live (both tracked GC objects AND
 # untracked GC-heap objects like atomic `tuple`/`frozenset` reachable 1-hop or via `co_varnames` / `md['pins']`).
 assert scratch_tids, 'no scratch thread tid captured'
@@ -654,14 +737,17 @@ for co in prt._RUNTIME.compiled_codes():
     for p in (md.get('pins') or ()):
         if (type(p).__flags__ & HAVE_GC) and ob_tid(p) in scratch_tids:
             untracked_suspects[id(p)] = (f'pin:{type(p).__qualname__}', repr(p)[:80])
+# Clear module-level loop variables so they do not pin the final object from `gc.get_objects()` across retirement.
+parent = o = co = md = p = None
 
 # Phase 2: restore normal idle retirement and verify `paal-scratch` retires on its own when idle.
 prt._SCRATCH_IDLE_RETIRE = saved_retire
 deadline = time.monotonic() + 15.0
 while time.monotonic() < deadline:
-    if not any(r.alive for r in prt._RUNTIME._runners):
+    if prt._RUNTIME.is_idle() and not any(r.alive or r._exit_lock is not None for r in prt._RUNTIME._runners):
         break
     time.sleep(0.02)
+time.sleep(0.05)
 
 live_scratch_after_idle = [r._name for r in prt._RUNTIME._runners if r.alive]
 threading_scratch = [t.name for t in threading.enumerate() if t.name.startswith('paal-scratch')]
@@ -707,7 +793,7 @@ print(json.dumps(out))
 """
 
 
-@pytest.mark.parametrize('mode', ['hir', 'vault'])
+@pytest.mark.parametrize('mode', ['hir', 'hir-workers', 'vault'])
 def test_zero_scratch_segment_leaks_and_zero_freelist_contamination(mode: str) -> None:
     if not native_backend():
         pytest.skip('no native backend for this arch')
