@@ -124,6 +124,19 @@ def take_scratch_deferred() -> list[tuple[ta.Callable[..., None], tuple[ta.Any, 
     return deferred
 
 
+def format_exc_clean(exc: BaseException) -> str:
+    """Format an exception traceback without touching stdlib `linecache` or CPython 3.15's `_colorize`."""
+
+    lines = ['Traceback (most recent call last):\n']
+    tb = exc.__traceback__
+    while tb is not None:
+        co = tb.tb_frame.f_code
+        lines.append(f'  File "{co.co_filename}", line {tb.tb_lineno}, in {co.co_name}\n')
+        tb = tb.tb_next
+    lines.append(f'{type(exc).__qualname__}: {exc}\n')
+    return ''.join(lines)
+
+
 ##
 # Fail-closed clean-heap metadata cloning / adoption
 

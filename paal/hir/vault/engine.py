@@ -35,6 +35,7 @@ from ... import engines as _paal_engines
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean
 from ...clean import clone_clean_metadata
+from ...clean import format_exc_clean
 from ...clean import is_scratch_thread
 from ...runtime import JitRuntime
 from ...symbols import SymbolTable
@@ -536,10 +537,7 @@ class CachingHirEngine(HirEngine):
 
                 if isinstance(e, HirUnsupportedError):
                     return 'unsupported', None
-                import traceback  # noqa: PLC0415
-
-                tb_text = ''.join(traceback.TracebackException.from_exception(e, lookup_lines=False).format())
-                return 'internal', (type(e).__name__, tb_text)
+                return 'internal', (type(e).__name__, format_exc_clean(e))
 
         def _commit_reloc_on_clean(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
             status, payload = raw

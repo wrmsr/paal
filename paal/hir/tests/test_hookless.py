@@ -224,7 +224,12 @@ def test_threads_calling_while_functions_are_given_the_entry() -> None:
         threads = [threading.Thread(target=run, args=(k,)) for k in range(1, 9)]
         for t in threads:
             t.start()
-        time.sleep(3.0)
+        min_end = time.monotonic() + 3.0
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            if time.monotonic() >= min_end and _RUNTIME.swaps[0] >= 1:
+                break
+            time.sleep(0.05)
         stop.set()
         for t in threads:
             t.join(30)

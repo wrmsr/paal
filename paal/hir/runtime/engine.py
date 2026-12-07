@@ -14,7 +14,6 @@ leaving, past what a recompile can answer, goes back to the first tier for good.
 """
 import threading
 import time
-import traceback
 import types
 import typing as ta
 import weakref
@@ -24,6 +23,7 @@ from ...bytecode.codeattrs import warm_code_attrs
 from ...clean import EMPTY_DICT
 from ...clean import clone_clean
 from ...clean import clone_clean_metadata
+from ...clean import format_exc_clean
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
 from ...runtime import CodeMap
@@ -932,8 +932,7 @@ class HirEngine:
             except MemoryError:
                 raise
             except Exception as e:  # noqa: BLE001
-                tb_text = ''.join(traceback.TracebackException.from_exception(e, lookup_lines=False).format())
-                return 'error', (type(e).__name__, tb_text)
+                return 'error', (type(e).__name__, format_exc_clean(e))
 
         def _commit_on_clean(raw: tuple[str, ta.Any]) -> tuple[str, ta.Any]:
             status, payload = raw

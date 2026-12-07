@@ -623,11 +623,6 @@ def warm_compiler(
                 if not _WARMED_BASE:
                     import codecs  # noqa: PLC0415
 
-                    try:
-                        import _colorize as _  # type: ignore[import-not-found]  # noqa: F401, PLC0415
-                    except ImportError:
-                        pass
-
                     from ...cpy.layout import array_layout as _array_layout  # noqa: PLC0415
                     from ...cpy.layout import bytearray_layout as _bytearray_layout  # noqa: PLC0415
                     from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
