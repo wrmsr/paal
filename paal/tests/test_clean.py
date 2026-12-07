@@ -721,22 +721,25 @@ while not prt._RUNTIME.is_idle():
 if prt._RUNTIME._clean_runner is not None:
     prt._RUNTIME._clean_runner.run(lambda: check_freelist('paal-clean'))
 
-# Phase 1: stamp `ob_tid = segment->thread_id` while `paal-scratch` is still live (both tracked GC objects AND
-# untracked GC-heap objects like atomic `tuple`/`frozenset` reachable 1-hop or via `co_varnames` / `md['pins']`).
+# Phase 1: stamp `ob_tid` while `paal-scratch` is still live (both tracked GC objects AND untracked GC-heap objects
+# like atomic `tuple`/`frozenset` reachable 1-hop or via `co_varnames` / `md['pins']`). Using `ob_tid` in Phase 1
+# avoids dereferencing `(id(o) & SEG_MASK)` on statically allocated immortal objects in `libpython`'s `.data`/`.bss`;
+# Phase 3 then checks `type(o)` and `seg_tid(o) == 0` (exact `mi_segment_t.thread_id`) on those confirmed mimalloc
+# addresses, avoiding false positives when a live thread reuses a freed segment address with merged `ob_tid == 0`.
 assert scratch_tids, 'no scratch thread tid captured'
 gc.collect()
 HAVE_GC = 1 << 14
-suspects = {id(o) for o in gc.get_objects() if ob_tid(o) in scratch_tids}
+suspects = {id(o): type(o) for o in gc.get_objects() if ob_tid(o) in scratch_tids}
 untracked_suspects = {}
 for parent in gc.get_objects():
     for o in gc.get_referents(parent):
         if (type(o).__flags__ & HAVE_GC) and not gc.is_tracked(o) and ob_tid(o) in scratch_tids:
-            untracked_suspects[id(o)] = (type(o).__qualname__, repr(o)[:80])
+            untracked_suspects[id(o)] = (type(o), type(o).__qualname__, repr(o)[:80])
 for co in prt._RUNTIME.compiled_codes():
     md = prt._RUNTIME.get_compiled_metadata(co) or {}
     for p in (md.get('pins') or ()):
         if (type(p).__flags__ & HAVE_GC) and ob_tid(p) in scratch_tids:
-            untracked_suspects[id(p)] = (f'pin:{type(p).__qualname__}', repr(p)[:80])
+            untracked_suspects[id(p)] = (type(p), f'pin:{type(p).__qualname__}', repr(p)[:80])
 # Clear module-level loop variables so they do not pin the final object from `gc.get_objects()` across retirement.
 parent = o = co = md = p = None
 
@@ -752,12 +755,13 @@ time.sleep(0.05)
 live_scratch_after_idle = [r._name for r in prt._RUNTIME._runners if r.alive]
 threading_scratch = [t.name for t in threading.enumerate() if t.name.startswith('paal-scratch')]
 
-# Phase 3: collect twice; any surviving object from `suspects` now sits in an abandoned segment (`ob_tid == 0`).
+# Phase 3: collect twice; any surviving object from `suspects` now sits in an abandoned segment (`seg_tid == 0`).
 gc.collect()
 gc.collect()
 leaks = []
 for o in gc.get_objects():
-    if id(o) in suspects and ob_tid(o) == 0:
+    oid = id(o)
+    if oid in suspects and type(o) is suspects[oid] and seg_tid(o) == 0:
         refs = gc.get_referrers(o)
         leaks.append({
             'type': f'{type(o).__module__}.{type(o).__qualname__}',
@@ -769,9 +773,14 @@ seen_u = set()
 for parent in gc.get_objects():
     for o in gc.get_referents(parent):
         oid = id(o)
-        if oid in untracked_suspects and oid not in seen_u and ob_tid(o) == 0:
+        if (
+            oid in untracked_suspects
+            and oid not in seen_u
+            and type(o) is untracked_suspects[oid][0]
+            and seg_tid(o) == 0
+        ):
             seen_u.add(oid)
-            untracked_leaks.append({'info': untracked_suspects[oid], 'parent': type(parent).__name__})
+            untracked_leaks.append({'info': untracked_suspects[oid][1:], 'parent': type(parent).__name__})
 
 out = {
     'mode': mode,

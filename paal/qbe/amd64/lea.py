@@ -39,6 +39,15 @@ from .types import RSP
 _LFLAG: tuple[bool, ...] = ()
 
 
+def ensure_lflag() -> tuple[bool, ...]:
+    global _LFLAG  # noqa: PLW0603
+    if not _LFLAG:
+        from .targ import amd64_op  # noqa: PLC0415  (deferred: targ imports the emitters, which import this)
+
+        _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
+    return _LFLAG
+
+
 def lea_adds(fn: Fn) -> int:
     """
     Post-RA flag-aware amd64 peepholes run before emission (both text and asm):
@@ -47,13 +56,7 @@ def lea_adds(fn: Fn) -> int:
     - `cmp $0, %reg` -> `test %reg, %reg` (flag-identical for all integer conditions)
     """
 
-    global _LFLAG  # noqa: PLW0603
-    if not _LFLAG:
-        from .targ import amd64_op  # noqa: PLC0415  (deferred: targ imports the emitters, which import this)
-
-        _LFLAG = tuple(bool(o.lflag) for o in amd64_op())
-
-    lflag = _LFLAG
+    lflag = _LFLAG or ensure_lflag()
     add = O.add
     sub = O.sub
     shl = O.shl

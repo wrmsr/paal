@@ -2380,8 +2380,10 @@ def test_bisect_int_object_new_load_fast_and_clear_and_callex_varargs() -> None:
                     ix = find_bucket(shared_l, p)
                     assert -1 <= ix <= len(shared_l)
                     if ti == 0 and (step & 15) == 0:
+                        # Grow only (never shrink): triggers repeated `ob_item` reallocations and list-mutex
+                        # contention without racing CPython 3.15t's own unlocked `_bisect.bisect_right` fallback
+                        # into `IndexError` when `len(shared_l)` shrinks mid-search.
                         shared_l.append(1000 + step)
-                        shared_l.pop()
             except BaseException as exc:  # noqa: BLE001
                 errors.append(exc)
 
