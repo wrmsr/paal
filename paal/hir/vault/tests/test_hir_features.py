@@ -152,11 +152,14 @@ def test_cross_process_full_hir_matrix(mode: str) -> None:
         # with the machine several times oversubscribed a function can be left that way for good, optimized before
         # its one callee had first-tier code - and code that was saved may since have been compiled again.)
         train_saved_workloads = [name for name, info in train['funcs'].items() if info['saved']]
-        # Note: in `hookless` mode, stock `HirEngine` keeps `fn_spliced_exception` at tier `'first'` once
-        # `run_all_workloads` optimizes; all other modes reach optimizing tier on 17/17 workloads.
-        min_train = len(_fixtures.ALL_WORKLOAD_FUNCS) - (1 if mode == 'hookless' else 0)
+        # Note: in modes where `run_all_workloads` compiles (`direct`, `hookless`, `preload`), `fn_spliced_exception`
+        # leaves in its hinted `'first'` tier (on `ValueError` inside `_inner_may_raise`) and must redo an unhinted
+        # `'first'` compile. If `run_all_workloads` optimizes and splices `fn_spliced_exception` inline first, its
+        # standalone code object is never entered again and legitimately stays at tier `'first'` (its body is saved
+        # spliced inside `run_all_workloads`). In `call_stats` mode `run_all_workloads` is disabled so all 17 save.
+        allowed_unsaved = set() if mode == 'call_stats' else {'fn_spliced_exception'}
         unsaved = sorted(set(train['funcs']) - set(train_saved_workloads))
-        assert len(train_saved_workloads) >= min_train, f'not saved on train/{mode}: {unsaved} {train["stats"]}'
+        assert set(unsaved) <= allowed_unsaved, f'not saved on train/{mode}: {unsaved} {train["stats"]}'
 
         reload = _run_phase(phases, d, 'reload', mode)
         assert not reload['cache_errors'], f'cache_errors on reload/{mode}: {reload["cache_errors"]}'
