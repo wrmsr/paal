@@ -26,6 +26,8 @@ class Arm64RegisterKind(Enum):
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Arm64Register:
     name: str
     kind: Arm64RegisterKind

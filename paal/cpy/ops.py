@@ -31,42 +31,51 @@ Frame state (the generated code's half of ceval's frame contract):
     SetInstrPtr(-; frame, bytecode, off)    frame->instr_ptr = bytecode + off
 """
 from ..mir.nodes import Macro
+from ..utils import dataclasses as dc
 
 
 ##
 # _PyStackRef
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrBorrow(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrDup(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrNew(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrSteal(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrAsObjBorrow(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrAsObjSteal(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrTryNewCompare(Macro):
     """
     _Py_TryIncrefCompareStackRef(src, obj): a new stackref to `obj`, just loaded from the shared slot `src` - or 0 if
@@ -74,10 +83,11 @@ class SrTryNewCompare(Macro):
     inline; the shared-count case (atomic, then a re-check of `src`) calls into C. (dst; src, obj, tid)
     """
 
-    __slots__ = ()
     observes_frame = True  # the C slow path Py_DECREFs obj when src moved: possibly a dealloc, i.e. arbitrary code
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrTryNewCompareStrong(SrTryNewCompare):
     """
     SrTryNewCompare's owned variant: never a tagged result - a deferred object is incref'd like any other. For values
@@ -86,19 +96,21 @@ class SrTryNewCompareStrong(SrTryNewCompare):
     on any frame. (dst; src, obj, tid) - 0 if src moved.
     """
 
-    __slots__ = ()
 
-
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrClose(Macro):
-    __slots__ = ()
     observes_frame = True  # a Py_DECREF to zero deallocates: __del__, weakref callbacks, a GC
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrXClose(Macro):
-    __slots__ = ()
     observes_frame = True
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrCloseFast(Macro):
     """
     A close made only where it runs nothing (docs/74): a tagged reference, an immortal object, one of this thread's
@@ -109,48 +121,60 @@ class SrCloseFast(Macro):
     else: the expansion makes no result there and sends each arm where the branch would (expand.py).
     """
 
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrPredicate(Macro):
     """A 0/1 (w) test of a stackref against a constant; subclasses differ only in the test."""
 
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrIsNull(SrPredicate):
-    __slots__ = ()
+    pass
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrIsNone(SrPredicate):
-    __slots__ = ()
+    pass
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrIsNotNone(SrPredicate):
-    __slots__ = ()
+    pass
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrIsTrue(SrPredicate):
-    __slots__ = ()
+    pass
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SrIsFalse(SrPredicate):
-    __slots__ = ()
+    pass
 
 
 ##
 # refcounts
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class Incref(Macro):
-    __slots__ = ()
     observes_frame = False  # never runs Python: the slow path is an atomic add
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class Decref(Macro):
-    __slots__ = ()
     observes_frame = True
 
 
@@ -158,13 +182,15 @@ class Decref(Macro):
 # frame state
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SetStackTop(Macro):
-    __slots__ = ()
     observes_frame = False
 
 
+@dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+@dc.no_gc(True)
 class SetInstrPtr(Macro):
-    __slots__ = ()
     observes_frame = False
 
 

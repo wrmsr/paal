@@ -1,8 +1,10 @@
 # ruff: noqa: SLF001 I001
 import abc
 import annotationlib
-import collections
+import builtins
 import dataclasses as _dc
+import inspect
+import itertools
 import reprlib
 import sys
 import types
@@ -50,6 +52,10 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _hash_action,  # noqa
     _auto_docstring,  # noqa
     _add_slots,  # noqa
+    _get_slots,  # noqa
+    _dataclass_getstate,  # noqa
+    _dataclass_setstate,  # noqa
+    _update_func_cell_for__class__,  # noqa
 
     fields,
     _is_dataclass_instance,  # noqa
@@ -708,6 +714,25 @@ class _ClassProcessor:
     ##
     # Process
 
+    def _paal_class_options(self) -> tuple[bool, bool | ta.Literal['auto'] | None]:
+        raw = self._cls.__dict__.get(_PAAL_ATTR)
+        if raw is None:
+            return (False, None)
+        if not isinstance(raw, ta.Mapping):
+            raise TypeError(f'{self._cls.__name__}: {_PAAL_ATTR} must be a mapping')
+        unknown = set(raw) - _PAAL_CLASS_KEYS
+        if unknown:
+            raise TypeError(f'{self._cls.__name__}: unknown {_PAAL_ATTR} class option(s): {sorted(unknown)}')
+        opt_no_gc = raw.get('no_gc', False)
+        if type(opt_no_gc) is not bool:
+            raise TypeError(f'{self._cls.__name__}: {_PAAL_ATTR}["no_gc"] must be a bool, got {opt_no_gc!r}')
+        opt_unboxed = raw.get('unboxed', None)
+        if opt_unboxed is not None and type(opt_unboxed) is not bool and opt_unboxed != 'auto':
+            raise TypeError(
+                f'{self._cls.__name__}: {_PAAL_ATTR}["unboxed"] must be bool or "auto", got {opt_unboxed!r}',
+            )
+        return (opt_no_gc, opt_unboxed)
+
     def _check_params(self) -> None:
         # If we're generating ordering methods, we must be generating the eq methods.
         if self._params.order and not self._params.eq:
@@ -716,6 +741,12 @@ class _ClassProcessor:
         # It's an error to specify weakref_slot if slots is False.
         if self._params.weakref_slot and not self._params.slots:
             raise TypeError('weakref_slot is True but slots is False')
+
+        opt_no_gc, opt_unboxed = self._paal_class_options()
+        if opt_no_gc and not self._params.slots:
+            raise TypeError(f'{self._cls.__name__}: no_gc requires slots=True')
+        if opt_unboxed in (True, 'auto') and not self._params.slots:
+            raise TypeError(f'{self._cls.__name__}: unboxed requires slots=True')
 
     def _check_frozen(self) -> None:
         # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
@@ -805,12 +836,28 @@ class _ClassProcessor:
         ret_cls = self._cls
 
         if self._params.slots:
-            ret_cls = _add_slots(
+            opt_no_gc, opt_unboxed = self._paal_class_options()
+            struct_plan = _plan_paal_struct(
                 ret_cls,
-                self._params.frozen,
-                self._params.weakref_slot,
                 self.fields_by_name(),
+                no_gc=opt_no_gc,
+                unboxed=opt_unboxed,
             )
+            if struct_plan is not None:
+                ret_cls = _make_struct_class(
+                    ret_cls,
+                    self._params.frozen,
+                    self._params.weakref_slot,
+                    struct_plan,
+                    no_gc=opt_no_gc,
+                )
+            else:
+                ret_cls = _add_slots(
+                    ret_cls,
+                    self._params.frozen,
+                    self._params.weakref_slot,
+                    self.fields_by_name(),
+                )
 
         abc.update_abstractmethods(ret_cls)
 
@@ -908,39 +955,251 @@ class field_modifier:  # noqa
 # Extensions
 
 
-def no_gc(v: bool) -> ta.Callable[[T], T]:
+_PAAL_ATTR = '__paal__'
+_PAAL_CLASS_KEYS = frozenset({'no_gc', 'unboxed'})
+_PAAL_FIELD_KEYS = frozenset({'unboxed'})
+
+UnboxedType: ta.TypeAlias = ta.Literal[
+    'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64',
+    'f32', 'f64',
+    'bool',
+]
+
+UNBOXED_TYPES: frozenset[str] = frozenset({
+    'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64',
+    'f32', 'f64',
+    'bool',
+})
+
+_MEMBER_ALIGNS: ta.Mapping[str, int] = {
+    'obj': 8,
+    'i64': 8,
+    'u64': 8,
+    'f64': 8,
+    'i32': 4,
+    'u32': 4,
+    'f32': 4,
+    'i16': 2,
+    'u16': 2,
+    'i8': 1,
+    'u8': 1,
+    'bool': 1,
+}
+
+_AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
+    'bool': 'bool',
+    'int': 'i64',
+    'float': 'f64',
+}
+
+
+class PaalClassOptions(ta.TypedDict, total=False):
+    no_gc: bool
+    unboxed: bool | ta.Literal['auto']
+
+
+class PaalFieldOptions(ta.TypedDict, total=False):
+    unboxed: UnboxedType | ta.Literal[False]
+
+
+def no_gc(v: bool = True) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, '__paal__', {
-            **getattr(cls, '__paal__', {}),
+        setattr(cls, _PAAL_ATTR, {
+            **cls.__dict__.get(_PAAL_ATTR, {}),
             'no_gc': v,
         })
         return cls
     return inner
 
 
-def unboxed(v: bool | ta.Literal['auto']) -> ta.Callable[[T], T]:
+def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, '__paal__', {
-            **getattr(cls, '__paal__', {}),
+        setattr(cls, _PAAL_ATTR, {
+            **cls.__dict__.get(_PAAL_ATTR, {}),
             'unboxed': v,
         })
         return cls
     return inner
 
 
-def unboxed_as(uty: str) -> field_modifier:
+def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
+    if uty is not False and uty not in UNBOXED_TYPES:
+        raise ValueError(f'unknown unboxed type: {uty!r}')
+
     @field_modifier
     def inner(f: Field) -> Field:
-        f.metadata = types.MappingProxyType(collections.ChainMap(
-            {'__paal__': {
-                **f.metadata.get('__paal__', {}),
+        f.metadata = types.MappingProxyType({
+            **f.metadata,
+            _PAAL_ATTR: {
+                **f.metadata.get(_PAAL_ATTR, {}),
                 'unboxed': uty,
-            }},
-        ))
+            },
+        })
         return f
     return inner
+
+
+def _infer_auto_unboxed(cls: type, f: Field) -> str:
+    ann = f.type
+    if ann is bool:
+        return 'bool'
+    if ann is int:
+        return 'i64'
+    if ann is float:
+        return 'f64'
+    if isinstance(ann, str):
+        s = ann.strip()
+        if (inferred := _AUTO_UNBOXED_BY_NAME.get(s)) is not None:
+            mod = sys.modules.get(cls.__module__)
+            if mod is None or s not in mod.__dict__ or mod.__dict__[s] is getattr(builtins, s):
+                return inferred
+    return 'obj'
+
+
+def _field_unboxed_option(cls: type, f: Field) -> str | bool | None:
+    raw = f.metadata.get(_PAAL_ATTR)
+    if raw is None:
+        return None
+    if not isinstance(raw, ta.Mapping):
+        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_PAAL_ATTR!r}] must be a mapping')
+    unknown = set(raw) - _PAAL_FIELD_KEYS
+    if unknown:
+        raise TypeError(f'{cls.__name__}.{f.name}: unknown {_PAAL_ATTR} field option(s): {sorted(unknown)}')
+    val = raw.get('unboxed', None)
+    if val is None or val is False:
+        return val
+    if isinstance(val, str) and val in UNBOXED_TYPES:
+        return val
+    raise TypeError(f'{cls.__name__}.{f.name}: invalid unboxed field type {val!r}')
+
+
+def _plan_paal_struct(
+        cls: type,
+        defined_fields: ta.Mapping[str, Field],
+        *,
+        no_gc: bool,
+        unboxed: bool | ta.Literal['auto'] | None,
+) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]] | None:
+    field_names = tuple(f.name for f in fields(cls))
+    inherited_slots = set(
+        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
+    )
+    own_names = tuple(n for n in field_names if n not in inherited_slots)
+
+    own_specs: list[tuple[str, str]] = []
+    has_unboxed = False
+    for name in own_names:
+        f = defined_fields[name]
+        f_opt = _field_unboxed_option(cls, f)
+        if unboxed is False or f_opt is False:
+            kind = 'obj'
+        elif isinstance(f_opt, str):
+            kind = f_opt
+        elif unboxed == 'auto':
+            kind = _infer_auto_unboxed(cls, f)
+        else:
+            kind = 'obj'
+        if kind != 'obj':
+            has_unboxed = True
+        own_specs.append((name, kind))
+
+    if not no_gc and not has_unboxed:
+        return None
+
+    # Pack fields stably by descending natural alignment (8 -> 4 -> 2 -> 1) to eliminate padding waste while keeping
+    # layout 100% deterministic across processes for Vault reload.
+    packed_specs = tuple(sorted(own_specs, key=lambda kv: _MEMBER_ALIGNS[kv[1]], reverse=True))
+    return (own_names, packed_specs)
+
+
+def _make_struct_class(
+        cls: type,
+        is_frozen: bool,
+        weakref_slot: bool,
+        plan: tuple[tuple[str, ...], tuple[tuple[str, str], ...]],
+        *,
+        no_gc: bool,
+) -> type:
+    from .. import _rt  # noqa: PLC0415
+
+    if '__slots__' in cls.__dict__:
+        raise TypeError(f'{cls.__name__} already specifies __slots__')
+
+    own_names, packed_specs = plan
+    inherited_slots = set(
+        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
+    )
+    add_weakref = weakref_slot and '__weakref__' not in inherited_slots
+
+    cls_dict = dict(cls.__dict__)
+    for field_name in tuple(f.name for f in fields(cls)):
+        cls_dict.pop(field_name, None)
+    cls_dict.pop('__dict__', None)
+    cls_dict.pop('__weakref__', None)
+    cls_dict.pop('__slots__', None)
+
+    module = cls_dict.pop('__module__', None)
+    qualname = cls_dict.pop('__qualname__', None)
+    spec_name = f'{module}.{cls.__name__}' if isinstance(module, str) and module else cls.__name__
+
+    newcls = _rt.make_struct_type(
+        spec_name,
+        cls.__bases__,
+        type(cls),
+        packed_specs,
+        no_gc=no_gc,
+        weakref=add_weakref,
+    )
+
+    if module is not None:
+        newcls.__module__ = module
+    if qualname is not None:
+        newcls.__qualname__ = qualname
+
+    setattr(newcls, '__slots__', (*own_names, *(('__weakref__',) if add_weakref else ())))
+
+    for k, v in cls_dict.items():
+        setattr(newcls, k, v)
+        if k != '__doc__' and (set_name := getattr(type(v), '__set_name__', None)) is not None:
+            set_name(v, newcls, k)
+
+    if is_frozen:
+        if '__getstate__' not in cls_dict:
+            setattr(newcls, '__getstate__', _dataclass_getstate)
+        if '__setstate__' not in cls_dict:
+            setattr(newcls, '__setstate__', _dataclass_setstate)
+
+    for member in newcls.__dict__.values():
+        if not isinstance(member, type) and hasattr(member, '__wrapped__'):
+            member = inspect.unwrap(member)
+        if isinstance(member, types.FunctionType):
+            if _update_func_cell_for__class__(member, cls, newcls):
+                break
+        elif isinstance(member, property):
+            if (
+                    _update_func_cell_for__class__(member.fget, cls, newcls) or
+                    _update_func_cell_for__class__(member.fset, cls, newcls) or
+                    _update_func_cell_for__class__(member.fdel, cls, newcls)
+            ):
+                break
+
+    newcls_ann = annotationlib.get_annotations(newcls, format=annotationlib.Format.FORWARDREF)
+    for f in getattr(newcls, _FIELDS).values():
+        try:
+            ann = newcls_ann[f.name]
+        except KeyError:
+            pass
+        else:
+            f.type = ann
+
+    init = getattr(newcls, '__init__', None)
+    if (init_annotate := getattr(init, '__annotate__', None)) is not None:
+        if getattr(init_annotate, '__generated_by_dataclasses__', False):
+            _update_func_cell_for__class__(init_annotate, cls, newcls)
+
+    return newcls
 
 
 ##

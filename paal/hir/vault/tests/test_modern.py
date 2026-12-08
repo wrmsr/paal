@@ -660,3 +660,155 @@ def test_primitive_member_cross_process_vault_reload() -> None:
         assert rl['from_cache'] is True, rl
         assert rl['has_frameless'] is True, rl
         assert rl['deopts'] == 0, rl
+
+
+def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidation() -> None:
+    """
+    Verify cross-process Vault reload of functions constructing & reading `@dc.no_gc(True)` + `@dc.unboxed(...)`
+    dataclasses (`AllocInstance`, `StoreMember`, `LoadMember`, `CallRecord`, frameless), AND verify that shifting a
+    struct field type/offset in Process 3 fails validation closed and cleanly recompiles.
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.no_gc(True)
+        @dc.unboxed('auto')
+        class Point:
+            x: float
+            y: float
+            tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+            active: bool = True
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.no_gc(True)
+        class Box:
+            a: object
+            b: object
+
+        def point_kernel(xs, ys, k):
+            acc = 0.0
+            last = None
+            for i in range(len(xs)):
+                p = Point(xs[i], ys[i], k + i, (i & 1) == 0)
+                acc += p.x * p.x + p.y * p.y + (p.tag if p.active else 0)
+                last = p
+            b = Box(last, k)
+            return acc + b.b
+    """)
+
+    # V2 changes `tag` from `i32` to `i64` AND adds a leading field -> shifts member offsets & member_kind!
+    mod_src_v2 = textwrap.dedent("""\
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.no_gc(True)
+        @dc.unboxed('auto')
+        class Point:
+            x: float
+            y: float
+            tag: int = 0
+            active: bool = True
+            pad: int = 0
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.no_gc(True)
+        class Box:
+            a: object
+            b: object
+
+        def point_kernel(xs, ys, k):
+            acc = 0.0
+            last = None
+            for i in range(len(xs)):
+                p = Point(xs[i], ys[i], k + i, (i & 1) == 0)
+                acc += p.x * p.x + p.y * p.y + (p.tag if p.active else 0)
+                last = p
+            b = Box(last, k)
+            return acc + b.b
+    """)
+
+    runner = textwrap.dedent("""\
+        import gc, json, sys
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+        import struct_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_struct')
+        paal.install(threshold=2, engine='hir_cache_struct', direct_entries=True)
+        try:
+            xs = [float(i) for i in range(8)]
+            ys = [float(i + 1) for i in range(8)]
+            rounds = 30 if phase in ('train', 'mutated') else 10
+            res = 0.0
+            for _ in range(rounds):
+                res = struct_mod.point_kernel(xs, ys, 5)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            p_check = struct_mod.Point(1.0, 2.0, 3, True)
+            b_check = struct_mod.Box(p_check, 1)
+            md = paal.get_compiled_metadata(struct_mod.point_kernel.__code__) or {}
+            st = _rt.get_code_state(struct_mod.point_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'point_tracked': gc.is_tracked(p_check),
+                'box_tracked': gc.is_tracked(b_check),
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/struct_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['point_tracked'] is False and tr['box_tracked'] is False, tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['point_tracked'] is False and rl['box_tracked'] is False, rl
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl
+
+        # Rewrite Point layout in-place (same function bytecode for point_kernel!) -> MUST fail closed & recompile.
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2)
+
+        mut = run('mutated')
+        assert not mut['errors'], mut
+        assert mut['res'] == tr['res'], (mut, tr)
+        assert mut['from_cache'] is False, mut
+        assert mut['tier'] == 'optimizing', mut
+        assert mut['stats']['load_failures'] >= 1, mut

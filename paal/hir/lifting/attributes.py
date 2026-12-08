@@ -1253,7 +1253,7 @@ class AttributeRules:
                 ))
                 lf.pin(cls)
                 del st.stack[-2:]
-                if body is not None:
+                if body is not None and not (body.parent_frame is None and owner.value is body.ctor_inst):
                     body.done = True
                 to_rel_m: list[Value | None] = [
                     e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF

@@ -1215,7 +1215,7 @@ def _analyze_graph(
             elif isinstance(op, AllocInstance):
                 cls_ref = register_obj(op.cls, extra_offsets=(_LL['type_alloc_offset'],))
                 add_pin(cls_ref)
-                add_val(TypeCheck(cls_ref))
+                add_val(TypeCheck(cls_ref, require_ctor_alloc=True))
 
             elif isinstance(op, UnboxIntIndex):
                 if op.cls is not None:

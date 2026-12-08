@@ -192,9 +192,11 @@ DZ = 6
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Ref:
-    type: int = 0
-    val: int = 0
+    type: int = dc.field(default=0) | dc.unboxed_as('i32')
+    val: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 # Sentinels and constructors (qbe macros). SLOT/INT mask val into 29 bits (signed via rsval); the others always
@@ -497,6 +499,8 @@ class BSet:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Op:
     name: str
     argcls: tuple[tuple[int, int, int, int], tuple[int, int, int, int]]
@@ -562,6 +566,8 @@ class Phi:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Jmp:
     type: int = 0
     arg: Ref = R
@@ -585,9 +591,11 @@ class Use:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Sym:
-    type: int = SGLO
-    id: int = 0
+    type: int = dc.field(default=SGLO) | dc.unboxed_as('i32')
+    id: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 SYM_ZERO = Sym()
@@ -602,11 +610,13 @@ def symeq(s0: Sym, s1: Sym) -> bool:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Con:
-    type: int = CUNDEF
+    type: int = dc.field(default=CUNDEF) | dc.unboxed_as('i32')
     sym: Sym = SYM_ZERO
     bits: int = 0
-    flt: int = 0  # 1 -> print as single, 2 -> double
+    flt: int = dc.field(default=0) | dc.unboxed_as('i32')  # 1 -> print as single, 2 -> double
 
     def copy(self) -> Con:
         return Con(self.type, self.sym, self.bits, self.flt)
@@ -617,6 +627,8 @@ class Con:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Num:
     n: int = 0
     nl: int = 0
@@ -676,10 +688,12 @@ class Alias:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
-    r: int = 0  # register or -1
-    w: int = 0  # weight
+    r: int = dc.field(default=0) | dc.unboxed_as('i64')  # register or -1
+    w: int = dc.field(default=0) | dc.unboxed_as('i64')  # weight
     m: int = 0  # bits to avoid
 
 
@@ -707,6 +721,8 @@ class Tmp:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Addr:
     offset: Con = dc.field(default_factory=Con)
     base: Ref = R
@@ -722,6 +738,8 @@ Mem: ta.TypeAlias = Addr
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Lnk:
     export: bool = False
     thread: bool = False
@@ -781,6 +799,8 @@ class Fn:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Field:
     type: int = FEND
     len: int = 0  # or index in typ[] for FTyp
@@ -805,11 +825,13 @@ class Typ:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Dat:
     type: int = DSTART
     name: str = ''
     lnk: Lnk | None = None
-    num: int = 0  # u.num; floats land here as their bit patterns (C union aliasing)
+    num: int = dc.field(default=0) | dc.unboxed_as(False)  # u.num; floats land here as their bit patterns
     str_: str = ''  # u.str
     ref_name: str = ''  # u.ref.name
     ref_off: int = 0  # u.ref.off

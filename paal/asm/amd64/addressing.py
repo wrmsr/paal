@@ -29,6 +29,8 @@ from .relocationkinds import Amd64RelocationKind
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class EncodedRm:
     rex_x: int
     rex_b: int
@@ -144,6 +146,8 @@ def _i32(v: int) -> bytes:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class DecodedRm:
     rm: Amd64Register | Amd64Memory
     length: int  # bytes consumed (modrm + sib + disp)

@@ -10,6 +10,8 @@ from .operands import Amd64Operand
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Amd64Instruction:
     mnemonic: str
     operands: tuple[Amd64Operand, ...] = ()

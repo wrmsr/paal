@@ -30,6 +30,7 @@
 #include "plans.hh"
 #include "raii.hh"
 #include "rt.hh"
+#include "structs.hh"
 #include "watches.hh"
 #include "words.hh"
 
@@ -1588,6 +1589,12 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("Can a 0-arg list subclass constructor allocate via AllocInstance?")},
     {"immutable_vectorcall", paal_rt_immutable_vectorcall, METH_O,
      PyDoc_STR("Return tp_vectorcall address for an immutable built-in type, or 0.")},
+
+    // Struct type factory (structs.cc)
+    {"make_struct_type",
+     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_make_struct_type)),
+     METH_VARARGS | METH_KEYWORDS,
+     PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")},
 
     // Helpers & low-level testing (helpers.cc / rt.cc)
     {"get_helper_addrs", paal_rt_get_helper_addrs, METH_NOARGS,

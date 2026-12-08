@@ -16,6 +16,7 @@ import pytest
 from ... import get_code_state
 from ... import get_compiled_metadata
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as dc
 from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
@@ -1458,6 +1459,117 @@ PyInit__paal_test_members(void)
                     got = read_all(shared)
                     assert -128 <= got[0] <= 127
                     assert type(got[10]) is bool
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert not errs, errs
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _TestNoGcVec:
+    x: float
+    y: float
+    tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+    active: bool = True
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+class _TestNoGcPair:
+    a: object
+    b: object
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _TestNoGcCounter:
+    total: float = 0.0
+    n: int = 0
+    done: bool = False
+
+
+def test_no_gc_unboxed_dataclass_jit_ctor_splice_frameless_and_concurrency() -> None:
+    """
+    Verify `@dc.no_gc(True)` + `@dc.unboxed(...)` dataclasses end-to-end under HIR JIT:
+    - Frozen unboxed dataclass construction splices to `AllocInstance` + `StoreMember` (zero `Call`, zero boxing).
+    - Reads compile to `LoadMember`, frameless entries attach (`frameless_offset is not None`).
+    - Pure-object `no_gc` dataclass uses `CallRecord` + `VirtualRecord` escape analysis.
+    - Matches interpreter & refcounts (`--hir-refs`), and survives 4-thread free-threaded stress.
+    """
+
+    import gc  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    def make_and_dot(x: float, y: float, k: int) -> float:
+        v = _TestNoGcVec(x + 1.0, y * 2.0, k, True)
+        return v.x * v.x + v.y * v.y + (v.tag if v.active else 0)
+
+    def make_vec(x: float, y: float, k: int) -> _TestNoGcVec:
+        return _TestNoGcVec(x, y, k, k > 0)
+
+    def step_counter(c: _TestNoGcCounter, dx: float) -> float:
+        c.total = c.total + dx
+        c.n = c.n + 1
+        c.done = c.n >= 5
+        return c.total + c.n
+
+    def virtual_pair(a: int, b: int) -> int:
+        p = _TestNoGcPair(a, b)
+        return p.a + p.b  # type: ignore[operator]
+
+    check(make_and_dot, [(1.5, 2.5, 3), (-1.0, 0.5, -2)])
+    check(make_vec, [(1.5, 2.5, 3), (0.0, -1.0, 0)])
+    check(step_counter, [lambda: (_TestNoGcCounter(1.0, 0, False), 2.5)])
+    check(virtual_pair, [(3, 4), (10, -5)])
+
+    with hir_session(direct_entries=True):
+        drive(make_and_dot, [(1.5, 2.5, 3)])
+        drive(make_vec, [(1.5, 2.5, 3)])
+        drive(step_counter, [lambda: (_TestNoGcCounter(1.0, 0, False), 2.5)])
+        drive(virtual_pair, [(3, 4)])
+
+        g_md = graph_of(make_and_dot)
+        assert 'AllocInstance _TestNoGcVec' in g_md and 'StoreMember' in g_md, g_md
+        assert 'LOAD_ATTR' not in g_md and 'STORE_ATTR' not in g_md, g_md
+        assert (get_compiled_metadata(make_and_dot) or {}).get('frameless_offset') is not None
+
+        g_mv = graph_of(make_vec)
+        assert 'AllocInstance _TestNoGcVec' in g_mv and 'StoreMember' in g_mv, g_mv
+        assert (get_compiled_metadata(make_vec) or {}).get('frameless_offset') is not None
+
+        v_out = make_vec(3.0, 4.0, 7)
+        assert not gc.is_tracked(v_out)
+        assert v_out == _TestNoGcVec(3.0, 4.0, 7, True)
+
+        g_sc = graph_of(step_counter)
+        assert 'LoadMember' in g_sc and 'StoreMember' in g_sc, g_sc
+        assert 'LOAD_ATTR' not in g_sc and 'STORE_ATTR' not in g_sc, g_sc
+        assert (get_compiled_metadata(step_counter) or {}).get('frameless_offset') is not None
+
+        g_vp = graph_of(virtual_pair)
+        assert 'VirtualRecord _TestNoGcPair' in g_vp and 'CallRecord' not in g_vp, g_vp
+
+        # 4-thread free-threaded stress constructing & mutating no_gc unboxed dataclasses.
+        errs: list[BaseException] = []
+
+        def worker(tid: int) -> None:
+            try:
+                c = _TestNoGcCounter()
+                for i in range(500):
+                    v = make_vec(float(tid), float(i), tid + i)
+                    assert not gc.is_tracked(v)
+                    assert v.tag == tid + i
+                    _ = make_and_dot(float(tid), float(i), i)
+                    _ = step_counter(c, 0.5)
+                assert c.n == 500 and c.done is True
             except BaseException as exc:  # noqa: BLE001
                 errs.append(exc)
 

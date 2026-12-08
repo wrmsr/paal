@@ -124,10 +124,11 @@ class RuntimeSetupCheck(ValidationRecord):
 
 @dc.dataclass(frozen=True, slots=True)
 class TypeCheck(ValidationRecord):
-    """Verify `cls_ref` resolves to a `type` with a non-zero version tag (and immutability if required)."""
+    """Verify `cls_ref` resolves to a `type` with a non-zero version tag (and immutability/ctor-alloc if required)."""
 
     cls: ObjRef
     require_immutable: bool = False
+    require_ctor_alloc: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -459,6 +460,8 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'type_version is 0 for {tcls}')
         if rec.require_immutable and not (tcls.__flags__ & _IMMUTABLETYPE):
             raise ValidationError(f'type {tcls} is no longer immutable')
+        if rec.require_ctor_alloc and not (_rt.plan_ctor_alloc(tcls) or _rt.plan_list_subclass_alloc(tcls)):
+            raise ValidationError(f'type {tcls} is no longer ctor-allocatable')
         return
 
     if isinstance(rec, InlineKeysPreseed):

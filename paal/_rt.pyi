@@ -253,6 +253,22 @@ def immutable_vectorcall(obj: object, /) -> int: ...
 
 
 ##
+# struct type factory (structs.cc)
+
+
+def make_struct_type(
+    name: str,
+    bases: tuple[type, ...],
+    metaclass: type | None,
+    members: ta.Sequence[tuple[str, str]],
+    /,
+    *,
+    no_gc: bool = False,
+    weakref: bool = False,
+) -> type: ...
+
+
+##
 # helpers & low-level testing
 
 
