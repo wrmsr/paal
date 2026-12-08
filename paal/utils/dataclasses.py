@@ -1,9 +1,11 @@
 # ruff: noqa: SLF001 I001
 import abc
 import annotationlib
+import collections
 import dataclasses as _dc
 import reprlib
 import sys
+import types
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
@@ -62,6 +64,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     dataclass,
 )
 
+from . import check
 from .cached import cached_nullary
 
 
@@ -875,6 +878,61 @@ globals()['dataclass'] = _dataclass
 
 
 ####
+
+
+def fields_by_name(class_or_instance: ta.Any) -> ta.Mapping[str, Field]:
+    try:
+        return getattr(class_or_instance, _FIELDS)
+    except AttributeError:
+        raise TypeError('must be called with a dataclass type or instance') from None
+
+
+##
+# Field modifiers
+
+
+class field_modifier:  # noqa
+    def __init__(self, fn: ta.Callable[[Field], Field]) -> None:
+        super().__init__()
+
+        self.fn = fn
+
+    def __ror__(self, other: T) -> T:
+        return self(other)
+
+    def __call__(self, f: T) -> T:
+        return check.isinstance(self.fn(check.isinstance(f, Field)), Field)  # type: ignore
+
+
+#
+
+
+class FieldMetadata:
+    pass
+
+
+def with_field_metadata(*mds: FieldMetadata) -> field_modifier:
+    md_dct = {type(md): md for md in mds}
+
+    @field_modifier
+    def inner(f: Field) -> Field:
+        f.metadata = types.MappingProxyType(collections.ChainMap(md_dct, f.metadata))  # type: ignore
+        return f
+
+    return inner
+
+
+#
+
+
+@ta.final
+class Unboxed(FieldMetadata):
+    def __init__(self, uty: str) -> None:
+        self.uty = uty
+
+
+def unboxed(uty: str) -> field_modifier:
+    return with_field_metadata(Unboxed(uty))
 
 
 ##

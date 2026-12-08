@@ -226,3 +226,15 @@ def test_replace_is_dataclasses_replace() -> None:
     dc.replace(WithDefaultInitVar(1))
     assert dc.replace(WithDefaultInitVar(1), a=2) == WithDefaultInitVar(2, 1)
     assert dc.replace(WithDefaultInitVar(1), scale=2) == WithDefaultInitVar(1, 2)
+
+
+##
+
+
+def test_unboxed():
+    @dc.dataclass()
+    class Foo:
+        x: int = dc.field() | dc.unboxed('i32')
+
+    print(Foo(420))
+    assert dc.fields_by_name(Foo)['x'].metadata[dc.Unboxed].uty == 'i32'
