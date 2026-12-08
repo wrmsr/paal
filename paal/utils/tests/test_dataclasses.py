@@ -234,7 +234,7 @@ def test_replace_is_dataclasses_replace() -> None:
 def test_unboxed():
     @dc.dataclass()
     class Foo:
-        x: int = dc.field() | dc.unboxed('i32')
+        x: int = dc.field() | dc.unboxed_as('i32')
 
     print(Foo(420))
-    assert dc.fields_by_name(Foo)['x'].metadata[dc.Unboxed].uty == 'i32'
+    assert dc.fields_by_name(Foo)['x'].metadata['__paal__']['unboxed'] == 'i32'

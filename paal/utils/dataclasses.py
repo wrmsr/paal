@@ -904,35 +904,43 @@ class field_modifier:  # noqa
         return check.isinstance(self.fn(check.isinstance(f, Field)), Field)  # type: ignore
 
 
-#
+##
+# Extensions
 
 
-class FieldMetadata:
-    pass
-
-
-def with_field_metadata(*mds: FieldMetadata) -> field_modifier:
-    md_dct = {type(md): md for md in mds}
-
-    @field_modifier
-    def inner(f: Field) -> Field:
-        f.metadata = types.MappingProxyType(collections.ChainMap(md_dct, f.metadata))  # type: ignore
-        return f
-
+def no_gc(v: bool) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, '__paal__', {
+            **getattr(cls, '__paal__', {}),
+            'no_gc': v,
+        })
+        return cls
     return inner
 
 
-#
+def unboxed(v: bool | ta.Literal['auto']) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, '__paal__', {
+            **getattr(cls, '__paal__', {}),
+            'unboxed': v,
+        })
+        return cls
+    return inner
 
 
-@ta.final
-class Unboxed(FieldMetadata):
-    def __init__(self, uty: str) -> None:
-        self.uty = uty
-
-
-def unboxed(uty: str) -> field_modifier:
-    return with_field_metadata(Unboxed(uty))
+def unboxed_as(uty: str) -> field_modifier:
+    @field_modifier
+    def inner(f: Field) -> Field:
+        f.metadata = types.MappingProxyType(collections.ChainMap(
+            {'__paal__': {
+                **f.metadata.get('__paal__', {}),
+                'unboxed': uty,
+            }},
+        ))
+        return f
+    return inner
 
 
 ##
