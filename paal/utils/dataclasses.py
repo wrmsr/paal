@@ -365,7 +365,7 @@ class _ClassProcessor:
         )
 
     ##
-    # Fns
+    # Funcs
 
     @cached_nullary
     def _func_builder(self) -> _FuncBuilder:
@@ -468,14 +468,13 @@ class _ClassProcessor:
 
         return f'{f.name}{default}'  # noqa
 
-    def _init_fn(
-            self,
-            has_post_init: bool,
-            self_name: str,
-    ) -> None:
+    def _init_fn(self) -> None:
         # fields contains both real fields and InitVar pseudo-fields.
         fields = self.all_init_fields()
         std_fields, kw_only_fields = self.fields_in_init_order()
+
+        # The name to use for the "self" param in __init__. Use "self" if possible.
+        self_name = '__dataclass_self__' if 'self' in self.fields_by_name() else 'self'
 
         # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
         # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
@@ -505,7 +504,7 @@ class _ClassProcessor:
                 body_lines.append(line)
 
         # Does this class have a post-init function?
-        if has_post_init:
+        if hasattr(self._cls, _POST_INIT_NAME):
             params_str = ', '.join(
                 f.name
                 for f in fields
@@ -749,28 +748,22 @@ class _ClassProcessor:
     def _process_class(self) -> type:
         self._check_params()
 
+        self._check_frozen()
+
         cls = self._cls
         setattr(cls, _PARAMS, self._params)
-
-        self._check_frozen()
 
         # Remember all of the fields on our class (including bases). This also marks this class as being a dataclass.
         fields_by_name = self.fields_by_name()
         setattr(cls, _FIELDS, fields_by_name)
 
+        ##
+        # Funcs
+
         func_builder = self._func_builder()
 
         if self._params.init:
-            # Does this class have a post-init function?
-            has_post_init = hasattr(cls, _POST_INIT_NAME)
-
-            self._init_fn(
-                has_post_init,
-                # The name to use for the "self" param in __init__. Use "self" if possible.
-                '__dataclass_self__' if 'self' in fields_by_name else 'self',
-            )
-
-        _set_new_attribute(cls, '__replace__', _replace)
+            self._init_fn()
 
         if self._params.repr:
             self._repr_fn()
@@ -788,6 +781,11 @@ class _ClassProcessor:
 
         # Generate the methods and add them to the class.
         func_builder.add_fns_to_class(cls)
+
+        ##
+        # Postprocessing
+
+        _set_new_attribute(cls, '__replace__', _replace)
 
         if not getattr(cls, '__doc__'):
             # Create a class doc-string lazily via descriptor protocol.
