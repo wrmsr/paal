@@ -21,7 +21,7 @@ from ..lowering.entries import layout as entry_layout
 ##
 
 
-CACHE_FORMAT_VERSION = 3
+CACHE_FORMAT_VERSION = 4
 
 # Source trees whose edits alter HIR lifting, lowering, legalization, QBE/ASM emission, ll stubs, or vault reload.
 _PAAL_SUBDIRS: tuple[str, ...] = (

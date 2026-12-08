@@ -95,6 +95,14 @@ class GetSetPlan(ta.NamedTuple):
     closure_addr: int
 
 
+class MemberPlan(ta.NamedTuple):
+    """A primitive C `PyMemberDef` scalar field (`i8`..`u64`, `f32`, `f64`, `bool`) at `offset`."""
+
+    version: int
+    offset: int
+    kind: str
+
+
 _PURE_GETSETS: frozenset[tuple[type, str]] = frozenset({
     (re.Match, 'lastindex'),
     (re.Match, 'lastgroup'),
@@ -133,6 +141,20 @@ def plan_getset(cls: type, name: str) -> GetSetPlan | None:
         return None
     planned = _rt.plan_getset_attr(cls, name)
     return GetSetPlan(*planned) if planned is not None else None
+
+
+def plan_member(cls: type, name: str) -> MemberPlan | None:
+    planned = _rt.plan_member_attr(cls, name)
+    if planned is None:
+        return None
+    return MemberPlan(planned[0], planned[1], sys.intern(planned[2]))
+
+
+def plan_member_store(cls: type, name: str, via_object_setattr: bool = False) -> MemberPlan | None:
+    planned = _rt.plan_member_store(cls, name, via_object_setattr)
+    if planned is None:
+        return None
+    return MemberPlan(planned[0], planned[1], sys.intern(planned[2]))
 
 
 def plan_field(cls: type, name: str) -> FieldPlan | None:

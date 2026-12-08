@@ -423,6 +423,61 @@ class StoreField(Op):
         return f'+{self.offset} @{self.version}' + (' fresh' if self.fresh else '')
 
 
+MEMBER_INT_KINDS: frozenset[str] = frozenset({
+    'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64',
+})
+MEMBER_FLOAT_KINDS: frozenset[str] = frozenset({'f32', 'f64'})
+MEMBER_KINDS: frozenset[str] = MEMBER_INT_KINDS | MEMBER_FLOAT_KINDS | frozenset({'bool'})
+MEMBER_BYTE_SIZES: ta.Mapping[str, int] = {
+    'i8': 1, 'u8': 1, 'bool': 1,
+    'i16': 2, 'u16': 2,
+    'i32': 4, 'u32': 4, 'f32': 4,
+    'i64': 8, 'u64': 8, 'f64': 8,
+}
+MEMBER_LOAD_LEAVES: frozenset[str] = frozenset({'i64', 'u64'})
+MEMBER_STORE_LEAVES: frozenset[str] = frozenset({'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'u64'})
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class LoadMember(Op):
+    """
+    Raw scalar read of a primitive C `PyMemberDef` field at `offset` in args[0], an instance of a guarded type.
+    Produces an unboxed `Rep.INT`, `Rep.FLOAT`, or `Rep.BOOL` with zero refcounting, zero null check, and zero
+    locking. Only `'i64'` and `'u64'` can leave through `state` (when the value lies outside HIR's compact int range).
+    """
+
+    offset: int
+    kind: str
+    attr: str = ''
+    cls: type | None = None
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return f'+{self.offset} {self.kind}' + (f' .{self.attr}' if self.attr else '')
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+class StoreMember(Op):
+    """
+    Raw scalar write of unboxed `args[1]` (`Rep.INT`, `Rep.FLOAT`, or `Rep.BOOL`) into a writable primitive C
+    `PyMemberDef` field at `offset` in args[0], an instance of a guarded type. Zero refcounting, zero finalizers,
+    and zero locking. Range-checked kinds (`MEMBER_STORE_LEAVES`) leave through `state` when out of C range so the
+    interpreter executes `PyMember_SetOne` verbatim.
+    """
+
+    offset: int
+    kind: str
+    attr: str = ''
+    cls: type | None = None
+    via_object_setattr: bool = False
+    rep: Rep | None = None
+
+    def attrs(self) -> str:
+        return f'+{self.offset} {self.kind}' + (f' .{self.attr}' if self.attr else '')
+
+
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 class LoadGetSet(Op):
     """Pure, infallible C getset_descriptor read (`getter(args[0], closure)`) behind a type guard."""

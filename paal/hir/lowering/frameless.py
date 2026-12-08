@@ -72,6 +72,7 @@ from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import LoadField
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import MakeContainer
 from ..ir.ops import MakeGen1
@@ -90,6 +91,7 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import SwapLocal
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDictIter
@@ -140,6 +142,7 @@ _OBJ = object_layout()
 
 _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     StoreField,
+    StoreMember,
     StoreDictItem,
     StoreListInt,
     StoreListSlice,
@@ -207,7 +210,10 @@ _NON_LEAF_ABORT_OPS: tuple[type[Op], ...] = (
 def _op_never_leaves(op: Op) -> bool:
     """True for ops whose frameless lowering never leaves or consults `op.state`."""
 
-    return isinstance(op, StoreField) and op.fresh
+    return (
+        (isinstance(op, StoreField) and op.fresh) or
+        (isinstance(op, (LoadMember, StoreMember)) and op.state is None)
+    )
 
 
 def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:

@@ -140,27 +140,29 @@ class InlineKeysPreseed(ValidationRecord):
 
 @dc.dataclass(frozen=True, slots=True)
 class FieldPlanCheck(ValidationRecord):
-    """Verify `LoadField` / `LoadTupleItem` / `GuardFieldIs` layout offsets and default match Process 2."""
+    """Verify `LoadField` / `LoadMember` / `LoadTupleItem` / `GuardFieldIs` layout offsets match Process 2."""
 
     cls: ObjRef
     attr: str
-    plan_kind: str  # 'instance', 'slot', 'own_value', 'tuple_field', 'sga_origin', 'method_field'
+    plan_kind: str  # 'instance', 'slot', 'member', 'own_value', 'tuple_field', 'sga_origin', 'method_field'
     offset: int
     valid_offset: int
     tuple_index: int = -1
     has_default: bool = False
     default: ObjRef | None = None
+    member_kind: str = ''
 
 
 @dc.dataclass(frozen=True, slots=True)
 class StorePlanCheck(ValidationRecord):
-    """Verify `StoreField` target slot/inline-value offset matches Process 2."""
+    """Verify `StoreField` / `StoreMember` target slot/inline-value/member offset matches Process 2."""
 
     cls: ObjRef
     attr: str
     via_object_setattr: bool
     slot: bool
     offset: int
+    member_kind: str = ''
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -518,6 +520,14 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
                 raise ValidationError(f'slot offset mismatch for {tcls}.{iname}: {ps_slot} != {rec.offset}')
             return
 
+        if rec.plan_kind == 'member':
+            pm_attr = _rt.plan_member_attr(tcls, iname)
+            if pm_attr is None or pm_attr[1] != rec.offset or pm_attr[2] != rec.member_kind or rec.valid_offset != 0:
+                raise ValidationError(
+                    f'member layout mismatch for {tcls}.{iname}: {pm_attr} != {(rec.offset, rec.member_kind)}',
+                )
+            return
+
         if rec.plan_kind == 'own_value':
             po = _rt.plan_own_value(tcls, iname)
             if po is None or po[1] != rec.offset or po[2] != rec.valid_offset:
@@ -538,6 +548,14 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'StorePlanCheck cls is not type: {type(cls)}')
         tcls = ta.cast(type, cls)
         iname = sys.intern(rec.attr)
+        if rec.member_kind:
+            pm_store = _rt.plan_member_store(tcls, iname, rec.via_object_setattr)
+            if pm_store is None or pm_store[1] != rec.offset or pm_store[2] != rec.member_kind:
+                raise ValidationError(
+                    f'member store plan mismatch for {tcls}.{iname}: {pm_store} != {(rec.offset, rec.member_kind)}',
+                )
+            return
+
         if rec.via_object_setattr:
             ps_store = _rt.plan_field_store(tcls, iname, True)
         else:

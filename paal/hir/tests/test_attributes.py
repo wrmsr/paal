@@ -918,3 +918,552 @@ def test_managed_dict_overflow_attrs_and_methods_no_deopt() -> None:
         sh.inc = lambda k: 500 + k  # type: ignore[method-assign]
         assert r_call(sh, 5) == 545
         assert get_code_state(r_call)['deopts'] > d_cn
+
+
+def test_primitive_member_stdlib_reads_writes_forwarding_hoisting_and_errors() -> None:
+    """
+    Primitive C `PyMemberDef` fields (`LoadMember` / `StoreMember`) on real CPython stdlib types:
+    - `complex.real` / `complex.imag` (`f64`): arithmetic, redundant-load elimination, loop hoisting, frameless.
+    - `types.CodeType` (`i32`), `struct.Struct.size` (`i64`), `re.Pattern.flags` (`i32`), `re.Match.pos`/`endpos`
+      (`i64`), `io.TextIOWrapper.line_buffering` (`bool`).
+    - Writable `UnicodeDecodeError.start`/`end` (`i64`) and `BaseException.__suppress_context__` (`bool`):
+      `STORE_ATTR`, `object.__setattr__`, store-to-load forwarding, spliced method writes, out-of-compact `i64`
+      (`±2**60`) deopt fallback, strict `bool` `TypeError` on `1`/`0`, and polymorphic attr load/store mixing
+      primitive members with regular Python classes.
+    """
+
+    import io  # noqa: PLC0415
+    import re  # noqa: PLC0415
+    import struct  # noqa: PLC0415
+
+    def complex_mag2(zs):
+        s = 0.0
+        for z in zs:
+            s += z.real * z.real + z.imag * z.imag
+        return s
+
+    def hoist_complex_real(z, n):
+        s = 0.0
+        for i in range(n):
+            s += z.real + i
+        return s
+
+    def code_info_sum(co, st_obj, pat, m, tw):
+        return (
+            co.co_argcount + co.co_nlocals + (co.co_flags & 1) +
+            st_obj.size + pat.flags + m.pos + m.endpos +
+            (1 if tw.line_buffering else 0)
+        )
+
+    def bump_err(u, k):
+        u.start = u.start + k
+        u.end = u.end + k
+        return u.end - u.start
+
+    def read_err_start(u):
+        return u.start
+
+    def set_err_via_object_setattr(u, v):
+        object.__setattr__(u, 'start', v)
+        return u.start
+
+    def set_suppress(e, flag):
+        e.__suppress_context__ = flag
+        return e.__suppress_context__
+
+    def _helper_set_suppress(e, flag):
+        e.__suppress_context__ = flag
+
+    def spliced_suppress(e, flag):
+        _helper_set_suppress(e, flag)
+        return e.__suppress_context__
+
+    class PyReal:
+        __slots__ = ('real',)
+
+        def __init__(self, real):
+            self.real = real
+
+    class PyStart:
+        __slots__ = ('start',)
+
+        def __init__(self, start):
+            self.start = start
+
+    def poly_real(obj):
+        return obj.real
+
+    def poly_set_start(obj, v):
+        obj.start = v
+        return obj.start
+
+    zs = [complex(i, i + 1) for i in range(8)]
+    st_obj = struct.Struct('<Q')
+    pat = re.compile(r'\d+')
+    m = pat.search('abc123def')
+    assert m is not None
+    tw = io.TextIOWrapper(io.BytesIO(), line_buffering=True)
+    co = complex_mag2.__code__
+
+    def make_u():
+        return UnicodeDecodeError('utf-8', b'abcdef', 1, 5, 'bad')
+
+    def make_e():
+        return ValueError('boom')
+
+    # Verify interpreter equivalence, refcounts, and forced leaves on reads & writes.
+    check(complex_mag2, [(zs,)], [([PyReal(1.5)],)])
+    check(hoist_complex_real, [(complex(2.5, -1.0), 6)])
+    check(code_info_sum, [(co, st_obj, pat, m, tw)])
+    check(bump_err, [lambda: (make_u(), 3)], [lambda: (make_u(), 1 << 61)])
+    check(read_err_start, [lambda: (make_u(),)])
+    check(set_err_via_object_setattr, [lambda: (make_u(), 7)], [lambda: (make_u(), 'bad')])
+    check(set_suppress, [lambda: (make_e(), True), lambda: (make_e(), False)], [lambda: (make_e(), 1)])
+    check(spliced_suppress, [lambda: (make_e(), True), lambda: (make_e(), False)], [lambda: (make_e(), 0)])
+    check(poly_real, [(complex(3.0, 4.0),), (PyReal(5.0),)], [(123,)])
+    check(poly_set_start, [lambda: (make_u(), 4), lambda: (PyStart(0), 9)], [lambda: (make_u(), 'bad')])
+
+    with hir_session(direct_entries=True):
+        drive(complex_mag2, [(zs,)])
+        drive(hoist_complex_real, [(complex(2.5, -1.0), 8)])
+        drive(code_info_sum, [(co, st_obj, pat, m, tw)])
+        drive(bump_err, [(make_u(), 3)])
+        drive(read_err_start, [(make_u(),)])
+        drive(set_err_via_object_setattr, [(make_u(), 7)])
+        drive(set_suppress, [(make_e(), True), (make_e(), False)])
+        drive(spliced_suppress, [(make_e(), True), (make_e(), False)])
+        drive(poly_real, [(complex(3.0, 4.0),), (PyReal(5.0),)])
+        drive(poly_set_start, [(make_u(), 4), (PyStart(0), 9)])
+
+        g_cm = graph_of(complex_mag2)
+        assert 'LoadMember' in g_cm and 'LOAD_ATTR' not in g_cm, g_cm
+        assert g_cm.count('LoadMember') == 2, g_cm  # ForwardLoads deduped z.real and z.imag!
+        assert (get_compiled_metadata(complex_mag2) or {}).get('frameless_offset') is not None
+
+        g_h = graph_of(hoist_complex_real)
+        assert 'LoadMember' in g_h and 'LOAD_ATTR' not in g_h, g_h
+        # LoadMember hoisted before loop header (`for_iter` / `loop`)!
+        assert g_h.index('LoadMember') < g_h.index('phi'), g_h
+
+        g_ci = graph_of(code_info_sum)
+        assert g_ci.count('LoadMember') == 8 and 'LOAD_ATTR' not in g_ci, g_ci
+        assert (get_compiled_metadata(code_info_sum) or {}).get('frameless_offset') is not None
+
+        g_be = graph_of(bump_err)
+        assert g_be.count('StoreMember') == 2 and g_be.count('LoadMember') == 2, g_be  # trailing loads forwarded!
+        assert 'STORE_ATTR' not in g_be and 'LOAD_ATTR' not in g_be, g_be
+        assert (get_compiled_metadata(bump_err) or {}).get('frameless_offset') is not None
+
+        g_os = graph_of(set_err_via_object_setattr)
+        assert 'StoreMember' in g_os and 'LoadMember' not in g_os and 'Call' not in g_os, g_os
+
+        g_ss = graph_of(set_suppress)
+        assert 'StoreMember' in g_ss and 'LoadMember' not in g_ss and 'STORE_ATTR' not in g_ss, g_ss
+        assert (get_compiled_metadata(set_suppress) or {}).get('frameless_offset') is not None
+
+        g_sp = graph_of(spliced_suppress)
+        assert 'StoreMember' in g_sp and 'Call' not in g_sp, g_sp
+
+        g_pr = graph_of(poly_real)
+        assert 'LoadMember' in g_pr and 'LoadField' in g_pr and 'LOAD_ATTR' not in g_pr, g_pr
+
+        g_ps = graph_of(poly_set_start)
+        assert 'StoreMember' in g_ps and 'StoreField' in g_ps and 'STORE_ATTR' not in g_ps, g_ps
+
+        # Out-of-compact i64 load & store (`±2**60`) must cleanly deopt to interpreter with exact values.
+        u_big = make_u()
+        for big in (1 << 60, -(1 << 60), (1 << 63) - 1, -(1 << 63)):
+            u_big.start = big
+            assert read_err_start(u_big) == big
+            assert set_err_via_object_setattr(u_big, big) == big
+
+        # Bool -> int works on i64 member; overflow and wrong type raise exact CPython errors.
+        u_t = make_u()
+        assert set_err_via_object_setattr(u_t, True) == 1
+        with pytest.raises(OverflowError):
+            set_err_via_object_setattr(u_t, 1 << 100)
+        with pytest.raises(TypeError):
+            set_err_via_object_setattr(u_t, 'bad')
+
+        # Py_T_BOOL MUST strictly reject int `1`/`0`, str, and None with TypeError (never coerce!).
+        e_t = make_e()
+        for bad in (1, 0, 'yes', None):
+            with pytest.raises(TypeError):
+                set_suppress(e_t, bad)
+            with pytest.raises(TypeError):
+                spliced_suppress(e_t, bad)
+
+        assert poly_real(complex(1.5, 2.0)) == 1.5
+        assert poly_real(PyReal(9.25)) == 9.25
+        u_p = make_u()
+        p_s = PyStart(0)
+        assert poly_set_start(u_p, 42) == 42 and u_p.start == 42
+        assert poly_set_start(p_s, 99) == 99 and p_s.start == 99
+
+
+def test_primitive_member_all_c_types_cross_arch_and_concurrency(tmp_path) -> None:
+    """
+    Build a tiny temporary C extension exposing a heap type with every primitive `Py_T_*` `PyMemberDef` kind
+    (`i8`, `u8`, `i16`, `u16`, `i32`, `u32`, `i64`, `u64`, `f32`, `f64`, `bool`, plus `Py_READONLY` and
+    `Py_AUDIT_READ`) and verify:
+    - exact reads, writes, boundary values, out-of-range deopts (truncation warning / OverflowError / TypeError),
+    - `f32` store-to-load rounding soundness (no raw `f64` bypass),
+    - `Py_T_BOOL` non-zero raw byte normalization (`2` -> `True`) and strict `bool` type check on store,
+    - `Py_READONLY` and `Py_AUDIT_READ` planner rejection,
+    - `object.__setattr__` on a frozen Python subclass,
+    - cross-arch (`amd64` + `arm64`) codegen of all 11 kinds (including `Ty.S` `loads`/`stores`/`exts`/`truncd`),
+    - 4-thread free-threaded concurrent reads/writes.
+    """
+
+    import importlib.util  # noqa: PLC0415
+    import shlex  # noqa: PLC0415
+    import struct  # noqa: PLC0415
+    import subprocess  # noqa: PLC0415
+    import sysconfig  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import warnings  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ...targets import Target  # noqa: PLC0415
+    from ...utils import dataclasses as dc  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import made_from  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+
+    cc_str = sysconfig.get_config_var('CC')
+    if not cc_str:
+        pytest.skip('no C compiler configured in sysconfig')
+    cc_cmd = shlex.split(cc_str)
+    inc = sysconfig.get_path('include')
+    ext_suffix = sysconfig.get_config_var('EXT_SUFFIX') or '.so'
+    c_src = tmp_path / '_paal_test_members.c'
+    so_path = tmp_path / f'_paal_test_members{ext_suffix}'
+    c_src.write_text(r"""
+#define PY_SSIZE_T_CLEAN
+#include <Python.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    PyObject_HEAD
+    signed char f_i8;
+    unsigned char f_u8;
+    short f_i16;
+    unsigned short f_u16;
+    int f_i32;
+    unsigned int f_u32;
+    long long f_i64;
+    unsigned long long f_u64;
+    float f_f32;
+    double f_f64;
+    char f_bool;
+    int f_ro;
+    int f_audit;
+} RecObj;
+
+static PyObject *
+rec_set_raw_bool(PyObject *self, PyObject *arg)
+{
+    long v = PyLong_AsLong(arg);
+    if (v == -1 && PyErr_Occurred()) {
+        return NULL;
+    }
+    ((RecObj *)self)->f_bool = (char)v;
+    Py_RETURN_NONE;
+}
+
+static PyMethodDef rec_methods[] = {
+    {"set_raw_bool", rec_set_raw_bool, METH_O, NULL},
+    {NULL, NULL, 0, NULL}
+};
+
+static PyMemberDef rec_members[] = {
+    {"i8", Py_T_BYTE, offsetof(RecObj, f_i8), 0, NULL},
+    {"u8", Py_T_UBYTE, offsetof(RecObj, f_u8), 0, NULL},
+    {"i16", Py_T_SHORT, offsetof(RecObj, f_i16), 0, NULL},
+    {"u16", Py_T_USHORT, offsetof(RecObj, f_u16), 0, NULL},
+    {"i32", Py_T_INT, offsetof(RecObj, f_i32), 0, NULL},
+    {"u32", Py_T_UINT, offsetof(RecObj, f_u32), 0, NULL},
+    {"i64", Py_T_LONGLONG, offsetof(RecObj, f_i64), 0, NULL},
+    {"u64", Py_T_ULONGLONG, offsetof(RecObj, f_u64), 0, NULL},
+    {"f32", Py_T_FLOAT, offsetof(RecObj, f_f32), 0, NULL},
+    {"f64", Py_T_DOUBLE, offsetof(RecObj, f_f64), 0, NULL},
+    {"b", Py_T_BOOL, offsetof(RecObj, f_bool), 0, NULL},
+    {"ro", Py_T_INT, offsetof(RecObj, f_ro), Py_READONLY, NULL},
+    {"audit", Py_T_INT, offsetof(RecObj, f_audit), Py_AUDIT_READ, NULL},
+    {NULL, 0, 0, 0, NULL}
+};
+
+static PyType_Slot rec_slots[] = {
+    {Py_tp_members, rec_members},
+    {Py_tp_methods, rec_methods},
+    {Py_tp_new, (void *)PyType_GenericNew},
+    {0, NULL}
+};
+
+static PyType_Spec rec_spec = {
+    "_paal_test_members.Rec",
+    sizeof(RecObj),
+    0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
+    rec_slots,
+};
+
+static int
+mod_exec(PyObject *m)
+{
+    PyObject *rec_type = PyType_FromSpec(&rec_spec);
+    if (rec_type == NULL) {
+        return -1;
+    }
+    if (PyModule_AddObject(m, "Rec", rec_type) < 0) {
+        Py_DECREF(rec_type);
+        return -1;
+    }
+    return 0;
+}
+
+static PyModuleDef_Slot mod_slots[] = {
+    {Py_mod_exec, (void *)mod_exec},
+#ifdef Py_MOD_GIL_NOT_USED
+    {Py_mod_gil, Py_MOD_GIL_NOT_USED},
+#endif
+    {0, NULL}
+};
+
+static PyModuleDef mod_def = {
+    .m_base = PyModuleDef_HEAD_INIT,
+    .m_name = "_paal_test_members",
+    .m_size = 0,
+    .m_slots = mod_slots,
+};
+
+PyMODINIT_FUNC
+PyInit__paal_test_members(void)
+{
+    return PyModuleDef_Init(&mod_def);
+}
+""", encoding='utf-8')
+
+    cflags = ['-O2', '-fPIC', f'-I{inc}']
+    if sys.platform == 'darwin':
+        link_flags = ['-bundle', '-undefined', 'dynamic_lookup']
+    else:
+        link_flags = ['-shared']
+    if getattr(sys, '_is_gil_enabled', lambda: True)() is False:
+        cflags.append('-DPy_GIL_DISABLED=1')
+    res = subprocess.run(  # noqa: S603
+        [*cc_cmd, *cflags, *link_flags, str(c_src), '-o', str(so_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        pytest.skip(f'C compiler failed to build temp member test extension: {res.stderr[:300]}')
+
+    spec = importlib.util.spec_from_file_location('_paal_test_members', str(so_path))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    Rec = mod.Rec  # noqa: N806
+
+    # Planner checks for all 11 kinds + Py_READONLY + Py_AUDIT_READ.
+    for attr, want_k in (
+        ('i8', 'i8'), ('u8', 'u8'), ('i16', 'i16'), ('u16', 'u16'),
+        ('i32', 'i32'), ('u32', 'u32'), ('i64', 'i64'), ('u64', 'u64'),
+        ('f32', 'f32'), ('f64', 'f64'), ('b', 'bool'),
+    ):
+        pr = _rt.plan_member_attr(Rec, attr)
+        pw = _rt.plan_member_store(Rec, attr, False)
+        assert pr is not None and pr[2] == want_k, (attr, pr)
+        assert pw is not None and pw[2] == want_k and pw[1] == pr[1], (attr, pw)
+
+    pr_ro = _rt.plan_member_attr(Rec, 'ro')
+    assert pr_ro is not None and pr_ro[2] == 'i32', pr_ro
+    assert _rt.plan_member_store(Rec, 'ro', False) is None
+    assert _rt.plan_member_store(Rec, 'ro', True) is None
+    assert _rt.plan_member_attr(Rec, 'audit') is None
+
+    def rw_all(r, v_i8, v_u8, v_i16, v_u16, v_i32, v_u32, v_i64, v_u64, v_f32, v_f64, v_b):
+        r.i8 = v_i8
+        r.u8 = v_u8
+        r.i16 = v_i16
+        r.u16 = v_u16
+        r.i32 = v_i32
+        r.u32 = v_u32
+        r.i64 = v_i64
+        r.u64 = v_u64
+        r.f32 = v_f32
+        r.f64 = v_f64
+        r.b = v_b
+        return (
+            r.i8, r.u8, r.i16, r.u16, r.i32, r.u32, r.i64, r.u64, r.f32, r.f64, r.b, r.ro,
+        )
+
+    def read_all(r):
+        return (r.i8, r.u8, r.i16, r.u16, r.i32, r.u32, r.i64, r.u64, r.f32, r.f64, r.b)
+
+    def f32_roundtrip(r, x):
+        r.f32 = x
+        return r.f32
+
+    def read_bool(r):
+        return r.b
+
+    def set_field(r, attr, v):
+        if attr == 'i8':
+            r.i8 = v
+        elif attr == 'u8':
+            r.u8 = v
+        elif attr == 'i16':
+            r.i16 = v
+        elif attr == 'u16':
+            r.u16 = v
+        elif attr == 'i32':
+            r.i32 = v
+        elif attr == 'u32':
+            r.u32 = v
+        elif attr == 'i64':
+            r.i64 = v
+        elif attr == 'u64':
+            r.u64 = v
+        elif attr == 'b':
+            r.b = v
+
+    class FrozenRec(Rec):  # type: ignore[misc,valid-type]
+        __slots__ = ()
+
+        def __setattr__(self, k, v):
+            raise AttributeError('frozen')
+
+    def init_frozen(r, x, y, fl):
+        object.__setattr__(r, 'i32', x)
+        object.__setattr__(r, 'f64', y)
+        object.__setattr__(r, 'b', fl)
+        return (r.i32, r.f64, r.b)
+
+    with hir_session(direct_entries=True):
+        r = Rec()
+        drive(rw_all, [
+            (r, -128, 0, -32768, 0, -(1 << 31), 0, -100, 0, 1.5, -2.25, False),
+            (r, 127, 255, 32767, 65535, (1 << 31) - 1, (1 << 32) - 1, 100, 999, -0.25, 3.5, True),
+        ])
+        drive(read_all, [(r,)])
+        drive(f32_roundtrip, [(r, 0.1), (r, 1.5)])
+        drive(read_bool, [(r,)])
+        drive(set_field, [
+            (r, 'i8', 1), (r, 'u8', 1), (r, 'i16', 1), (r, 'u16', 1),
+            (r, 'i32', 1), (r, 'u32', 1), (r, 'i64', 1), (r, 'u64', 1), (r, 'b', True),
+        ])
+        fr = FrozenRec()
+        drive(init_frozen, [(fr, 10, 2.5, True), (fr, -7, 3, False)])
+
+        g_rw = graph_of(rw_all)
+        assert g_rw.count('StoreMember') == 11, g_rw
+        # f32 MUST NOT forward raw f64; ro is read-only; all other 10 forwarded!
+        assert 'LoadMember' in g_rw and 'STORE_ATTR' not in g_rw and 'LOAD_ATTR' not in g_rw, g_rw
+        g_rd = graph_of(read_all)
+        assert g_rd.count('LoadMember') == 11 and 'LOAD_ATTR' not in g_rd, g_rd
+        assert (get_compiled_metadata(f32_roundtrip) or {}).get('frameless_offset') is not None
+        assert (get_compiled_metadata(read_bool) or {}).get('frameless_offset') is not None
+        assert (get_compiled_metadata(init_frozen) or {}).get('frameless_offset') is not None
+
+        g_f32 = graph_of(f32_roundtrip)
+        assert 'StoreMember' in g_f32 and 'LoadMember' in g_f32, g_f32
+
+        g_fr = graph_of(init_frozen)
+        assert g_fr.count('StoreMember') == 3 and 'Call' not in g_fr, g_fr
+
+        # Cross-arch codegen check (amd64 + arm64) for all 11 LoadMember + StoreMember kinds (incl. Ty.S)!
+        for fn in (rw_all, read_all, f32_roundtrip, init_frozen):
+            md = get_compiled_metadata(fn)
+            assert md is not None
+            made = made_from(md)
+            made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, (fn.__name__, arch)
+
+        # Exact min/max boundary values.
+        expected_lo = (-128, 0, -32768, 0, -(1 << 31), 0, -(1 << 59) + 1, 0, 1.5, -0.0, False, 0)
+        assert rw_all(r, *expected_lo[:-1]) == expected_lo
+        assert read_all(r) == expected_lo[:-1]
+        expected_hi = (
+            127, 255, 32767, 65535, (1 << 31) - 1, (1 << 32) - 1, (1 << 59) - 1, (1 << 59) - 1, -0.25, 3.5, True, 0,
+        )
+        assert rw_all(r, *expected_hi[:-1]) == expected_hi
+        assert read_all(r) == expected_hi[:-1]
+
+        # f32 rounding soundness: 0.1 rounded to IEEE float32 != 0.1 (float64)!
+        f32_01 = struct.unpack('f', struct.pack('f', 0.1))[0]
+        assert f32_roundtrip(r, 0.1) == f32_01 and f32_roundtrip(r, 0.1) != 0.1
+        assert f32_roundtrip(r, 3) == 3.0
+        assert f32_roundtrip(r, True) == 1.0
+
+        # Non-zero raw char byte in Py_T_BOOL must normalize to exact True!
+        r.set_raw_bool(2)
+        assert read_bool(r) is True
+        r.set_raw_bool(0)
+        assert read_bool(r) is False
+
+        # Out-of-range integer stores cleanly deopt to CPython's PyMember_SetOne.
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore', RuntimeWarning)
+            set_field(r, 'i8', 128)
+            assert r.i8 == -128
+            set_field(r, 'i8', -129)
+            assert r.i8 == 127
+            set_field(r, 'u8', 256)
+            assert r.u8 == 0
+            set_field(r, 'i16', 32768)
+            assert r.i16 == -32768
+            set_field(r, 'u16', 65536)
+            assert r.u16 == 0
+            set_field(r, 'i32', 1 << 31)
+            assert r.i32 == -(1 << 31)
+            set_field(r, 'u32', 1 << 32)
+            assert r.u32 == 0
+
+        # Out-of-compact i64 / u64 reads & writes cleanly deopt with exact 64-bit values!
+        set_field(r, 'i64', -(1 << 63))
+        assert read_all(r)[6] == -(1 << 63)
+        set_field(r, 'u64', (1 << 64) - 1)
+        assert read_all(r)[7] == (1 << 64) - 1
+        with pytest.warns(RuntimeWarning, match='negative'):
+            set_field(r, 'u64', -1)
+        assert r.u64 == (1 << 64) - 1
+        with pytest.raises(OverflowError):
+            set_field(r, 'u64', 1 << 100)
+        with pytest.raises(TypeError):
+            set_field(r, 'b', 1)
+
+        # Frozen subclass via object.__setattr__ works; direct setattr still raises AttributeError.
+        assert init_frozen(fr, -42, 6.25, True) == (-42, 6.25, True)
+        with pytest.raises(AttributeError):
+            fr.i32 = 5
+
+        # 4-thread free-threaded concurrent reads & writes on shared Rec.
+        shared = Rec()
+        errs: list[BaseException] = []
+
+        def worker(tid: int) -> None:
+            try:
+                for step in range(2000):
+                    v = (tid * 17 + step) & 127
+                    shared.i8 = v
+                    shared.i32 = step
+                    shared.i64 = step * 10
+                    shared.f64 = float(v)
+                    shared.b = (step & 1) == 0
+                    got = read_all(shared)
+                    assert -128 <= got[0] <= 127
+                    assert type(got[10]) is bool
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(k,)) for k in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(30)
+        assert not errs, errs

@@ -36,6 +36,7 @@ from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
+from ..ir.ops import MEMBER_STORE_LEAVES
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import BisectInt
@@ -98,6 +99,7 @@ from ..ir.ops import SetAdd
 from ..ir.ops import SetDiscard
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreField
+from ..ir.ops import StoreMember
 from ..ir.ops import Truth
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxInt
@@ -110,10 +112,13 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
 from ..profiling.kinds.callees import Callees
+from .attributes import can_unbox_for_member
+from .attributes import unbox_for_member
 from .builtins import TRUTHS
 from .builtins import is_pure_or_tuple_key_cls
 from .plans import CallPlans
 from .plans import plan_delete_via_object
+from .plans import plan_member_store
 from .rules import Lifting
 from .tracking import NUMBERS
 from .tracking import SAFE
@@ -1743,7 +1748,7 @@ class CallRules:
         owner, name_e, val_e = st.stack[-3], st.stack[-2], st.stack[-1]
         if not (isinstance(name_e.value, Const) and type(name_e.value.obj) is str):
             return False
-        if owner.value.rep is not Rep.REF or owner.local is not None or val_e.local is not None:
+        if owner.value.rep is not Rep.REF or owner.local is not None:
             return False
         cls = lf.known_type(owner.value)
         if cls is None and body is None:
@@ -1752,8 +1757,43 @@ class CallRules:
 
         if cls is None:
             return False
-        planned = _rt.plan_field_store(cls, sys.intern(name_e.value.obj), True)
+        iname = sys.intern(name_e.value.obj)
+        planned = _rt.plan_field_store(cls, iname, True)
         if planned is None:
+            mplan = plan_member_store(cls, iname, via_object_setattr=True)
+            if mplan is None or not can_unbox_for_member(lf, val_e, mplan.kind):
+                return False
+            state = lf.frame_state(instr)
+            if guard_callee is not None:
+                gc_e, gc_obj = guard_callee
+                lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
+                lf.pin(gc_obj)
+            lf.guard_type(owner.value, cls, mplan.version, state)
+            raw_val = unbox_for_member(lf, val_e, mplan.kind, state)
+            lf.emit(StoreMember(
+                args=[owner.value, raw_val],
+                offset=mplan.offset,
+                kind=mplan.kind,
+                attr=iname,
+                cls=cls,
+                via_object_setattr=True,
+                state=state if mplan.kind in MEMBER_STORE_LEAVES else None,
+            ))
+            lf.pin(cls)
+            del st.stack[-5:]
+            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+            if body is not None:
+                body.done = True
+            rel_m: list[Value | None] = [
+                e.value for e in (owner, val_e) if e.owned and e.value.rep is Rep.REF
+            ]
+            if guard_callee is not None and guard_callee[0].owned:
+                rel_m.append(guard_callee[0].value)
+            if rel_m:
+                lf.release(instr, rel_m)
+            return True
+
+        if val_e.local is not None:
             return False
         kind, version, offset = planned
         slot = kind == 'slot'

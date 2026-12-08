@@ -24,6 +24,7 @@ class Ty(Enum):
 
     W = 'w'
     L = 'l'
+    S = 's'
     D = 'd'
 
 

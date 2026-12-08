@@ -15,6 +15,11 @@ from .graphs import Send
 from .graphs import Yield
 from .graphs import dominates
 from .graphs import dominators
+from .ops import MEMBER_FLOAT_KINDS
+from .ops import MEMBER_INT_KINDS
+from .ops import MEMBER_KINDS
+from .ops import MEMBER_LOAD_LEAVES
+from .ops import MEMBER_STORE_LEAVES
 from .ops import AllocInstance
 from .ops import ArrayDoubleItem
 from .ops import ArrayIntItem
@@ -50,6 +55,7 @@ from .ops import IsNone
 from .ops import IsSame
 from .ops import IsTrue
 from .ops import LoadField
+from .ops import LoadMember
 from .ops import MakeContainer
 from .ops import MaterializeLocal
 from .ops import Op
@@ -58,6 +64,7 @@ from .ops import Release
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
 from .ops import StoreLocal
+from .ops import StoreMember
 from .ops import StrConcat
 from .ops import SwapLocal
 from .ops import TupleSplice
@@ -308,6 +315,36 @@ def verify(graph: Graph) -> None:
 
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')
+
+            if isinstance(op, LoadMember):
+                if op.kind not in MEMBER_KINDS:
+                    raise VerifyError(f'{what} has invalid member kind {op.kind!r}')
+                want_rep = (
+                    Rep.INT if op.kind in MEMBER_INT_KINDS
+                    else Rep.FLOAT if op.kind in MEMBER_FLOAT_KINDS
+                    else Rep.BOOL
+                )
+                if op.rep is not want_rep:
+                    raise VerifyError(f'{what} ({op.kind}) has rep {op.rep}, expected {want_rep}')
+                if op.kind in MEMBER_LOAD_LEAVES and op.state is None:
+                    raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
+
+            if isinstance(op, StoreMember):
+                if op.kind not in MEMBER_KINDS:
+                    raise VerifyError(f'{what} has invalid member kind {op.kind!r}')
+                want_vrep = (
+                    Rep.INT if op.kind in MEMBER_INT_KINDS
+                    else Rep.FLOAT if op.kind in MEMBER_FLOAT_KINDS
+                    else Rep.BOOL
+                )
+                if len(op.args) != 2 or op.args[0].rep is not Rep.REF or op.args[1].rep is not want_vrep:
+                    raise VerifyError(
+                        f'{what} ({op.kind}) takes (REF, {want_vrep}), has {[a.rep for a in op.args]}',
+                    )
+                if op.rep is not None:
+                    raise VerifyError(f'{what} defines a value ({op.rep})')
+                if op.kind in MEMBER_STORE_LEAVES and op.state is None:
+                    raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
 
             if isinstance(op, (ArrayDoubleItem, ArrayIntItem)):
                 want_a = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)

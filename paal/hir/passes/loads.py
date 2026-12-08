@@ -18,6 +18,7 @@ import typing as ta
 from ..ir.graphs import Block
 from ..ir.graphs import Graph
 from ..ir.graphs import dominators
+from ..ir.ops import MEMBER_BYTE_SIZES
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
@@ -77,6 +78,7 @@ from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import LoadTypeName
@@ -95,6 +97,7 @@ from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
@@ -214,6 +217,7 @@ _DictKeySig: ta.TypeAlias = tuple[ta.Any, ...]
 _DictItemMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig], Value]
 _DictGetMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig, Value], Value]
 _DictContainsMap: ta.TypeAlias = dict[tuple[Value, _DictKeySig], tuple[Value, bool]]
+_MemberMap: ta.TypeAlias = dict[tuple[Value, int, str], Value]
 _BlockState: ta.TypeAlias = tuple[
     _AliveMap,
     _FieldMap,
@@ -225,6 +229,7 @@ _BlockState: ta.TypeAlias = tuple[
     _DictItemMap,
     _DictGetMap,
     _DictContainsMap,
+    _MemberMap,
 ]
 
 
@@ -535,6 +540,7 @@ class ForwardLoads(Pass):
                 ditems: _DictItemMap = {}
                 dgets: _DictGetMap = {}
                 dcontains: _DictContainsMap = {}
+                members: _MemberMap = {}
             else:
                 pstates = [out_state[p] for p in preds]
                 alive = _intersect_dict([s[0] for s in pstates])
@@ -547,6 +553,7 @@ class ForwardLoads(Pass):
                 ditems = _intersect_dict([s[7] for s in pstates])
                 dgets = _intersect_dict([s[8] for s in pstates])
                 dcontains = _intersect_dict([s[9] for s in pstates])
+                members = _intersect_dict([s[10] for s in pstates])
 
             kept: list[Op] = []
             skip_ops: set[Op] = set()
@@ -585,6 +592,20 @@ class ForwardLoads(Pass):
 
                     alive[op] = -1
                     fields[fkey] = (op, not op.has_default, id(op.default) if op.has_default else 0)
+                    kept.append(op)
+                    continue
+
+                if isinstance(op, LoadMember):
+                    mkey = (_strip_dup(op.args[0]), op.offset, op.kind)
+                    msrc = members.get(mkey)
+                    if msrc is not None:
+                        while msrc in repl:
+                            msrc = repl[msrc]
+                        repl[op] = msrc
+                        changed = True
+                        continue
+
+                    members[mkey] = op
                     kept.append(op)
                     continue
 
@@ -723,6 +744,20 @@ class ForwardLoads(Pass):
                     ditems.clear()
                     dgets.clear()
                     dcontains.clear()
+                    members.clear()
+                    continue
+
+                if isinstance(op, StoreMember):
+                    st_lo = op.offset
+                    st_hi = st_lo + MEMBER_BYTE_SIZES[op.kind]
+                    dead_mkeys = [
+                        mk for mk in members
+                        if mk[1] < st_hi and st_lo < mk[1] + MEMBER_BYTE_SIZES[mk[2]]
+                    ]
+                    for mk in dead_mkeys:
+                        del members[mk]
+                    if op.kind != 'f32':
+                        members[(_strip_dup(op.args[0]), st_lo, op.kind)] = op.args[1]
                     continue
 
                 if isinstance(op, StoreField):
@@ -872,10 +907,11 @@ class ForwardLoads(Pass):
                     alive[op] = -1
 
                 elif isinstance(op, CallC):
-                    # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths/dicts.
+                    # Pure C calls (e.g. list.pop, StringIO.write) may mutate container lengths/dicts/members.
                     mlens.clear()
                     globs.clear()
                     _clear_mutable_dict_maps(ditems, dgets, dcontains)
+                    members.clear()
                     if op.rep is Rep.REF:
                         alive[op] = -1
 
@@ -889,9 +925,11 @@ class ForwardLoads(Pass):
 
             b.ops = kept
             if isinstance(b.term, NON_CLOBBERING_TERMS):
-                out_state[b] = (alive, fields, globs, titems, typeofs, mlens, sfields, ditems, dgets, dcontains)
+                out_state[b] = (
+                    alive, fields, globs, titems, typeofs, mlens, sfields, ditems, dgets, dcontains, members,
+                )
             else:
-                out_state[b] = ({}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                out_state[b] = ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 
         if repl:
             graph.replace(repl)

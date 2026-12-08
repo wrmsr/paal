@@ -110,6 +110,7 @@ from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import LoadTypeName
@@ -137,6 +138,7 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
@@ -276,7 +278,9 @@ _BORROWING_OPS = (
     Contains,
     LoadField,
     LoadGetSet,
+    LoadMember,
     LoadTupleItem,
+    StoreMember,
     TupleItem,
     LoadClass,
     LoadTypeName,

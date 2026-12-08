@@ -14,6 +14,7 @@ from ..qbe.types import CBITS
 from ..qbe.types import CON
 from ..qbe.types import KD
 from ..qbe.types import KL
+from ..qbe.types import KS
 from ..qbe.types import KW
 from ..qbe.types import KX
 from ..qbe.types import SYM_ZERO
@@ -87,6 +88,7 @@ def layout(fn: Function) -> list[Block]:
 _CLS: ta.Mapping[Ty, il.Cls] = {
     Ty.W: il.Cls.W,
     Ty.L: il.Cls.L,
+    Ty.S: il.Cls.S,
     Ty.D: il.Cls.D,
 }
 
@@ -236,6 +238,7 @@ def render_function(fn: Function) -> str:
 _TY_K: dict[Ty, int] = {
     Ty.W: KW,
     Ty.L: KL,
+    Ty.S: KS,
     Ty.D: KD,
 }
 _MNEMONICS_INT: dict[str, int] = {k: int(v) for k, v in il.MNEMONICS.items()}

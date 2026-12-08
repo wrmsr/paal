@@ -293,6 +293,7 @@ def check(
                     'retiers': md.get('retiers', 0),
                     'deopts_at_compile': _rt.get_code_state(code)['deopts'],
                 },
+                direct_entries=direct,
             )
             _RUNTIME.engine_compiled(code, last.metadata)
             _rt.attach_code(code, last.mem, 0, last.metadata, 0, False)

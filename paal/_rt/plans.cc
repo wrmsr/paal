@@ -159,6 +159,92 @@ paal_member_slot_offset(
 }
 
 
+// Byte offset and canonical primitive kind ("i8", "u8", "i16", "u16", "i32", "u32", "i64", "u64", "f32", "f64",
+// "bool") of a primitive C PyMemberDef descriptor on `type`, or -1 if `descr` is not one.
+static Py_ssize_t
+paal_primitive_member_info(
+    PyTypeObject *type,
+    PyObject *descr,
+    bool writable_only,
+    bool disallow_audit,
+    const char **kind_out)
+{
+    if (Py_TYPE(descr) != &PyMemberDescr_Type) {
+        return -1;
+    }
+    PyMemberDescrObject *member = reinterpret_cast<PyMemberDescrObject *>(descr);
+    PyMemberDef *dmem = member->d_member;
+    if ((writable_only && (dmem->flags & Py_READONLY)) ||
+            (disallow_audit && (dmem->flags & Py_AUDIT_READ)) ||
+            (dmem->flags & (_Py_AFTER_ITEMS | Py_RELATIVE_OFFSET)) ||
+            dmem->offset <= 0 ||
+            !PyType_IsSubtype(type, member->d_common.d_type)) {
+        return -1;
+    }
+    const char *kind = nullptr;
+    switch (dmem->type) {
+        case Py_T_BYTE:
+            kind = "i8";
+            break;
+        case Py_T_UBYTE:
+            kind = "u8";
+            break;
+        case Py_T_SHORT:
+            static_assert(sizeof(short) == 2);
+            kind = "i16";
+            break;
+        case Py_T_USHORT:
+            static_assert(sizeof(unsigned short) == 2);
+            kind = "u16";
+            break;
+        case Py_T_INT:
+            static_assert(sizeof(int) == 4);
+            kind = "i32";
+            break;
+        case Py_T_UINT:
+            static_assert(sizeof(unsigned int) == 4);
+            kind = "u32";
+            break;
+        case Py_T_LONG:
+            kind = sizeof(long) == 8 ? "i64" : (sizeof(long) == 4 ? "i32" : nullptr);
+            break;
+        case Py_T_ULONG:
+            kind = sizeof(unsigned long) == 8 ? "u64" : (sizeof(unsigned long) == 4 ? "u32" : nullptr);
+            break;
+        case Py_T_LONGLONG:
+            static_assert(sizeof(long long) == 8);
+            kind = "i64";
+            break;
+        case Py_T_ULONGLONG:
+            static_assert(sizeof(unsigned long long) == 8);
+            kind = "u64";
+            break;
+        case Py_T_PYSSIZET:
+            kind = sizeof(Py_ssize_t) == 8 ? "i64" : (sizeof(Py_ssize_t) == 4 ? "i32" : nullptr);
+            break;
+        case Py_T_FLOAT:
+            static_assert(sizeof(float) == 4);
+            kind = "f32";
+            break;
+        case Py_T_DOUBLE:
+            static_assert(sizeof(double) == 8);
+            kind = "f64";
+            break;
+        case Py_T_BOOL:
+            static_assert(sizeof(char) == 1);
+            kind = "bool";
+            break;
+        default:
+            return -1;
+    }
+    if (kind == nullptr) {
+        return -1;
+    }
+    *kind_out = kind;
+    return dmem->offset;
+}
+
+
 // === Type & code version queries ===
 
 
@@ -584,6 +670,44 @@ paal_rt_plan_slot_attr(PyObject *module, PyObject *args)
 }
 
 
+// Plan a primitive C PyMemberDef read for `type.name`: returns (version, offset, kind) or None.
+PyObject *
+paal_rt_plan_member_attr(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    if (!PyArg_ParseTuple(args, "O!U:plan_member_attr", &PyType_Type, &type_obj, &name)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) || type->tp_getattro != PyObject_GenericGetAttr) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = paal_assign_type_version(type);
+    if (version == 0) {
+        Py_RETURN_NONE;
+    }
+    PyObject *descr = _PyType_LookupRef(type, name);
+    if (descr == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    const char *kind = nullptr;
+    Py_ssize_t offset = paal_primitive_member_info(
+        type, descr, /*writable_only=*/false, /*disallow_audit=*/true, &kind);
+    Py_DECREF(descr);
+    if (offset < 0 || kind == nullptr || !paal_type_version_matches(type, version)) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(Ins)", version, offset, kind);
+}
+
+
 // Plan a C getset_descriptor read for `type.name`: returns (version, getter_addr, closure_addr) or None.
 PyObject *
 paal_rt_plan_getset_attr(PyObject *module, PyObject *args)
@@ -840,6 +964,46 @@ paal_rt_plan_field_store(PyObject *module, PyObject *args)
     return paal_plan_attr_store_impl(
         reinterpret_cast<PyTypeObject *>(type_obj), name,
         /*via_object_setattr=*/via_object_setattr != 0, /*allow_t_object=*/true, /*disallow_audit=*/true);
+}
+
+
+// Plan a primitive C PyMemberDef write for `type.name`: returns (version, offset, kind) or None.
+PyObject *
+paal_rt_plan_member_store(PyObject *module, PyObject *args)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    PyObject *type_obj;
+    PyObject *name;
+    int via_object_setattr;
+    if (!PyArg_ParseTuple(args, "O!Up:plan_member_store", &PyType_Type, &type_obj, &name, &via_object_setattr)) {
+        return nullptr;
+    }
+    PyTypeObject *type = reinterpret_cast<PyTypeObject *>(type_obj);
+    if (!PyUnicode_CheckExact(name) ||
+            (via_object_setattr ? !paal_object_setattr_plain(type) : type->tp_setattro != PyObject_GenericSetAttr)) {
+        Py_RETURN_NONE;
+    }
+    unsigned int version = paal_assign_type_version(type);
+    if (version == 0) {
+        Py_RETURN_NONE;
+    }
+    PyObject *descr = _PyType_LookupRef(type, name);
+    if (descr == nullptr) {
+        if (PyErr_Occurred()) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+    const char *kind = nullptr;
+    Py_ssize_t offset = paal_primitive_member_info(
+        type, descr, /*writable_only=*/true, /*disallow_audit=*/false, &kind);
+    Py_DECREF(descr);
+    if (offset < 0 || kind == nullptr || !paal_type_version_matches(type, version)) {
+        Py_RETURN_NONE;
+    }
+    return Py_BuildValue("(Ins)", version, offset, kind);
 }
 
 

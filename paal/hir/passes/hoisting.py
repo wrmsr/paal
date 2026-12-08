@@ -38,6 +38,7 @@ from ..ir.graphs import Leave
 from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import dominators
+from ..ir.ops import MEMBER_BYTE_SIZES
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
@@ -120,6 +121,7 @@ from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
@@ -143,6 +145,7 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
 from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
@@ -253,7 +256,9 @@ _PROVES_NON_NULL_ARG0 = (
     TupleConcat,
     TupleSplice,
     LoadField,
+    LoadMember,
     LoadTupleItem,
+    StoreMember,
     SetAdd,
     SetBinop,
     SetDiscard,
@@ -342,7 +347,9 @@ _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
     Item,
     Length,
     LoadField,
+    LoadMember,
     LoadTupleItem,
+    StoreMember,
     StrEqual,
     StrOrdItem,
     Truth,
@@ -2162,6 +2169,10 @@ class HoistInvariants(Pass):
 
             has_delete_field = any(isinstance(op, DeleteField) for b in body for op in b.ops)
             stored_offsets = {op.offset for b in body for op in b.ops if isinstance(op, StoreField)}
+            stored_member_ranges = [
+                (op.offset, op.offset + MEMBER_BYTE_SIZES[op.kind])
+                for b in body for op in b.ops if isinstance(op, StoreMember)
+            ]
             has_dict_mut = any(isinstance(op, _DICT_MUT_OPS) for b in body for op in b.ops)
             has_list_mut = any(isinstance(op, _LIST_MUT_OPS) for b in body for op in b.ops)
             has_set_mut = any(isinstance(op, _SET_MUT_OPS) for b in body for op in b.ops)
@@ -2365,6 +2376,31 @@ class HoistInvariants(Pass):
                                         break
 
                             skip_ops.add(ref_kill)
+                            used_nc_hoist = True
+                            changed = True
+                            continue
+
+                    if nc_ok and doms_all_be and isinstance(op, LoadMember) and not has_call_c:
+                        arg = op.args[0]
+                        m_lo = op.offset
+                        m_hi = m_lo + MEMBER_BYTE_SIZES[op.kind]
+                        lm_ok = (
+                            arg in where and where[arg] not in body and
+                            arg in guarded_types and arg not in skipped_guard_types and
+                            not any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in stored_member_ranges) and
+                            (op.state is None or is_for_iter_loop or not _feeds_loop_exit(op, body))
+                        )
+                        if lm_ok:
+                            mkey: tuple[ta.Any, ...] = ('member', arg, op.offset, op.kind)
+                            first_m = made.get(mkey)
+                            if first_m is None:
+                                if op.state is not None:
+                                    op.state = entry
+                                pre.ops.append(op)
+                                where[op] = pre
+                                made[mkey] = op
+                            else:
+                                repl[op] = first_m
                             used_nc_hoist = True
                             changed = True
                             continue

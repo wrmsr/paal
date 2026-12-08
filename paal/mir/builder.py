@@ -234,6 +234,18 @@ class FunctionBuilder:
         self._emit(Conv(d, Ty.L, 'dtosi', as_value(src)))
         return d
 
+    def exts(self, src: Value) -> Temp:
+        # IEEE single -> double (amd64 cvtss2sd, arm64 fcvt).
+        d = self.tmp()
+        self._emit(Conv(d, Ty.D, 'exts', as_value(src)))
+        return d
+
+    def truncd(self, src: Value) -> Temp:
+        # IEEE double -> single (amd64 cvtsd2ss, arm64 fcvt).
+        d = self.tmp()
+        self._emit(Conv(d, Ty.S, 'truncd', as_value(src)))
+        return d
+
     def sqrtd(self, src: Value) -> Temp:
         # IEEE double square root (amd64 sqrtsd, arm64 fsqrt).
         d = self.tmp()

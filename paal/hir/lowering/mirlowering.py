@@ -101,6 +101,7 @@ from ..ir.ops import Landing
 from ..ir.ops import Leaf
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
@@ -110,6 +111,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import Resumed
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
@@ -258,6 +260,8 @@ _CAN_LEAVE = (
     GuardType,
     GuardUnshadowed,
     LoadField,
+    LoadMember,
+    StoreMember,
     GuardFunction,
     BoolOf,
     GuardIs,

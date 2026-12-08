@@ -21,11 +21,13 @@ from ..ir.ops import GuardNoDict
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import StoreField
+from ..ir.ops import StoreMember
 from ..ir.reps import Rep
 from ..lifting.tracking import IMMUTABLE_TYPES
 from .rules import Emitter
@@ -37,6 +39,28 @@ from .rules import lowers
 
 _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
+_COMPACT_INT_LIMIT = _rt.get_long_layout()['compact_value_limit']
+
+_LOAD_MEMBER_SPEC: dict[str, tuple[Ty, str | None]] = {
+    'i8': (Ty.L, 'loadsb'),
+    'u8': (Ty.L, 'loadub'),
+    'i16': (Ty.L, 'loadsh'),
+    'u16': (Ty.L, 'loaduh'),
+    'i32': (Ty.L, 'loadsw'),
+    'u32': (Ty.L, 'loaduw'),
+    'i64': (Ty.L, None),
+    'u64': (Ty.L, None),
+    'f64': (Ty.D, None),
+}
+# (bias, unsigned_limit, store_ty, store_op) for narrow integer StoreMember range checks.
+_STORE_INT_RANGE: dict[str, tuple[int, int, Ty, str | None]] = {
+    'i8': (128, 256, Ty.W, 'storeb'),
+    'u8': (0, 256, Ty.W, 'storeb'),
+    'i16': (32768, 65536, Ty.W, 'storeh'),
+    'u16': (0, 65536, Ty.W, 'storeh'),
+    'i32': (0x80000000, 0x100000000, Ty.W, None),
+    'u32': (0, 0x100000000, Ty.W, None),
+}
 
 
 @lowers(IsTypeVersion)
@@ -93,6 +117,59 @@ def _load_getset(e: Emitter, op: LoadGetSet) -> MirValue | None:
     b.jnz_nonnull(res, ok, e.oom())
     b.block(ok)
     return b.sr_steal(res)
+
+
+@lowers(LoadMember)
+def _load_member(e: Emitter, op: LoadMember) -> MirValue | None:
+    b = e.b
+    addr = b.add(e.obj(op.args[0]), op.offset)
+    kind = op.kind
+    if kind == 'f32':
+        return b.exts(b.load(addr, ty=Ty.S))
+    if kind == 'bool':
+        raw_b = b.load(addr, ty=Ty.W, op='loadub')
+        return b.cmp('cnew', raw_b, 0, ty=Ty.W)
+
+    ty, lop = _LOAD_MEMBER_SPEC[kind]
+    val = b.load(addr, ty=ty, op=lop)
+    if kind == 'i64':
+        e.must(
+            b.cmp('cultl', b.add(val, _COMPACT_INT_LIMIT - 1), 2 * _COMPACT_INT_LIMIT - 1, ty=Ty.W),
+            check.not_none(op.state),
+        )
+    elif kind == 'u64':
+        e.must(b.cmp('cultl', val, _COMPACT_INT_LIMIT, ty=Ty.W), check.not_none(op.state))
+    return val
+
+
+@lowers(StoreMember)
+def _store_member(e: Emitter, op: StoreMember) -> MirValue | None:
+    b = e.b
+    addr = b.add(e.obj(op.args[0]), op.offset)
+    val = e.val(op.args[1])
+    kind = op.kind
+    if kind == 'bool':
+        b.store(val, addr, ty=Ty.W, op='storeb')
+        return None
+    if kind == 'f64':
+        b.store(val, addr, ty=Ty.D)
+        return None
+    if kind == 'f32':
+        b.store(b.truncd(val), addr, ty=Ty.S)
+        return None
+    if kind == 'i64':
+        b.store(val, addr, ty=Ty.L)
+        return None
+    if kind == 'u64':
+        e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+        b.store(val, addr, ty=Ty.L)
+        return None
+
+    bias, limit, sty, sop = _STORE_INT_RANGE[kind]
+    shifted = b.add(val, bias) if bias else val
+    e.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
+    b.store(val, addr, ty=sty, op=sop)
+    return None
 
 
 @lowers(LoadClass)

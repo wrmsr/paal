@@ -134,6 +134,7 @@ from ..ir.ops import IsTypeVersion
 from ..ir.ops import Leaf
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
@@ -141,6 +142,7 @@ from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import StoreField
+from ..ir.ops import StoreMember
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualRecord
@@ -975,6 +977,30 @@ def _analyze_graph(
                 cls_ref = register_obj(owner_cls)
                 add_pin(cls_ref)
                 add_val(FieldPlanCheck(cls_ref, matched_lt, 'tuple_field', 0, 0, tuple_index=op.index))
+
+            elif isinstance(op, LoadMember):
+                owner_cls = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+                if owner_cls is None or not op.attr:
+                    raise UncacheableError('load_member_unverified', f'+{op.offset} {op.kind}')
+                pm_attr = _rt.plan_member_attr(owner_cls, sys.intern(op.attr))
+                if pm_attr is None or pm_attr[1] != op.offset or pm_attr[2] != op.kind:
+                    raise UncacheableError('load_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
+                cls_ref = register_obj(owner_cls)
+                add_pin(cls_ref)
+                add_val(FieldPlanCheck(cls_ref, op.attr, 'member', op.offset, 0, member_kind=op.kind))
+
+            elif isinstance(op, StoreMember):
+                owner_cls = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+                if owner_cls is None or not op.attr:
+                    raise UncacheableError('store_member_unverified', f'+{op.offset} {op.kind}')
+                pms = _rt.plan_member_store(owner_cls, sys.intern(op.attr), op.via_object_setattr)
+                if pms is None or pms[1] != op.offset or pms[2] != op.kind:
+                    raise UncacheableError('store_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
+                cls_ref = register_obj(owner_cls)
+                add_pin(cls_ref)
+                add_val(StorePlanCheck(
+                    cls_ref, op.attr, op.via_object_setattr, True, op.offset, member_kind=op.kind,
+                ))
 
             elif isinstance(op, GuardFieldIs):
                 obj_ref = register_obj(op.obj)
@@ -2360,6 +2386,7 @@ def _audit_surviving_constants(
 _CLS: ta.Mapping[Ty, _qbe_il.Cls] = {
     Ty.W: _qbe_il.Cls.W,
     Ty.L: _qbe_il.Cls.L,
+    Ty.S: _qbe_il.Cls.S,
     Ty.D: _qbe_il.Cls.D,
 }
 _LOAD_OPS: ta.Mapping[Ty, O] = {ty: _qbe_il.MNEMONICS[f'load{ty.value}'] for ty in Ty}

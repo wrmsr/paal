@@ -565,3 +565,98 @@ def test_waves1_to_5_ops_cached_cross_process() -> None:
         assert rl['res'] == tr['res'], (rl, tr)
         assert rl['from_cache'] is True, rl
         assert rl['deopts'] == 0, rl
+
+
+def test_primitive_member_cross_process_vault_reload() -> None:
+    """
+    Cross-process vault persistence & reload for `LoadMember` (`FieldPlanCheck(plan_kind='member')`) and
+    `StoreMember` (`StorePlanCheck(member_kind=...)`, both `STORE_ATTR` and `object.__setattr__`), verifying
+    `from_cache=True`, `has_frameless=True`, and `deopts=0` in Process 2.
+    """
+
+    mod_src = textwrap.dedent("""
+        def member_kernel(zs, co, u, e, k, flag):
+            s = 0.0
+            for z in zs:
+                s += z.real * z.real + z.imag * z.imag
+            u.start = u.start + k
+            object.__setattr__(u, 'end', u.end + k)
+            e.__suppress_context__ = flag
+            return (
+                int(s * 100.0) + co.co_argcount + co.co_nlocals + (co.co_flags & 1) +
+                (u.end - u.start) + (1 if e.__suppress_context__ else 0)
+            )
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import member_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir-member-cc')
+        paal.install(engine='hir-member-cc', threshold=4, direct_entries=True)
+        try:
+            zs = [complex(i + 0.5, i + 1.25) for i in range(6)]
+            co = member_mod.member_kernel.__code__
+            rounds = 14 if phase == 'train' else 6
+            res = None
+            for idx in range(rounds):
+                u = UnicodeDecodeError('utf-8', b'abcdef', 1, 5, 'bad')
+                e = ValueError('x')
+                res = member_mod.member_kernel(zs, co, u, e, 3, (idx & 1) == 0)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            u = UnicodeDecodeError('utf-8', b'abcdef', 1, 5, 'bad')
+            e = ValueError('x')
+            res = member_mod.member_kernel(zs, co, u, e, 3, True)
+            assert u.start == 4 and u.end == 8 and e.__suppress_context__ is True
+            md = paal.get_compiled_metadata(member_mod.member_kernel.__code__) or {}
+            st = _rt.get_code_state(member_mod.member_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/member_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl

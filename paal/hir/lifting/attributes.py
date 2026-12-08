@@ -13,10 +13,19 @@ import typing as ta
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
+from ..ir.ops import MEMBER_FLOAT_KINDS
+from ..ir.ops import MEMBER_INT_KINDS
+from ..ir.ops import MEMBER_LOAD_LEAVES
+from ..ir.ops import MEMBER_STORE_LEAVES
+from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import CallGetter
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardGlobal
@@ -29,12 +38,14 @@ from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
 from ..ir.ops import LoadGetSet
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import Null
 from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
+from ..ir.ops import StoreMember
 from ..ir.ops import TypeOf
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
@@ -50,6 +61,8 @@ from .plans import plan_class_value
 from .plans import plan_delete
 from .plans import plan_field
 from .plans import plan_getset
+from .plans import plan_member
+from .plans import plan_member_store
 from .plans import plan_method
 from .plans import plan_method_behind_dict
 from .plans import plan_own_value
@@ -80,6 +93,112 @@ _SPECIAL_NAMES: tuple[str, ...] = (
     '__aexit__',
 )
 _METHOD_DESCRIPTOR_FLAG = 1 << 17  # Py_TPFLAGS_METHOD_DESCRIPTOR
+_COMPACT_LIMIT = 1 << 59
+
+
+def _member_rep(kind: str) -> Rep:
+    if kind in MEMBER_INT_KINDS:
+        return Rep.INT
+    if kind in MEMBER_FLOAT_KINDS:
+        return Rep.FLOAT
+    return Rep.BOOL
+
+
+def _member_py_type(kind: str) -> type:
+    if kind in MEMBER_INT_KINDS:
+        return int
+    if kind in MEMBER_FLOAT_KINDS:
+        return float
+    return bool
+
+
+def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
+    """Pure check: whether `entry` can be unboxed for a primitive C `PyMemberDef` store of `kind`."""
+
+    v = entry.value
+    if kind == 'bool':
+        if v.rep is Rep.BOOL:
+            return True
+        if v.rep is not Rep.REF:
+            return False
+        if isinstance(v, Const):
+            return type(v.obj) is bool
+        vt = lf.taken_for(entry, None)
+        return vt is None or vt is bool
+
+    if kind in MEMBER_INT_KINDS:
+        if v.rep in (Rep.INT, Rep.BOOL):
+            return True
+        if v.rep is not Rep.REF:
+            return False
+        if isinstance(v, Const):
+            if type(v.obj) is bool:
+                return True
+            return type(v.obj) is int and -_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT
+        vt = lf.taken_for(entry, None)
+        return vt is None or vt in (int, bool)
+
+    if kind in MEMBER_FLOAT_KINDS:
+        if v.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
+            return True
+        if v.rep is not Rep.REF:
+            return False
+        if isinstance(v, Const):
+            return type(v.obj) in (int, float, bool)
+        vt = lf.taken_for(entry, None)
+        return vt is None or vt in (int, float, bool)
+
+    return False
+
+
+def unbox_for_member(
+        lf: Lifting,
+        entry: Entry,
+        kind: str,
+        state: FrameState,
+        *,
+        profiled: type | None = None,
+) -> Value:
+    """Unbox `entry` to the exact scalar `Rep` required by `StoreMember(kind=kind)`."""
+
+    v = entry.value
+    if kind == 'bool':
+        if v.rep is Rep.BOOL:
+            return v
+        if isinstance(v, Const) and type(v.obj) is bool:
+            return lf.emit(ConstBool(value=v.obj))
+        return lf.emit(BoolOf(args=[v], state=state))
+
+    if kind in MEMBER_INT_KINDS:
+        if v.rep is Rep.INT:
+            return v
+        if v.rep is Rep.BOOL:
+            return lf.emit(BoolToInt(args=[v]))
+        if isinstance(v, Const) and type(v.obj) is bool:
+            return lf.emit(ConstInt(value=int(v.obj)))
+        vt = lf.taken_for(entry, profiled)
+        if vt is bool:
+            bv = lf.emit(BoolOf(args=[v], state=state))
+            return lf.emit(BoolToInt(args=[bv]))
+        return lf.int_of(entry, state)
+
+    if v.rep is Rep.FLOAT:
+        return v
+    if v.rep is Rep.INT:
+        return lf.float_of(entry, int, state)
+    if v.rep is Rep.BOOL:
+        iv = lf.emit(BoolToInt(args=[v]))
+        return lf.float_of(Entry(iv), int, state)
+    if isinstance(v, Const) and type(v.obj) is bool:
+        fobj = float(v.obj)
+        lf.pin(fobj)
+        return lf.emit(ConstFloat(obj=fobj))
+    vt = lf.taken_for(entry, profiled)
+    if vt is bool:
+        bv = lf.emit(BoolOf(args=[v], state=state))
+        iv = lf.emit(BoolToInt(args=[bv]))
+        return lf.float_of(Entry(iv), int, state)
+    return lf.number_val(entry, vt, state)
 
 
 def _uses_object_class(cls: type) -> bool:
@@ -677,6 +796,25 @@ class AttributeRules:
                 lf.release(instr, [owner.value])
             return True
 
+        member = plan_member(cls, name)
+        if member is not None and not method_form and null is None:
+            lf.guard_type(owner.value, cls, member.version, state)
+            got = lf.emit(LoadMember(
+                args=[owner.value],
+                offset=member.offset,
+                kind=member.kind,
+                attr=name,
+                cls=cls,
+                rep=_member_rep(member.kind),
+                type=_member_py_type(member.kind),
+                state=state if member.kind in MEMBER_LOAD_LEAVES else None,
+            ))
+            lf.pin(cls)
+            st.stack[-1] = Entry(got, owned=False)
+            if owner.owned:
+                lf.release(instr, [owner.value])
+            return True
+
         shared = plan_class_value(cls, name)
         if shared is not None:
             # a plain value the class has, which no instance has one of its own over: `self.LIMIT`, `self.Nested(...)`
@@ -1095,6 +1233,35 @@ class AttributeRules:
         name = lf.code.co_names[instr.oparg]
         plan = plan_store(cls, name)
         if plan is None:
+            mplan = plan_member_store(cls, name)
+            if mplan is not None:
+                value, owner = st.stack[-2], st.stack[-1]
+                if not can_unbox_for_member(lf, value, mplan.kind):
+                    return False
+                state = lf.frame_state(instr)
+                seen = lf.profile.operand_types(instr.offset)
+                prof_val_t = seen[0] if seen and len(seen) >= 2 else None
+                lf.guard_type(owner.value, cls, mplan.version, state)
+                raw_val = unbox_for_member(lf, value, mplan.kind, state, profiled=prof_val_t)
+                lf.emit(StoreMember(
+                    args=[owner.value, raw_val],
+                    offset=mplan.offset,
+                    kind=mplan.kind,
+                    attr=name,
+                    cls=cls,
+                    state=state if mplan.kind in MEMBER_STORE_LEAVES else None,
+                ))
+                lf.pin(cls)
+                del st.stack[-2:]
+                if body is not None:
+                    body.done = True
+                to_rel_m: list[Value | None] = [
+                    e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF
+                ]
+                if to_rel_m:
+                    lf.release(instr, to_rel_m)
+                return True
+
             setter = plan_property_setter(cls, name)
             if setter is not None and lf.can_call_out(instr):
                 if lf.splice(
@@ -1175,18 +1342,21 @@ class AttributeRules:
         lf = self._l
         st = lf.state
         name = lf.code.co_names[instr.oparg]
-        if not all(plan_store(c, name) is not None for c in classes):
+        has_field = [plan_store(c, name) is not None for c in classes]
+        has_member = [plan_member_store(c, name) is not None for c in classes]
+        if not all(f or m for f, m in zip(has_field, has_member)):
             return False
 
-        if lf.inline is None and not lf.observed:
-            value = st.stack[-2]
-            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                    value.value, (VirtualTuple, VirtualEmptyDict)):
-                st.stack[-2] = lf.as_object(value)
+        if any(has_field):
+            if lf.inline is None and not lf.observed:
+                value = st.stack[-2]
+                if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                        value.value, (VirtualTuple, VirtualEmptyDict)):
+                    st.stack[-2] = lf.as_object(value)
 
-        elif lf.inline is None and lf.observed:
-            lf.call_out()
-            owner = st.stack[-1]
+            elif lf.inline is None and lf.observed:
+                lf.call_out()
+                owner = st.stack[-1]
 
         owner_v = owner.value
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
