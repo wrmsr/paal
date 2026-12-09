@@ -96,13 +96,13 @@ class _FuncBuilder:
     def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
 
-        self.names: list[str] = []
-        self.src: list[str] = []
-        self.globals = globals
-        self.locals: dict[str, ta.Any] = {}
-        self.overwrite_errors: dict[str, bool | str] = {}
-        self.unconditional_adds: dict[str, bool] = {}
-        self.method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
+        self._names: list[str] = []
+        self._src: list[str] = []
+        self._globals = globals
+        self._locals: dict[str, ta.Any] = {}
+        self._overwrite_errors: dict[str, bool | str] = {}
+        self._unconditional_adds: dict[str, bool] = {}
+        self._method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
 
     def add_fn(
             self,
@@ -118,26 +118,26 @@ class _FuncBuilder:
             annotation_fields: ta.Sequence[str] | None = None,
     ) -> None:
         if locals is not None:
-            self.locals.update(locals)
+            self._locals.update(locals)
 
         # Keep track if this method is allowed to be overwritten if it already exists in the class. The error is
         # method-specific, so keep it with the name. We'll use this when we generate all of the functions in the
         # add_fns_to_class call. overwrite_error is either True, in which case we'll raise an error, or it's a string,
         # in which case we'll raise an error and append this string.
         if overwrite_error:
-            self.overwrite_errors[name] = overwrite_error
+            self._overwrite_errors[name] = overwrite_error
 
         # Should this function always overwrite anything that's already in the class?  The default is to not overwrite a
         # function that already exists.
         if unconditional_add:
-            self.unconditional_adds[name] = True
+            self._unconditional_adds[name] = True
 
-        if self.names:
-            self.src.append('')
-        self.names.append(name)
+        if self._names:
+            self._src.append('')
+        self._names.append(name)
 
         if annotation_fields is not None:
-            self.method_annotations[name] = (annotation_fields, return_type)
+            self._method_annotations[name] = (annotation_fields, return_type)
 
         if len(params) < 2:
             proto_lines = [f'    def {name}({", ".join(params)}):']
@@ -149,7 +149,7 @@ class _FuncBuilder:
             ]
 
         # Compute the text of the entire function, add it to the text we're generating.
-        self.src.append('\n'.join([
+        self._src.append('\n'.join([
             *([f'    {decorator}'] if decorator else []),
             *proto_lines,
             *body,
@@ -157,23 +157,23 @@ class _FuncBuilder:
 
     def add_fns_to_class(self, cls: type) -> None:
         # The locals they use.
-        if not self.locals:
+        if not self._locals:
             proto_lines = ['def __create_fn__():']
         else:
             proto_lines = [
                 'def __create_fn__(',
-                *[f'    {n},' for n in self.locals],
+                *[f'    {n},' for n in self._locals],
                 '):',
             ]
 
         # The names of all of the functions, used for the return value of the outer function.  Need to handle the
         # 0-tuple specially.
-        if not self.names:
+        if not self._names:
             return_lines = ['    return ()']
         else:
             return_lines = [
                 '    return (',
-                *[f'        {n},' for n in self.names],
+                *[f'        {n},' for n in self._names],
                 '    )',
             ]
 
@@ -190,34 +190,34 @@ class _FuncBuilder:
 
         txt = '\n'.join([
             *proto_lines,
-            *self.src,
-            *([''] if self.src else []),
+            *self._src,
+            *([''] if self._src else []),
             *return_lines,
         ])
 
         ns: dict[str, ta.Any] = {}
-        exec(txt, self.globals, ns)
-        fns = ns['__create_fn__'](**self.locals)
+        exec(txt, self._globals, ns)
+        fns = ns['__create_fn__'](**self._locals)
 
         # Now that we've generated the functions, assign them into cls.
-        for name, fn in zip(self.names, fns):
+        for name, fn in zip(self._names, fns):
             fn.__qualname__ = f'{cls.__qualname__}.{fn.__name__}'
 
             try:
-                annotation_fields, return_type = self.method_annotations[name]
+                annotation_fields, return_type = self._method_annotations[name]
             except KeyError:
                 pass
             else:
                 annotate_fn = _make_annotate_function(cls, name, annotation_fields, return_type)
                 fn.__annotate__ = annotate_fn
 
-            if self.unconditional_adds.get(name, False):
+            if self._unconditional_adds.get(name, False):
                 setattr(cls, name, fn)
             else:
                 already_exists = _set_new_attribute(cls, name, fn)
 
                 # See if it's an error to overwrite this particular function.
-                if already_exists and (msg_extra := self.overwrite_errors.get(name)):
+                if already_exists and (msg_extra := self._overwrite_errors.get(name)):
                     error_msg = f'Cannot overwrite attribute {fn.__name__} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
@@ -801,7 +801,7 @@ class _ClassProcessor:
         setattr(cls, _FIELDS, fields_by_name)
 
         ##
-        # Funcs
+        # Aspects
 
         func_builder = self._func_builder()
 
