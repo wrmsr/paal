@@ -1,85 +1,4 @@
 # ruff: noqa: SLF001 I001
-import abc
-import annotationlib
-import builtins
-import dataclasses as _dc
-import inspect
-import itertools
-import reprlib
-import sys
-import types
-import typing as ta
-
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    FrozenInstanceError,
-    _HAS_DEFAULT_FACTORY_CLASS,  # noqa
-    _HAS_DEFAULT_FACTORY,  # noqa
-
-    MISSING,
-
-    KW_ONLY,
-
-    _EMPTY_METADATA,  # noqa
-
-    _FIELD_BASE,  # noqa
-    _FIELD,  # noqa
-    _FIELD_CLASSVAR,  # noqa
-    _FIELD_INITVAR,  # noqa
-
-    _FIELDS,  # noqa
-    _PARAMS,  # noqa
-    _POST_INIT_NAME,  # noqa
-
-    _ATOMIC_TYPES,  # noqa
-
-    _ANY_MARKER,  # noqa
-
-    InitVar,
-    _DataclassParams,  # noqa
-
-    Field,
-    field,
-
-    _fields_in_init_order,  # noqa
-    _make_annotate_function,  # noqa
-    _is_kw_only,  # noqa
-    _get_type_from_annotation,  # noqa
-    _get_field,  # noqa
-    _set_new_attribute,  # noqa
-    _hash_set_none,  # noqa
-    _hash_add,  # noqa
-    _hash_exception,  # noqa
-    _hash_action,  # noqa
-    _auto_docstring,  # noqa
-    _add_slots,  # noqa
-    _get_slots,  # noqa
-    _dataclass_getstate,  # noqa
-    _dataclass_setstate,  # noqa
-    _update_func_cell_for__class__,  # noqa
-
-    fields,
-    _is_dataclass_instance,  # noqa
-    is_dataclass,
-    asdict,
-    astuple,
-
-    make_dataclass,
-
-    # Overwritten
-    replace,
-    dataclass,
-)
-
-from . import check
-from .cached import cached_nullary
-
-
-T = ta.TypeVar('T')
-
-
-####
-
-
 # https://github.com/python/cpython/blob/b703b2c5e704341d61e367b9b940b77ed11dded0/Lib/dataclasses.py
 #
 # PYTHON SOFTWARE FOUNDATION LICENSE VERSION 2
@@ -116,6 +35,60 @@ T = ta.TypeVar('T')
 #
 # 8. By copying, installing or otherwise using Python, Licensee agrees to be bound by the terms and conditions of this
 # License Agreement.
+import abc
+import annotationlib
+import dataclasses as _dc
+import reprlib
+import sys
+import typing as ta
+
+from dataclasses import (  # type: ignore[attr-defined]  # noqa
+    FrozenInstanceError,
+    _HAS_DEFAULT_FACTORY,  # noqa
+
+    MISSING,
+
+    KW_ONLY,
+
+    _FIELD,  # noqa
+    _FIELD_CLASSVAR,  # noqa
+    _FIELD_INITVAR,  # noqa
+
+    _FIELDS,  # noqa
+    _PARAMS,  # noqa
+    _POST_INIT_NAME,  # noqa
+
+    InitVar,
+    _DataclassParams,  # noqa
+
+    Field,
+    field,
+
+    _fields_in_init_order,  # noqa
+    _make_annotate_function,  # noqa
+    _is_kw_only,  # noqa
+    _get_type_from_annotation,  # noqa
+    _get_field,  # noqa
+    _set_new_attribute,  # noqa
+    _hash_set_none,  # noqa
+    _hash_add,  # noqa
+    _hash_exception,  # noqa
+    _hash_action,  # noqa
+    _auto_docstring,  # noqa
+    _add_slots,  # noqa
+)
+
+from ..cached import cached_nullary
+from .extras import _EXTRAS_ATTR
+from .extras import _EXTRAS_CLASS_KEYS
+from .fields_ import _FIELD_NAMES_ATTR
+from .fields_ import _build_field_names
+from .structs import _make_struct_class
+from .structs import _plan_paal_struct
+from .misc import replace
+
+
+##
 
 
 class _FuncBuilder:
@@ -714,22 +687,22 @@ class _ClassProcessor:
     ##
     # Process
 
-    def _paal_class_options(self) -> tuple[bool, bool | ta.Literal['auto'] | None]:
-        raw = self._cls.__dict__.get(_PAAL_ATTR)
+    def _extra_class_options(self) -> tuple[bool, bool | ta.Literal['auto'] | None]:
+        raw = self._cls.__dict__.get(_EXTRAS_ATTR)
         if raw is None:
             return (False, None)
         if not isinstance(raw, ta.Mapping):
-            raise TypeError(f'{self._cls.__name__}: {_PAAL_ATTR} must be a mapping')
-        unknown = set(raw) - _PAAL_CLASS_KEYS
+            raise TypeError(f'{self._cls.__name__}: {_EXTRAS_ATTR} must be a mapping')
+        unknown = set(raw) - _EXTRAS_CLASS_KEYS
         if unknown:
-            raise TypeError(f'{self._cls.__name__}: unknown {_PAAL_ATTR} class option(s): {sorted(unknown)}')
+            raise TypeError(f'{self._cls.__name__}: unknown {_EXTRAS_ATTR} class option(s): {sorted(unknown)}')
         opt_no_gc = raw.get('no_gc', False)
         if type(opt_no_gc) is not bool:
-            raise TypeError(f'{self._cls.__name__}: {_PAAL_ATTR}["no_gc"] must be a bool, got {opt_no_gc!r}')
+            raise TypeError(f'{self._cls.__name__}: {_EXTRAS_ATTR}["no_gc"] must be a bool, got {opt_no_gc!r}')
         opt_unboxed = raw.get('unboxed', None)
         if opt_unboxed is not None and type(opt_unboxed) is not bool and opt_unboxed != 'auto':
             raise TypeError(
-                f'{self._cls.__name__}: {_PAAL_ATTR}["unboxed"] must be bool or "auto", got {opt_unboxed!r}',
+                f'{self._cls.__name__}: {_EXTRAS_ATTR}["unboxed"] must be bool or "auto", got {opt_unboxed!r}',
             )
         return (opt_no_gc, opt_unboxed)
 
@@ -742,7 +715,7 @@ class _ClassProcessor:
         if self._params.weakref_slot and not self._params.slots:
             raise TypeError('weakref_slot is True but slots is False')
 
-        opt_no_gc, opt_unboxed = self._paal_class_options()
+        opt_no_gc, opt_unboxed = self._extra_class_options()
         if opt_no_gc and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: no_gc requires slots=True')
         if opt_unboxed in (True, 'auto') and not self._params.slots:
@@ -819,7 +792,7 @@ class _ClassProcessor:
         ##
         # Postprocessing
 
-        _set_new_attribute(cls, '__replace__', _replace)
+        _set_new_attribute(cls, '__replace__', replace)
 
         if not getattr(cls, '__doc__'):
             # Create a class doc-string lazily via descriptor protocol.
@@ -830,19 +803,20 @@ class _ClassProcessor:
             match_args = tuple(f.name for f in self.fields_in_init_order().std_init_fields)
             _set_new_attribute(cls, '__match_args__', match_args)
 
-        setattr(cls, _FIELD_NAMES, _build_field_names(cls))
+        setattr(cls, _FIELD_NAMES_ATTR, _build_field_names(cls))
 
         # Rebuild class if necessary.
         ret_cls = self._cls
 
         if self._params.slots:
-            opt_no_gc, opt_unboxed = self._paal_class_options()
+            opt_no_gc, opt_unboxed = self._extra_class_options()
             struct_plan = _plan_paal_struct(
                 ret_cls,
                 self.fields_by_name(),
                 no_gc=opt_no_gc,
                 unboxed=opt_unboxed,
             )
+
             if struct_plan is not None:
                 ret_cls = _make_struct_class(
                     ret_cls,
@@ -851,6 +825,7 @@ class _ClassProcessor:
                     struct_plan,
                     no_gc=opt_no_gc,
                 )
+
             else:
                 ret_cls = _add_slots(
                     ret_cls,
@@ -868,7 +843,7 @@ class _ClassProcessor:
         return self._process_class()
 
 
-def _dataclass(
+def dataclass(
         cls=None,
         /,
         *,
@@ -919,564 +894,3 @@ def _dataclass(
 
     # We're called as @dataclass without parens.
     return wrap(cls)
-
-
-globals()['dataclass'] = _dataclass
-
-
-####
-
-
-def fields_by_name(class_or_instance: ta.Any) -> ta.Mapping[str, Field]:
-    try:
-        return getattr(class_or_instance, _FIELDS)
-    except AttributeError:
-        raise TypeError('must be called with a dataclass type or instance') from None
-
-
-##
-# Field modifiers
-
-
-class field_modifier:  # noqa
-    def __init__(self, fn: ta.Callable[[Field], Field]) -> None:
-        super().__init__()
-
-        self.fn = fn
-
-    def __ror__(self, other: T) -> T:
-        return self(other)
-
-    def __call__(self, f: T) -> T:
-        return check.isinstance(self.fn(check.isinstance(f, Field)), Field)  # type: ignore
-
-
-##
-# Extensions
-
-
-_PAAL_ATTR = '__paal__'
-_PAAL_CLASS_KEYS = frozenset({'no_gc', 'unboxed'})
-_PAAL_FIELD_KEYS = frozenset({'unboxed'})
-
-UnboxedType: ta.TypeAlias = ta.Literal[
-    'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64',
-    'f32', 'f64',
-    'bool',
-]
-
-UNBOXED_TYPES: frozenset[str] = frozenset({
-    'i8', 'u8', 'i16', 'u16', 'i32', 'u32', 'i64', 'u64',
-    'f32', 'f64',
-    'bool',
-})
-
-_MEMBER_ALIGNS: ta.Mapping[str, int] = {
-    'obj': 8,
-    'i64': 8,
-    'u64': 8,
-    'f64': 8,
-    'i32': 4,
-    'u32': 4,
-    'f32': 4,
-    'i16': 2,
-    'u16': 2,
-    'i8': 1,
-    'u8': 1,
-    'bool': 1,
-}
-
-_AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
-    'bool': 'bool',
-    'int': 'i64',
-    'float': 'f64',
-}
-
-
-class PaalClassOptions(ta.TypedDict, total=False):
-    no_gc: bool
-    unboxed: bool | ta.Literal['auto']
-
-
-class PaalFieldOptions(ta.TypedDict, total=False):
-    unboxed: UnboxedType | ta.Literal[False]
-
-
-def no_gc(v: bool = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _PAAL_ATTR, {
-            **cls.__dict__.get(_PAAL_ATTR, {}),
-            'no_gc': v,
-        })
-        return cls
-    return inner
-
-
-def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _PAAL_ATTR, {
-            **cls.__dict__.get(_PAAL_ATTR, {}),
-            'unboxed': v,
-        })
-        return cls
-    return inner
-
-
-def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
-    if uty is not False and uty not in UNBOXED_TYPES:
-        raise ValueError(f'unknown unboxed type: {uty!r}')
-
-    @field_modifier
-    def inner(f: Field) -> Field:
-        f.metadata = types.MappingProxyType({
-            **f.metadata,
-            _PAAL_ATTR: {
-                **f.metadata.get(_PAAL_ATTR, {}),
-                'unboxed': uty,
-            },
-        })
-        return f
-    return inner
-
-
-def _infer_auto_unboxed(cls: type, f: Field) -> str:
-    ann = f.type
-    if ann is bool:
-        return 'bool'
-    if ann is int:
-        return 'i64'
-    if ann is float:
-        return 'f64'
-    if isinstance(ann, str):
-        s = ann.strip()
-        if (inferred := _AUTO_UNBOXED_BY_NAME.get(s)) is not None:
-            mod = sys.modules.get(cls.__module__)
-            if mod is None or s not in mod.__dict__ or mod.__dict__[s] is getattr(builtins, s):
-                return inferred
-    return 'obj'
-
-
-def _field_unboxed_option(cls: type, f: Field) -> str | bool | None:
-    raw = f.metadata.get(_PAAL_ATTR)
-    if raw is None:
-        return None
-    if not isinstance(raw, ta.Mapping):
-        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_PAAL_ATTR!r}] must be a mapping')
-    unknown = set(raw) - _PAAL_FIELD_KEYS
-    if unknown:
-        raise TypeError(f'{cls.__name__}.{f.name}: unknown {_PAAL_ATTR} field option(s): {sorted(unknown)}')
-    val = raw.get('unboxed', None)
-    if val is None or val is False:
-        return val
-    if isinstance(val, str) and val in UNBOXED_TYPES:
-        return val
-    raise TypeError(f'{cls.__name__}.{f.name}: invalid unboxed field type {val!r}')
-
-
-def _plan_paal_struct(
-        cls: type,
-        defined_fields: ta.Mapping[str, Field],
-        *,
-        no_gc: bool,
-        unboxed: bool | ta.Literal['auto'] | None,
-) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]] | None:
-    field_names = tuple(f.name for f in fields(cls))
-    inherited_slots = set(
-        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
-    )
-    own_names = tuple(n for n in field_names if n not in inherited_slots)
-
-    own_specs: list[tuple[str, str]] = []
-    has_unboxed = False
-    for name in own_names:
-        f = defined_fields[name]
-        f_opt = _field_unboxed_option(cls, f)
-        if unboxed is False or f_opt is False:
-            kind = 'obj'
-        elif isinstance(f_opt, str):
-            kind = f_opt
-        elif unboxed == 'auto':
-            kind = _infer_auto_unboxed(cls, f)
-        else:
-            kind = 'obj'
-        if kind != 'obj':
-            has_unboxed = True
-        own_specs.append((name, kind))
-
-    if not no_gc and not has_unboxed:
-        return None
-
-    # Pack fields stably by descending natural alignment (8 -> 4 -> 2 -> 1) to eliminate padding waste while keeping
-    # layout 100% deterministic across processes for Vault reload.
-    packed_specs = tuple(sorted(own_specs, key=lambda kv: _MEMBER_ALIGNS[kv[1]], reverse=True))
-    return (own_names, packed_specs)
-
-
-def _make_struct_class(
-        cls: type,
-        is_frozen: bool,
-        weakref_slot: bool,
-        plan: tuple[tuple[str, ...], tuple[tuple[str, str], ...]],
-        *,
-        no_gc: bool,
-) -> type:
-    from .. import _rt  # noqa: PLC0415
-
-    if '__slots__' in cls.__dict__:
-        raise TypeError(f'{cls.__name__} already specifies __slots__')
-
-    own_names, packed_specs = plan
-    inherited_slots = set(
-        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
-    )
-    add_weakref = weakref_slot and '__weakref__' not in inherited_slots
-
-    cls_dict = dict(cls.__dict__)
-    for field_name in tuple(f.name for f in fields(cls)):
-        cls_dict.pop(field_name, None)
-    cls_dict.pop('__dict__', None)
-    cls_dict.pop('__weakref__', None)
-    cls_dict.pop('__slots__', None)
-
-    module = cls_dict.pop('__module__', None)
-    qualname = cls.__qualname__
-    spec_name = f'{module}.{cls.__name__}' if isinstance(module, str) and module else cls.__name__
-
-    newcls = _rt.make_struct_type(
-        spec_name,
-        cls.__bases__,
-        type(cls),
-        packed_specs,
-        no_gc=no_gc,
-        weakref=add_weakref,
-    )
-
-    if module is not None:
-        newcls.__module__ = module
-    if qualname is not None:
-        newcls.__qualname__ = qualname
-
-    setattr(newcls, '__slots__', (*own_names, *(('__weakref__',) if add_weakref else ())))
-
-    for k, v in cls_dict.items():
-        setattr(newcls, k, v)
-        if k != '__doc__' and (set_name := getattr(type(v), '__set_name__', None)) is not None:
-            set_name(v, newcls, k)
-
-    if is_frozen:
-        if '__getstate__' not in cls_dict:
-            setattr(newcls, '__getstate__', _dataclass_getstate)
-        if '__setstate__' not in cls_dict:
-            setattr(newcls, '__setstate__', _dataclass_setstate)
-
-    for member in newcls.__dict__.values():
-        if isinstance(member, (classmethod, staticmethod)):
-            member = member.__func__
-        if not isinstance(member, type) and hasattr(member, '__wrapped__'):
-            member = inspect.unwrap(member)
-        if isinstance(member, types.FunctionType):
-            if _update_func_cell_for__class__(member, cls, newcls):
-                break
-        elif isinstance(member, property):
-            if (
-                    _update_func_cell_for__class__(member.fget, cls, newcls) or
-                    _update_func_cell_for__class__(member.fset, cls, newcls) or
-                    _update_func_cell_for__class__(member.fdel, cls, newcls)
-            ):
-                break
-
-    newcls_ann = annotationlib.get_annotations(newcls, format=annotationlib.Format.FORWARDREF)
-    for f in getattr(newcls, _FIELDS).values():
-        try:
-            ann = newcls_ann[f.name]
-        except KeyError:
-            pass
-        else:
-            f.type = ann
-
-    init = getattr(newcls, '__init__', None)
-    if (init_annotate := getattr(init, '__annotate__', None)) is not None:
-        if getattr(init_annotate, '__generated_by_dataclasses__', False):
-            _update_func_cell_for__class__(init_annotate, cls, newcls)
-
-    return newcls
-
-
-##
-# `dataclasses.fields` and `dataclasses.replace` without their per-call work (each walks and checks every Field object,
-# in Python): the field names of a class are worked out once.
-
-
-class _FieldNames(ta.NamedTuple):
-    init: tuple[str, ...]  # the fields `__init__` takes
-    no_init: frozenset[str]  # the fields it does not (init=False)
-    all: tuple[str, ...]  # both, in order
-
-
-def _build_field_names(cls: type) -> _FieldNames:
-    init: list[str] = []
-    no_init: list[str] = []
-    all_names: list[str] = []
-
-    for f in cls.__dataclass_fields__.values():  # type: ignore[attr-defined]
-        kind = f._field_type  # noqa: SLF001
-        if kind is _FIELD_CLASSVAR:
-            continue
-        (init if f.init else no_init).append(f.name)
-        all_names.append(f.name)
-
-    return _FieldNames(
-        init=tuple(init),
-        no_init=frozenset(no_init),
-        all=tuple(all_names),
-    )
-
-
-_FIELD_NAMES = '__paal_dataclass_field_names__'
-
-
-def _field_names(cls: type) -> _FieldNames:
-    try:
-        return getattr(cls, _FIELD_NAMES)
-    except AttributeError:
-        return _build_field_names(cls)
-
-
-def field_names(cls: type) -> tuple[str, ...]:
-    """The names of a dataclass's fields, in order (`dataclasses.fields`, less the Field objects)."""
-
-    return _field_names(cls).all
-
-
-def _replace(obj: T, /, **changes: ta.Any) -> T:
-    """`dataclasses.replace`: a new object of the same class, the named fields changed."""
-
-    if not _is_dataclass_instance(obj):
-        raise TypeError('replace() should be called on dataclass instances')
-
-    cls = type(obj)
-    fns = _field_names(cls)
-    if fns.no_init:
-        for name in changes:
-            if name in fns.no_init:
-                raise TypeError(f'field {name} is declared with init=False, it cannot be specified with replace()')
-    for name in fns.init:
-        if name not in changes:
-            f = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]
-            if f._field_type is _FIELD_INITVAR and f.default is MISSING:
-                raise TypeError(f'InitVar {name!r} must be specified with replace()')
-            changes[name] = getattr(obj, name)
-    return cls(**changes)
-
-
-def replace_(obj: T, /, **changes: ta.Any) -> T:
-    """Just `replace` but bypassing static checks for `obj` being a dataclass."""
-
-    return _replace(obj, **changes)
-
-
-globals()['replace'] = _replace
-
-
-##
-
-
-def shallow_astuple(o: ta.Any) -> tuple[ta.Any, ...]:
-    return tuple(getattr(o, f.name) for f in fields(o))
-
-
-def shallow_asdict(o: ta.Any) -> dict[str, ta.Any]:
-    return {f.name: getattr(o, f.name) for f in fields(o)}
-
-
-##
-
-
-def is_immediate_dataclass(cls: type) -> bool:
-    if not isinstance(cls, type):
-        raise TypeError(cls)
-    return _FIELDS in cls.__dict__
-
-
-##
-
-
-def _install_dataclass_fn(cls: type, fn: ta.Any, fn_name: str | None = None) -> None:
-    if fn_name is None:
-        fn_name = str(fn.__name__)
-    setattr(cls, fn_name, fn)
-    fn.__qualname__ = f'{cls.__qualname__}.{fn_name}'
-
-
-##
-
-
-def install_cache_hash(
-        *,
-        cached_hash_attr: str = '__dataclass_hash__',
-) -> ta.Callable[[type[T]], type[T]]:
-    def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and is_dataclass(cls)):
-            raise TypeError(cls)
-
-        # dict lookup, not attribute - an eq=True/frozen=False dataclass sets __hash__ to None in the class dict, which
-        # is just as unusable here as an absent or inherited one.
-        if (
-                (real_hash := cls.__dict__.get('__hash__')) is None or
-                real_hash is object.__hash__
-        ):
-            raise TypeError(cls)
-
-        def cached_hash(self) -> int:
-            try:
-                return object.__getattribute__(self, cached_hash_attr)
-            except AttributeError:
-                object.__setattr__(self, cached_hash_attr, h := real_hash(self))
-            return h
-
-        _install_dataclass_fn(cls, cached_hash, '__hash__')
-
-        return cls
-
-    return inner
-
-
-##
-
-
-def maybe_post_init(sup: ta.Any) -> bool:
-    if not isinstance(sup, super):
-        raise TypeError(sup)
-    try:
-        fn = sup.__post_init__  # type: ignore
-    except AttributeError:
-        return False
-    fn()
-    return True
-
-
-##
-
-
-def dataclass_repr(
-        obj: ta.Any,
-        *,
-        terse: bool = False,
-        filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, Field, ta.Any], bool],
-            ta.Literal['omit_none', 'omit_falsey'],
-            None,
-        ] = None,
-) -> str:
-    if filter == 'omit_none':
-        filter = lambda o, f, v: v is not None  # noqa
-    elif filter == 'omit_falsey':
-        filter = lambda o, f, v: bool(v)  # noqa
-
-    lst: list[str] = [
-        f'{obj.__class__.__qualname__}(',
-    ]
-
-    i = 0
-    for f in fields(obj):
-        if not f.repr:
-            continue
-
-        v = getattr(obj, f.name)
-
-        if filter is not None and not filter(obj, f, v):
-            continue
-
-        if i:
-            lst.append(', ')
-        i += 1
-
-        if not terse:
-            lst.append(f.name)
-            lst.append('=')
-
-        lst.append(repr(v))
-
-    lst.append(')')
-
-    return ''.join(lst)
-
-
-def dataclass_repr_omit_none(obj: ta.Any) -> str:
-    return dataclass_repr(obj, filter='omit_none')
-
-
-def dataclass_repr_omit_falsey(obj: ta.Any) -> str:
-    return dataclass_repr(obj, filter='omit_falsey')
-
-
-def install_repr(
-        *,
-        terse: bool = False,
-        filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, Field, ta.Any], bool],
-            ta.Literal['omit_none', 'omit_falsey'],
-            None,
-        ] = None,
-) -> ta.Callable[[type[T]], type[T]]:
-    def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and is_dataclass(cls)):
-            raise TypeError(cls)
-
-        def repr_impl(self) -> str:
-            return dataclass_repr(
-                self,
-                terse=terse,
-                filter=filter,
-            )
-
-        _install_dataclass_fn(cls, repr_impl, '__repr__')
-
-        return cls
-
-    return inner
-
-
-##
-
-
-def dataclass_descriptor_method(*bind_attrs: str, bind_owner: bool = False) -> ta.Callable:
-    if not bind_attrs:
-        def __get__(self, instance, owner=None):  # noqa
-            return self
-
-    elif bind_owner:
-        def __get__(self, instance, owner=None):  # noqa
-            # Guaranteed to return a new instance even with no attrs
-            return replace(self, **{
-                a: v.__get__(instance, owner) if (v := getattr(self, a)) is not None else None
-                for a in bind_attrs
-            })
-
-    else:
-        def __get__(self, instance, owner=None):  # noqa
-            if instance is None:
-                return self
-
-            # Guaranteed to return a new instance even with no attrs
-            return replace(self, **{
-                a: v.__get__(instance, owner) if (v := getattr(self, a)) is not None else None
-                for a in bind_attrs
-            })
-
-    return __get__
-
-
-##
-
-
-class DataclassFieldRequiredError(Exception):
-    pass
-
-
-def dataclass_field_required(name: str) -> ta.Callable[[], ta.Any]:
-    def inner() -> ta.NoReturn:
-        raise DataclassFieldRequiredError(name)
-    return inner

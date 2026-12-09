@@ -462,7 +462,20 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
     return None
 
 
-_IMMUTABLE_LEN_KINDS = frozenset({tuple, str, bytes, frozenset, frozendict})
+_IMMUTABLE_LEN_KINDS = frozenset({
+    tuple,
+    str,
+    bytes,
+    frozenset,
+    frozendict,
+})
+
+
+class _EntryFacts(ta.NamedTuple):
+    non_null: set[Value]
+    mm_types: dict[Value, type]
+    tuple_lens: dict[Value, int]
+    guarded_types: dict[Value, tuple[type, int]]
 
 
 def _entry_facts(
@@ -470,7 +483,7 @@ def _entry_facts(
         idom: dict[Block, Block | None],
         block: Block,
         deleted_locals: ta.AbstractSet[int] = frozenset(),
-) -> tuple[set[Value], dict[Value, type], dict[Value, int], dict[Value, tuple[type, int]]]:
+) -> _EntryFacts:
     """
     Facts proven at the end of `block` along its dominator chain:
     - `non_null`: values guaranteed non-null
@@ -546,7 +559,12 @@ def _entry_facts(
         if b is not block and not isinstance(b.term, (Jump, Branch, Return, Leave)):
             guarded_types.clear()
 
-    return non_null, imm_types, tuple_lens, guarded_types
+    return _EntryFacts(
+        non_null,
+        imm_types,
+        tuple_lens,
+        guarded_types,
+    )
 
 
 def _build_use_counts(order: list[Block]) -> tuple[dict[Value, int], dict[Value, int]]:

@@ -4,7 +4,7 @@ import unittest
 
 import pytest
 
-from .. import dataclasses as dc
+from ... import dataclasses as dc
 
 
 ##
@@ -311,7 +311,7 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
     import enum  # noqa: PLC0415
     import gc  # noqa: PLC0415
 
-    from ... import _rt  # noqa: PLC0415
+    from .... import _rt  # noqa: PLC0415
 
     class _Code(enum.IntEnum):
         A = 1
@@ -320,7 +320,7 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
     # Source-of-truth raw __paal__ dicts work identically without importing decorators.
     @dc.dataclass(frozen=True, slots=True)
     class RawAll:
-        __paal__: ta.ClassVar[dc.PaalClassOptions] = {'no_gc': True, 'unboxed': True}
+        __paal__: ta.ClassVar[dc.ExtraClassOptions] = {'no_gc': True, 'unboxed': True}
 
         i8: int = dc.field(metadata={'__paal__': {'unboxed': 'i8'}, 'keep': 123})
         u8: int = dc.field() | dc.unboxed_as('u8')
@@ -411,11 +411,11 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     import pickle  # noqa: PLC0415
     import weakref  # noqa: PLC0415
 
-    from ...asm.amd64.registers import Amd64Registers  # noqa: PLC0415
-    from ...bytecode.decoding import HandlerInfo  # noqa: PLC0415
-    from ...mir import nodes as mir  # noqa: PLC0415
-    from ...qbe import il  # noqa: PLC0415
-    from ...qbe import types as qbe_types  # noqa: PLC0415
+    from ....asm.amd64.registers import Amd64Registers  # noqa: PLC0415
+    from ....bytecode.decoding import HandlerInfo  # noqa: PLC0415
+    from ....mir import nodes as mir  # noqa: PLC0415
+    from ....qbe import il  # noqa: PLC0415
+    from ....qbe import types as qbe_types  # noqa: PLC0415
 
     # Pickling, copy, deepcopy, FrozenInstanceError, hash, replace.
     pf = _PicklableNoGcFrozen(42, 1.5, True, 'tag')
@@ -426,7 +426,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     assert hash(pf) == hash(_PicklableNoGcFrozen(42, 1.5, True, 'tag'))
     assert dc.replace(pf, x=99) == _PicklableNoGcFrozen(99, 1.5, True, 'tag')
     with pytest.raises(dc.FrozenInstanceError):
-        pf.x = 1  # type: ignore[misc]
+        pf.x = 1  # type: ignore[misc]  # noqa
 
     pm = _PicklableNoGcMutable(7, 2.25, 'mut')
     assert not gc.is_tracked(pm)
@@ -538,8 +538,8 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
     import gc  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
-    from ..abstract import Abstract  # noqa: PLC0415
-    from ..abstract import AbstractTypeError  # noqa: PLC0415
+    from ...abstract import Abstract  # noqa: PLC0415
+    from ...abstract import AbstractTypeError  # noqa: PLC0415
 
     # Nested no_gc dataclass preserves outer qualname.
     class Outer:
