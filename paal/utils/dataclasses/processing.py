@@ -79,8 +79,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .extras import _EXTRAS_ATTR
-from .extras import _EXTRAS_CLASS_KEYS
+from .extras import extra_class_options
+from .extras import ExtraClassOptions
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .structs import _make_struct_class
@@ -834,33 +834,9 @@ class _ClassProcessor:
     ##
     # Process
 
-    class _ExtraClassOptions(ta.NamedTuple):
-        opt_no_gc: bool
-        opt_unboxed: bool | ta.Literal['auto'] | None
-
     @cached_nullary
-    def _extra_class_options(self) -> _ExtraClassOptions:
-        raw = self._cls.__dict__.get(_EXTRAS_ATTR)
-        if raw is None:
-            return _ClassProcessor._ExtraClassOptions(False, None)
-        if not isinstance(raw, ta.Mapping):
-            raise TypeError(f'{self._cls.__name__}: {_EXTRAS_ATTR} must be a mapping')
-
-        unknown = set(raw) - _EXTRAS_CLASS_KEYS
-        if unknown:
-            raise TypeError(f'{self._cls.__name__}: unknown {_EXTRAS_ATTR} class option(s): {sorted(unknown)}')
-
-        opt_no_gc = raw.get('no_gc', False)
-        if type(opt_no_gc) is not bool:
-            raise TypeError(f'{self._cls.__name__}: {_EXTRAS_ATTR}["no_gc"] must be a bool, got {opt_no_gc!r}')
-
-        opt_unboxed = raw.get('unboxed', None)
-        if opt_unboxed is not None and type(opt_unboxed) is not bool and opt_unboxed != 'auto':
-            raise TypeError(
-                f'{self._cls.__name__}: {_EXTRAS_ATTR}["unboxed"] must be bool or "auto", got {opt_unboxed!r}',
-            )
-
-        return _ClassProcessor._ExtraClassOptions(opt_no_gc, opt_unboxed)
+    def extra_class_options(self) -> ExtraClassOptions:
+        return extra_class_options(self._cls)
 
     def _check_params(self) -> None:
         # If we're generating ordering methods, we must be generating the eq methods.
@@ -871,10 +847,10 @@ class _ClassProcessor:
         if self._params.weakref_slot and not self._params.slots:
             raise TypeError('weakref_slot is True but slots is False')
 
-        opt_no_gc, opt_unboxed = self._extra_class_options()
-        if opt_no_gc and not self._params.slots:
+        eco = self.extra_class_options()
+        if eco.no_gc and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: no_gc requires slots=True')
-        if opt_unboxed in (True, 'auto') and not self._params.slots:
+        if eco.unboxed in (True, 'auto') and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: unboxed requires slots=True')
 
     def _check_frozen(self) -> None:
@@ -965,12 +941,12 @@ class _ClassProcessor:
         ret_cls = self._cls
 
         if self._params.slots:
-            opt_no_gc, opt_unboxed = self._extra_class_options()
+            eco = self.extra_class_options()
             struct_plan = _plan_paal_struct(
                 ret_cls,
                 self.fields_by_name(),
-                no_gc=opt_no_gc,
-                unboxed=opt_unboxed,
+                no_gc=eco.no_gc or False,
+                unboxed=eco.unboxed,
             )
 
             if struct_plan is not None:
@@ -979,7 +955,7 @@ class _ClassProcessor:
                     self._params.frozen,
                     self._params.weakref_slot,
                     struct_plan,
-                    no_gc=opt_no_gc,
+                    no_gc=eco.no_gc or False,
                 )
 
             else:
