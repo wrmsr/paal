@@ -111,7 +111,7 @@ class _FuncBuilder:
         super().__init__()
 
         self._names: list[str] = []
-        self._fns: list[tuple[str, ta.Callable[[], _FuncSrc]]] = []
+        self._fns: list[tuple[str, _FuncSrc | ta.Callable[[], _FuncSrc]]] = []
         self._globals = globals
         self._locals: dict[str, ta.Any] = {}
         self._overwrite_errors: dict[str, bool | str] = {}
@@ -121,7 +121,7 @@ class _FuncBuilder:
     def add_fn(
             self,
             name: str,
-            src: ta.Callable[[], _FuncSrc],
+            src: _FuncSrc | ta.Callable[[], _FuncSrc],
             *,
             locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
             return_type: ta.Any = MISSING,
@@ -175,8 +175,9 @@ class _FuncBuilder:
                 '):',
             ])
 
-        for i, (name, src_gen) in enumerate(self._fns):
-            fn_src = src_gen()
+        for i, (name, fn_src) in enumerate(self._fns):
+            if not isinstance(fn_src, _FuncSrc):
+                fn_src = fn_src()
 
             if i:
                 src.append('')
