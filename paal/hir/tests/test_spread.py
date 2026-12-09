@@ -8,6 +8,8 @@ import typing as ta
 
 import pytest
 
+from ... import get_code_state
+from ... import get_compiled_metadata
 from ...testing import wait_jit_idle
 from ..testing import check
 from ..testing import drive
@@ -107,3 +109,21 @@ def test_keywords_that_are_always_given_stop_being_wagered_on() -> None:
         graph = graph_of(fresh)
     # (the site named by the storm is lifted as itself: the dict is made, as the interpreter makes it)
     assert 'GuardEmptyDict' not in graph and 'BUILD_MAP' in graph, graph
+
+
+def test_keywords_seen_in_tier1_skip_guard_empty_dict_from_the_start() -> None:
+    fresh = _fresh(passed_on)
+    with hir_session():
+        # Warm exclusively with non-empty **kwargs so Tier 1's EmptyDicts probe records non-empty.
+        for _ in range(40):
+            assert fresh(named, 1, k=2) == ((1,), [('k', 2)])
+            if (get_compiled_metadata(fresh) or {}).get('kind') == 'hir':
+                break
+            assert wait_jit_idle()
+        assert (get_compiled_metadata(fresh) or {}).get('kind') == 'hir'
+        graph = graph_of(fresh)
+        assert 'GuardEmptyDict' not in graph and 'DICT_MERGE' in graph, graph
+        before = get_code_state(fresh)['deopts']
+        for _ in range(100):
+            assert fresh(named, 1, k=2) == ((1,), [('k', 2)])
+        assert get_code_state(fresh)['deopts'] == before

@@ -69,6 +69,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("fresh"),
         const_cast<char *>("hookless"),
         const_cast<char *>("monitoring_disable"),
+        const_cast<char *>("storm_window_ns"),
         nullptr,
     };
     unsigned long long threshold = 10;
@@ -76,16 +77,18 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     int fresh = 0;
     int hookless = 0;
     PyObject *monitoring_disable = nullptr;
+    long long storm_window_ns = PAAL_DEOPT_WINDOW_DEFAULT_NS;
     if (!PyArg_ParseTupleAndKeywords(
             args,
             kwargs,
-            "|KpppO:install",
+            "|KpppOL:install",
             kwlist,
             &threshold,
             &call_stats,
             &fresh,
             &hookless,
-            &monitoring_disable)) {
+            &monitoring_disable,
+            &storm_window_ns)) {
         return nullptr;
     }
     if (threshold == 0) {
@@ -123,6 +126,8 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     state->interp = interp;
     state->previous_eval_frame = current;
     state->threshold = static_cast<uint64_t>(threshold);
+    _Py_atomic_store_uint64_relaxed(&state->effective_threshold, state->threshold);
+    _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
     state->call_stats = call_stats;
     state->hookless = hookless;
     Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : nullptr);
@@ -647,6 +652,12 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
     code_state->saved_frameless = nullptr;
     _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+    _Py_atomic_store_uint64_relaxed(
+        &code_state->deopt_window_base, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+    _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
+    _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
+    code_state->detached_for_storm = 0;
     _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_cs_refresh_fast(code_state);
     Py_RETURN_NONE;
@@ -951,6 +962,12 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
     code_state->saved_frameless = nullptr;
     _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+    _Py_atomic_store_uint64_relaxed(
+        &code_state->deopt_window_base, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+    _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
+    _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
+    code_state->detached_for_storm = 0;
     _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_cs_refresh_fast(code_state);
     Py_RETURN_NONE;
@@ -1056,12 +1073,23 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
     code_state->run_under_monitoring = run_under_monitoring;
     // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
+    bool was_storm_detached =
+        (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr && code_state->detached_for_storm != 0);
     _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
     code_state->saved_direct = nullptr;
     code_state->saved_frameless = nullptr;
+    code_state->detached_for_storm = 0;
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
-    _Py_atomic_store_uint64_relaxed(
-        &code_state->deopts_at_attach, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+    uint64_t cur_deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
+    _Py_atomic_store_uint64_relaxed(&code_state->deopts_at_attach, cur_deopts);
+    _Py_atomic_store_uint64_relaxed(&code_state->deopt_window_base, cur_deopts);
+    _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
+    if (was_storm_detached) {
+        uint32_t sr = _Py_atomic_load_uint32_relaxed(&code_state->storm_recompiles);
+        if (sr < 16) {
+            _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, sr + 1);
+        }
+    }
     _Py_atomic_store_ptr_release(
         &code_state->active_dep_valid,
         reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(dep_valid_addr)));
@@ -1680,6 +1708,8 @@ paal_rt_exec(PyObject *module)
     state->tier_up_queue = PaalCodeQueue{};
     state->tier_up_streak = 0;
     state->threshold = 10;
+    state->effective_threshold = 10;
+    state->storm_window_ns = PAAL_DEOPT_WINDOW_DEFAULT_NS;
     state->call_stats = 0;
     state->code_memory_type = nullptr;
     state->raw_words_type = nullptr;

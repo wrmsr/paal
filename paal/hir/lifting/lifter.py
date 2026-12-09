@@ -161,6 +161,7 @@ from ..ir.values import Phi
 from ..ir.values import Value
 from ..profiling.kinds.branches import Branches
 from ..profiling.kinds.callees import Callees
+from ..profiling.kinds.empty_dicts import EmptyDicts
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
 from ..profiling.profile import Profile
@@ -344,7 +345,7 @@ _INTERPRETED = frozenset({
     'CLEANUP_THROW',
 })
 
-_COLD_BRANCH_MIN = 8
+_COLD_BRANCH_MIN = 16
 _COLD_HARMFUL_OPS = frozenset({
     'CALL',
     'CALL_KW',
@@ -3428,6 +3429,9 @@ class Lifter(Lifting):
                 return False
             varkw_idx = self._code.co_argcount + self._code.co_kwonlyargcount + bool(self._code.co_flags & _CO_VARARGS)
             if load.oparg != varkw_idx:
+                return False
+            seen_kw = self._profile.read(EmptyDicts, merge.offset)
+            if seen_kw is not None and (seen_kw & 2):
                 return False
 
         self._load_fast(load.oparg, borrow=True, instr=instr)

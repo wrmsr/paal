@@ -247,7 +247,8 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
             }
             else if (status == PAAL_CODE_COUNTING) {
                 uint64_t n = paal_cs_bump(&code_state->counter);
-                if (n >= state->threshold && paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+                if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                        paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
                     enqueue_first = true;
                 }
             }
@@ -317,7 +318,7 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     }
     else if (status == PAAL_CODE_COUNTING) {
         uint64_t n = paal_cs_bump(&code_state->counter);
-        if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
+        if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
                 paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
             paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
         }
@@ -418,7 +419,7 @@ paal_rt_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ss
     int status = paal_cs_status(code_state);
     if (status == PAAL_CODE_COUNTING) {
         uint64_t n = paal_cs_bump(&code_state->counter);
-        if (n >= _Py_atomic_load_uint64_relaxed(&state->threshold) &&
+        if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
                 paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
             paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
         }

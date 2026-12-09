@@ -27,7 +27,11 @@
 // does not leave - at the CALL, where `caller`'s instr_ptr is: PAAL_DEOPT_STORM of them and the code is made again,
 // the engine's policy naming the CALL, which is then a call.
 void
-paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
+paal_hir_note_resume(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    PaalCodeState *callee_state,
+    uint32_t callee_offset)
 {
     PyCodeObject *caller_code = _PyFrame_GetCode(caller);
     PaalRtState *state = nullptr;
@@ -38,6 +42,10 @@ paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
     uint32_t offset = static_cast<uint32_t>(
         (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT));
     paal_rt_note_deopt(tstate, state, caller_state, caller_code, caller, offset);
+    if (callee_state != nullptr && callee_state != caller_state &&
+            callee_state->code != nullptr && paal_cs_status(callee_state) == PAAL_CODE_READY) {
+        paal_rt_note_deopt(tstate, state, callee_state, callee_state->code, nullptr, callee_offset);
+    }
 }
 
 

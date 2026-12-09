@@ -268,3 +268,128 @@ def pick(x, k):
             assert pick(bad, k) == k + 1
             assert pick(good, k) == 10 + k
         assert get_code_state(pick)['deopts'] == before
+
+
+def test_pure_c_join_on_generator_skips_blind_list_tuple_guard() -> None:
+    src = """
+def join_gen(sep, xs):
+    return sep.join(str(x) for x in xs)
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_pure_c'}
+    exec(compile(src, '<hir-storms-pure-c>', 'exec'), ns)  # noqa: S102
+    join_gen = ns['join_gen']
+
+    with hir_session():
+        drive(join_gen, [(',', [1, 2, 3])])
+        before = get_code_state(join_gen)['deopts']
+        for _ in range(100):
+            assert join_gen(',', [1, 2, 3]) == '1,2,3'
+        assert get_code_state(join_gen)['deopts'] == before
+        assert (get_compiled_metadata(join_gen) or {}).get('storms', 0) == 0
+
+
+def test_spliced_callee_attr_miss_upgrades_callee_and_keeps_splice() -> None:
+    src = """
+class P:
+    def __init__(self, x):
+        self.seen = 0
+        self.x = x
+
+
+class Q:
+    def __init__(self, x):
+        self.seen = 0
+        self.pad = 1
+        self.x = x
+
+
+def read_x(o):
+    o.seen = 1
+    return o.x
+
+
+def outer(o):
+    return read_x(o) + 1
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_spliced_miss'}
+    exec(compile(src, '<hir-storms-spliced-miss>', 'exec'), ns)  # noqa: S102
+    cls_p, cls_q, read_x, outer = ns['P'], ns['Q'], ns['read_x'], ns['outer']
+    p, q = cls_p(10), cls_q(20)
+
+    with hir_session():
+        drive(read_x, [(p,)])
+        drive(outer, [(p,)])
+        assert ' in read_x@' in graph_of(outer)
+
+        # Calling `outer(q)` misses inside the spliced body of `read_x` after `o.seen = 1` (`callee.done == True`).
+        # Cold miss recording updates `read_x`'s ProfileStore, `paal_hir_note_resume` notifies `read_x`, `read_x`
+        # upgrades to a 2-way PIC and wakes `outer` via `_splicers`, keeping `read_x` spliced with zero despec.
+        for _ in range(20):
+            for _ in range(40):
+                assert outer(q) == 21
+                assert outer(p) == 11
+            assert wait_jit_idle()
+            cmd = dict(get_compiled_metadata(read_x) or {})
+            omd = dict(get_compiled_metadata(outer) or {})
+            if cmd.get('splice_rev', 0) > 0 and omd.get('callee_splice_rev', {}).get(read_x.__code__, 0) > 0:
+                break
+
+        omd = dict(get_compiled_metadata(outer) or {})
+        assert omd.get('kind') == 'hir' and not omd.get('despecialized'), omd
+        assert ' in read_x@' in graph_of(outer)
+        before_outer = get_code_state(outer)['deopts']
+        before_callee = get_code_state(read_x)['deopts']
+        for _ in range(100):
+            assert outer(p) == 11
+            assert outer(q) == 21
+        assert get_code_state(outer)['deopts'] == before_outer
+        assert get_code_state(read_x)['deopts'] == before_callee
+
+
+def test_dynamic_callee_miss_upgrades_to_poly_pic_via_miss_store() -> None:
+    src = """
+def f1(x):
+    return x + 1
+
+
+def f2(x):
+    return x + 2
+
+
+def f3(x):
+    return x + 3
+
+
+def dispatch(fn, x):
+    return fn(x)
+"""
+    ns: dict = {'__name__': 'paal_hir_storms_callee_pic'}
+    exec(compile(src, '<hir-storms-callee-pic>', 'exec'), ns)  # noqa: S102
+    f1, f2, f3, dispatch = ns['f1'], ns['f2'], ns['f3'], ns['dispatch']
+
+    with hir_session():
+        drive(f1, [(10,)])
+        drive(f2, [(10,)])
+        drive(dispatch, [(f1, 10)])
+        assert 'GuardIs' in graph_of(dispatch)
+
+        md: dict = {}
+        for _ in range(20):
+            for _ in range(40):
+                assert dispatch(f2, 10) == 12
+                assert dispatch(f1, 10) == 11
+            assert wait_jit_idle()
+            md = dict(get_compiled_metadata(dispatch) or {})
+            if md.get('instant_reprofiles', 0) >= 1:
+                break
+
+        assert md.get('kind') == 'hir', md
+        assert md.get('instant_reprofiles', 0) >= 1 and md.get('reprofiles', 0) == 0, md
+        assert not md.get('despecialized'), md
+        # Upgraded to `_call_poly_profiled`: zero deopts for f1, f2, AND a 3rd unseen callable f3.
+        before = get_code_state(dispatch)['deopts']
+        for _ in range(100):
+            assert dispatch(f1, 10) == 11
+            assert dispatch(f2, 10) == 12
+            assert dispatch(f3, 10) == 13
+        assert get_code_state(dispatch)['deopts'] == before

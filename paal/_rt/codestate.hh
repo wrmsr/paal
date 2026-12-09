@@ -17,6 +17,9 @@
 // missing - a cold-path inline body whose "cold" path is the common one - is dropped by that recompile. The runtime
 // compiles at most once for it; a storm from anything else costs nothing further.
 #define PAAL_DEOPT_STORM 64
+#define PAAL_DEOPT_WINDOW_DEFAULT_NS 5000000000LL    // 5 seconds
+#define PAAL_DEOPT_COOLDOWN_NS       30000000000LL   // 30 seconds
+#define PAAL_BACKPRESSURE_QUEUE_SOFT 64
 
 
 // _PyCodeObjectExtra (Objects/codeobject.c, private there): co_extra's holder. Transcribed for the pinned build.
@@ -121,7 +124,7 @@ PaalCodeState *
 paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code);
 
 void
-paal_cs_detach_for_recompile_locked(PaalCodeState *cs);
+paal_cs_detach_for_recompile_locked(PaalCodeState *cs, bool for_storm = false);
 
 void
 paal_cs_restore_detached_locked(PaalCodeState *cs);
@@ -133,13 +136,19 @@ const char *
 paal_rt_code_status_name(PaalCodeStatus status);
 
 static inline bool
-paal_rt_is_deopt_storm(uint64_t delta)
+paal_rt_is_deopt_storm(uint64_t delta, uint32_t backoff_shift = 0)
 {
-    return delta != 0 && (
-        (delta % PAAL_DEOPT_STORM == 0) ||
+    if (delta == 0) {
+        return false;
+    }
+    if (backoff_shift > 0) {
+        uint64_t stride = static_cast<uint64_t>(PAAL_DEOPT_STORM) << backoff_shift;
+        return (delta % stride) == 0;
+    }
+    return (delta % PAAL_DEOPT_STORM == 0) ||
         delta == 24 ||
         delta == (PAAL_DEOPT_STORM / 2) ||
-        delta == (PAAL_DEOPT_STORM * 3 / 4));
+        delta == (PAAL_DEOPT_STORM * 3 / 4);
 }
 
 // Lock-free access to the code-state fields the hook reads (see PaalCodeState in rt.hh).
@@ -214,7 +223,8 @@ paal_rt_enqueue_claimed(
     _PyInterpreterFrame *frame,
     bool requeue_if_in_flight = false,
     bool detach_entry = false,
-    void *expected_entry = nullptr);
+    void *expected_entry = nullptr,
+    bool for_storm = false);
 
 void
 paal_rt_note_deopt(

@@ -220,7 +220,7 @@ def test_ll_builtins_and_virtual_record_cached_cross_process() -> None:
         paal.install(engine='hir-ll-cc', threshold=4, direct_entries=True, call_stats=True)
         try:
             xs = [4, 1, 5, 2, 3]
-            rounds = 16 if phase == 'train' else 6
+            rounds = 24 if phase == 'train' else 6
             res = None
             for _ in range(rounds):
                 res = ll_mod.use_ll_builtins(xs, 'Hello')

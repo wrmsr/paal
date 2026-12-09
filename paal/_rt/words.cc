@@ -727,7 +727,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
         Py_RETURN_FALSE;
     }
     int pid = probe_name_to_id(pname, plen, false);
-    if (pid != 0 && pid != 1) {  // only 'receivers' (0) and 'operand_types' (1)
+    if (pid != 0 && pid != 1 && pid != 2) {  // 'receivers' (0), 'operand_types' (1), 'callees' (2)
         Py_RETURN_FALSE;
     }
 
@@ -841,6 +841,75 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
             } else {
                 cur[i] = 1;
             }
+        }
+    } else if (pid == 2 && mn == 7) {  // 'callees': [0]=mono, [1]=func, [2]=arg0_cls, [3..6]=poly
+        auto add_poly = [](uint64_t dst_arr[16], uint64_t entry) {
+            if (entry == 0) {
+                return;
+            }
+            if (entry == 1) {
+                dst_arr[6] = 1;
+                return;
+            }
+            for (uint32_t i = 3; i < 7; i++) {
+                if (dst_arr[i] == entry) {
+                    return;
+                }
+                if (dst_arr[i] == 0) {
+                    dst_arr[i] = entry;
+                    return;
+                }
+                if (dst_arr[i] == 1) {
+                    return;
+                }
+            }
+            dst_arr[6] = 1;
+        };
+        if (missed[0] != 0) {
+            if (cur[0] == 0) {
+                cur[0] = missed[0];
+                cur[1] = missed[1];
+                for (uint32_t i = 3; i < 7; i++) {
+                    cur[i] = missed[i];
+                }
+            } else if (cur[0] == missed[0] && cur[0] != 1) {
+                if (missed[1] != 0 && cur[1] != missed[1]) {
+                    if (cur[1] == 0) {
+                        cur[1] = missed[1];
+                    } else if (cur[1] != 1) {
+                        cur[1] = 1;
+                    }
+                }
+            } else {
+                if (cur[0] != 1) {
+                    uint64_t prev_kind = cur[0] & 6ULL;
+                    uint64_t prev_fn = cur[1];
+                    if (prev_fn > 1 && (prev_kind == 0 || prev_kind == 2)) {
+                        add_poly(cur, prev_fn | prev_kind);
+                    } else {
+                        cur[6] = 1;
+                    }
+                    cur[0] = 1;
+                }
+                if (missed[0] == 1) {
+                    for (uint32_t i = 3; i < 7; i++) {
+                        if (missed[i] != 0) {
+                            add_poly(cur, missed[i]);
+                        }
+                    }
+                } else {
+                    uint64_t mkind = missed[0] & 6ULL;
+                    uint64_t mfn = missed[1];
+                    if (mfn > 1 && (mkind == 0 || mkind == 2)) {
+                        add_poly(cur, mfn | mkind);
+                    } else {
+                        cur[6] = 1;
+                    }
+                }
+            }
+        }
+        if (missed[2] != 0 && cur[2] != 1 && missed[2] != cur[2]) {
+            cur[2] = (cur[2] == 0) ? missed[2] : 1;
         }
     } else {
         Py_RETURN_FALSE;

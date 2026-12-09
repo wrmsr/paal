@@ -51,7 +51,7 @@ FIRST = Tier(
     speculates=False,
     hints=True,
     records=None,
-    promote_after=8,
+    promote_after=16,
     then='optimizing',
 )
 

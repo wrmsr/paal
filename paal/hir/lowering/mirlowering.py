@@ -321,6 +321,7 @@ class Lowerer(Emitter):
             coro_start: Block | None = None,
             fast: bool = False,
             miss_store: ProfileStore | None = None,
+            callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None,
             check_abort: ta.Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
@@ -328,6 +329,8 @@ class Lowerer(Emitter):
         self._arch = arch if arch is not None else get_native_target().arch
         self._fast = fast
         self._miss_store = miss_store
+        self._callee_stores = callee_stores
+        self._pinned_callee_stores: set[int] = set()
         self._check_abort = check_abort
         self._is_small = False
         self._is_compact = False
@@ -396,7 +399,7 @@ class Lowerer(Emitter):
         self._pad_specs: list[_Pad] = []
         self._vti_err_tramps: list[tuple[str, tuple[VirtualTupleIter, ...], str]] = []
         self._fl_err_tramps: list[tuple[str, DecodedInstr, FrameState]] = []
-        self._miss_tramps: list[tuple[str, tuple[tuple[str, int], ...], MirValue, str]] = []
+        self._miss_tramps: list[tuple[str, tuple[tuple[str, int, MirValue, int | None], ...], str]] = []
         self._homes: dict[Phi, Temp] = {}
         self._viter_idx: dict[VirtualSeqIter | VirtualTupleIter | VirtualEnumIter, Temp] = {}
         self._viter_end: dict[VirtualSeqIter, Temp] = {}
@@ -2047,28 +2050,79 @@ class Lowerer(Emitter):
         self._b.jnz(flag, ok, self._leave(state))
         self._b.block(ok)
 
-    def _miss_targets(self, state: FrameState, arg: Value) -> tuple[tuple[str, int], ...]:
-        store = self._miss_store
-        if store is None or state.callee is not None or self._force_leave is not None:
+    def _miss_targets(
+            self,
+            state: FrameState,
+            arg: Value,
+            obj: MirValue,
+    ) -> tuple[tuple[str, int, MirValue, int | None], ...]:
+        if self._force_leave is not None:
             return ()
-        opname = state.instr.opinfo.name
-        stack = state.stack
+        pin_store: ProfileStore | None = None
+        if state.callee is not None:
+            cf = state.callee
+            target_code = cf.func.__code__
+            store = self._callee_stores.get(target_code) if self._callee_stores is not None else None
+            if store is None:
+                return ()
+            pin_store = store
+            instr = cf.instr
+            stack = cf.stack
+        else:
+            store = self._miss_store
+            if store is None:
+                return ()
+            target_code = self._code
+            instr = state.instr
+            stack = state.stack
+
+        def _slot_addr(pname: str, off: int, count: int) -> int:
+            if pin_store is not None:
+                # Read-only lookup on a spliced callee's existing `miss_store` slot: never mutates another
+                # function's `ProfileStore` dict (thread-safe across compile workers and scratch-heap-safe) and
+                # never writes single outliers directly into the callee's live `ProfileStore`.
+                addr, cur_count = store.address_and_count(pname, off)
+                return addr if addr != 0 and cur_count >= count else 0
+            return store.words(pname, off, count)
+
+        opname = instr.opinfo.name
+        out: tuple[tuple[str, int, MirValue, int | None], ...] = ()
         if opname in _RECEIVER_MISS_OPS:
             if stack and stack[-1].value is arg:
-                addr = store.words('receivers', state.instr.offset, 6)
-                return (('paal_profile_owner', addr),)
+                addr = _slot_addr('receivers', instr.offset, 6)
+                if addr != 0:
+                    out = (('paal_profile_owner', addr, obj, None),)
 
-            return ()
+        elif opname in ('CALL', 'CALL_KW'):
+            window = instr.oparg + (3 if opname == 'CALL_KW' else 2)
+            if len(stack) >= window:
+                callee_val = stack[len(stack) - window].value
+                rec_obj: MirValue | None = None
+                if callee_val is arg:
+                    rec_obj = obj
+                elif isinstance(arg, LoadField) and arg.args and arg.args[0] is callee_val and callee_val in self._t:
+                    rec_obj = self._obj(callee_val)
+                if rec_obj is not None:
+                    addr = _slot_addr('callees', instr.offset, 7)
+                    if addr != 0:
+                        has_nested = any(isinstance(nc, types.CodeType) for nc in target_code.co_consts)
+                        caller_code_addr = id(target_code) if has_nested else 0
+                        out = (('paal_profile_callee_ex', addr, rec_obj, caller_code_addr),)
 
-        arity = _OPERAND_MISS_ARITY.get(opname)
-        if arity is not None and len(stack) >= arity:
-            base = len(stack) - arity
-            slots = [slot for slot in range(arity) if stack[base + slot].value is arg]
-            if slots:
-                addr = store.words('operand_types', state.instr.offset, arity)
-                return tuple(('paal_profile_seen_operand', addr + slot * 8) for slot in slots)
+        else:
+            arity = _OPERAND_MISS_ARITY.get(opname)
+            if arity is not None and len(stack) >= arity:
+                base = len(stack) - arity
+                slots = [slot for slot in range(arity) if stack[base + slot].value is arg]
+                if slots:
+                    addr = _slot_addr('operand_types', instr.offset, arity)
+                    if addr != 0:
+                        out = tuple(('paal_profile_seen_operand', addr + slot * 8, obj, None) for slot in slots)
 
-        return ()
+        if out and pin_store is not None and id(pin_store) not in self._pinned_callee_stores:
+            self._pinned_callee_stores.add(id(pin_store))
+            self._graph.pins.append(pin_store)
+        return out
 
     def _miss_leave(self, state: FrameState, arg: Value, obj: MirValue, miss: str) -> str:
         """
@@ -2076,11 +2130,11 @@ class Lowerer(Emitter):
         before jumping to `miss` (zero hot-path instructions added).
         """
 
-        targets = self._miss_targets(state, arg)
+        targets = self._miss_targets(state, arg, obj)
         if not targets:
             return miss
         label = self._cont(cold=True)
-        self._miss_tramps.append((label, targets, obj, miss))
+        self._miss_tramps.append((label, targets, miss))
         return label
 
     def _must_recording(self, flag: MirValue, arg: Value, obj: MirValue, state: FrameState) -> None:
@@ -3770,10 +3824,13 @@ class Lowerer(Emitter):
             b.block(tramp, cold=True)
             self.emit_frameless_throw(fl_instr, fl_state)
 
-        for tramp, targets_list, obj_val, base_miss in self._miss_tramps:
+        for tramp, targets_list, base_miss in self._miss_tramps:
             b.block(tramp, cold=True)
-            for helper_name, word_addr in targets_list:
-                b.call(self.helper(helper_name), [(Ty.L, b.copy(word_addr)), (Ty.L, obj_val)], ty=None)
+            for helper_name, word_addr, obj_val, extra_word in targets_list:
+                cargs: list[tuple[Ty, MirValue]] = [(Ty.L, b.copy(word_addr)), (Ty.L, obj_val)]
+                if extra_word is not None:
+                    cargs.append((Ty.L, b.copy(extra_word) if extra_word else MirConst(0)))
+                b.call(self.helper(helper_name), cargs, ty=None)
             b.jmp(base_miss)
 
         if self._oom is not None:

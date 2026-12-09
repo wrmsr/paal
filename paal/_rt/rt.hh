@@ -96,6 +96,11 @@ typedef struct PaalCodeState {
     uint64_t *active_dep_valid; // &PaalDepBlock::valid for the active compile (kept alive by metadata/retired_metadata)
     uint64_t deopts_at_attach;  // deopts snapshot when active entry was attached (for delta storm & queue priority)
     uint64_t detached_calls;    // calls observed while temporarily detached awaiting recompile (for queue priority)
+    int64_t deopt_window_start_ns;  // monotonic ns at start of active rate-aware storm window (0 = unset)
+    uint64_t deopt_window_base;     // deopts count at start of active rate-aware storm window
+    int64_t last_storm_ns;          // monotonic ns of last storm trigger (resets storm_recompiles after cooldown)
+    uint32_t storm_recompiles;      // consecutive storm-triggered recompiles within cooldown (drives backoff)
+    uint32_t detached_for_storm;    // non-zero if current detachment was triggered by a storm (not DepSet invalidation)
 } PaalCodeState;
 
 
@@ -109,6 +114,8 @@ typedef struct PaalRtState {
     PaalCodeQueue tier_up_queue;
     int tier_up_streak;
     uint64_t threshold;
+    uint64_t effective_threshold;  // dynamic queue-backpressure threshold (== threshold while compile_queue <= 64)
+    int64_t storm_window_ns;       // max ns window for PAAL_DEOPT_STORM deopts to count as a storm (default 5s)
     int call_stats;
     PyTypeObject *code_memory_type;
     PyTypeObject *raw_words_type;
@@ -209,7 +216,11 @@ paal_hir_send_ended(
     PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_state, PyObject *result, PyObject **out);
 
 void
-paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller);
+paal_hir_note_resume(
+    PyThreadState *tstate,
+    _PyInterpreterFrame *caller,
+    PaalCodeState *callee_state,
+    uint32_t callee_offset);
 
 _PyInterpreterFrame *
 paal_hir_push_callee(

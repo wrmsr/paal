@@ -640,7 +640,11 @@ class CalleeResumer:
                 if not outermost.quiet:
                     # (counted as a leave of this code is, at the call - until the engine has held the count against
                     # the site's executions and kept the splice: docs/81)
-                    b.call(lo.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
+                    b.call(
+                        lo.helper('paal_hir_note_resume'),
+                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, MirConst(0)), (Ty.W, MirConst(0))],
+                        ty=None,
+                    )
 
                 if call.opinfo.name == 'CALL':
                     result = check.not_none(b.call(
@@ -810,7 +814,17 @@ class CalleeResumer:
             else:
                 lo.set_sp(base)
                 if not outermost.quiet:
-                    b.call(lo.helper('paal_hir_note_resume'), [(Ty.L, tstate), (Ty.L, frame)], ty=None)
+                    callee_sa = _rt.code_state_addr(callee.func.__code__)
+                    b.call(
+                        lo.helper('paal_hir_note_resume'),
+                        [
+                            (Ty.L, tstate),
+                            (Ty.L, frame),
+                            (Ty.L, b.copy(callee_sa) if callee_sa else MirConst(0)),
+                            (Ty.W, MirConst(callee.instr.offset)),
+                        ],
+                        ty=None,
+                    )
                 prev: MirValue = frame
                 callee_temps: list[MirValue] = []
                 for idx, cf in enumerate(chain):

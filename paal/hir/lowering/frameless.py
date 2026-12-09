@@ -69,6 +69,9 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictPop
 from ..ir.ops import Generic
+from ..ir.ops import IsInstance
+from ..ir.ops import IsInstanceKnown
+from ..ir.ops import IsSubclass
 from ..ir.ops import Leaf
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
@@ -403,6 +406,12 @@ def is_frameless_op_allowed(
             return True
         if op.kind in ('tuple1', 'list1') and len(op.args) >= 3 and op.args[2].type in (tuple, list):
             return True
+        return False
+    if isinstance(op, IsSubclass):
+        return False
+    if isinstance(op, (IsInstance, IsInstanceKnown)) and op.abc_cached:
+        # Frameless cannot invoke `paal_isinstance` to populate paal's process-wide `ABC_YES`/`ABC_NO` cache, so a
+        # cold ABC cache (vault reload, fresh type, or `ABC.register()`) would otherwise deopt 100% of calls forever.
         return False
     if isinstance(op, CallC) and not op.pure:
         return False

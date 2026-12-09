@@ -111,7 +111,10 @@ from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
+from ..profiling.kinds.callees import Callee
 from ..profiling.kinds.callees import Callees
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.operand_types import Seen
 from .attributes import can_unbox_for_member
 from .attributes import unbox_for_member
 from .builtins import TRUTHS
@@ -600,6 +603,7 @@ def _pure_c_info(
         *,
         arg_vals: tuple[Value, ...] = (),
         allow_guards: bool = True,
+        observed_args: tuple[Seen | None, ...] = (),
 ) -> tuple[bool, type | None, tuple[tuple[int, tuple[type, ...]], ...]] | None:
     """
     If calling `obj` (a `CTarget`) with arguments of exact types `arg_types` is strictly proven to execute pure C
@@ -618,6 +622,16 @@ def _pure_c_info(
             if t in allowed:
                 continue
             if t is None and allow_guards:
+                obs = observed_args[idx] if idx < len(observed_args) else None
+                if obs is not None:
+                    if obs.types == 1 and obs.cls is not None and obs.cls not in allowed:
+                        return None
+                    if obs.types >= 2:
+                        if obs.number:
+                            if not (int in allowed and float in allowed):
+                                return None
+                        elif len(allowed) == 1:
+                            return None
                 guards.append((idx, allowed))
             else:
                 return None
@@ -2362,7 +2376,10 @@ class CallRules:
             arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
             arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
             arg_vals = tuple(e.value for e in arg_entries)
-            info = _pure_c_info(callee.obj, arg_types, arg_vals=arg_vals, allow_guards=speculate)
+            obs_args = self._observed_call_args(instr.offset, nargs) if speculate and nargs else ()
+            info = _pure_c_info(
+                callee.obj, arg_types, arg_vals=arg_vals, allow_guards=speculate, observed_args=obs_args,
+            )
             if info is not None:
                 mutates, ret_type, arg_guards = info
                 base_idx = len(st.stack) - n_in
@@ -2419,7 +2436,8 @@ class CallRules:
                     arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
                     arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
                     arg_vals = tuple(e.value for e in arg_entries)
-                    info = _pure_c_info(bdescr, arg_types, arg_vals=arg_vals, allow_guards=True)
+                    obs_args = self._observed_call_args(instr.offset, nargs, cal=cal) if nargs else ()
+                    info = _pure_c_info(bdescr, arg_types, arg_vals=arg_vals, allow_guards=True, observed_args=obs_args)
                     if info is not None:
                         mutates, ret_type, arg_guards = info
                         base_idx = len(st.stack) - n_in
@@ -2735,6 +2753,27 @@ class CallRules:
             lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
+
+    def _observed_call_args(
+            self,
+            offset: int,
+            nargs: int,
+            *,
+            cal: Callee | None = None,
+    ) -> tuple[Seen | None, ...]:
+        """Recorded argument types for a CALL site from OperandTypes (1..2 args) / Callees.arg0_cls (1..3 args)."""
+
+        lf = self._l
+        if nargs in (1, 2):
+            seen_ops = lf.profile.read(OperandTypes, offset)
+            if seen_ops is not None:
+                return seen_ops
+        if nargs in (1, 2, 3):
+            if cal is None:
+                cal = lf.profile.read(Callees, offset)
+            if cal is not None and cal.arg0_cls is not None:
+                return (Seen(1, cal.arg0_cls),)
+        return ()
 
     @staticmethod
     def _has_self(receiver: Value) -> bool | None:

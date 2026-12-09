@@ -1466,6 +1466,21 @@ def _analyze_graph(
 
                         addr_map.setdefault(base + idx_val * 8, HelperSlot(intr.table, addend=idx_val * 8))
 
+        # Also register spliced callee frames carried solely by a `Leave` / `ForIter` terminator (e.g. cold-branch
+        # `Leave` inside a pure spliced callee calling `paal_hir_note_resume` with `callee_sa`).
+        if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
+            for cf in blk.term.state.callee.chain():
+                fref = register_obj(cf.func)
+                add_pin(fref)
+                cf_code = cf.func.__code__
+                cref = register_obj(cf_code)
+                add_pin(cref)
+                c_state = _rt.code_state_addr(cf_code)
+                if c_state:
+                    addr_map.setdefault(c_state, CodeStateSlot(cref))
+                for nm in cf_code.co_names:
+                    register_obj(nm)
+
     # Prepend `InlineKeysPreseed` records for every inline-values class whose `_ht_cached_keys` layout is checked,
     # so cold-boot `preload_modules` can pre-seed plain (non-dataclass) classes and trailing method-assigned attributes
     # in exact compile-time order before `FieldPlanCheck` / `StorePlanCheck` / `DeletePlanCheck` / `UnshadowedCheck`.

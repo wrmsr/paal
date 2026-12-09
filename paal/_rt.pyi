@@ -100,6 +100,7 @@ def install(
     fresh: bool = False,
     hookless: bool = False,
     monitoring_disable: object = None,
+    storm_window_ns: int = ...,
 ) -> None: ...
 
 

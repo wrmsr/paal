@@ -489,44 +489,41 @@ def test_spliced_callee_despecialized_propagates_to_caller() -> None:
     from ... import api
     from ...testing import wait_jit_idle
 
-    @_fresh
-    def f1(x: int) -> int:
-        return x + 1
+    class HasLen:
+        def __len__(self) -> int:
+            return 3
 
     @_fresh
-    def f2(x: int) -> int:
-        return x + 2
+    def inner_len(x: ta.Any) -> int:
+        return len(x) + 1
 
     @_fresh
-    def inner_call(fn: ta.Callable[[int], int], x: int) -> int:
-        return fn(x)
-
-    @_fresh
-    def outer_call(fn: ta.Callable[[int], int], x: int) -> int:
-        return inner_call(fn, x) * 2
+    def outer_len(x: ta.Any) -> int:
+        return inner_len(x) * 2
 
     with hir_session(direct_entries=True):
-        drive(f1, [(1,)])
-        drive(inner_call, [(f1, 1)])
-        drive(outer_call, [(f1, 1)])
-        assert outer_call(f1, 5) == 12
-        assert 'IntBinary add' in graph_of(outer_call)
+        drive(inner_len, [([1, 2],)])
+        drive(outer_len, [([1, 2],)])
+        assert outer_len([1, 2]) == 6
+        assert 'Length ' in graph_of(outer_len)
 
-        # Storm ONLY `inner_call` on `f2` (`outer_call` has never seen `f2` yet!): `inner_call` despecializes its
-        # `CALL` site and wakes `outer_call` via `_splicers`, propagating `callee_despecialized`.
+        # Storm ONLY `inner_len` on a custom `__len__` object (`outer_len` has never seen `HasLen` yet!):
+        # `inner_len` despecializes its `len()` `CALL` site and wakes `outer_len` via `_splicers`, propagating
+        # `callee_despecialized`.
+        h = HasLen()
         for _ in range(3):
             for _ in range(80):
-                assert inner_call(f2, 5) == 7
+                assert inner_len(h) == 4
             wait_jit_idle()
 
-        imd = api.get_compiled_metadata(inner_call.__code__)
-        omd = api.get_compiled_metadata(outer_call.__code__)
+        imd = api.get_compiled_metadata(inner_len.__code__)
+        omd = api.get_compiled_metadata(outer_len.__code__)
         assert imd is not None and imd.get('despecialized'), imd
-        assert omd is not None and inner_call.__code__ in omd.get('callee_despecialized', {}), omd
+        assert omd is not None and inner_len.__code__ in omd.get('callee_despecialized', {}), omd
 
-        d0 = _rt.get_code_state(outer_call.__code__)['deopts']
+        d0 = _rt.get_code_state(outer_len.__code__)['deopts']
         for _ in range(60):
-            assert outer_call(f1, 5) == 12
-            assert outer_call(f2, 5) == 14
-        d1 = _rt.get_code_state(outer_call.__code__)['deopts']
-        assert d1 == d0, f'outer_call deopted {d1 - d0}x despite callee_despecialized propagation!'
+            assert outer_len([1, 2]) == 6
+            assert outer_len(h) == 8
+        d1 = _rt.get_code_state(outer_len.__code__)['deopts']
+        assert d1 == d0, f'outer_len deopted {d1 - d0}x despite callee_despecialized propagation!'

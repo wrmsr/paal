@@ -1606,8 +1606,8 @@ def wake_caller(x, call_it):
         # Now warm wake_leaf to optimizing -> gains frameless -> automatically wakes wake_caller!
         drive(wake_leaf, [(1,), (2,)], until=wake_leaf)
         assert wait_jit_idle()
-        # Run wake_caller a few times so the queued tier-up executes and attaches frameless.
-        for _ in range(15):
+        # Run wake_caller enough times past FIRST.promote_after so the queued tier-up executes and attaches frameless.
+        for _ in range(25):
             assert wake_caller(5, True) == 21
         assert wait_jit_idle()
         assert (api.get_compiled_metadata(wake_leaf.__code__) or {}).get('frameless_offset') is not None

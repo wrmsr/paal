@@ -43,7 +43,9 @@ from ..ir.graphs import Leave
 from ..ir.ops import Const
 from ..ir.ops import ConstFloat
 from ..ir.ops import Generic
+from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntBinary
 from ..ir.ops import IntUnary
@@ -79,6 +81,7 @@ from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
 from ..passes.pipelines import default_passes
 from ..profiling.hints import InterpreterHints
+from ..profiling.kinds.callees import Callees
 from ..profiling.kinds.executions import Executions
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
@@ -285,6 +288,7 @@ class Inputs:
     spliced: SplicedSites = NO_SPLICED_SITES
     use_deps: bool = True
     miss_store: ProfileStore | None = None
+    callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None
     frameless_cache: dict[int, bool] | None = None
 
 
@@ -350,6 +354,11 @@ def made_from(
             if the(OperandTypes) not in probes:
                 probes = (*probes, the(OperandTypes))
             only[OperandTypes.name] = frozenset(by_probe[OperandTypes.name])
+
+        if Callees.name in by_probe:
+            if the(Callees) not in probes:
+                probes = (*probes, the(Callees))
+            only[Callees.name] = frozenset(by_probe[Callees.name])
 
     return Inputs(
         tier=tier,
@@ -493,6 +502,7 @@ def generate(
             arch=tgt.arch,
             fast=not tier.speculates,
             miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
+            callee_stores=made.callee_stores if (target is None and force is None and tier.speculates) else None,
             check_abort=abort_cb,
         )
 
@@ -549,6 +559,7 @@ def generate(
                     frameless=True,
                     coro_start=coro_start,
                     miss_store=made.miss_store,
+                    callee_stores=made.callee_stores,
                     check_abort=abort_cb,
                 )
 
@@ -786,15 +797,41 @@ def compile_code(
     spliced_sites = tuple(sorted(gen.graph.spliced)) if gen.graph.spliced else ()
     recv_probe = the(Receivers)
     op_probe = the(OperandTypes)
+    callee_probe = the(Callees)
     arith_ops = frozenset({0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 20, 21, 22, 23, 24, 25, 26})
+
+    dynamic_callee_sites: set[int] = (
+        set(made.miss_store.offsets(Callees.name)) if made.miss_store is not None else set()
+    )
+    if made.miss_store is None:
+        for blk in gen.graph.reachable():
+            for op in blk.ops:
+                if (
+                        isinstance(op, (GuardIs, GuardType)) and
+                        op.state is not None and
+                        op.state.callee is None and
+                        op.state.instr.opinfo.name in ('CALL', 'CALL_KW')
+                ):
+                    dynamic_callee_sites.add(op.state.instr.offset)
 
     reprof: list[int] = []
     for instr in gen.graph.decoded.instrs:
-        if instr.offset in gen.graph.despecialized or instr.offset in gen.graph.spliced:
+        if instr.offset in gen.graph.despecialized:
+            continue
+
+        if (
+                instr.offset in dynamic_callee_sites and
+                instr.opinfo.name in ('CALL', 'CALL_KW') and
+                callee_probe.watches(instr) is not None
+        ):
+            reprof.append((instr.offset << 2) | 2)
+            continue
+
+        if instr.offset in gen.graph.spliced:
             continue
 
         if recv_probe.watches(instr) is not None:
-            reprof.append(instr.offset << 1)
+            reprof.append(instr.offset << 2)
 
         elif (
                 (instr.opinfo.name == 'COMPARE_OP' or
@@ -802,7 +839,7 @@ def compile_code(
                  instr.opinfo.name in ('STORE_SUBSCR', 'UNARY_INVERT', 'UNARY_NEGATIVE', 'GET_ITER')) and
                 op_probe.watches(instr) is not None
         ):
-            reprof.append((instr.offset << 1) | 1)
+            reprof.append((instr.offset << 2) | 1)
 
     # Pin every `Const`/`ConstFloat` object embedded by raw address into native code: CPython's `code.replace()` can
     # re-intern `co_consts` in place and drop an earlier float/const object that the code object used to hold.
