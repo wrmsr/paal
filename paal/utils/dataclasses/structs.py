@@ -47,6 +47,7 @@ def no_gc(v: bool = True) -> ta.Callable[[T], T]:
 
 
 UnboxedType: ta.TypeAlias = ta.Literal[
+    'bool',
     'i8',
     'u8',
     'i16',
@@ -57,10 +58,10 @@ UnboxedType: ta.TypeAlias = ta.Literal[
     'u64',
     'f32',
     'f64',
-    'bool',
 ]
 
 UNBOXED_TYPES: frozenset[str] = frozenset({
+    'bool',
     'i8',
     'u8',
     'i16',
@@ -71,7 +72,6 @@ UNBOXED_TYPES: frozenset[str] = frozenset({
     'u64',
     'f32',
     'f64',
-    'bool',
 })
 
 _MEMBER_ALIGNS: ta.Mapping[str, int] = {
