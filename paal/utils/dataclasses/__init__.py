@@ -93,6 +93,7 @@ from .processing import (  # noqa
 
 from .structs import (  # noqa
     no_gc,
+    arena,
 
     UnboxedType,
     UNBOXED_TYPES,

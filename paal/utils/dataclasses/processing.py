@@ -79,7 +79,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .extras import extra_class_options
+from .extras import get_extra_class_options
 from .extras import ExtraClassOptions
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
@@ -808,7 +808,7 @@ class _ClassProcessor:
 
     @cached_nullary
     def extra_class_options(self) -> ExtraClassOptions:
-        return extra_class_options(self._cls)
+        return get_extra_class_options(self._cls)
 
     def _check_params(self) -> None:
         # If we're generating ordering methods, we must be generating the eq methods.
@@ -824,6 +824,10 @@ class _ClassProcessor:
             raise TypeError(f'{self._cls.__name__}: no_gc requires slots=True')
         if eco.unboxed in (True, 'auto') and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: unboxed requires slots=True')
+        if eco.arena and not self._params.slots:
+            raise TypeError(f'{self._cls.__name__}: arena requires slots=True')
+        if eco.arena and not eco.no_gc:
+            raise TypeError(f'{self._cls.__name__}: arena requires no_gc=True')
 
     def _check_frozen(self) -> None:
         # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
@@ -928,6 +932,7 @@ class _ClassProcessor:
                     self._params.weakref_slot,
                     struct_plan,
                     no_gc=eco.no_gc or False,
+                    arena=eco.arena or False,
                 )
 
             else:

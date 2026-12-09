@@ -43,6 +43,17 @@ def no_gc(v: bool = True) -> ta.Callable[[T], T]:
     return inner
 
 
+def arena(v: bool = True) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, _EXTRAS_ATTR, {
+            **cls.__dict__.get(_EXTRAS_ATTR, {}),
+            'arena': v,
+        })
+        return cls
+    return inner
+
+
 ##
 
 
@@ -158,6 +169,9 @@ def _field_unboxed_option(cls: type, f: Field) -> str | bool | None:
     raise TypeError(f'{cls.__name__}.{f.name}: invalid unboxed field type {val!r}')
 
 
+##
+
+
 def _plan_paal_struct(
         cls: type,
         defined_fields: ta.Mapping[str, Field],
@@ -203,7 +217,8 @@ def _make_struct_class(
         weakref_slot: bool,
         plan: tuple[tuple[str, ...], tuple[tuple[str, str], ...]],
         *,
-        no_gc: bool,
+        no_gc: bool = False,  # noqa
+        arena: bool = False,  # noqa
 ) -> type:
     from ... import _rt  # noqa: PLC0415
 
