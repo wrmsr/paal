@@ -105,14 +105,37 @@ class _FuncSrc:
         self.decorator = decorator
 
 
+# @ta.final
+# class _Func:
+#     def __init__(
+#             self,
+#             name: str,
+#             src: _FuncSrc | ta.Callable[[], _FuncSrc],
+#             *,
+#             locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
+#             return_type: ta.Any = MISSING,
+#             overwrite_error: bool | str = False,
+#             unconditional_add: bool = False,
+#             annotation_fields: ta.Sequence[str] | None = None,
+#     ) -> None:
+#         self.name = name
+#         self.src = src
+#         self.locals = locals
+#         self.return_type = return_type
+#         self.overwrite_error = overwrite_error
+#         self.unconditional_add = unconditional_add
+#         self.annotation_fields = annotation_fields
+
+
 @ta.final
 class _FuncBuilder:
     def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
 
+        self._globals = globals
+
         self._names: list[str] = []
         self._fns: list[tuple[str, _FuncSrc | ta.Callable[[], _FuncSrc]]] = []
-        self._globals = globals
         self._locals: dict[str, ta.Any] = {}
         self._overwrite_errors: dict[str, bool | str] = {}
         self._unconditional_adds: dict[str, bool] = {}
@@ -417,43 +440,54 @@ class _InitProcessor(_AspectProcessor):
 
 
 class _FrozenProcessor(_AspectProcessor):
+    @cached_nullary
+    def _condition(self) -> str:
+        flds = self._cp.instance_fields()
+
+        condition = 'type(self) is __class__'
+        if flds:
+            condition += ' or name in frozen_field_names'
+        return condition
+
+    def _build_setattr_src(self) -> _FuncSrc:
+        return _FuncSrc(
+            ('self', 'name', 'value'),
+            [
+                f'        if {self._condition()}:',
+                '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                f'        super(__class__, self).__setattr__(name, value)',
+            ],
+        )
+
+    def _build_delattr_src(self) -> _FuncSrc:
+        return _FuncSrc(
+            ('self', 'name'),
+            [
+                f'        if {self._condition()}:',
+                '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                f'        super(__class__, self).__delattr__(name)',
+            ],
+        )
+
     def process(self) -> None:
-        fields = self._cp.instance_fields()
+        flds = self._cp.instance_fields()
 
         fn_locals = {
             '__class__': self._cp._cls,
             'FrozenInstanceError': FrozenInstanceError,
-            'frozen_field_names': frozenset(f.name for f in fields),
+            'frozen_field_names': frozenset(f.name for f in flds),
         }
-
-        condition = 'type(self) is __class__'
-        if fields:
-            condition += ' or name in frozen_field_names'
 
         self._cp._func_builder().add_fn(
             '__setattr__',
-            lambda: _FuncSrc(
-                ('self', 'name', 'value'),
-                [
-                    f'        if {condition}:',
-                    '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
-                    f'        super(__class__, self).__setattr__(name, value)',
-                ],
-            ),
+            self._build_setattr_src,
             locals=fn_locals,
             overwrite_error=True,
         )
 
         self._cp._func_builder().add_fn(
             '__delattr__',
-            lambda: _FuncSrc(
-                ('self', 'name'),
-                [
-                    f'        if {condition}:',
-                    '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
-                    f'        super(__class__, self).__delattr__(name)',
-                ],
-            ),
+            self._build_delattr_src,
             locals=fn_locals,
             overwrite_error=True,
         )
