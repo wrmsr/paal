@@ -812,3 +812,426 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
         assert mut['from_cache'] is False, mut
         assert mut['tier'] == 'optimizing', mut
         assert mut['stats']['load_failures'] >= 1, mut
+
+
+def test_wave3_set_ops_and_virtual_set_iter_cached_cross_process() -> None:
+    mod_src = textwrap.dedent("""
+        def live_step(dst, s_in, pd, f_set, n):
+            for t in s_in:
+                if t not in pd:
+                    dst.add(t)
+            dst |= s_in - pd
+            cnt = len(dst & f_set)
+            for i in range(n):
+                if i in dst:
+                    cnt += 1
+                else:
+                    dst.add(i)
+                if (i + 100) in f_set:
+                    dst.discard(i)
+            tot = 0
+            for v in f_set:
+                tot += v
+            return cnt + tot + len(dst)
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import set_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_sets')
+        paal.install(threshold=2, engine='hir_cache_sets', direct_entries=True)
+        try:
+            s_in = {1, 2, 3, 4, 5, 6, 7, 8}
+            pd = {2, 4, 6}
+            f_set = frozenset({1, 3, 5, 7, 102})
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            for _ in range(rounds):
+                res = set_mod.live_step({0, 1}, s_in, pd, f_set, 12)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = set_mod.live_step({0, 1}, s_in, pd, f_set, 12)
+            md = paal.get_compiled_metadata(set_mod.live_step.__code__) or {}
+            st = _rt.get_code_state(set_mod.live_step.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/set_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl
+
+
+def test_wave4_dict_int_borrowed_tuple_and_list_inline_cached_cross_process() -> None:
+    mod_src = textwrap.dedent("""
+        import collections
+
+        PairNT = collections.namedtuple('PairNT', ('x', 'y'))
+
+        def wave4_kernel(d, fd, xs, tup, nt, n):
+            acc = 0
+            for i in range(n):
+                if i in d:
+                    acc += d[i]
+                if i not in fd:
+                    acc += 1
+                acc += d.get(i, 2) + fd.get(i, 3)
+                d[i] = i + 1
+            for i in range(len(xs)):
+                xs[i] = xs[i] + 1
+            xs.append(acc)
+            a, b = tup
+            return acc + a + b + tup[0] + nt.x + nt.y + len(xs)
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import w4_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_w4')
+        paal.install(threshold=2, engine='hir_cache_w4', direct_entries=True)
+        try:
+            fd = frozendict({0: 10, 2: 20, 4: 30})
+            nt = w4_mod.PairNT(5, 7)
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            for _ in range(rounds):
+                res = w4_mod.wave4_kernel({0: 1, 1: 2}, fd, [1, 2, 3], (4, 6), nt, 8)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = w4_mod.wave4_kernel({0: 1, 1: 2}, fd, [1, 2, 3], (4, 6), nt, 8)
+            md = paal.get_compiled_metadata(w4_mod.wave4_kernel.__code__) or {}
+            st = _rt.get_code_state(w4_mod.wave4_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/w4_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl
+
+
+def test_wave5_guard_version_set_cached_cross_process() -> None:
+    """
+    Verify Wave 5A (`GuardVersionSet` + `SubtypeTableSpec` + `SubtypeTableSlot`) across processes:
+    - Process 1 trains & saves megamorphic slot read/write, unboxed `no_gc` member read/write, inherited method,
+      and empty abstract base class (`EmptyBase`) with frameless entry.
+    - Process 2 reloads read-only with completely fresh `tp_version_tag`s -> `from_cache=True`, `has_frameless=True`,
+      `deopts=0`, exact result.
+    - Process 3 shifts `EmptyBase` subclass slot layout -> fails closed cleanly (`from_cache=False`, exact result).
+    """
+
+    mod_src_template = textwrap.dedent("""
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(slots=True)
+        @dc.no_gc(True)
+        @dc.unboxed('auto')
+        class Base:
+            tag: object
+            num: int = dc.field(default=0) | dc.unboxed_as('i32')
+            mark: int = dc.field(default=0) | dc.unboxed_as('i32')
+            note: object = None
+
+            def score(self, k: int) -> int:
+                return self.num + k
+
+        class EmptyBase:
+            __slots__ = ()
+
+        SUBS = []
+        EMPTY_SUBS = []
+        for _i in range(10):
+            @dc.dataclass(slots=True)
+            @dc.no_gc(True)
+            class _S(Base):
+                extra: int = _i
+            _S.__name__ = f'Sub{_i}'
+            _S.__qualname__ = f'Sub{_i}'
+            globals()[f'Sub{_i}'] = _S
+            SUBS.append(_S)
+
+            class _E(EmptyBase):
+                __slots__ = __EMPTY_SLOTS__
+                def __init__(self, val: int) -> None:
+                    self.val = val
+            _E.__name__ = f'ESub{_i}'
+            _E.__qualname__ = f'ESub{_i}'
+            globals()[f'ESub{_i}'] = _E
+            EMPTY_SUBS.append(_E)
+
+        def w5_kernel(nodes, items, k, label):
+            acc = 0
+            for n in nodes:
+                n.mark = n.num + k
+                n.note = label
+                acc += len(n.tag) + n.mark + len(n.note) + n.score(k)
+            for it in items:
+                acc += it.val
+            return acc
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import w5_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_w5')
+        paal.install(threshold=2, engine='hir_cache_w5', direct_entries=True)
+        try:
+            nodes = [cls(f's{i}', i + 1) for i, cls in enumerate(w5_mod.SUBS)]
+            items = [cls(i * 2 + 1) for i, cls in enumerate(w5_mod.EMPTY_SUBS)]
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            for _ in range(rounds):
+                res = w5_mod.w5_kernel(nodes, items, 5, 'ok')
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = w5_mod.w5_kernel(nodes, items, 5, 'ok')
+            md = paal.get_compiled_metadata(w5_mod.w5_kernel.__code__) or {}
+            st = _rt.get_code_state(w5_mod.w5_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/w5_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_template.replace('__EMPTY_SLOTS__', "('val', f'e{_i}')"))
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl
+
+        # Process 3: shift EmptyBase subclass slot offset (`pad` before `val`) while keeping w5_kernel bytecode
+        # identical! Vault MUST fail closed cleanly (`from_cache=False`, zero errors, exact result).
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_template.replace('__EMPTY_SLOTS__', "('pad', 'val', f'e{_i}')"))
+        # Remove stale pyc so Process 3 imports the modified layout cleanly.
+        pycache = f'{mod_dir}/__pycache__'
+        if os.path.isdir(pycache):
+            for fn in os.listdir(pycache):
+                os.unlink(f'{pycache}/{fn}')
+
+        rl_mut = run('reload_mut')
+        assert not rl_mut['errors'], rl_mut
+        assert rl_mut['res'] == tr['res'], (rl_mut, tr)
+        assert rl_mut['from_cache'] is False, rl_mut
+
+
+def test_wave6_isinstance_pair_cache_and_virtual_set_cached_cross_process() -> None:
+    """
+    Verify Wave 6A+6B (`INST_YES_ADDR`/`INST_NO_ADDR` relocations + `set_iter_step_inline` `PyMutex_Unlock` reloc)
+    across processes: Process 1 trains & saves with frameless entry, Process 2 reloads read-only with `from_cache=True`,
+    `has_frameless=True`, `deopts=0`, and exact results.
+    """
+
+    mod_src = textwrap.dedent("""
+        class BaseOp:
+            pass
+
+        class OtherOp:
+            pass
+
+        SUBS = [type(f'SubOp{i}', (BaseOp,), {}) for i in range(12)]
+        OTHS = [type(f'OthOp{i}', (OtherOp,), {}) for i in range(6)]
+
+        def w6_kernel(items, s_in):
+            n = 0
+            for x in items:
+                if isinstance(x, BaseOp):
+                    n += 1
+            for v in s_in:
+                n += v
+            return n
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import w6_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_w6')
+        paal.install(threshold=2, engine='hir_cache_w6', direct_entries=True)
+        try:
+            items = [c() for c in w6_mod.SUBS] + [c() for c in w6_mod.OTHS] + [w6_mod.BaseOp(), 1, 'a']
+            s_in = {10, 20, 30, 40, 50, 60}
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            for _ in range(rounds):
+                res = w6_mod.w6_kernel(items, s_in)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = w6_mod.w6_kernel(items, s_in)
+            md = paal.get_compiled_metadata(w6_mod.w6_kernel.__code__) or {}
+            st = _rt.get_code_state(w6_mod.w6_kernel.__code__)
+            print('JSON_RESULT:' + json.dumps({
+                'res': res,
+                'tier': md.get('tier'),
+                'from_cache': bool(md.get('from_disk_cache')),
+                'has_frameless': md.get('frameless_offset') is not None,
+                'deopts': st.get('deopts', 0),
+                'stats': eng.stats.snapshot(),
+                'errors': eng._cache_errors,
+            }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/w6_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl

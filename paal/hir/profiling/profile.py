@@ -80,6 +80,17 @@ class Profile(Abstract):
             return owner.types
         return None
 
+    def receiver_sample_types(self, offset: int) -> tuple[type, ...] | None:
+        """
+        For the attribute access at `offset`: the 2..6 resolved instance sample types when polymorphic OR megamorphic
+        (`words[0..4]` preserved alongside `SEVERAL` in `words[5]`); None otherwise.
+        """
+
+        owner = self.read(Receivers, offset)
+        if owner is not None and len(owner.types) >= 2:
+            return owner.types
+        return None
+
     def receiver_classes(self, offset: int) -> tuple[type, ...] | None:
         """
         For the attribute read at `offset`: the 2 to 6 distinct class objects its owner itself has been

@@ -14,6 +14,7 @@
 #include "plans.hh"
 #include "raii.hh"
 #include "rt.hh"
+#include "structs.hh"
 #include "watches.hh"
 
 #include "cpython/longintrepr.h"              // PyLongObject layout + _PyLong_SIGN_MASK/_NON_SIZE_BITS
@@ -422,6 +423,10 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("type_as_number_offset", offsetof(PyTypeObject, tp_as_number));
     PAAL_LL("type_as_sequence_offset", offsetof(PyTypeObject, tp_as_sequence));
     PAAL_LL("type_alloc_offset", offsetof(PyTypeObject, tp_alloc));
+    PAAL_LL("type_dealloc_offset", offsetof(PyTypeObject, tp_dealloc));
+    PAAL_LL("type_finalize_offset", offsetof(PyTypeObject, tp_finalize));
+    PAAL_LL("type_base_offset", offsetof(PyTypeObject, tp_base));
+    PAAL_LL("struct_dealloc_pod_addr", paal_struct_dealloc_pod_addr());
     PAAL_LL("type_basicsize_offset", offsetof(PyTypeObject, tp_basicsize));
     PAAL_LL("type_hash_offset", offsetof(PyTypeObject, tp_hash));
     PAAL_LL("type_richcompare_offset", offsetof(PyTypeObject, tp_richcompare));

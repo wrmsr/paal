@@ -1303,3 +1303,147 @@ def fti_ref(x):
                 raise AssertionError(f'expected {exc_t}')
             except exc_t:
                 pass
+
+
+def test_wave6c_call_safe_hoisting_and_never_called_frameless() -> None:
+    """
+    Verify Wave 6C optimizations:
+    1. Call-safe loop invariant hoisting (`frame_safe_ok`): hoists `LoadLocal`, immutable-`ob_type` `GuardType`, and
+       non-escaping local `ArrayBuf`/`ArrayLen` even when the loop contains a Python call guarded by
+       `GuardNoFrameObject`.
+    2. Soundness guards: an ESCAPED `array.array` resized by a callee inside the loop MUST NOT hoist `ArrayBuf`,
+       and a callee mutating `sys._getframe(1).f_locals` MUST still deopt cleanly via `GuardNoFrameObject`.
+    3. Cold `never_called` call bailout: a never-executed cold-branch `Call`/`CallKnown` (like `die(...)` or
+       `check(False)`) allows frameless compilation of the hot path and self-heals cleanly if taken later.
+    """
+
+    import typing as _ta  # noqa: PLC0415
+
+    import paal  # noqa: PLC0415
+
+    ns: dict[str, _ta.Any] = {}
+    exec(
+        """
+import array, sys
+
+def side_helper(x):
+    return sum([x, 1, 2, 3])
+
+def local_array_with_call(n):
+    z = bytes(n * 4)
+    counts = array.array('i', z)
+    s = 0
+    for i in range(n):
+        if i == 0:
+            s += side_helper(i)
+        c = counts[i]
+        counts[i] = c + 1
+        s += counts[i]
+    return s
+
+def resize_arr(a):
+    a.extend([7] * 64)
+    return len(a)
+
+def escaped_array_with_call(n):
+    z = bytes(n * 4)
+    counts = array.array('i', z)
+    s = 0
+    for i in range(n):
+        if i == 1:
+            s += resize_arr(counts)
+        s += counts[i]
+    return s
+
+def mutate_caller_local(flag):
+    if flag:
+        f = sys._getframe(1)
+        f.f_locals['scale'] = 10
+    return 1
+
+def frame_mut_loop(n, flag):
+    scale = 2
+    s = 0
+    for i in range(n):
+        if i == 1:
+            s += mutate_caller_local(flag)
+        s += scale
+    return s
+
+def die_cold(msg):
+    raise RuntimeError(msg)
+
+def hot_with_never_called(x, y):
+    if x < 0:
+        return die_cold('neg')
+    return x * 3 + y
+
+def rare_fallback(x):
+    return x + 100
+
+def hot_with_later_warm_cold_call(x, y):
+    if x < 0:
+        return rare_fallback(y)
+    return x + y
+
+def cond_unbox_in_loop(xs, opt):
+    s = 0
+    for x in xs:
+        if x == 1:
+            s += side_helper(x)
+        if opt is not None:
+            s += opt + x
+    return s
+""",
+        ns,
+    )
+
+    with hir_session(direct_entries=True):
+        # 1. Local non-escaping array MUST hoist ArrayBuf + ArrayLen despite live CallKnown in loop!
+        fn_local = ns['local_array_with_call']
+        drive(fn_local, [(10,), (20,)])
+        gl = graph_of(fn_local)
+        assert 'ArrayBuf' in gl and 'ArrayLen' in gl, gl
+        assert fn_local(15) == sum([0, 1, 2, 3]) + 15
+
+        # 2a. Escaped array resized inside callee MUST NOT hoist ArrayBuf and MUST return exact result!
+        fn_esc = ns['escaped_array_with_call']
+        drive(fn_esc, [(8,), (12,)])
+        ge = graph_of(fn_esc)
+        assert 'ArrayBuf' not in ge, ge
+        assert fn_esc(10) == 74
+
+        # 2b. Callee mutating caller's f_locals via sys._getframe(1) MUST still see updated `scale`!
+        fn_fmut = ns['frame_mut_loop']
+        drive(fn_fmut, [(5, False), (6, False)])
+        assert fn_fmut(5, False) == 11
+        assert fn_fmut(5, True) == 2 + 1 + 10 * 4
+
+        # 3a. Cold `never_called` error helper allows frameless compilation and raises cleanly if taken.
+        fn_die = ns['hot_with_never_called']
+        drive(fn_die, [(1, 2), (5, 7)])
+        md_die = paal.get_compiled_metadata(fn_die.__code__) or {}
+        assert md_die.get('frameless_offset') is not None, md_die
+        assert fn_die(4, 3) == 15
+        with pytest.raises(RuntimeError, match='neg'):
+            fn_die(-1, 3)
+
+        # 3b. Cold `never_called` branch that later turns hot (>=40 calls) self-heals cleanly.
+        fn_warm = ns['hot_with_later_warm_cold_call']
+        drive(fn_warm, [(1, 2), (3, 4)])
+        md_warm = paal.get_compiled_metadata(fn_warm.__code__) or {}
+        assert md_warm.get('frameless_offset') is not None, md_warm
+        for k in range(50):
+            assert fn_warm(-1, k) == k + 100
+        assert fn_warm(10, 5) == 15
+
+        # 4. Conditional UnboxInt/GuardType inside a loop branch MUST NOT speculatively hoist to preheader.
+        from paal import _rt  # noqa: PLC0415
+
+        fn_cu = ns['cond_unbox_in_loop']
+        drive(fn_cu, [([1, 2, 3], 10), ([1, 2, 3], 20)])
+        assert fn_cu([1, 2, 3], None) == 7
+        d0 = _rt.get_code_state(fn_cu.__code__)['deopts']
+        for _ in range(10):
+            assert fn_cu([1, 2, 3], None) == 7
+        assert _rt.get_code_state(fn_cu.__code__)['deopts'] == d0

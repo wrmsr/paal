@@ -842,6 +842,8 @@ class CalleeResumer:
         cont = lo.cont()
         if leave or lo.sides == lo.force_side:
             b.jmp(slow)
+        elif op.quiet:
+            lo._emit_close_if_nofin(ref, slow, cont)  # noqa: SLF001
         else:
             b.jnz(b.sr_close_fast(ref), slow, cont)
 
@@ -853,32 +855,39 @@ class CalleeResumer:
         lo.active_callee = None
         outermost = ac.chain[0]
         b.sr_xclose(ref)
+        if leave or op.quiet:
+            for other in op.args[1:]:
+                b.sr_xclose(lo.val(other))
+            res_cold = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT))
+            self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
+            b.block(cont)
+            return
+
         left_lbl, back_lbl = lo.cont(cold=True), lo.cont(cold=True)
-        if leave:
-            b.jmp(left_lbl)
-        else:
-            went = check.not_none(b.call(
-                lo.helper('paal_hir_leave_callee'),
-                [
-                    (Ty.L, lo.tstate),
-                    (Ty.L, lo.caller_frame),
-                    (Ty.L, ac.ck_frame),
-                    (Ty.L, lo.entry_breaker),
-                    (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
-                ],
-                ty=Ty.W,
-            ))
-            b.jnz(went, left_lbl, back_lbl)
+        went = check.not_none(b.call(
+            lo.helper('paal_hir_leave_callee'),
+            [
+                (Ty.L, lo.tstate),
+                (Ty.L, lo.caller_frame),
+                (Ty.L, ac.ck_frame),
+                (Ty.L, lo.entry_breaker),
+                (Ty.W, MirConst((0 if lo.graph.observed else 2) | (4 if ac.has_virt else 0))),
+            ],
+            ty=Ty.W,
+        ))
+        b.jnz(went, left_lbl, back_lbl)
 
         b.block(left_lbl, cold=True)
         for other in op.args[1:]:
             b.sr_xclose(lo.val(other))
         res_cold = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT))
-        self._emit_resumed_exit(state, outermost, res_cold, ac.made, dropped=True)
+        self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
         b.block(back_lbl, cold=True)
         lo.emit_deps_cold_check(left_lbl)
         for form in ac.made:
             b.sr_close(form)
+        for tmp in ac.callee_temps:
+            b.sr_close(tmp)
         b.jmp(cont)
         b.block(cont)
 

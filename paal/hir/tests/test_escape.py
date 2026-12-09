@@ -2612,3 +2612,375 @@ def test_wave6b_compare_dunder_polyeq_try_finally_and_loop_cold_branch() -> None
         assert sc_sp.scan_spaces(4) == 1 and sc_sp.pos == 13
         sc_tab = _W6bScanner(' \tx')
         assert sc_tab.scan_spaces(4) == 0 and sc_tab.pos == 2
+
+
+def test_wave3_set_acceleration_and_virtual_set_iter(monkeypatch) -> None:
+    """
+    Wave 3 set acceleration:
+    - `VirtualSetIter` on `set` and `frozenset` (empty, tombstones, frameless + frame-backed mid-loop deopt
+      materialization, size mutation raising `RuntimeError`, same-size remove+add mutation, 4-thread shared stress).
+    - `ContainsSetInt` (small ints, `-1`, s59 boundaries, `True`/`False`, `float(1.0)` / custom `__eq__` deopt).
+    - Unboxed `Rep.INT` `SetAdd` (already-present zero-box hit + insert + resize) and `SetDiscard`.
+    - Fused `SetIorSub` (`dst |= a - b`, all aliasing cases + non-pure deopt leaving `dst` untouched) and `SetAndLen`
+      (`len(a & b)`).
+    """
+
+    import threading
+
+    from ... import api
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class _EqOne:
+        def __hash__(self) -> int:
+            return 1
+
+        def __eq__(self, other: object) -> bool:
+            return other == 1
+
+    def iter_set_sum(s):
+        tot = 0
+        for x in s:
+            tot += x
+        return tot
+
+    def iter_fset_sum(fs):
+        tot = 0
+        for x in fs:
+            tot += x
+        return tot
+
+    def iter_set_mutate_size(s):
+        tot = 0
+        for x in s:
+            tot += x
+            if x == 2:
+                s.add(999)
+        return tot
+
+    def iter_set_same_size(s):
+        tot = 0
+        for x in s:
+            tot += x
+            if x == 2:
+                s.remove(2)
+                s.add(200)
+        return tot
+
+    def contains_set_int(s, n):
+        hits = 0
+        for i in range(-2, n):
+            if i in s:
+                hits += 1
+            if (i + 100) not in s:
+                hits += 1
+        return hits
+
+    def contains_fset_int(fs, k):
+        kk = k + 0
+        return (kk in fs), (kk not in fs)
+
+    def add_discard_unboxed(s, n):
+        for i in range(n):
+            s.add(i)
+            s.add(i)  # already-present fast path
+        for i in range(0, n, 2):
+            s.discard(i)
+            s.discard(i + 1000)  # miss path
+        return len(s)
+
+    def fuse_ior_sub_and_len(dst, a, b, f_set):
+        dst |= a - b
+        return len(dst & f_set)
+
+    def ior_subset(dst, src):
+        dst |= src
+        return len(dst)
+
+    s_int = set(range(12))
+    s_tomb = set(range(24))
+    for k in range(0, 24, 2):
+        s_tomb.remove(k)
+    fs_int = frozenset({-1, 0, 1, 7, 15, (1 << 58) - 1, -(1 << 58)})
+
+    with hir_session(direct_entries=True):
+        drive(iter_set_sum, [(s_int,), (s_tomb,)] * 2)
+        assert 'VirtualSetIter' in graph_of(iter_set_sum)
+        assert (api.get_compiled_metadata(iter_set_sum.__code__) or {}).get('frameless_offset') is not None
+        assert iter_set_sum(set()) == 0
+        assert iter_set_sum(s_tomb) == sum(s_tomb)
+        # Mid-loop deopt (float forces int-add bail + VirtualSetIter materialization)
+        assert iter_set_sum({1, 2, 3.5, 4}) == 10.5
+
+        drive(iter_fset_sum, [(fs_int,)] * 4)
+        assert 'VirtualSetIter frozen' in graph_of(iter_fset_sum)
+        assert (api.get_compiled_metadata(iter_fset_sum.__code__) or {}).get('frameless_offset') is not None
+        assert iter_fset_sum(frozenset()) == 0
+        assert iter_fset_sum(frozenset({1, 2.5, 3})) == 6.5
+
+        drive(iter_set_mutate_size, [({0, 1},), ({3, 4},)])
+        assert 'VirtualSetIter' in graph_of(iter_set_mutate_size)
+        with pytest.raises(RuntimeError, match='Set changed size during iteration'):
+            iter_set_mutate_size({1, 2, 3, 4})
+
+        drive(iter_set_same_size, [({0, 1},), ({3, 4},)])
+        assert 'VirtualSetIter' in graph_of(iter_set_same_size)
+        s_ss_jit = {1, 2, 3, 4}
+        res_jit = iter_set_same_size(s_ss_jit)
+        # Compare against pure Python semantics (setiter_iternext allows same-size remove+add without raising)
+        s_ss_py = {1, 2, 3, 4}
+        res_py = 0
+        for x in s_ss_py:
+            res_py += x
+            if x == 2:
+                s_ss_py.remove(2)
+                s_ss_py.add(200)
+        assert res_jit == res_py and s_ss_jit == s_ss_py
+
+        # 4-thread shared set stress for ll_set_iter_step
+        shared = set(range(64))
+        want_sum = sum(shared)
+        errs: list[BaseException] = []
+
+        def _worker() -> None:
+            try:
+                for _ in range(40):
+                    assert iter_set_sum(shared) == want_sum
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        ts = [threading.Thread(target=_worker) for _ in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert not errs, errs
+
+        # ContainsSetInt (set + frozenset + boundaries + bool/float/custom __eq__)
+        drive(contains_set_int, [(s_int, 20)] * 4)
+        assert 'ContainsSetInt' in graph_of(contains_set_int)
+        assert contains_set_int({-2, -1, 0, 1, 100, 101}, 10) == sum(
+            (1 if i in {-2, -1, 0, 1, 100, 101} else 0) + (1 if (i + 100) not in {-2, -1, 0, 1, 100, 101} else 0)
+            for i in range(-2, 10)
+        )
+        # float(1.0) and custom __eq__ inside the set must still match int 1 via deopt fallback
+        assert contains_set_int({1.0, _EqOne()}, 5) == sum(
+            (1 if i in {1.0, _EqOne()} else 0) + (1 if (i + 100) not in {1.0, _EqOne()} else 0)
+            for i in range(-2, 5)
+        )
+
+        drive(contains_fset_int, [(fs_int, -1), (fs_int, 7), (fs_int, 99), (fs_int, (1 << 58) - 1)])
+        assert 'ContainsSetInt' in graph_of(contains_fset_int)
+        for probe in (-1, 0, 1, 7, 99, (1 << 58) - 1, -(1 << 58), -(1 << 59), (1 << 59) - 1, True, False):
+            assert contains_fset_int(fs_int, probe) == (probe in fs_int, probe not in fs_int)
+        assert contains_fset_int(frozenset({1.0}), 1) == (True, False)
+        assert contains_fset_int(frozenset({_EqOne()}), 1) == (True, False)
+
+        # Unboxed Rep.INT SetAdd + SetDiscard
+        drive(add_discard_unboxed, [lambda: (set(), 40)] * 4)
+        g_ad = graph_of(add_discard_unboxed)
+        assert 'SetAdd' in g_ad and 'SetDiscard' in g_ad, g_ad
+        s_ad: set[ta.Any] = {1.0, 2.0}
+        assert add_discard_unboxed(s_ad, 30) == len({1.0} | set(range(1, 30, 2)))
+
+        # Fused SetIorSub + SetAndLen (all aliasing cases + non-pure deopt leaving dst untouched)
+        drive(fuse_ior_sub_and_len, [lambda: ({1, 2}, {2, 3, 4, 5}, {4}, {1, 3, 5, 9})] * 4)
+        g_fuse = graph_of(fuse_ior_sub_and_len)
+        assert 'SetIorSub' in g_fuse and 'SetAndLen' in g_fuse, g_fuse
+        d1 = {1, 2}
+        assert fuse_ior_sub_and_len(d1, {2, 3, 4, 5}, {4}, {1, 3, 5, 9}) == 3 and d1 == {1, 2, 3, 5}
+        # Aliasing: a is b, dst is a, dst is b, resize growth
+        d_same = {1, 2, 3}
+        assert fuse_ior_sub_and_len(d_same, d_same, d_same, {1, 2}) == 2 and d_same == {1, 2, 3}
+        d_da = {1, 2, 3}
+        assert fuse_ior_sub_and_len(d_da, d_da, {2}, {1, 3}) == 2 and d_da == {1, 2, 3}
+        d_db = {1, 2}
+        assert fuse_ior_sub_and_len(d_db, {2, 3, 4}, d_db, {3, 4}) == 2 and d_db == {1, 2, 3, 4}
+        d_grow: set[ta.Any] = set()
+        assert fuse_ior_sub_and_len(d_grow, set(range(100)), set(range(0, 100, 3)), set(range(50))) == len(
+            (set(range(100)) - set(range(0, 100, 3))) & set(range(50)),
+        )
+        # Non-pure element in a -> deopt cleanly, producing exact Python result
+        d_np: set[ta.Any] = {10}
+        eq1 = _EqOne()
+        assert fuse_ior_sub_and_len(d_np, {eq1, 20, 30}, {1}, {1, 20}) == 1 and d_np == {10, 20, 30}
+
+        # ior when all elements already present (no-spurious-resize fast path)
+        drive(ior_subset, [lambda: ({1, 2, 3}, {1, 2})] * 4)
+        d_sub = set(range(20))
+        assert ior_subset(d_sub, set(range(20))) == 20 and d_sub == set(range(20))
+
+    check(iter_set_sum, [(s_int,), (s_tomb,)], [(set(),), ({1, 2, 3.5},)])
+    check(iter_fset_sum, [(fs_int,)], [(frozenset(),), (frozenset({1, 2.5}),)])
+    check(contains_set_int, [(s_int, 12)], [({-1, 0, 1}, 6), ({1.0}, 4)])
+    check(add_discard_unboxed, [lambda: (set(), 25)], [lambda: ({1.0}, 10)])
+    check(
+        fuse_ior_sub_and_len,
+        [lambda: ({1, 2}, {2, 3, 4, 5}, {4}, {1, 3, 5})],
+        [lambda: (set(), set(range(40)), set(range(0, 40, 2)), set(range(20)))],
+    )
+
+
+def test_wave4_unboxed_dict_int_borrowed_tuple_and_virtual_unboxed_struct(monkeypatch) -> None:
+    """
+    Wave 4 verification:
+    - 4A: Unboxed `Rep.INT` `DictItem` (with/without KeyError landing), `DictGet`, `ContainsDictInt`,
+      `StoreDictItem` (overwrite hit zero-box, insert, resize, unicode->general, `float`/custom `__eq__` deopt,
+      `frozendict`, and 4-thread shared dict stress).
+    - 4B: Free-threaded inline `StoreListInt` & `ListAppend` with `refcount >= 2` across 4 threads.
+    - 4C: Borrowed `Item(tuple)`, `TupleItem`, and `LoadTupleItem` (zero INCREF/DECREF on hot path + cold deopt
+      materialization in framed & frameless modes).
+    - 4D: Intra-block `VirtualStruct` scalar replacement for `no_gc` + `unboxed` structs (`AllocInstance` +
+      `StoreMember` + `LoadMember` eliminated completely).
+    """
+
+    import threading
+
+    from ... import api
+    from ...utils import dataclasses as dc
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 4)
+
+    class _EqOne:
+        def __hash__(self) -> int:
+            return 1
+
+        def __eq__(self, other: object) -> bool:
+            return other == 1
+
+    class PairNT(ta.NamedTuple):
+        x: ta.Any
+        y: ta.Any
+
+    @dc.no_gc(True)
+    @dc.unboxed(True)
+    @dc.dataclass(slots=True)
+    class Vec2U:
+        x: int
+        y: float
+        flag: bool = True
+
+    def dict_int_ops(d, fd, n):
+        acc = 0
+        for i in range(-2, n):
+            if i in d:
+                acc += d[i]
+            if (i + 1) not in fd:
+                acc += 1
+            else:
+                acc += fd[i + 1]
+            acc += d.get(i, 5) + fd.get(i, 3)
+            d[i] = i * 2
+            d[i] = i * 3  # overwrite hit zero-box path
+        return acc
+
+    def dict_int_landing(d, n):
+        acc = 0
+        for i in range(n):
+            try:
+                acc += d[i]
+            except KeyError:
+                acc += 7
+        return acc
+
+    def borrowed_tuple_reads(t, nt):
+        a, b = t
+        return a + b + t[0] + t[1] + nt.x + nt.y
+
+    def virtual_unboxed_struct(a, b):
+        v = Vec2U(a + 1, b + 0.5, a > 0)
+        return (v.x * 2) + int(v.y) + (1 if v.flag else 0)
+
+    def shared_list_ops(xs, n):
+        for i in range(n):
+            xs[i] = xs[i] + 1
+        xs.append(n)
+        return len(xs)
+
+    fd_sample = frozendict({-1: 10, 0: 20, 1: 30, 5: 50, (1 << 58) - 1: 99})
+
+    with hir_session(direct_entries=True):
+        # 4A: dict_int_ops & dict_int_landing
+        drive(dict_int_ops, [lambda: ({-1: 4, 0: 5, 2: 6}, fd_sample, 12)] * 4)
+        g_di = graph_of(dict_int_ops)
+        assert 'ContainsDictInt' in g_di, g_di
+        assert 'DictItem' in g_di and 'DictGet' in g_di and 'StoreDictItem' in g_di, g_di
+        assert (api.get_compiled_metadata(dict_int_ops.__code__) or {}).get('frameless_offset') is not None
+
+        # Unicode-only dict promotion, empty dict, float(1.0) & custom __eq__ deopt fallbacks
+        init_dicts: tuple[dict[ta.Any, int], ...] = ({}, {'a': 1, 'b': 2}, {1.0: 100}, {_EqOne(): 200})
+        for init_d in init_dicts:
+            d_jit: dict[ta.Any, int] = dict(init_d)
+            d_py: dict[ta.Any, int] = dict(init_d)
+            r_jit = dict_int_ops(d_jit, fd_sample, 8)
+            acc_py = 0
+            for i in range(-2, 8):
+                if i in d_py:
+                    acc_py += d_py[i]
+                if (i + 1) not in fd_sample:
+                    acc_py += 1
+                else:
+                    acc_py += fd_sample[i + 1]
+                acc_py += d_py.get(i, 5) + fd_sample.get(i, 3)
+                d_py[i] = i * 2
+                d_py[i] = i * 3
+            assert r_jit == acc_py and d_jit == d_py
+
+        drive(dict_int_landing, [({0: 10, 2: 30}, 6)] * 4)
+        assert 'DictItem or land in' in graph_of(dict_int_landing)
+        assert dict_int_landing({0: 10, 2: 30}, 6) == 10 + 7 + 30 + 7 + 7 + 7
+        assert dict_int_landing({}, 4) == 28
+        assert dict_int_landing({'str_only': 1}, 4) == 28
+        assert dict_int_landing({1.0: 100}, 3) == 7 + 100 + 7
+
+        # 4-thread concurrent stress on shared dict + shared list
+        shared_d = {i: i for i in range(64)}
+        shared_fd = frozendict({i: i * 2 for i in range(64)})
+        errs: list[BaseException] = []
+
+        def _mt_worker() -> None:
+            try:
+                for _ in range(30):
+                    assert dict_int_landing(shared_d, 64) == sum(range(64))
+                    assert dict_int_landing(shared_fd, 64) == sum(i * 2 for i in range(64))
+                    local_l = [0, 1, 2, 3]
+                    alias_l = local_l  # force refcount >= 2
+                    assert shared_list_ops(alias_l, 4) == 5
+                    assert local_l == [1, 2, 3, 4, 4]
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        drive(shared_list_ops, [lambda: ([1, 2, 3, 4], 4)] * 4)
+        ts = [threading.Thread(target=_mt_worker) for _ in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        assert not errs, errs
+
+        # 4C: Borrowed tuple items + cold mid-block deopt materialization
+        drive(borrowed_tuple_reads, [((10, 20), PairNT(3, 4))] * 4)
+        g_bt = graph_of(borrowed_tuple_reads)
+        assert 'TupleItem [0] borrowed' in g_bt, g_bt
+        assert 'Item tuple borrowed' in g_bt, g_bt
+        assert 'LoadTupleItem [0] borrowed' in g_bt, g_bt
+        assert borrowed_tuple_reads((10, 20), PairNT(3, 4)) == 67
+        # Cold mid-block deopt (float in tuple / namedtuple -> materializes owned refs via sr_dup cleanly!)
+        assert borrowed_tuple_reads((10, 20.5), PairNT(3, 4)) == 68.0
+        assert borrowed_tuple_reads((10, 20), PairNT(3.5, 4)) == 67.5
+
+        # 4D: Virtual unboxed struct scalar replacement
+        drive(virtual_unboxed_struct, [(5, 2.0), (-3, 4.0)] * 2)
+        g_vs = graph_of(virtual_unboxed_struct)
+        assert 'AllocInstance' not in g_vs and 'LoadMember' not in g_vs and 'StoreMember' not in g_vs, g_vs
+        assert virtual_unboxed_struct(5, 2.0) == 12 + 2 + 1
+        assert virtual_unboxed_struct(-3, 4.0) == -4 + 4 + 0
+
+    check(
+        dict_int_ops,
+        [lambda: ({-1: 4, 0: 5}, fd_sample, 10)],
+        [lambda: ({}, fd_sample, 6), lambda: ({1.0: 9}, fd_sample, 4)],
+    )
+    check(dict_int_landing, [({0: 10, 2: 30}, 5)], [({}, 4), ({1.0: 5}, 3)])
+    check(borrowed_tuple_reads, [((10, 20), PairNT(3, 4))], [((10, 20.5), PairNT(3, 4)), ((1, 2), PairNT(3.5, 4))])
+    check(virtual_unboxed_struct, [(5, 2.0), (-3, 4.0)], [(0, 1.0), (100, 3.5)])

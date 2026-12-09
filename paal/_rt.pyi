@@ -267,6 +267,7 @@ def make_struct_type(
     no_gc: bool = False,
     weakref: bool = False,
 ) -> type: ...
+def is_pod_struct_type(cls: object, /) -> bool: ...
 
 
 ##

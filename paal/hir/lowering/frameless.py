@@ -47,6 +47,8 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Raise
 from ..ir.graphs import Return
+from ..ir.graphs import dominates
+from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BoxBool
 from ..ir.ops import ByteArrayExtend
@@ -83,6 +85,7 @@ from ..ir.ops import Release
 from ..ir.ops import SetAdd
 from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIorSub
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreByteArrayItem
@@ -100,6 +103,7 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefNew
@@ -157,6 +161,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     SetAdd,
     SetDiscard,
     SetFuncAttr,
+    SetIorSub,
     CallBound,
 )
 
@@ -206,6 +211,137 @@ _NON_LEAF_ABORT_OPS: tuple[type[Op], ...] = (
     Release,
 )
 
+# Reprofilable ops that remain `Generic`/`Leaf` only on branches never taken during profiling (zero samples):
+# bailing on a non-loop cold branch (that does not dominate any `Return` and is not in `graph.despecialized`)
+# lets the hot path run frameless, while `paal_hir_frameless_finish` notes & reprofiles it if ever taken later.
+_COLD_BAIL_UNPROFILED_OPS: frozenset[str] = frozenset({
+    'LOAD_ATTR',
+    'STORE_ATTR',
+    'DELETE_ATTR',
+    'BINARY_OP',
+    'COMPARE_OP',
+    'CONTAINS_OP',
+    'TO_BOOL',
+    'STORE_SUBSCR',
+    'UNPACK_SEQUENCE',
+    'GET_ITER',
+    'UNARY_NEGATIVE',
+    'UNARY_INVERT',
+})
+
+
+def _dead_end_blocks(order: ta.Sequence[Block]) -> set[Block]:
+    """Blocks from which every control-flow path ends in `Raise` or `Leave` (never reaching `Return`)."""
+
+    dead: set[Block] = {b for b in order if isinstance(b.term, (Raise, Leave))}
+    changed = True
+    while changed:
+        changed = False
+        for b in order:
+            if b in dead:
+                continue
+            term = b.term
+            if isinstance(term, (Jump, Branch)):
+                succs = term.successors()
+                if succs and all(s in dead for s in succs):
+                    dead.add(b)
+                    changed = True
+
+    return dead
+
+
+def _cold_bail_blocks(raw_order: list[Block]) -> tuple[set[Block], set[Block]]:
+    """Return `(dead_ends, cold_branches)` eligible for cold frameless bailout on disallowed ops."""
+
+    dead_ends = _dead_end_blocks(raw_order)
+    ret_blocks = [b for b in raw_order if isinstance(b.term, Return)]
+    if not ret_blocks:
+        return dead_ends, set()
+    idom = dominators(raw_order)
+    entry = raw_order[0]
+    cold_branches: set[Block] = set()
+    for b in raw_order:
+        if b is entry or b in dead_ends or b.loop:
+            continue
+        if not all(dominates(idom, b, rb) for rb in ret_blocks):
+            cold_branches.add(b)
+
+    return dead_ends, cold_branches
+
+
+def _can_bail_frameless_op(
+        op: Op,
+        blk: Block,
+        graph: Graph,
+        dead_ends: set[Block],
+        cold_branches: set[Block],
+) -> bool:
+    if op.state is None:
+        return False
+    if blk in dead_ends:
+        return True
+    if blk not in cold_branches or op.state.callee is not None or op.state.instr.offset in graph.despecialized:
+        return False
+    if isinstance(op, (Generic, Leaf)) and op.instr.opinfo.name in _COLD_BAIL_UNPROFILED_OPS:
+        return True
+    return (
+        isinstance(op, (Call, CallKnown, CallBound, CallC, CallEx, CallBuiltin, CallRecord)) and
+        op.instr.offset in graph.never_called
+    )
+
+
+def frameless_active_plan(
+        graph: Graph,
+        self_code_addr: int,
+        self_state_addr: int,
+) -> tuple[list[Block], dict[Block, Op]]:
+    """
+    Compute the pruned active block order and per-block cold bailout ops for a frameless entry.
+    Any block in `dead_ends` or `cold_branches` that hits a disallowed bail-eligible op exits via
+    `emit_resume_exit(op.state)` and does not expand its successors, pruning dead error subgraphs.
+    """
+
+    raw_order = frameless_reachable(graph)
+    if not raw_order:
+        return [], {}
+    dead_ends, cold_branches = _cold_bail_blocks(raw_order)
+    bailed_at: dict[Block, Op] = {}
+    for blk in raw_order:
+        for op in blk.ops:
+            if not is_frameless_op_allowed(
+                    op,
+                    self_code_addr=self_code_addr,
+                    self_state_addr=self_state_addr,
+                    block=blk,
+            ):
+                if _can_bail_frameless_op(op, blk, graph, dead_ends, cold_branches):
+                    bailed_at[blk] = op
+                break
+
+    if not bailed_at:
+        return raw_order, bailed_at
+
+    start = raw_order[0]
+    seen: set[Block] = {start}
+    post: list[Block] = []
+    stack: list[tuple[Block, int]] = [(start, 0)]
+    while stack:
+        blk, idx = stack.pop()
+        succs = () if blk in bailed_at else (blk.term.successors() if blk.term is not None else ())
+        if idx < len(succs):
+            stack.append((blk, idx + 1))
+            nxt = succs[idx]
+            if nxt not in seen:
+                seen.add(nxt)
+                stack.append((nxt, 0))
+        else:
+            post.append(blk)
+
+    post.reverse()
+    active_set = set(post)
+    pruned_bailed = {blk: op for blk, op in bailed_at.items() if blk in active_set}
+    return post, pruned_bailed
+
 
 def _op_never_leaves(op: Op) -> bool:
     """True for ops whose frameless lowering never leaves or consults `op.state`."""
@@ -229,7 +365,7 @@ def _is_viter_load_stack(blk: Block | None, op: LoadStack) -> bool:
         len(term.state.stack) >= 2 and
         isinstance(
             term.state.stack[-2].value,
-            (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
+            (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter),
         ) and
         op.depth == term.instr.stack_depth
     )
@@ -327,40 +463,56 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
     if isinstance(root_term, Dispatch):
         if root_term.resumes or graph.entry.ops:
             return False, ()
-    order = frameless_reachable(graph)
-    if len(order) > FRAMELESS_MAX_BLOCKS:
+    raw_order = frameless_reachable(graph)
+    if len(raw_order) > FRAMELESS_MAX_BLOCKS:
         return False, ()
-    rset = set(order)
-    for blk in order:
-        if blk.phis and any(p not in rset for p in blk.preds):
-            return False, ()
+    raw_rset = set(raw_order)
 
     self_code_addr = id(code)
     self_state_addr = _rt.code_state_addr(code)
+    order, bailed_at = frameless_active_plan(graph, self_code_addr, self_state_addr)
+    for blk in order:
+        if blk.phis and any(p not in raw_rset for p in blk.preds):
+            return False, ()
+
     waits: list[int] = []
     for blk in order:
         term = blk.term
-        if isinstance(term, Dispatch):
-            if term.resumes:
-                return False, ()
+        bail_op = bailed_at.get(blk)
+        if bail_op is None:
+            if isinstance(term, Dispatch):
+                if term.resumes:
+                    return False, ()
 
-        elif isinstance(term, ForIter):
-            if (
-                    term.state.callee is not None or
-                    len(term.state.stack) < 2 or
-                    not isinstance(
-                        term.state.stack[-2].value,
-                        (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter),
-                    )
-            ):
-                return False, ()
+            elif isinstance(term, ForIter):
+                if (
+                        term.state.callee is not None or
+                        len(term.state.stack) < 2 or
+                        not isinstance(
+                            term.state.stack[-2].value,
+                            (
+                                VirtualSeqIter,
+                                VirtualTupleIter,
+                                VirtualEnumIter,
+                                VirtualDictIter,
+                                VirtualSetIter,
+                                VirtualRangeIter,
+                            ),
+                        )
+                ):
+                    return False, ()
 
-        elif not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
-            return False, ()
+            elif not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
+                return False, ()
 
         states: list[tuple[Op | None, FrameState]] = []
-        bailed_raise = False
+        bailed = False
         for op in blk.ops:
+            if op is bail_op:
+                states.append((None, check.not_none(op.state)))
+                bailed = True
+                break
+
             if not is_frameless_op_allowed(
                     op,
                     self_code_addr=self_code_addr,
@@ -388,29 +540,32 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
                         states.append((op, op.state))
                     continue
 
-                if isinstance(term, Raise) and op.state is not None:
-                    states.append((None, op.state))
-                    bailed_raise = True
-                    break
-
                 return False, ()
 
             if op.state is not None and not _op_never_leaves(op):
                 states.append((op, op.state))
 
-        if not bailed_raise and isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
+        if not bailed and isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
             states.append((None, term.state))
 
         for src_op, st in states:
             if st.callee is not None:
                 # Pure leaf-leave ops with `not st.callee.done` always abort straight to `self` at `st.instr.offset`
                 # without pushing any callee frame (so `ctor_inst`/`push_null`/`discard_result` are never used).
+                # Pure exception-only ops (`AllocInstance`/`WeakrefNew`) whose entire spliced callee chain has no
+                # exception handlers always unwind with `FRAMELESS_THROW_LEAF` (`result=NULL`), never returning
+                # normally through `ctor_inst`/`push_null`/`discard_result`.
                 leaf_abort_only = (
                     not st.callee.done and
                     src_op is not None and
                     (isinstance(src_op, CallLruCache) or not isinstance(src_op, _NON_LEAF_ABORT_OPS))
                 )
-                if not leaf_abort_only:
+                throw_only = (
+                    isinstance(src_op, (AllocInstance, WeakrefNew)) and
+                    src_op.instr.handler is None and
+                    all(cf.instr.handler is None for cf in st.callee.chain())
+                )
+                if not leaf_abort_only and not throw_only:
                     for cf in st.callee.chain():
                         if cf.ctor_inst is not None or cf.push_null or cf.discard_result:
                             return False, ()
@@ -575,6 +730,13 @@ class FramelessHelper:
         self.argcount: int = code.co_argcount + code.co_kwonlyargcount
         self.self_code_addr: int = id(code)
         self.self_state_addr: int = _rt.code_state_addr(code)
+        if coro_start is not None:
+            self.active_order: list[Block] = reachable_from(coro_start)
+            self.bailed_at: dict[Block, Op] = {}
+        else:
+            self.active_order, self.bailed_at = frameless_active_plan(
+                lowerer._graph, self.self_code_addr, self.self_state_addr,  # noqa: SLF001
+            )
         self.func: Temp = b.param('func')
         self.arg_params: tuple[Temp, ...] = tuple(b.param(f'a{i}') for i in range(self.argcount))
         self.written_locals: tuple[int, ...] = ()
@@ -600,22 +762,21 @@ class FramelessHelper:
         stack_depths: set[int] = set()
         max_slots = lo.nlp
         for blk in order:
-            bailed_raise = False
+            bailed = False
+            bail_op = self.bailed_at.get(blk)
             start_i = 2 if blk is self.coro_start else 0
             for op in blk.ops[start_i:]:
-                if not is_frameless_op_allowed(
-                        op, self_code_addr=self.self_code_addr, self_state_addr=self.self_state_addr, block=blk):
-                    if isinstance(blk.term, Raise):
-                        if (st := op.state) is not None:
-                            for idx, _ in st.pending:
-                                written.add(idx)
-                            max_slots = max(max_slots, lo.nlp + len(st.stack))
-                            if st.callee is not None:
-                                for cf in st.callee.chain():
-                                    max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
+                if bail_op is not None and op is bail_op:
+                    if (bst := op.state) is not None:
+                        for idx, _ in bst.pending:
+                            written.add(idx)
+                        max_slots = max(max_slots, lo.nlp + len(bst.stack))
+                        if bst.callee is not None:
+                            for cf in bst.callee.chain():
+                                max_slots = max(max_slots, len(cf.locals) + len(cf.stack))
 
-                        bailed_raise = True
-                        break
+                    bailed = True
+                    break
 
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     written.add(op.index)
@@ -637,11 +798,12 @@ class FramelessHelper:
 
             term = blk.term
             if isinstance(term, ForIter) and term.state.callee is None and len(term.state.stack) >= 2 and isinstance(
-                    term.state.stack[-2].value, (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
+                    term.state.stack[-2].value,
+                    (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter),
             ):
                 stack_depths.add(lo.nlp + term.instr.stack_depth)
 
-            if not bailed_raise and isinstance(term, (Leave, Raise, ForIter)) and (st := term.state) is not None:
+            if not bailed and isinstance(term, (Leave, Raise, ForIter)) and (st := term.state) is not None:
                 for idx, _ in st.pending:
                     written.add(idx)
                 max_slots = max(max_slots, lo.nlp + len(st.stack))
@@ -805,6 +967,23 @@ class FramelessHelper:
                 lo.helper('paal_make_dict_iter_steal'),
                 [(Ty.L, b.sr_borrow(raw_d)), (Ty.W, MirConst(v.mode | (4 if v.frozen else 0))),
                  (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
+                ty=Ty.L,
+            ))
+            ok = lo.cont(cold=True)
+            b.jnz_nonnull(it, ok, lo.oom())
+            b.block(ok, cold=True)
+            ref = b.sr_steal(it)
+            temps.append(ref)
+            return ref
+
+        if isinstance(v, VirtualSetIter):
+            raw_s = lo.val(v.args[0])
+            pos = b.load(lo._vset_pos[v], ty=Ty.L)  # noqa: SLF001
+            used = b.load(lo._vset_used[v], ty=Ty.L)  # noqa: SLF001
+            rem = b.load(lo._vset_rem[v], ty=Ty.L)  # noqa: SLF001
+            it = check.not_none(b.call(
+                lo.helper('paal_make_set_iter_steal'),
+                [(Ty.L, b.sr_borrow(raw_s)), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
                 ty=Ty.L,
             ))
             ok = lo.cont(cold=True)
@@ -1129,7 +1308,8 @@ class FramelessHelper:
 
             elif (
                     entry.owned and not entry.dup and
-                    isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)) and id(v) not in seen_viter
+                    isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and
+                    id(v) not in seen_viter
             ):
                 seen_viter.add(id(v))
                 if id(v.args[0]) not in drop_ids:

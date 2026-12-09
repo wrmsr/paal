@@ -18,6 +18,7 @@ from ..ir.ops import Const
 from ..ir.ops import DeleteField
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardNoDict
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
 from ..ir.ops import LoadGetSet
@@ -82,6 +83,19 @@ def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
     return None
 
 
+@lowers(GuardVersionSet)
+def _guard_version_set(e: Emitter, op: GuardVersionSet) -> MirValue | None:
+    b = e.b
+    tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
+    ver = b.load_u32(b.add(tp, _TYPE['version_offset']))
+    idx = b.extuw(b.and_(ver, op.mask, ty=Ty.W))
+    table = e.subtype_table(op)
+    slot = b.add(b.copy(table), b.shl(idx, 2, ty=Ty.L))
+    got = b.load_u32(slot)
+    e.must(b.cmp('ceqw', got, ver, ty=Ty.W), check.not_none(op.state))
+    return None
+
+
 @lowers(GuardNoDict)
 def _guard_no_dict(e: Emitter, op: GuardNoDict) -> MirValue | None:
     b = e.b
@@ -102,6 +116,8 @@ def _load_tuple_item(e: Emitter, op: LoadTupleItem) -> MirValue | None:
     size = b.load(b.add(obj, _OBJ.var_size_offset), ty=Ty.L)
     e.must(b.cmp('csgtl', size, op.index, ty=Ty.W), state)
     slot = b.add(obj, _OBJ.tuple_items_offset + 8 * op.index)
+    if op.borrowed:
+        return b.sr_steal(b.load(slot, ty=Ty.L))
     # (a counted reference: the item is held where no collector looks, and outlives the tuple's own)
     out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True)
     e.must(b.cmp('cnel', out, 0, ty=Ty.W), state)

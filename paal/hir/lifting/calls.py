@@ -1041,6 +1041,29 @@ class CallRules:
             recv = st.stack[-2]
             key_e = st.stack[-1]
             key_cls = self._l.known_type(key_e.value)
+            if key_e.value.rep is Rep.INT:
+                state = self._l.frame_state(instr)
+                if callee.obj is set.add:
+                    self._l.emit(SetAdd(key_type=int, args=[recv.value, key_e.value], state=state))
+                    del st.stack[-3:]
+                    st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                    if self._l.inline is not None:
+                        self._l.inline.done = True
+                    if recv.owned:
+                        self._l.release(instr, [recv.value])
+                    return True
+
+                was = self._l.emit(SetDiscard(key_type=int, args=[recv.value, key_e.value], state=state))
+                del st.stack[-3:]
+                st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                if self._l.inline is not None:
+                    self._l.inline.done = True
+                rel_list: list[Value | None] = [was]
+                if recv.owned:
+                    rel_list.append(recv.value)
+                self._l.release(instr, rel_list)
+                return True
+
             if key_cls is None or is_pure_or_tuple_key_cls(key_cls):
                 if key_e.value.rep is not Rep.REF or key_e.local is not None or isinstance(
                         key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
@@ -1061,7 +1084,7 @@ class CallRules:
                 st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
                 if self._l.inline is not None:
                     self._l.inline.done = True
-                rel_list: list[Value | None] = [was]
+                rel_list = [was]
                 rel_list.extend(e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF)
                 self._l.release(instr, rel_list)
                 return True
@@ -1680,10 +1703,11 @@ class CallRules:
 
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
-        key_cls = lf.known_type(key_e.value)
+        use_int_key = key_e.value.rep is Rep.INT
+        key_cls = int if use_int_key else lf.known_type(key_e.value)
         if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
             return False
-        if key_e.value.rep is not Rep.REF or key_e.local is not None:
+        if not use_int_key and (key_e.value.rep is not Rep.REF or key_e.local is not None):
             key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
 
         if nargs == 1:
@@ -1782,7 +1806,7 @@ class CallRules:
             lf.pin(cls)
             del st.stack[-5:]
             st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-            if body is not None and not (body.parent_frame is None and owner.value is body.ctor_inst):
+            if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
             rel_m: list[Value | None] = [
                 e.value for e in (owner, val_e) if e.owned and e.value.rep is Rep.REF
@@ -1826,7 +1850,8 @@ class CallRules:
             lf.pin(cls)
             del st.stack[-5:]
             st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
-            body.done = True
+            if not (not body.in_loop and owner.value is body.ctor_inst):
+                body.done = True
             if body.in_loop:
                 lf.release(instr, [was, *rel_inputs])
             else:
@@ -2565,7 +2590,7 @@ class CallRules:
             st.stack[-n_in + 1] = Entry(lf.emit(Const(obj=m_self, type=fixed_type(m_self))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
 
-        builtin = plans.builtin.get(instr.offset)
+        builtin = plans.builtin.get(instr.offset) if speculate else None
         if builtin is not None and builtin.kind not in BUILTIN_KINDS:
             builtin = None  # (a kind with no instruction of the graph's: a call like any other)
         dunder = plans.dunder.get(instr.offset) if speculate else None
@@ -2594,7 +2619,7 @@ class CallRules:
         common: dict[str, ta.Any] = dict(
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed)
-        known = plans.known.get(instr.offset)
+        known = plans.known.get(instr.offset) if speculate else None
         if known is None and known_fn is not None:
             known = self._known_for_func(known_fn, nargs)
 
@@ -2604,7 +2629,7 @@ class CallRules:
             # function CallKnown has no deopt guard so it stays safe even at despecialized sites)
             known = self._known_function(callee, nargs)
 
-        c = plans.c.get(instr.offset)
+        c = plans.c.get(instr.offset) if speculate else None
         if many:
             builtin = known = c = None  # (a plain call: the window is the frame's, however long)
         op: Call | None = None

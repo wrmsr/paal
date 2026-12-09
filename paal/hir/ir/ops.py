@@ -284,6 +284,33 @@ class GuardType(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+class GuardVersionSet(Op):
+    """
+    O(1) base-class subtype guard for polymorphic/megamorphic attribute access: verifies `ob_type->tp_version_tag`
+    is non-zero and matches `table[ver & mask]` in a collision-free `uint32_t` table backed by `SiteWords`, proving
+    `args[0]` belongs to a verified subclass of `base` sharing the exact `(kind, offset, member_kind, method_func)`
+    for `attr`. Else leave through `state`.
+    """
+
+    base: type
+    attr: str
+    kind: str  # 'member' | 'slot' | 'store_member' | 'store_slot' | 'method'
+    offset: int = 0
+    member_kind: str = ''
+    method_func: ta.Any = None
+    versions: tuple[int, ...] = ()
+    mask: int = 0
+    extra_checks: tuple[tuple[str, str, int, str], ...] = ()
+
+    ARG_REPS = (Rep.REF,)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        return f'{class_name(self.base)}.{self.attr} {self.kind} n={len(self.versions)}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsTypeVersion(Op):
     """
     Whether args[0] is an instance of exactly `cls` at `version`, as a flag (non-leaving): for polymorphic dispatch
@@ -385,13 +412,14 @@ class LoadTupleItem(Op):
     """
 
     index: int
+    borrowed: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF,)
     LEAVES = True
 
     def attrs(self) -> str:
-        return f'[{self.index}]'
+        return f'[{self.index}] borrowed' if self.borrowed else f'[{self.index}]'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -430,6 +458,7 @@ class StoreField(Op):
     version: int
     offset: int
     attr: str = ''
+    cls: type | None = None
     slot: bool = False
     keeps: bool = False
     fresh: bool = False
@@ -1008,11 +1037,10 @@ class IntBitCount(Op):
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
 class SetAdd(Op):
-    """Pure C `set.add(key)` on an exact `set` and pure key; leaves through `state` on non-pure or contention."""
+    """Pure C `set.add(key)` on an exact `set` and pure key (`REF` or s59 `INT`); leaves on non-pure or contention."""
 
     key_type: type | None = None
 
-    ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
 
 
@@ -1020,14 +1048,13 @@ class SetAdd(Op):
 @dc.no_gc(True)
 class SetDiscard(Op):
     """
-    Pure C `set.discard(key)` on an exact `set` and pure key; returns removed owned element (or `NULL` stackref on
-    miss) so the caller releases it outside the lock. Leaves through `state` on non-pure or contention.
+    Pure C `set.discard(key)` on an exact `set` and pure key (`REF` or s59 `INT`); returns removed owned element
+    (or `NULL` stackref on miss) so the caller releases it outside the lock. Leaves on non-pure or contention.
     """
 
     key_type: type | None = None
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
     SCRATCH = 1
 
@@ -1049,6 +1076,32 @@ class SetBinop(Op):
 
     def attrs(self) -> str:
         return self.op
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+class SetIorSub(Op):
+    """
+    Fused zero-allocation `args[0] |= args[1] - args[2]` on exact `set`s of pure keys; returns owned `args[0]`.
+    Leaves through `state` (`sub.state`) without mutating `args[0]` on non-pure keys or contention.
+    """
+
+    rep: Rep | None = Rep.REF
+    type: type | None = set
+
+    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
+    LEAVES = True
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+class SetAndLen(Op):
+    """Fused zero-allocation `len(args[0] & args[1])` on exact `set`s of pure keys; leaves through `state` otherwise."""
+
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.REF)
+    LEAVES = True
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1458,6 +1511,7 @@ class Item(Op):
     """
 
     kind: type = object
+    borrowed: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF, Rep.INT)
@@ -1465,7 +1519,7 @@ class Item(Op):
     MEETS = True
 
     def attrs(self) -> str:
-        return self.kind.__name__
+        return f'{self.kind.__name__} borrowed' if self.borrowed else self.kind.__name__
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1711,6 +1765,46 @@ class ContainsListInt(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+class ContainsSetInt(Op):
+    """
+    `args[0] in args[1]` (`negate`: `not in`) where `args[0]` is an s59 machine int and `args[1]` is an exact
+    `set` (`frozen=False`) or `frozenset` (`frozen=True`). Zero boxing; leaves on float/custom `__eq__` or contention.
+    """
+
+    negate: bool = False
+    frozen: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.INT, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        k = 'frozenset' if self.frozen else 'set'
+        return f'{"not in" if self.negate else "in"} {k}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+class ContainsDictInt(Op):
+    """
+    `args[0] in args[1]` (`negate`: `not in`) where `args[0]` is an s59 machine int and `args[1]` is an exact
+    `dict` (`frozen=False`) or `frozendict` (`frozen=True`). Zero boxing; leaves on float/custom `__eq__`/contention.
+    """
+
+    negate: bool = False
+    frozen: bool = False
+    rep: Rep | None = Rep.BOOL
+
+    ARG_REPS = (Rep.INT, Rep.REF)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        k = 'frozendict' if self.frozen else 'dict'
+        return f'{"not in" if self.negate else "in"} {k}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Length(Op):
     """
     `len(args[0])` as an unboxed machine int for built-in sized containers (`kind` known -> one load; None -> fast
@@ -1741,7 +1835,6 @@ class DictItem(Op):
     frozen: bool = False
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.REF)
     LEAVES = True
 
     def attrs(self) -> str:
@@ -1766,7 +1859,6 @@ class DictGet(Op):
     frozen: bool = False
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
 
     def attrs(self) -> str:
@@ -2604,7 +2696,6 @@ class StoreDictItem(Op):
     key_type: type | None = None
     rep: Rep | None = Rep.REF
 
-    ARG_REPS = (Rep.REF, Rep.REF, Rep.REF)
     LEAVES = True
     SCRATCH = 1
 
@@ -2629,12 +2720,13 @@ class TupleItem(Op):
     """A new reference to item `index` of args[0], an exact tuple whose length has been guarded. Never leaves."""
 
     index: int
+    borrowed: bool = False
     rep: Rep | None = Rep.REF
 
     ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
-        return f'[{self.index}]'
+        return f'[{self.index}] borrowed' if self.borrowed else f'[{self.index}]'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -2921,6 +3013,25 @@ class DictIterVal(Op):
 
     rep: Rep | None = Rep.REF
     ARG_REPS = ()
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+class VirtualSetIter(Op):
+    """
+    Escape-analyzed non-escaping top-level `for x in s:` over an exact `set` (`frozen=False`) or `frozenset`
+    (`frozen=True`): steals an owned reference to `args[0]`, keeps `(pos, start_used, rem)` in promotable register
+    allocas, and walks `PySetObject.table` directly without allocating a `set_iterator`. Materializes `iter(s)` at
+    `(pos, start_used, rem)` only on cold deopt.
+    """
+
+    frozen: bool = False
+    rep: Rep | None = Rep.REF
+
+    ARG_REPS = (Rep.REF,)
+
+    def attrs(self) -> str:
+        return 'frozenset' if self.frozen else 'set'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

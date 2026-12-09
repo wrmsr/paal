@@ -284,6 +284,9 @@ class Graph:
     # The instructions (by offset) lifted as themselves whatever the profile says: code made from an earlier graph
     # kept leaving for the interpreter there (the engine's storms). A pass must not put a way out back at one.
     despecialized: frozenset[int] = frozenset()
+    # CALL/CALL_KW offsets with `Callees` recording `kind == 'never'` (0 executions during tier-1 profiling):
+    # eligible for cold-branch frameless bailout so never-taken error/resize calls never disqualify the hot path.
+    never_called: frozenset[int] = frozenset()
     # calls of known functions left as calls for want of the callee's profile - which a later compile may have
     held_back: int = 0
     # the instructions (by offset) whose place a body spliced in has taken, with ways out of its own (docs/79): what

@@ -50,6 +50,7 @@ from ..types import u64
 _PLAIN_CLASS_BITS = 10
 _ABC_SUBMETA_BITS = 8
 _ABC_BITS = 10
+_INST_BITS = 10
 _CACHE_HASH_MUL = 0x9E3779B97F4A7C15
 _ABC_NO_GENERATION = 0xFFFFFFFFFFFFFFFF
 
@@ -57,12 +58,15 @@ _ABC_NO_GENERATION = 0xFFFFFFFFFFFFFFFF
 # - plain_class_cache[1024]: 16 bytes/entry (tp: ptr, version: u32, pad: u32)
 # - abc_submeta_cache[256]:  16 bytes/entry (tp: ptr, version: u32, pad: u32)
 # - abc_yes[1024], abc_no[1024]: 8 bytes/entry (packed (tp_ver << 32) | cls_ver)
+# - inst_yes[1024], inst_no[1024]: 8 bytes/entry (packed (tp_ver << 32) | cls_ver) for non-leaf plain classes
 # - abc_generation: 8-byte u64 initialized to ~0
 # - abc_mutex: 8-byte zeroed storage holding a 1-byte CPython PyMutex at offset 0
 _PLAIN_CLASS_BUF = (ctypes.c_uint64 * (2 * (1 << _PLAIN_CLASS_BITS)))()
 _ABC_SUBMETA_BUF = (ctypes.c_uint64 * (2 * (1 << _ABC_SUBMETA_BITS)))()
 _ABC_YES_BUF = (ctypes.c_uint64 * (1 << _ABC_BITS))()
 _ABC_NO_BUF = (ctypes.c_uint64 * (1 << _ABC_BITS))()
+_INST_YES_BUF = (ctypes.c_uint64 * (1 << _INST_BITS))()
+_INST_NO_BUF = (ctypes.c_uint64 * (1 << _INST_BITS))()
 _ABC_GEN_BUF = ctypes.c_uint64(_ABC_NO_GENERATION)
 _ABC_MUTEX_BUF = ctypes.c_uint64(0)
 
@@ -70,12 +74,15 @@ PLAIN_CLASS_CACHE_ADDR: int = ctypes.addressof(_PLAIN_CLASS_BUF)
 ABC_SUBMETA_CACHE_ADDR: int = ctypes.addressof(_ABC_SUBMETA_BUF)
 ABC_YES_ADDR: int = ctypes.addressof(_ABC_YES_BUF)
 ABC_NO_ADDR: int = ctypes.addressof(_ABC_NO_BUF)
+INST_YES_ADDR: int = ctypes.addressof(_INST_YES_BUF)
+INST_NO_ADDR: int = ctypes.addressof(_INST_NO_BUF)
 ABC_GEN_ADDR: int = ctypes.addressof(_ABC_GEN_BUF)
 ABC_MUTEX_ADDR: int = ctypes.addressof(_ABC_MUTEX_BUF)
 
 PLAIN_CLASS_SHIFT: int = 64 - _PLAIN_CLASS_BITS
 ABC_SUBMETA_SHIFT: int = 64 - _ABC_SUBMETA_BITS
 ABC_SHIFT: int = 64 - _ABC_BITS
+INST_SHIFT: int = 64 - _INST_BITS
 ABC_LEN: int = 1 << _ABC_BITS
 
 _STR_CLASS = sys.intern('__class__')
@@ -603,6 +610,38 @@ def paal_issubclass(derived: ptr, cls: ptr) -> i32:
 
 
 @mir_fn
+def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
+    """
+    Cold miss path for single non-leaf plain-class `isinstance(inst, cls)`: validates and caches
+    `(tp_version_tag << 32) | cls_version_tag` into the lock-free 1024-entry `INST_YES`/`INST_NO` tables.
+    """
+
+    tp: ptr = PyObj(inst).ob_type
+    tv: u32 = PyType(tp).tp_version_tag
+    if tv == u32(0):
+        cpy.PyUnstable_Type_AssignVersionTag(tp)
+        tv = PyType(tp).tp_version_tag
+    cv: u32 = PyType(cls).tp_version_tag
+    if cv == u32(0) and PyObj(cls).ob_type == ptr(TYPE_TYPE_ADDR):
+        cpy.PyUnstable_Type_AssignVersionTag(cls)
+        cv = PyType(cls).tp_version_tag
+
+    known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
+    if known < 0 or PyObj(cls).ob_type != ptr(TYPE_TYPE_ADDR) or tv == u32(0) or cv == u32(0):
+        return known
+
+    if PyType(tp).tp_version_tag == tv and PyType(cls).tp_version_tag == cv:
+        key: u64 = (u64(tv) << u64(32)) | u64(cv)
+        off: i64 = i64((key * u64(_CACHE_HASH_MUL)) >> u64(INST_SHIFT)) * 8
+        if known != 0:
+            store_u64(ptr(INST_YES_ADDR), off, key)
+        else:
+            store_u64(ptr(INST_NO_ADDR), off, key)
+
+    return known
+
+
+@mir_fn
 def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
     version: u32 = PyType(tp).tp_version_tag
@@ -679,6 +718,7 @@ def register(reg: StubRegistry) -> None:
             paal_isinstance_remembered,
             paal_issubclass,
             paal_issubclass_remembered,
+            paal_isinstance_pair_cache,
             paal_isinstance_site4,
             ll_isinstance_abc_site,
             ll_type_name,

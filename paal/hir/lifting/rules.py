@@ -153,8 +153,8 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def array_elem_kind(self, instr: DecodedInstr) -> type:
-        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+    def array_elem_kind(self, instr: DecodedInstr, container: Value | None = None) -> type | None:
+        """Infer whether `array.array[i]` at `instr` produces `int` or `float` (or `None` if unknown)."""
 
         raise NotImplementedError
 
@@ -321,6 +321,18 @@ class Lifting(Abstract):
     @abc.abstractmethod
     def is_reraise_only_handler(self, instr: DecodedInstr) -> bool:
         """Whether `instr`'s exception handler is a `finally:`/cleanup handler that never catches exceptions."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def is_cold_exc_handler(self, instr: DecodedInstr) -> bool:
+        """Whether `instr`'s `except` handler recorded zero executions during first-tier profiling."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def is_state_frameless(self, state_addr: int) -> bool:
+        """Whether the callee runtime state at `state_addr` currently exposes a frameless entry (cached per Inputs)."""
 
         raise NotImplementedError
 

@@ -36,6 +36,8 @@ from .ops import BytesConcat
 from .ops import Close
 from .ops import Compare
 from .ops import ConstInt
+from .ops import DictGet
+from .ops import DictItem
 from .ops import DictPop
 from .ops import Dup
 from .ops import FloatBinary
@@ -47,6 +49,7 @@ from .ops import GuardIs
 from .ops import GuardNoFrameObject
 from .ops import GuardType
 from .ops import GuardUnshadowed
+from .ops import GuardVersionSet
 from .ops import IntBinary
 from .ops import IntCompare
 from .ops import IntToFloat
@@ -61,8 +64,11 @@ from .ops import MaterializeLocal
 from .ops import Op
 from .ops import PolyEq
 from .ops import Release
+from .ops import SetAdd
+from .ops import SetDiscard
 from .ops import StoreArrayDouble
 from .ops import StoreArrayInt
+from .ops import StoreDictItem
 from .ops import StoreLocal
 from .ops import StoreMember
 from .ops import StrConcat
@@ -77,6 +83,7 @@ from .ops import VirtualEnumIter
 from .ops import VirtualRangeIter
 from .ops import VirtualRecord
 from .ops import VirtualSeqIter
+from .ops import VirtualSetIter
 from .ops import VirtualTuple
 from .ops import VirtualTupleIter
 from .ops import WeakrefNew
@@ -101,6 +108,7 @@ _ARG_REPS: ta.Mapping[type, tuple[Rep, ...]] = {
     GuardType: (Rep.REF,),
     GuardIs: (Rep.REF,),
     GuardUnshadowed: (Rep.REF,),
+    GuardVersionSet: (Rep.REF,),
     LoadField: (Rep.REF,),
     UnboxInt: (Rep.REF,),
     UnboxFloat: (Rep.REF,),
@@ -136,6 +144,7 @@ _NEEDS_STATE = (
     Release,
     GuardType,
     GuardUnshadowed,
+    GuardVersionSet,
     LoadField,
     GuardFunction,
     BoolOf,
@@ -207,6 +216,7 @@ def verify(graph: Graph) -> None:
                         VirtualTupleIter,
                         VirtualEnumIter,
                         VirtualDictIter,
+                        VirtualSetIter,
                         VirtualRangeIter,
                 )):
                     raise VerifyError(f'{phi.name} takes virtual value {v.name}')
@@ -229,6 +239,7 @@ def verify(graph: Graph) -> None:
                         VirtualTupleIter,
                         VirtualEnumIter,
                         VirtualDictIter,
+                        VirtualSetIter,
                         VirtualRangeIter,
                 )):
                     if isinstance(a, VirtualRecord) and (
@@ -316,6 +327,22 @@ def verify(graph: Graph) -> None:
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')
 
+            if isinstance(op, (SetAdd, SetDiscard)) and (
+                    len(op.args) != 2 or op.args[0].rep is not Rep.REF or op.args[1].rep not in (Rep.REF, Rep.INT)
+            ):
+                raise VerifyError(f'{what} takes (REF, REF|INT), has {[a.rep for a in op.args]}')
+
+            if isinstance(op, DictItem) and (
+                    len(op.args) != 2 or op.args[0].rep is not Rep.REF or op.args[1].rep not in (Rep.REF, Rep.INT)
+            ):
+                raise VerifyError(f'{what} takes (REF, REF|INT), has {[a.rep for a in op.args]}')
+
+            if isinstance(op, (DictGet, StoreDictItem)) and (
+                    len(op.args) != 3 or op.args[0].rep is not Rep.REF or
+                    op.args[1].rep not in (Rep.REF, Rep.INT) or op.args[2].rep is not Rep.REF
+            ):
+                raise VerifyError(f'{what} takes (REF, REF|INT, REF), has {[a.rep for a in op.args]}')
+
             if isinstance(op, LoadMember):
                 if op.kind not in MEMBER_KINDS:
                     raise VerifyError(f'{what} has invalid member kind {op.kind!r}')
@@ -398,6 +425,7 @@ def verify(graph: Graph) -> None:
                 VirtualTupleIter,
                 VirtualEnumIter,
                 VirtualDictIter,
+                VirtualSetIter,
                 VirtualRangeIter,
         )):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')

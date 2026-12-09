@@ -102,6 +102,7 @@ LIST_TYPE_ADDR: int = OBJ.list_type_addr
 TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 SENTINEL_TYPE_ADDR: int = OBJ.sentinel_type_addr
+STRUCT_DEALLOC_POD_ADDR: int = LL['struct_dealloc_pod_addr']
 
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
@@ -171,6 +172,33 @@ def _probe_dictiter_offsets() -> tuple[int, int, int, int]:
 
 
 DICTITER_DICT_OFF, DICTITER_USED_OFF, DICTITER_POS_OFF, DICTITER_LEN_OFF = _probe_dictiter_offsets()
+
+
+def _probe_setiter_offsets() -> tuple[int, int, int, int]:
+    s = {10, 20, 30}
+    it = iter(s)
+    sz = it.__sizeof__()
+    before = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    next(it)
+    after = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    set_off = used_off = pos_off = len_off = -1
+    for off, bv in before.items():
+        av = after[off]
+        if bv == id(s) and av == id(s):
+            set_off = off
+        elif bv == 0 and av > 0:
+            pos_off = off
+        elif bv == 3 and av == 3:
+            used_off = off
+        elif bv == 3 and av == 2:
+            len_off = off
+
+    if min(set_off, used_off, pos_off, len_off) < 0:
+        raise RuntimeError(f'failed to probe setiter offsets: {(set_off, used_off, pos_off, len_off)}')
+    return set_off, used_off, pos_off, len_off
+
+
+SETITER_SET_OFF, SETITER_USED_OFF, SETITER_POS_OFF, SETITER_LEN_OFF = _probe_setiter_offsets()
 SMALL_INT_SPAN: int = SMALL_INT_NEG + OBJ.small_int_pos_count
 SMALL_INT_0_ADDR: int = OBJ.small_int_addr(0)
 
@@ -725,6 +753,29 @@ def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64
 
 
 @mir_fn
+def paal_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: i64) -> ptr:
+    s: ptr = stub_call(paal_sr_as_object_steal, set_ref)
+    it: ptr = cpy.PyObject_GetIter(s)
+    cpy.Py_DecRef(s)
+    if unlikely(it == NULL):
+        return NULL
+
+    if pos < 0:
+        old_s: ptr = load_ptr(it, SETITER_SET_OFF)
+        store_ptr(it, SETITER_SET_OFF, NULL)
+        if old_s != NULL:
+            cpy.Py_DecRef(old_s)
+        store_i64(it, SETITER_POS_OFF, -1)
+        store_i64(it, SETITER_LEN_OFF, 0)
+    else:
+        store_i64(it, SETITER_USED_OFF, start_used)
+        store_i64(it, SETITER_POS_OFF, pos)
+        store_i64(it, SETITER_LEN_OFF, 0 if remaining < 0 else remaining)
+
+    return it
+
+
+@mir_fn
 def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
     r: ptr = cpy.PyObject_CallOneArg(RANGE_TYPE_ADDR, SMALL_INT_0_ADDR)
     if unlikely(r == NULL):
@@ -778,6 +829,15 @@ def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 @mir_fn
 def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
     cur: sr = load_sr(slot)
+    if likely(u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN)):
+        small_sr: sr = sr(u64(SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE) | u64(STACKREF_TAG_REFCNT))
+        if cur == small_sr:
+            return
+        store_sr(slot, small_sr)
+        if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_REFCNT) == 0:
+            stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
+        return
+
     if cur != STACKREF_NULL:
         obj: ptr = sr_as_obj_borrow(cur)
         if PyObj(obj).ob_type == INT_TYPE_ADDR:
@@ -795,19 +855,13 @@ def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
                 if sign2 * mag == value:
                     return
 
-    new_sr: sr = STACKREF_NULL
-    if u64(value + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
-        new_sr = sr(u64(SMALL_INT_ZERO_ADDR + value * SMALL_INT_STRIDE) | u64(STACKREF_TAG_REFCNT))
-    else:
-        boxed: ptr = box_int_freelist_inline(value, tstate, tid)
+    boxed: ptr = box_int_freelist_inline(value, tstate, tid)
+    if unlikely(boxed == NULL):
+        boxed = cpy.PyLong_FromSsize_t(value)
         if unlikely(boxed == NULL):
-            boxed = cpy.PyLong_FromSsize_t(value)
-            if unlikely(boxed == NULL):
-                cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
 
-        new_sr = sr_steal(boxed)
-
-    store_sr(slot, new_sr)
+    store_sr(slot, sr_steal(boxed))
     if cur != STACKREF_NULL and (u64(cur) & STACKREF_TAG_REFCNT) == 0:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
@@ -967,22 +1021,25 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
         return 0
     obj: ptr = sr_as_obj_borrow(ref)
     o = PyObj(obj)
-    tp: ptr = o.ob_type
-    if tp == FLOAT_TYPE_ADDR or tp == INT_TYPE_ADDR:  # noqa: SIM109
-        local: u32 = o.ob_ref_local
-        if unlikely(local == u32(IMMORTAL_LOCAL)):
-            return 0
+    local: u32 = o.ob_ref_local
+    if unlikely(local == u32(IMMORTAL_LOCAL)):
+        return 0
 
+    if likely(o.ob_tid == tid and local > u32(1)):
+        o.ob_ref_local = local - u32(1)
+        return 0
+
+    tp: ptr = o.ob_type
+    if tp == INT_TYPE_ADDR or tp == FLOAT_TYPE_ADDR:  # noqa: SIM109
         if likely(o.ob_tid == tid):
-            new_local: u32 = local - u32(1)
-            if likely(new_local == u32(0)):
+            if likely(local == u32(1)):
                 if _try_push_freelist_zero(obj, tp, tstate):
                     return 0
                 o.ob_ref_local = u32(0)
                 cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
                 return 0
 
-            o.ob_ref_local = new_local
+            o.ob_ref_local = local - u32(1)
             return 0
 
         cpy.Py_DecRef(obj)
@@ -1002,11 +1059,9 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
         cpy.Py_DecRef(obj)
         return 0
 
-    if o.ob_ref_local == IMMORTAL_LOCAL:
-        return 0
-
-    if o.ob_tid == tid and o.ob_ref_local > u32(1):
-        o.ob_ref_local = o.ob_ref_local - u32(1)
+    t = PyType(tp)
+    if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL and PyObj(tp).ob_ref_local > u32(1):
+        cpy.Py_DecRef(obj)
         return 0
 
     return 1
@@ -1154,6 +1209,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_make_tuple_slice_iter_steal', paal_make_tuple_slice_iter_steal)
     reg.register('paal_make_enum_iter_steal', paal_make_enum_iter_steal)
     reg.register('paal_make_dict_iter_steal', paal_make_dict_iter_steal)
+    reg.register('paal_make_set_iter_steal', paal_make_set_iter_steal)
     reg.register('paal_make_range_iter', paal_make_range_iter)
     reg.register('paal_make_rev_iter_steal', paal_make_rev_iter_steal)
     reg.register('ll_local_int', ll_local_int)

@@ -33,7 +33,9 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import ContainsDictInt
 from ..ir.ops import ContainsListInt
+from ..ir.ops import ContainsSetInt
 from ..ir.ops import DictItem
 from ..ir.ops import DictLookupTuple2
 from ..ir.ops import Dup
@@ -581,9 +583,14 @@ class BuiltinRules:
                 lf.inline is None and instr.handler is not None and
                 lf.speculates and lf.is_reraise_only_handler(instr)
             )
+            cold_handler = (
+                instr.handler is not None and
+                seen[0] is not None and
+                lf.is_cold_exc_handler(instr)
+            )
             if (
                     isinstance(index.value, VirtualTuple) and len(index.value.args) == 2 and
-                    (instr.handler is None or reraise_only) and
+                    (instr.handler is None or reraise_only or cold_handler) and
                     all(
                         a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
                         for a in index.value.args
@@ -607,34 +614,37 @@ class BuiltinRules:
 
             if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
                 index = st.stack[-1] = lf.as_object(index)
-            if index.value.rep is not Rep.REF or index.local is not None:
+            use_int_key = index.value.rep is Rep.INT
+            if not use_int_key and (index.value.rep is not Rep.REF or index.local is not None):
                 return False
-            key_cls = lf.taken_for(index, seen[1])
+            key_cls = int if use_int_key else lf.taken_for(index, seen[1])
             if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
             state = lf.frame_state(instr)
             landing = None
             if lf.inline is None and instr.handler is not None:
                 # Inside `try: d[k] except KeyError:`, elide the exception into a Landing where the handler cannot
-                # observe the exception. Inside a pure `try: ... finally:` (reraise-only handler), missing keys are
-                # uncaught errors so speculative `DictItem(landing=None)` is safe. Otherwise stay generic so missing
-                # keys in `except KeyError as e:` do not cause deopt storms.
+                # observe the exception. Inside a pure `try: ... finally:` (reraise-only handler), or when first-tier
+                # profiling proved the `except` handler had zero executions (cold cache-miss path such as
+                # `logging.Logger.isEnabledFor`), speculative `DictItem(landing=None)` is safe. Otherwise stay generic
+                # so hot missing keys do not cause deopt storms.
                 landing = lf.landing(instr, state, 'KeyError')
-                if landing is None and not reraise_only:
+                if landing is None and not reraise_only and not cold_handler:
                     return False
 
             elif lf.inline is not None and instr.handler is not None:
                 # Inside a spliced callee's own try/except handler (e.g. `try: return d[k] except KeyError:`), a
-                # top-level Landing cannot catch the callee's internal handler; bail out rather than emitting a
-                # deopting DictItem(landing=None) on every missing key.
-                return False
+                # top-level Landing cannot catch the callee's internal handler; only specialize when first-tier
+                # profiling proved the handler had zero executions (cold cache-miss path).
+                if not cold_handler:
+                    return False
 
             elif lf.inline is not None and lf.inline.parent_frame is None and instr.handler is None:
                 landing = lf.landing(instr, state, 'KeyError')
 
             if not self._exactly(container.value, kind, state):
                 return False
-            if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+            if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
                 return False
             item = lf.emit(DictItem(
                 args=[container.value, index.value],
@@ -668,11 +678,13 @@ class BuiltinRules:
             return True
 
         if kind is _ARRAY_TYPE and lf.taken_for(index, seen[1]) is int:
+            elem_cls = lf.array_elem_kind(instr, container.value)
+            if elem_cls is None:
+                return False
             state = lf.frame_state(instr)
             if not self._exactly(container.value, _ARRAY_TYPE, state):
                 return False
             idx_v = lf.int_of(index, state)
-            elem_cls = lf.array_elem_kind(instr)
             item_v: Value = (
                 lf.emit(ArrayIntItem(args=[container.value, idx_v], state=state))
                 if elem_cls is int else
@@ -811,6 +823,69 @@ class BuiltinRules:
                 nv = lf.int_of(needle, state)
                 flag = lf.emit(ContainsListInt(
                     negate=bool(instr.oparg & 1), args=[nv, haystack.value], state=state))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        # Fast unboxed-int containment in exact `set`/`frozenset` (zero BoxInt; e.g. `if v in outs:`).
+        if nt is int and (
+                needle.value.rep is Rep.INT or (
+                    isinstance(needle.value, Const) and type(needle.value.obj) is int and
+                    -(1 << 59) <= needle.value.obj < (1 << 59)
+                )
+        ):
+            set_cls: type | None = None
+            if known_h in (set, frozenset):
+                set_cls = known_h
+            elif isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and all(
+                    type(elem) in _PURE_KEYS for elem in haystack.value.obj
+            ):
+                set_cls = frozenset
+            elif (
+                    isinstance(haystack.value, Phi) and 2 <= len(haystack.value.incoming) <= 4 and all(
+                        isinstance(inc, Const) and type(inc.obj) is frozenset and
+                        all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                        for inc in haystack.value.incoming
+                    )
+            ):
+                set_cls = frozenset
+            elif lf.inline is None and ht in (set, frozenset) and self._exactly(haystack.value, ht, state):
+                set_cls = ht
+
+            if set_cls is not None:
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(ContainsSetInt(
+                    negate=bool(instr.oparg & 1),
+                    frozen=set_cls is frozenset,
+                    args=[nv, haystack.value],
+                    state=state,
+                ))
+                del st.stack[-2:]
+                st.stack.append(Entry(flag))
+                lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
+                return True
+
+        if (
+                needle.value.rep is Rep.INT or (
+                    needle.local is None and isinstance(needle.value, Const) and type(needle.value.obj) is int and
+                    -(1 << 59) <= needle.value.obj < (1 << 59)
+                )
+        ):
+            dict_cls: type | None = None
+            if known_h in (dict, frozendict):
+                dict_cls = known_h
+            elif lf.inline is None and ht in (dict, frozendict) and self._exactly(haystack.value, ht, state):
+                dict_cls = ht
+
+            if dict_cls is not None:
+                nv = lf.int_of(needle, state)
+                flag = lf.emit(ContainsDictInt(
+                    negate=bool(instr.oparg & 1),
+                    frozen=dict_cls is frozendict,
+                    args=[nv, haystack.value],
+                    state=state,
+                ))
                 del st.stack[-2:]
                 st.stack.append(Entry(flag))
                 lf.release(instr, [e.value for e in (needle, haystack) if e.owned and e.value.rep is Rep.REF])
@@ -1068,9 +1143,10 @@ class BuiltinRules:
         seen = lf.profile.operand_types(instr.offset) or (None, None, None)
         kind = lf.taken_for(container, seen[1])
         if kind is dict:
-            if lf.inline is not None and index.local is not None:
+            use_int_key = index.value.rep is Rep.INT
+            if not use_int_key and lf.inline is not None and index.local is not None:
                 return False
-            key_cls = lf.taken_for(index, seen[2])
+            key_cls = int if use_int_key else lf.taken_for(index, seen[2])
             if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
 
@@ -1078,14 +1154,16 @@ class BuiltinRules:
                     value.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-3] = value = lf.as_object(value)
 
-            if index.local is not None or index.value.rep is not Rep.REF or isinstance(
-                    index.value, (VirtualTuple, VirtualEmptyDict)):
+            if not use_int_key and (
+                    index.local is not None or index.value.rep is not Rep.REF or isinstance(
+                        index.value, (VirtualTuple, VirtualEmptyDict))
+            ):
                 st.stack[-1] = index = lf.as_object(index)
 
             state = lf.frame_state(instr)
             if not self._exactly(container.value, dict, state):
                 return False
-            if key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
+            if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
                 return False
             steal = value.owned and value.value is not container.value and value.value is not index.value
             was = lf.emit(StoreDictItem(args=[container.value, index.value, value.value], owned=steal, state=state))

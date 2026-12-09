@@ -42,6 +42,7 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import ContainsDictInt
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import DictIterVal
@@ -93,6 +94,7 @@ from ..ir.ops import SetAdd
 from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIorSub
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
@@ -115,6 +117,7 @@ from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
@@ -195,6 +198,7 @@ _FRESH_OWNED_OPS = (
     TypeOf,
     UnpackItem,
     VirtualDictIter,
+    VirtualSetIter,
     VirtualEnumIter,
     VirtualRangeIter,
     VirtualSeqIter,
@@ -235,6 +239,10 @@ _BlockState: ta.TypeAlias = tuple[
 
 def _dict_key_sig(k: Value, key_type: type | None, *, strict: bool = False) -> _DictKeySig | None:
     k = _strip_dup(k)
+    if isinstance(k, ConstInt):
+        return ('const', int, k.value)
+    if k.rep is Rep.INT:
+        return ('val', k)
     if isinstance(k, Const):
         if type(k.obj) in (str, int, bytes, bool):
             return ('const', type(k.obj), k.obj)
@@ -716,8 +724,11 @@ class ForwardLoads(Pass):
                         kept.append(op)
                         continue
 
-                if isinstance(op, Contains) and op.kind is dict:
-                    ksig = _dict_key_sig(op.args[0], op.key_type)
+                if (
+                        (isinstance(op, Contains) and op.kind is dict) or
+                        (isinstance(op, ContainsDictInt) and not op.frozen)
+                ):
+                    ksig = _dict_key_sig(op.args[0], op.key_type if isinstance(op, Contains) else int)
                     if ksig is not None:
                         dkey = (_strip_dup(op.args[1]), ksig)
                         prev_c = dcontains.get(dkey)
@@ -798,7 +809,7 @@ class ForwardLoads(Pass):
                 elif isinstance(op, Release):
                     _kill_val(alive, op.args[0])
 
-                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
                     _kill_val(alive, op.args[0])
 
                 elif isinstance(op, VirtualTupleIter):
@@ -882,6 +893,10 @@ class ForwardLoads(Pass):
                 elif isinstance(op, SetBinop):
                     if op.op.startswith('i'):
                         mlens.clear()
+                    alive[op] = -1
+
+                elif isinstance(op, SetIorSub):
+                    mlens.clear()
                     alive[op] = -1
 
                 elif isinstance(op, StoreListInt):

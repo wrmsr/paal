@@ -96,6 +96,7 @@ from ..ir.ops import ListSliceStep
 from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
+from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
 from ..ir.ops import MaterializeLocal
@@ -104,10 +105,14 @@ from ..ir.ops import Op
 from ..ir.ops import RangeIdx
 from ..ir.ops import Release
 from ..ir.ops import Resumed
+from ..ir.ops import SetAndLen
+from ..ir.ops import SetBinop
+from ..ir.ops import SetIorSub
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
+from ..ir.ops import StoreMember
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
@@ -127,6 +132,7 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.reps import Rep
@@ -147,6 +153,16 @@ from .refcounts import op_kills_src
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 _LIST_REV_ITER_TYPE: type = type(reversed([]))
 _COMPACT_INT_LIMIT = 1 << 59
+
+_MEMBER_INT_BOUNDS: ta.Mapping[str, tuple[int, int]] = {
+    'i8': (-128, 127),
+    'u8': (0, 255),
+    'i16': (-32768, 32767),
+    'u16': (0, 65535),
+    'i32': (-(1 << 31), (1 << 31) - 1),
+    'u32': (0, (1 << 32) - 1),
+    'u64': (0, _COMPACT_INT_LIMIT - 1),
+}
 
 _DEEP_STACK_GENERICS = frozenset({
     'LIST_APPEND',
@@ -178,6 +194,7 @@ _VIRTUAL_OPS: tuple[type[Op], ...] = (
     VirtualTupleIter,
     VirtualEnumIter,
     VirtualDictIter,
+    VirtualSetIter,
     VirtualRangeIter,
 )
 
@@ -432,6 +449,10 @@ class EscapeAnalysis(Pass):
             changed = True
             iter_changed = True
 
+        if self._virtualize_set_iters(graph, order):
+            changed = True
+            iter_changed = True
+
         if self._virtualize_range_iters(graph, order):
             changed = True
             iter_changed = True
@@ -460,6 +481,9 @@ class EscapeAnalysis(Pass):
             changed = True
 
         if self._fuse_tuple_splices(graph, order):
+            changed = True
+
+        if self._fuse_set_ops(graph, order):
             changed = True
 
         # Clear temporary BuildList rewind states on any non-fused BuildList before the second OptimizeRefcounts.
@@ -731,6 +755,222 @@ class EscapeAnalysis(Pass):
         return changed
 
     @staticmethod
+    def _find_dead_virtual_record_boxes(
+            order: list[Block],
+            skip_cold: Block | None,
+            b_def: Block,
+            i_def: int,
+            cr: CallRecord,
+            unwrapped_boxes: ta.Sequence[Op],
+    ) -> tuple[set[tuple[Block, int]], dict[Value, Value]]:
+        box_delete: set[tuple[Block, int]] = set()
+        box_state_repl: dict[Value, Value] = {}
+        seen_boxes: set[Value] = set()
+        for bf in unwrapped_boxes:
+            if bf in seen_boxes:
+                continue
+            seen_boxes.add(bf)
+            bf_idx = -1
+            for m in range(i_def):
+                if b_def.ops[m] is bf:
+                    bf_idx = m
+                    break
+
+            if bf_idx < 0:
+                continue
+            if any(b_def.ops[m].LEAVES for m in range(bf_idx + 1, i_def)):
+                continue
+            bf_other_uses = False
+            bf_kill_idx = -1
+            for b in order:
+                if b is skip_cold:
+                    continue
+
+                if any(v is bf for phi in b.phis for v in phi.incoming):
+                    bf_other_uses = True
+                    break
+
+                for j, op in enumerate(b.ops):
+                    if op is bf or op is cr:
+                        continue
+
+                    if any(v is bf for v in op.operands()):
+                        if b is b_def and j > i_def and _is_single_kill(op, bf) and bf_kill_idx < 0:
+                            bf_kill_idx = j
+                        else:
+                            bf_other_uses = True
+                            break
+
+                if bf_other_uses:
+                    break
+
+                if b.term is not None and any(v is bf for v in b.term.operands()):
+                    bf_other_uses = True
+                    break
+
+            if not bf_other_uses:
+                box_delete.add((b_def, bf_idx))
+                if bf_kill_idx >= 0:
+                    box_delete.add((b_def, bf_kill_idx))
+                box_state_repl[bf] = bf.args[0]
+
+        return box_delete, box_state_repl
+
+    @staticmethod
+    def _plan_virtual_record_field_loads(
+            order: list[Block],
+            skip_cold: Block | None,
+            field_loads: list[tuple[Block, int, LoadField, int]],
+            field_vals: list[Value],
+    ) -> tuple[
+        dict[LoadField, tuple[str, Value, list[Op], list[Op]]],
+        set[Op],
+        dict[Value, Value],
+        dict[Value, Value],
+    ]:
+        lf_plans: dict[LoadField, tuple[str, Value, list[Op], list[Op]]] = {}
+        lf_delete_ops: set[Op] = set()
+        lf_state_unbox: dict[Value, Value] = {}
+        val_repl: dict[Value, Value] = {}
+
+        for _, _, lf, arg_idx in field_loads:
+            fv = field_vals[arg_idx]
+            if fv.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
+                unboxes: list[Op] = []
+                lf_kills: list[Op] = []
+                needs_box = False
+                exact_state_use = False
+                for b in order:
+                    if b is skip_cold:
+                        continue
+                    if any(v is lf for phi in b.phis for v in phi.incoming):
+                        needs_box = True
+
+                    for op in b.ops:
+                        if op is lf:
+                            continue
+
+                        if any(a is lf for a in op.args):
+                            if fv.rep is Rep.FLOAT and isinstance(op, (UnboxFloat, UnboxNumber)) and op.args[0] is lf:
+                                unboxes.append(op)
+
+                            elif fv.rep is Rep.INT and isinstance(op, UnboxInt) and op.args[0] is lf:
+                                unboxes.append(op)
+
+                            elif fv.rep is Rep.BOOL and isinstance(op, BoolOf) and op.args[0] is lf:
+                                unboxes.append(op)
+
+                            elif _is_single_kill(op, lf):
+                                lf_kills.append(op)
+
+                            else:
+                                needs_box = True
+
+                        elif op.state is not None and any(v is lf for v in op.state.values()):
+                            if (
+                                    isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
+                                    _state_has_ctor_inst(op.state, lf) or
+                                    any(pv is lf for _, pv in op.state.pending) or
+                                    any(lv is lf for _, lv in op.state.live)
+                            ):
+                                exact_state_use = True
+
+                    if b.term is not None and any(v is lf for v in b.term.operands()):
+                        if isinstance(b.term, Leave) and b.term.state is not None:
+                            if (
+                                    _state_has_ctor_inst(b.term.state, lf) or
+                                    any(pv is lf for _, pv in b.term.state.pending) or
+                                    any(lv is lf for _, lv in b.term.state.live)
+                            ):
+                                exact_state_use = True
+                        else:
+                            needs_box = True
+
+                for u in unboxes:
+                    val_repl[u] = fv
+                    lf_delete_ops.add(u)
+
+                if not needs_box and not exact_state_use:
+                    lf_plans[lf] = ('unbox_direct', fv, unboxes, lf_kills)
+                    lf_delete_ops.add(lf)
+                    for k in lf_kills:
+                        lf_delete_ops.add(k)
+                    lf_state_unbox[lf] = fv
+                else:
+                    lf_plans[lf] = ('box', fv, unboxes, [])
+
+            elif isinstance(fv, Const):
+                lf_plans[lf] = ('const', fv, [], [])
+                val_repl[lf] = fv
+                lf_delete_ops.add(lf)
+
+            else:
+                lf_plans[lf] = ('dup', fv, [], [])
+
+        return lf_plans, lf_delete_ops, lf_state_unbox, val_repl
+
+    @staticmethod
+    def _find_virtual_record_join(
+            order: list[Block],
+            b_def: Block,
+            cr: CallRecord,
+    ) -> tuple[bool, tuple[Block, int, Block, Phi, int] | None]:
+        """
+        Detect optional spliced-call join `phi(cr, Resumed)` whose cold `resumed` predecessor can be redirected
+        straight to `Leave(state)` (at `CheckBreaker` or trailing `GuardType`) so `cr` stays non-escaping past
+        the spliced call or property boundary. Returns `(ok, join_info)`.
+        """
+
+        phi_uses: list[tuple[Block, Phi]] = [
+            (b, phi)
+            for b in order
+            for phi in b.phis
+            if any(v is cr for v in phi.incoming)
+        ]
+        if not phi_uses:
+            return True, None
+        if len(phi_uses) > 1:
+            return False, None
+
+        b_join, join_phi = phi_uses[0]
+        if not (
+                len(b_join.preds) == 2 and b_def in b_join.preds and
+                isinstance(b_def.term, Jump) and b_def.term.target is b_join
+        ):
+            return False, None
+
+        hot_idx = b_join.preds.index(b_def)
+        cold_idx = 1 - hot_idx
+        p_cold = b_join.preds[cold_idx]
+        cold_v = join_phi.incoming[cold_idx]
+        cut_idx = -1
+        if (
+                join_phi.incoming[hot_idx] is cr and
+                isinstance(cold_v, Resumed) and
+                isinstance(p_cold.term, Jump) and p_cold.term.target is b_join and
+                len(p_cold.ops) >= 2 and
+                p_cold.ops[0] is cold_v and
+                not any(v is join_phi for b in order for p in b.phis for v in p.incoming)
+        ):
+            for k_c in range(1, len(p_cold.ops)):
+                cop = p_cold.ops[k_c]
+                if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
+                    if cop.state is not None and all(
+                            isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
+                            (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
+                            for tail_op in p_cold.ops[k_c:]
+                    ):
+                        cut_idx = k_c
+                    break
+
+                if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                    break
+
+        if cut_idx >= 1:
+            return True, (b_join, hot_idx, p_cold, join_phi, cut_idx)
+        return False, None
+
+    @staticmethod
     def _try_virtualize_record(graph: Graph, order: list[Block], b_def: Block, i_def: int, cr: CallRecord) -> bool:
         ctor = cr.ctor
         if (
@@ -752,60 +992,12 @@ class EscapeAnalysis(Pass):
         if len(offset_to_arg) != ctor.nfields:
             return False
 
-        # Detect optional spliced-call join `phi(cr, Resumed)` whose cold `resumed` predecessor can be redirected
-        # straight to `Leave(state)` (at `CheckBreaker` or trailing `GuardType`) so `cr` stays non-escaping past
-        # the spliced call or property boundary.
-        phi_uses: list[tuple[Block, Phi]] = [
-            (b, phi)
-            for b in order
-            for phi in b.phis
-            if any(v is cr for v in phi.incoming)
-        ]
-        join_info: tuple[Block, int, Block, Phi, int] | None = None
-        primary_targets: set[Value] = {cr}
-        if len(phi_uses) == 1:
-            b_join, join_phi = phi_uses[0]
-            if (
-                    len(b_join.preds) == 2 and b_def in b_join.preds and
-                    isinstance(b_def.term, Jump) and b_def.term.target is b_join
-            ):
-                hot_idx = b_join.preds.index(b_def)
-                cold_idx = 1 - hot_idx
-                p_cold = b_join.preds[cold_idx]
-                cold_v = join_phi.incoming[cold_idx]
-                cut_idx = -1
-                if (
-                        join_phi.incoming[hot_idx] is cr and
-                        isinstance(cold_v, Resumed) and
-                        isinstance(p_cold.term, Jump) and p_cold.term.target is b_join and
-                        len(p_cold.ops) >= 2 and
-                        p_cold.ops[0] is cold_v and
-                        not any(v is join_phi for b in order for p in b.phis for v in p.incoming)
-                ):
-                    for k_c in range(1, len(p_cold.ops)):
-                        cop = p_cold.ops[k_c]
-                        if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
-                            if cop.state is not None and all(
-                                    isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
-                                    (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
-                                    for tail_op in p_cold.ops[k_c:]
-                            ):
-                                cut_idx = k_c
-                            break
-
-                        if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
-                            break
-
-                if cut_idx >= 1:
-                    join_info = (b_join, hot_idx, p_cold, join_phi, cut_idx)
-                    primary_targets.add(join_phi)
-                else:
-                    return False
-            else:
-                return False
-
-        elif len(phi_uses) > 1:
+        join_ok, join_info = EscapeAnalysis._find_virtual_record_join(order, b_def, cr)
+        if not join_ok:
             return False
+        primary_targets: set[Value] = {cr}
+        if join_info is not None:
+            primary_targets.add(join_info[3])
 
         # Collect dead/redundant `Dup(cr)` aliases (e.g. `mustBeVector()` returning `self`).
         dup_aliases: set[Op] = set()
@@ -1009,7 +1201,14 @@ class EscapeAnalysis(Pass):
                         len(lhdr.term.state.stack) >= 2 and
                         isinstance(
                             lhdr.term.state.stack[-2].value,
-                            (VirtualSeqIter, VirtualRangeIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
+                            (
+                                VirtualSeqIter,
+                                VirtualRangeIter,
+                                VirtualTupleIter,
+                                VirtualEnumIter,
+                                VirtualDictIter,
+                                VirtualSetIter,
+                            ),
                         )
                     ) or (
                         isinstance(lhdr.term, Branch) and all(is_non_clobbering(o) for o in lhdr.ops)
@@ -1535,136 +1734,14 @@ class EscapeAnalysis(Pass):
                         return False
 
         # Identify dead BoxFloat/BoxInt/BoxBool inputs that only existed to feed `cr` (plus their single Close).
-        box_delete: set[tuple[Block, int]] = set()
-        box_state_repl: dict[Value, Value] = {}
-        seen_boxes: set[Value] = set()
-        for bf in unwrapped_boxes:
-            if bf in seen_boxes:
-                continue
-            seen_boxes.add(bf)
-            bf_idx = -1
-            for m in range(i_def):
-                if b_def.ops[m] is bf:
-                    bf_idx = m
-                    break
-
-            if bf_idx < 0:
-                continue
-            if any(b_def.ops[m].LEAVES for m in range(bf_idx + 1, i_def)):
-                continue
-            bf_other_uses = False
-            bf_kill_idx = -1
-            for b in order:
-                if b is skip_cold:
-                    continue
-
-                if any(v is bf for phi in b.phis for v in phi.incoming):
-                    bf_other_uses = True
-                    break
-
-                for j, op in enumerate(b.ops):
-                    if op is bf or op is cr:
-                        continue
-
-                    if any(v is bf for v in op.operands()):
-                        if b is b_def and j > i_def and _is_single_kill(op, bf) and bf_kill_idx < 0:
-                            bf_kill_idx = j
-                        else:
-                            bf_other_uses = True
-                            break
-
-                if bf_other_uses:
-                    break
-
-                if b.term is not None and any(v is bf for v in b.term.operands()):
-                    bf_other_uses = True
-                    break
-
-            if not bf_other_uses:
-                box_delete.add((b_def, bf_idx))
-                if bf_kill_idx >= 0:
-                    box_delete.add((b_def, bf_kill_idx))
-                box_state_repl[bf] = bf.args[0]
+        box_delete, box_state_repl = EscapeAnalysis._find_dead_virtual_record_boxes(
+            order, skip_cold, b_def, i_def, cr, unwrapped_boxes,
+        )
 
         # Analyze each `LoadField(cr, off)` to see if it can fold directly to raw `fv` without boxing.
-        lf_plans: dict[LoadField, tuple[str, Value, list[Op], list[Op]]] = {}
-        lf_delete_ops: set[Op] = set()
-        lf_state_unbox: dict[Value, Value] = {}
-        val_repl: dict[Value, Value] = {}
-
-        for _, _, lf, arg_idx in field_loads:
-            fv = field_vals[arg_idx]
-            if fv.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
-                unboxes: list[Op] = []
-                lf_kills: list[Op] = []
-                needs_box = False
-                exact_state_use = False
-                for b in order:
-                    if b is skip_cold:
-                        continue
-                    if any(v is lf for phi in b.phis for v in phi.incoming):
-                        needs_box = True
-
-                    for op in b.ops:
-                        if op is lf:
-                            continue
-
-                        if any(a is lf for a in op.args):
-                            if fv.rep is Rep.FLOAT and isinstance(op, (UnboxFloat, UnboxNumber)) and op.args[0] is lf:
-                                unboxes.append(op)
-
-                            elif fv.rep is Rep.INT and isinstance(op, UnboxInt) and op.args[0] is lf:
-                                unboxes.append(op)
-
-                            elif fv.rep is Rep.BOOL and isinstance(op, BoolOf) and op.args[0] is lf:
-                                unboxes.append(op)
-
-                            elif _is_single_kill(op, lf):
-                                lf_kills.append(op)
-
-                            else:
-                                needs_box = True
-
-                        elif op.state is not None and any(v is lf for v in op.state.values()):
-                            if (
-                                    isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                                    _state_has_ctor_inst(op.state, lf) or
-                                    any(pv is lf for _, pv in op.state.pending) or
-                                    any(lv is lf for _, lv in op.state.live)
-                            ):
-                                exact_state_use = True
-
-                    if b.term is not None and any(v is lf for v in b.term.operands()):
-                        if isinstance(b.term, Leave) and b.term.state is not None:
-                            if (
-                                    _state_has_ctor_inst(b.term.state, lf) or
-                                    any(pv is lf for _, pv in b.term.state.pending) or
-                                    any(lv is lf for _, lv in b.term.state.live)
-                            ):
-                                exact_state_use = True
-                        else:
-                            needs_box = True
-
-                for u in unboxes:
-                    val_repl[u] = fv
-                    lf_delete_ops.add(u)
-
-                if not needs_box and not exact_state_use:
-                    lf_plans[lf] = ('unbox_direct', fv, unboxes, lf_kills)
-                    lf_delete_ops.add(lf)
-                    for k in lf_kills:
-                        lf_delete_ops.add(k)
-                    lf_state_unbox[lf] = fv
-                else:
-                    lf_plans[lf] = ('box', fv, unboxes, [])
-
-            elif isinstance(fv, Const):
-                lf_plans[lf] = ('const', fv, [], [])
-                val_repl[lf] = fv
-                lf_delete_ops.add(lf)
-
-            else:
-                lf_plans[lf] = ('dup', fv, [], [])
+        lf_plans, lf_delete_ops, lf_state_unbox, val_repl = EscapeAnalysis._plan_virtual_record_field_loads(
+            order, skip_cold, field_loads, field_vals,
+        )
 
         # Commit: redirect cold `resumed` predecessor(s) to `Leave` and collapse their join Phis.
         if join_info is not None:
@@ -2417,11 +2494,13 @@ class EscapeAnalysis(Pass):
                     continue
 
                 cur_fields: dict[int, Value] = {}
+                cur_members: dict[tuple[int, str], Value] = {}
                 i_kill = -1
                 alias_kills: set[int] = set()
                 delete_idxs: set[int] = set()
                 const_bools: dict[int, bool] = {}
                 field_loads: list[tuple[int, LoadField, Value]] = []
+                member_loads: list[tuple[int, LoadMember, Value]] = []
                 field_stores: list[tuple[int, StoreField]] = []
                 sf_old_kills: set[Op] = set()
                 sf_old_strips: list[tuple[Op, StoreField]] = []
@@ -2553,6 +2632,31 @@ class EscapeAnalysis(Pass):
                             field_loads.append((j, op, cur_fields[op.offset]))
                             continue
 
+                        if isinstance(op, StoreMember) and op.args[0] in targets:
+                            mv = op.args[1]
+                            m_infallible = op.kind in ('i64', 'f64', 'bool')
+                            if not m_infallible and (bounds := _MEMBER_INT_BOUNDS.get(op.kind)) is not None:
+                                m_infallible = (
+                                    (isinstance(mv, ConstInt) and bounds[0] <= mv.value <= bounds[1]) or
+                                    (isinstance(mv, LoadMember) and mv.kind == op.kind)
+                                )
+                            if m_infallible and op.offset not in cur_fields:
+                                cur_members[(op.offset, op.kind)] = mv
+                                delete_idxs.add(j)
+                                continue
+
+                            bad = True
+                            break
+
+                        if (
+                                isinstance(op, LoadMember) and op.args[0] in targets and
+                                (op.offset, op.kind) in cur_members and
+                                cur_members[(op.offset, op.kind)].rep is op.rep
+                        ):
+                            member_loads.append((j, op, cur_members[(op.offset, op.kind)]))
+                            delete_idxs.add(j)
+                            continue
+
                         bad = True
                         break
 
@@ -2570,6 +2674,10 @@ class EscapeAnalysis(Pass):
                 lf_delete_ops: set[Op] = set()
                 lf_state_unbox: dict[Value, Value] = {}
                 val_repl: dict[Value, Value] = {}
+                for _, lm, mv in member_loads:
+                    while mv in val_repl:
+                        mv = val_repl[mv]
+                    val_repl[lm] = mv
                 for _, lf, fv in field_loads:
                     if fv.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
                         unboxes: list[Op] = []
@@ -4336,7 +4444,14 @@ class EscapeAnalysis(Pass):
                             term.state.callee is None and len(term.state.stack) >= 2 and
                             isinstance(
                                 term.state.stack[-2].value,
-                                (VirtualSeqIter, VirtualRangeIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter),
+                                (
+                                    VirtualSeqIter,
+                                    VirtualRangeIter,
+                                    VirtualTupleIter,
+                                    VirtualEnumIter,
+                                    VirtualDictIter,
+                                    VirtualSetIter,
+                                ),
                             )
                         )
                         if not it_ok:
@@ -4878,6 +4993,74 @@ class EscapeAnalysis(Pass):
                 changed = True
 
         return changed
+
+    @staticmethod
+    def _virtualize_set_iters(graph: Graph, order: list[Block]) -> bool:
+        """
+        Scalar-replace non-escaping top-level `for x in s:` over exact `set` or `frozenset` with `VirtualSetIter`,
+        eliminating `set_iterator` GC allocations and `setiter_iternext` C calls.
+        """
+
+        cands: list[tuple[Block, GetIter]] = [
+            (b, op)
+            for b in order
+            for op in b.ops
+            if isinstance(op, GetIter) and op.kind in (set, frozenset)
+        ]
+        changed = False
+        for def_block, gi in cands:
+            if EscapeAnalysis._try_virtualize_set_iter(graph, order, def_block, gi):
+                changed = True
+        return changed
+
+    @staticmethod
+    def _try_virtualize_set_iter(graph: Graph, order: list[Block], def_block: Block, gi: GetIter) -> bool:
+        try:
+            i_def = def_block.ops.index(gi)
+        except ValueError:
+            return False
+
+        s_val = gi.args[0]
+        if s_val.rep is not Rep.REF or isinstance(s_val, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+            return False
+        steal_next: Op | None = None
+        null_op: Op | None = None
+        k_st = i_def + 1
+        if k_st < len(def_block.ops) and isinstance(def_block.ops[k_st], Null):
+            null_op = def_block.ops[k_st]
+            k_st += 1
+        if k_st < len(def_block.ops) and _is_single_kill(def_block.ops[k_st], s_val):
+            steal_next = def_block.ops[k_st]
+        skip_ops: set[Op] = {steal_next} if steal_next is not None else set()
+        checked = EscapeAnalysis._check_dict_iter_uses(order, gi, skip_ops)
+        if checked is None:
+            return False
+        _, arg_kill_ops, state_holders = checked
+        insert_ops: list[Op] = []
+        frozen = gi.kind is frozenset
+        if steal_next is not None:
+            s_own: Value = s_val
+            end_del = k_st + 1
+        else:
+            dup_op = ta.cast(Op, graph.add(Dup(args=[s_val], type=frozenset if frozen else set)))
+            s_own = dup_op
+            insert_ops.append(dup_op)
+            end_del = i_def + 1
+            null_op = None
+
+        vsi = ta.cast(Op, graph.add(VirtualSetIter(frozen=frozen, args=[s_own])))
+        insert_ops.append(vsi)
+        if null_op is not None:
+            insert_ops.append(null_op)
+        def_block.ops[i_def:end_del] = insert_ops
+        for kop in arg_kill_ops:
+            kop.args = [s_own if a is gi else a for a in kop.args]
+        repl_state: dict[Value, Value] = {gi: vsi}
+        for holder in state_holders:
+            if holder.state is not None:
+                holder.state = holder.state.replaced(repl_state)
+
+        return True
 
     @staticmethod
     def _check_dict_iter_uses(
@@ -6732,3 +6915,216 @@ class EscapeAnalysis(Pass):
         b.ops[i_first:] = [*kept_ops, sp, *after_ops, *tail]
         graph.replace({tc: sp})
         return True
+
+    @staticmethod
+    def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
+        """
+        Fuse ephemeral `SetBinop` temporaries within a block:
+        1. `sub = SetBinop('sub', [a, b])` -> `ior = SetBinop('ior', [dst, sub])` + `Close(sub)`
+           -> `SetIorSub(dst, a, b)` (eliminating the temp `a - b` set alloc/resize/dealloc on `dst |= a - b`).
+        2. `inter = SetBinop('and', [a, b])` -> `Length(set, [inter])` + `Close(inter)` -> `SetAndLen(a, b)`
+           (eliminating the temporary `a & b` set allocation on `len(a & b)`).
+        """
+
+        use_blocks: dict[Value, set[Block]] = {}
+        phi_or_term_uses: set[Value] = set()
+        for b in order:
+            for phi in b.phis:
+                for v in phi.incoming:
+                    use_blocks.setdefault(v, set()).add(b)
+                    phi_or_term_uses.add(v)
+            for op in b.ops:
+                for v in op.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+            if b.term is not None:
+                for v in b.term.operands():
+                    use_blocks.setdefault(v, set()).add(b)
+                    phi_or_term_uses.add(v)
+
+        pure_between = (Const, ConstInt, ConstFloat, ConstBool, Null, LoadLocal, Dup)
+        changed = False
+        for b in order:
+            i = 0
+            while i < len(b.ops):
+                op = b.ops[i]
+                if not (
+                        isinstance(op, SetBinop) and
+                        op.op in ('sub', 'and') and
+                        op.state is not None and
+                        op.state.callee is None
+                ):
+                    i += 1
+                    continue
+
+                if op in phi_or_term_uses or use_blocks.get(op) != {b}:
+                    i += 1
+                    continue
+
+                # Scan forward across pure non-leaving ops to find the sole consumer (`SetBinop('ior')` or `Length`).
+                j = -1
+                del_between: set[int] = set()
+                hoist_gt: list[int] = []
+                defined_between: set[Value] = set()
+                safe = True
+                for m in range(i + 1, len(b.ops)):
+                    mop = b.ops[m]
+                    if (
+                            op.op == 'sub' and
+                            isinstance(mop, SetBinop) and
+                            mop.op == 'ior' and
+                            mop.args[1] is op and
+                            mop.args[0] is not op and
+                            mop.args[0] not in defined_between
+                    ):
+                        j = m
+                        break
+
+                    if (
+                            op.op == 'and' and
+                            isinstance(mop, Length) and
+                            mop.kind is set and
+                            mop.args[0] is op
+                    ):
+                        j = m
+                        break
+
+                    if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
+                        del_between.add(m)
+                        continue
+
+                    if (
+                            op.op == 'sub' and
+                            isinstance(mop, GuardType) and
+                            mop.cls is set and
+                            mop.args[0] not in defined_between and
+                            mop.args[0] is not op
+                    ):
+                        hoist_gt.append(m)
+                        continue
+
+                    if isinstance(mop, Close) and mop.args[0] is not op:
+                        continue
+
+                    if (
+                            isinstance(mop, pure_between) and
+                            mop.state is None and
+                            not any(a is op for a in mop.args)
+                    ):
+                        defined_between.add(mop)
+                        continue
+
+                    safe = False
+                    break
+
+                if not safe or j < 0:
+                    i += 1
+                    continue
+
+                consumer = b.ops[j]
+                if op.op == 'sub':
+                    dst = consumer.args[0]
+                    # Reject if any `Close(dst)` sits between `i` and `j`, or a hoisted `GuardType` isn't for `dst`.
+                    if any(
+                            isinstance(b.ops[m], Close) and b.ops[m].args[0] is dst
+                            for m in range(i + 1, j)
+                    ):
+                        i += 1
+                        continue
+                    if any(b.ops[m].args[0] is not dst for m in hoist_gt):
+                        i += 1
+                        continue
+
+                # Verify all uses of `op` after `j` are solely `Release.args[1:]` / `state.drops` up to one kill op.
+                kill_idx = -1
+                for m in range(j + 1, len(b.ops)):
+                    mop = b.ops[m]
+                    if not any(v is op for v in mop.operands()):
+                        continue
+
+                    if kill_idx >= 0:
+                        safe = False
+                        break
+
+                    if isinstance(mop, Close) and mop.args[0] is op:
+                        kill_idx = m
+                        continue
+
+                    if (
+                            isinstance(mop, Release) and
+                            not mop.observed and
+                            mop.args[0] is op and
+                            not any(a is op for a in mop.args[1:]) and
+                            (mop.state is None or not any(v is op for v in mop.state.values()))
+                    ):
+                        kill_idx = m
+                        continue
+
+                    if isinstance(mop, Release) and mop.args[0] is op:
+                        safe = False
+                        break
+
+                    if not isinstance(mop, Release) and any(a is op for a in mop.args):
+                        safe = False
+                        break
+
+                    if mop.state is not None and (
+                            any(e.value is op for e in mop.state.stack) or
+                            any(v is op for _, v in mop.state.pending) or
+                            any(v is op for _, v in mop.state.live) or
+                            (mop.state.callee is not None and any(v is op for v in mop.state.callee.values()))
+                    ):
+                        safe = False
+                        break
+
+                if not safe or kill_idx < 0:
+                    i += 1
+                    continue
+
+                fused: Op
+                if op.op == 'sub':
+                    fused = ta.cast(Op, graph.add(SetIorSub(
+                        args=[consumer.args[0], op.args[0], op.args[1]],
+                        state=op.state,
+                    )))
+                else:
+                    fused = ta.cast(Op, graph.add(SetAndLen(
+                        args=[op.args[0], op.args[1]],
+                        state=op.state,
+                    )))
+
+                for m in range(j + 1, kill_idx):
+                    mop = b.ops[m]
+                    if isinstance(mop, Release) and any(a is op for a in mop.args[1:]):
+                        mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not op)]
+                    if mop.state is not None and any(v is op for v in mop.state.drops):
+                        mop.state = FrameState(
+                            mop.state.instr,
+                            mop.state.stack,
+                            mop.state.pending,
+                            mop.state.live,
+                            tuple(v for v in mop.state.drops if v is not op),
+                            mop.state.callee,
+                        )
+
+                hoisted_ops: list[Op] = []
+                hoist_set = set(hoist_gt)
+                for m in hoist_gt:
+                    gt_op = b.ops[m]
+                    gt_op.state = op.state
+                    hoisted_ops.append(gt_op)
+
+                mid_ops = [
+                    b.ops[m] for m in range(i + 1, j)
+                    if m not in del_between and m not in hoist_set
+                ]
+                after_ops = [b.ops[m] for m in range(j + 1, len(b.ops)) if m != kill_idx]
+                b.ops[i:] = [*hoisted_ops, fused, *mid_ops, *after_ops]
+
+                graph.replace({consumer: fused})
+                use_blocks.pop(op, None)
+                if consumer in use_blocks:
+                    use_blocks[fused] = use_blocks.pop(consumer)
+                changed = True
+                i += len(hoisted_ops) + 1
+
+        return changed

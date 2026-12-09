@@ -79,12 +79,15 @@ def test_hot_detached_tier_up_jumps_ahead_of_cold_tier_ups() -> None:
         mem.make_executable()
         return mem
 
+    cold_mems = [(f.__code__, _compile_rote(f)) for f in colds]
+    hot_mem = _compile_rote(hot, frozenset({hot_deopt_off}))
+
     _rt.install(threshold=10 ** 9)
     try:
-        for f in colds:
-            _rt.attach_code(f.__code__, _compile_rote(f), 0, {})
-            assert _rt.request_tier_up(f.__code__) is True
-        _rt.attach_code(hot.__code__, _compile_rote(hot, frozenset({hot_deopt_off})), 0, {})
+        for code, mem in cold_mems:
+            _rt.attach_code(code, mem, 0, {})
+            assert _rt.request_tier_up(code) is True
+        _rt.attach_code(hot.__code__, hot_mem, 0, {})
 
         # Hammer `hot`: it detaches at STORM // 2 (32 deopts), then accumulates detached_calls while awaiting recompile.
         for _ in range(200):

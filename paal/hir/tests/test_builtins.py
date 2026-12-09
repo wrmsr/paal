@@ -1385,3 +1385,175 @@ def test_layer1_dict_copy_set_resize_array_q_u64_invert_and_leaf_isinstance() ->
         [((1 << 64) - 1, 1 << 63), ((1 << 63) | 0xFF, 0x0F)],
         [((1 << 64) - 1, 0), (0, 1 << 63), (1 << 70, 1 << 63)],
     )
+
+
+def test_wave6_ft_set_dict_bit_unfold_and_isinstance_pair_cache() -> None:
+    """
+    Verify Wave 6A + 6B optimizations:
+    1. Non-leaf single-base `isinstance(x, Base)` lock-free `INST_YES`/`INST_NO` pair cache across 16 subclasses +
+       unrelated types, dynamic `__bases__` mutation invalidation, and dynamic `__class__` property override.
+    2. Stack-buffered single-pass `ll_set_ior_sub` (incl. `dst == b` shortcut & resize-and-resume) and
+       `ll_set_binop_ior` (incl. empty-target fast path & resize-and-resume), plus inline `set_iter_step_inline`
+       and locked thread-local direct dict insert under 4 concurrent threads (`st_head == 0`).
+    3. `FoldConstants` unfolding `BoxInt` into `IntBitLength`/`IntBitCount`.
+    """
+
+    class BaseNode:
+        pass
+
+    class OtherBase:
+        pass
+
+    subs = [type(f'W6Sub{i}', (BaseNode,), {}) for i in range(16)]
+    others = [type(f'W6Oth{i}', (OtherBase,), {}) for i in range(8)]
+
+    class DynamicChild(OtherBase):
+        pass
+
+    class FakeBase:
+        @property  # type: ignore[misc]
+        def __class__(self):
+            return BaseNode
+
+    def count_base_nodes(items: list[object]) -> int:
+        n = 0
+        for x in items:
+            if isinstance(x, BaseNode):
+                n += 1
+        return n
+
+    def set_and_dict_kernel(seed: int) -> int:
+        # Exercise empty-target ior (>=5), resize-and-resume ior, ior_sub (`dst == b` and resize), VirtualSetIter,
+        # and direct locked dict inserts (both int and str keys) with refcnt >= 2 so `is_unique_unlocked` is False.
+        d_int: dict[int, int] = {}
+        d_str: dict[str, int] = {}
+        s_a: set[int] = set()
+        s_b: set[int] = set()
+        s_src = {seed + i for i in range(30)}
+        s_kill = {seed + i for i in range(0, 30, 3)}
+        # Keep aliases so refcnt >= 2 under MT!
+        keep = (d_int, d_str, s_a, s_b)
+        s_a |= s_src  # empty target + >=5
+        s_b |= {seed, seed + 1}
+        s_b |= s_src - s_kill  # resize-and-resume ior_sub
+        s_b |= s_src - s_b  # `dst == b` shortcut!
+        acc = 0
+        for v in s_b:
+            d_int[v] = v * 2
+            d_str[f'k{v}'] = v + 1
+            acc += v
+        for v in s_a:
+            acc += d_int[v] + d_str[f'k{v}']
+        assert len(keep) == 4
+        return acc
+
+    def bit_unfold_loop(n: int) -> int:
+        s = 0
+        for i in range(1, n):
+            v = i * 3 + 1
+            s += v.bit_length() + v.bit_count()
+        return s
+
+    with hir_session(direct_entries=True):
+        mixed: list[object] = [c() for c in subs] + [c() for c in others] + [1, 'x', None, BaseNode()]
+        drive(count_base_nodes, [(mixed,)])
+        assert count_base_nodes(mixed) == len(subs) + 1
+        assert 'IsInstance' in graph_of(count_base_nodes)
+
+        # Dynamic __class__ property override must still return True!
+        assert count_base_nodes([FakeBase(), others[0]()]) == 1
+
+        # Dynamic __bases__ mutation on DynamicChild must invalidate INST_NO!
+        dc_inst = DynamicChild()
+        assert count_base_nodes([dc_inst]) == 0
+        DynamicChild.__bases__ = (BaseNode,)
+        assert count_base_nodes([dc_inst]) == 1
+        DynamicChild.__bases__ = (OtherBase,)
+        assert count_base_nodes([dc_inst]) == 0
+
+        # FoldConstants unfolding BoxInt -> IntBitLength/IntBitCount i64
+        drive(bit_unfold_loop, [(12,), (20,)])
+        gb = graph_of(bit_unfold_loop)
+        assert 'IntBitLength i64' in gb and 'IntBitCount i64' in gb, gb
+        assert bit_unfold_loop(30) == sum((i * 3 + 1).bit_length() + (i * 3 + 1).bit_count() for i in range(1, 30))
+
+        # Multithreaded free-threaded exercise of set_iter_step_inline, ll_set_ior_sub, ll_set_binop_ior,
+        # and locked thread-local direct dict insert.
+        expected_10 = sum(10 + i for i in range(30)) * 4 + 30
+        drive(set_and_dict_kernel, [(0,), (10,)])
+        assert set_and_dict_kernel(10) == expected_10
+
+        import threading  # noqa: PLC0415
+
+        errs: list[BaseException] = []
+        bar = threading.Barrier(4)
+
+        def worker(base: int) -> None:
+            try:
+                bar.wait(timeout=10.0)
+                exp = sum(base + i for i in range(30)) * 4 + 30
+                for _ in range(40):
+                    got = set_and_dict_kernel(base)
+                    if got != exp:
+                        raise AssertionError(f'expected {exp}, got {got}')
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        ts = [threading.Thread(target=worker, args=(i * 100,)) for i in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(timeout=30.0)
+        assert not errs, errs
+
+    check(count_base_nodes, [([subs[0](), others[0](), BaseNode()],)], [([FakeBase(), 1, subs[-1]()],)])
+    check(set_and_dict_kernel, [(0,), (5,)], [(1000,)])
+    check(bit_unfold_loop, [(10,), (25,)], [(1,), (50,)])
+
+
+def test_cold_exc_handler_spliced_dict_item() -> None:
+    """
+    `is_cold_exc_handler`: a spliced `try: return cache[k] except KeyError:` whose `except` branch recorded zero
+    executions during first-tier profiling specializes to `DictItem` (enabling loop hoisting, as in
+    `logging.Logger.isEnabledFor`), while still deopting cleanly if a previously unseen key arrives later.
+    """
+
+    class CachedLookup:
+        __slots__ = ('cache',)
+
+        def __init__(self) -> None:
+            self.cache: dict[int, int] = {10: 42}
+
+        def get_val(self, k: int) -> int:
+            try:
+                return self.cache[k]
+            except KeyError:
+                v = k * 3 + 1
+                self.cache[k] = v
+                return v
+
+    def loop_cached(obj: CachedLookup, n: int) -> int:
+        s = 0
+        for _ in range(n):
+            s += obj.get_val(10)
+        return s
+
+    def one_cached(obj: CachedLookup, k: int) -> int:
+        return obj.get_val(k)
+
+    c = CachedLookup()
+    with hir_session():
+        drive(loop_cached, [(c, 20), (c, 30)])
+        g = graph_of(loop_cached)
+        assert 'DictItem' in g, g
+        assert 'Leaf BINARY_OP' not in g, g
+        assert loop_cached(c, 50) == 2100
+
+        # Late cache miss must deopt cleanly, populate `cache[7]`, and succeed on subsequent calls.
+        drive(one_cached, [(c, 10), (c, 10)])
+        assert one_cached(c, 7) == 22
+        assert c.cache[7] == 22
+        assert one_cached(c, 7) == 22
+
+    check(loop_cached, [lambda: (CachedLookup(), 15)], [lambda: (CachedLookup(), 0)])
+    check(one_cached, [lambda: (CachedLookup(), 10)], [lambda: (CachedLookup(), 99)])

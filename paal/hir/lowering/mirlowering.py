@@ -90,6 +90,7 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
@@ -124,6 +125,7 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.reps import Rep
@@ -133,6 +135,7 @@ from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.plans import SitePlans
+from ..lifting.subtypes import populate_version_table
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..passes.guards import is_non_clobbering
 from . import attributes as _attributes  # noqa: F401  (its rules)
@@ -150,8 +153,6 @@ from .entries import layout as entry_layout
 from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
 from .frameless import frameless_params
-from .frameless import frameless_reachable
-from .frameless import is_frameless_op_allowed
 from .frameless import is_reachable_const_none
 from .frameless import reachable_from
 from .loops import Step
@@ -159,6 +160,7 @@ from .loops import for_iter
 from .loops import for_iter_virtual
 from .loops import for_iter_virtual_dict
 from .loops import for_iter_virtual_range
+from .loops import for_iter_virtual_set
 from .loops import for_iter_virtual_tuple
 from .resuming import ActiveCallee
 from .resuming import CalleeResumer
@@ -259,6 +261,7 @@ _CAN_LEAVE = (
     Release,
     GuardType,
     GuardUnshadowed,
+    GuardVersionSet,
     LoadField,
     LoadMember,
     StoreMember,
@@ -403,6 +406,9 @@ class Lowerer(Emitter):
         self._vdict_pos: dict[VirtualDictIter, Temp] = {}
         self._vdict_used: dict[VirtualDictIter, Temp] = {}
         self._vdict_rem: dict[VirtualDictIter, Temp] = {}
+        self._vset_pos: dict[VirtualSetIter, Temp] = {}
+        self._vset_used: dict[VirtualSetIter, Temp] = {}
+        self._vset_rem: dict[VirtualSetIter, Temp] = {}
         self._enum_idx_home: Temp | None = None
         self._dict_val_home: Temp | None = None
         self._range_idx_home: Temp | None = None
@@ -425,6 +431,7 @@ class Lowerer(Emitter):
         self.body_cells: GlobalCacheCells | None = None
         # the words its sites' caches are (Emitter.site_words): the compile's, kept with its code
         self.words = SiteWords()
+        self._subtype_tables: dict[tuple[ta.Any, ...], int] = {}
         # Compile-synthesized tuples (`classes_asked_about` on `paal-scratch`) lowered through 8-byte cells populated
         # with clean-heap tuples on commit so scratch-allocated tuples never pin scratch mimalloc GC pages.
         self._synth_tuples: frozenset[int] = frozenset(graph.synth_tuples)
@@ -551,7 +558,15 @@ class Lowerer(Emitter):
             if isinstance(t, ForIter):
                 if len(t.state.stack) >= 2 and isinstance(
                         t.state.stack[-2].value,
-                        (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter)):
+                        (
+                            VirtualSeqIter,
+                            VirtualTupleIter,
+                            VirtualEnumIter,
+                            VirtualDictIter,
+                            VirtualSetIter,
+                            VirtualRangeIter,
+                        ),
+                ):
                     return False
 
                 if t.kind not in ('list', 'tuple', 'range'):
@@ -643,7 +658,15 @@ class Lowerer(Emitter):
             if after and isinstance(b.term, ForIter) and not (
                     len(b.term.state.stack) >= 2 and isinstance(
                         b.term.state.stack[-2].value,
-                        (VirtualSeqIter, VirtualTupleIter, VirtualEnumIter, VirtualDictIter, VirtualRangeIter))):
+                        (
+                            VirtualSeqIter,
+                            VirtualTupleIter,
+                            VirtualEnumIter,
+                            VirtualDictIter,
+                            VirtualSetIter,
+                            VirtualRangeIter,
+                        ),
+                    )):
                 cold_for_iter.add(b)
 
             seen_after = after
@@ -1170,6 +1193,21 @@ class Lowerer(Emitter):
                 b.block(ok, cold=True)
                 b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
 
+            elif isinstance(entry.value, VirtualSetIter):
+                vsi_s = entry.value
+                pos = b.load(self._vset_pos[vsi_s], ty=Ty.L)
+                used = b.load(self._vset_used[vsi_s], ty=Ty.L)
+                rem = b.load(self._vset_rem[vsi_s], ty=Ty.L)
+                it = check.not_none(b.call(
+                    self.helper('paal_make_set_iter_steal'),
+                    [(Ty.L, self._val(vsi_s.args[0])), (Ty.L, pos), (Ty.L, used), (Ty.L, rem)],
+                    ty=Ty.L,
+                ))
+                ok = self._cont(cold=True)
+                b.jnz_nonnull(it, ok, self._out_of_memory())
+                b.block(ok, cold=True)
+                b.store(b.sr_steal(it), self._slot(self._nlp + depth), ty=Ty.L)
+
             elif isinstance(entry.value, VirtualTupleIter):
                 vti = entry.value
                 idx = b.load(self._viter_idx[vti], ty=Ty.L)
@@ -1421,6 +1459,17 @@ class Lowerer(Emitter):
     def site_words(self, count: int = 1, initial: int = 0) -> int:
         return self.words.words(count, initial)
 
+    def subtype_table(self, op: GuardVersionSet) -> int:
+        key = (
+            id(op.base), op.attr, op.kind, op.offset, op.member_kind, id(op.method_func), op.mask, op.extra_checks,
+        )
+        addr = self._subtype_tables.get(key)
+        if addr is None:
+            addr = self.words.words((op.mask + 1) // 2, 0)
+            populate_version_table(addr, op.versions, op.mask)
+            self._subtype_tables[key] = addr
+        return addr
+
     def _out_of_memory(self) -> str:
         # an allocation that failed where there is no way back (the frame's operand stack is not what the
         # interpreter would have): the process ends - docs/74
@@ -1651,7 +1700,7 @@ class Lowerer(Emitter):
             return self._b.sr_borrow(check.not_none(objects)[entry.local])
         if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             return self._materialize_virtual(v)
-        if isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter)):
+        if isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
             return self._val(v.args[0])
         if isinstance(v, (VirtualRangeIter, VirtualTupleIter)):
             return self._pinned(None)
@@ -2259,7 +2308,10 @@ class Lowerer(Emitter):
 
             self.leaves += 1
 
-        if isinstance(op, LoadLocal):
+        if (rule := RULES.get(type(op))) is not None:
+            out = rule(self, op)
+
+        elif isinstance(op, LoadLocal):
             out = self._fl.load_local(op.index) if self._fl is not None else b.load(self._slot(op.index), ty=Ty.L)
 
         elif isinstance(op, LoadStack):
@@ -2481,165 +2533,7 @@ class Lowerer(Emitter):
                 self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
 
         elif isinstance(op, LoadField):
-            # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,
-            # the value there, and a reference to it taken unless another thread replaced it meanwhile. When inline
-            # values overflowed to a materialized managed dict (`valid == 0`), probe it cold via pure C without deopt.
-            state = check.not_none(op.state)
-            obj = self._obj(op.args[0])
-            use_managed_fb = op.managed_dict and op.valid_offset > 0 and bool(op.attr)
-            if use_managed_fb:
-                home = check.not_none(self._default_home)
-                done = self._cont()
-                inline_ok = self._cont()
-                slow_dict = self._cont(cold=True)
-                absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-                empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-                valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub')
-                b.jnz(valid, inline_ok, slow_dict)
-                b.block(slow_dict, cold=True)
-                fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
-                dres = check.not_none(b.call(
-                    self.helper('ll_load_managed_dict'),
-                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
-                    ty=Ty.L,
-                ))
-                miss_lbl = self._leave(state)
-                dres_ok = self._cont(cold=True)
-                b.jnz_nonnull(dres, dres_ok, miss_lbl)
-                b.block(dres_ok, cold=True)
-                if op.has_default:
-                    b.store(b.sr_steal(dres), home, ty=Ty.L)
-                    b.jmp(done)
-                else:
-                    dict_hit = self._cont(cold=True)
-                    absent_tgt = (
-                        absent_lbl if op.landing is not None
-                        else (empty_lbl if (op.cold_attr and self._fl is None) else miss_lbl)
-                    )
-                    b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
-                    b.block(dict_hit, cold=True)
-                    b.store(b.sr_steal(dres), home, ty=Ty.L)
-                    b.jmp(done)
-
-                b.block(inline_ok)
-                if op.keys_version and op.cls is not None:
-                    keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                    keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
-                    self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
-                    b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(done)
-                    out = b.load(home, ty=Ty.L)
-
-            elif op.valid_offset:
-                self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
-                absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-                empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-
-            else:
-                absent_lbl = self._cont(cold=True) if op.landing is not None else ''
-                empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-
-            if op.keys_version and op.cls is not None:
-                pass
-
-            else:
-                slot = b.add(obj, op.offset)
-                value = b.load(slot, ty=Ty.L)
-                if op.landing is not None:
-                    # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
-                    there = self._cont()
-                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent_lbl)
-                    b.block(absent_lbl, cold=True)
-                    self._land(op.landing, state)
-                    b.block(there)
-
-                if op.has_default:
-                    # the slot empty: this instance never set the attribute, and the class's plain value of the name -
-                    # its place on the type held by the type's guard - is the read's answer (docs/52)
-                    home = check.not_none(self._default_home)
-                    if not use_managed_fb:
-                        done = self._cont()
-                    there, empty = self._cont(), self._cont(cold=True)
-                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
-                    b.block(empty, cold=True)
-                    b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(there)
-                    found = b.sr_try_new_compare(slot, value, strong=True)
-                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                    b.store(found, home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(done)
-                    out = b.load(home, ty=Ty.L)
-
-                elif op.cold_attr and self._fl is None:
-                    # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
-                    # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting.
-                    home = check.not_none(self._default_home)
-                    cold_instr = check.not_none(op.cold_instr)
-                    if not use_managed_fb:
-                        done = self._cont()
-                    there = self._cont()
-                    b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
-                    b.block(empty_lbl, cold=True)
-                    made = self._order_frame(state)
-                    b.set_instr_ptr(cold_instr.offset)
-                    got = check.not_none(b.call(
-                        self.helper('PyObject_GetAttr'),
-                        [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
-                        ty=Ty.L,
-                    ))
-                    got_ok = self._cont(cold=True)
-                    b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
-                    b.block(got_ok, cold=True)
-                    left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
-                    frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                    b.jnz_nonnull(frame_obj, left, chk_brk)
-                    b.block(chk_brk, cold=True)
-                    breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
-                    b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
-                    b.block(left, cold=True)
-                    self.materialize_viter_slots(state)
-                    top_depth = len(state.stack) - 1
-                    top_slot = self._slot(self._nlp + top_depth)
-                    b.sr_xclose(b.load(top_slot, ty=Ty.L))
-                    b.store(b.sr_steal(got), top_slot, ty=Ty.L)
-                    if op.cold_method_form:
-                        b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
-                        self._set_sp(top_depth + 2)
-                    else:
-                        self._set_sp(top_depth + 1)
-
-                    b.set_instr_ptr(op.cold_next_offset)
-                    b.ret(DEOPT_SENTINEL)
-                    b.block(back, cold=True)
-                    self.emit_deps_cold_check(left)
-                    for form in made:
-                        b.sr_close(form)
-                    b.store(b.sr_steal(got), home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(there)
-                    found = b.sr_try_new_compare(slot, value, strong=True)
-                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                    b.store(found, home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(done)
-                    out = b.load(home, ty=Ty.L)
-
-                else:
-                    if op.landing is None:
-                        self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
-                    # (a counted reference always: the value is held where no collector looks)
-                    found = b.sr_try_new_compare(slot, value, strong=True)
-                    self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
-                    if use_managed_fb:
-                        b.store(found, home, ty=Ty.L)
-                        b.jmp(done)
-                        b.block(done)
-                        out = b.load(home, ty=Ty.L)
-                    else:
-                        out = found
+            out = self._load_field(op)
 
         elif isinstance(op, GuardIs):
             obj = self._obj(op.args[0])
@@ -2828,65 +2722,7 @@ class Lowerer(Emitter):
             out = self._pinned(None)
 
         elif isinstance(op, VirtualRangeIter):
-            start_v = self._val(op.args[0])
-            stop_v = self._val(op.args[1])
-            step_arg = op.args[2]
-            b.store(start_v, self._vrange_cur[op], ty=Ty.L)
-            rem_home = self._vrange_rem[op]
-            if isinstance(step_arg, ConstInt):
-                sv = step_arg.value
-                if sv == 1:
-                    b.store(b.sub(stop_v, start_v), rem_home, ty=Ty.L)
-
-                elif sv == -1:
-                    b.store(b.sub(start_v, stop_v), rem_home, ty=Ty.L)
-
-                elif sv > 0:
-                    diff = b.sub(stop_v, start_v)
-                    pos, done = self._cont(), self._cont()
-                    b.store(MirConst(0), rem_home, ty=Ty.L)
-                    b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
-                    b.block(pos)
-                    b.store(b.div(b.add(diff, sv - 1), sv), rem_home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(done)
-
-                elif sv < 0:
-                    nsv = -sv
-                    diff = b.sub(start_v, stop_v)
-                    pos, done = self._cont(), self._cont()
-                    b.store(MirConst(0), rem_home, ty=Ty.L)
-                    b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
-                    b.block(pos)
-                    b.store(b.div(b.add(diff, nsv - 1), nsv), rem_home, ty=Ty.L)
-                    b.jmp(done)
-                    b.block(done)
-
-                else:
-                    self._must(MirConst(0), check.not_none(op.state))
-            else:
-                step_v = self._val(step_arg)
-                self._must(b.cmp('cnel', step_v, 0, ty=Ty.W), check.not_none(op.state))
-                b.store(step_v, self._vrange_step[op], ty=Ty.L)
-                b.store(MirConst(0), rem_home, ty=Ty.L)
-                pos_s, neg_s, pos_ok, neg_ok, done = (self._cont() for _ in range(5))
-                b.jnz(b.cmp('csgtl', step_v, 0, ty=Ty.W), pos_s, neg_s)
-                b.block(pos_s)
-                diff_p = b.sub(stop_v, start_v)
-                b.jnz(b.cmp('csgtl', diff_p, 0, ty=Ty.W), pos_ok, done)
-                b.block(pos_ok)
-                b.store(b.div(b.add(diff_p, b.sub(step_v, 1)), step_v), rem_home, ty=Ty.L)
-                b.jmp(done)
-                b.block(neg_s)
-                neg_step = b.sub(0, step_v)
-                diff_n = b.sub(start_v, stop_v)
-                b.jnz(b.cmp('csgtl', diff_n, 0, ty=Ty.W), neg_ok, done)
-                b.block(neg_ok)
-                b.store(b.div(b.add(diff_n, b.sub(neg_step, 1)), neg_step), rem_home, ty=Ty.L)
-                b.jmp(done)
-                b.block(done)
-
-            out = self._pinned(None)
+            out = self._virtual_range_iter(op)
 
         elif isinstance(op, EnumIdx):
             out = b.load(check.not_none(self._enum_idx_home), ty=Ty.L)
@@ -2899,6 +2735,14 @@ class Lowerer(Emitter):
             b.store(used, self._vdict_rem[op], ty=Ty.L)
             return
 
+        elif isinstance(op, VirtualSetIter):
+            s_obj = self._obj(op.args[0])
+            used = b.load(b.add(s_obj, _OBJ.set_used_offset), ty=Ty.L)
+            b.store(MirConst(0), self._vset_pos[op], ty=Ty.L)
+            b.store(used, self._vset_used[op], ty=Ty.L)
+            b.store(used, self._vset_rem[op], ty=Ty.L)
+            return
+
         elif isinstance(op, DictIterVal):
             out = b.load(check.not_none(self._dict_val_home), ty=Ty.L)
 
@@ -2908,9 +2752,6 @@ class Lowerer(Emitter):
         elif isinstance(op, Generic):
             out = self._generic(op)
 
-        elif (rule := RULES.get(type(op))) is not None:
-            out = rule(self, op)
-
         else:
             raise TypeError(op)
 
@@ -2918,6 +2759,224 @@ class Lowerer(Emitter):
             self._resuming.end_call_out(op, out)
         if op.rep is not None:
             self._t[op] = check.not_none(out)
+
+    def _load_field(self, op: LoadField) -> MirValue:
+        # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,
+        # the value there, and a reference to it taken unless another thread replaced it meanwhile. When inline
+        # values overflowed to a materialized managed dict (`valid == 0`), probe it cold via pure C without deopt.
+        b = self._b
+        state = check.not_none(op.state)
+        obj = self._obj(op.args[0])
+        use_managed_fb = op.managed_dict and op.valid_offset > 0 and bool(op.attr)
+        if use_managed_fb:
+            home = check.not_none(self._default_home)
+            done = self._cont()
+            inline_ok = self._cont()
+            slow_dict = self._cont(cold=True)
+            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
+            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
+            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub')
+            b.jnz(valid, inline_ok, slow_dict)
+            b.block(slow_dict, cold=True)
+            fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
+            dres = check.not_none(b.call(
+                self.helper('ll_load_managed_dict'),
+                [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, fb_arg), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+            miss_lbl = self._leave(state)
+            dres_ok = self._cont(cold=True)
+            b.jnz_nonnull(dres, dres_ok, miss_lbl)
+            b.block(dres_ok, cold=True)
+            if op.has_default:
+                b.store(b.sr_steal(dres), home, ty=Ty.L)
+                b.jmp(done)
+            else:
+                dict_hit = self._cont(cold=True)
+                absent_tgt = (
+                    absent_lbl if op.landing is not None
+                    else (empty_lbl if (op.cold_attr and self._fl is None) else miss_lbl)
+                )
+                b.jnz(b.cmp('ceql', dres, 1, ty=Ty.W), absent_tgt, dict_hit)
+                b.block(dict_hit, cold=True)
+                b.store(b.sr_steal(dres), home, ty=Ty.L)
+                b.jmp(done)
+
+            b.block(inline_ok)
+            if op.keys_version and op.cls is not None:
+                keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+                self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+                b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
+                b.jmp(done)
+                b.block(done)
+                return b.load(home, ty=Ty.L)
+
+        elif op.valid_offset:
+            self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
+            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
+
+        else:
+            absent_lbl = self._cont(cold=True) if op.landing is not None else ''
+            empty_lbl = self._cont(cold=True) if op.cold_attr else ''
+
+        slot = b.add(obj, op.offset)
+        value = b.load(slot, ty=Ty.L)
+        if op.landing is not None:
+            # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
+            there = self._cont()
+            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, absent_lbl)
+            b.block(absent_lbl, cold=True)
+            self._land(op.landing, state)
+            b.block(there)
+
+        if op.has_default:
+            # the slot empty: this instance never set the attribute, and the class's plain value of the name -
+            # its place on the type held by the type's guard - is the read's answer (docs/52)
+            home = check.not_none(self._default_home)
+            if not use_managed_fb:
+                done = self._cont()
+            there, empty = self._cont(), self._cont(cold=True)
+            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty)
+            b.block(empty, cold=True)
+            b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
+            b.jmp(done)
+            b.block(there)
+            found = b.sr_try_new_compare(slot, value, strong=True)
+            self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+            b.store(found, home, ty=Ty.L)
+            b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.L)
+
+        if op.cold_attr and self._fl is None:
+            # Non-data descriptor caching into this inline slot (e.g. @cached_property, @dispatch.method):
+            # fast path hits populated slot; cold empty-slot miss runs PyObject_GetAttr without deopting.
+            home = check.not_none(self._default_home)
+            cold_instr = check.not_none(op.cold_instr)
+            if not use_managed_fb:
+                done = self._cont()
+            there = self._cont()
+            b.jnz(b.cmp('cnel', value, 0, ty=Ty.W), there, empty_lbl)
+            b.block(empty_lbl, cold=True)
+            made = self._order_frame(state)
+            b.set_instr_ptr(cold_instr.offset)
+            got = check.not_none(b.call(
+                self.helper('PyObject_GetAttr'),
+                [(Ty.L, obj), (Ty.L, b.copy(id(op.cold_attr)))],
+                ty=Ty.L,
+            ))
+            got_ok = self._cont(cold=True)
+            b.jnz_nonnull(got, got_ok, self.raised(cold_instr, state))
+            b.block(got_ok, cold=True)
+            left, chk_brk, back = self._cont(cold=True), self._cont(cold=True), self._cont(cold=True)
+            frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, left, chk_brk)
+            b.block(chk_brk, cold=True)
+            breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+            b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
+            b.block(left, cold=True)
+            self.materialize_viter_slots(state)
+            top_depth = len(state.stack) - 1
+            top_slot = self._slot(self._nlp + top_depth)
+            b.sr_xclose(b.load(top_slot, ty=Ty.L))
+            b.store(b.sr_steal(got), top_slot, ty=Ty.L)
+            if op.cold_method_form:
+                b.store(b.sr_null(), self._slot(self._nlp + top_depth + 1), ty=Ty.L)
+                self._set_sp(top_depth + 2)
+            else:
+                self._set_sp(top_depth + 1)
+
+            b.set_instr_ptr(op.cold_next_offset)
+            b.ret(DEOPT_SENTINEL)
+            b.block(back, cold=True)
+            self.emit_deps_cold_check(left)
+            for form in made:
+                b.sr_close(form)
+            b.store(b.sr_steal(got), home, ty=Ty.L)
+            b.jmp(done)
+            b.block(there)
+            found = b.sr_try_new_compare(slot, value, strong=True)
+            self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+            b.store(found, home, ty=Ty.L)
+            b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.L)
+
+        if op.landing is None:
+            self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
+        # (a counted reference always: the value is held where no collector looks)
+        found = b.sr_try_new_compare(slot, value, strong=True)
+        self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
+        if use_managed_fb:
+            b.store(found, home, ty=Ty.L)
+            b.jmp(done)
+            b.block(done)
+            return b.load(home, ty=Ty.L)
+        return found
+
+    def _virtual_range_iter(self, op: VirtualRangeIter) -> MirValue:
+        b = self._b
+        start_v = self._val(op.args[0])
+        stop_v = self._val(op.args[1])
+        step_arg = op.args[2]
+        b.store(start_v, self._vrange_cur[op], ty=Ty.L)
+        rem_home = self._vrange_rem[op]
+        if isinstance(step_arg, ConstInt):
+            sv = step_arg.value
+            if sv == 1:
+                b.store(b.sub(stop_v, start_v), rem_home, ty=Ty.L)
+
+            elif sv == -1:
+                b.store(b.sub(start_v, stop_v), rem_home, ty=Ty.L)
+
+            elif sv > 0:
+                diff = b.sub(stop_v, start_v)
+                pos, done = self._cont(), self._cont()
+                b.store(MirConst(0), rem_home, ty=Ty.L)
+                b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
+                b.block(pos)
+                b.store(b.div(b.add(diff, sv - 1), sv), rem_home, ty=Ty.L)
+                b.jmp(done)
+                b.block(done)
+
+            elif sv < 0:
+                nsv = -sv
+                diff = b.sub(start_v, stop_v)
+                pos, done = self._cont(), self._cont()
+                b.store(MirConst(0), rem_home, ty=Ty.L)
+                b.jnz(b.cmp('csgtl', diff, 0, ty=Ty.W), pos, done)
+                b.block(pos)
+                b.store(b.div(b.add(diff, nsv - 1), nsv), rem_home, ty=Ty.L)
+                b.jmp(done)
+                b.block(done)
+
+            else:
+                self._must(MirConst(0), check.not_none(op.state))
+        else:
+            step_v = self._val(step_arg)
+            self._must(b.cmp('cnel', step_v, 0, ty=Ty.W), check.not_none(op.state))
+            b.store(step_v, self._vrange_step[op], ty=Ty.L)
+            b.store(MirConst(0), rem_home, ty=Ty.L)
+            pos_s, neg_s, pos_ok, neg_ok, done = (self._cont() for _ in range(5))
+            b.jnz(b.cmp('csgtl', step_v, 0, ty=Ty.W), pos_s, neg_s)
+            b.block(pos_s)
+            diff_p = b.sub(stop_v, start_v)
+            b.jnz(b.cmp('csgtl', diff_p, 0, ty=Ty.W), pos_ok, done)
+            b.block(pos_ok)
+            b.store(b.div(b.add(diff_p, b.sub(step_v, 1)), step_v), rem_home, ty=Ty.L)
+            b.jmp(done)
+            b.block(neg_s)
+            neg_step = b.sub(0, step_v)
+            diff_n = b.sub(start_v, stop_v)
+            b.jnz(b.cmp('csgtl', diff_n, 0, ty=Ty.W), neg_ok, done)
+            b.block(neg_ok)
+            b.store(b.div(b.add(diff_n, b.sub(neg_step, 1)), neg_step), rem_home, ty=Ty.L)
+            b.jmp(done)
+            b.block(done)
+
+        return self._pinned(None)
 
     def _order_frame(self, state: FrameState) -> list[MirValue]:
         """
@@ -3279,6 +3338,7 @@ class Lowerer(Emitter):
         for phi in block.phis:
             self._t[phi] = b.load(self._homes[phi], ty=_TY[check.not_none(phi.rep)])
         ops = block.ops[2:] if (self._fl is not None and block is self._fl.coro_start) else block.ops
+        bail_op = self._fl.bailed_at.get(block) if self._fl is not None else None
         for op in ops:
             if (
                     self._fl is not None and
@@ -3290,16 +3350,7 @@ class Lowerer(Emitter):
             ):
                 continue
 
-            if (
-                    self._fl is not None and
-                    isinstance(block.term, Raise) and
-                    not is_frameless_op_allowed(
-                        op,
-                        self_code_addr=self._fl.self_code_addr,
-                        self_state_addr=self._fl.self_state_addr,
-                        block=block,
-                    )
-            ):
+            if self._fl is not None and op is bail_op:
                 self._fl.emit_resume_exit(check.not_none(op.state))
                 return
 
@@ -3431,6 +3482,22 @@ class Lowerer(Emitter):
                     frozen=vdi.frozen,
                 )
 
+            elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualSetIter):
+                vsi_s = term.state.stack[-2].value
+                self._note(term.instr)
+                for_iter_virtual_set(
+                    self,
+                    self._obj(vsi_s.args[0]),
+                    self._vset_pos[vsi_s],
+                    self._vset_used[vsi_s],
+                    self._vset_rem[vsi_s],
+                    self.stack_slot(term.instr.stack_depth),
+                    self._label(term.body),
+                    self._label(term.exhausted),
+                    self._leave(term.state),
+                    frozen=vsi_s.frozen,
+                )
+
             else:
                 self._sync(term.state)
                 self._note(term.instr)
@@ -3474,9 +3541,8 @@ class Lowerer(Emitter):
     def lower(self) -> Function:
         b = self._b
         order = (
-            reachable_from(self._fl.coro_start)
-            if self._fl is not None and self._fl.coro_start is not None
-            else frameless_reachable(self._graph) if self._fl is not None
+            self._fl.active_order
+            if self._fl is not None
             else self._graph.reachable()
         )
         self._is_small = len(order) <= 24
@@ -3536,6 +3602,11 @@ class Lowerer(Emitter):
                     self._vdict_rem[op] = b.alloc8(8)
                     if op.mode == 2 and self._dict_val_home is None:
                         self._dict_val_home = b.alloc8(8)
+
+                elif isinstance(op, VirtualSetIter):
+                    self._vset_pos[op] = b.alloc8(8)
+                    self._vset_used[op] = b.alloc8(8)
+                    self._vset_rem[op] = b.alloc8(8)
 
         if any(
                 (isinstance(op, LoadField) and (
@@ -3746,3 +3817,4 @@ class Lowerer(Emitter):
         self._vrange_cur.clear()
         self._vrange_rem.clear()
         self._vrange_step.clear()
+        self._subtype_tables.clear()

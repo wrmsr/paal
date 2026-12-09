@@ -1757,3 +1757,203 @@ def test_unboxed_member_s59_and_intenum_store_and_compare() -> None:
         assert cmp_mut(_TestWideMemberNode(op=1)) is True
         _MutInt.__eq__ = lambda self, other: False  # type: ignore[method-assign]
         assert cmp_mut(_TestWideMemberNode(op=1)) is False
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _W5Base:
+    tag: object
+    num: int = dc.field(default=0) | dc.unboxed_as('i32')
+    weight: float = 0.0
+    mark: int = dc.field(default=0) | dc.unboxed_as('i32')
+    note: object = None
+
+    def score(self, k: int) -> int:
+        return self.num + k
+
+
+class _W5EmptyBase:
+    __slots__ = ()
+
+
+def test_wave5_guard_version_set_megamorphic_slots_members_methods_and_invalidation() -> None:
+    """
+    Wave 5A (`GuardVersionSet`): O(1) direct-mapped `tp_version_tag` guard across 10+ subclasses (megamorphic):
+    - Inherited `__slots__` ref reads/writes, unboxed `PyMemberDef` reads/writes, and inherited method calls.
+    - Empty abstract base (`_W5EmptyBase`) whose subclasses share the same slot offset.
+    - CSE of multiple `GuardVersionSet` ops with identical version sets on the same receiver into 1 guard.
+    - Frameless entry support, cross-arch (`amd64` + `arm64`) codegen, zero steady-state deopts.
+    - Dynamic runtime subclass creation, runtime descriptor override invalidation, and custom `__getattribute__`
+      exclusion all leave cleanly to the interpreter.
+    """
+
+    from ...targets import Target  # noqa: PLC0415
+    from ..runtime.compiling import generate  # noqa: PLC0415
+    from ..runtime.compiling import made_from  # noqa: PLC0415
+    from ..runtime.compiling import plan_sites  # noqa: PLC0415
+
+    # Build 10 distinct subclasses of _W5Base (true megamorphic > 6) plus 1 with custom __getattribute__.
+    subs: list[type] = []
+    for i in range(10):
+        @dc.dataclass(slots=True)
+        @dc.no_gc(True)
+        class _Sub(_W5Base):
+            extra: int = i
+
+        _Sub.__name__ = f'_W5Sub{i}'
+        _Sub.__qualname__ = f'_W5Sub{i}'
+        subs.append(_Sub)
+
+    class _CustomGetattrSub(_W5Base):
+        __slots__ = ()
+
+        def __getattribute__(self, name: str) -> ta.Any:
+            if name == 'tag':
+                return 'custom'
+            return super().__getattribute__(name)
+
+    # Build 10 distinct subclasses of empty abstract base _W5EmptyBase sharing `val` at the same offset.
+    empty_subs: list[type] = []
+    for i in range(10):
+        class _ESub(_W5EmptyBase):
+            __slots__ = ('val', f'e{i}')
+
+            def __init__(self, val: int) -> None:
+                self.val = val
+
+        _ESub.__name__ = f'_W5ESub{i}'
+        _ESub.__qualname__ = f'_W5ESub{i}'
+        empty_subs.append(_ESub)
+
+    def sum_nodes(nodes: list[_W5Base]) -> float:
+        acc = 0.0
+        for n in nodes:
+            acc += len(n.tag) + n.num + n.weight  # type: ignore[arg-type]
+        return acc
+
+    def call_method_mega(nodes: list[_W5Base], k: int) -> int:
+        acc = 0
+        for n in nodes:
+            acc += n.score(k)
+        return acc
+
+    def mutate_nodes(nodes: list[_W5Base], delta: int, label: str) -> int:
+        acc = 0
+        for n in nodes:
+            n.mark = n.num + delta
+            n.note = label
+            acc += n.mark + len(n.note)
+        return acc
+
+    def sum_empty_base(items: list[_W5EmptyBase]) -> int:
+        acc = 0
+        for it in items:
+            acc += it.val  # type: ignore[attr-defined]
+        return acc
+
+    def hoist_vset(nodes: list[_W5Base], k: int) -> int:
+        s = 0
+        for n in nodes:
+            for i in range(k):
+                s += n.num + i
+        return s
+
+    def make_nodes() -> list[_W5Base]:
+        return [cls(f't{i}', i + 1, float(i) * 0.5) for i, cls in enumerate(subs)]
+
+    def make_empty_items() -> list[_W5EmptyBase]:
+        return [cls(i * 3 + 1) for i, cls in enumerate(empty_subs)]
+
+    check(sum_nodes, [lambda: (make_nodes(),)], [lambda: ([_CustomGetattrSub('ab', 5, 1.5)],)])
+    check(call_method_mega, [lambda: (make_nodes(), 4)])
+    check(mutate_nodes, [lambda: (make_nodes(), 7, 'ok')])
+    check(sum_empty_base, [lambda: (make_empty_items(),)])
+    check(hoist_vset, [lambda: (make_nodes(), 6)])
+
+    with hir_session(direct_entries=True):
+        nodes = make_nodes()
+        eitems = make_empty_items()
+        drive(sum_nodes, [(nodes,)])
+        drive(call_method_mega, [(nodes, 4)])
+        drive(mutate_nodes, [(nodes, 7, 'ok')])
+        drive(sum_empty_base, [(eitems,)])
+        drive(hoist_vset, [(nodes, 6)])
+
+        g_sn = graph_of(sum_nodes)
+        assert 'GuardVersionSet' in g_sn and 'LOAD_ATTR' not in g_sn, g_sn
+        assert 'IsTypeVersion' not in g_sn, g_sn
+        # All 3 reads (`tag`, `num`, `weight`) share the exact same version set -> CSE'd into ONE GuardVersionSet!
+        assert g_sn.count('GuardVersionSet') == 1, g_sn
+        assert (get_compiled_metadata(sum_nodes) or {}).get('frameless_offset') is not None
+
+        g_cm = graph_of(call_method_mega)
+        assert 'GuardVersionSet' in g_cm and 'LOAD_ATTR' not in g_cm, g_cm
+        assert (get_compiled_metadata(call_method_mega) or {}).get('frameless_offset') is not None
+
+        g_mn = graph_of(mutate_nodes)
+        assert 'GuardVersionSet' in g_mn and 'StoreMember' in g_mn and 'StoreField' in g_mn, g_mn
+        assert 'STORE_ATTR' not in g_mn and 'LOAD_ATTR' not in g_mn, g_mn
+        assert (get_compiled_metadata(mutate_nodes) or {}).get('frameless_offset') is not None
+
+        g_eb = graph_of(sum_empty_base)
+        assert 'GuardVersionSet _W5EmptyBase.val' in g_eb and 'LOAD_ATTR' not in g_eb, g_eb
+        assert (get_compiled_metadata(sum_empty_base) or {}).get('frameless_offset') is not None
+
+        g_hv = graph_of(hoist_vset)
+        assert 'GuardVersionSet' in g_hv and 'LoadMember' in g_hv, g_hv
+        # Hoisted out of the inner `for i in range(k)` loop (appears before `for_iter range`)!
+        assert g_hv.index('GuardVersionSet') < g_hv.index('for_iter range'), g_hv
+        assert g_hv.index('LoadMember') < g_hv.index('for_iter range'), g_hv
+
+        # Cross-arch codegen (`amd64` + `arm64`) for all GuardVersionSet forms.
+        for fn in (sum_nodes, call_method_mega, mutate_nodes, sum_empty_base):
+            md = get_compiled_metadata(fn)
+            assert md is not None
+            made = made_from(md)
+            made = dc.replace(made, site_plans=plan_sites(fn.__code__, made.profile))
+            for arch in ('amd64', 'arm64'):
+                gen = generate(fn.__code__, made, target=Target(arch, 'linux'))
+                assert len(gen.machine) > 0, (fn.__name__, arch)
+
+        # Steady-state ZERO deopts across all 10 subclasses!
+        d_sn = get_code_state(sum_nodes)['deopts']
+        d_cm = get_code_state(call_method_mega)['deopts']
+        d_mn = get_code_state(mutate_nodes)['deopts']
+        d_eb = get_code_state(sum_empty_base)['deopts']
+        for _ in range(20):
+            assert sum_nodes(nodes) == sum(
+                len(ta.cast(str, n.tag)) + n.num + n.weight for n in nodes
+            )
+            assert call_method_mega(nodes, 3) == sum(n.num + 3 for n in nodes)
+            assert mutate_nodes(nodes, 2, 'hi') == sum((n.num + 2) + 2 for n in nodes)
+            assert sum_empty_base(eitems) == sum(i * 3 + 1 for i in range(10))
+        assert get_code_state(sum_nodes)['deopts'] == d_sn
+        assert get_code_state(call_method_mega)['deopts'] == d_cm
+        assert get_code_state(mutate_nodes)['deopts'] == d_mn
+        assert get_code_state(sum_empty_base)['deopts'] == d_eb
+
+        # Custom __getattribute__ subclass must NOT be in the version set and must invoke its hook!
+        csub = _CustomGetattrSub('x', 10, 2.0)
+        assert sum_nodes([csub]) == len('custom') + 10 + 2.0
+        assert get_code_state(sum_nodes)['deopts'] > d_sn
+
+        # Dynamic runtime subclass created AFTER compilation leaves cleanly with exact result.
+        @dc.dataclass(slots=True)
+        @dc.no_gc(True)
+        class _LateSub(_W5Base):
+            late: int = 99
+
+        assert sum_nodes([_LateSub('hello', 7, 0.5)]) == 5 + 7 + 0.5
+
+        # Dynamic descriptor override on one subclass invalidates its tp_version_tag -> leaves cleanly!
+        d_before_mut = get_code_state(sum_nodes)['deopts']
+        subs[3].tag = property(lambda self: 'overridden!')  # type: ignore[attr-defined]
+        assert sum_nodes([nodes[3]]) == len('overridden!') + nodes[3].num + nodes[3].weight
+        assert get_code_state(sum_nodes)['deopts'] > d_before_mut
+        # Unmutated subclasses still hit the fast path with zero additional deopts!
+        d_after_mut = get_code_state(sum_nodes)['deopts']
+        assert sum_nodes([nodes[0], nodes[1], nodes[2]]) == sum(
+            len(ta.cast(str, n.tag)) + n.num + n.weight for n in (nodes[0], nodes[1], nodes[2])
+        )
+        assert get_code_state(sum_nodes)['deopts'] == d_after_mut

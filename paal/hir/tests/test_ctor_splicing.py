@@ -372,3 +372,151 @@ def make_empty_containers() -> tuple[list[int], dict[str, int], set[int], tuple[
         [lambda: (3, [1, 2], {'a': 3}, {4, 5})],
     )
     check(make_empty_containers, [()], [()])
+
+
+def test_wave5b_frameless_nested_ctor_dead_end_cold_branch_and_wrapper(monkeypatch) -> None:
+    """
+    Wave 5B frameless widening & wrapper splicing:
+    1. Nested `@dc.no_gc` + `@dc.unboxed` constructors (`Outer` allocating `Inner` in `__init__` alongside
+       `StoreField` + `StoreMember`) keep `body.done=False`, gain a `fast_frameless_entry`, and abort cleanly
+       with exact refcounts on `StoreMember` range misses.
+    2. Multi-block raise-only dead-end subgraphs (`if not cond: raise ValueError(msg or 'bad')`) prune dead error
+       code from the frameless entry and raise the exact exception when taken.
+    3. Unprofiled cold conditional branches (`Generic:LOAD_ATTR` never taken during warmup) still emit a frameless
+       entry and smoothly resume in CPython if taken later.
+    4. Tiny 1-callout forwarding wrappers calling a frameless callee splice into their caller.
+    """
+
+    import typing as ta  # noqa: PLC0415
+
+    import pytest  # noqa: PLC0415
+
+    from ... import api  # noqa: PLC0415
+
+    src = """
+from paal.utils import dataclasses as dc
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class Inner:
+    kind: int = dc.field(default=0) | dc.unboxed_as('i32')
+    val: int = dc.field(default=0) | dc.unboxed_as('i32')
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class Outer:
+    label: str
+    code: int = dc.field(default=0) | dc.unboxed_as('i32')
+    inner: Inner = dc.field(default_factory=Inner)
+
+def make_outer(label: str, code: int) -> Outer:
+    return Outer(label, code)
+
+def check_flag(cond: object, msg: str = '') -> None:
+    if not cond:
+        raise ValueError(msg or 'check failed')
+
+class Box:
+    __slots__ = ('hot', 'cold')
+    def __init__(self, hot: int, cold: int) -> None:
+        self.hot = hot
+        self.cold = cold
+
+def read_box(b: Box, slow: bool) -> int:
+    if slow:
+        return b.cold + 100
+    return b.hot + 1
+
+def big_target(a: int, b: int, flag: bool) -> int:
+    s = a
+    x = a + 1
+    y = b + 2
+    for i in range(b):
+        if flag:
+            s += i * 2 + x
+            x += 1
+        else:
+            s += i + y
+            y += 1
+        if s > 100000:
+            s -= 17
+        if x > 100000:
+            x -= 13
+        if y > 100000:
+            y -= 11
+        if (i & 3) == 0:
+            s += 1
+        elif (i & 3) == 1:
+            s += 2
+        elif (i & 3) == 2:
+            s += 3
+        else:
+            s += 4
+    return s + x + y
+
+def thin_wrap(a: int, b: int) -> int:
+    return big_target(a, b, False)
+
+def call_wrap(a: int, b: int) -> int:
+    return thin_wrap(a, b) + 1
+"""
+    ns: dict = {'__name__': 'paal_hir_wave5b'}
+    exec(compile(src, '<paal_hir_wave5b>', 'exec'), ns)  # noqa: S102
+    make_outer = ns['make_outer']
+    check_flag = ns['check_flag']
+    Box = ns['Box']  # noqa: N806
+    read_box = ns['read_box']
+    big_target = ns['big_target']
+    thin_wrap = ns['thin_wrap']
+    call_wrap = ns['call_wrap']
+
+    with hir_session(direct_entries=True):
+        drive(make_outer, [('a', 1), ('b', 2)])
+        assert (api.get_compiled_metadata(make_outer.__code__) or {}).get('frameless_offset') is not None, (
+            graph_of(make_outer)
+        )
+        o = make_outer('hi', 7)
+        assert o.label == 'hi' and o.code == 7 and o.inner.kind == 0 and o.inner.val == 0
+
+        # Trigger StoreMember i32 range-check deopt inside nested ctor via frameless call!
+        def call_outer(s: str, k: int) -> ta.Any:
+            return make_outer(s, k)
+
+        drive(call_outer, [('x', 3), ('y', 4)])
+        assert (api.get_compiled_metadata(call_outer.__code__) or {}).get('frameless_offset') is not None
+        o_big = call_outer('z', 1 << 33)
+        assert o_big.label == 'z' and o_big.inner.kind == 0
+
+        drive(check_flag, [(True,), (1,)])
+        assert (api.get_compiled_metadata(check_flag.__code__) or {}).get('frameless_offset') is not None, (
+            graph_of(check_flag)
+        )
+        assert check_flag(True) is None
+        with pytest.raises(ValueError, match='check failed'):
+            check_flag(False)
+        with pytest.raises(ValueError, match='custom err'):
+            check_flag(0, 'custom err')
+
+        drive(read_box, [(Box(10, 20), False), (Box(3, 4), False)])
+        assert (api.get_compiled_metadata(read_box.__code__) or {}).get('frameless_offset') is not None, (
+            graph_of(read_box)
+        )
+        assert read_box(Box(5, 9), False) == 6
+        assert read_box(Box(5, 9), True) == 109
+
+        # Warm big_target -> frameless, then thin_wrap -> splices into call_wrap!
+        drive(big_target, [(1, 5, False), (2, 4, True)])
+        assert (api.get_compiled_metadata(big_target.__code__) or {}).get('frameless_offset') is not None
+        drive(thin_wrap, [(1, 5), (2, 4)])
+        drive(call_wrap, [(1, 5), (2, 4)])
+        assert call_wrap(3, 6) == big_target(3, 6, False) + 1
+        g_cw = graph_of(call_wrap)
+        assert 'big_target' in g_cw or 'thin_wrap' not in g_cw, g_cw
+
+    monkeypatch.setattr(testing, 'REFS_CALLS', 8)
+    check(make_outer, [('a', 1), ('b', 2)], [('c', 1 << 33)])
+    check(check_flag, [(True,), (1,)], [(False,), (0, 'boom')])
+    check(read_box, [(Box(1, 2), False)], [(Box(5, 9), True)])
+    check(call_wrap, [(1, 5), (2, 4)], [(0, 0), (-3, 7)])

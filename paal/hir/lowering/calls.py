@@ -11,6 +11,9 @@ from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.lib.mappings import lru_cache_hit_inline as _ll_lru_cache_hit_inline
 from ...llpy.lib.typechecks import _CACHE_HASH_MUL as _PLAIN_CLASS_HASH_MUL
+from ...llpy.lib.typechecks import INST_NO_ADDR as _INST_NO_ADDR
+from ...llpy.lib.typechecks import INST_SHIFT as _INST_SHIFT
+from ...llpy.lib.typechecks import INST_YES_ADDR as _INST_YES_ADDR
 from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR as _PLAIN_CLASS_CACHE_ADDR
 from ...llpy.lib.typechecks import PLAIN_CLASS_SHIFT as _PLAIN_CLASS_SHIFT
 from ...llpy.types import MTYPES as _LL_MTYPES
@@ -205,6 +208,37 @@ def _remembered(
                 cls = e.obj(cls_val)
                 return check.not_none(b.call(
                     e.helper('paal_isinstance_remembered'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
+
+            if len(exact_types) == 1 and type(exact_types[0]) is type:
+                # Single non-leaf plain class (e.g. `isinstance(op, Op)` or `isinstance(inst, Inst)`):
+                # probe the lock-free 1024-entry `(tp_ver << 32) | cls_ver` direct-mapped cache
+                # (`INST_YES_ADDR` / `INST_NO_ADDR`). Zero site words, zero thrashing across 100+ subclasses.
+                c0 = exact_types[0]
+                no = e.cont()
+                asked_cold = e.cont(cold=True)
+                tv = b.load_u32(b.add(tp, _TYPE['version_offset']))
+                cv = b.load_u32(b.add(b.copy(id(c0)), _TYPE['version_offset']))
+                tv_ok, cv_ok, chk_no = e.cont(), e.cont(), e.cont()
+                b.jnz(b.cmp('cnel', tv, 0, ty=Ty.W), tv_ok, asked_cold)
+                b.block(tv_ok)
+                b.jnz(b.cmp('cnel', cv, 0, ty=Ty.W), cv_ok, asked_cold)
+                b.block(cv_ok)
+                key = b.or_(b.shl(tv, 32), cv)
+                off = b.shl(b.shr(b.mul(key, b.copy(_PLAIN_CLASS_HASH_MUL)), _INST_SHIFT), 3)
+                b.jnz(b.cmp('ceql', b.load(b.add(b.copy(_INST_YES_ADDR), off), ty=Ty.L), key, ty=Ty.W), yes, chk_no)
+                b.block(chk_no)
+                b.jnz(b.cmp('ceql', b.load(b.add(b.copy(_INST_NO_ADDR), off), ty=Ty.L), key, ty=Ty.W), no, asked_cold)
+
+                b.block(no)
+                b.store(0, e.meet_w, ty=Ty.W)
+                b.jmp(done)
+                b.block(yes)
+                b.store(1, e.meet_w, ty=Ty.W)
+                b.jmp(done)
+                b.block(asked_cold, cold=True)
+                cls = e.obj(cls_val)
+                return check.not_none(b.call(
+                    e.helper('paal_isinstance_pair_cache'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
 
             words = e.site_words(4, _NO_VERSION)
             version = b.load_u32(b.add(tp, _TYPE['version_offset']))

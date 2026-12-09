@@ -33,6 +33,7 @@ from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IsSame
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import LoadClass
@@ -74,6 +75,8 @@ from .plans import plan_store
 from .plans import plan_super
 from .plans import plan_super_attr
 from .rules import Lifting
+from .subtypes import plan_subtype_load
+from .subtypes import plan_subtype_store
 from .tracking import Entry
 from .tracking import Inline
 from .tracking import TypeFact
@@ -310,6 +313,9 @@ class AttributeRules:
                 return True
 
             poly = lf.profile.receiver_types(instr.offset)
+            samples = lf.profile.receiver_sample_types(instr.offset)
+            if samples is not None and self._subtype_load(instr, owner, name, samples, allow_method=poly is None):
+                return True
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly)
             return False
@@ -430,6 +436,85 @@ class AttributeRules:
                     if isinstance(c, Const)
                 )
 
+        return True
+
+    def _subtype_load(
+            self,
+            instr: DecodedInstr,
+            owner: Entry,
+            name: str,
+            samples: tuple[type, ...],
+            *,
+            allow_method: bool,
+    ) -> bool:
+        """
+        Base-class `GuardVersionSet` load for polymorphic/megamorphic `__slots__`, primitive `PyMemberDef`,
+        or megamorphic unshadowable inherited methods sharing a common base class.
+        """
+
+        lf = self._l
+        st = lf.state
+        method_form = bool(instr.oparg & 1)
+        null = None if method_form else lf.paired_null(instr)
+        can_method = allow_method and (method_form or null is not None)
+        sp = plan_subtype_load(samples, name, allow_method=can_method)
+        if sp is None:
+            return False
+        if sp.kind == 'member' and method_form:
+            return False
+
+        state = lf.frame_state(instr)
+        v = owner.value
+        lf.pin(sp.base)
+        lf.emit(GuardVersionSet(
+            base=sp.base,
+            attr=name,
+            kind=sp.kind,
+            offset=sp.offset,
+            member_kind=sp.member_kind,
+            method_func=sp.method_func,
+            versions=sp.versions,
+            mask=sp.mask,
+            args=[v],
+            state=state,
+        ))
+        if sp.kind == 'member':
+            val = lf.emit(LoadMember(
+                args=[v],
+                offset=sp.offset,
+                kind=sp.member_kind,
+                attr=name,
+                cls=sp.base,
+                rep=_member_rep(sp.member_kind),
+                state=state if sp.member_kind in MEMBER_LOAD_LEAVES else None,
+            ))
+            st.stack[-1] = Entry(val)
+            if owner.owned:
+                lf.release(instr, [v])
+            return True
+
+        if sp.kind == 'slot':
+            lf.pin(name)
+            val = lf.emit(LoadField(
+                args=[v],
+                offset=sp.offset,
+                valid_offset=0,
+                attr=name,
+                cls=sp.base,
+                state=state,
+            ))
+            st.stack[-1] = Entry(val, owned=True)
+            if method_form:
+                st.stack.append(Entry(lf.emit(Null())))
+            if owner.owned:
+                lf.release(instr, [v])
+            return True
+
+        lf.pin(sp.method_func)
+        st.stack[-1] = Entry(lf.emit(Const(obj=sp.method_func, type=fixed_type(sp.method_func))))
+        st.stack.append(owner)
+        if null is not None:
+            lf.skip(null)
         return True
 
     # a module
@@ -1231,12 +1316,104 @@ class AttributeRules:
         seen = lf.profile.operand_types(instr.offset)
         cls = fact.cls if fact is not None else seen[-1] if seen else None
         if cls is None:
+            samples = lf.profile.receiver_sample_types(instr.offset)
+            if samples is not None and self._subtype_store(instr, owner, samples):
+                return True
             poly = lf.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic_store(instr, owner, poly)
             return False
 
         return self._store_for(instr, cls)
+
+    def _subtype_store(self, instr: DecodedInstr, owner: Entry, samples: tuple[type, ...]) -> bool:
+        lf = self._l
+        st = lf.state
+        body = lf.inline
+        name = lf.code.co_names[instr.oparg]
+        sp = plan_subtype_store(samples, name)
+        if sp is None:
+            return False
+
+        value = st.stack[-2]
+        if sp.kind == 'store_member':
+            if not can_unbox_for_member(lf, value, sp.member_kind):
+                return False
+            state = lf.frame_state(instr)
+            seen = lf.profile.operand_types(instr.offset)
+            prof_val_t = seen[0] if seen and len(seen) >= 2 else None
+            lf.pin(sp.base)
+            lf.emit(GuardVersionSet(
+                base=sp.base,
+                attr=name,
+                kind=sp.kind,
+                offset=sp.offset,
+                member_kind=sp.member_kind,
+                versions=sp.versions,
+                mask=sp.mask,
+                args=[owner.value],
+                state=state,
+            ))
+            raw_val = unbox_for_member(lf, value, sp.member_kind, state, profiled=prof_val_t)
+            lf.emit(StoreMember(
+                args=[owner.value, raw_val],
+                offset=sp.offset,
+                kind=sp.member_kind,
+                attr=name,
+                cls=sp.base,
+                state=state if sp.member_kind in MEMBER_STORE_LEAVES else None,
+            ))
+            del st.stack[-2:]
+            if body is not None and not (body.parent_frame is None and owner.value is body.ctor_inst):
+                body.done = True
+            to_rel_m: list[Value | None] = [
+                e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF
+            ]
+            if to_rel_m:
+                lf.release(instr, to_rel_m)
+            return True
+
+        if body is not None or lf.observed:
+            return False
+        if value.local is not None or value.value.rep is not Rep.REF or isinstance(
+                value.value, (VirtualTuple, VirtualEmptyDict)):
+            st.stack[-2] = value = lf.as_object(value)
+
+        state = lf.frame_state(instr)
+        lf.pin(sp.base)
+        lf.pin(name)
+        lf.emit(GuardVersionSet(
+            base=sp.base,
+            attr=name,
+            kind=sp.kind,
+            offset=sp.offset,
+            versions=sp.versions,
+            mask=sp.mask,
+            args=[owner.value],
+            state=state,
+        ))
+        steal = value.owned and value.value is not owner.value
+        was = lf.emit(StoreField(
+            args=[owner.value, value.value],
+            instr=instr,
+            version=0,
+            offset=sp.offset,
+            attr=name,
+            cls=sp.base,
+            slot=True,
+            keeps=True,
+            owned=steal,
+            rep=Rep.REF,
+            state=state,
+        ))
+        del st.stack[-2:]
+        to_rel: list[Value | None] = [was]
+        if value.owned and not steal:
+            to_rel.append(value.value)
+        if owner.owned:
+            to_rel.append(owner.value)
+        lf.release(instr, to_rel)
+        return True
 
     def _store_for(self, instr: DecodedInstr, cls: type) -> bool:
         lf = self._l
@@ -1266,7 +1443,7 @@ class AttributeRules:
                 ))
                 lf.pin(cls)
                 del st.stack[-2:]
-                if body is not None and not (body.parent_frame is None and owner.value is body.ctor_inst):
+                if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                     body.done = True
                 to_rel_m: list[Value | None] = [
                     e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF
@@ -1426,7 +1603,8 @@ class AttributeRules:
         ))
         lf.pin(cls)
         del st.stack[-2:]
-        body.done = True
+        if not (not body.in_loop and owner.value is body.ctor_inst):
+            body.done = True
         rel_in: list[Value | None] = [owner.value] if owner.owned else []
         if value.owned and not steal:
             rel_in.append(value.value)

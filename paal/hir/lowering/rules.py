@@ -12,6 +12,7 @@ from ...cpy.builder import FrameFunctionBuilder
 from ...mir.nodes import Temp
 from ...mir.nodes import Value as MirValue
 from ...utils.abstract import Abstract
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import Landing
 from ..ir.ops import Op
 from ..ir.states import FrameState
@@ -172,6 +173,15 @@ class Emitter(Abstract):
         """
         The address of `count` words of memory that are this compile's own, kept as long as its code, each holding
         `initial`: a site's cache, read by the code in line and filled by the runtime (lowering.sitewords).
+        """
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def subtype_table(self, op: GuardVersionSet) -> int:
+        """
+        The address of a populated direct-mapped `uint32_t` `tp_version_tag` table (`(op.mask + 1) * 4` bytes)
+        for `op`, owned by this compile's `SiteWords` and deduplicated across identical `GuardVersionSet` specs.
         """
 
         raise NotImplementedError

@@ -26,6 +26,9 @@ from ...bytecode.decoding import DecodedInstr
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
+from ...llpy import emit_inline
+from ...llpy.lib.mappings import set_iter_step_inline as _ll_set_iter_step_inline
+from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Temp
@@ -692,6 +695,110 @@ def for_iter_virtual_dict(
     b.jnz(b.cmp('culel', nentries, cap, ty=Ty.W), sp_cap_ok, deopt_lbl)
     b.block(sp_cap_ok)
     _emit_scan(uni_stride, uni_koff, 0, is_split=True)
+
+
+def for_iter_virtual_set(
+        e: Emitter,
+        set_obj: MirValue,
+        pos_home: MirValue,
+        used_home: MirValue,
+        rem_home: MirValue,
+        next_slot: MirValue,
+        body: str,
+        exhausted: str,
+        deopt_lbl: str,
+        *,
+        frozen: bool = False,
+) -> None:
+    """
+    Zero-allocation FOR_ITER for an escape-analyzed `VirtualSetIter` on exact `set` (`frozen=False`) or `frozenset`
+    (`frozen=True`): walks `PySetObject.table` directly (lock-free for `frozenset` or thread-unique/ST `set`,
+    free-threaded `ll_set_iter_step` fallback with `mutex_trylock` for shared `set`), matching CPython's
+    `setiter_iternext` semantics identically and leaving to the interpreter only on size mutation or contention.
+    """
+
+    b = e.b
+    if not frozen:
+        if e.inline_fast:
+            step_rc = check.not_none(emit_inline(
+                _ll_set_iter_step_inline,
+                b,
+                {'PyMutex_Unlock': e.address('PyMutex_Unlock')},
+                [
+                    (set_obj, _LL_MTYPES['ptr']),
+                    (pos_home, _LL_MTYPES['ptr']),
+                    (used_home, _LL_MTYPES['ptr']),
+                    (rem_home, _LL_MTYPES['ptr']),
+                    (next_slot, _LL_MTYPES['ptr']),
+                    (b.tid, _LL_MTYPES['u64']),
+                ],
+                arch=e.arch,
+                label_prefix=e.cont(),
+            ))
+            not_hit = e.cont()
+            b.jnz(b.cmp('ceqw', step_rc, 1, ty=Ty.W), body, not_hit)
+            b.block(not_hit)
+            b.jnz(b.cmp('ceqw', step_rc, 0, ty=Ty.W), exhausted, deopt_lbl)
+            return
+
+        step_rc = check.not_none(b.call(
+            e.helper('ll_set_iter_step'),
+            [
+                (Ty.L, set_obj),
+                (Ty.L, pos_home),
+                (Ty.L, used_home),
+                (Ty.L, rem_home),
+                (Ty.L, next_slot),
+                (Ty.L, b.tid),
+            ],
+            ty=Ty.W,
+        ))
+        not_hit = e.cont()
+        b.jnz(b.cmp('ceqw', step_rc, 1, ty=Ty.W), body, not_hit)
+        b.block(not_hit)
+        b.jnz(b.cmp('ceqw', step_rc, 0, ty=Ty.W), exhausted, deopt_lbl)
+        return
+
+    done_blk = e.cont()
+    non_empty = e.cont()
+    rem0 = b.load(rem_home, ty=Ty.L)
+    b.jnz(b.cmp('csgtl', rem0, 0, ty=Ty.W), non_empty, done_blk)
+    b.block(non_empty)
+
+    mask = b.load(b.add(set_obj, _LL['set_mask_offset']), ty=Ty.L)
+    table = b.load(b.add(set_obj, _LL['set_table_offset']), ty=Ty.L)
+    stride = _LL['setentry_size']
+    key_off = _LL['setentry_key_offset']
+    dummy_addr = MirConst(_LL['set_dummy_addr'])
+
+    scan = e.cont()
+    in_bounds = e.cont()
+    non_null = e.cont()
+    hit = e.cont()
+    skip = e.cont()
+    b.jmp(scan)
+    b.block(scan)
+    pos = b.load(pos_home, ty=Ty.L)
+    b.jnz(b.cmp('culel', pos, mask, ty=Ty.W), in_bounds, done_blk)
+    b.block(in_bounds)
+    entry = b.add(table, b.mul(pos, stride))
+    key = b.load(b.add(entry, key_off) if key_off else entry, ty=Ty.L)
+    b.jnz_nonnull(key, non_null, skip)
+    b.block(non_null)
+    b.jnz(b.cmp('cnel', key, dummy_addr, ty=Ty.W), hit, skip)
+    b.block(skip)
+    b.store(b.add(pos, 1), pos_home, ty=Ty.L)
+    b.jmp(scan)
+    b.block(hit)
+    rem = b.load(rem_home, ty=Ty.L)
+    b.store(b.add(pos, 1), pos_home, ty=Ty.L)
+    b.store(b.sub(rem, 1), rem_home, ty=Ty.L)
+    b.store(b.sr_new(key), next_slot, ty=Ty.L)
+    b.jmp(body)
+    b.block(done_blk)
+    b.store(-1, pos_home, ty=Ty.L)
+    b.store(0, rem_home, ty=Ty.L)
+    b.jmp(exhausted)
 
 
 def _unique(e: Emitter, it: MirValue, miss: str) -> None:

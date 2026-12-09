@@ -76,13 +76,22 @@ class Receivers(Probe[Receiver]):
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> Receiver:
         raw: list[int] = []
+        several = False
         for w in words:
             if w == 0:
                 break
             if w == SEVERAL:
-                return Receiver(MAX_RECEIVERS + 1)
+                several = True
+                break
             if w not in raw:
                 raw.append(w)
+
+        if several:
+            if raw and not any(w & _ITSELF for w in raw):
+                resolved_m = tuple(t for w in raw if (t := look.type(w)) is not None)
+                if len(resolved_m) >= 2:
+                    return Receiver(MAX_RECEIVERS + 1, resolved_m[0], resolved_m[1], types=resolved_m)
+            return Receiver(MAX_RECEIVERS + 1)
 
         if not raw:
             return Receiver(0)

@@ -23,7 +23,7 @@ def default_passes() -> ta.Sequence[Pass]:
         EliminateGuards(),
         ForwardLoads(),
         EscapeAnalysis(),
-        OptimizeRefcounts(),
+        OptimizeRefcounts(borrow_tuples=True),
         EliminateGuards(),
         HoistInvariants(),
         FoldConstants(),

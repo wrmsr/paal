@@ -196,7 +196,9 @@ def test_receivers_are_up_to_four_types_or_one_class_itself() -> None:
         assert six.receiver_types(at) == (Point, Other, Third, Fourth, Fifth, Sixth)
         seven = record(
             read_x, [(Point(1),), (Other(),), (Third(),), (Fourth(),), (Fifth(),), (Sixth(),), (Seventh(),)])
-        assert seven.read(Receivers, at) == Receiver(7) and seven.receiver_types(at) is None
+        assert seven.read(Receivers, at) == Receiver(7, Point, Other, types=(Point, Other, Third, Fourth, Fifth))
+        assert seven.receiver_types(at) is None
+        assert seven.receiver_sample_types(at) == (Point, Other, Third, Fourth, Fifth)
         itself = record(read_red, [(Color,), (Color,)])
         assert itself.read(Receivers, red) == Receiver(1, type, itself=Color)
         assert itself.receiver(red) is Color and itself.operand_types(red) == (type,)

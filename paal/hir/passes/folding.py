@@ -44,7 +44,11 @@ from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
+from ..ir.ops import Contains
+from ..ir.ops import ContainsDictInt
+from ..ir.ops import ContainsSetInt
 from ..ir.ops import DeleteField
+from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
 from ..ir.ops import EnumIdx
@@ -59,6 +63,8 @@ from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
+from ..ir.ops import IntBitCount
+from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IntToStr
@@ -78,6 +84,8 @@ from ..ir.ops import Op
 from ..ir.ops import Ord
 from ..ir.ops import RangeIdx
 from ..ir.ops import Release
+from ..ir.ops import SetAdd
+from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreListInt
@@ -102,6 +110,7 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.reps import Rep
@@ -185,6 +194,7 @@ _NEVER_NONE_OPS = (
     VirtualTupleIter,
     VirtualEnumIter,
     VirtualDictIter,
+    VirtualSetIter,
     VirtualRangeIter,
 )
 
@@ -204,6 +214,7 @@ _BOX_UNBOX_BARRIER = (
     VirtualTupleIter,
     VirtualEnumIter,
     VirtualDictIter,
+    VirtualSetIter,
 )
 
 # Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.
@@ -957,6 +968,42 @@ class FoldConstants(Pass):
                     ):
                         folded = graph.add(ConstBool(value=bool(a.obj)))
                         new_ops.append(ta.cast(Op, folded))
+
+                elif isinstance(op, Contains) and op.kind in (set, frozenset):
+                    a = _strip_dup(op.args[0])
+                    if isinstance(a, BoxInt):
+                        folded = graph.add(ContainsSetInt(
+                            frozen=op.kind is frozenset,
+                            negate=op.negate,
+                            args=[a.args[0], op.args[1]],
+                            state=op.state,
+                        ))
+                        new_ops.append(ta.cast(Op, folded))
+
+                elif isinstance(op, Contains) and op.kind in (dict, frozendict):
+                    a = _strip_dup(op.args[0])
+                    if isinstance(a, BoxInt):
+                        folded = graph.add(ContainsDictInt(
+                            frozen=op.kind is frozendict,
+                            negate=op.negate,
+                            args=[a.args[0], op.args[1]],
+                            state=op.state,
+                        ))
+                        new_ops.append(ta.cast(Op, folded))
+
+                elif isinstance(op, (SetAdd, SetDiscard, DictItem, DictGet, StoreDictItem)) and \
+                        op.args[1].rep is Rep.REF:
+                    a = _strip_dup(op.args[1])
+                    if isinstance(a, BoxInt):
+                        op.args[1] = a.args[0]
+                        changed = True
+
+                elif isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed:
+                    a = _strip_dup(op.args[0])
+                    if isinstance(a, BoxInt):
+                        op.args[0] = a.args[0]
+                        op.unboxed = True
+                        changed = True
 
                 if folded is not None:
                     repl[op] = folded

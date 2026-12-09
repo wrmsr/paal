@@ -285,6 +285,7 @@ class Inputs:
     spliced: SplicedSites = NO_SPLICED_SITES
     use_deps: bool = True
     miss_store: ProfileStore | None = None
+    frameless_cache: dict[int, bool] | None = None
 
 
 def made_from(
@@ -366,6 +367,7 @@ def made_from(
         big_ints=frozenset(md.get('big_int_sites', ())),
         managed_dict=frozenset(md.get('managed_dict_sites', ())),
         spliced=SplicedSites(frozenset(md.get('quiet_sites', ()))),
+        frameless_cache={},
     )
 
 
@@ -408,7 +410,8 @@ def build_graph(
         # debugger is asked after)
         runnable=generic.supported,
         calls_python=generic.runs_a_call,
-        check_abort=check_abort)
+        check_abort=check_abort,
+        frameless_cache=made.frameless_cache)
 
     try:
         verify(graph)
@@ -714,8 +717,11 @@ def compile_code(
     _bitop_ops = frozenset(('lshift', 'rshift', 'and', 'or', 'xor'))
     for block in gen.graph.reachable():
         for op in block.ops:
-            if isinstance(op, (GuardNoFrameObject, Release)):
-                # (a Release's way out is the same question, asked after a finalizer ran)
+            if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
+                site_leaves.add(op.state.instr.resume_offset)
+
+            elif isinstance(op, (GuardNoFrameObject, Release)):
+                # (a non-quiet Release's way out is the same question, asked after a finalizer ran)
                 frame_guards.add(check.not_none(op.state).instr.offset)
 
             elif isinstance(op, Generic):

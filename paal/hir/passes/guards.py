@@ -58,7 +58,9 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
+from ..ir.ops import ContainsDictInt
 from ..ir.ops import ContainsListInt
+from ..ir.ops import ContainsSetInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
@@ -90,6 +92,7 @@ from ..ir.ops import GuardNonNull
 from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntAbs
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
@@ -137,9 +140,11 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
 from ..ir.ops import SetAdd
+from ..ir.ops import SetAndLen
 from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
+from ..ir.ops import SetIorSub
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
@@ -178,10 +183,12 @@ from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
+from ..ir.reps import Rep
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..profiling.recording import Record
@@ -287,7 +294,9 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BisectInt,
     DictPop,
     Contains,
+    ContainsDictInt,
     ContainsListInt,
+    ContainsSetInt,
     GetIter,
     IterItem,
     BuildTuple,
@@ -303,6 +312,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     VirtualTupleIter,
     VirtualEnumIter,
     VirtualDictIter,
+    VirtualSetIter,
     VirtualRangeIter,
     EnumIdx,
     DictIterVal,
@@ -314,8 +324,10 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     ListExtend,
     ListRepeat,
     SetAdd,
+    SetAndLen,
     SetDiscard,
     SetBinop,
+    SetIorSub,
     SetIsDisjoint,
     StoreListInt,
     StoreDictItem,
@@ -337,6 +349,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     ReadGlobal,
     GuardType,
     GuardUnshadowed,
+    GuardVersionSet,
     GuardClassVersion,
     GuardNoDict,
     GuardIs,
@@ -371,6 +384,11 @@ def _strip_dup(v: Value) -> Value:
 def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardType):
         return ('type', _strip_dup(op.args[0]), id(op.cls), op.version)
+    if isinstance(op, GuardVersionSet):
+        return (
+            'vset', _strip_dup(op.args[0]), id(op.base), op.versions,
+            id(op.method_func) if op.kind == 'method' else 0,
+        )
 
     if isinstance(op, GuardUnshadowed):
         return (
@@ -434,6 +452,7 @@ _DEFINITELY_NON_NULL = (
     IntArithObj,
     IntUnary,
     SetBinop,
+    SetIorSub,
     DictItem,
     DictGet,
     GetIter,
@@ -442,6 +461,7 @@ _DEFINITELY_NON_NULL = (
 _NON_ESCAPING_USES = (
     GuardType,
     GuardUnshadowed,
+    GuardVersionSet,
     GuardNoDict,
     GuardNonNull,
     GuardIs,
@@ -452,6 +472,8 @@ _NON_ESCAPING_USES = (
     IsNone,
     TypeOf,
     LoadField,
+    LoadMember,
+    StoreMember,
     Close,
 )
 
@@ -588,13 +610,13 @@ class EliminateGuards(Pass):
                         added_unbox.append(uk)
 
                 elif isinstance(op, (DictItem, DictGet, DictPop, StoreDictItem, SetAdd, SetDiscard)):
-                    if op.key_type is None:
+                    if op.key_type is None and op.args[1].rep is Rep.REF:
                         karg = _strip_dup(op.args[1])
                         kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
                         if kt in (str, int):
                             op.key_type = kt
 
-                elif isinstance(op, Contains) and op.kind in (dict, frozendict):
+                elif isinstance(op, Contains) and op.kind in (dict, frozendict, set, frozenset):
                     if op.key_type is None:
                         karg = _strip_dup(op.args[0])
                         kt = karg.type if karg.type in (str, int) else seen_imm_cls.get(karg)
@@ -641,6 +663,7 @@ class EliminateGuards(Pass):
     def _eliminate_mutable(graph: Graph, order: list[Block]) -> bool:
         in_graph = set(order)
         out_facts: dict[Block, set[_GuardKey]] = {}
+        out_vsets: dict[Block, dict[_GuardKey, set[GuardVersionSet]]] = {}
         out_itv_vals: dict[Block, dict[tuple[Value, int, int], Value]] = {}
         out_itv_bools: dict[Block, dict[tuple[Value, int, int], bool]] = {}
         repl: dict[Value, Value] = {}
@@ -675,17 +698,24 @@ class EliminateGuards(Pass):
             preds = [p for p in b.preds if p in in_graph]
             if not preds or any(p not in out_facts for p in preds):
                 facts: set[_GuardKey] = set()
+                cur_vsets: dict[_GuardKey, set[GuardVersionSet]] = {}
                 itv_vals: dict[tuple[Value, int, int], Value] = {}
                 itv_bools: dict[tuple[Value, int, int], bool] = {}
 
             else:
                 pf0, piv0, pib0 = _edge_state(preds[0], b)
                 facts = set(pf0)
+                cur_vsets = {k: set(v) for k, v in out_vsets[preds[0]].items() if k in facts}
                 itv_vals = dict(piv0)
                 itv_bools = dict(pib0)
                 for p in preds[1:]:
                     pf, piv, pib = _edge_state(p, b)
                     facts.intersection_update(pf)
+                    if cur_vsets:
+                        pv = out_vsets[p]
+                        cur_vsets = {
+                            k: (v | pv[k]) for k, v in cur_vsets.items() if k in facts and k in pv
+                        }
                     if itv_vals:
                         itv_vals = {k: v for k, v in itv_vals.items() if piv.get(k) is v}
                     if itv_bools:
@@ -716,10 +746,21 @@ class EliminateGuards(Pass):
                 key = _mutable_guard_key(op)
                 if key is not None:
                     if key in facts:
+                        if isinstance(op, GuardVersionSet):
+                            add_c = ((op.attr, op.kind, op.offset, op.member_kind), *op.extra_checks)
+                            for prev_vs in cur_vsets.get(key, ()):
+                                base_c = (prev_vs.attr, prev_vs.kind, prev_vs.offset, prev_vs.member_kind)
+                                merged = list(prev_vs.extra_checks)
+                                for ck in add_c:
+                                    if ck != base_c and ck not in merged:
+                                        merged.append(ck)
+                                prev_vs.extra_checks = tuple(merged)
                         changed = True
                         continue
 
                     facts.add(key)
+                    if isinstance(op, GuardVersionSet):
+                        cur_vsets[key] = {op}
                     if key[0] == 'type':
                         known_types[key[1]] = (key[2], key[3])
                     kept.append(op)
@@ -753,6 +794,7 @@ class EliminateGuards(Pass):
                 else:
                     if not is_non_clobbering(op):
                         facts.clear()
+                        cur_vsets.clear()
                         known_types.clear()
                         fresh_unshadowed.clear()
                         itv_vals.clear()
@@ -799,10 +841,12 @@ class EliminateGuards(Pass):
             b.ops = kept
             if isinstance(b.term, _NON_CLOBBERING_TERMS):
                 out_facts[b] = facts
+                out_vsets[b] = cur_vsets
                 out_itv_vals[b] = itv_vals
                 out_itv_bools[b] = itv_bools
             else:
                 out_facts[b] = set()
+                out_vsets[b] = {}
                 out_itv_vals[b] = {}
                 out_itv_bools[b] = {}
 
@@ -939,6 +983,7 @@ class EliminateGuards(Pass):
 
                 if (
                         (isinstance(op, StoreField) and op.fresh) or
+                        (isinstance(op, StoreMember) and op.state is None) or
                         isinstance(op, (
                             BuildList,
                             BuildEmptyDict,

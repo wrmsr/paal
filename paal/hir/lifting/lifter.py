@@ -469,6 +469,7 @@ class Lifter(Lifting):
             runnable: ta.Callable[[DecodedInstr], bool] | None = None,
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
             check_abort: ta.Callable[[], None] | None = None,
+            frameless_cache: dict[int, bool] | None = None,
     ) -> None:
         super().__init__()
 
@@ -478,6 +479,7 @@ class Lifter(Lifting):
         self._runnable = runnable
         self._check_abort = check_abort
         self._calls_python = calls_python
+        self._frameless_cache = frameless_cache
 
         # what the engine says of the sites whose bodies are spliced in: counted, quiet (tracking.SplicedSites)
         self._spliced = spliced
@@ -932,8 +934,8 @@ class Lifter(Lifting):
     def number_val(self, entry: Entry, known: type | None, state: FrameState) -> Value:
         return self._number_val(entry, known, state)
 
-    def array_elem_kind(self, instr: DecodedInstr) -> type:
-        return self._array_elem_kind(instr)
+    def array_elem_kind(self, instr: DecodedInstr, container: Value | None = None) -> type | None:
+        return self._array_elem_kind(instr, container)
 
     def _array_consumer_kind(
             self,
@@ -1007,6 +1009,9 @@ class Lifter(Lifting):
                 elif name == 'STORE_FAST_STORE_FAST':
                     return self._local_array_kind((nxt.oparg >> 4) if pos == 1 else (nxt.oparg & 15), visited)
 
+                elif name == 'LIST_APPEND':
+                    return object
+
                 return None
 
             depth = depth - pops + oi.pushes(nxt.oparg)
@@ -1051,14 +1056,61 @@ class Lifter(Lifting):
 
         return int if saw_int else None
 
-    def _array_elem_kind(self, instr: DecodedInstr) -> type:
-        """Infer whether `array.array[i]` at `instr` produces `int` or `float` from its downstream consumer."""
+    def _array_slot_store_kind(self, slot: int) -> type | None:
+        """Check `STORE_SUBSCR` / `BINARY_OP []` sites on local `slot` for profiled `int` vs `float` element types."""
+
+        saw_int = False
+        for blk in self._decoded.blocks:
+            instrs = blk.instrs
+            for j, bi in enumerate(instrs):
+                bname = bi.opinfo.name
+                if bname == 'STORE_SUBSCR' and j >= 1:
+                    # `val, arr, idx -> STORE_SUBSCR`: check if `arr` was loaded from `slot`.
+                    hit_slot = False
+                    if j >= 2 and instrs[j - 2].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and \
+                            instrs[j - 2].oparg == slot:
+                        hit_slot = True
+                    elif instrs[j - 1].opinfo.name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and \
+                            (instrs[j - 1].oparg >> 4) == slot:
+                        hit_slot = True
+
+                    if hit_slot:
+                        prof = self._profile.operand_types(bi.offset)
+                        nums = self._profile.operand_numbers(bi.offset)
+                        if prof is not None and len(prof) >= 1:
+                            if prof[0] is float or (nums and nums[0]):
+                                return float
+                            if prof[0] is int:
+                                saw_int = True
+
+        return int if saw_int else None
+
+    def _array_elem_kind(self, instr: DecodedInstr, container: Value | None = None) -> type | None:
+        """
+        Infer whether `array.array[i]` at `instr` produces `int` or `float` (or `None` when fed into a generic
+        boxed consumer like `LIST_APPEND` where guessing `float` causes deopt storms on integer arrays).
+        """
 
         site = self._site(instr)
         if site is None:
             return float
         block, idx = site
-        return self._array_consumer_kind(block, idx, 0) or float
+        k = self._array_consumer_kind(block, idx, 0)
+        if k in (int, float):
+            return k
+
+        c = container
+        while isinstance(c, Dup):
+            c = c.args[0]
+        if isinstance(c, LoadLocal):
+            sk = self._array_slot_store_kind(c.index)
+            if sk is not None:
+                return sk
+
+        if k is object:
+            return None
+
+        return float
 
     def release(
             self,
@@ -1258,8 +1310,8 @@ class Lifter(Lifting):
             self._sites_of = decoded
             self._sites = {i.offset: (block, k) for block in decoded.blocks for k, i in enumerate(block.instrs)}
 
-        block, k = self._sites[instr.offset]
-        return (block, k) if block.instrs[k] is instr else None
+        pair = self._sites.get(instr.offset)
+        return pair if pair is not None and pair[0].instrs[pair[1]] is instr else None
 
     def _one_constant(self, v: Value, through: set[Value]) -> Value | None:
         """
@@ -2423,8 +2475,8 @@ class Lifter(Lifting):
         state = self._frame_state(instr)
         result: Value
         set_op = _SET_BINOPS.get(instr.oparg)
-        if set_op is not None and lt is set and rt is set and not self._observed and \
-                self._exact_pair(left, right, set, state):
+        if set_op is not None and lt is set and rt in (set, frozenset) and not self._observed and \
+                self._exact_pair(left, right, set, state, rhs_cls=rt):
             res_set = self._emit(SetBinop(op=set_op, args=[left.value, right.value], state=state))
             del st.stack[-2:]
             self._release_number(left)
@@ -3394,20 +3446,30 @@ class Lifter(Lifting):
 
         return self._exact_pair(left, right, str, state)
 
-    def _exact_pair(self, left: Entry, right: Entry, cls: type, state: FrameState) -> bool:
-        """Hold two REF operands to being exact instances of `cls`. False if unguardable."""
+    def _exact_pair(
+            self,
+            left: Entry,
+            right: Entry,
+            cls: type,
+            state: FrameState,
+            *,
+            rhs_cls: type | None = None,
+    ) -> bool:
+        """Hold two REF operands to being exact instances of `cls` (and optional `rhs_cls`). False if unguardable."""
 
-        version = _rt.type_version(cls)
-        if not version or any(
+        r_cls = cls if rhs_cls is None else rhs_cls
+        l_ver = _rt.type_version(cls)
+        r_ver = l_ver if r_cls is cls else _rt.type_version(r_cls)
+        if not l_ver or not r_ver or any(
                 e.value.rep is not Rep.REF or e.local is not None or
                 isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                 for e in (left, right)
         ):
             return False
 
-        for entry in (left, right):
-            if self._type_of(entry) is not cls:
-                self._guard_type(entry.value, cls, version, state)
+        for entry, want_cls, want_ver in ((left, cls, l_ver), (right, r_cls, r_ver)):
+            if self._type_of(entry) is not want_cls:
+                self._guard_type(entry.value, want_cls, want_ver, state)
 
         return True
 
@@ -5185,6 +5247,39 @@ class Lifter(Lifting):
                     work.append(s)
         return bool(seen)
 
+    def is_cold_exc_handler(self, instr: DecodedInstr) -> bool:
+        """
+        Whether `instr.handler` starts with a profiled `except <Exc>:` match (`CHECK_EXC_MATCH` ->
+        `POP_JUMP_IF_FALSE`) whose `Branches` counter recorded zero executions during first-tier profiling.
+        """
+
+        if instr.handler is None or not self._speculates:
+            return False
+        lbl = f'bb{instr.handler.target}'
+        if self._inline is None:
+            blk = self._by_label.get(lbl)
+        else:
+            blk = next((b for b in self._decoded.blocks if b.label == lbl), None)
+        if blk is None or not blk.instrs:
+            return False
+        last = blk.instrs[-1]
+        if last.opinfo.name != 'POP_JUMP_IF_FALSE':
+            return False
+        if not any(i.opinfo.name == 'CHECK_EXC_MATCH' for i in blk.instrs):
+            return False
+        counts = self._profile.read(Branches, last.offset)
+        return counts is not None and sum(counts) == 0
+
+    def is_state_frameless(self, state_addr: int) -> bool:
+        if self._frameless_cache is not None:
+            cached = self._frameless_cache.get(state_addr)
+            if cached is not None:
+                return cached
+            res = _rt.state_frameless_status(state_addr) == 1
+            self._frameless_cache[state_addr] = res
+            return res
+        return _rt.state_frameless_status(state_addr) == 1
+
     def cold_branch_way(
             self,
             last: DecodedInstr,
@@ -5565,6 +5660,11 @@ class Lifter(Lifting):
             + (1 if code.co_flags & 0x04 else 0)
             + (1 if code.co_flags & 0x08 else 0)
         )
+        never_called = frozenset(
+            ins.offset for ins in self._decoded.instrs
+            if ins.opinfo.name in ('CALL', 'CALL_KW') and
+            (cal := self._profile.read(Callees, ins.offset)) is not None and cal.kind == 'never'
+        ) if self._speculates else frozenset()
         self._graph = graph = Graph(
             decoded=self._decoded,
             nlocalsplus=self._nlocalsplus,
@@ -5572,6 +5672,7 @@ class Lifter(Lifting):
             argcount=argcount,
             observed=self._observed,
             despecialized=self._despecialized,
+            never_called=never_called,
         )
         loops = [
             (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
@@ -5684,6 +5785,7 @@ def lift(
         runnable: ta.Callable[[DecodedInstr], bool] | None = None,
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
         check_abort: ta.Callable[[], None] | None = None,
+        frameless_cache: dict[int, bool] | None = None,
 ) -> Graph:
     lifter = Lifter(
         code,
@@ -5706,6 +5808,7 @@ def lift(
         runnable=runnable,
         calls_python=calls_python,
         check_abort=check_abort,
+        frameless_cache=frameless_cache,
     )
     try:
         return lifter.lift()

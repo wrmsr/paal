@@ -7,6 +7,9 @@ Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`
 `paal_array_set_int`, `paal_store_subscr_list_int`, `paal_store_subscr_list_int_keep`, and `paal_unpack_list` from
 `helpers.cc`.
 """
+import array
+
+from ...cpy.layout import array_layout
 from ...cpy.layout import bytearray_layout
 from ..compiler import StubRegistry
 from ..layouts import LL
@@ -138,6 +141,14 @@ BA_ALLOC_OFF: int = _BA_LAY.ob_alloc_offset
 BA_BYTES_OFF: int = _BA_LAY.ob_bytes_offset
 BA_START_OFF: int = _BA_LAY.ob_start_offset
 BA_EXPORTS_OFF: int = _BA_LAY.ob_exports_offset
+
+_ARR_LAY = array_layout()
+ARR_VALID: int = 1 if _ARR_LAY.valid else 0
+ARR_SIZE_OFF: int = _ARR_LAY.ob_size_offset
+ARR_ITEM_OFF: int = _ARR_LAY.ob_item_offset
+ARR_DESCR_OFF: int = _ARR_LAY.ob_descr_offset
+ARR_DESCR_TC_OFF: int = _ARR_LAY.descr_typecode_offset
+ARRAY_TYPE_ADDR: int = id(array.array)
 
 PYBUFFER_SIZE: int = LL['pybuffer_size']
 PYBUF_FORMAT: int = LL['pybuf_format']
@@ -423,35 +434,64 @@ def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> sr:
 @mir_inline
 def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) -> ptr:
     l_obj = PyList(lst)
-    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
-        return NULL
-    if not (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0):
-        if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+    if (
+            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and (
+                (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
+                or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            )
+    ):
+        sz0: i64 = l_obj.ob_size
+        if idx < 0:
+            idx += sz0
+        if unlikely(u64(idx) >= u64(sz0)):
             return NULL
+        slot0: ptr = l_obj.ob_item + idx * 8
+        old0: ptr = load_ptr(slot0)
+        store_ptr(slot0, sr_as_obj_steal(val, tid))
+        return old0
+
+    if unlikely(not mutex_trylock(lst)):
+        return NULL
     sz: i64 = l_obj.ob_size
     if idx < 0:
         idx += sz
     if unlikely(u64(idx) >= u64(sz)):
+        mutex_unlock(lst)
         return NULL
-    slot0: ptr = l_obj.ob_item + idx * 8
-    old0: ptr = load_ptr(slot0)
-    store_ptr(slot0, sr_as_obj_steal(val, tid))
-    return old0
+    slot: ptr = l_obj.ob_item + idx * 8
+    old: ptr = load_ptr(slot)
+    atomic_store_ptr_release(slot, sr_as_obj_steal(val, tid))
+    mutex_unlock(lst)
+    return old
 
 
 @mir_inline
 def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
-    if unlikely(load_u8(lst, OB_MUTEX_OFF) != u8(0)):
-        return 0
-    if not (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0):
-        if unlikely(load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR)):
+    if (
+            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and (
+                (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
+                or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            )
+    ):
+        sz0: i64 = l_obj.ob_size
+        if unlikely(sz0 >= l_obj.allocated):
             return 0
+        store_ptr(l_obj.ob_item, sz0 * 8, sr_as_obj_steal(item, tid))
+        l_obj.ob_size = sz0 + 1
+        return 1
+
+    if unlikely(not mutex_trylock(lst)):
+        return 0
     sz: i64 = l_obj.ob_size
     if unlikely(sz >= l_obj.allocated):
+        mutex_unlock(lst)
         return 0
-    store_ptr(l_obj.ob_item, sz * 8, sr_as_obj_steal(item, tid))
+    atomic_store_ptr_release(l_obj.ob_item + sz * 8, sr_as_obj_steal(item, tid))
     l_obj.ob_size = sz + 1
+    mutex_unlock(lst)
     return 1
 
 
@@ -1730,6 +1770,18 @@ def paal_fast_len(obj: ptr) -> i64:
 
 @mir_fn
 def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
+            nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+            if idx < 0:
+                idx += nf
+            if u64(idx) < u64(nf):
+                store_f64(out, load_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8))
+                ok_f = 1
+        mutex_unlock(arr)
+        return ok_f
+
     view_p: ptr = stack_alloc(PYBUFFER_SIZE)
     if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT) < 0):
         cpy.PyErr_Clear()
@@ -1753,6 +1805,18 @@ def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
 
 @mir_fn
 def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
+            nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+            if idx < 0:
+                idx += nf
+            if u64(idx) < u64(nf):
+                store_f64(load_ptr(arr, ARR_ITEM_OFF), idx * 8, val)
+                ok_f = 1
+        mutex_unlock(arr)
+        return ok_f
+
     view_p: ptr = stack_alloc(PYBUFFER_SIZE)
     if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT | PYBUF_WRITABLE) < 0):
         cpy.PyErr_Clear()
@@ -1776,6 +1840,44 @@ def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
 
 @mir_fn
 def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+        if idx < 0:
+            idx += nf
+        if u64(idx) < u64(nf):
+            buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+            tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+            vf: i64 = 0
+            matched_f: bool_ = True
+            if tc == CH_i:
+                vf = i64(load_i32(buf_f, idx * SIZEOF_INT))
+            elif tc == CH_q:
+                vf = load_i64(buf_f, idx * 8)
+            elif tc == CH_l:
+                if SIZEOF_LONG == 8:
+                    vf = load_i64(buf_f, idx * 8)
+                else:
+                    vf = i64(load_i32(buf_f, idx * 4))
+            elif tc == CH_h:
+                vf = i64(load_i16(buf_f, idx * SIZEOF_SHORT))
+            elif tc == CH_b:
+                vf = i64(load_i8(buf_f, idx))
+            elif tc == CH_B:
+                vf = i64(load_u8(buf_f, idx))
+            elif tc == CH_H:
+                vf = i64(load_u16(buf_f, idx * SIZEOF_SHORT))
+            elif tc == CH_I:
+                vf = i64(load_u32(buf_f, idx * SIZEOF_INT))
+            else:
+                matched_f = False
+
+            if matched_f and vf >= -COMPACT_INT_LIMIT and vf < COMPACT_INT_LIMIT:
+                store_i64(out, vf)
+                ok_f = 1
+        mutex_unlock(arr)
+        return ok_f
+
     view_p: ptr = stack_alloc(PYBUFFER_SIZE)
     if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT) < 0):
         cpy.PyErr_Clear()
@@ -1825,7 +1927,7 @@ def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
             else:
                 matched = False
 
-            if matched and v > -COMPACT_INT_LIMIT and v < COMPACT_INT_LIMIT:
+            if matched and v >= -COMPACT_INT_LIMIT and v < COMPACT_INT_LIMIT:
                 store_i64(out, v)
                 ok = 1
 
@@ -1835,6 +1937,47 @@ def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
 
 @mir_fn
 def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+        if idx < 0:
+            idx += nf
+        if u64(idx) < u64(nf):
+            buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+            tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+            if tc == CH_i and val >= INT_MIN and val <= INT_MAX:
+                store_i32(buf_f, idx * SIZEOF_INT, i32(val))
+                ok_f = 1
+            elif tc == CH_q:
+                store_i64(buf_f, idx * 8, val)
+                ok_f = 1
+            elif tc == CH_l and val >= LONG_MIN and val <= LONG_MAX:
+                if SIZEOF_LONG == 8:
+                    store_i64(buf_f, idx * 8, val)
+                else:
+                    store_i32(buf_f, idx * 4, i32(val))
+                ok_f = 1
+            elif tc == CH_B and val >= 0 and val <= 255:
+                store_u8(buf_f, idx, u8(val))
+                ok_f = 1
+            elif tc == CH_b and val >= -128 and val <= 127:
+                store_i8(buf_f, idx, i8(val))
+                ok_f = 1
+            elif tc == CH_H and val >= 0 and val <= 65535:
+                store_u16(buf_f, idx * SIZEOF_SHORT, u16(val))
+                ok_f = 1
+            elif tc == CH_h and val >= -32768 and val <= 32767:
+                store_i16(buf_f, idx * SIZEOF_SHORT, i16(val))
+                ok_f = 1
+            elif tc == CH_I and val >= 0 and val <= 4294967295:
+                store_u32(buf_f, idx * SIZEOF_INT, u32(val))
+                ok_f = 1
+            elif tc == CH_d:
+                store_f64(buf_f, idx * 8, f64(val))
+                ok_f = 1
+        mutex_unlock(arr)
+        return ok_f
+
     view_p: ptr = stack_alloc(PYBUFFER_SIZE)
     if unlikely(cpy.PyObject_GetBuffer(arr, view_p, PYBUF_FORMAT | PYBUF_WRITABLE) < 0):
         cpy.PyErr_Clear()

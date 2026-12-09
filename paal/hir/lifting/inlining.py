@@ -34,6 +34,7 @@ from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallEx
+from ..ir.ops import CallKnown
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Close
 from ..ir.ops import Compare
@@ -2857,16 +2858,28 @@ class Inliner:
                     if all(w.held.callouts > 0 for w in exits):
                         # Don't pay paal_hir_push_callee for a 1-callout wrapper whose call-out stayed an
                         # unspecialized generic `Call` (e.g. `PartTransform.__call__` -> `self._transform(part)`).
-                        has_unspec_call = any(
-                            type(op) is Call and not op.vectorcall
+                        spliced_ops = [
+                            op
                             for b in self._lf.graph.blocks[blocks_mark:]
                             for op in b.ops
+                        ]
+                        has_unspec_call = any(
+                            type(op) is Call and not op.vectorcall
+                            for op in spliced_ops
                         )
                         mono_ok = any_mono and not has_unspec_call
+                        fl_calls = [op for op in spliced_ops if isinstance(op, (CallKnown, CallBound))]
+                        fl_wrapper = (
+                            max_co == 1 and
+                            lifted_ops <= 20 and
+                            not has_unspec_call and
+                            bool(fl_calls) and
+                            all(self._lf.is_state_frameless(op.state_addr) for op in fl_calls)
+                        )
                         limit = max(
                             max_uncond,
                             max_mono if mono_ok else 0,
-                            1 if varargs_wrapper else 0,
+                            1 if (varargs_wrapper or fl_wrapper) else 0,
                         )
                         if max_co > limit:
                             raise NotInlinedError('unconditional call-outs')

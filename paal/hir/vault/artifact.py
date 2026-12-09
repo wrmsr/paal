@@ -176,6 +176,13 @@ class SiteWordsSlot(PatchSlot):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class SubtypeTableSlot(PatchSlot):
+    """Address of freshly populated `SubtypeTableSpec` table `table_index`."""
+
+    table_index: int
+
+
+@dc.dataclass(frozen=True, slots=True)
 class BodyCellSlot(PatchSlot):
     """Address of freshly allocated `GlobalCacheCells` slot `cell_index` + `addend`."""
 
@@ -209,6 +216,18 @@ class RecordFieldSlot(PatchSlot):
 class SiteWordsSpec:
     count: int
     initial: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SubtypeTableSpec:
+    base_ref: ObjRef
+    attr: str
+    kind: str
+    offset: int
+    member_kind: str
+    method_ref: ObjRef | None
+    mask: int
+    extra_checks: tuple[tuple[str, str, int, str], ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -296,6 +315,7 @@ class FramelessPart:
     dep_globals: tuple[DepGlobalSpec, ...]
     dep_types: tuple[DepTypeSpec, ...]
     dep_funcs: tuple[DepFuncSpec, ...]
+    subtype_tables: tuple[SubtypeTableSpec, ...] = ()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -320,6 +340,7 @@ class CachedArtifact:
     hir_meta: HirMetadataSpec
     watch_dicts_refs: tuple[ObjRef, ObjRef] | None = None
     frameless: FramelessPart | None = None
+    subtype_tables: tuple[SubtypeTableSpec, ...] = ()
 
 
 ##
@@ -339,6 +360,7 @@ _DC_CLASSES: tuple[type, ...] = (
     # Variant & top-level specs
     VariantSpec,
     SiteWordsSpec,
+    SubtypeTableSpec,
     BodyCellSpec,
     DepGlobalSpec,
     DepTypeSpec,
@@ -385,6 +407,7 @@ _DC_CLASSES: tuple[type, ...] = (
     GetSetSlot,
     ImmutableVectorcallSlot,
     SiteWordsSlot,
+    SubtypeTableSlot,
     BodyCellSlot,
     DepSetSlot,
     RecordFieldSlot,

@@ -33,6 +33,9 @@ from ...symbols import SymbolTable
 from ...targets import Target
 from ...targets import get_native_target
 from ...utils import dataclasses as dc
+from ..lifting.subtypes import collect_subtype_versions
+from ..lifting.subtypes import populate_version_table
+from ..lifting.subtypes import versions_fit_mask
 from ..lowering import mirlowering as _mirlowering
 from ..lowering.deps import DepSet
 from ..lowering.entries import CALL_BOUND
@@ -67,6 +70,8 @@ from .artifact import RecordFieldSlot
 from .artifact import RuntimeAddrSlot
 from .artifact import SiteWordsSlot
 from .artifact import SiteWordsSpec
+from .artifact import SubtypeTableSlot
+from .artifact import SubtypeTableSpec
 from .artifact import TypeVersionSlot
 from .epoch import current_epoch
 from .keys import code_digest
@@ -247,6 +252,7 @@ def patch_arm64_text(artifact: CachedArtifact, *, base_addr: int) -> bytes:
 def _alloc_runtime_parts(
         *,
         site_word_specs: ta.Sequence[SiteWordsSpec],
+        subtype_table_specs: ta.Sequence[SubtypeTableSpec],
         body_cell_specs: ta.Sequence[BodyCellSpec],
         dep_globals: ta.Sequence[DepGlobalSpec],
         dep_types: ta.Sequence[DepTypeSpec],
@@ -254,9 +260,30 @@ def _alloc_runtime_parts(
         ctx: ResolveContext,
         helpers: SymbolTable,
         extra_pins: list[object],
-) -> tuple[SiteWords, list[int], GlobalCacheCells | None, DepSet | None]:
+) -> tuple[SiteWords, list[int], list[int], GlobalCacheCells | None, DepSet | None]:
     site_words = SiteWords()
     site_word_addrs: list[int] = [site_words.words(sw.count, sw.initial) for sw in site_word_specs]
+
+    subtype_table_addrs: list[int] = []
+    for st in subtype_table_specs:
+        base = resolve_ref(st.base_ref, ctx)
+        if not issubclass(type(base), type):
+            raise LoadError('SubtypeTableSpec base is not a type')
+        base_t = ta.cast(type, base)
+        extra_pins.append(base_t)
+        mfunc: ta.Any = None
+        if st.method_ref is not None:
+            mfunc = resolve_ref(st.method_ref, ctx)
+            extra_pins.append(mfunc)
+        vers = collect_subtype_versions(base_t, st.attr, st.kind, st.offset, st.member_kind, mfunc)
+        for ea, ek, eo, emk in st.extra_checks:
+            v2 = set(collect_subtype_versions(base_t, ea, ek, eo, emk))
+            vers = tuple(v for v in vers if v in v2)
+        if not versions_fit_mask(vers, st.mask):
+            raise LoadError(f'SubtypeTableSpec {base_t}.{st.attr} ({st.kind}) did not fit mask {st.mask:#x}')
+        taddr = site_words.words((st.mask + 1) // 2, 0)
+        populate_version_table(taddr, vers, st.mask)
+        subtype_table_addrs.append(taddr)
 
     body_cells: GlobalCacheCells | None = None
     if body_cell_specs:
@@ -329,7 +356,7 @@ def _alloc_runtime_parts(
             deps.release()
             raise
 
-    return site_words, site_word_addrs, body_cells, deps
+    return site_words, site_word_addrs, subtype_table_addrs, body_cells, deps
 
 
 def materialize_artifact(
@@ -384,9 +411,10 @@ def materialize_artifact(
             tgt, direct_entries=artifact.variant.direct_entries, store=cache_store, read_only=read_only,
         )
 
-        # 2-4. Allocate fresh `SiteWords`, `body_cells`, and `DepSet` watchers for the normal body.
-        site_words, site_word_addrs, body_cells, deps = _alloc_runtime_parts(
+        # 2-4. Allocate fresh `SiteWords`, subtype tables, `body_cells`, and `DepSet` watchers for the normal body.
+        site_words, site_word_addrs, subtype_table_addrs, body_cells, deps = _alloc_runtime_parts(
             site_word_specs=artifact.site_words,
+            subtype_table_specs=artifact.subtype_tables,
             body_cell_specs=artifact.body_cells,
             dep_globals=artifact.dep_globals,
             dep_types=artifact.dep_types,
@@ -420,6 +448,7 @@ def materialize_artifact(
                 ctx=ctx,
                 helpers=helpers,
                 site_word_addrs=site_word_addrs,
+                subtype_table_addrs=subtype_table_addrs,
                 body_cells=body_cells,
                 deps=deps,
                 live_records=live_records,
@@ -434,8 +463,9 @@ def materialize_artifact(
         fl_keep: tuple[object, ...] = ()
         normal_total = artifact.pt_offset + len(pt_buf)
         if fl_part is not None:
-            fl_site_words, fl_sw_addrs, fl_body_cells, fl_deps = _alloc_runtime_parts(
+            fl_site_words, fl_sw_addrs, fl_st_addrs, fl_body_cells, fl_deps = _alloc_runtime_parts(
                 site_word_specs=fl_part.site_words,
+                subtype_table_specs=fl_part.subtype_tables,
                 body_cell_specs=fl_part.body_cells,
                 dep_globals=fl_part.dep_globals,
                 dep_types=fl_part.dep_types,
@@ -451,6 +481,7 @@ def materialize_artifact(
                     ctx=ctx,
                     helpers=helpers,
                     site_word_addrs=fl_sw_addrs,
+                    subtype_table_addrs=fl_st_addrs,
                     body_cells=fl_body_cells,
                     deps=fl_deps,
                     live_records=live_records,
@@ -580,6 +611,7 @@ def _resolve_patch_slot(
         ctx: ResolveContext,
         helpers: ta.Mapping[str, int],
         site_word_addrs: ta.Sequence[int],
+        subtype_table_addrs: ta.Sequence[int],
         body_cells: GlobalCacheCells | None,
         deps: DepSet | None,
         live_records: ta.Sequence[tuple[RecordCtor, GlobalCacheCells | None]],
@@ -717,6 +749,9 @@ def _resolve_patch_slot(
 
     if isinstance(slot, SiteWordsSlot):
         return site_word_addrs[slot.alloc_index] + slot.addend
+
+    if isinstance(slot, SubtypeTableSlot):
+        return subtype_table_addrs[slot.table_index]
 
     if isinstance(slot, BodyCellSlot):
         if body_cells is None:

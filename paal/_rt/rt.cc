@@ -1633,6 +1633,8 @@ static PyMethodDef paal_rt_methods[] = {
      reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_make_struct_type)),
      METH_VARARGS | METH_KEYWORDS,
      PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")},
+    {"is_pod_struct_type", paal_rt_is_pod_struct_type, METH_O,
+     PyDoc_STR("True if cls is a non-GC paal struct type with zero object slots, no weakrefs, and no finalizer.")},
 
     // Helpers & low-level testing (helpers.cc / rt.cc)
     {"get_helper_addrs", paal_rt_get_helper_addrs, METH_NOARGS,

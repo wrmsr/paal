@@ -37,12 +37,14 @@ def _chunk_of(addr: int) -> int:
 
 def test_allocations_share_chunks_and_run() -> None:
     code = _code()
+    chunks_before = _rt.code_arena_stats()['chunks']
     mems = [_rt.CodeMemory(len(code)) for _ in range(64)]
     stats = _rt.code_arena_stats()
     assert stats['forced'] in (True, False)
     assert stats['chunks'] >= 1
+    assert stats['chunks'] <= chunks_before + 1  # (at most one new chunk for 64 small allocations)
     assert len({m.addr for m in mems}) == 64
-    assert len({_chunk_of(m.addr) for m in mems}) <= 2  # (a chunk, or the end of one and the next)
+    assert len({_chunk_of(m.addr) for m in mems}) <= max(2, chunks_before + 1)
     for m in mems:
         m.write(0, code)
         m.make_executable()

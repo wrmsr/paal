@@ -123,6 +123,7 @@ from ..ir.ops import GuardNoDict
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
+from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompareObj
 from ..ir.ops import IntToFloat
@@ -199,6 +200,8 @@ from .artifact import RecordSpec
 from .artifact import RuntimeAddrSlot
 from .artifact import SiteWordsSlot
 from .artifact import SiteWordsSpec
+from .artifact import SubtypeTableSlot
+from .artifact import SubtypeTableSpec
 from .artifact import TypeVersionSlot
 from .epoch import current_epoch
 from .keys import VariantSpec
@@ -305,8 +308,12 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     if abc_addr:
         m[abc_addr] = RuntimeAddrSlot('abc_counter')
 
+    from ...llpy.lib.typechecks import INST_NO_ADDR  # noqa: PLC0415
+    from ...llpy.lib.typechecks import INST_YES_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
     m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
+    m[INST_YES_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_YES_ADDR')
+    m[INST_NO_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_NO_ADDR')
 
     # object_layout() addresses (dataclass)
     obj_lay = object_layout()
@@ -545,6 +552,97 @@ def _find_owner_cls(
     return None
 
 
+def _seed_reloc_pins_and_hints(
+        order: list[HirBlock],
+        graph: Graph,
+        site_keep: ta.Sequence[object],
+        sym: RefSymbolizer,
+) -> tuple[dict[int, object], list[type]]:
+    """Collect pinned objects/types from `graph.pins`, `site_keep`, and ops, and seed function/global hints."""
+
+    pins_by_id: dict[int, object] = {}
+    pins_types: list[type] = []
+    for p in (*graph.pins, *site_keep):
+        pins_by_id[id(p)] = p
+        if issubclass(type(p), type) and p not in pins_types:
+            pins_types.append(ta.cast(type, p))
+
+    for blk in order:
+        for op in blk.ops:
+            if isinstance(op, Const):
+                pins_by_id.setdefault(id(op.obj), op.obj)
+                if issubclass(type(op.obj), type) and op.obj not in pins_types:
+                    pins_types.append(op.obj)
+
+            elif isinstance(op, (GuardType, IsTypeVersion)):
+                pins_by_id.setdefault(id(op.cls), op.cls)
+                if op.cls not in pins_types:
+                    pins_types.append(op.cls)
+
+            elif isinstance(op, GuardVersionSet):
+                pins_by_id.setdefault(id(op.base), op.base)
+                if op.base not in pins_types:
+                    pins_types.append(op.base)
+                if op.method_func is not None:
+                    pins_by_id.setdefault(id(op.method_func), op.method_func)
+
+            elif isinstance(op, GuardIs):
+                pins_by_id.setdefault(id(op.obj), op.obj)
+                if issubclass(type(op.obj), type) and op.obj not in pins_types:
+                    pins_types.append(op.obj)
+
+            elif isinstance(op, GuardCFunction) and op.func is not None:
+                pins_by_id.setdefault(id(op.func), op.func)
+
+    # Pass 1a: Seed functions & spliced callees FIRST so private/synthetic `fn.__globals__` dicts are already in
+    # `sym._hints` before `GuardGlobal`/`ReadGlobal` look up their dicts!
+    for blk in order:
+        for op in blk.ops:
+            if isinstance(op, GuardFunction):
+                sym.hint_function(op.func)
+
+            elif isinstance(op, GuardVersionSet) and type(op.method_func) is types.FunctionType:
+                sym.hint_function(op.method_func)
+
+            elif isinstance(op, MakeBoundMethod):
+                sym.hint_function(op.func)
+
+            elif isinstance(op, MakeGen1) and type(op.func) is types.FunctionType:
+                sym.hint_function(op.func)
+
+            elif isinstance(op, (CallKnown, CallBound)) and op.args and isinstance(op.args[0], Const):
+                fn0 = op.args[0].obj
+                if type(fn0) is types.FunctionType:
+                    sym.hint_function(fn0)
+
+            elif isinstance(op, CallGetter):
+                gfn = pins_by_id.get(op.func_addr)
+                if type(gfn) is types.FunctionType:
+                    sym.hint_function(gfn)
+
+            if op.state is not None and op.state.callee is not None:
+                for cf in op.state.callee.chain():
+                    if type(cf.func) is types.FunctionType:
+                        sym.hint_function(cf.func)
+
+        if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
+            for cf in blk.term.state.callee.chain():
+                if type(cf.func) is types.FunctionType:
+                    sym.hint_function(cf.func)
+
+    # Pass 1b: Seed provenance hints from globals & builtins lookups.
+    for blk in order:
+        for op in blk.ops:
+            if isinstance(op, GuardGlobal):
+                sym.hint_global_lookup(op.globals, op.builtins, op.global_name, op.obj)
+
+            elif isinstance(op, ReadGlobal):
+                sym.hint_dict(op.globals)
+                sym.hint_dict(op.builtins)
+
+    return pins_by_id, pins_types
+
+
 def _analyze_graph(
         code: types.CodeType,
         graph: Graph,
@@ -597,35 +695,7 @@ def _analyze_graph(
 
     order: list[HirBlock] = graph.reachable()
 
-    # Collect pinned objects by id & type (from both `graph.pins` AND `site_plans.keep`, which holds
-    # `plan_known_calls`'s callee `CodeType` objects, `plan_record_ctors`, `plan_builtin_calls`, etc.).
-    pins_by_id: dict[int, object] = {}
-    pins_types: list[type] = []
-    for p in (*graph.pins, *site_keep):
-        pins_by_id[id(p)] = p
-        if issubclass(type(p), type) and p not in pins_types:
-            pins_types.append(ta.cast(type, p))
-
-    # Also scan Const objects in the graph (in case an object wasn't explicitly appended to graph.pins).
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, Const):
-                pins_by_id.setdefault(id(op.obj), op.obj)
-                if issubclass(type(op.obj), type) and op.obj not in pins_types:
-                    pins_types.append(op.obj)
-
-            elif isinstance(op, (GuardType, IsTypeVersion)):
-                pins_by_id.setdefault(id(op.cls), op.cls)
-                if op.cls not in pins_types:
-                    pins_types.append(op.cls)
-
-            elif isinstance(op, GuardIs):
-                pins_by_id.setdefault(id(op.obj), op.obj)
-                if issubclass(type(op.obj), type) and op.obj not in pins_types:
-                    pins_types.append(op.obj)
-
-            elif isinstance(op, GuardCFunction) and op.func is not None:
-                pins_by_id.setdefault(id(op.func), op.func)
+    pins_by_id, pins_types = _seed_reloc_pins_and_hints(order, graph, site_keep, sym)
 
     type_by_version: dict[int, type] = {}
     for tcls in pins_types:
@@ -641,49 +711,6 @@ def _analyze_graph(
         gref = register_obj(own_globals)
         bref = register_obj(own_builtins)
         watch_dicts_refs = (gref, bref)
-
-    # Pass 1a: Seed functions & spliced callees FIRST so private/synthetic `fn.__globals__` dicts are already in
-    # `sym._hints` before `GuardGlobal`/`ReadGlobal` look up their dicts!
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, GuardFunction):
-                sym.hint_function(op.func)
-
-            elif isinstance(op, MakeBoundMethod):
-                sym.hint_function(op.func)
-
-            elif isinstance(op, MakeGen1) and type(op.func) is types.FunctionType:
-                sym.hint_function(op.func)
-
-            elif isinstance(op, (CallKnown, CallBound)) and op.args and isinstance(op.args[0], Const):
-                fn0 = op.args[0].obj
-                if type(fn0) is types.FunctionType:
-                    sym.hint_function(fn0)
-
-            elif isinstance(op, CallGetter):
-                gfn = pins_by_id.get(op.func_addr)
-                if type(gfn) is types.FunctionType:
-                    sym.hint_function(gfn)
-
-            if op.state is not None and op.state.callee is not None:
-                for cf in op.state.callee.chain():
-                    if type(cf.func) is types.FunctionType:
-                        sym.hint_function(cf.func)
-
-        if isinstance(blk.term, (Leave, ForIter)) and blk.term.state.callee is not None:
-            for cf in blk.term.state.callee.chain():
-                if type(cf.func) is types.FunctionType:
-                    sym.hint_function(cf.func)
-
-    # Pass 1b: Seed provenance hints from globals & builtins lookups.
-    for blk in order:
-        for op in blk.ops:
-            if isinstance(op, GuardGlobal):
-                sym.hint_global_lookup(op.globals, op.builtins, op.global_name, op.obj)
-
-            elif isinstance(op, ReadGlobal):
-                sym.hint_dict(op.globals)
-                sym.hint_dict(op.builtins)
 
     # Pass 1b: Seed provenance for class attributes (descriptors, cached_property, properties, class constants)
     # on pinned classes AND functions found in `site_keep` / module dicts so `CallKnown` codes resolve cleanly.
@@ -787,6 +814,22 @@ def _analyze_graph(
                     seen_cand_names.add(nm)
                     graph_candidate_names.append(nm)
 
+    # Collect `GuardVersionSet` specs so downstream `LoadField`/`LoadMember`/`StoreMember`/`StoreField`/`GuardFieldIs`
+    # know their layout is already verified across all live subclasses by `SubtypeTableSpec` (including empty abstract
+    # bases such as `mir.nodes.Inst` that do not declare the slot themselves).
+    vset_specs: set[tuple[type, str, str, int, str]] = set()
+    vset_slot_specs: set[tuple[type, int]] = set()
+    for blk in order:
+        for op in blk.ops:
+            if isinstance(op, GuardVersionSet):
+                vset_specs.add((op.base, op.attr, op.kind, op.offset, op.member_kind))
+                if op.kind == 'slot':
+                    vset_slot_specs.add((op.base, op.offset))
+                for ea, ek, eo, emk in op.extra_checks:
+                    vset_specs.add((op.base, ea, ek, eo, emk))
+                    if ek == 'slot':
+                        vset_slot_specs.add((op.base, eo))
+
     # Pass 2: Register every op's objects, addresses, version slots, and validation records!
     for blk in order:
         guarded_types = dict(in_types.get(blk, {}))
@@ -854,6 +897,13 @@ def _analyze_graph(
                 is_imm = op.cls in IMMUTABLE_TYPES or bool(op.cls.__flags__ & _IMMUTABLETYPE)
                 add_val(TypeCheck(cls_ref, require_immutable=is_imm))
                 op_version_slots.setdefault(id(op), {})[op.version] = TypeVersionSlot(cls_ref)
+
+            elif isinstance(op, GuardVersionSet):
+                base_ref = register_obj(op.base)
+                add_pin(base_ref)
+                if op.method_func is not None:
+                    mref = register_obj(op.method_func)
+                    add_pin(mref)
 
             elif isinstance(op, IsTypeVersion):
                 cls_ref = register_obj(op.cls)
@@ -948,10 +998,20 @@ def _analyze_graph(
                     add_val(UnshadowedCheck(cls_ref, op.attr, op.valid_offset))
                     op_version_slots.setdefault(id(op), {})[op.keys_version] = KeysVersionSlot(cls_ref, op.attr)
                 else:
-                    _record_load_field_validation(
-                        op, code, guarded_types, pins_types, graph_candidate_names,
-                        register_obj, add_pin, add_val, def_ref,
-                    )
+                    owner_lf = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+                    if (
+                            op.valid_offset == 0 and owner_lf is not None and
+                            (
+                                (op.attr and (owner_lf, op.attr, 'slot', op.offset, '') in vset_specs) or
+                                (not op.attr and (owner_lf, op.offset) in vset_slot_specs)
+                            )
+                    ):
+                        add_pin(register_obj(owner_lf))
+                    else:
+                        _record_load_field_validation(
+                            op, code, guarded_types, pins_types, graph_candidate_names,
+                            register_obj, add_pin, add_val, def_ref,
+                        )
 
             elif isinstance(op, LoadTupleItem):
                 owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
@@ -982,32 +1042,38 @@ def _analyze_graph(
                 owner_cls = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
                 if owner_cls is None or not op.attr:
                     raise UncacheableError('load_member_unverified', f'+{op.offset} {op.kind}')
-                pm_attr = _rt.plan_member_attr(owner_cls, sys.intern(op.attr))
-                if pm_attr is None or pm_attr[1] != op.offset or pm_attr[2] != op.kind:
-                    raise UncacheableError('load_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
                 cls_ref = register_obj(owner_cls)
                 add_pin(cls_ref)
-                add_val(FieldPlanCheck(cls_ref, op.attr, 'member', op.offset, 0, member_kind=op.kind))
+                if (owner_cls, op.attr, 'member', op.offset, op.kind) not in vset_specs:
+                    pm_attr = _rt.plan_member_attr(owner_cls, sys.intern(op.attr))
+                    if pm_attr is None or pm_attr[1] != op.offset or pm_attr[2] != op.kind:
+                        raise UncacheableError('load_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
+                    add_val(FieldPlanCheck(cls_ref, op.attr, 'member', op.offset, 0, member_kind=op.kind))
 
             elif isinstance(op, StoreMember):
                 owner_cls = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
                 if owner_cls is None or not op.attr:
                     raise UncacheableError('store_member_unverified', f'+{op.offset} {op.kind}')
-                pms = _rt.plan_member_store(owner_cls, sys.intern(op.attr), op.via_object_setattr)
-                if pms is None or pms[1] != op.offset or pms[2] != op.kind:
-                    raise UncacheableError('store_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
                 cls_ref = register_obj(owner_cls)
                 add_pin(cls_ref)
-                add_val(StorePlanCheck(
-                    cls_ref, op.attr, op.via_object_setattr, True, op.offset, member_kind=op.kind,
-                ))
+                if op.via_object_setattr or (owner_cls, op.attr, 'store_member', op.offset, op.kind) not in vset_specs:
+                    pms = _rt.plan_member_store(owner_cls, sys.intern(op.attr), op.via_object_setattr)
+                    if pms is None or pms[1] != op.offset or pms[2] != op.kind:
+                        raise UncacheableError('store_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
+                    add_val(StorePlanCheck(
+                        cls_ref, op.attr, op.via_object_setattr, True, op.offset, member_kind=op.kind,
+                    ))
 
             elif isinstance(op, GuardFieldIs):
                 obj_ref = register_obj(op.obj)
                 add_pin(obj_ref)
-                _record_guard_field_is_validation(
-                    op, code, guarded_types, pins_types, graph_candidate_names, register_obj, add_pin, add_val,
-                )
+                owner_gfi = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
+                if op.valid_offset == 0 and owner_gfi is not None and (owner_gfi, op.offset) in vset_slot_specs:
+                    add_pin(register_obj(owner_gfi))
+                else:
+                    _record_guard_field_is_validation(
+                        op, code, guarded_types, pins_types, graph_candidate_names, register_obj, add_pin, add_val,
+                    )
 
             elif isinstance(op, StoreField):
                 if op.attr:
@@ -1015,6 +1081,18 @@ def _analyze_graph(
                 sci = _state_code_and_instr(code, op)
 
                 if not op.fresh:
+                    if op.version == 0 and op.slot:
+                        sf_vcls = op.cls or _find_owner_cls(
+                            op, op.args[0] if op.args else None, guarded_types, pins_types,
+                        )
+                        if (
+                                sf_vcls is None or not op.attr or
+                                (sf_vcls, op.attr, 'store_slot', op.offset, '') not in vset_specs
+                        ):
+                            raise UncacheableError('store_field_vset_unverified', f'{sf_vcls}.{op.attr!r} +{op.offset}')
+                        add_pin(register_obj(sf_vcls))
+                        continue
+
                     sf_cls = type_by_version.get(op.version)
                     if sf_cls is None and op.slot and op.offset == _OBJ.cell_ref_offset:
                         if _rt.type_version(_CELL_TYPE) == op.version:
@@ -1444,6 +1522,9 @@ def _step_flow_type(
     op_name = type(op).__name__
     if isinstance(op, GuardType) and op.args:
         _record_val_type(cur, op.args[0], op.cls)
+
+    elif isinstance(op, GuardVersionSet) and op.args:
+        _record_val_type(cur, op.args[0], op.base)
 
     elif isinstance(op, GuardUnshadowed) and op.args:
         _record_val_type(cur, op.args[0], op.cls)
@@ -1919,6 +2000,7 @@ class RelocatingLowerer(Lowerer):
     def __init__(self, *args: ta.Any, analysis: _Analysis, **kwargs: ta.Any) -> None:
         self._analysis = analysis
         self.site_word_specs: list[SiteWordsSpec] = []
+        self.subtype_table_specs: list[SubtypeTableSpec] = []
         self._watched_globals_specs: list[DepGlobalSpec] = []
         self._watched_types_specs: list[DepTypeSpec] = []
         self._watched_funcs_specs: list[DepFuncSpec] = []
@@ -1992,6 +2074,31 @@ class RelocatingLowerer(Lowerer):
         self.site_word_specs.append(SiteWordsSpec(count, initial))
         for k in range(count):
             self._analysis.addr_map[addr + 8 * k] = SiteWordsSlot(idx, addend=8 * k)
+        return addr
+
+    def subtype_table(self, op: GuardVersionSet) -> int:
+        key = (
+            id(op.base), op.attr, op.kind, op.offset, op.member_kind, id(op.method_func), op.mask, op.extra_checks,
+        )
+        existing = self._subtype_tables.get(key)
+        if existing is not None:
+            return existing
+        addr = super().subtype_table(op)
+        an = self._analysis
+        base_ref = an.sym.symbolize(op.base)
+        method_ref = an.sym.symbolize(op.method_func) if op.method_func is not None else None
+        idx = len(self.subtype_table_specs)
+        self.subtype_table_specs.append(SubtypeTableSpec(
+            base_ref=base_ref,
+            attr=op.attr,
+            kind=op.kind,
+            offset=op.offset,
+            member_kind=op.member_kind,
+            method_ref=method_ref,
+            mask=op.mask,
+            extra_checks=op.extra_checks,
+        ))
+        an.addr_map[addr] = SubtypeTableSlot(idx)
         return addr
 
     def _op(self, op: Op) -> None:
@@ -2725,6 +2832,7 @@ def compile_relocatable(
             leaves = lowerer.leaves
             sides = lowerer.sides
             site_word_specs = tuple(lowerer.site_word_specs)
+            subtype_table_specs = tuple(lowerer.subtype_table_specs)
             body_cell_specs = tuple(lowerer._body_cell_specs)  # noqa: SLF001
             dep_globals = tuple(lowerer._watched_globals_specs)  # noqa: SLF001
             dep_types = tuple(lowerer._watched_types_specs)  # noqa: SLF001
@@ -2806,6 +2914,7 @@ def compile_relocatable(
             try:
                 fl_ir: MirFunction | None = fl_lowerer.lower()
                 fl_sw = tuple(fl_lowerer.site_word_specs)
+                fl_st = tuple(fl_lowerer.subtype_table_specs)
                 fl_bc = tuple(fl_lowerer._body_cell_specs)  # noqa: SLF001
                 fl_dg = tuple(fl_lowerer._watched_globals_specs)  # noqa: SLF001
                 fl_dt = tuple(fl_lowerer._watched_types_specs)  # noqa: SLF001
@@ -2816,6 +2925,7 @@ def compile_relocatable(
             except (UnsupportedError, UncacheableError):
                 fl_ir = None
                 fl_sw = ()
+                fl_st = ()
                 fl_bc = ()
                 fl_dg = ()
                 fl_dt = ()
@@ -2887,6 +2997,7 @@ def compile_relocatable(
                         dep_globals=fl_dg,
                         dep_types=fl_dt,
                         dep_funcs=fl_df,
+                        subtype_tables=fl_st,
                     )
                 except (UncacheableError, QbeDieError):
                     frameless_part = None
@@ -2902,7 +3013,10 @@ def compile_relocatable(
         n_generic = sum(1 for op in ops_list if isinstance(op, Generic))
         for block in graph.reachable():
             for op in block.ops:
-                if isinstance(op, (GuardNoFrameObject, Release)):
+                if isinstance(op, Release) and op.quiet and not op.observed and op.state is not None:
+                    site_leaves.add(op.state.instr.resume_offset)
+
+                elif isinstance(op, (GuardNoFrameObject, Release)):
                     frame_guards.add(check.not_none(op.state).instr.offset)
 
                 elif isinstance(op, Generic):
@@ -3004,6 +3118,7 @@ def compile_relocatable(
             hir_meta=hir_meta,
             watch_dicts_refs=analysis.watch_dicts_refs,
             frameless=frameless_part,
+            subtype_tables=subtype_table_specs,
         )
     finally:
         # Break Graph cycles cleanly across every allocated block and phi so non-GC IR frees immediately.
