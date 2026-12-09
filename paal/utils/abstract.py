@@ -1,4 +1,6 @@
 import abc
+import dataclasses as _dc
+import types
 import typing as ta
 
 
@@ -72,6 +74,37 @@ class AbstractTypeError(TypeError):
 _FORCE_ABSTRACT_ATTR = '__forceabstract__'
 
 
+def _no_gc_base(cls: type[T]) -> type[T]:
+    """
+    Rebuild an empty-slots base class without `Py_TPFLAGS_HAVE_GC` so `no_gc` dataclasses may inherit from it.
+    Plain Python subclasses still receive `Py_TPFLAGS_HAVE_GC` from `type.__new__`, identical to inheriting `object`.
+    """
+
+    try:
+        from .. import _rt  # noqa: PLC0415
+    except ImportError:
+        return cls
+
+    cls_dict = dict(cls.__dict__)
+    for k in ('__dict__', '__weakref__', '__slots__', '__module__'):
+        cls_dict.pop(k, None)
+
+    spec_name = f'{cls.__module__}.{cls.__name__}' if cls.__module__ else cls.__name__
+    newcls = _rt.make_struct_type(spec_name, cls.__bases__, type(cls), (), no_gc=True)
+    newcls.__qualname__ = cls.__qualname__
+    setattr(newcls, '__slots__', ())
+    for k, v in cls_dict.items():
+        setattr(newcls, k, v)
+
+    for member in newcls.__dict__.values():
+        fn = member.__func__ if isinstance(member, (classmethod, staticmethod)) else member
+        if isinstance(fn, types.FunctionType):
+            _dc._update_func_cell_for__class__(fn, cls, newcls)  # type: ignore[attr-defined]  # noqa: SLF001
+
+    return ta.cast('type[T]', newcls)
+
+
+@_no_gc_base
 class Abstract:
     """
     Different from, but interoperable with, abc.ABC / abc.ABCMeta:

@@ -15,6 +15,7 @@ from .alias import STORESZ
 from .alias import alias
 from .alias import escapes
 from .bits import MASK64
+from .cfg import new_phi
 from .check import check
 from .check import die
 from .check import nn
@@ -444,7 +445,7 @@ class _LoadOpt:
             return r1
 
         r = new_tmp(self._ctx, 'ld', sl.cls, curf)
-        p = Phi(to=r, cls=sl.cls)
+        p = new_phi(curf, to=r, cls=sl.cls)
         ist = _Insert(
             isphi=True,
             bid=b.id,

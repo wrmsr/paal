@@ -479,6 +479,9 @@ def capture_function(
     hir_text = format_graph(graph)
     guards = _count_guards(graph)
     has_loop = any(b.loop for b in graph.blocks)
+    graph_spliced = tuple(sorted(graph.spliced))
+    graph_despecialized = tuple(sorted(graph.despecialized))
+    graph.dispose()
 
     if md is not None and md.get('deps') is not None:
         deps_count = _count_deps(md['deps'])
@@ -511,8 +514,8 @@ def capture_function(
         deopt_sites={str(k): int(v) for k, v in state.get('deopt_sites', {}).items()},
         guards=guards,
         deps_count=deps_count,
-        spliced_sites=tuple(int(x) for x in md.get('spliced_sites', ())) if md else tuple(sorted(graph.spliced)),
-        despecialized=tuple(int(x) for x in md.get('despecialized', ())) if md else tuple(sorted(graph.despecialized)),
+        spliced_sites=tuple(int(x) for x in md.get('spliced_sites', ())) if md else graph_spliced,
+        despecialized=tuple(int(x) for x in md.get('despecialized', ())) if md else graph_despecialized,
         big_int_sites=tuple(int(x) for x in md.get('big_int_sites', ())) if md else tuple(sorted(made.big_ints)),
         from_vault=bool(md.get('from_cache', False)) if md else False,
         has_loop=has_loop,

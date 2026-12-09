@@ -13,6 +13,8 @@ from . import consts
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class ElfTarget:
     machine: int
     reloc_types: ta.Mapping[RelocationKind, int]

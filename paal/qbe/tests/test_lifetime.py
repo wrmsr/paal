@@ -17,11 +17,24 @@ from ..amd64.targ import t_amd64_sysv
 from ..asmemit import forget_ins_memos
 from ..asmemit import ins_memo
 from ..check import QbeParseError
+from ..types import Addr
+from ..types import Alias
 from ..types import Blk
+from ..types import Con
+from ..types import Dat
+from ..types import Field
 from ..types import Fn
+from ..types import Hint
 from ..types import Ins
+from ..types import Jmp
+from ..types import Lnk
+from ..types import Num
 from ..types import Phi
+from ..types import Ref
+from ..types import Sym
 from ..types import Tmp
+from ..types import Typ
+from ..types import Use
 from ..util import Context
 from ..util import set_target
 
@@ -204,3 +217,141 @@ export function d $g(d %x, d %y) {
         for arch, code in pool.map(compile_one, ['amd64', 'arm64'] * 24):
             assert code == want[arch]
     assert il.render(records) == before
+
+
+def test_qbe_ir_nodes_are_not_gc_tracked():
+    for obj in (
+        Ref(),
+        Sym(),
+        Con(),
+        Jmp(),
+        Num(),
+        Hint(),
+        Addr(),
+        Lnk(),
+        Field(),
+        Typ(),
+        Dat(),
+        Ins(),
+        Use(),
+        Tmp(),
+        Alias(),
+        Phi(),
+        Blk(),
+    ):
+        assert not gc.is_tracked(obj), type(obj)
+
+
+@pytest.mark.parametrize('arch', ['amd64', 'arm64'])
+def test_complex_loop_phis_and_aliases_release_with_gc_disabled(monkeypatch, arch):
+    tracked_blks: list[weakref.ref] = []
+    tracked_phis: list[weakref.ref] = []
+
+    class TrackedBlk(Blk):
+        def __init__(self):
+            super().__init__()
+            tracked_blks.append(weakref.ref(self))
+
+    class TrackedPhi(Phi):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            tracked_phis.append(weakref.ref(self))
+
+    monkeypatch.setattr(cfg, 'Blk', TrackedBlk)
+    monkeypatch.setattr(cfg, 'Phi', TrackedPhi)
+
+    text = """
+export function l $loop_alias(l %n, l %x) {
+@start
+    %slot =l alloc8 16
+    storel %x, %slot
+    %slot8 =l add %slot, 8
+    storel 1, %slot8
+    jmp @loop
+@loop
+    %i =l phi @start 0, @latch %i1
+    %acc =l phi @start 0, @latch %acc1
+    %c =w csltl %i, %n
+    jnz %c, @body, @done
+@body
+    %v =l loadl %slot
+    %d =w ceql %i, 3
+    jnz %d, @then, @else
+@then
+    %t1 =l add %acc, %v
+    storel %t1, %slot
+    jmp @latch
+@else
+    %t2 =l sub %acc, 1
+    jmp @latch
+@latch
+    %acc1 =l phi @then %t1, @else %t2
+    %i1 =l add %i, 1
+    jmp @loop
+@dead_loop
+    %dp =l phi @dead_loop %dp1
+    %dp1 =l add %dp, 1
+    jmp @dead_loop
+@done
+    %fin =l loadl %slot
+    %out =l add %acc, %fin
+    ret %out
+}
+"""
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        code = qbe_to_code(text, arch)
+        assert code
+        assert tracked_blks and tracked_phis
+        assert all(r() is None for r in tracked_blks)
+        assert all(r() is None for r in tracked_phis)
+    finally:
+        if enabled:
+            gc.enable()
+
+
+def test_fn_del_safety_net_breaks_cycles_without_free_fn_and_gc_disabled():
+    class TrackedBlk(Blk):
+        pass
+
+    class TrackedPhi(Phi):
+        pass
+
+    class TrackedAlias(Alias):
+        pass
+
+    refs: list[weakref.ref] = []
+
+    def make_and_drop() -> None:
+        fn = Fn()
+        b0 = TrackedBlk()
+        b1 = TrackedBlk()
+        fn.blks.extend([b0, b1])
+        fn.start = b0
+        b0.s1 = b1
+        b1.s1 = b0
+        b1.pred.append(b0)
+        b0.pred.append(b1)
+        p = TrackedPhi(blk=[b0, b1])
+        p.link = p
+        b1.phi = p
+        fn.phis.append(p)
+        # Detached phi (not reachable from b.phi)
+        p_dead = TrackedPhi(blk=[b1])
+        fn.phis.append(p_dead)
+        a = TrackedAlias()
+        a.slot = a
+        t = Tmp(alias=a)
+        fn.tmp.append(t)
+        refs.extend([weakref.ref(b0), weakref.ref(b1), weakref.ref(p), weakref.ref(p_dead), weakref.ref(a)])
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        make_and_drop()
+        assert len(refs) == 5
+        assert all(r() is None for r in refs)
+    finally:
+        if enabled:
+            gc.enable()

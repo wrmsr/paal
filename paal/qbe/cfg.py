@@ -17,6 +17,7 @@ from .ops import O
 from .types import Blk
 from .types import Fn
 from .types import Ins
+from .types import Phi
 from .types import R
 from .types import Ref
 from .types import req
@@ -37,7 +38,36 @@ def new_blk(fn: Fn | None = None) -> Blk:
     return b
 
 
+def new_phi(
+        fn: Fn | None = None,
+        *,
+        to: Ref = R,
+        cls: int = 0,
+        arg: list[Ref] | None = None,
+        blk: list[Blk] | None = None,
+        link: Phi | None = None,
+) -> Phi:
+    p = Phi(
+        to=to,
+        cls=cls,
+        arg=[] if arg is None else arg,
+        blk=[] if blk is None else blk,
+        link=link,
+    )
+    if fn is not None:
+        fn.phis.append(p)
+    return p
+
+
 def _free_blk(b: Blk) -> None:
+    p = b.phi
+    while p is not None:
+        nxt = p.link
+        p.blk.clear()
+        p.arg.clear()
+        p.link = None
+        p = nxt
+    b.phi = None
     b.s1 = None
     b.s2 = None
     b.link = None
@@ -46,26 +76,13 @@ def _free_blk(b: Blk) -> None:
     b.dlink = None
     b.pred.clear()
     b.fron.clear()
-    b.phi = None
     b.ins.clear()
 
 
 def free_fn(fn: Fn) -> None:
     """Release the owned IR once its output has been emitted (also on a failed pass)."""
 
-    for b in fn.blks:
-        _free_blk(b)
-    for t in fn.tmp:
-        t.alias.slot = None
-    fn.blks.clear()
-    fn.tmp.clear()
-    fn.con.clear()
-    fn.con_index.clear()
-    fn.con_bits.clear()
-    fn.mem.clear()
-    fn.rpo.clear()
-    fn.start = None
-    fn.nblk = 0
+    fn.dispose()
 
 
 def free_dead(fn: Fn) -> None:
@@ -594,6 +611,8 @@ def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class _Jmp:
     type: int = 0
     arg: Ref = R

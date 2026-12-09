@@ -4,6 +4,8 @@
 
 #include "structs.hh"
 
+#include "internal/pycore_object.h"  // _Py_DECREF_TYPE
+
 #include <climits>
 #include <cstddef>
 #include <cstring>
@@ -129,7 +131,7 @@ paal_struct_dealloc(PyObject *self)
         paal_struct_clear_slots(self, base);
     }
     tp->tp_free(self);
-    Py_DECREF(tp);
+    _Py_DECREF_TYPE(tp);
 }
 
 static int

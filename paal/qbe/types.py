@@ -521,15 +521,17 @@ class Op:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Ins:
-    op: int = 0
-    cls: int = 0
+    op: int = dc.field(default=0) | dc.unboxed_as('i32')
+    cls: int = dc.field(default=0) | dc.unboxed_as('i32')
     to: Ref = R
     arg: list[Ref] = dc.field(default_factory=lambda: [R, R])
 
     # not in C: the per-block index stamped by fill_use, standing in for C pointer order between two Ins of one
     # block (ssacheck use-after-def, coalesce def order, gcm grouping)
-    iid: int = 0
+    iid: int = dc.field(default=0) | dc.unboxed_as('i64')
 
     def copy(self) -> Ins:
         return Ins(self.op, self.cls, self.to, [self.arg[0], self.arg[1]], self.iid)
@@ -548,6 +550,8 @@ class Ins:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Phi:
     to: Ref = R
     cls: int = 0
@@ -579,9 +583,11 @@ class Jmp:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class Use:
-    type: int = UXXX
-    bid: int = 0
+    type: int = dc.field(default=UXXX) | dc.unboxed_as('i32')
+    bid: int = dc.field(default=0) | dc.unboxed_as('i32')
     u_ins: Ins | None = None  # union u.ins
     u_phi: Phi | None = None  # union u.phi
 
@@ -664,13 +670,15 @@ class NumTable:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Alias:
     type: int = ABOT
     base: int = 0
     offset: int = 0
     sym: Sym = SYM_ZERO  # union u.sym; immutable, so zeroed aliases can share it
     loc_sz: int = 0  # union u.loc.sz (-1 if > NBit)
-    loc_m: int = 0  # union u.loc.m
+    loc_m: int = dc.field(default=0) | dc.unboxed_as('u64')  # union u.loc.m
     slot: Alias | None = None
 
     def set_from(self, o: Alias) -> None:
@@ -698,6 +706,8 @@ class Hint:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Tmp:
     name: str = ''
     def_: Ins | None = None
@@ -777,9 +787,57 @@ class Fn:
     name: str = ''
     lnk: Lnk = dc.field(default_factory=Lnk)
 
-    # All allocated blocks, including ones later pruned from the CFG. The Driver owns the function and unlinks
-    # their cycles after emission; walking start/rpo alone would miss dead loops and old dominator links.
+    # All allocated blocks and phis, including ones later pruned or detached from the CFG. The Driver owns the function
+    # and unlinks their cycles after emission; walking start/rpo alone would miss dead loops, old dominator links, and
+    # detached/bailed phis.
     blks: list[Blk] = dc.field(default_factory=list, repr=False, compare=False)
+    phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
+
+    def dispose(self) -> None:
+        """Break Blk <-> Phi <-> Alias cycles across the entire function so non-GC IR frees by refcounting."""
+
+        for b in self.blks:
+            p = b.phi
+            while p is not None:
+                nxt = p.link
+                p.blk.clear()
+                p.arg.clear()
+                p.link = None
+                p = nxt
+            b.phi = None
+            b.s1 = None
+            b.s2 = None
+            b.link = None
+            b.idom = None
+            b.dom = None
+            b.dlink = None
+            b.pred.clear()
+            b.fron.clear()
+            b.ins.clear()
+        for p in self.phis:
+            p.blk.clear()
+            p.arg.clear()
+            p.link = None
+        for t in self.tmp:
+            t.alias.slot = None
+            if t.use is not None:
+                t.use.clear()
+                t.use = None
+            t.def_ = None
+        self.blks.clear()
+        self.phis.clear()
+        self.tmp.clear()
+        self.con.clear()
+        self.con_index.clear()
+        self.con_bits.clear()
+        self.mem.clear()
+        self.rpo.clear()
+        self.start = None
+        self.nblk = 0
+
+    def __del__(self) -> None:
+        if self.blks or self.phis or self.tmp:
+            self.dispose()
 
     @property
     def ntmp(self) -> int:
@@ -807,6 +865,8 @@ class Field:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Typ:
     name: str = ''
     isdark: bool = False
@@ -844,6 +904,8 @@ class Dat:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Blk:
     phi: Phi | None = None
     ins: list[Ins] = dc.field(default_factory=list)
@@ -890,6 +952,7 @@ class Blk:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
 class Target:
     name: str
     apple: bool = False

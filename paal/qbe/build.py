@@ -459,7 +459,7 @@ class Builder:
 
         if self._ps != PPHI or self._curb is self._curf.start:
             self.err('unexpected phi instruction')
-        self._append_phi(Phi(to=r, cls=k, arg=args, blk=blks))
+        self._append_phi(cfg.new_phi(self._curf, to=r, cls=k, arg=args, blk=blks))
 
     def _ins(self, rec: il.Ins) -> None:
         if self._ps != PPHI and self._ps != PINS:

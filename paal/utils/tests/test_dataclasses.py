@@ -531,3 +531,62 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     assert not gc.is_tracked(il.Temp('t0'))
     assert not gc.is_tracked(Amd64Registers.RAX)
     assert not gc.is_tracked(HandlerInfo(10, 0, False))
+
+
+def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
+    import abc  # noqa: PLC0415
+    import gc  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    from ..abstract import Abstract  # noqa: PLC0415
+    from ..abstract import AbstractTypeError  # noqa: PLC0415
+
+    # Nested no_gc dataclass preserves outer qualname.
+    class Outer:
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.no_gc(True)
+        @dc.unboxed('auto')
+        class Inner:
+            x: int = 0
+
+    assert Outer.Inner.__qualname__.endswith('Outer.Inner')
+
+    # Per-thread type refcount stays strictly balanced without GC on direct struct and plain Python subclass.
+    class PySub(Outer.Inner):
+        pass
+
+    for cls in (Outer.Inner, PySub):
+        r0 = sys.getrefcount(cls)
+        for _ in range(50):
+            o = cls(7)
+            del o
+        assert sys.getrefcount(cls) == r0
+
+    # no_gc dataclasses can inherit from Abstract while preserving abstract-method enforcement.
+    @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
+    @dc.no_gc(True)
+    class NoGcRole(Abstract):
+        @abc.abstractmethod
+        def compute(self) -> int:
+            raise NotImplementedError
+
+    with pytest.raises(TypeError):
+        NoGcRole()  # type: ignore[abstract]
+
+    with pytest.raises(AbstractTypeError):
+        class MissingMethod(NoGcRole):
+            pass
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.unboxed('auto')
+    class ConcreteRole(NoGcRole):
+        n: int
+
+        def compute(self) -> int:
+            return self.n * 2
+
+    inst = ConcreteRole(21)
+    assert inst.compute() == 42
+    assert not gc.is_tracked(inst)
+    assert not (ConcreteRole.__flags__ & (1 << 14))

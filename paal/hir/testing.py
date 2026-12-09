@@ -198,7 +198,11 @@ def graph_of(fn: ta.Callable[..., ta.Any]) -> str:
             dicts=(fn.__globals__, fn.__builtins__),  # type: ignore[attr-defined,unused-ignore]
             resolve_code=_RUNTIME.resolve_code,
         )
-        return format_graph(build_graph(fn.__code__, made))  # noqa
+        g = build_graph(fn.__code__, made)  # noqa
+        try:
+            return format_graph(g)
+        finally:
+            g.dispose()
     finally:
         _rt.set_thread_disabled(False)
 

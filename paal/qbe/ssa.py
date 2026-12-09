@@ -13,6 +13,7 @@ from .cfg import dom
 from .cfg import dom_spans
 from .cfg import fill_dom
 from .cfg import fill_fron
+from .cfg import new_phi
 from .cfg import sdom
 from .check import check
 from .check import die
@@ -391,13 +392,14 @@ def _phiins(ctx: Context, fn: Fn) -> None:
                 if fb.visit == 1:
                     counted.append(fb)
                     if fb.in_.has(t):
-                        fb.phi = Phi(cls=k, to=TMP(t), link=fb.phi)
+                        fb.phi = new_phi(fn, cls=k, to=TMP(t), link=fb.phi)
                         if fb.id not in defs and fb.id not in u:
                             u.add(fb.id)
                             stk.append(fb)
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
 class _Name:
     r: Ref
     b: Blk

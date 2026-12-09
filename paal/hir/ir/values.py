@@ -8,6 +8,8 @@ from .reps import Rep
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Value:
     """
     An SSA value: defined once, by an instruction or a phi. Compared by identity. `type` is the Python type the value
@@ -30,6 +32,7 @@ class Value:
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Phi(Value):
     """A value chosen by the edge a block was entered through: `incoming[i]` for the block's i-th predecessor."""
 

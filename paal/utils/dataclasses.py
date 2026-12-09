@@ -1141,7 +1141,7 @@ def _make_struct_class(
     cls_dict.pop('__slots__', None)
 
     module = cls_dict.pop('__module__', None)
-    qualname = cls_dict.pop('__qualname__', None)
+    qualname = cls.__qualname__
     spec_name = f'{module}.{cls.__name__}' if isinstance(module, str) and module else cls.__name__
 
     newcls = _rt.make_struct_type(
@@ -1172,6 +1172,8 @@ def _make_struct_class(
             setattr(newcls, '__setstate__', _dataclass_setstate)
 
     for member in newcls.__dict__.values():
+        if isinstance(member, (classmethod, staticmethod)):
+            member = member.__func__
         if not isinstance(member, type) and hasattr(member, '__wrapped__'):
             member = inspect.unwrap(member)
         if isinstance(member, types.FunctionType):

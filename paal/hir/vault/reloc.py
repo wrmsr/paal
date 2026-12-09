@@ -3006,13 +3006,5 @@ def compile_relocatable(
             frameless=frameless_part,
         )
     finally:
-        # Break Graph cycles cleanly so memory is reclaimed immediately.
-        for block in graph.blocks:
-            block.preds.clear()
-            for phi in block.phis:
-                phi.incoming.clear()
-            block.phis.clear()
-            block.ops.clear()
-            block.term = None
-
-        graph.blocks.clear()
+        # Break Graph cycles cleanly across every allocated block and phi so non-GC IR frees immediately.
+        graph.dispose()

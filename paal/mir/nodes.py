@@ -364,6 +364,8 @@ class Ret(Term):
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Block:
     label: str
     insts: list[Inst] = dc.field(default_factory=list)

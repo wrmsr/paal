@@ -52,6 +52,7 @@ def describe(obj: object) -> str:
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Op(Value):
     args: list[Value] = dc.field(default_factory=list)
     state: FrameState | None = None
@@ -89,6 +90,7 @@ class Op(Value):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadLocal(Op):
     """A local's stack reference as its frame slot has it. The slot goes on owning what it refers to."""
 
@@ -100,6 +102,7 @@ class LoadLocal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreLocal(Op):
     """
     args[0], an owned stack reference, becomes the local's value, and the value it had is released: one whose
@@ -113,6 +116,7 @@ class StoreLocal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SwapLocal(Op):
     """
     args[0], an owned stack reference, becomes the local's value; the result is the reference the local held (or
@@ -127,6 +131,7 @@ class SwapLocal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Release(Op):
     """
     Give up the reference args[0] holds (or nothing), whatever it is to. Where that runs nothing - the object lives
@@ -157,6 +162,7 @@ class Release(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class MaterializeLocal(Op):
     """
     A pending local gets its object, and the result is a borrow of it. The object is the one the local's slot shows
@@ -176,6 +182,7 @@ class MaterializeLocal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadStack(Op):
     """The stack reference a generic instruction left in the frame's operand stack at `depth`, now this code's own."""
 
@@ -191,6 +198,7 @@ class LoadStack(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Const(Op):
     """An object the code object keeps alive (a constant of its, or an immortal), as a borrowed stack reference."""
 
@@ -202,6 +210,7 @@ class Const(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ConstInt(Op):
     value: int
     rep: Rep | None = Rep.INT
@@ -211,6 +220,7 @@ class ConstInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ConstBool(Op):
     value: bool
     rep: Rep | None = Rep.BOOL
@@ -220,6 +230,7 @@ class ConstBool(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ConstFloat(Op):
     """A double, read out of the float object `obj` (which the code object keeps alive)."""
 
@@ -231,6 +242,7 @@ class ConstFloat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Null(Op):
     rep: Rep | None = Rep.REF
 
@@ -239,6 +251,7 @@ class Null(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Dup(Op):
     """A reference of its own to what args[0] refers to."""
 
@@ -246,6 +259,7 @@ class Dup(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Close(Op):
     """Give up the reference args[0] holds: one to an object whose deallocation runs no Python (a number, a str)."""
 
@@ -254,6 +268,7 @@ class Close(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardType(Op):
     """
     args[0] is an instance of exactly `cls`, and `cls` is as it was planned with: its version tag is `version`. Else
@@ -268,6 +283,7 @@ class GuardType(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsTypeVersion(Op):
     """
     Whether args[0] is an instance of exactly `cls` at `version`, as a flag (non-leaving): for polymorphic dispatch
@@ -285,6 +301,7 @@ class IsTypeVersion(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardUnshadowed(Op):
     """
     args[0], an instance of `cls` (guarded), has no attribute of its own of the name a method plan is for: its values
@@ -319,6 +336,7 @@ class Landing(ta.NamedTuple):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadField(Op):
     """
     A new reference to the value at `offset` in args[0], an instance of a guarded type: an instance value (its
@@ -359,6 +377,7 @@ class LoadField(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadTupleItem(Op):
     """
     A new reference to item `index` of args[0], an instance of a guarded tuple subclass (a NamedTuple's field, read
@@ -376,6 +395,7 @@ class LoadTupleItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardClassVersion(Op):
     """
     args[0] - a class, itself - is as it was planned with: its own version tag is `version`, which anything that
@@ -392,6 +412,7 @@ class GuardClassVersion(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreField(Op):
     """
     Store args[1] as the value at `offset` in args[0], an instance of the type that is at `version`: an instance
@@ -439,6 +460,7 @@ MEMBER_STORE_LEAVES: frozenset[str] = frozenset({'i8', 'u8', 'i16', 'u16', 'i32'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadMember(Op):
     """
     Raw scalar read of a primitive C `PyMemberDef` field at `offset` in args[0], an instance of a guarded type.
@@ -459,6 +481,7 @@ class LoadMember(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreMember(Op):
     """
     Raw scalar write of unboxed `args[1]` (`Rep.INT`, `Rep.FLOAT`, or `Rep.BOOL`) into a writable primitive C
@@ -479,6 +502,7 @@ class StoreMember(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadGetSet(Op):
     """Pure, infallible C getset_descriptor read (`getter(args[0], closure)`) behind a type guard."""
 
@@ -494,6 +518,7 @@ class LoadGetSet(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DeleteField(Op):
     """
     Delete the instance value at `offset` of args[0], an instance of a guarded type whose values are inline still
@@ -519,6 +544,7 @@ class DeleteField(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardIs(Op):
     """args[0] is the very object `obj` (kept alive by the graph). Else leave through `state`."""
 
@@ -529,6 +555,7 @@ class GuardIs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardNoDict(Op):
     """
     args[0], of a type whose instances are given a dict on first use, has none yet: the word at `offset` in it is
@@ -542,6 +569,7 @@ class GuardNoDict(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardFieldIs(Op):
     """
     Raw borrowed field pointer comparison: verifies `args[0]`'s inline values are valid (if `valid_offset`), loads
@@ -561,6 +589,7 @@ class GuardFieldIs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardCFunction(Op):
     """
     `args[0]` is a `builtin_function_or_method` (`PyCFunctionObject`) bound to the same C `PyMethodDef` and `__self__`
@@ -577,6 +606,7 @@ class GuardCFunction(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardCell(Op):
     """
     The cell `cell` holds the very object `obj` (both kept alive by the graph); else leave through `state`. A free
@@ -595,6 +625,7 @@ class GuardCell(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardGlobal(Op):
     """
     The name `global_name`, looked up in `globals` and then `builtins`, is still the very object `obj` it was when
@@ -617,6 +648,7 @@ class GuardGlobal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ReadGlobal(Op):
     """
     A new reference to what the name `global_name` is now - in `globals`, else in `builtins` - read from a cell's
@@ -639,6 +671,7 @@ class ReadGlobal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardFunction(Op):
     """
     `func` is as it was when its body was spliced in.
@@ -666,6 +699,7 @@ class GuardFunction(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnboxInt(Op):
     """args[0]'s value, when it is exactly an int in the compact range; else leave through `state`."""
 
@@ -674,6 +708,7 @@ class UnboxInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnboxFloat(Op):
     """args[0]'s value, when it is exactly a float; else leave through `state`."""
 
@@ -682,6 +717,7 @@ class UnboxFloat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnboxNumber(Op):
     """args[0]'s value as a double when it is an exact float or compact int; else leave through `state`."""
 
@@ -692,6 +728,7 @@ class UnboxNumber(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntToFloat(Op):
     """Convert a machine s59 int to f64; when `exact=True`, leave through `state` if `|x| > 2**53`."""
 
@@ -703,6 +740,7 @@ class IntToFloat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatToInt(Op):
     """Truncate finite double with `|x| < 2**59` toward zero (`int(float)`); leaves for large/`inf`/`NaN`."""
 
@@ -713,6 +751,7 @@ class FloatToInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoxInt(Op):
     """A new int object (or the cached one) of args[0]'s value: an owned reference."""
 
@@ -721,12 +760,14 @@ class BoxInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoxFloat(Op):
     rep: Rep | None = Rep.REF
     type: type | None = float
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoxBool(Op):
     """True or False for a flag: immortal, so nobody's to give up."""
 
@@ -735,6 +776,7 @@ class BoxBool(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntBinary(Op):
     """`op` ('add', 'sub', 'mul', ..., 'min', 'max') of two machine ints; out-of-range results leave through `state`."""
 
@@ -746,6 +788,7 @@ class IntBinary(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntAbs(Op):
     """Absolute value of a machine s59 int; leaves on `-2**59` overflow."""
 
@@ -756,6 +799,7 @@ class IntAbs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardNonNull(Op):
     """args[0] (a stackref read from a possibly-unbound local slot) is non-null; else leave through `state`."""
 
@@ -764,6 +808,7 @@ class GuardNonNull(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnboxIntIndex(Op):
     """
     Unbox a compact integer index from args[0] when it is exact `cls` (if set, e.g. `enum.IntEnum`) or any plain
@@ -781,6 +826,7 @@ class UnboxIntIndex(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntUnary(Op):
     """Pure C unary integer op (`neg`, `invert`) on exact `int` REF, handling 64-bit and arbitrary precision."""
 
@@ -796,6 +842,7 @@ class IntUnary(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatNeg(Op):
     """IEEE 754 bit-exact negation of a machine double (sign-bit flip, no constant pool)."""
 
@@ -805,6 +852,7 @@ class FloatNeg(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatAbs(Op):
     """IEEE 754 bit-exact absolute value of a machine double (sign-bit clear, no constant pool)."""
 
@@ -814,6 +862,7 @@ class FloatAbs(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Ord(Op):
     """
     Inline `ord(c)` for 1-char compact `str` or 1-byte `bytes` returning a machine int; leaves on miss. `kind`: which
@@ -833,6 +882,7 @@ class Ord(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Chr(Op):
     """Inline `chr(i)` returning an immortal ASCII singleton for `0 <= i < 128` (else `PyUnicode_FromOrdinal`/leave)."""
 
@@ -844,6 +894,7 @@ class Chr(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoolBitop(Op):
     """Bitwise `and` / `or` / `xor` of two machine bools."""
 
@@ -857,6 +908,7 @@ class BoolBitop(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoolToInt(Op):
     """Zero-extend a machine bool (0 or 1) to an unboxed machine int."""
 
@@ -866,6 +918,7 @@ class BoolToInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntCompareObj(Op):
     """
     Compare two integer-like REF operands (`int` or unmodified `int` subclasses like `enum.IntEnum`). Fast-paths
@@ -887,6 +940,7 @@ class IntCompareObj(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntBitop(Op):
     """
     Pure C integer bitwise/shift op (`and`, `or`, `xor`, `lshift`, `rshift`) on exact `int` REFs, handling 64-bit and
@@ -905,6 +959,7 @@ class IntBitop(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntArithObj(Op):
     """
     Pure C integer arithmetic (`add`, `sub`, `mul`, `floordiv`, `mod`) on exact `int` REFs, handling 64-bit and
@@ -923,6 +978,7 @@ class IntArithObj(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntBitLength(Op):
     """Pure C `int.bit_length()` returning an unboxed compact machine int (`unboxed=True` takes `Rep.INT`)."""
 
@@ -936,6 +992,7 @@ class IntBitLength(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntBitCount(Op):
     """Pure C `int.bit_count()` returning an unboxed compact machine int (`unboxed=True` takes `Rep.INT`)."""
 
@@ -949,6 +1006,7 @@ class IntBitCount(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SetAdd(Op):
     """Pure C `set.add(key)` on an exact `set` and pure key; leaves through `state` on non-pure or contention."""
 
@@ -959,6 +1017,7 @@ class SetAdd(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SetDiscard(Op):
     """
     Pure C `set.discard(key)` on an exact `set` and pure key; returns removed owned element (or `NULL` stackref on
@@ -974,6 +1033,7 @@ class SetDiscard(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SetBinop(Op):
     """
     Pure C set algebra (`or`, `and`, `sub`, `xor`, `ior`, `iand`, `isub`, `ixor`) on thread-owned exact `set`s of
@@ -992,6 +1052,7 @@ class SetBinop(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SetIsDisjoint(Op):
     """
     Pure C `set`/`frozenset.isdisjoint(other)` in O(min(|a|, |b|)) using cached hashes; leaves through `state`
@@ -1005,6 +1066,7 @@ class SetIsDisjoint(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListRepeat(Op):
     """Pure C `list * n` on an exact `list` and machine int `n`; leaves through `state` on OOM/contention."""
 
@@ -1016,6 +1078,7 @@ class ListRepeat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatBinary(Op):
     """`op` ('add', 'sub', 'mul', 'div', 'pow', 'min', 'max') of two doubles; div-by-zero/pow leave through `state`."""
 
@@ -1027,6 +1090,7 @@ class FloatBinary(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatSqrt(Op):
     """Hardware IEEE-754 double square root (`sqrtsd`/`fsqrt`); leaves to `math.sqrt` for `x < 0` or `NaN`."""
 
@@ -1037,6 +1101,7 @@ class FloatSqrt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatTrig(Op):
     """Direct libm IEEE-754 double trig (`sin`/`cos`); leaves to `math.<op>` for `+-inf` or `NaN`."""
 
@@ -1051,6 +1116,7 @@ class FloatTrig(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntCompare(Op):
     """`cond` ('lt', 'le', 'eq', 'ne', 'gt', 'ge') of two machine ints."""
 
@@ -1062,6 +1128,7 @@ class IntCompare(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StrEqual(Op):
     """
     Whether two exact strs are equal - `negate`: are not - as a flag: `==` and `!=` where both operands are known
@@ -1080,6 +1147,7 @@ class StrEqual(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StrSlice(Op):
     """
     `args[0][args[1]:args[2]]`: exact `str` sliced by two machine ints (step 1). Allocates no `PySliceObject` and
@@ -1093,6 +1161,7 @@ class StrSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StrConcat(Op):
     """Concatenation of 2..16 exact `str`s via `paal_str_concat2`/`3`/`paal_str_join_arr`. Pure C; runs no Python."""
 
@@ -1101,6 +1170,7 @@ class StrConcat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IntToStr(Op):
     """Exact `int` (boxed `Rep.REF` or unboxed `Rep.INT`) -> decimal `str` via `paal_i64_to_str`/`paal_int_to_str`."""
 
@@ -1109,6 +1179,7 @@ class IntToStr(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesConcat(Op):
     """Concatenation of 2..16 exact `bytes` via `paal_bytes_concat`/`concat3`/`join_arr`. Pure C; runs no Python."""
 
@@ -1117,6 +1188,7 @@ class BytesConcat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesSlice(Op):
     """
     `args[0][args[1]:args[2]]` for exact `bytes` and machine ints (step 1); `none_mask` bits: 1=start is None,
@@ -1134,6 +1206,7 @@ class BytesSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ByteArrayExtend(Op):
     """In-place `args[0] += args[1]` for exact `bytearray` and exact `bytes` via `paal_bytearray_iadd_bytes`."""
 
@@ -1144,6 +1217,7 @@ class ByteArrayExtend(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesToInt(Op):
     """
     Unsigned `int.from_bytes(args[0], 'big'|'little')` for exact `bytes`: inline fast path for `0 <= len <= 7`
@@ -1161,6 +1235,7 @@ class BytesToInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesSliceToInt(Op):
     """
     Fused `int.from_bytes(args[0][args[1]:args[2]], 'big'|'little')` for exact `bytes`: reads `0..7` bytes directly
@@ -1180,6 +1255,7 @@ class BytesSliceToInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StrOrdItem(Op):
     """
     Fused `ord(args[0][args[1]])` for exact `str` and a machine int: returns the Unicode codepoint (`0..0x10FFFF`)
@@ -1193,6 +1269,7 @@ class StrOrdItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesEqual(Op):
     """Whether two exact `bytes` objects are equal (`negate`: not equal). Pure C; runs no Python."""
 
@@ -1206,6 +1283,7 @@ class BytesEqual(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleEqual(Op):
     """
     Whether two exact `tuple` objects are equal (`negate`: not equal) when elements support pure C equality;
@@ -1223,6 +1301,7 @@ class TupleEqual(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Tuple2Eq(Op):
     """
     Whether virtual 2-tuple `(args[0], args[1])` equals exact `tuple` `args[2]` (`negate`: not equal),
@@ -1240,6 +1319,7 @@ class Tuple2Eq(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleCompare(Op):
     """
     Lexicographic ordering comparison (`lt`, `le`, `gt`, `ge`) of exact `tuple`s or virtual 2/3-tuple element packs
@@ -1261,6 +1341,7 @@ class TupleCompare(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class PolyEq(Op):
     """
     Fast pure-C polymorphic `==` / `!=` on general objects (`mode`: `'obj'`, `'str'`, `'none'`, `'empty_list'`,
@@ -1279,6 +1360,7 @@ class PolyEq(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListSlice(Op):
     """
     `args[0][args[1]:args[2]]` for an exact `list` and machine ints (`none_mask`: bit 0 = start None, bit 1 = stop
@@ -1296,6 +1378,7 @@ class ListSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListSliceStep(Op):
     """
     `args[0][args[1]:args[2]:args[3]]` for an exact `list` and machine ints (`none_mask`: bit 0 = start None,
@@ -1314,6 +1397,7 @@ class ListSliceStep(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreListSlice(Op):
     """
     `args[0][args[1]:args[2]] = args[3]` for an exact `list`, machine ints (`none_mask`: bit 0 = start None,
@@ -1331,6 +1415,7 @@ class StoreListSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListReversePrefix(Op):
     """
     Fused `args[0][:k+1] = args[0][k::-1]`: reverses `args[0][0..k]` in place when `0 <= k < len(args[0])`
@@ -1344,6 +1429,7 @@ class ListReversePrefix(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Truth(Op):
     """
     Whether args[0] - exactly a `kind`, by a guard before it - is true, read where its type keeps the answer: a
@@ -1361,6 +1447,7 @@ class Truth(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Item(Op):
     """
     `args[0][args[1]]`: args[0] exactly a `kind` - a tuple, a list, a str - by a guard before it, args[1] a machine
@@ -1382,6 +1469,7 @@ class Item(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BytesItem(Op):
     """
     `args[0][args[1]]` for exact `bytes` and a machine int: returns the byte `0..255` as an unboxed machine int
@@ -1395,6 +1483,7 @@ class BytesItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ByteArrayItem(Op):
     """
     `args[0][args[1]]` for exact `bytearray` and a machine int: free-threaded inline byte load returning `0..255`
@@ -1408,6 +1497,7 @@ class ByteArrayItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreByteArrayItem(Op):
     """
     `args[0][args[1]] = args[2]` for exact `bytearray`, machine int index, and machine int byte value `0..255`:
@@ -1421,6 +1511,7 @@ class StoreByteArrayItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ByteArraySlice(Op):
     """
     `args[0][args[1]:args[2]]` for exact `bytearray` and machine ints (`none_mask`: bit 0 = start is None,
@@ -1439,6 +1530,7 @@ class ByteArraySlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StrRepeat(Op):
     """`args[0] * args[1]` for exact `str` and machine int `n`; leaves through `state` on OverflowError/OOM."""
 
@@ -1450,6 +1542,7 @@ class StrRepeat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleSlice(Op):
     """
     `args[0][args[1]:args[2]]` for exact `tuple` and machine ints (`none_mask`: bit 0 = start is None,
@@ -1468,6 +1561,7 @@ class TupleSlice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleConcat(Op):
     """`args[0] + args[1]` for two exact `tuple`s; leaves through `state` on OverflowError/OOM."""
 
@@ -1479,6 +1573,7 @@ class TupleConcat(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListToTuple(Op):
     """`INTRINSIC_LIST_TO_TUPLE` (`CALL_INTRINSIC_1 6`) for exact `list`; leaves through `state` on OOM."""
 
@@ -1490,6 +1585,7 @@ class ListToTuple(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleSplice(Op):
     """
     Single-allocation tuple builder fusing `(*t[:i], v, *t[i+1:])`, `(*t, x)`, `t[:i] + t[i+1:]`, etc.
@@ -1512,6 +1608,7 @@ class TupleSplice(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ArrayBuf(Op):
     """
     Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded and matching
@@ -1528,6 +1625,7 @@ class ArrayBuf(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ArrayLen(Op):
     """
     Effective element count of a guarded `array.array` `args[0]` paired with `ArrayBuf` `args[1]`: returns
@@ -1540,6 +1638,7 @@ class ArrayLen(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ArrayDoubleItem(Op):
     """
     `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
@@ -1554,6 +1653,7 @@ class ArrayDoubleItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreArrayDouble(Op):
     """
     `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
@@ -1565,6 +1665,7 @@ class StoreArrayDouble(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ArrayIntItem(Op):
     """
     `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
@@ -1579,6 +1680,7 @@ class ArrayIntItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreArrayInt(Op):
     """
     `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes via an
@@ -1590,6 +1692,7 @@ class StoreArrayInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ContainsListInt(Op):
     """
     `args[0] in args[1]` (`negate`: `not in`) where `args[0]` is a machine int and `args[1]` is an exact `list`.
@@ -1607,6 +1710,7 @@ class ContainsListInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Length(Op):
     """
     `len(args[0])` as an unboxed machine int for built-in sized containers (`kind` known -> one load; None -> fast
@@ -1624,6 +1728,7 @@ class Length(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DictItem(Op):
     """
     `args[0][args[1]]` where `args[0]` is guarded to be an exact `dict` (or `frozendict` when `frozen=True`) and
@@ -1649,6 +1754,7 @@ class DictItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DictGet(Op):
     """
     `args[0].get(args[1], args[2])` where `args[0]` is an exact `dict` (or `frozendict` when `frozen=True`): pure C
@@ -1668,6 +1774,7 @@ class DictGet(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BisectInt(Op):
     """
     Pure free-threaded binary search (`bisect.bisect_right` / `bisect.bisect_left`) on an exact `list` of compact
@@ -1685,6 +1792,7 @@ class BisectInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DictLookupTuple2(Op):
     """
     Zero-allocation 2-tuple-key dict lookup (`mode`: `'get'` -> `args=(d, k0, k1, default)`, `'item'` ->
@@ -1709,6 +1817,7 @@ class DictLookupTuple2(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DictPop(Op):
     """
     `args[0].pop(args[1][, args[2]])` on a thread-owned unwatched combined exact `dict` with a pure key: pure C
@@ -1727,6 +1836,7 @@ class DictPop(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Contains(Op):
     """
     `args[0] in args[1]` (`negate`: `not in`) for pure C cases (`str in str`, pure key in exact `dict`, `set`, or
@@ -1748,6 +1858,7 @@ class Contains(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class FloatCompare(Op):
     cond: str
     rep: Rep | None = Rep.BOOL
@@ -1757,6 +1868,7 @@ class FloatCompare(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsTrue(Op):
     """Whether args[0], which is True or False, is True."""
 
@@ -1764,6 +1876,7 @@ class IsTrue(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoolOf(Op):
     """Whether args[0] is True, when it is True or False; anything else leaves through `state`."""
 
@@ -1771,11 +1884,13 @@ class BoolOf(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BoolNot(Op):
     rep: Rep | None = Rep.BOOL
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsNone(Op):
     """Whether args[0] refers to None."""
 
@@ -1783,6 +1898,7 @@ class IsNone(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsSame(Op):
     """Whether args[0] and args[1] refer to one object (IS_OP)."""
 
@@ -1796,6 +1912,7 @@ class IsSame(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TypeOf(Op):
     """`type(x)`: a new reference to the type args[0] is an instance of. Nothing runs."""
 
@@ -1805,6 +1922,7 @@ class TypeOf(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadClass(Op):
     """
     Megamorphic `args[0].__class__`: returns `Py_NewRef(Py_TYPE(args[0]))` when `Py_TYPE(args[0])` has plain
@@ -1819,6 +1937,7 @@ class LoadClass(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class LoadTypeName(Op):
     """
     `args[0].__name__` (or `__qualname__`) on a `type` guarded to have metaclass `type` (`PyType_GetName` /
@@ -1837,6 +1956,7 @@ class LoadTypeName(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class MakeBoundMethod(Op):
     """
     Plain-form `LOAD_ATTR` of a Python function method on a guarded instance (or `@classmethod` on its class):
@@ -1854,6 +1974,7 @@ class MakeBoundMethod(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsInstance(Op):
     """
     `isinstance(args[0], args[1])`, as the builtin answers it: at once where the object's type is the very class
@@ -1883,6 +2004,7 @@ class IsInstance(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsSubclass(Op):
     """
     `issubclass(args[0], args[1])`: fast pure-C subtype / ABC-cache check, falling back to `PyObject_IsSubclass`
@@ -1905,6 +2027,7 @@ class IsSubclass(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Call(Op):
     """
     CALL, whatever the callable is: the runtime's call (paal_call_py - a plain function's frame pushed with the
@@ -1936,6 +2059,7 @@ class Call(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallGetter(Op):
     """
     A plain read of a property whose getter is called, not spliced (docs/55, docs/82): CPython's LOAD_ATTR_PROPERTY.
@@ -1959,6 +2083,7 @@ class CallGetter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallKnown(Call):
     """
     CALL at a site that has settled on one function (paal.sites.calls.KnownCall): where the callable is a function
@@ -1988,6 +2113,7 @@ class CallKnown(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallBound(Call):
     """
     Compile-time bound call of a known plain function (from CALL with defaults/kwonly, CALL_KW, CALL_FUNCTION_EX
@@ -2012,6 +2138,7 @@ class CallBound(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallEx(Call):
     """
     CALL_FUNCTION_EX: `func(*args)` or `func(*args, **kwargs)`.
@@ -2038,6 +2165,7 @@ class CallEx(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallMapCtor(Op):
     """
     Fused `ctor(map(fn, seq))`: `args` is `[ctor, fn, seq]`, `owned` records which of those 3 stack entries were
@@ -2063,6 +2191,7 @@ class CallMapCtor(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ResolveMethod(Op):
     """
     Pure C dynamic method lookup for fused `getattr(args[0], args[1])(...)`: resolves an exact `str` attribute name
@@ -2087,6 +2216,7 @@ class CTarget(ta.NamedTuple):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallC(Call):
     """
     CALL of a C callable, the C function called directly (CPython's CALL_BUILTIN_* and CALL_METHOD_DESCRIPTOR_*,
@@ -2122,6 +2252,7 @@ class CallC(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallLruCache(Call):
     """
     Fast cache-hit lookup for a 1-arg unbounded `@functools.cache` (`maxsize=None`, `typed=False`) wrapper:
@@ -2138,6 +2269,7 @@ class CallLruCache(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallBuiltin(Call):
     """
     CALL of a builtin whose work is one step in C (paal.sites.calls.BuiltinCall, by `kind`): `len(x)`, `bool(x)`,
@@ -2158,6 +2290,7 @@ class CallBuiltin(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CallRecord(Call):
     """
     CALL of a record's class with exactly its fields (paal.sites.records): the instance made in place - allocated
@@ -2183,6 +2316,7 @@ class CallRecord(Call):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BackEdge(Op):
     """
     JUMP_BACKWARD's look at the eval breaker on the way round a loop (ceval's _CHECK_PERIODIC), mostly in line: the
@@ -2200,6 +2334,7 @@ class BackEdge(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CheckBreaker(Op):
     """
     After a call, as the interpreter ends its CALL: the thread's eval breaker is still what it was when this code
@@ -2214,6 +2349,7 @@ class CheckBreaker(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsInstanceKnown(Op):
     """
     `isinstance(args[0], args[1])` where the answer is to be had without running anything: the object's type is
@@ -2239,6 +2375,7 @@ class IsInstanceKnown(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IsSubclassKnown(Op):
     """
     `issubclass(args[0], args[1])` where the answer is available in pure C without running Python (plain `type`
@@ -2253,6 +2390,7 @@ class IsSubclassKnown(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class WeakrefGet(Op):
     """
     A weak reference called - args[0], known to be exactly a `weakref.ref` - for what it refers to: a new reference
@@ -2265,6 +2403,7 @@ class WeakrefGet(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class WeakrefNew(Op):
     """
     `weakref.ref(args[0])` (1-arg, no callback): pure C `PyWeakref_NewRef(args[0], NULL)` running no Python on
@@ -2279,6 +2418,7 @@ class WeakrefNew(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardEmptyDict(Op):
     """
     args[0] is exactly a dict, and empty; else the code leaves through `state`. What `**kwargs` is where a call
@@ -2290,6 +2430,7 @@ class GuardEmptyDict(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardNoFrameObject(Op):
     """
     Python has run since the frame was last this code's alone. Nothing can have written a local of the frame without a
@@ -2299,6 +2440,7 @@ class GuardNoFrameObject(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Resumed(Op):
     """
     The result of a call whose body was spliced in, on the way where the body could not go on and the interpreter
@@ -2313,6 +2455,7 @@ class Resumed(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GetIter(Op):
     """
     Pure C `PyObject_GetIter` of `args[0]`, guarded to be an exact built-in iterable (`list`, `tuple`, `range`,
@@ -2328,6 +2471,7 @@ class GetIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class IterItem(Op):
     """Next item produced by an in-body ForIter, loaded from the lowering's iter-item slot: an owned reference."""
 
@@ -2336,6 +2480,7 @@ class IterItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BuildTuple(Op):
     """
     Pure BUILD_TUPLE of up to 8 REF operands: steals owned operands and borrows non-owned ones via scratch without
@@ -2353,6 +2498,7 @@ class BuildTuple(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BuildList(Op):
     """
     Pure BUILD_LIST of up to 8 REF operands: steals owned operands and borrows non-owned ones via scratch without
@@ -2370,6 +2516,7 @@ class BuildList(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class MakeGen1(Op):
     """
     Direct in-place creation of a 1-arg (`self`) generator for a guarded `__iter__` generator function (e.g.
@@ -2391,6 +2538,7 @@ class MakeGen1(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class SetFuncAttr(Op):
     """SET_FUNCTION_ATTRIBUTE (args=[func, attr]): installs `attr` into `func` by `oparg`, stealing `attr` if owned."""
 
@@ -2404,6 +2552,7 @@ class SetFuncAttr(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListAppend(Op):
     """Pure LIST_APPEND into an exact list (args[0]), stealing args[1] when `owned` is True; runs no Python."""
 
@@ -2413,6 +2562,7 @@ class ListAppend(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class ListExtend(Op):
     """
     Pure LIST_EXTEND / `list.extend` of an exact list (args[0]) with an exact list or tuple (args[1]). Runs no
@@ -2424,6 +2574,7 @@ class ListExtend(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreListInt(Op):
     """
     `args[0][args[1]] = args[2]` for an exact `list` (guarded before it), a machine int `args[1]` (negative counts
@@ -2440,6 +2591,7 @@ class StoreListInt(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class StoreDictItem(Op):
     """
     `args[0][args[1]] = args[2]` for an exact `dict` (guarded before it), a pure built-in key `args[1]`, and an
@@ -2458,6 +2610,7 @@ class StoreDictItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardTupleLen(Op):
     """args[0] (guarded to be an exact tuple) has exactly `size` items; else leave through `state`."""
 
@@ -2471,6 +2624,7 @@ class GuardTupleLen(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class TupleItem(Op):
     """A new reference to item `index` of args[0], an exact tuple whose length has been guarded. Never leaves."""
 
@@ -2484,6 +2638,7 @@ class TupleItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnpackList(Op):
     """
     Unpack exact list args[0] of length `size` (<= 8) under its object lock into the lowering's scratch buffer
@@ -2502,6 +2657,7 @@ class UnpackList(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class UnpackItem(Op):
     """Owned stackref loaded from the lowering's scratch slot `index` immediately after `UnpackList`."""
 
@@ -2515,6 +2671,7 @@ class UnpackItem(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class CopyFreeVars(Op):
     """COPY_FREE_VARS in line: copy `count` closure cells from `frame->f_funcobj` into `localsplus[base:]`."""
 
@@ -2528,6 +2685,7 @@ class CopyFreeVars(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BuildEmptyDict(Op):
     """Allocate a fresh empty `dict` via `PyDict_New()`. Runs no Python."""
 
@@ -2538,6 +2696,7 @@ class BuildEmptyDict(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class BuildEmptySet(Op):
     """Allocate a fresh empty `set` via `paal_build_set(NULL, 0)` (`PySet_New(NULL)`). Runs no Python."""
 
@@ -2548,6 +2707,7 @@ class BuildEmptySet(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class AllocInstance(Op):
     """
     Allocate a fresh uninitialized instance of heap class `cls` (`tp->tp_alloc(tp, 0)` via `paal_alloc_instance`).
@@ -2566,6 +2726,7 @@ class AllocInstance(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualTuple(Op):
     """
     Compile-time virtual `*args` tuple inside a spliced body: emits zero hot-path instructions; folded by `Truth`,
@@ -2583,6 +2744,7 @@ class VirtualTuple(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualEmptyDict(Op):
     """
     Compile-time virtual empty `**kwargs` dict inside a spliced body: emits zero hot-path instructions; folded by
@@ -2597,6 +2759,7 @@ class VirtualEmptyDict(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualBoundMethod(Op):
     """
     Compile-time virtual bound method from fused `getattr(obj, name)` (`args = [func, obj]`): emits zero hot-path
@@ -2612,6 +2775,7 @@ class VirtualBoundMethod(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualRecord(Op):
     """
     Escape-analyzed non-escaping `CallRecord(kind='dataclass', pure=True)` (`args = [cls_const, f0, ..., f_{n-1}]`):
@@ -2630,6 +2794,7 @@ class VirtualRecord(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualSeqIter(Op):
     """
     Escape-analyzed non-escaping top-level sequence iterator (`tuple`, `list`, or polymorphic `list | tuple` when
@@ -2652,6 +2817,7 @@ class VirtualSeqIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualTupleIter(Op):
     """
     Escape-analyzed non-escaping top-level iterator over a non-escaping `BuildTuple(a0..a_{k-1})` (`1 <= k <= 4`,
@@ -2667,6 +2833,7 @@ class VirtualTupleIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualRangeIter(Op):
     """
     Escape-analyzed non-escaping top-level `range(start, stop, step)` iterator: keeps `(cur, rem[, step])` in
@@ -2680,6 +2847,7 @@ class VirtualRangeIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class RangeIdx(Op):
     """Unboxed machine int produced by a `VirtualRangeIter` `ForIter`, loaded from the range-idx slot."""
 
@@ -2688,6 +2856,7 @@ class RangeIdx(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class GuardListOrTuple(Op):
     """args[0] is an exact `list` or exact `tuple`; else leave through `state`. Runs no Python."""
 
@@ -2696,6 +2865,7 @@ class GuardListOrTuple(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualEnumIter(Op):
     """
     Escape-analyzed non-escaping top-level `enumerate(seq)` over an exact `list` or `tuple` (`kind`: `list`, `tuple`,
@@ -2714,6 +2884,7 @@ class VirtualEnumIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class EnumIdx(Op):
     """Unboxed 0-based index produced by a `VirtualEnumIter` `ForIter`, loaded from the enum-idx slot."""
 
@@ -2722,6 +2893,7 @@ class EnumIdx(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class VirtualDictIter(Op):
     """
     Escape-analyzed non-escaping top-level `for k in d`, `for k in d.keys()`, `for v in d.values()`, or
@@ -2743,6 +2915,7 @@ class VirtualDictIter(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class DictIterVal(Op):
     """Owned value reference produced by a `VirtualDictIter(mode=2)` `ForIter`, loaded from the dict-val slot."""
 
@@ -2751,6 +2924,7 @@ class DictIterVal(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class AbcToken(Op):
     """Inline load of `_abcmodule_state.abc_invalidation_counter` as an unboxed `Rep.INT` (leaves if >= 2**30)."""
 
@@ -2765,6 +2939,7 @@ class AbcToken(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Leaf(Op):
     """
     `instr`, by its recipe (paal.opinfo): the helper the interpreter's instruction comes down to, called on the
@@ -2788,6 +2963,7 @@ class Leaf(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Compare(Op):
     """
     COMPARE_OP on two general objects (`args[0]`, `args[1]`): PyObject_RichCompare, and where `as_bool` is set
@@ -2813,6 +2989,7 @@ class Compare(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class MakeContainer(Op):
     """
     BUILD_TUPLE / BUILD_LIST / BUILD_SET / BUILD_MAP / BUILD_STRING / BUILD_SLICE: builds a container from the top
@@ -2833,6 +3010,7 @@ class MakeContainer(Op):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
 class Generic(Op):
     """
     `instr` itself, run on the frame once the frame is as `state` has it - `args` are the stack entries it takes, for

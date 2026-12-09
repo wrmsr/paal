@@ -44,6 +44,7 @@ _KINDS: ta.Mapping[int, SymbolKind] = {
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
 class ReadSymbol:
     name: str
     binding: SymbolBinding
@@ -55,6 +56,7 @@ class ReadSymbol:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
 class ReadRelocation:
     offset: int
     symbol: str
@@ -63,6 +65,7 @@ class ReadRelocation:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
 class ReadSection:
     name: str
     sh_type: int

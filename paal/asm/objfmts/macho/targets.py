@@ -13,6 +13,8 @@ from . import consts
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class MachoReloc:
     macho_type: int
     pcrel: int
@@ -20,6 +22,8 @@ class MachoReloc:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class MachoTarget:
     cputype: int
     cpusubtype: int

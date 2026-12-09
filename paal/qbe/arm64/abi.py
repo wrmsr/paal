@@ -14,6 +14,7 @@ from ..abi import AVAARG
 from ..abi import AVASTART
 from ..abi import AXXX
 from ..cfg import new_blk
+from ..cfg import new_phi
 from ..check import check
 from ..check import die
 from ..check import err
@@ -45,7 +46,6 @@ from ..types import TMP
 from ..types import Blk
 from ..types import Fn
 from ..types import Ins
-from ..types import Phi
 from ..types import R
 from ..types import Ref
 from ..types import Typ
@@ -694,7 +694,8 @@ class _Arm64Abi:
         bstk.jmp.type = J.jmp
         bstk.s1 = b0
 
-        b0.phi = Phi(
+        b0.phi = new_phi(
+            fn,
             cls=KL,
             to=loc,
             arg=[lstk, lreg],

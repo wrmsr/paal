@@ -12,6 +12,8 @@ from ...utils import dataclasses as dc
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
 class Line:
     text: str       # the full statement text (comments stripped)
     lineno: int     # 1-based source line, for error messages
