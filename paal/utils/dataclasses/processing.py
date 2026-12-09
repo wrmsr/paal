@@ -484,34 +484,41 @@ class _ReprProcessor(_AspectProcessor):
 
 
 class _EqProcessor(_AspectProcessor):
-    def process(self) -> None:
-        # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-        cmp_fields = [f for f in self._cp.instance_fields() if f.compare]
+    @cached_nullary
+    def cmp_fields(self) -> ta.Sequence[Field]:
+        return [f for f in self._cp.instance_fields() if f.compare]
 
-        if not cmp_fields:
+    def _build_src(self) -> _FuncSrc:
+        flds = self.cmp_fields()
+
+        if not flds:
             field_comparisons = ['            return True']
         else:
             field_comparisons = [
                 '            return (',
                 *[
-                    f'                self.{f.name} == other.{f.name}{" and" if i < len(cmp_fields) - 1 else ""}'
-                    for i, f in enumerate(cmp_fields)
+                    f'                self.{f.name} == other.{f.name}{" and" if i < len(flds) - 1 else ""}'
+                    for i, f in enumerate(flds)
                 ],
                 '            )',
             ]
 
+        return _FuncSrc(
+            ('self', 'other'),
+            [
+                '        if self is other:',
+                '            return True',
+                '        if other.__class__ is self.__class__:',
+                *field_comparisons,
+                '        return NotImplemented',
+            ],
+        )
+
+    def process(self) -> None:
+        # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
         self._cp._func_builder().add_fn(
             '__eq__',
-            lambda: _FuncSrc(
-                ('self', 'other'),
-                [
-                    '        if self is other:',
-                    '            return True',
-                    '        if other.__class__ is self.__class__:',
-                    *field_comparisons,
-                    '        return NotImplemented',
-                ],
-            ),
+            self._build_src,
         )
 
 
@@ -520,7 +527,7 @@ class _OrderProcessor(_AspectProcessor):
     def order_fields(self) -> ta.Sequence[Field]:
         return [f for f in self._cp.instance_fields() if f.compare]
 
-    def _gen_fn(self, op: str, zv: bool) -> _FuncSrc:
+    def _build_src(self, op: str, zv: bool) -> _FuncSrc:
         flds = self.order_fields()
 
         self_tuple = [f'                self.{f.name},' for f in flds]
@@ -558,7 +565,7 @@ class _OrderProcessor(_AspectProcessor):
             # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
             self._cp._func_builder().add_fn(
                 name,
-                (lambda op, zv: self._gen_fn(op, zv))(op, zv),  # noqa
+                (lambda op, zv: self._build_src(op, zv))(op, zv),  # noqa
                 overwrite_error='Consider using functools.total_ordering',
             )
 
