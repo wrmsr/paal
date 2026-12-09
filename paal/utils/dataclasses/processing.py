@@ -516,42 +516,49 @@ class _EqProcessor(_AspectProcessor):
 
 
 class _OrderProcessor(_AspectProcessor):
-    def process(self) -> None:
-        # Create and set the ordering methods.
-        flds = [f for f in self._cp.instance_fields() if f.compare]
+    @cached_nullary
+    def order_fields(self) -> ta.Sequence[Field]:
+        return [f for f in self._cp.instance_fields() if f.compare]
+
+    def _gen_fn(self, op: str, zv: bool) -> _FuncSrc:
+        flds = self.order_fields()
 
         self_tuple = [f'                self.{f.name},' for f in flds]
         other_tuple = [f'                other.{f.name},' for f in flds]
 
+        if not flds:
+            order_lines = [f'            return {zv!r}']
+        else:
+            order_lines = [
+                '            return (',
+                *self_tuple,
+                f'            ) {op} (',
+                *other_tuple,
+                '            )',
+            ]
+
+        return _FuncSrc(
+            ('self', 'other'),
+            [
+                '        if other.__class__ is self.__class__:',
+                *order_lines,
+                '        return NotImplemented',
+            ],
+        )
+
+    def process(self) -> None:
+        # Create and set the ordering methods.
         for name, op, zv in [
             ('__lt__', '<', False),
             ('__le__', '<=', True),
             ('__gt__', '>', False),
             ('__ge__', '>=', True),
         ]:
-            if not flds:
-                order_lines = [f'            return {zv!r}']
-            else:
-                order_lines = [
-                    '            return (',
-                    *self_tuple,
-                    f'            ) {op} (',
-                    *other_tuple,
-                    '            )',
-                ]
-
             # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is the
             # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
             self._cp._func_builder().add_fn(
                 name,
-                (lambda order_lines: lambda: _FuncSrc(  # noqa
-                    ('self', 'other'),
-                    [
-                        '        if other.__class__ is self.__class__:',
-                        *order_lines,
-                        '        return NotImplemented',
-                    ],
-                ))(order_lines),
+                (lambda op, zv: self._gen_fn(op, zv))(op, zv),  # noqa
                 overwrite_error='Consider using functools.total_ordering',
             )
 
