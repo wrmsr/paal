@@ -28,6 +28,8 @@ import sys
 import threading
 import typing as ta
 
+from ..config import CONFIG_ENV_VAR
+
 
 if ta.TYPE_CHECKING:
     from ..asm.modules import Module
@@ -139,6 +141,7 @@ class WorkerTextStage:
     def _start(self) -> subprocess.Popen:
         # the same interpreter, with this process's import path, so the worker finds the same paal
         env = dict(os.environ)
+        env[CONFIG_ENV_VAR] = 'false'
         env['PYTHONPATH'] = os.pathsep.join(p for p in sys.path if p) + (
             os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
         self.starts += 1

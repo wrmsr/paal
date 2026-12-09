@@ -15,6 +15,12 @@ import types
 import typing as ta
 
 from . import api
+from .config import Config
+from .engines import DEFAULT_ENGINE
+from .utils import dataclasses as dc
+
+
+TargetKind: ta.TypeAlias = ta.Literal['script', 'module', 'command']
 
 
 ##
@@ -23,12 +29,20 @@ from . import api
 _VALUE_OPTS = frozenset({'--threshold', '--compile-workers'})
 
 
-def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog='python -m paal',
-        usage='%(prog)s [paal options] (-m MODULE | -c CODE | SCRIPT) [args ...]',
-        description='Run a Python script, module, or command string with the paal JIT installed.',
-    )
+@dc.dataclass(frozen=True, kw_only=True)
+class Target:
+    kind: TargetKind
+    value: str
+    args: tuple[str, ...] = ()
+
+
+@dc.dataclass(frozen=True, kw_only=True)
+class ParsedArgs:
+    config: Config
+    target: Target
+
+
+def _add_config_args(parser: argparse.ArgumentParser) -> None:
     eng_group = parser.add_mutually_exclusive_group()
     eng_group.add_argument(
         '--hir',
@@ -47,7 +61,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--hookless',
         action='store_true',
-        default=False,
+        default=None,
         help='install without an eval-frame hook (only supported with --hir)',
     )
     parser.add_argument(
@@ -60,15 +74,24 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--threshold',
         type=int,
-        default=10,
-        help='call count threshold before compiling (default: 10)',
+        default=None,
+        help=f'call count threshold before compiling (default: {api.DEFAULT_THRESHOLD})',
     )
     parser.add_argument(
         '--compile-workers',
         type=int,
-        default=0,
-        help='background compile worker processes (default: 0)',
+        default=None,
+        help=f'background compile worker processes (default: {api.DEFAULT_COMPILE_WORKERS})',
     )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='python -m paal',
+        usage='%(prog)s [paal options] (-m MODULE | -c CODE | SCRIPT) [args ...]',
+        description='Run a Python script, module, or command string with the paal JIT installed.',
+    )
+    _add_config_args(parser)
     parser.add_argument(
         '-m',
         dest='module',
@@ -84,12 +107,40 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _split_argv(
+def _config_from_namespace(args: argparse.Namespace) -> Config:
+    return Config(
+        engine=args.engine,
+        hookless=args.hookless,
+        direct_entries=args.direct_entries,
+        threshold=args.threshold,
+        compile_workers=args.compile_workers,
+    )
+
+
+def _validate_config(cfg: Config, parser: argparse.ArgumentParser) -> None:
+    engine = cfg.engine or DEFAULT_ENGINE
+    if cfg.hookless and engine != 'hir':
+        parser.error('--hookless is only supported with --hir')
+    if cfg.direct_entries and engine != 'hir':
+        parser.error('--direct-entries is only supported with --hir')
+
+
+def parse_config_args(
         argv: ta.Sequence[str],
-) -> tuple[list[str], str | None, str | None, list[str]]:
+        parser: argparse.ArgumentParser | None = None,
+) -> Config:
+    if parser is None:
+        parser = _build_parser()
+    args = parser.parse_args(argv)
+    cfg = _config_from_namespace(args)
+    _validate_config(cfg, parser)
+    return cfg
+
+
+def _split_argv(argv: ta.Sequence[str]) -> tuple[list[str], Target | None]:
     """
-    Split `argv` into `(paal_opts, target_kind, target_value, target_args)` without consuming options that belong to
-    the target script, `-m` module, or `-c` command.
+    Split `argv` into `(paal_opts, target)` without consuming options that belong to the target script, `-m` module, or
+    `-c` command.
     """
 
     paal_opts: list[str] = []
@@ -98,19 +149,19 @@ def _split_argv(
     while i < n:
         arg = argv[i]
         if arg == '--':
-            rest = list(argv[i + 1:])
+            rest = argv[i + 1:]
             if not rest:
-                return paal_opts, None, None, []
-            return paal_opts, 'script', rest[0], rest[1:]
+                return paal_opts, None
+            return paal_opts, Target(kind='script', value=rest[0], args=tuple(rest[1:]))
         if arg in ('-m', '-c'):
-            kind = 'module' if arg == '-m' else 'command'
+            kind: TargetKind = 'module' if arg == '-m' else 'command'
             if i + 1 >= n:
-                return [*paal_opts, arg], None, None, []
-            return paal_opts, kind, argv[i + 1], list(argv[i + 2:])
+                return [*paal_opts, arg], None
+            return paal_opts, Target(kind=kind, value=argv[i + 1], args=tuple(argv[i + 2:]))
         if arg.startswith('-m') and len(arg) > 2:
-            return paal_opts, 'module', arg[2:], list(argv[i + 1:])
+            return paal_opts, Target(kind='module', value=arg[2:], args=tuple(argv[i + 1:]))
         if arg.startswith('-c') and len(arg) > 2:
-            return paal_opts, 'command', arg[2:], list(argv[i + 1:])
+            return paal_opts, Target(kind='command', value=arg[2:], args=tuple(argv[i + 1:]))
         if arg.startswith('-') and arg != '-':
             paal_opts.append(arg)
             if arg in _VALUE_OPTS and i + 1 < n:
@@ -119,11 +170,20 @@ def _split_argv(
             else:
                 i += 1
             continue
-        return paal_opts, 'script', arg, list(argv[i + 1:])
-    return paal_opts, None, None, []
+        return paal_opts, Target(kind='script', value=arg, args=tuple(argv[i + 1:]))
+    return paal_opts, None
 
 
-def _run_command(source: str, target_args: list[str]) -> None:
+def parse_args(argv: ta.Sequence[str]) -> ParsedArgs:
+    parser = _build_parser()
+    paal_opts, target = _split_argv(argv)
+    cfg = parse_config_args(paal_opts, parser)
+    if target is None:
+        parser.error('a target is required: SCRIPT, -m MODULE, or -c CODE')
+    return ParsedArgs(config=cfg, target=target)
+
+
+def _run_command(source: str, target_args: ta.Sequence[str]) -> None:
     sys.argv = ['-c', *target_args]
     mod = types.ModuleType('__main__')
     mod.__dict__.update(
@@ -143,7 +203,7 @@ def _run_command(source: str, target_args: list[str]) -> None:
             sys.modules['__main__'] = prev_main
 
 
-def _run_script(script: str, target_args: list[str]) -> None:
+def _run_script(script: str, target_args: ta.Sequence[str]) -> None:
     script_dir = os.path.dirname(os.path.abspath(script))
     prev_path0: tuple[bool, str] = (bool(sys.path), sys.path[0] if sys.path else '')
     if sys.path:
@@ -160,43 +220,28 @@ def _run_script(script: str, target_args: list[str]) -> None:
             sys.path.pop(0)
 
 
-def _run_module(module: str, target_args: list[str]) -> None:
+def _run_module(module: str, target_args: ta.Sequence[str]) -> None:
     sys.argv = [module, *target_args]
     runpy.run_module(module, run_name='__main__', alter_sys=True)
 
 
 def main(argv: ta.Sequence[str] | None = None) -> int:
     raw = list(sys.argv[1:] if argv is None else argv)
-    parser = _build_parser()
-    paal_opts, target_kind, target_value, target_args = _split_argv(raw)
-    args = parser.parse_args(paal_opts)
-
-    if target_kind is None or target_value is None:
-        parser.error('a target is required: SCRIPT, -m MODULE, or -c CODE')
-
-    engine = args.engine or 'hir'
-    if args.hookless and engine != 'hir':
-        parser.error('--hookless is only supported with --hir')
-    if args.direct_entries and engine != 'hir':
-        parser.error('--direct-entries is only supported with --hir')
+    parsed = parse_args(raw)
 
     prev_argv = sys.argv[:]
-    api.install(
-        engine=engine,
-        hookless=True if args.hookless else None,
-        direct_entries=args.direct_entries,
-        threshold=args.threshold,
-        compile_workers=args.compile_workers,
-    )
+    if api.is_installed():
+        api.shutdown()
+    api.install_from_config(parsed.config)
     try:
-        if target_kind == 'script':
-            _run_script(target_value, target_args)
-        elif target_kind == 'module':
-            _run_module(target_value, target_args)
-        elif target_kind == 'command':
-            _run_command(target_value, target_args)
+        if parsed.target.kind == 'script':
+            _run_script(parsed.target.value, parsed.target.args)
+        elif parsed.target.kind == 'module':
+            _run_module(parsed.target.value, parsed.target.args)
+        elif parsed.target.kind == 'command':
+            _run_command(parsed.target.value, parsed.target.args)
         else:
-            raise AssertionError(f'unexpected target kind: {target_kind!r}')
+            raise ValueError(f'unexpected target kind: {parsed.target.kind!r}')
         return 0
     except SystemExit as exc:
         code = exc.code

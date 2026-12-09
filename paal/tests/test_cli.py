@@ -4,6 +4,14 @@ import pathlib
 import subprocess
 import sys
 
+import pytest
+
+from .. import Config
+from .. import cli
+from .. import install_from_config
+from ..utils import dataclasses as dc
+from ..utils import marshal as msh
+
 
 ##
 
@@ -124,3 +132,91 @@ def test_cli_double_dash_script_name(tmp_path: pathlib.Path) -> None:
     res = _run_cli('--hir', '--', str(dash_script), 'a', 'b')
     assert res.returncode == 0, res.stderr
     assert str(dash_script) in res.stdout and "'a', 'b'" in res.stdout
+
+
+def test_config_dataclass_and_marshaling() -> None:
+    cfg = Config()
+    assert cfg.engine is None
+    assert cfg.hookless is None
+    assert cfg.direct_entries is None
+    assert cfg.threshold is None
+    assert cfg.compile_workers is None
+    assert callable(install_from_config)
+
+    with pytest.raises(TypeError):
+        Config('hir')  # type: ignore[call-arg]
+
+    with pytest.raises(dc.FrozenInstanceError):
+        cfg.threshold = 5  # type: ignore[misc]
+
+    full = Config(
+        engine='hir',
+        hookless=True,
+        direct_entries=False,
+        threshold=5,
+        compile_workers=2,
+    )
+    raw = msh.marshal_obj(full)
+    u_full: Config = msh.unmarshal_obj(raw, Config)
+    u_empty: Config = msh.unmarshal_obj({}, Config)
+    u_partial: Config = msh.unmarshal_obj({'threshold': 7}, Config)
+    assert u_full == full
+    assert u_empty == Config()
+    assert u_partial == Config(threshold=7)
+
+
+def test_cli_parse_config_and_args() -> None:
+    assert cli.parse_config_args([]) == Config()
+    parsed_cfg = cli.parse_config_args([
+        '--hir', '--hookless', '--no-direct-entries', '--threshold', '3', '--compile-workers', '2',
+    ])
+    assert parsed_cfg == Config(
+        engine='hir',
+        hookless=True,
+        direct_entries=False,
+        threshold=3,
+        compile_workers=2,
+    )
+    assert cli.parse_config_args(['--rote']) == Config(engine='rote')
+
+    parsed = cli.parse_args(['--threshold', '4', '-c', 'print(1)', '--extra'])
+    assert parsed.config == Config(threshold=4)
+    assert parsed.target == cli.Target(kind='command', value='print(1)', args=('--extra',))
+
+    with pytest.raises(SystemExit) as exc:
+        cli.parse_config_args(['--rote', '--direct-entries'])
+    assert exc.value.code == 2
+
+
+def test_install_from_config_subprocess() -> None:
+    code = (
+        'import json, paal, paal._rt as rt\n'
+        'paal.install_from_config(paal.Config())\n'
+        'default_state = (paal.is_installed(), rt.entry_mode())\n'
+        'paal.shutdown()\n'
+        'paal.install_from_config(paal.Config(engine="hir", hookless=True, direct_entries=False, threshold=3))\n'
+        'hl_state = (paal.is_installed(), rt.entry_mode())\n'
+        'paal.shutdown()\n'
+        'paal.install_from_config(paal.Config(engine="rote"))\n'
+        'rote_state = (paal.is_installed(), rt.entry_mode())\n'
+        'paal.shutdown()\n'
+        'bad = False\n'
+        'try:\n'
+        '    paal.install_from_config(paal.Config(engine="rote", hookless=True))\n'
+        'except ValueError:\n'
+        '    bad = True\n'
+        'print(json.dumps({"default": default_state, "hl": hl_state, "rote": rote_state, "bad": bad}))\n'
+    )
+    res = subprocess.run(
+        [sys.executable, '-c', code],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout.strip())
+    assert out['default'] == [True, 'hook']
+    assert out['hl'] == [True, 'vectorcall']
+    assert out['rote'] == [True, 'hook']
+    assert out['bad'] is True

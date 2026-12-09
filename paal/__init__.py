@@ -27,6 +27,7 @@ from .api import (
     get_compile_failure,
     get_compiled_metadata,
     install,
+    install_from_config,
     is_compiled,
     is_installed,
     shutdown,
@@ -40,6 +41,10 @@ from .codeinfo import (
 
 from .compiler import (
     CompileFailure,
+)
+
+from .config import (
+    Config,
 )
 
 from .marks import (

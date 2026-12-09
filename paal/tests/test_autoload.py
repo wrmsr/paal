@@ -1,0 +1,193 @@
+import json
+import os
+import pathlib
+import subprocess
+import sys
+
+import pytest
+
+from .. import autoload
+from ..config import CONFIG_ENV_VAR
+from ..config import Config
+
+
+##
+
+
+def _make_autoload_env(
+        tmp_path: pathlib.Path,
+        *,
+        paal_config: str | None = None,
+) -> dict[str, str]:
+    start_dir = tmp_path / 'autoload_site'
+    start_dir.mkdir(exist_ok=True)
+    (start_dir / 'paal_autoload.start').write_text('paal.autoload:do_autoload\n', encoding='utf-8')
+    (start_dir / 'sitecustomize.py').write_text(
+        'import os, site\n'
+        'site.addsitedir(os.path.dirname(__file__))\n',
+        encoding='utf-8',
+    )
+    env = os.environ.copy()
+    repo_root = str(pathlib.Path(__file__).resolve().parents[2])
+    existing_pp = env.get('PYTHONPATH', '')
+    env['PYTHONPATH'] = os.pathsep.join(p for p in (str(start_dir), repo_root, existing_pp) if p)
+    if paal_config is None:
+        env.pop(CONFIG_ENV_VAR, None)
+    else:
+        env[CONFIG_ENV_VAR] = paal_config
+    return env
+
+
+def test_read_config_defaults_and_json() -> None:
+    assert autoload.read_config({}) == Config()
+    assert autoload.read_config({CONFIG_ENV_VAR: ''}) == Config()
+    assert autoload.read_config({CONFIG_ENV_VAR: '   '}) == Config()
+    assert autoload.read_config({CONFIG_ENV_VAR: '{}'}) == Config()
+
+    cfg = autoload.read_config({
+        CONFIG_ENV_VAR: json.dumps({
+            'engine': 'hir',
+            'hookless': True,
+            'direct_entries': False,
+            'threshold': 4,
+            'compile_workers': 2,
+        }),
+    })
+    assert cfg == Config(
+        engine='hir',
+        hookless=True,
+        direct_entries=False,
+        threshold=4,
+        compile_workers=2,
+    )
+
+    assert autoload.read_config({CONFIG_ENV_VAR: 'false'}) is None
+    assert autoload.read_config({CONFIG_ENV_VAR: 'null'}) is None
+    assert autoload.read_config({CONFIG_ENV_VAR: '0'}) is None
+
+    with pytest.raises(KeyError):
+        autoload.read_config({CONFIG_ENV_VAR: '{"unknown": 1}'})
+
+    with pytest.raises(TypeError, match='expected a JSON object'):
+        autoload.read_config({CONFIG_ENV_VAR: '[1, 2]'})
+
+    with pytest.raises(json.JSONDecodeError):
+        autoload.read_config({CONFIG_ENV_VAR: '{not-json'})
+
+
+def test_invoked_module_parsing() -> None:
+    invoked = autoload._invoked_module  # noqa: SLF001
+    assert invoked(['python', '-m', 'paal', 'script.py']) == 'paal'
+    assert invoked(['python', '-mpaal', 'script.py']) == 'paal'
+    assert invoked(['python', '-um', 'paal', 'script.py']) == 'paal'
+    assert invoked(['python', '-u', '-X', 'dev', '-m', 'paal.mir.worker']) == 'paal.mir.worker'
+    assert invoked(['python', '-Xdev', '-W', 'ignore', '-m', 'paal.cli']) == 'paal.cli'
+    assert invoked(['python', '-W', 'ignore', '-c', 'pass', '-m', 'paal']) is None
+    assert invoked(['python', 'script.py', '-m', 'paal']) is None
+    assert invoked(['python', '--', '-m', 'paal']) is None
+    assert invoked(['python']) is None
+
+
+def test_autoload_start_file_default_and_configured(tmp_path: pathlib.Path) -> None:
+    snippet = (
+        'import json, paal, paal._rt as rt\n'
+        'from paal.runtime import _RUNTIME\n'
+        'def hot(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i\n'
+        '    return s\n'
+        'tot = sum(hot(30) for _ in range(25))\n'
+        'eng = _RUNTIME._engine.name if _RUNTIME._engine is not None else None\n'
+        'print(json.dumps({"installed": paal.is_installed(), "mode": rt.entry_mode(), "engine": eng, "tot": tot}))\n'
+    )
+
+    res_default = subprocess.run(
+        [sys.executable, '-c', snippet],
+        env=_make_autoload_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_default.returncode == 0, res_default.stderr
+    out_default = json.loads(res_default.stdout.strip())
+    assert out_default == {'installed': True, 'mode': 'hook', 'engine': 'hir', 'tot': 25 * sum(range(30))}
+
+    res_hl = subprocess.run(
+        [sys.executable, '-c', snippet],
+        env=_make_autoload_env(tmp_path, paal_config=json.dumps({'hookless': True, 'threshold': 2})),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_hl.returncode == 0, res_hl.stderr
+    out_hl = json.loads(res_hl.stdout.strip())
+    assert out_hl == {'installed': True, 'mode': 'vectorcall', 'engine': 'hir', 'tot': 25 * sum(range(30))}
+
+    res_rote = subprocess.run(
+        [sys.executable, '-c', snippet],
+        env=_make_autoload_env(tmp_path, paal_config=json.dumps({'engine': 'rote', 'threshold': 2})),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_rote.returncode == 0, res_rote.stderr
+    out_rote = json.loads(res_rote.stdout.strip())
+    assert out_rote == {'installed': True, 'mode': 'hook', 'engine': 'rote', 'tot': 25 * sum(range(30))}
+
+    res_disabled = subprocess.run(
+        [sys.executable, '-c', 'import json, paal; print(json.dumps({"installed": paal.is_installed()}))'],
+        env=_make_autoload_env(tmp_path, paal_config='false'),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_disabled.returncode == 0, res_disabled.stderr
+    assert json.loads(res_disabled.stdout.strip()) == {'installed': False}
+
+
+def test_autoload_with_compile_workers_and_cli_override(tmp_path: pathlib.Path) -> None:
+    worker_snippet = (
+        'import json, paal\n'
+        'from paal.testing import wait_jit_idle\n'
+        'def hot(n):\n'
+        '    s = 0\n'
+        '    for i in range(n):\n'
+        '        s += i\n'
+        '    return s\n'
+        'tot = sum(hot(20) for _ in range(15))\n'
+        'wait_jit_idle(timeout=20.0)\n'
+        'print(json.dumps({"installed": paal.is_installed(), "tot": tot}))\n'
+    )
+    res_workers = subprocess.run(
+        [sys.executable, '-c', worker_snippet],
+        env=_make_autoload_env(tmp_path, paal_config=json.dumps({'compile_workers': 1, 'threshold': 2})),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_workers.returncode == 0, res_workers.stderr
+    assert json.loads(res_workers.stdout.strip()) == {'installed': True, 'tot': 15 * sum(range(20))}
+
+    res_cli = subprocess.run(
+        [
+            sys.executable,
+            '-m',
+            'paal',
+            '--hookless',
+            '-c',
+            'import json, paal, paal._rt as rt; print(json.dumps({"installed": paal.is_installed(), "mode": rt.entry_mode()}))',  # noqa: E501
+        ],
+        env=_make_autoload_env(tmp_path),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert res_cli.returncode == 0, res_cli.stderr
+    assert json.loads(res_cli.stdout.strip()) == {'installed': True, 'mode': 'vectorcall'}

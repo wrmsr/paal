@@ -7,6 +7,7 @@ from . import diag
 from . import hookless as hookless_session
 from .codeinfo import CodeInfo
 from .compiler import CompileFailure
+from .config import Config
 from .engines import DEFAULT_ENGINE
 from .engines import get_engine
 from .runtime import configure_runtime
@@ -101,11 +102,15 @@ def set_default_direct_entries(direct_entries: bool) -> None:
 _session_engine: list[str] = []
 
 
+DEFAULT_THRESHOLD = 10
+DEFAULT_COMPILE_WORKERS = 0
+
+
 def install(
         *,
-        threshold: int = 10,
+        threshold: int = DEFAULT_THRESHOLD,
         call_stats: bool = False,
-        compile_workers: int = 0,
+        compile_workers: int = DEFAULT_COMPILE_WORKERS,
         engine: str | None = None,
         hookless: bool | None = None,
         direct_entries: bool | None = None,
@@ -194,6 +199,16 @@ def install(
         _RUNTIME._refresh_st_head_if_idle()  # noqa: SLF001
     finally:
         _rt.set_thread_disabled(False)
+
+
+def install_from_config(cfg: Config) -> None:
+    install(
+        engine=cfg.engine,
+        hookless=cfg.hookless,
+        direct_entries=cfg.direct_entries,
+        threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
+        compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,
+    )
 
 
 def uninstall() -> None:
