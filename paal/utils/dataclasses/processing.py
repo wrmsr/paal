@@ -280,33 +280,21 @@ class _AspectProcessor:
 
 
 class _InitProcessor(_AspectProcessor):
-    def _field_assign(
-            self,
-            name: str,
-            value: str,
-            self_name: str,
-    ) -> str:
-        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
-        # simple assignment.
-        #
-        # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
-        if self._cp._params.frozen:
-            return f'        __dataclass_builtins_object_setattr__({self_name}, {name!r}, {value})'
-        return f'        {self_name}.{name} = {value}'
+    class _FieldInit(ta.NamedTuple):
+        f: Field
+        value: str | None
+        fn_locals: dict[str, ta.Any] | None
 
-    def _field_init(
-            self,
-            f: Field,
-            fn_locals: dict[str, ta.Any],  # noqa
-            self_name: str,
-    ) -> str | None:
+    def _field_init(self, f: Field) -> _FieldInit | None:
         # Return the text of the line in the body of __init__ that will initialize this field.
 
+        value: str | None
         default_name = f'__dataclass_dflt_{f.name}__'
+        fn_locals: dict[str, ta.Any] | None = None
         if f.default_factory is not MISSING:
             if f.init:
                 # This field has a default factory. If a parameter is given, use it. If not, call the factory.
-                fn_locals[default_name] = f.default_factory
+                fn_locals = {default_name: f.default_factory}
                 value = (
                     f'{default_name}() '
                     f'if {f.name} is __dataclass_HAS_DEFAULT_FACTORY__ '
@@ -323,7 +311,7 @@ class _InitProcessor(_AspectProcessor):
                 # because it's not set, and because it might be different per-class (which, after all, is why we have a
                 # factory function!).
 
-                fn_locals[default_name] = f.default_factory
+                fn_locals = {default_name: f.default_factory}
                 value = f'{default_name}()'
 
         else:
@@ -333,25 +321,54 @@ class _InitProcessor(_AspectProcessor):
                     # There's no default, just do an assignment.
                     value = f.name
                 elif f.default is not MISSING:
-                    fn_locals[default_name] = f.default
+                    fn_locals = {default_name: f.default}
                     value = f.name
             else:
                 # If the class has slots, then initialize this field.
                 if self._cp._params.slots and f.default is not MISSING:
-                    fn_locals[default_name] = f.default
+                    fn_locals = {default_name: f.default}
                     value = default_name
                 else:
                     # This field does not need initialization: reading from it will just use the class attribute that
                     # contains the default. Signify that to the caller by returning None.
                     return None
 
-        # Only test this now, so that we can create variables for the default. However, return None to signify that
-        # we're not going to actually do the assignment statement for InitVars.
+        # Signify that we're not going to actually do the assignment statement for InitVars.
         if f._field_type is _FIELD_INITVAR:  # type: ignore[attr-defined]
-            return None
+            value = None
 
         # Now, actually generate the field assignment.
-        return self._field_assign(f.name, value, self_name)  # noqa
+        return _InitProcessor._FieldInit(
+            f,
+            value,  # noqa
+            fn_locals,
+        )
+
+    @cached_nullary
+    def _field_inits(self) -> ta.Sequence[_FieldInit]:
+        flds = self._cp.all_init_fields()
+
+        return [fi for f in flds if (fi := self._field_init(f)) if fi is not None]
+
+    #
+
+    @cached_nullary
+    def _self_name(self) -> str:
+        # The name to use for the "self" param in __init__. Use "self" if possible.
+        return '__dataclass_self__' if 'self' in self._cp.fields_by_name() else 'self'
+
+    def _field_assign(
+            self,
+            name: str,
+            value: str,
+    ) -> str:
+        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
+        # simple assignment.
+        #
+        # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
+        if self._cp._params.frozen:
+            return f'        __dataclass_builtins_object_setattr__({self._self_name()}, {name!r}, {value})'
+        return f'        {self._self_name()}.{name} = {value}'
 
     def _init_param(self, f: Field) -> str:
         # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
@@ -370,42 +387,15 @@ class _InitProcessor(_AspectProcessor):
 
         return f'{f.name}{default}'  # noqa
 
-    def process(self) -> None:
-        # fields contains both real fields and InitVar pseudo-fields.
+    def _build_src(self) -> _FuncSrc:
         flds = self._cp.all_init_fields()
         std_flds, kw_only_flds = self._cp.fields_in_init_order()
 
-        # The name to use for the "self" param in __init__. Use "self" if possible.
-        self_name = '__dataclass_self__' if 'self' in self._cp.fields_by_name() else 'self'
-
-        # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
-        # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
-        # us in case we build up the function using ast.
-
-        seen_default: Field | None = None
-        for f in std_flds:
-            # Only consider the non-kw-only fields in the __init__ call.
-            if f.init:
-                if not (f.default is MISSING and f.default_factory is MISSING):
-                    seen_default = f
-                elif seen_default:
-                    raise TypeError(
-                        f'non-default argument {f.name!r} follows default argument {seen_default.name!r}',
-                    )
-
-        annotation_flds = [f.name for f in flds if f.init]
-
-        fn_locals: dict[str, ta.Any] = {
-            '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
-            '__dataclass_builtins_object_setattr__': object.__setattr__,
-        }
-
         body_lines: list[str] = []
-        for f in flds:
-            line = self._field_init(f, fn_locals, self_name)
-            # line is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
-            if line:
-                body_lines.append(line)
+        for fi in self._field_inits():
+            # value is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
+            if fi_value := fi.value:
+                body_lines.append(self._field_assign(fi.f.name, fi_value))
 
         # Does this class have a post-init function?
         if hasattr(self._cp._cls, _POST_INIT_NAME):
@@ -414,7 +404,7 @@ class _InitProcessor(_AspectProcessor):
                 for f in flds
                 if f._field_type is _FIELD_INITVAR  # type: ignore[attr-defined]
             )
-            body_lines.append(f'        {self_name}.{_POST_INIT_NAME}({params_str})')
+            body_lines.append(f'        {self._self_name()}.{_POST_INIT_NAME}({params_str})')
 
         # If no body lines, use 'pass'.
         if not body_lines:
@@ -427,12 +417,51 @@ class _InitProcessor(_AspectProcessor):
             _init_params += ['*']
             _init_params += [self._init_param(f) for f in kw_only_flds]
 
+        return _FuncSrc(
+            [self._self_name(), *_init_params],
+            body_lines,
+        )
+
+    #
+
+    def _check_defaults(self) -> None:
+        std_fields = self._cp.fields_in_init_order().std_init_fields
+
+        # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
+        # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
+        # us in case we build up the function using ast.
+
+        seen_default: Field | None = None
+        for f in std_fields:
+            # Only consider the non-kw-only fields in the __init__ call.
+            if f.init:
+                if not (f.default is MISSING and f.default_factory is MISSING):
+                    seen_default = f
+                elif seen_default:
+                    raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
+
+    #
+
+    def process(self) -> None:
+        # fields contains both real fields and InitVar pseudo-fields.
+        flds = self._cp.all_init_fields()
+
+        self._check_defaults()
+
+        fn_locals: dict[str, ta.Any] = {
+            '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
+            '__dataclass_builtins_object_setattr__': object.__setattr__,
+        }
+
+        for fi in self._field_inits():
+            if fi_fn_locals := fi.fn_locals:
+                fn_locals.update(fi_fn_locals)
+
+        annotation_flds = [f.name for f in flds if f.init]
+
         self._cp._func_builder().add_fn(
             '__init__',
-            lambda: _FuncSrc(
-                [self_name, *_init_params],
-                body_lines,
-            ),
+            self._build_src,
             locals=fn_locals,
             return_type=None,
             annotation_fields=annotation_flds,
