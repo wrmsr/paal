@@ -91,7 +91,6 @@ from .misc import replace
 ##
 
 
-@ta.final
 class _FuncSrc:
     def __init__(
             self,
@@ -105,7 +104,6 @@ class _FuncSrc:
         self.decorator = decorator
 
 
-# @ta.final
 # class _Func:
 #     def __init__(
 #             self,
@@ -127,7 +125,6 @@ class _FuncSrc:
 #         self.annotation_fields = annotation_fields
 
 
-@ta.final
 class _FuncBuilder:
     def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
@@ -694,7 +691,6 @@ class _HashProcessor(_AspectProcessor):
             raise ValueError(hash_action)
 
 
-@ta.final
 class _ClassProcessor:
     def __init__(
             self,
