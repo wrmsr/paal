@@ -92,12 +92,26 @@ from .misc import replace
 
 
 @ta.final
+class _FuncSrc:
+    def __init__(
+            self,
+            params: ta.Sequence[str],
+            body: ta.Sequence[str],
+            *,
+            decorator: str | None = None,
+    ) -> None:
+        self.params = params
+        self.body = body
+        self.decorator = decorator
+
+
+@ta.final
 class _FuncBuilder:
     def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
 
         self._names: list[str] = []
-        self._src: list[str] = []
+        self._fns: list[tuple[str, ta.Callable[[], _FuncSrc]]] = []
         self._globals = globals
         self._locals: dict[str, ta.Any] = {}
         self._overwrite_errors: dict[str, bool | str] = {}
@@ -107,14 +121,12 @@ class _FuncBuilder:
     def add_fn(
             self,
             name: str,
-            params: ta.Sequence[str],
-            body: ta.Sequence[str],
+            src: ta.Callable[[], _FuncSrc],
             *,
             locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
             return_type: ta.Any = MISSING,
             overwrite_error: bool | str = False,
             unconditional_add: bool = False,
-            decorator: str | None = None,
             annotation_fields: ta.Sequence[str] | None = None,
     ) -> None:
         if locals is not None:
@@ -132,51 +144,14 @@ class _FuncBuilder:
         if unconditional_add:
             self._unconditional_adds[name] = True
 
-        if self._names:
-            self._src.append('')
         self._names.append(name)
 
         if annotation_fields is not None:
             self._method_annotations[name] = (annotation_fields, return_type)
 
-        if len(params) < 2:
-            proto_lines = [f'    def {name}({", ".join(params)}):']
-        else:
-            proto_lines = [
-                f'    def {name}(',
-                *[f'        {p},' for p in params],
-                '    ):',
-            ]
+        self._fns.append((name, src))
 
-        # Compute the text of the entire function, add it to the text we're generating.
-        self._src.append('\n'.join([
-            *([f'    {decorator}'] if decorator else []),
-            *proto_lines,
-            *body,
-        ]))
-
-    def add_fns_to_class(self, cls: type) -> None:
-        # The locals they use.
-        if not self._locals:
-            proto_lines = ['def __create_fn__():']
-        else:
-            proto_lines = [
-                'def __create_fn__(',
-                *[f'    {n},' for n in self._locals],
-                '):',
-            ]
-
-        # The names of all of the functions, used for the return value of the outer function.  Need to handle the
-        # 0-tuple specially.
-        if not self._names:
-            return_lines = ['    return ()']
-        else:
-            return_lines = [
-                '    return (',
-                *[f'        {n},' for n in self._names],
-                '    )',
-            ]
-
+    def build_txt(self) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
         # def __create_fn__():
@@ -188,12 +163,57 @@ class _FuncBuilder:
         #         return f"cls(x={self.x!r},y={self.y!r})"
         #     return __init__,__repr__
 
-        txt = '\n'.join([
-            *proto_lines,
-            *self._src,
-            *([''] if self._src else []),
-            *return_lines,
-        ])
+        src: list[str] = []
+
+        # The locals they use.
+        if not self._locals:
+            src.append('def __create_fn__():')
+        else:
+            src.extend([
+                'def __create_fn__(',
+                *[f'    {n},' for n in self._locals],
+                '):',
+            ])
+
+        for i, (name, src_gen) in enumerate(self._fns):
+            fn_src = src_gen()
+
+            if i:
+                src.append('')
+
+            if fn_src.decorator:
+                src.append(f'    {fn_src.decorator}')
+
+            if len(fn_src.params) < 2:
+                src.append(f'    def {name}({", ".join(fn_src.params)}):')
+            else:
+                src.extend([
+                    f'    def {name}(',
+                    *[f'        {p},' for p in fn_src.params],
+                    '    ):',
+                ])
+
+            # Compute the text of the entire function, add it to the text we're generating.
+            src.extend(fn_src.body)
+
+        if self._fns:
+            src.append('')
+
+        # The names of all of the functions, used for the return value of the outer function.  Need to handle the
+        # 0-tuple specially.
+        if not self._names:
+            src.append('    return ()')
+        else:
+            src.extend([
+                '    return (',
+                *[f'        {n},' for n in self._names],
+                '    )',
+            ])
+
+        return '\n'.join(src)
+
+    def add_fns_to_class(self, cls: type) -> None:
+        txt = self.build_txt()
 
         ns: dict[str, ta.Any] = {}
         exec(txt, self._globals, ns)
@@ -385,8 +405,10 @@ class _InitProcessor(_AspectProcessor):
 
         self._cp._func_builder().add_fn(
             '__init__',
-            [self_name, *_init_params],
-            body_lines,
+            lambda: _FuncSrc(
+                [self_name, *_init_params],
+                body_lines,
+            ),
             locals=fn_locals,
             return_type=None,
             annotation_fields=annotation_fields,
@@ -409,24 +431,28 @@ class _FrozenProcessor(_AspectProcessor):
 
         self._cp._func_builder().add_fn(
             '__setattr__',
-            ('self', 'name', 'value'),
-            [
-                f'        if {condition}:',
-                '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
-                f'        super(__class__, self).__setattr__(name, value)',
-            ],
+            lambda: _FuncSrc(
+                ('self', 'name', 'value'),
+                [
+                    f'        if {condition}:',
+                    '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                    f'        super(__class__, self).__setattr__(name, value)',
+                ],
+            ),
             locals=fn_locals,
             overwrite_error=True,
         )
 
         self._cp._func_builder().add_fn(
             '__delattr__',
-            ('self', 'name'),
-            [
-                f'        if {condition}:',
-                '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
-                f'        super(__class__, self).__delattr__(name)',
-            ],
+            lambda: _FuncSrc(
+                ('self', 'name'),
+                [
+                    f'        if {condition}:',
+                    '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                    f'        super(__class__, self).__delattr__(name)',
+                ],
+            ),
             locals=fn_locals,
             overwrite_error=True,
         )
@@ -437,20 +463,22 @@ class _ReprProcessor(_AspectProcessor):
         flds = [f for f in self._cp.instance_fields() if f.repr]
         self._cp._func_builder().add_fn(
             '__repr__',
-            ('self',),
-            ['        return f"{self.__class__.__qualname__}()"'] if not flds else
-            [
-                '        return (',
-                '            f"{self.__class__.__qualname__}("',
-                *[
-                    f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
-                    for i, f in enumerate(flds)
+            lambda: _FuncSrc(
+                ('self',),
+                ['        return f"{self.__class__.__qualname__}()"'] if not flds else
+                [
+                    '        return (',
+                    '            f"{self.__class__.__qualname__}("',
+                    *[
+                        f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
+                        for i, f in enumerate(flds)
+                    ],
+                    '            ")"',
+                    '        )',
                 ],
-                '            ")"',
-                '        )',
-            ],
+                decorator='@__dataclasses_recursive_repr()',
+            ),
             locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
-            decorator='@__dataclasses_recursive_repr()',
         )
 
 
@@ -473,14 +501,16 @@ class _EqProcessor(_AspectProcessor):
 
         self._cp._func_builder().add_fn(
             '__eq__',
-            ('self', 'other'),
-            [
-                '        if self is other:',
-                '            return True',
-                '        if other.__class__ is self.__class__:',
-                *field_comparisons,
-                '        return NotImplemented',
-            ],
+            lambda: _FuncSrc(
+                ('self', 'other'),
+                [
+                    '        if self is other:',
+                    '            return True',
+                    '        if other.__class__ is self.__class__:',
+                    *field_comparisons,
+                    '        return NotImplemented',
+                ],
+            ),
         )
 
 
@@ -492,14 +522,14 @@ class _OrderProcessor(_AspectProcessor):
         self_tuple = [f'                self.{f.name},' for f in flds]
         other_tuple = [f'                other.{f.name},' for f in flds]
 
-        for name, op in [
-            ('__lt__', '<'),
-            ('__le__', '<='),
-            ('__gt__', '>'),
-            ('__ge__', '>='),
+        for name, op, zv in [
+            ('__lt__', '<', False),
+            ('__le__', '<=', True),
+            ('__gt__', '>', False),
+            ('__ge__', '>=', True),
         ]:
             if not flds:
-                order_lines = [f'            return () {op} ()']
+                order_lines = [f'            return {zv!r}']
             else:
                 order_lines = [
                     '            return (',
@@ -513,12 +543,14 @@ class _OrderProcessor(_AspectProcessor):
             # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
             self._cp._func_builder().add_fn(
                 name,
-                ('self', 'other'),
-                [
-                    '        if other.__class__ is self.__class__:',
-                    *order_lines,
-                    '        return NotImplemented',
-                ],
+                (lambda order_lines: lambda: _FuncSrc(  # noqa
+                    ('self', 'other'),
+                    [
+                        '        if other.__class__ is self.__class__:',
+                        *order_lines,
+                        '        return NotImplemented',
+                    ],
+                ))(order_lines),
                 overwrite_error='Consider using functools.total_ordering',
             )
 
@@ -555,13 +587,15 @@ class _HashProcessor(_AspectProcessor):
             flds = [f for f in self._cp.instance_fields() if (f.compare if f.hash is None else f.hash)]
             self._cp._func_builder().add_fn(
                 '__hash__',
-                ('self',),
-                ['        return hash(())'] if not flds else
-                [
-                    '        return hash((',
-                    *[f'            self.{f.name},' for f in flds],
-                    '        ))',
-                ],
+                lambda: _FuncSrc(
+                    ('self',),
+                    ['        return hash(())'] if not flds else
+                    [
+                        '        return hash((',
+                        *[f'            self.{f.name},' for f in flds],
+                        '        ))',
+                    ],
+                ),
                 unconditional_add=True,
             )
             cls.__hash__ = None  # type: ignore
