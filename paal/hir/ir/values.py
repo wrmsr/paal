@@ -9,7 +9,7 @@ from .reps import Rep
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Value:
     """
     An SSA value: defined once, by an instruction or a phi. Compared by identity. `type` is the Python type the value
@@ -18,7 +18,7 @@ class Value:
 
     rep: Rep | None = None  # None: an instruction that defines nothing (a store, a close)
     type: type | None = None
-    number: int = -1
+    number: int = dc.field(default=-1) | dc.unboxed_as('i32')
 
     @property
     def name(self) -> str:

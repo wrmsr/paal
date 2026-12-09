@@ -39,7 +39,7 @@ from .rules import lowers
 
 _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
-_COMPACT_INT_LIMIT = _rt.get_long_layout()['compact_value_limit']
+_S59_LIMIT = 1 << 59
 
 _LOAD_MEMBER_SPEC: dict[str, tuple[Ty, str | None]] = {
     'i8': (Ty.L, 'loadsb'),
@@ -133,12 +133,10 @@ def _load_member(e: Emitter, op: LoadMember) -> MirValue | None:
     ty, lop = _LOAD_MEMBER_SPEC[kind]
     val = b.load(addr, ty=ty, op=lop)
     if kind == 'i64':
-        e.must(
-            b.cmp('cultl', b.add(val, _COMPACT_INT_LIMIT - 1), 2 * _COMPACT_INT_LIMIT - 1, ty=Ty.W),
-            check.not_none(op.state),
-        )
+        # Rep.INT invariant is signed 59-bit (`[-2**59, 2**59 - 1]`, matching `_check_s59` and 2-digit `_unbox_int`).
+        e.must(b.cmp('ceql', b.sar(b.shl(val, 4, ty=Ty.L), 4, ty=Ty.L), val, ty=Ty.W), check.not_none(op.state))
     elif kind == 'u64':
-        e.must(b.cmp('cultl', val, _COMPACT_INT_LIMIT, ty=Ty.W), check.not_none(op.state))
+        e.must(b.cmp('cultl', val, _S59_LIMIT, ty=Ty.W), check.not_none(op.state))
     return val
 
 

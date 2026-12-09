@@ -47,6 +47,7 @@ from ..ir.ops import ReadGlobal
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.ops import TypeOf
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -112,6 +113,13 @@ def _member_py_type(kind: str) -> type:
     return bool
 
 
+def _is_plain_int_subclass(cls: type) -> bool:
+    return (
+        issubclass(cls, int) and cls is not int and cls is not bool and
+        getattr(cls, '__index__', None) is int.__index__
+    )
+
+
 def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
     """Pure check: whether `entry` can be unboxed for a primitive C `PyMemberDef` store of `kind`."""
 
@@ -134,9 +142,9 @@ def can_unbox_for_member(lf: Lifting, entry: Entry, kind: str) -> bool:
         if isinstance(v, Const):
             if type(v.obj) is bool:
                 return True
-            return type(v.obj) is int and -_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT
+            return isinstance(v.obj, int) and -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT
         vt = lf.taken_for(entry, None)
-        return vt is None or vt in (int, bool)
+        return vt is None or vt in (int, bool) or _is_plain_int_subclass(vt)
 
     if kind in MEMBER_FLOAT_KINDS:
         if v.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
@@ -174,13 +182,18 @@ def unbox_for_member(
             return v
         if v.rep is Rep.BOOL:
             return lf.emit(BoolToInt(args=[v]))
-        if isinstance(v, Const) and type(v.obj) is bool:
+        if isinstance(v, Const) and isinstance(v.obj, int) and -_COMPACT_LIMIT <= int(v.obj) < _COMPACT_LIMIT:
             return lf.emit(ConstInt(value=int(v.obj)))
         vt = lf.taken_for(entry, profiled)
         if vt is bool:
             bv = lf.emit(BoolOf(args=[v], state=state))
             return lf.emit(BoolToInt(args=[bv]))
-        return lf.int_of(entry, state)
+        if vt is int:
+            return lf.int_of(entry, state)
+        if vt is not None and _is_plain_int_subclass(vt):
+            lf.pin(vt)
+            return lf.emit(UnboxIntIndex(cls=vt, args=[v], state=state))
+        return lf.emit(UnboxIntIndex(cls=None, args=[v], state=state))
 
     if v.rep is Rep.FLOAT:
         return v

@@ -160,6 +160,7 @@ from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualDictIter
@@ -356,6 +357,7 @@ _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
     TupleItem,
     UnboxFloat,
     UnboxInt,
+    UnboxIntIndex,
     UnboxNumber,
 )
 

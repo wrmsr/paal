@@ -148,6 +148,7 @@ from ..ir.ops import TupleEqual
 from ..ir.ops import TupleSlice
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
@@ -3012,32 +3013,92 @@ class Lifter(Lifting):
                     (rt is not None and rt is not int and self._is_plain_int_cmp(rt) and lt is None)
                 ) and
                 all(
-                    e.value.rep is Rep.REF and e.local is None and
-                    not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    e.value.rep in (Rep.INT, Rep.BOOL) or (
+                        e.value.rep is Rep.REF and e.local is None and
+                        not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    )
                     for e in (left, right)
                 )
         ):
-            for c_hint in (lt, rt):
-                if c_hint is not None and c_hint not in (int, bool):
-                    ver = _rt.type_version(c_hint)
-                    if not ver:
-                        self._as_itself(instr)
-                        return
+            plain_hints = tuple(dict.fromkeys(
+                c_hint for c_hint in (lt, rt)
+                if c_hint is not None and c_hint not in (int, bool)
+            ))
+            vers: list[tuple[type, int]] = []
+            for c_hint in plain_hints:
+                ver = _rt.type_version(c_hint)
+                if not ver:
+                    self._as_itself(instr)
+                    return
+                vers.append((c_hint, ver))
 
-                    self._emit(GuardClassVersion(
-                        args=[self._emit(Const(obj=c_hint, type=type))], version=ver, state=state))
-                    self.pin(c_hint)
+            for c_hint, ver in vers:
+                self._emit(GuardClassVersion(
+                    args=[self._emit(Const(obj=c_hint, type=type))], version=ver, state=state))
+                self.pin(c_hint)
 
+            has_unboxed = any(
+                e.value.rep in (Rep.INT, Rep.BOOL) or e.value in st.ints
+                for e in (left, right)
+            )
+            is_big_cmp = (
+                instr.offset in self._big_ints or
+                self._profile.operand_big_int(instr.offset) or
+                any(self._is_big_int_val(e.value) for e in (left, right))
+            )
+            has_huge_const = any(
+                isinstance(e.value, Const) and isinstance(e.value.obj, int) and
+                not (-(1 << 63) <= int(e.value.obj) < (1 << 63))
+                for e in (left, right)
+            )
+            if has_unboxed and not is_big_cmp and not has_huge_const:
+                def _unbox_cmp(e: Entry, tp: type | None, other_tp: type | None) -> Value:
+                    if e.value.rep is Rep.INT or e.value in st.ints:
+                        return self._int_of(e, state)
+                    if e.value.rep is Rep.BOOL:
+                        return self._emit(BoolToInt(args=[e.value]))
+                    if (
+                            isinstance(e.value, Const) and self._is_plain_int_cmp(type(e.value.obj)) and
+                            -(1 << 63) <= int(e.value.obj) < (1 << 63)
+                    ):
+                        return self._emit(ConstInt(value=int(e.value.obj)))
+                    if tp is int:
+                        return self._int_of(e, state)
+                    cls_hint = tp if tp is not None else other_tp
+                    return self._emit(UnboxIntIndex(cls=cls_hint, args=[e.value], state=state))
+
+                lv = _unbox_cmp(left, lt, rt)
+                rv = _unbox_cmp(right, rt, lt)
+                result = self._emit(IntCompare(cond=cond, args=[lv, rv]))
+                del st.stack[-2:]
+                owned_sub = [
+                    e.value for e, tp in ((left, lt), (right, rt))
+                    if e.owned and e.value.rep is Rep.REF and tp not in (int, bool)
+                ]
+                if owned_sub:
+                    st.stack.append(Entry(result))
+                    for e, tp in ((left, lt), (right, rt)):
+                        if e.owned and e.value.rep is Rep.REF and tp in (int, bool):
+                            self._release_number(e)
+                    self._release(instr, owned_sub)
+                else:
+                    self._release_number(left)
+                    self._release_number(right)
+                    st.stack.append(Entry(result))
+                return
+
+            lb = self._boxed(left) if left.value.rep is not Rep.REF else left
+            rb = self._boxed(right) if right.value.rep is not Rep.REF else right
             result = self._emit(IntCompareObj(
                 cond=cond,
                 cls_l=lt if lt is not None else rt,
                 cls_r=rt if rt is not None else lt,
-                args=[left.value, right.value],
+                args=[lb.value, rb.value],
                 state=state,
             ))
             del st.stack[-2:]
-            self._release_number(left)
-            self._release_number(right)
+            self._release_number(lb)
+            self._release_number(rb)
             st.stack.append(Entry(result))
             return
 

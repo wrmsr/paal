@@ -205,7 +205,7 @@ class ResumePoint(ta.NamedTuple):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Dispatch(Term):
     """
     The ways into code that has more than one - the graph's first block ends in this.
@@ -221,7 +221,7 @@ class Dispatch(Term):
     """
 
     start: Block
-    start_offset: int
+    start_offset: int = dc.field() | dc.unboxed_as('i32')
     resumes: list[ResumePoint] = dc.field(default_factory=list)
     handlers: list[ResumePoint] = dc.field(default_factory=list)
     # Where a raise this code elides goes on (ops.Landing): past a handler's match, with the frame as the match
@@ -249,7 +249,7 @@ class Dispatch(Term):
 @dc.no_gc(True)
 @dc.unboxed('auto')
 class Block:
-    number: int
+    number: int = dc.field() | dc.unboxed_as('i32')
     note: str = ''
     phis: list[Phi] = dc.field(default_factory=list)
     ops: list[Op] = dc.field(default_factory=list)

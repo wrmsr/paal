@@ -2319,13 +2319,39 @@ def _unbox_int_index(e: Emitter, op: UnboxIntIndex) -> MirValue | None:
         b.block(unbox)
     else:
         tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
-        e.must(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), state)
+        if op.cls is int:
+            e.must(b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W), state)
+        else:
+            ok_tp = b.or_(
+                b.cmp('ceql', tp, id(op.cls), ty=Ty.W),
+                b.cmp('ceql', tp, _LONG['int_type_addr'], ty=Ty.W),
+                ty=Ty.W,
+            )
+            e.must(ok_tp, state)
 
+    miss = e.leave(state)
     tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
-    e.must(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), state)
+    compact, wide, two_digit, done = e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
+    b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), compact, wide)
+    b.block(compact)
     digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
     sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
-    return b.mul(sign, digit)
+    val1 = b.mul(sign, digit)
+    b.jmp(done)
+    b.block(wide, cold=True)
+    three_digit_limit = (_LONG['both_compact_limit'] >> 1) * 3
+    b.jnz(b.cmp('cultl', tag, three_digit_limit, ty=Ty.W), two_digit, miss)
+    b.block(two_digit, cold=True)
+    d0 = b.load_u32(b.add(obj, _LONG['digit_offset']))
+    d1 = b.load_u32(b.add(obj, _LONG['digit_offset'] + 4))
+    mag = b.or_(b.shl(d1, 30, ty=Ty.L), d0)
+    sign2 = b.sub(1, b.and_(tag, _LONG['sign_mask']))
+    val2 = b.mul(sign2, mag)
+    b.jnz(b.cmp('ceql', b.sar(b.shl(val2, 4, ty=Ty.L), 4, ty=Ty.L), val2, ty=Ty.W), done, miss)
+    b.block(done)
+    out = b.tmp()
+    b.emit(MirPhi(out, Ty.L, ((compact, val1), (two_digit, val2))))
+    return out
 
 
 @lowers(IntBitop)

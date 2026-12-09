@@ -531,7 +531,7 @@ class Ins:
 
     # not in C: the per-block index stamped by fill_use, standing in for C pointer order between two Ins of one
     # block (ssacheck use-after-def, coalesce def order, gcm grouping)
-    iid: int = dc.field(default=0) | dc.unboxed_as('i64')
+    iid: int = dc.field(default=0) | dc.unboxed_as('i32')
 
     def copy(self) -> Ins:
         return Ins(self.op, self.cls, self.to, [self.arg[0], self.arg[1]], self.iid)
@@ -551,11 +551,11 @@ class Ins:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Phi:
     to: Ref = R
-    cls: int = 0
-    visit: int = 0
+    cls: int = dc.field(default=0) | dc.unboxed_as('i32')
+    visit: int = dc.field(default=0) | dc.unboxed_as('i32')
     arg: list[Ref] = dc.field(default_factory=list)
     blk: list[Blk] = dc.field(default_factory=list)
     link: Phi | None = None
@@ -571,11 +571,11 @@ class Phi:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Jmp:
-    type: int = 0
+    type: int = dc.field(default=0) | dc.unboxed_as('i32')
     arg: Ref = R
-    bit: int = 0
+    bit: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 ##
@@ -634,11 +634,11 @@ class Con:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Num:
-    n: int = 0
-    nl: int = 0
-    nr: int = 0
+    n: int = dc.field(default=0) | dc.unboxed_as('i32')
+    nl: int = dc.field(default=0) | dc.unboxed_as('i32')
+    nr: int = dc.field(default=0) | dc.unboxed_as('i32')
     l: Ref = R
     r: Ref = R
 
@@ -671,14 +671,14 @@ class NumTable:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Alias:
-    type: int = ABOT
-    base: int = 0
-    offset: int = 0
+    type: int = dc.field(default=ABOT) | dc.unboxed_as('i32')
+    base: int = dc.field(default=0) | dc.unboxed_as('i32')
+    offset: int = dc.field(default=0) | dc.unboxed_as('i64')
     sym: Sym = SYM_ZERO  # union u.sym; immutable, so zeroed aliases can share it
-    loc_sz: int = 0  # union u.loc.sz (-1 if > NBit)
-    loc_m: int = dc.field(default=0) | dc.unboxed_as('u64')  # union u.loc.m
+    loc_sz: int = dc.field(default=0) | dc.unboxed_as('i32')  # union u.loc.sz (-1 if > NBit)
+    loc_m: int = 0  # union u.loc.m (64-bit unsigned bitmask, e.g. MASK64; stays boxed)
     slot: Alias | None = None
 
     def set_from(self, o: Alias) -> None:
@@ -700,30 +700,30 @@ class Alias:
 @dc.unboxed(True)
 class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
-    r: int = dc.field(default=0) | dc.unboxed_as('i64')  # register or -1
-    w: int = dc.field(default=0) | dc.unboxed_as('i64')  # weight
+    r: int = dc.field(default=0) | dc.unboxed_as('i32')  # register or -1
+    w: int = dc.field(default=0) | dc.unboxed_as('i32')  # weight (up to 2**31 - 1)
     m: int = 0  # bits to avoid
 
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Tmp:
     name: str = ''
     def_: Ins | None = None
     use: list[Use] | None = None  # None mirrors a NULL use vector (uses not tracked)
-    ndef: int = 0
-    nuse: int = 0
-    bid: int = 0
-    cost: int = 0
-    slot: int = -1
-    cls: int = 0
+    ndef: int = dc.field(default=0) | dc.unboxed_as('i32')
+    nuse: int = dc.field(default=0) | dc.unboxed_as('i32')
+    bid: int = dc.field(default=0) | dc.unboxed_as('i32')
+    cost: int = dc.field(default=0) | dc.unboxed_as('u32')
+    slot: int = dc.field(default=-1) | dc.unboxed_as('i32')
+    cls: int = dc.field(default=0) | dc.unboxed_as('i32')
     hint: Hint = dc.field(default_factory=Hint)
-    phi: int = 0
+    phi: int = dc.field(default=0) | dc.unboxed_as('i32')
     alias: Alias = dc.field(default_factory=Alias)
-    width: int = WFULL
-    visit: int = 0
-    gcmbid: int = 0
+    width: int = dc.field(default=WFULL) | dc.unboxed_as('i32')
+    visit: int = dc.field(default=0) | dc.unboxed_as('i32')
+    gcmbid: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 ##
@@ -732,12 +732,12 @@ class Tmp:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Addr:
     offset: Con = dc.field(default_factory=Con)
     base: Ref = R
     index: Ref = R
-    scale: int = 0
+    scale: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 Mem: ta.TypeAlias = Addr
@@ -754,7 +754,7 @@ class Lnk:
     export: bool = False
     thread: bool = False
     common: bool = False
-    align: int = 0
+    align: int = dc.field(default=0) | dc.unboxed_as('i32')
     sec: str | None = None
     secf: str | None = None
 
@@ -858,10 +858,10 @@ class Fn:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Field:
-    type: int = FEND
-    len: int = 0  # or index in typ[] for FTyp
+    type: int = dc.field(default=FEND) | dc.unboxed_as('i32')
+    len: int = dc.field(default=0) | dc.unboxed_as('i32')  # or index in typ[] for FTyp
 
 
 @dc.dataclass(slots=True)
@@ -905,7 +905,7 @@ class Dat:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.unboxed(True)
 class Blk:
     phi: Phi | None = None
     ins: list[Ins] = dc.field(default_factory=list)
@@ -914,21 +914,21 @@ class Blk:
     s2: Blk | None = None
     link: Blk | None = None
 
-    id: int = 0
-    visit: int = 0
+    id: int = dc.field(default=0) | dc.unboxed_as('i32')
+    visit: int = dc.field(default=0) | dc.unboxed_as('i32')
 
     idom: Blk | None = None
     dom: Blk | None = None
     dlink: Blk | None = None
     fron: list[Blk] = dc.field(default_factory=list)
-    depth: int = 0
+    depth: int = dc.field(default=0) | dc.unboxed_as('i32')
 
     pred: list[Blk] = dc.field(default_factory=list)
     in_: BSet = dc.field(default_factory=BSet)
     out: BSet = dc.field(default_factory=BSet)
     gen: BSet = dc.field(default_factory=BSet)
     nlive: list[int] = dc.field(default_factory=lambda: [0, 0])
-    loop: int = 0
+    loop: int = dc.field(default=0) | dc.unboxed_as('i32')
     name: str = ''
 
     # the IL comments kept for this block (options['comments']): written after its label, never part of the IR

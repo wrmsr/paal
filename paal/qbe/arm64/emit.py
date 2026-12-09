@@ -263,7 +263,7 @@ def _omap_format(op: int, cls: int) -> str | None:
 
 # that search's answer for every op in the table and each of the four classes
 _OMAP_FORMATS: ta.Mapping[tuple[int, int], str] = {
-    (op, cls): fmt
+    (int(op), cls): fmt
     for op in sorted({o for o, _, _ in _OMAP if o != NOP})
     for cls in (KW, KL, KS, KD)
     if (fmt := _omap_format(op, cls)) is not None
