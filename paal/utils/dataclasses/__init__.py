@@ -51,8 +51,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from .extras import (  # noqa
-    ExtraClassOptionsDict,
-    ExtraFieldOptionsDict,
+    ExtraClassOptions,
+    ExtraFieldOptions,
 )
 
 from .fields_ import (

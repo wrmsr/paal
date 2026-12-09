@@ -1,3 +1,4 @@
+import dataclasses as dc
 import typing as ta
 
 
@@ -11,25 +12,15 @@ T = ta.TypeVar('T')
 ##
 
 
-class ExtraClassOptions(ta.NamedTuple):
-    no_gc: bool | None
-    unboxed: bool | ta.Literal['auto'] | None
+@dc.dataclass(frozen=True, kw_only=True)
+class ExtraClassOptions:
+    no_gc: bool | None = None
+    unboxed: bool | ta.Literal['auto'] | None = None  # noqa
 
 
-class ExtraClassOptionsDict(ta.TypedDict, total=False):
-    no_gc: bool
-    unboxed: bool | ta.Literal['auto']
-
-
-#
-
-
-class ExtraFieldOptions(ta.NamedTuple):
-    unboxed: UnboxedType | ta.Literal[False] | None
-
-
-class ExtraFieldOptionsDict(ta.TypedDict, total=False):
-    unboxed: UnboxedType | ta.Literal[False]
+@dc.dataclass(frozen=True, kw_only=True)
+class ExtraFieldOptions:
+    unboxed: UnboxedType | ta.Literal[False] | None = None
 
 
 ##
@@ -37,20 +28,14 @@ class ExtraFieldOptionsDict(ta.TypedDict, total=False):
 
 _EXTRAS_ATTR = '__paal__'
 
-_EXTRAS_CLASS_KEYS = frozenset({
-    'no_gc',
-    'unboxed',
-})
-
-_EXTRAS_FIELD_KEYS = frozenset({
-    'unboxed',
-})
+_EXTRAS_CLASS_KEYS = frozenset(f.name for f in dc.fields(ExtraClassOptions))
+_EXTRAS_FIELD_KEYS = frozenset(f.name for f in dc.fields(ExtraFieldOptions))
 
 
 def extra_class_options(cls: type) -> ExtraClassOptions:
     raw = cls.__dict__.get(_EXTRAS_ATTR)
     if raw is None:
-        return ExtraClassOptions(False, None)
+        return ExtraClassOptions()
     if not isinstance(raw, ta.Mapping):
         raise TypeError(f'{cls.__name__}: {_EXTRAS_ATTR} must be a mapping')
 
@@ -58,17 +43,15 @@ def extra_class_options(cls: type) -> ExtraClassOptions:
     if unknown:
         raise TypeError(f'{cls.__name__}: unknown {_EXTRAS_ATTR} class option(s): {sorted(unknown)}')
 
-    opt_no_gc = raw.get('no_gc')
-    if opt_no_gc is not None and type(opt_no_gc) is not bool:
-        raise TypeError(f'{cls.__name__}: {_EXTRAS_ATTR}["no_gc"] must be a bool, got {opt_no_gc!r}')
+    no_gc = raw.get('no_gc')
+    if no_gc is not None and type(no_gc) is not bool:
+        raise TypeError(f'{cls.__name__}: {_EXTRAS_ATTR}["no_gc"] must be a bool, got {no_gc!r}')
 
-    opt_unboxed = raw.get('unboxed')
-    if opt_unboxed is not None and type(opt_unboxed) is not bool and opt_unboxed != 'auto':
-        raise TypeError(
-            f'{cls.__name__}: {_EXTRAS_ATTR}["unboxed"] must be bool or "auto", got {opt_unboxed!r}',
-        )
+    unboxed = raw.get('unboxed')
+    if unboxed is not None and type(unboxed) is not bool and unboxed != 'auto':
+        raise TypeError(f'{cls.__name__}: {_EXTRAS_ATTR}["unboxed"] must be bool or "auto", got {unboxed!r}')
 
     return ExtraClassOptions(
-        opt_no_gc,
-        opt_unboxed,
+        no_gc=no_gc,
+        unboxed=unboxed,
     )

@@ -320,7 +320,7 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
     # Source-of-truth raw __paal__ dicts work identically without importing decorators.
     @dc.dataclass(frozen=True, slots=True)
     class RawAll:
-        __paal__: ta.ClassVar[dc.ExtraClassOptionsDict] = {'no_gc': True, 'unboxed': True}
+        __paal__: ta.ClassVar = {'no_gc': True, 'unboxed': True}
 
         i8: int = dc.field(metadata={'__paal__': {'unboxed': 'i8'}, 'keep': 123})
         u8: int = dc.field() | dc.unboxed_as('u8')

@@ -91,38 +91,14 @@ from .misc import replace
 ##
 
 
+@_dc.dataclass(frozen=True)
 class _FuncSrc:
-    def __init__(
-            self,
-            params: ta.Sequence[str],
-            body: ta.Sequence[str],
-            *,
-            decorator: str | None = None,
-    ) -> None:
-        self.params = params
-        self.body = body
-        self.decorator = decorator
+    params: ta.Sequence[str]
+    body: ta.Sequence[str]
 
+    _: _dc.KW_ONLY
 
-# class _Func:
-#     def __init__(
-#             self,
-#             name: str,
-#             src: _FuncSrc | ta.Callable[[], _FuncSrc],
-#             *,
-#             locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
-#             return_type: ta.Any = MISSING,
-#             overwrite_error: bool | str = False,
-#             unconditional_add: bool = False,
-#             annotation_fields: ta.Sequence[str] | None = None,
-#     ) -> None:
-#         self.name = name
-#         self.src = src
-#         self.locals = locals
-#         self.return_type = return_type
-#         self.overwrite_error = overwrite_error
-#         self.unconditional_add = unconditional_add
-#         self.annotation_fields = annotation_fields
+    decorator: str | None = None
 
 
 class _FuncBuilder:
