@@ -248,11 +248,11 @@ class _FuncBuilder:
             fn.__qualname__ = f'{cls.__qualname__}.{fn.__name__}'
 
             try:
-                annotation_fields, return_type = self._method_annotations[name]
+                annotation_flds, return_type = self._method_annotations[name]
             except KeyError:
                 pass
             else:
-                annotate_fn = _make_annotate_function(cls, name, annotation_fields, return_type)
+                annotate_fn = _make_annotate_function(cls, name, annotation_flds, return_type)
                 fn.__annotate__ = annotate_fn
 
             if self._unconditional_adds.get(name, False):
@@ -372,8 +372,8 @@ class _InitProcessor(_AspectProcessor):
 
     def process(self) -> None:
         # fields contains both real fields and InitVar pseudo-fields.
-        fields = self._cp.all_init_fields()
-        std_fields, kw_only_fields = self._cp.fields_in_init_order()
+        flds = self._cp.all_init_fields()
+        std_flds, kw_only_flds = self._cp.fields_in_init_order()
 
         # The name to use for the "self" param in __init__. Use "self" if possible.
         self_name = '__dataclass_self__' if 'self' in self._cp.fields_by_name() else 'self'
@@ -383,7 +383,7 @@ class _InitProcessor(_AspectProcessor):
         # us in case we build up the function using ast.
 
         seen_default: Field | None = None
-        for f in std_fields:
+        for f in std_flds:
             # Only consider the non-kw-only fields in the __init__ call.
             if f.init:
                 if not (f.default is MISSING and f.default_factory is MISSING):
@@ -393,7 +393,7 @@ class _InitProcessor(_AspectProcessor):
                         f'non-default argument {f.name!r} follows default argument {seen_default.name!r}',
                     )
 
-        annotation_fields = [f.name for f in fields if f.init]
+        annotation_flds = [f.name for f in flds if f.init]
 
         fn_locals: dict[str, ta.Any] = {
             '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
@@ -401,7 +401,7 @@ class _InitProcessor(_AspectProcessor):
         }
 
         body_lines: list[str] = []
-        for f in fields:
+        for f in flds:
             line = self._field_init(f, fn_locals, self_name)
             # line is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
             if line:
@@ -411,7 +411,7 @@ class _InitProcessor(_AspectProcessor):
         if hasattr(self._cp._cls, _POST_INIT_NAME):
             params_str = ', '.join(
                 f.name
-                for f in fields
+                for f in flds
                 if f._field_type is _FIELD_INITVAR  # type: ignore[attr-defined]
             )
             body_lines.append(f'        {self_name}.{_POST_INIT_NAME}({params_str})')
@@ -420,12 +420,12 @@ class _InitProcessor(_AspectProcessor):
         if not body_lines:
             body_lines = ['        pass']
 
-        _init_params = [self._init_param(f) for f in std_fields]
-        if kw_only_fields:
+        _init_params = [self._init_param(f) for f in std_flds]
+        if kw_only_flds:
             # Add the keyword-only args. Because the * can only be added if there's at least one keyword-only arg, there
             # needs to be a test here (instead of just concatenating the lists together).
             _init_params += ['*']
-            _init_params += [self._init_param(f) for f in kw_only_fields]
+            _init_params += [self._init_param(f) for f in kw_only_flds]
 
         self._cp._func_builder().add_fn(
             '__init__',
@@ -435,7 +435,7 @@ class _InitProcessor(_AspectProcessor):
             ),
             locals=fn_locals,
             return_type=None,
-            annotation_fields=annotation_fields,
+            annotation_fields=annotation_flds,
         )
 
 
@@ -695,9 +695,9 @@ class _ClassProcessor:
         # which is found first.
         fields: dict[str, Field] = {}
         for b in self._cls.__mro__[-1:0:-1]:
-            base_fields = getattr(b, _FIELDS, None)
-            if base_fields is not None:
-                for f in base_fields.values():
+            base_flds = getattr(b, _FIELDS, None)
+            if base_flds is not None:
+                for f in base_flds.values():
                     fields[f.name] = f
 
         # Annotations defined specifically in this class (not in base classes).
@@ -711,7 +711,7 @@ class _ClassProcessor:
 
         # Now find fields in our class. While doing so, validate some things, and set the default values (as class
         # attributes) where we can.
-        cls_fields: list[Field] = []
+        cls_flds: list[Field] = []
         # Get a reference to this module for the _is_kw_only() test.
         kw_only = self._params.kw_only
         kw_only_seen = False
@@ -729,9 +729,9 @@ class _ClassProcessor:
                 kw_only = True
             else:
                 # Otherwise it's a field of some type.
-                cls_fields.append(_get_field(cls, name, ty, kw_only))
+                cls_flds.append(_get_field(cls, name, ty, kw_only))
 
-        for f in cls_fields:
+        for f in cls_flds:
             fields[f.name] = f
 
             # If the class attribute (which is the default value for this field) exists and is of type 'Field', replace
@@ -782,10 +782,10 @@ class _ClassProcessor:
 
     @cached_nullary
     def fields_in_init_order(self) -> FieldsInInitOrder:
-        (std_init_fields, kw_only_init_fields) = _fields_in_init_order(self.all_init_fields())
+        (std_init_flds, kw_only_init_flds) = _fields_in_init_order(self.all_init_fields())
         return _ClassProcessor.FieldsInInitOrder(
-            std_init_fields,
-            kw_only_init_fields,
+            std_init_flds,
+            kw_only_init_flds,
         )
 
     ##
@@ -860,8 +860,8 @@ class _ClassProcessor:
 
         for b in self._cls.__mro__[-1:0:-1]:
             # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
-            base_fields = getattr(b, _FIELDS, None)
-            if base_fields is not None:
+            base_flds = getattr(b, _FIELDS, None)
+            if base_flds is not None:
                 has_dataclass_bases = True
                 if all_frozen_bases is None:
                     all_frozen_bases = True
