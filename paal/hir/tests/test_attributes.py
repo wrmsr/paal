@@ -1579,3 +1579,181 @@ def test_no_gc_unboxed_dataclass_jit_ctor_splice_frameless_and_concurrency() -> 
         for t in threads:
             t.join(30)
         assert not errs, errs
+
+
+class _TestIntOp(enum.IntEnum):
+    NOP = 0
+    ADD = 1
+    SUB = 2
+    MUL = 3
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _TestWideMemberNode:
+    op: int = dc.field(default=0) | dc.unboxed_as('i32')
+    cost: int = dc.field(default=0) | dc.unboxed_as('u32')
+    offset: int = dc.field(default=0) | dc.unboxed_as('i64')
+    mask: int = dc.field(default=0) | dc.unboxed_as('u64')
+
+
+def test_unboxed_member_s59_and_intenum_store_and_compare() -> None:
+    """
+    Verify unboxed `PyMemberDef` fields with wide `s59` values and `IntEnum` operands:
+    - `LoadMember(i64/u64)` and `StoreMember` handle 2-digit `s59` values (`2**31-1`, `0xFFFFFFFF`, `±2**58`)
+      with zero deopts, while `>= 2**59` cleanly falls back via deopt.
+    - `StoreMember(i32)` accepts `IntEnum` constants (`ConstInt`), typed `IntEnum` values, and polymorphic
+      `int | IntEnum` values (`UnboxIntIndex`) with zero deopts.
+    - Comparing an unboxed `LoadMember(i32)` (both direct and via a lazy local) against `IntEnum` constants
+      or runtime `IntEnum` values lowers straight to `IntCompare` + `GuardClassVersion` (zero `Generic COMPARE_OP`,
+      zero `BoxInt`, zero deopts), and invalidates cleanly if the `int` subclass overrides `__eq__`.
+    """
+
+    def roundtrip_wide(n: _TestWideMemberNode, off: int, msk: int, c: int) -> int:
+        n.offset = off
+        n.mask = msk
+        n.cost = c
+        return n.offset + n.mask + n.cost
+
+    def set_op_const(n: _TestWideMemberNode) -> int:
+        n.op = _TestIntOp.ADD
+        return n.op
+
+    def set_op_poly(n: _TestWideMemberNode, op: int) -> int:
+        n.op = op
+        return n.op
+
+    def cmp_op_const(n: _TestWideMemberNode) -> int:
+        op = n.op
+        if op == _TestIntOp.ADD:
+            return 10
+        if n.op != _TestIntOp.SUB:
+            return 20
+        return 30
+
+    def cmp_op_var(n: _TestWideMemberNode, target: int) -> bool:
+        return n.op == target
+
+    def make_node_poly(op: int) -> _TestWideMemberNode:
+        return _TestWideMemberNode(op=op, cost=0xFFFF_FFFF, offset=(1 << 40) + 7, mask=(1 << 45) + 3)
+
+    s59_pos = (1 << 58) - 1
+    s59_neg = -(1 << 58)
+    u32_max = 0xFFFF_FFFF
+    i32_max = (1 << 31) - 1
+
+    check(
+        roundtrip_wide,
+        [
+            lambda: (_TestWideMemberNode(), i32_max, u32_max, u32_max),
+            lambda: (_TestWideMemberNode(), s59_pos, (1 << 50) + 1, 42),
+            lambda: (_TestWideMemberNode(), s59_neg, 0, 0),
+        ],
+        [
+            lambda: (_TestWideMemberNode(), 1 << 60, 1 << 60, 0),
+        ],
+    )
+    check(set_op_const, [lambda: (_TestWideMemberNode(),)])
+    check(
+        set_op_poly,
+        [
+            lambda: (_TestWideMemberNode(), _TestIntOp.MUL),
+            lambda: (_TestWideMemberNode(), 2),
+        ],
+        [
+            lambda: (_TestWideMemberNode(), 'bad'),
+        ],
+    )
+    check(
+        cmp_op_const,
+        [
+            (_TestWideMemberNode(op=_TestIntOp.ADD),),
+            (_TestWideMemberNode(op=_TestIntOp.SUB),),
+            (_TestWideMemberNode(op=_TestIntOp.MUL),),
+            (_TestWideMemberNode(op=1),),
+        ],
+    )
+    check(
+        cmp_op_var,
+        [
+            (_TestWideMemberNode(op=_TestIntOp.ADD), _TestIntOp.ADD),
+            (_TestWideMemberNode(op=_TestIntOp.SUB), _TestIntOp.ADD),
+        ],
+        [
+            (_TestWideMemberNode(op=2), 2),
+        ],
+    )
+    check(make_node_poly, [(_TestIntOp.ADD,), (3,)])
+
+    with hir_session(direct_entries=True):
+        drive(roundtrip_wide, [
+            lambda: (_TestWideMemberNode(), i32_max, u32_max, u32_max),
+            lambda: (_TestWideMemberNode(), s59_pos, (1 << 50) + 1, 42),
+            lambda: (_TestWideMemberNode(), s59_neg, 0, 0),
+        ])
+        drive(set_op_const, [lambda: (_TestWideMemberNode(),)])
+        drive(set_op_poly, [
+            lambda: (_TestWideMemberNode(), _TestIntOp.MUL),
+            lambda: (_TestWideMemberNode(), 2),
+        ])
+        drive(cmp_op_const, [
+            (_TestWideMemberNode(op=_TestIntOp.ADD),),
+            (_TestWideMemberNode(op=_TestIntOp.SUB),),
+            (_TestWideMemberNode(op=_TestIntOp.MUL),),
+        ])
+        drive(cmp_op_var, [
+            (_TestWideMemberNode(op=_TestIntOp.ADD), _TestIntOp.ADD),
+            (_TestWideMemberNode(op=_TestIntOp.SUB), _TestIntOp.MUL),
+        ])
+        drive(make_node_poly, [(_TestIntOp.ADD,), (3,)])
+
+        # Zero deopts on wide s59 roundtrip!
+        d_rt = get_code_state(roundtrip_wide)['deopts']
+        n_rt = _TestWideMemberNode()
+        assert roundtrip_wide(n_rt, s59_pos, (1 << 50) + 1, u32_max) == s59_pos + (1 << 50) + 1 + u32_max
+        assert roundtrip_wide(n_rt, s59_neg, 0, i32_max) == s59_neg + i32_max
+        assert get_code_state(roundtrip_wide)['deopts'] == d_rt
+
+        # StoreMember(i32) with IntEnum const and polymorphic int | IntEnum: zero Generic STORE_ATTR, zero deopts!
+        g_sc = graph_of(set_op_const)
+        assert 'StoreMember' in g_sc and 'STORE_ATTR' not in g_sc, g_sc
+        g_sp = graph_of(set_op_poly)
+        assert 'StoreMember' in g_sp and 'UnboxIntIndex' in g_sp and 'STORE_ATTR' not in g_sp, g_sp
+        d_sp = get_code_state(set_op_poly)['deopts']
+        assert set_op_poly(n_rt, _TestIntOp.SUB) == 2
+        assert set_op_poly(n_rt, 3) == 3
+        assert get_code_state(set_op_poly)['deopts'] == d_sp
+
+        # Unboxed LoadMember(i32) compared to IntEnum const & var: straight-line IntCompare, zero BoxInt/Generic!
+        g_cc = graph_of(cmp_op_const)
+        assert 'LoadMember' in g_cc and 'IntCompare' in g_cc, g_cc
+        assert 'Generic COMPARE_OP' not in g_cc and 'BoxInt' not in g_cc, g_cc
+        d_cc = get_code_state(cmp_op_const)['deopts']
+        assert cmp_op_const(_TestWideMemberNode(op=_TestIntOp.ADD)) == 10
+        assert cmp_op_const(_TestWideMemberNode(op=_TestIntOp.SUB)) == 30
+        assert cmp_op_const(_TestWideMemberNode(op=99)) == 20
+        assert get_code_state(cmp_op_const)['deopts'] == d_cc
+
+        g_cv = graph_of(cmp_op_var)
+        assert 'LoadMember' in g_cv and 'IntCompare' in g_cv and 'UnboxIntIndex' in g_cv, g_cv
+        assert 'Generic COMPARE_OP' not in g_cv, g_cv
+        d_cv = get_code_state(cmp_op_var)['deopts']
+        assert cmp_op_var(_TestWideMemberNode(op=_TestIntOp.ADD), _TestIntOp.ADD) is True
+        assert cmp_op_var(_TestWideMemberNode(op=_TestIntOp.ADD), 1) is True
+        assert cmp_op_var(_TestWideMemberNode(op=_TestIntOp.SUB), _TestIntOp.ADD) is False
+        assert get_code_state(cmp_op_var)['deopts'] == d_cv
+
+        # Dynamic monkey-patch of __eq__ on a plain int subclass must invalidate GuardClassVersion.
+        class _MutInt(int):
+            pass
+
+        mi_one = _MutInt(1)
+
+        def cmp_mut(n: _TestWideMemberNode) -> bool:
+            return n.op == mi_one
+
+        drive(cmp_mut, [(_TestWideMemberNode(op=1),), (_TestWideMemberNode(op=2),)])
+        assert cmp_mut(_TestWideMemberNode(op=1)) is True
+        _MutInt.__eq__ = lambda self, other: False  # type: ignore[method-assign]
+        assert cmp_mut(_TestWideMemberNode(op=1)) is False
