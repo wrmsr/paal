@@ -290,7 +290,9 @@ class CachingHirEngine(HirEngine):
                 md['compile_seconds'] = time.perf_counter() - t0
 
                 watched = runtime.runs_under_monitoring(code) if runtime is not None else False
-                _rt.attach_code(code, loaded.mem, 0, _native_keepalive(md), 0, watched)
+                deps_obj = md.get('deps')
+                dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
+                _rt.attach_code(code, loaded.mem, 0, _native_keepalive(md), 0, watched, dep_addr)
                 landed = _rt.get_code_state(code)
                 md['deopts_at_compile'] = landed['deopts']
                 landed_ds = landed['deopt_sites']
@@ -651,7 +653,9 @@ class CachingHirEngine(HirEngine):
 
             again = RETIER_AFTER if (md.get('held_back') and plan.retiers < MAX_RETIERS and not waited_for) else 0
             watched = runtime.runs_under_monitoring(code)
-            _rt.attach_code(code, loaded_mem, 0, _native_keepalive(md), again, watched)
+            deps_obj = md.get('deps')
+            dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
+            _rt.attach_code(code, loaded_mem, 0, _native_keepalive(md), again, watched, dep_addr)
             if plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev:
                 md['deopts_at_compile'] = prev['deopts_at_compile']
                 prev_ds = prev.get('deopt_sites_at_compile', EMPTY_DICT)

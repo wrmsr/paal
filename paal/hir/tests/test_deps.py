@@ -259,3 +259,65 @@ def caller(x, hook):
         assert caller(3, mutate) == (orig, 1002)
         assert not md['deps'].is_valid()
         assert caller(3, noop) == (1002, 1002)
+
+
+def test_dep_invalidation_detaches_immediately_on_first_deopt(monkeypatch) -> None:
+    from ..runtime import engine as engine_module  # noqa: PLC0415
+
+    src = """
+G = 10
+
+def leaf(x):
+    return x + G
+
+def caller(x):
+    return leaf(x) + G
+"""
+    ns: dict = {'__builtins__': builtins}
+    exec(compile(src, '<hir-deps-detach>', 'exec'), ns)  # noqa: S102
+    leaf, caller = ns['leaf'], ns['caller']
+
+    orig_compile_one = engine_module.HirEngine.compile_one
+    gate_armed = threading.Event()
+    entered = threading.Event()
+    release = threading.Event()
+
+    def gated_compile_one(self, runtime, code, dicts):  # noqa: ANN001, ANN202
+        if code is caller.__code__ and gate_armed.is_set():
+            entered.set()
+            release.wait(timeout=10.0)
+        return orig_compile_one(self, runtime, code, dicts)
+
+    monkeypatch.setattr(engine_module.HirEngine, 'compile_one', gated_compile_one)
+    with hir_session():
+        drive(leaf, [(1,)])
+        md = drive(caller, [(1,)])
+        assert md['kind'] == 'hir' and md['deps'] is not None and md['deps'].is_valid(), md
+        assert caller(5) == 25
+        before_deopts = api.get_code_state(caller)['deopts']
+
+        gate_armed.set()
+        ns['G'] = 100
+        assert not md['deps'].is_valid()
+        try:
+            # First call observes invalid DepSet -> immediately detaches and enqueues recompile;
+            # the remaining 199 calls run in ceval with zero additional deopts while the worker is paused.
+            for _ in range(200):
+                assert caller(5) == 205
+            assert entered.wait(timeout=10.0)
+            st_mid = api.get_code_state(caller)
+            assert st_mid['state'] == 'READY' and st_mid['entry'] == 0, st_mid
+            assert st_mid['deopts'] - before_deopts <= 2, st_mid
+        finally:
+            release.set()
+
+        assert wait_jit_idle()
+        md2 = api.get_compiled_metadata(caller)
+        assert md2 is not None and md2['kind'] == 'hir' and not md2['observed'], md2
+        assert md2.get('dep_invalidations', 0) >= 1, md2
+        st_after = api.get_code_state(caller)
+        assert st_after['entry'] != 0, st_after
+        steady_before = st_after['deopts']
+        for _ in range(50):
+            assert caller(5) == 205
+        assert api.get_code_state(caller)['deopts'] == steady_before

@@ -3,9 +3,20 @@ The compile queue serves its hottest entry first (docs/54): a queued first compi
 the take picks the largest count. Thirty functions called once each queue ahead of one called a thousand times; the
 hot one is ready while most of the thirty still wait.
 """
+import dis
 import time
 
+import pytest
+
+from .. import _rt
 from .. import get_code_state
+from ..bytecode.decoding import decode
+from ..codeinfo import CodeInfo
+from ..cpy.pipeline import legalize
+from ..mir.backend import assemble
+from ..rote.lowering import lower
+from ..symbols import SymbolTable
+from ..targets import get_native_target
 from ..testing import jit_session
 from ..testing import wait_jit_idle
 
@@ -37,3 +48,56 @@ def test_the_hottest_queued_code_compiles_first() -> None:
         assert get_code_state(hot)['counter'] >= 1000
         assert all(get_code_state(f)['state'] == 'READY' for f in colds)
         assert hot(21) == 42 and colds[7](1) == 8
+
+
+def test_hot_detached_tier_up_jumps_ahead_of_cold_tier_ups() -> None:
+    if _rt.get_build_info()['machine'] not in ('arm64', 'amd64'):
+        pytest.skip('no native backend for this arch')
+
+    ns = _make(12)
+    colds = [ns[f'cold{i}'] for i in range(12)]
+    hot = ns['hot']
+    hot_deopt_off = next(i.offset for i in dis.get_instructions(hot) if i.opname == 'BINARY_OP')
+
+    def _compile_rote(fn, deopt_at=frozenset()):  # noqa: ANN001, ANN202
+        code = fn.__code__
+        ci = CodeInfo.from_raw(_rt.get_code_info(code))
+        helpers = SymbolTable(_rt.get_helper_addrs())
+        decoded = decode(code, refuse_instrumented=False)
+        ir = lower(
+            decoded,
+            nlocalsplus=ci.nlocalsplus,
+            helpers=helpers,
+            consts=code.co_consts,
+            names=code.co_names,
+            deopt_at=deopt_at,
+        )
+        mir = legalize(ir, helpers, inline_refcounts=False)
+        machine = assemble(mir, get_native_target().arch)
+        mem = _rt.CodeMemory(len(machine))
+        mem.write(0, machine)
+        mem.make_executable()
+        return mem
+
+    _rt.install(threshold=10 ** 9)
+    try:
+        for f in colds:
+            _rt.attach_code(f.__code__, _compile_rote(f), 0, {})
+            assert _rt.request_tier_up(f.__code__) is True
+        _rt.attach_code(hot.__code__, _compile_rote(hot, frozenset({hot_deopt_off})), 0, {})
+
+        # Hammer `hot`: it detaches at STORM // 2 (32 deopts), then accumulates detached_calls while awaiting recompile.
+        for _ in range(200):
+            assert hot(21) == 42
+        st = _rt.get_code_state(hot.__code__)
+        assert st['state'] == 'READY' and st['entry'] == 0, st
+        assert st['deopts'] <= 64, st
+
+        # Even though all 12 cold functions were queued first, `hot` must jump to the head of tier_up_queue.
+        taken = _rt.take_compile_request_for_worker()
+        assert taken is not None and taken[0] is hot.__code__ and taken[4] is True, taken
+        _rt.finish_compile_request(hot.__code__)
+        # No code was reattached -> finish_compile_request restores the detached entry cleanly.
+        assert _rt.get_code_state(hot.__code__)['entry'] != 0
+    finally:
+        _rt.uninstall()

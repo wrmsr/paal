@@ -107,19 +107,11 @@ paal_rt_make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
 __attribute__((noinline)) PyObject *
 paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *entry_code_state)
 {
-    uint64_t deopts = paal_cs_bump(&entry_code_state->deopts);
+    PyCodeObject *code = _PyFrame_GetCode(frame);
     // the site (docs/53): the frame's instr_ptr is the instruction the interpreter resumes at - the one that deopted
-    paal_cs_note_deopt_site(
-        entry_code_state,
-        static_cast<uint32_t>(
-            (frame->instr_ptr - paal_frame_bytecode(frame, _PyFrame_GetCode(frame))) * sizeof(_Py_CODEUNIT)));
-    if (paal_rt_is_deopt_storm(deopts)) {
-        PaalRtState *storm_state = paal_rt_find_active_state(tstate->interp);
-        if (storm_state != nullptr) {
-            paal_rt_enqueue_claimed(
-                storm_state, entry_code_state, _PyFrame_GetCode(frame), -1, true, frame);
-        }
-    }
+    uint32_t offset = static_cast<uint32_t>(
+        (frame->instr_ptr - paal_frame_bytecode(frame, code)) * sizeof(_Py_CODEUNIT));
+    paal_rt_note_deopt(tstate, nullptr, entry_code_state, code, frame, offset);
     // The JIT bailed to the interpreter: it materialized the frame (localsplus, stackpointer, instr_ptr at the
     // resume offset) and returned this sentinel instead of a value. Hand the frame to the default evaluator,
     // which resumes it from instr_ptr and owns its lifecycle from here (teardown on both return and exception),
@@ -249,6 +241,9 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
                         }
                     }
                 }
+                else if (_Py_atomic_load_ptr_relaxed(&code_state->saved_entry) != nullptr) {
+                    paal_cs_bump(&code_state->detached_calls);
+                }
             }
             else if (status == PAAL_CODE_COUNTING) {
                 uint64_t n = paal_cs_bump(&code_state->counter);
@@ -314,6 +309,9 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
             PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
             if (entry != nullptr) {
                 return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);
+            }
+            if (_Py_atomic_load_ptr_relaxed(&code_state->saved_entry) != nullptr) {
+                paal_cs_bump(&code_state->detached_calls);
             }
         }
     }

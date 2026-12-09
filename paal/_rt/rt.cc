@@ -512,8 +512,15 @@ paal_rt_set_direct_entry(PyObject *module, PyObject *args)
     if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
         Py_RETURN_FALSE;
     }
-    _Py_atomic_store_ptr_release(&code_state->direct, reinterpret_cast<void *>(static_cast<uintptr_t>(addr)));
-    paal_cs_refresh_fast(code_state);
+    void *ptr = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
+    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
+            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
+        code_state->saved_direct = ptr;
+    }
+    else {
+        _Py_atomic_store_ptr_release(&code_state->direct, ptr);
+        paal_cs_refresh_fast(code_state);
+    }
     Py_RETURN_TRUE;
 }
 
@@ -535,8 +542,15 @@ paal_rt_set_frameless_entry(PyObject *module, PyObject *args)
     if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
         Py_RETURN_FALSE;
     }
-    _Py_atomic_store_ptr_release(&code_state->frameless, reinterpret_cast<void *>(static_cast<uintptr_t>(addr)));
-    paal_cs_refresh_fast(code_state);
+    void *ptr = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
+    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
+            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
+        code_state->saved_frameless = ptr;
+    }
+    else {
+        _Py_atomic_store_ptr_release(&code_state->frameless, ptr);
+        paal_cs_refresh_fast(code_state);
+    }
     Py_RETURN_TRUE;
 }
 
@@ -561,7 +575,7 @@ paal_rt_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
     }
     int status = _Py_atomic_load_int_acquire(&cs->status);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
-    if (status == PAAL_CODE_READY && tier_up_at == 0) {
+    if (status == PAAL_CODE_READY && tier_up_at == 0 && _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr) {
         return PyLong_FromLong(-1);
     }
     return PyLong_FromLong(0);
@@ -628,6 +642,11 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
         return nullptr;
     }
     paal_cs_set_status(code_state, PAAL_CODE_DISABLED);
+    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+    code_state->saved_direct = nullptr;
+    code_state->saved_frameless = nullptr;
+    _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
+    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_cs_refresh_fast(code_state);
     Py_RETURN_NONE;
@@ -880,15 +899,18 @@ paal_rt_finish_compile_request(PyObject *module, PyObject *arg)
     paal::RuntimeLockGuard guard;
     PaalCodeState *code_state = paal_rt_find_code_state(state, code);
     if (code_state != nullptr) {
-        if (code_state->tier_up_queued == PAAL_TIER_UP_REQUEUE &&
+        int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
+        if (cur_q == PAAL_TIER_UP_REQUEUE &&
                 state->installed && paal_cs_status(code_state) == PAAL_CODE_READY) {
-            code_state->tier_up_queued = PAAL_TIER_UP_IDLE;
+            _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_IDLE);
             if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, false) < 0) {
                 PyErr_Clear();
+                paal_cs_restore_detached_locked(code_state);
             }
         }
-        else if (code_state->tier_up_queued >= PAAL_TIER_UP_IN_FLIGHT) {
-            code_state->tier_up_queued = PAAL_TIER_UP_IDLE;
+        else if (cur_q >= PAAL_TIER_UP_IN_FLIGHT) {
+            _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_IDLE);
+            paal_cs_restore_detached_locked(code_state);
         }
     }
     Py_RETURN_NONE;
@@ -924,6 +946,11 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
     Py_INCREF(reason);
     Py_XSETREF(code_state->failure_reason, reason);
     paal_cs_set_status(code_state, PAAL_CODE_FAILED);
+    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+    code_state->saved_direct = nullptr;
+    code_state->saved_frameless = nullptr;
+    _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
+    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_ptr_release(&code_state->entry, nullptr);
     paal_cs_refresh_fast(code_state);
     Py_RETURN_NONE;
@@ -944,15 +971,17 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     PyObject *metadata = Py_None;
     unsigned long long tier_up_threshold = 0;
     int run_under_monitoring = 0;
+    unsigned long long dep_valid_addr = 0;
     if (!PyArg_ParseTuple(
             args,
-            "OOK|OKp:attach_code",
+            "OOK|OKpK:attach_code",
             &code_obj,
             &mem_obj,
             &entry_offset,
             &metadata,
             &tier_up_threshold,
-            &run_under_monitoring)) {
+            &run_under_monitoring,
+            &dep_valid_addr)) {
         return nullptr;
     }
     if (!PyCode_Check(code_obj)) {
@@ -1027,6 +1056,15 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
     code_state->run_under_monitoring = run_under_monitoring;
     // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
+    _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+    code_state->saved_direct = nullptr;
+    code_state->saved_frameless = nullptr;
+    _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
+    _Py_atomic_store_uint64_relaxed(
+        &code_state->deopts_at_attach, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+    _Py_atomic_store_ptr_release(
+        &code_state->active_dep_valid,
+        reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(dep_valid_addr)));
     _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
     _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
     // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one

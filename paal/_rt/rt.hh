@@ -90,6 +90,12 @@ typedef struct PaalCodeState {
     Py_ssize_t retired_metadata_cap;
     uint32_t deopt_site_off[PAAL_DEOPT_SITES];
     uint32_t deopt_site_n[PAAL_DEOPT_SITES];
+    void *saved_entry;          // detached entry preserved across storm/dep recompile until attach or noop restore
+    void *saved_direct;
+    void *saved_frameless;
+    uint64_t *active_dep_valid; // &PaalDepBlock::valid for the active compile (kept alive by metadata/retired_metadata)
+    uint64_t deopts_at_attach;  // deopts snapshot when active entry was attached (for delta storm & queue priority)
+    uint64_t detached_calls;    // calls observed while temporarily detached awaiting recompile (for queue priority)
 } PaalCodeState;
 
 

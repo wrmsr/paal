@@ -35,14 +35,9 @@ paal_hir_note_resume(PyThreadState *tstate, _PyInterpreterFrame *caller)
     if (caller_state == nullptr || state == nullptr) {
         return;
     }
-    uint64_t deopts = paal_cs_bump(&caller_state->deopts);
-    paal_cs_note_deopt_site(
-        caller_state,
-        static_cast<uint32_t>(
-            (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT)));
-    if (paal_rt_is_deopt_storm(deopts)) {
-        paal_rt_enqueue_claimed(state, caller_state, caller_code, -1, true, caller);
-    }
+    uint32_t offset = static_cast<uint32_t>(
+        (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT));
+    paal_rt_note_deopt(tstate, state, caller_state, caller_code, caller, offset);
 }
 
 
@@ -626,14 +621,9 @@ paal_hir_frameless_finish(
         if (hot_state != nullptr) {
             PaalCodeState *leaf_cs = paal_rt_find_code_state(hot_state, leaf_code);
             if (leaf_cs != nullptr) {
-                uint64_t deopts = paal_cs_bump(&leaf_cs->deopts);
-                paal_cs_note_deopt_site(
-                    leaf_cs,
-                    static_cast<uint32_t>(
-                        (prev->instr_ptr - paal_frame_bytecode(prev, leaf_code)) * sizeof(_Py_CODEUNIT)));
-                if (paal_rt_is_deopt_storm(deopts)) {
-                    paal_rt_enqueue_claimed(hot_state, leaf_cs, leaf_code, -1, true, prev);
-                }
+                uint32_t offset = static_cast<uint32_t>(
+                    (prev->instr_ptr - paal_frame_bytecode(prev, leaf_code)) * sizeof(_Py_CODEUNIT));
+                paal_rt_note_deopt(tstate, hot_state, leaf_cs, leaf_code, prev, offset);
             }
         }
     }

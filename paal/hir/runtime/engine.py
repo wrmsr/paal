@@ -416,6 +416,25 @@ class HirEngine:
                 else:
                     decided.add(site)
 
+        deps = prev.get('deps')
+        if deps is not None and not deps.is_valid():
+            inv = prev.get('dep_invalidations', 0) + 1
+            return Plan(
+                tier,
+                observed=observed,
+                despecialize=despecialize,
+                big_ints=big_ints,
+                managed_dict=managed_dict,
+                storms=storms,
+                retiers=retiers,
+                counted=counted,
+                quiet=quiet,
+                use_deps=inv <= 2,
+                dep_invalidations=inv,
+                reprofiles=reprofiles,
+                instant_reprofiles=instant_reprofiles,
+            )
+
         delta_deopts = state['deopts'] - prev.get('deopts_at_compile', 0)
         delta_calls = state.get('native_calls', 0) - prev.get('native_calls_at_compile', 0)
         early_storm = delta_deopts >= 24 and delta_calls >= 24 and delta_deopts * 4 >= delta_calls * 3
@@ -434,27 +453,30 @@ class HirEngine:
         )
         sites = (stormed & frozenset(prev.get('site_leaves', ()))) - despecialize - quiet - decided - reprofiling
         frame = bool((stormed - sites) & frozenset(prev.get('frame_guards', ())))
+        if not sites and not frame and delta_deopts >= STORM:
+            # Multi-site storm fallback: when 5+ sites split a full storm evenly, prompt detachment halts deopts
+            # near `STORM` so no single site reaches `STORM // 4`. Attribute to candidate leaf sites (or frame
+            # guards) when they account for at least half the storm instead of falsely setting `observed`/demoting.
+            leaf_candidates = frozenset(prev.get('site_leaves', ())) - despecialize - quiet - decided - reprofiling
+            leaf_deltas = {
+                off: d
+                for off, n in state['deopt_sites'].items()
+                if off in leaf_candidates and (d := n - before.get(off, 0)) >= 4
+            }
+            if leaf_deltas and sum(leaf_deltas.values()) >= delta_deopts // 2:
+                rel_thresh = max(4, max(leaf_deltas.values()) // 2)
+                sites = frozenset(off for off, d in leaf_deltas.items() if d >= rel_thresh)
+            else:
+                fg_candidates = frozenset(prev.get('frame_guards', ()))
+                fg_sum = sum(
+                    d
+                    for off, n in state['deopt_sites'].items()
+                    if off in fg_candidates and (d := n - before.get(off, 0)) >= 4
+                )
+                if fg_sum >= delta_deopts // 2:
+                    frame = True
         regular_storm = delta_deopts >= STORM or ((delta_deopts >= STORM // 2 or early_storm) and (sites or frame))
         if regular_storm or (big_int_early and bool(sites & (int_binary_sites - big_ints))):
-            deps = prev.get('deps')
-            if regular_storm and deps is not None and not deps.is_valid():
-                inv = prev.get('dep_invalidations', 0) + 1
-                return Plan(
-                    tier,
-                    observed=observed,
-                    despecialize=despecialize,
-                    big_ints=big_ints,
-                    managed_dict=managed_dict,
-                    storms=storms,
-                    retiers=retiers,
-                    counted=counted,
-                    quiet=quiet,
-                    use_deps=inv <= 2,
-                    dep_invalidations=inv,
-                    reprofiles=reprofiles,
-                    instant_reprofiles=instant_reprofiles,
-                )
-
             if regular_storm and counts is None:
                 # The ways out of a body spliced in are not leaves of this code - it goes on - and a count of
                 # them says nothing without the count of what did not take them: the function is made again
@@ -1083,7 +1105,9 @@ class HirEngine:
             # attached - where the code is one it can enter. Not for code whose calls are being counted toward another
             # compile - a direct call is not counted - nor for code made to run with its events watched.
             watched = runtime.runs_under_monitoring(code)
-            _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched)
+            deps_obj = md.get('deps')
+            dep_addr = deps_obj.addr if deps_obj is not None and deps_obj.has_deps else 0
+            _rt.attach_code(code, compiled_mem, 0, _native_keepalive(md), again, watched, dep_addr)
             if not (plan.keep_deopt_base and prev is not None and 'deopts_at_compile' in prev):
                 # Re-stamp deopt baseline AFTER attach_code so in-flight deopts from the retired version do not count
                 # against the freshly attached code.

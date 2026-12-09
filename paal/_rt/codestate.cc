@@ -205,6 +205,49 @@ paal_cs_refresh_fast(PaalCodeState *cs)
 }
 
 
+void
+paal_cs_detach_for_recompile_locked(PaalCodeState *cs)
+{
+    if (paal_cs_status(cs) != PAAL_CODE_READY) {
+        return;
+    }
+    void *cur_entry = _Py_atomic_load_ptr_acquire(&cs->entry);
+    if (cur_entry == nullptr) {
+        return;
+    }
+    _Py_atomic_store_ptr_release(&cs->saved_entry, cur_entry);
+    cs->saved_direct = _Py_atomic_load_ptr_acquire(&cs->direct);
+    cs->saved_frameless = _Py_atomic_load_ptr_acquire(&cs->frameless);
+    _Py_atomic_store_uint64_relaxed(&cs->detached_calls, 0);
+    _Py_atomic_store_ptr_release(&cs->entry, nullptr);
+    _Py_atomic_store_ptr_release(&cs->direct, nullptr);
+    _Py_atomic_store_ptr_release(&cs->frameless, nullptr);
+    paal_cs_refresh_fast(cs);
+}
+
+
+void
+paal_cs_restore_detached_locked(PaalCodeState *cs)
+{
+    void *saved = _Py_atomic_load_ptr_acquire(&cs->saved_entry);
+    if (saved == nullptr) {
+        return;
+    }
+    void *saved_dir = cs->saved_direct;
+    void *saved_fl = cs->saved_frameless;
+    _Py_atomic_store_ptr_release(&cs->saved_entry, nullptr);
+    cs->saved_direct = nullptr;
+    cs->saved_frameless = nullptr;
+    _Py_atomic_store_uint64_relaxed(&cs->detached_calls, 0);
+    if (paal_cs_status(cs) == PAAL_CODE_READY && _Py_atomic_load_ptr_acquire(&cs->entry) == nullptr) {
+        _Py_atomic_store_ptr_release(&cs->direct, saved_dir);
+        _Py_atomic_store_ptr_release(&cs->frameless, saved_fl);
+        _Py_atomic_store_ptr_release(&cs->entry, saved);
+        paal_cs_refresh_fast(cs);
+    }
+}
+
+
 PaalCodeState *
 paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
 {
@@ -224,7 +267,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                 // when the new code is attached, as on any recompile; the hook enters native code only when READY.
                 _Py_atomic_store_uint64_relaxed(&code_state->counter, 0);
                 _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
-                code_state->tier_up_queued = 0;
+                _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_IDLE);
+                _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
+                code_state->saved_direct = nullptr;
+                code_state->saved_frameless = nullptr;
+                _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
+                _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
                 _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
                 _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
                 _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
@@ -236,8 +284,9 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
             // ... and so is a tier-up request that was still waiting (docs/63): it went with the prior session's
             // queue, its flag left set - holding off every later request - and its count zeroed when it was queued.
             // The code would stay at the tier it had for good. Armed again, for its next native call.
-            if (code_state->tier_up_queued) {
-                code_state->tier_up_queued = 0;
+            if (_Py_atomic_load_int_acquire(&code_state->tier_up_queued) != PAAL_TIER_UP_IDLE) {
+                _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_IDLE);
+                paal_cs_restore_detached_locked(code_state);
                 _Py_atomic_store_uint64_relaxed(
                     &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
             }
@@ -298,6 +347,12 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         code_state->deopt_site_off[i] = UINT32_MAX;
         code_state->deopt_site_n[i] = 0;
     }
+    code_state->saved_entry = nullptr;
+    code_state->saved_direct = nullptr;
+    code_state->saved_frameless = nullptr;
+    code_state->active_dep_valid = nullptr;
+    code_state->deopts_at_attach = 0;
+    code_state->detached_calls = 0;
 
     if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
         PyMem_RawFree(code_state);
@@ -458,8 +513,19 @@ paal_rt_queue_hottest_to_head(PaalCodeQueue *q, PaalRtState *state, bool tier_up
             index -= q->cap;
         }
         PaalCodeState *code_state = paal_rt_find_code_state(state, q->buf[index].code);
-        uint64_t count = code_state == nullptr ? 0 : _Py_atomic_load_uint64_relaxed(
-            tier_up ? &code_state->native_calls : &code_state->counter);
+        uint64_t count = 0;
+        if (code_state != nullptr) {
+            if (tier_up) {
+                uint64_t deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
+                uint64_t deopts_base = _Py_atomic_load_uint64_relaxed(&code_state->deopts_at_attach);
+                uint64_t recent_deopts = deopts > deopts_base ? (deopts - deopts_base) : 0;
+                uint64_t detached = _Py_atomic_load_uint64_relaxed(&code_state->detached_calls);
+                count = _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + recent_deopts + detached;
+            }
+            else {
+                count = _Py_atomic_load_uint64_relaxed(&code_state->counter);
+            }
+        }
         if (i == 0) {
             head_count = count;
         }
@@ -569,15 +635,16 @@ paal_rt_enqueue_code_locked(
     if (!tier_up) {
         return paal_rt_queue_push(&state->compile_queue, code, origin);
     }
-    if (code_state->tier_up_queued != PAAL_TIER_UP_IDLE) {
-        if (requeue_if_in_flight && code_state->tier_up_queued == PAAL_TIER_UP_IN_FLIGHT) {
-            code_state->tier_up_queued = PAAL_TIER_UP_REQUEUE;
+    int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
+    if (cur_q != PAAL_TIER_UP_IDLE) {
+        if (requeue_if_in_flight && cur_q == PAAL_TIER_UP_IN_FLIGHT) {
+            _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_REQUEUE);
         }
         return 0;
     }
     int rc = paal_rt_queue_push(&state->tier_up_queue, code, origin);
     if (rc == 0) {
-        code_state->tier_up_queued = PAAL_TIER_UP_QUEUED;
+        _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_QUEUED);
     }
     return rc;
 }
@@ -597,7 +664,11 @@ paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight, boo
         PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
         PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
         if (code_state != nullptr) {
-            code_state->tier_up_queued = mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE;
+            _Py_atomic_store_int_release(
+                &code_state->tier_up_queued, mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE);
+            if (!mark_in_flight) {
+                paal_cs_restore_detached_locked(code_state);
+            }
         }
         if (was_tier_up != nullptr) {
             *was_tier_up = true;
@@ -649,15 +720,22 @@ paal_rt_enqueue_claimed(
     int revert_status,
     bool tier_up,
     _PyInterpreterFrame *frame,
-    bool requeue_if_in_flight)
+    bool requeue_if_in_flight,
+    bool detach_entry,
+    void *expected_entry)
 {
     PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();
     int rc = 0;
     {
         paal::RuntimeLockGuard guard;
-        if (state->installed) {
+        if (state->installed &&
+                (expected_entry == nullptr || _Py_atomic_load_ptr_acquire(&code_state->entry) == expected_entry)) {
             rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin, requeue_if_in_flight);
+            if (rc == 0 && tier_up && detach_entry &&
+                    _Py_atomic_load_int_acquire(&code_state->tier_up_queued) != PAAL_TIER_UP_IDLE) {
+                paal_cs_detach_for_recompile_locked(code_state);
+            }
         }
         if ((rc < 0 || !state->installed) && revert_status >= 0) {
             paal_cs_set_status(code_state, revert_status);
@@ -669,6 +747,68 @@ paal_rt_enqueue_claimed(
         PyErr_Clear();
     }
     PyErr_SetRaisedException(resumed_with);
+}
+
+
+void
+paal_rt_note_deopt(
+    PyThreadState *tstate,
+    PaalRtState *state,
+    PaalCodeState *code_state,
+    PyCodeObject *code,
+    _PyInterpreterFrame *frame,
+    uint32_t offset)
+{
+    void *observed_entry = _Py_atomic_load_ptr_acquire(&code_state->entry);
+    uint64_t deopts = paal_cs_bump(&code_state->deopts);
+    paal_cs_note_deopt_site(code_state, offset);
+
+    uint64_t base = _Py_atomic_load_uint64_relaxed(&code_state->deopts_at_attach);
+    uint64_t delta = deopts > base ? (deopts - base) : 0;
+    uint64_t *dep_valid = static_cast<uint64_t *>(_Py_atomic_load_ptr_acquire(&code_state->active_dep_valid));
+    bool dep_invalid = (dep_valid != nullptr && _Py_atomic_load_uint64_relaxed(dep_valid) == 0);
+    if (!dep_invalid && !paal_rt_is_deopt_storm(delta)) {
+        return;
+    }
+
+    if (state == nullptr) {
+        state = paal_rt_find_active_state(tstate->interp);
+        if (state == nullptr) {
+            return;
+        }
+    }
+
+    bool should_detach = dep_invalid ||
+        delta >= static_cast<uint64_t>(PAAL_DEOPT_STORM / 2) ||
+        state->call_stats != 0 ||
+        _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) != 0;
+
+    // Lock-free dedup BEFORE allocating an origin weakref or taking RuntimeLockGuard:
+    // if a tier-up/storm recompile is already queued or in flight, never allocate a weakref; only take the lock
+    // once if a non-storm tier-up was queued without detaching and we now need to make the entry not-entrant.
+    int qstate = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
+    if (qstate != PAAL_TIER_UP_IDLE) {
+        if (!should_detach || observed_entry == nullptr) {
+            return;
+        }
+        paal::RuntimeLockGuard guard;
+        if (state->installed && paal_cs_status(code_state) == PAAL_CODE_READY &&
+                _Py_atomic_load_ptr_acquire(&code_state->entry) == observed_entry) {
+            int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
+            if (cur_q != PAAL_TIER_UP_IDLE) {
+                paal_cs_detach_for_recompile_locked(code_state);
+                if (cur_q == PAAL_TIER_UP_IN_FLIGHT) {
+                    _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_REQUEUE);
+                }
+            }
+        }
+        return;
+    }
+
+    if (observed_entry == nullptr) {
+        return;
+    }
+    paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame, false, should_detach, observed_entry);
 }
 
 
