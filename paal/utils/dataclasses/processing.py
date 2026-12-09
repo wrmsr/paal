@@ -460,25 +460,33 @@ class _FrozenProcessor(_AspectProcessor):
 
 
 class _ReprProcessor(_AspectProcessor):
+    @cached_nullary
+    def repr_fields(self) -> ta.Sequence[Field]:
+        return [f for f in self._cp.instance_fields() if f.repr]
+
+    def _build_src(self) -> _FuncSrc:
+        flds = self.repr_fields()
+
+        return _FuncSrc(
+            ('self',),
+            ['        return f"{self.__class__.__qualname__}()"'] if not flds else
+            [
+                '        return (',
+                '            f"{self.__class__.__qualname__}("',
+                *[
+                    f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
+                    for i, f in enumerate(flds)
+                ],
+                '            ")"',
+                '        )',
+            ],
+            decorator='@__dataclasses_recursive_repr()',
+        )
+
     def process(self) -> None:
-        flds = [f for f in self._cp.instance_fields() if f.repr]
         self._cp._func_builder().add_fn(
             '__repr__',
-            lambda: _FuncSrc(
-                ('self',),
-                ['        return f"{self.__class__.__qualname__}()"'] if not flds else
-                [
-                    '        return (',
-                    '            f"{self.__class__.__qualname__}("',
-                    *[
-                        f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
-                        for i, f in enumerate(flds)
-                    ],
-                    '            ")"',
-                    '        )',
-                ],
-                decorator='@__dataclasses_recursive_repr()',
-            ),
+            self._build_src,
             locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
         )
 
