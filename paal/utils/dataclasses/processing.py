@@ -776,6 +776,19 @@ class _OrderProcessor(_AspectProcessor):
 
 
 class _HashProcessor(_AspectProcessor):
+    def _build_src(self) -> _FuncSrc:
+        flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
+
+        return _FuncSrc(
+            ('self',),
+            ['        return hash(())'] if not flds else
+            [
+                '        return hash((',
+                *[f'            self.{f.name},' for f in flds],
+                '        ))',
+            ],
+        )
+
     def process(self) -> _AspectProcessor._ProcessResult | None:
         ctx = self._ctx
         cls = ctx._cls
@@ -805,30 +818,22 @@ class _HashProcessor(_AspectProcessor):
             # since this is an exceptional case (it's not setting an attribute to a function, but to a scalar value),
             # just do it directly here. I might come to regret this.
             cls.__hash__ = None  # type: ignore
-
-        elif hash_action is _hash_add:
-            flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
-            funcs.append(_Func(
-                '__hash__',
-                lambda: _FuncSrc(
-                    ('self',),
-                    ['        return hash(())'] if not flds else
-                    [
-                        '        return hash((',
-                        *[f'            self.{f.name},' for f in flds],
-                        '        ))',
-                    ],
-                ),
-                unconditional_add=True,
-            ))
-            cls.__hash__ = None  # type: ignore
+            return None
 
         elif hash_action is _hash_exception:
             # Raise an exception.
             raise TypeError(f'Cannot overwrite attribute __hash__ in class {cls.__name__}')
 
-        else:
+        elif hash_action is not _hash_add:
             raise ValueError(hash_action)
+
+        funcs.append(_Func(
+            '__hash__',
+            self._build_src,
+            unconditional_add=True,
+        ))
+
+        cls.__hash__ = None  # type: ignore
 
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
