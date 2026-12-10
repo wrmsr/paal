@@ -241,16 +241,3 @@ def dataclass_descriptor_method(*bind_attrs: str, bind_owner: bool = False) -> t
             })
 
     return __get__
-
-
-##
-
-
-class DataclassFieldRequiredError(Exception):
-    pass
-
-
-def dataclass_field_required(name: str) -> ta.Callable[[], ta.Any]:
-    def inner() -> ta.NoReturn:
-        raise DataclassFieldRequiredError(name)
-    return inner
