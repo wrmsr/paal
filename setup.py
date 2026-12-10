@@ -9,7 +9,13 @@ import setuptools as st
 
 
 def _is_tsan_python() -> bool:
-    for var in ('CFLAGS', 'BASECFLAGS', 'LDFLAGS', 'PY_CFLAGS', 'PY_LDFLAGS'):
+    for var in (
+            'CFLAGS',
+            'BASECFLAGS',
+            'LDFLAGS',
+            'PY_CFLAGS',
+            'PY_LDFLAGS',
+    ):
         val = sysconfig.get_config_var(var)
         if isinstance(val, str) and '-fsanitize=thread' in val:
             return True
