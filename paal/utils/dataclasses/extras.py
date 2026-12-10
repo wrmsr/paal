@@ -14,6 +14,9 @@ from .fields_ import field_modifier
 T = ta.TypeVar('T')
 
 
+ReprFn: ta.TypeAlias = ta.Callable[[ta.Any], str | None]
+
+
 ##
 
 
@@ -21,10 +24,28 @@ T = ta.TypeVar('T')
 class ClassExtraOptions:
     cache_hash: bool | None = None
 
+    repr_id: bool | None = None
+    terse_repr: bool | None = None
+    default_repr_fn: ReprFn | None = None
+
+    def __post_init__(self) -> None:
+        check.isinstance(self.cache_hash, (bool, None))
+
+        check.isinstance(self.repr_id, (bool, None))
+        check.isinstance(self.terse_repr, (bool, None))
+        if self.default_repr_fn is not None:
+            check.callable(self.default_repr_fn)
+
 
 @dc.dataclass(frozen=True, kw_only=True)
 class FieldExtraOptions:
-    pass
+    repr_fn: ReprFn | None = None
+    repr_priority: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.repr_fn is not None:
+            check.callable(self.repr_fn)
+        check.isinstance(self.repr_priority, (int, None))
 
 
 ##
@@ -36,27 +57,55 @@ _EXTRA_OPTIONS_ATTR = '__paal_dataclass_extra__'
 def class_extra_options(
         *,
         cache_hash: bool | None = None,
+
+        repr_id: bool | None = None,
+        terse_repr: bool | None = None,
+        default_repr_fn: ReprFn | None = None,
 ) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
         setattr(cls, _EXTRA_OPTIONS_ATTR, dc.replace(
             cls.__dict__.get(_EXTRA_OPTIONS_ATTR, ClassExtraOptions()),
-            **({'cache_hash': cache_hash} if cache_hash is not None else {}),
+            **{k: v for k, v in (
+                ('cache_hash', cache_hash),
+                ('repr_id', repr_id),
+                ('terse_repr', terse_repr),
+                ('default_repr_fn', default_repr_fn),
+            ) if v is not None},
         ))
         return cls
 
     return inner
 
 
-def field_extra_options() -> field_modifier:
+def field_extra_options(
+        *,
+        repr_fn: ReprFn | None = None,
+        repr_priority: int | None = None,
+) -> field_modifier:
     @field_modifier
     def inner(f: dc.Field) -> dc.Field:
         f.metadata = types.MappingProxyType({
             **f.metadata,
             FieldExtraOptions: dc.replace(
                 f.metadata.get(FieldExtraOptions, FieldExtraOptions()),
+                **{k: v for k, v in (
+                    ('repr_fn', repr_fn),
+                    ('repr_priority', repr_priority),
+                ) if v is not None},
             ),
         })
         return f
 
     return inner
+
+
+##
+
+
+def get_class_extra_options(cls: type) -> ClassExtraOptions:
+    raise NotImplementedError
+
+
+def get_field_extra_options(cls: type, f: dc.Field) -> FieldExtraOptions:
+    raise NotImplementedError

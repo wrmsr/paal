@@ -38,10 +38,20 @@ class ClassStructOptions:
     arena: bool | None = None
     unboxed: bool | ta.Literal['auto'] | None = None  # noqa
 
+    def __post_init__(self) -> None:
+        check.isinstance(self.no_gc, (bool, None))
+        check.isinstance(self.arena, (bool, None))
+        if self.unboxed is not None:
+            check.arg(isinstance(self.unboxed, bool) or unboxed == 'auto')
+
 
 @dc.dataclass(frozen=True, kw_only=True)
 class FieldStructOptions:
     unboxed: UnboxedType | ta.Literal[False] | None = None
+
+    def __post_init__(self) -> None:
+        if self.unboxed is not None:
+            check.arg(self.unboxed is False or self.unboxed in UNBOXED_TYPES)
 
 
 ##
@@ -60,9 +70,11 @@ def class_struct_options(
         check.isinstance(cls, type)
         setattr(cls, _STRUCT_OPTIONS_ATTR, {
             **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            **({'no_gc': no_gc} if no_gc is not None else {}),
-            **({'arena': arena} if arena is not None else {}),
-            **({'unboxed': unboxed} if unboxed is not None else {}),
+            **{k: v for k, v in (
+                ('no_gc', no_gc),
+                ('arena', arena),
+                ('unboxed', unboxed),
+            ) if v is not None},
         })
         return cls
 
@@ -73,16 +85,15 @@ def field_struct_options(
         *,
         unboxed: UnboxedType | ta.Literal[False] | None = None,  # noqa
 ) -> field_modifier:
-    if unboxed is not None and unboxed is not False and unboxed not in UNBOXED_TYPES:
-        raise ValueError(f'unknown unboxed type: {unboxed!r}')
-
     @field_modifier
     def inner(f: dc.Field) -> dc.Field:
         f.metadata = types.MappingProxyType({
             **f.metadata,
             _STRUCT_OPTIONS_ATTR: {
                 **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
-                **({'unboxed': unboxed} if unboxed is not None else {}),
+                **{k: v for k, v in (
+                    ('unboxed', unboxed),
+                ) if v is not None},
             },
         })
         return f
@@ -146,40 +157,13 @@ def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
 ##
 
 
-_CLASS_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(ClassStructOptions))
-_FIELD_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(FieldStructOptions))
-
-
 def get_class_struct_options(cls: type) -> ClassStructOptions:
     raw = cls.__dict__.get(_STRUCT_OPTIONS_ATTR)
     if raw is None:
         return ClassStructOptions()
     if not isinstance(raw, ta.Mapping):
         raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR} must be a mapping')
-
-    unknown = set(raw) - _CLASS_STRUCT_OPTIONS_KEYS
-    if unknown:
-        raise TypeError(f'{cls.__name__}: unknown {_STRUCT_OPTIONS_ATTR} class option(s): {sorted(unknown)}')
-
-    no_gc = raw.get('no_gc')
-    if no_gc is not None and type(no_gc) is not bool:
-        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["no_gc"] must be a bool, got {no_gc!r}')
-
-    unboxed = raw.get('unboxed')
-    if unboxed is not None and type(unboxed) is not bool and unboxed != 'auto':
-        raise TypeError(
-            f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["unboxed"] must be bool or "auto", got {unboxed!r}',
-        )
-
-    arena = raw.get('arena', False)
-    if type(arena) is not bool:
-        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["arena"] must be a bool, got {arena!r}')
-
-    return ClassStructOptions(
-        no_gc=no_gc,
-        unboxed=unboxed,
-        arena=arena,
-    )
+    return ClassStructOptions(**raw)
 
 
 def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
@@ -188,20 +172,7 @@ def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
         return FieldStructOptions()
     if not isinstance(raw, ta.Mapping):
         raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_STRUCT_OPTIONS_ATTR!r}] must be a mapping')
-
-    unknown = set(raw) - _FIELD_STRUCT_OPTIONS_KEYS
-    if unknown:
-        raise TypeError(
-            f'{cls.__name__}.{f.name}: unknown {_STRUCT_OPTIONS_ATTR} field option(s): {sorted(unknown)}',
-        )
-
-    unboxed = raw.get('unboxed')
-    if unboxed is not None and unboxed is not False and not (isinstance(unboxed, str) and unboxed in UNBOXED_TYPES):
-        raise TypeError(f'{cls.__name__}.{f.name}: invalid unboxed field type {unboxed!r}')
-
-    return FieldStructOptions(
-        unboxed=unboxed,  # type: ignore
-    )
+    return FieldStructOptions(**raw)
 
 
 ##

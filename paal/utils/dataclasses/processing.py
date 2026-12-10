@@ -86,6 +86,8 @@ from .fields_ import _build_field_names
 from .structs import _make_struct_class
 from .structs import _plan_paal_struct
 from .misc import replace
+from .extras import ClassExtraOptions
+from .extras import get_class_extra_options
 
 
 ##
@@ -686,6 +688,14 @@ class _ClassProcessor:
     def params(self) -> _DataclassParams:
         return self._params
 
+    @cached_nullary
+    def class_extra_options(self) -> ClassExtraOptions:
+        return get_class_extra_options(self._cls)
+
+    @cached_nullary
+    def class_struct_options(self) -> ClassStructOptions:
+        return get_class_struct_options(self._cls)
+
     ##
     # Fields
 
@@ -805,10 +815,6 @@ class _ClassProcessor:
 
     ##
     # Process
-
-    @cached_nullary
-    def class_struct_options(self) -> ClassStructOptions:
-        return get_class_struct_options(self._cls)
 
     def _check_params(self) -> None:
         # If we're generating ordering methods, we must be generating the eq methods.
