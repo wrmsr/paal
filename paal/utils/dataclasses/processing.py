@@ -226,6 +226,9 @@ class _FuncBuilder:
                     raise TypeError(error_msg)
 
 
+##
+
+
 class _ClassProcessingContext:
     def __init__(
             self,
@@ -366,6 +369,7 @@ class _AspectProcessor:
     @_dc.dataclass(frozen=True, kw_only=True)
     class _ProcessResult:
         funcs: ta.Sequence[_Func] | None = None
+        extra_slots: ta.Sequence[str] | None = None
 
     def process(self) -> _ProcessResult | None:
         raise NotImplementedError
@@ -916,6 +920,12 @@ class _ClassProcessor:
 
         aps.append(_HashProcessor(ctx))
 
+        aprs = [
+            apr
+            for ap in aps
+            if (apr := ap.process()) is not None
+        ]
+
         if cls.__module__ in sys.modules:
             fn_globals = sys.modules[cls.__module__].__dict__
         else:
@@ -925,10 +935,9 @@ class _ClassProcessor:
 
         func_builder = _FuncBuilder(fn_globals)
 
-        for ap in aps:
-            if (ap_pr := ap.process()) is not None:
-                for ap_fn in (ap_pr.funcs or ()):
-                    func_builder.add_fn(ap_fn)
+        for apr in aprs:
+            for ap_fn in (apr.funcs or ()):
+                func_builder.add_fn(ap_fn)
 
         # Generate the methods and add them to the class.
         func_builder.add_fns_to_class(cls)
@@ -954,9 +963,17 @@ class _ClassProcessor:
 
         if params.slots:
             cso = ctx.class_struct_options()
+
+            slot_fields = dict(ctx.fields_by_name())
+            for apr in aprs:
+                for ap_slot in apr.extra_slots or ():
+                    ap_slot_fld = field()
+                    ap_slot_fld.name = ap_slot
+                    slot_fields[ap_slot] = ap_slot_fld
+
             struct_plan = _plan_paal_struct(
                 ret_cls,
-                ctx.fields_by_name(),
+                slot_fields,
                 no_gc=cso.no_gc or False,
                 unboxed=cso.unboxed,
             )
@@ -976,7 +993,7 @@ class _ClassProcessor:
                     ret_cls,
                     params.frozen,
                     params.weakref_slot,
-                    ctx.fields_by_name(),
+                    slot_fields,
                 )
 
         abc.update_abstractmethods(ret_cls)
