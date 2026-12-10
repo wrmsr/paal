@@ -174,7 +174,8 @@ paal_rt_finish_yield_of(PyThreadState *tstate, PyGenObject *gen, _PyInterpreterF
     reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind = _PyThreadStateImpl::GENERATOR_YIELD;
     FT_ATOMIC_STORE_INT8_RELEASE(
         gen->gi_frame_state,
-        (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED);
+        (bits & PAAL_YIELD_FROM_TAG) ? FRAME_SUSPENDED_YIELD_FROM : FRAME_SUSPENDED
+    );
     return reinterpret_cast<PyObject *>(bits & ~(PAAL_YIELD_TAG | PAAL_YIELD_FROM_TAG));
 }
 
@@ -244,8 +245,11 @@ paal_rt_hot_code_state(PyThreadState *tstate, PyCodeObject *code, PaalRtState **
 // (always inlined: the hook and the direct-call entry each run it on every native call - one call layer less, docs/45)
 __attribute__((always_inline)) static inline PyObject *
 paal_rt_run_native(
-    PyThreadState *tstate, _PyInterpreterFrame *frame, PaalJitEntry entry, PaalCodeState *entry_code_state)
-{
+    PyThreadState *tstate,
+    _PyInterpreterFrame *frame,
+    PaalJitEntry entry,
+    PaalCodeState *entry_code_state
+) {
     // A generator function's own call (docs/61) - or a coroutine's, an async generator's: its frame runs
     // RETURN_GENERATOR - the generator made, the frame copied into it - and returns it. That is the interpreter's;
     // the native code is for the generator's frame, each time it is resumed.
@@ -299,7 +303,12 @@ paal_rt_run_native(
     // Native code evaluates the frame and yields the result (a new reference, or NULL on exception, with
     // frame->stackpointer left at the live operand depth).
     PyObject *result = entry(
-        tstate, frame, entry_code_state, _Py_ThreadId(), paal_frame_bytecode(frame, _PyFrame_GetCode(frame)));
+        tstate,
+        frame,
+        entry_code_state,
+        _Py_ThreadId(),
+        paal_frame_bytecode(frame, _PyFrame_GetCode(frame))
+    );
 
     // The frame has finished running native code: release its Python-depth count before anything else, as ceval's
     // return and unwind paths do (ahead of the teardown, which can run finalizers). On a deopt this is load-bearing

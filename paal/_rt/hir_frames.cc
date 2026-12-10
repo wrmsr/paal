@@ -42,8 +42,12 @@ paal_hir_note_resume(
     uint32_t offset = static_cast<uint32_t>(
         (caller->instr_ptr - paal_frame_bytecode(caller, caller_code)) * sizeof(_Py_CODEUNIT));
     paal_rt_note_deopt(tstate, state, caller_state, caller_code, caller, offset);
-    if (callee_state != nullptr && callee_state != caller_state &&
-            callee_state->code != nullptr && paal_cs_status(callee_state) == PAAL_CODE_READY) {
+    if (
+        callee_state != nullptr &&
+        callee_state != caller_state &&
+        callee_state->code != nullptr &&
+        paal_cs_status(callee_state) == PAAL_CODE_READY
+    ) {
         paal_rt_note_deopt(tstate, state, callee_state, callee_state->code, nullptr, callee_offset);
     }
 }
@@ -63,8 +67,8 @@ paal_hir_push_callee(
     _PyInterpreterFrame *prev,
     PyObject *func,
     _PyStackRef *values,
-    uint64_t shape)
-{
+    uint64_t shape
+) {
     int nlocals = static_cast<int>(shape & 0xFFFF);
     int nstack = static_cast<int>((shape >> 16) & 0xFFFF);
     int offset = static_cast<int>((shape >> 32) & 0xFFFFFF);
@@ -77,8 +81,11 @@ paal_hir_push_callee(
     int extra_idx = nlocals + nstack;
     int pushed_active = 0;
 
-    if (!_Py_MakeRecCheck(tstate) && tstate->py_recursion_remaining > 0 &&
-            _PyThreadState_HasStackSpace(tstate, code->co_framesize)) {
+    if (
+        !_Py_MakeRecCheck(tstate) &&
+        tstate->py_recursion_remaining > 0 &&
+        _PyThreadState_HasStackSpace(tstate, code->co_framesize)
+    ) {
         borrowed = true;
         tstate->py_recursion_remaining--;
         PyObject **saved_top = tstate->datastack_top;
@@ -119,7 +126,15 @@ paal_hir_push_callee(
                 }
                 else if (paal_is_virt_tag(v)) {
                     PyObject *vo = paal_virt_alloc(
-                        tstate, pool, frame, values, extra_idx, v.bits, true, pushed_active);
+                        tstate,
+                        pool,
+                        frame,
+                        values,
+                        extra_idx,
+                        v.bits,
+                        true,
+                        pushed_active
+                    );
                     if (vo == nullptr) {
                         paal_virt_rollback(pool, pushed_active);
                         tstate->datastack_top = saved_top;
@@ -170,7 +185,16 @@ paal_hir_push_callee(
                 argbuf[i] = v;
             }
             else if (paal_is_virt_tag(v)) {
-                PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
+                PyObject *vo = paal_virt_alloc(
+                    tstate,
+                    pool,
+                    nullptr,
+                    values,
+                    extra_idx,
+                    v.bits,
+                    false,
+                    pushed_active
+                );
                 if (vo == nullptr) {
                     for (int j = 0; j < i; j++) {
                         PyStackRef_CLOSE(argbuf[j]);
@@ -208,7 +232,16 @@ paal_hir_push_callee(
                 frame->localsplus[i] = v;
             }
             else if (paal_is_virt_tag(v)) {
-                PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
+                PyObject *vo = paal_virt_alloc(
+                    tstate,
+                    pool,
+                    nullptr,
+                    values,
+                    extra_idx,
+                    v.bits,
+                    false,
+                    pushed_active
+                );
                 if (vo == nullptr) {
                     frame->stackpointer = frame->localsplus + code->co_nlocalsplus;
                     paal_rt_clear_and_pop_frame(tstate, frame);
@@ -231,7 +264,16 @@ paal_hir_push_callee(
             stack[i] = v;
         }
         else if (paal_is_virt_tag(v)) {
-            PyObject *vo = paal_virt_alloc(tstate, pool, frame, values, extra_idx, v.bits, true, pushed_active);
+            PyObject *vo = paal_virt_alloc(
+                tstate,
+                pool,
+                frame,
+                values,
+                extra_idx,
+                v.bits,
+                true,
+                pushed_active
+            );
             if (vo == nullptr) {
                 paal_virt_rollback(pool, pushed_active);
                 tstate->datastack_top = reinterpret_cast<PyObject **>(frame);
@@ -250,7 +292,16 @@ paal_hir_push_callee(
             stack[i] = v;
         }
         else if (paal_is_virt_tag(v)) {
-            PyObject *vo = paal_virt_alloc(tstate, pool, nullptr, values, extra_idx, v.bits, false, pushed_active);
+            PyObject *vo = paal_virt_alloc(
+                tstate,
+                pool,
+                nullptr,
+                values,
+                extra_idx,
+                v.bits,
+                false,
+                pushed_active
+            );
             if (vo == nullptr) {
                 for (int j = borrow_end; j < i; j++) {
                     PyStackRef_XCLOSE(stack[j]);
@@ -303,8 +354,8 @@ paal_hir_leave_callee(
     _PyInterpreterFrame *caller,
     _PyInterpreterFrame *callee,
     uintptr_t entry_breaker,
-    int flags)
-{
+    int flags
+) {
     if ((flags & 2) && caller->frame_obj != nullptr) {
         return 1;
     }
@@ -324,9 +375,11 @@ paal_hir_leave_callee(
         ? paal_tls_virt_pool : nullptr;
     PyObject **chunk_data = tstate->datastack_chunk->data;
     // Fast single-shot pop when all frames in the chain live inside the current datastack chunk (99.999% of calls).
-    bool same_chunk = reinterpret_cast<PyObject **>(outermost) > chunk_data &&
+    bool same_chunk = (
+        reinterpret_cast<PyObject **>(outermost) > chunk_data &&
         reinterpret_cast<PyObject **>(callee) >= reinterpret_cast<PyObject **>(outermost) &&
-        reinterpret_cast<PyObject **>(callee) < tstate->datastack_top;
+        reinterpret_cast<PyObject **>(callee) < tstate->datastack_top
+    );
     if (same_chunk) {
         if (__builtin_expect(tstate->last_profiled_frame != nullptr, 0)) {
             for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
@@ -376,8 +429,8 @@ static constexpr int64_t PAAL_HIR_OFFSET_MASK = PAAL_HIR_DISCARD_RESULT - 1;
 void
 paal_hir_own_pushed(
     _PyInterpreterFrame *caller,
-    _PyInterpreterFrame *callee)
-{
+    _PyInterpreterFrame *callee
+) {
     // Upgrade any borrowed fast-push slots to owned heap-safe stackrefs so JIT drops can be released before running.
     for (_PyInterpreterFrame *f = callee; f != caller; f = f->previous) {
         f->f_funcobj = PyStackRef_MakeHeapSafe(f->f_funcobj);
@@ -417,8 +470,8 @@ paal_hir_finish_pushed(
     PyObject *result,
     int pops,
     const int64_t *next_offsets,
-    int flags)
-{
+    int flags
+) {
     paal_hir_own_pushed(caller, callee);
     int stride = (flags & 2) ? 2 : 1;
     if (result != nullptr) {
@@ -434,8 +487,10 @@ paal_hir_finish_pushed(
         if (result != PAAL_HIR_NO_RESULT) {
             *callee->stackpointer++ = PyStackRef_FromPyObjectSteal(result);
         }
-        if ((flags & 1) &&
-                (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK)) {
+        if (
+            (flags & 1) &&
+            (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK)
+        ) {
             if (_Py_HandlePending(tstate) != 0) {
                 result = nullptr;
             }
@@ -525,8 +580,8 @@ paal_hir_frameless_push_deopt(
     _PyStackRef *vals,
     uint64_t shape,
     int64_t next_offset,
-    _PyStackRef pending_drop)
-{
+    _PyStackRef pending_drop
+) {
     bool is_leaf = ((shape >> 63) & 1) != 0;
     uint64_t push_shape = shape & ~(static_cast<uint64_t>(1) << 63);
     int nlocals = static_cast<int>(push_shape & 0xFFFF);
@@ -552,8 +607,8 @@ paal_hir_frameless_push_deopt(
 PyObject *
 paal_hir_frameless_finish(
     PyThreadState *tstate,
-    _PyInterpreterFrame *caller)
-{
+    _PyInterpreterFrame *caller
+) {
     size_t n_all = paal_tls_frameless_deopt.size();
     size_t leaf_idx = n_all;
     while (leaf_idx > 0) {
@@ -670,8 +725,10 @@ paal_hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_
         tstate->current_frame = frame->previous;
         _PyEval_FrameClearAndPop(tstate, frame);  // (a generator's frame: CPython's own clear_gen_frame)
     }
-    if (result == nullptr ||
-            reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD) {
+    if (
+        result == nullptr ||
+        reinterpret_cast<_PyThreadStateImpl *>(tstate)->generator_return_kind == _PyThreadStateImpl::GENERATOR_YIELD
+    ) {
         return result;
     }
     Py_DECREF(result);
@@ -687,8 +744,8 @@ paal_hir_send_ended(
     PyGenObject *gen,
     PaalCodeState *code_state,
     PyObject *result,
-    PyObject **out)
-{
+    PyObject **out
+) {
     _PyInterpreterFrame *frame = &gen->gi_iframe;
     if (result == PAAL_DEOPT_SENTINEL) {
         result = paal_rt_resume_in_interpreter(tstate, frame, code_state);

@@ -145,10 +145,12 @@ paal_rt_is_deopt_storm(uint64_t delta, uint32_t backoff_shift = 0)
         uint64_t stride = static_cast<uint64_t>(PAAL_DEOPT_STORM) << backoff_shift;
         return (delta % stride) == 0;
     }
-    return (delta % PAAL_DEOPT_STORM == 0) ||
+    return (
+        (delta % PAAL_DEOPT_STORM == 0) ||
         delta == 24 ||
         delta == (PAAL_DEOPT_STORM / 2) ||
-        delta == (PAAL_DEOPT_STORM * 3 / 4);
+        delta == (PAAL_DEOPT_STORM * 3 / 4)
+    );
 }
 
 // Lock-free access to the code-state fields the hook reads (see PaalCodeState in rt.hh).
@@ -202,7 +204,8 @@ paal_rt_enqueue_code_locked(
     PyCodeObject *code,
     bool tier_up,
     PaalRequestOrigin *origin,
-    bool requeue_if_in_flight = false);
+    bool requeue_if_in_flight = false
+);
 
 PaalCompileRequest
 paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr);
@@ -224,7 +227,8 @@ paal_rt_enqueue_claimed(
     bool requeue_if_in_flight = false,
     bool detach_entry = false,
     void *expected_entry = nullptr,
-    bool for_storm = false);
+    bool for_storm = false
+);
 
 void
 paal_rt_note_deopt(
@@ -233,7 +237,8 @@ paal_rt_note_deopt(
     PaalCodeState *code_state,
     PyCodeObject *code,
     _PyInterpreterFrame *frame,
-    uint32_t offset);
+    uint32_t offset
+);
 
 
 // === Single-threaded fast-path head (Python API) ===

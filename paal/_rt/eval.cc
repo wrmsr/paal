@@ -78,9 +78,14 @@ __attribute__((noinline)) PyObject *
 paal_rt_make_generator(PyThreadState *tstate, _PyInterpreterFrame *frame)
 {
     PyCodeObject *code = _PyFrame_GetCode(frame);
-    if (_PyCode_CODE(code)[0].op.code == RETURN_GENERATOR && frame->instr_ptr == _PyFrame_GetBytecode(frame) &&
-            frame->owner == FRAME_OWNED_BY_THREAD && frame->frame_obj == nullptr &&
-            tstate->py_recursion_remaining > 0 && PyStackRef_FunctionCheck(frame->f_funcobj)) {
+    if (
+        _PyCode_CODE(code)[0].op.code == RETURN_GENERATOR &&
+        frame->instr_ptr == _PyFrame_GetBytecode(frame) &&
+        frame->owner == FRAME_OWNED_BY_THREAD &&
+        frame->frame_obj == nullptr &&
+        tstate->py_recursion_remaining > 0 &&
+        PyStackRef_FunctionCheck(frame->f_funcobj)
+    ) {
         frame->previous = tstate->current_frame;
         tstate->current_frame = frame;
         PyGenObject *gen = reinterpret_cast<PyGenObject *>(
@@ -234,8 +239,11 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
             // throwflag means a resume-with-exception (generators/coroutines), which the baseline never compiles;
             // delegate to the interpreter so we never enter native code with a pending throw.
             int status = paal_cs_status(code_state);
-            if (status == PAAL_CODE_READY && throwflag == 0 &&
-                    (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) || !monitored)) {
+            if (
+                status == PAAL_CODE_READY &&
+                throwflag == 0 &&
+                (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) || !monitored)
+            ) {
                 entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
                 if (entry != nullptr) {
                     // Tier-up: a feedback-compiled function that has now run hot is re-queued for a specialized
@@ -243,8 +251,11 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
                     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
                     if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
                         uint64_t calls = paal_cs_bump(&code_state->native_calls);
-                        if (at != 0 && calls >= at &&
-                                _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
+                        if (
+                            at != 0 &&
+                            calls >= at &&
+                            _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)
+                        ) {
                             paal_cs_refresh_fast(code_state);
                             enqueue_tier_up = true;
                         }
@@ -256,8 +267,10 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
             }
             else if (status == PAAL_CODE_COUNTING) {
                 uint64_t n = paal_cs_bump(&code_state->counter);
-                if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
-                        paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+                if (
+                    n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                    paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+                ) {
                     enqueue_first = true;
                 }
             }
@@ -306,8 +319,11 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         monitored = paal_rt_monitoring_active_tstate(tstate, code);
         if (__builtin_expect(!monitored, 1)) {
             PaalJitEntry fast = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->fast_gen_entry));
-            if (__builtin_expect(fast != nullptr && !_Py_atomic_load_int_relaxed(&state->call_stats) &&
-                    _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)) {
+            if (
+                __builtin_expect(fast != nullptr &&
+                !_Py_atomic_load_int_relaxed(&state->call_stats) &&
+                _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) == 0, 1)
+            ) {
                 return paal_rt_run_native(tstate, frame, fast, code_state);
             }
         }
@@ -327,8 +343,10 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
     }
     else if (status == PAAL_CODE_COUNTING) {
         uint64_t n = paal_cs_bump(&code_state->counter);
-        if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
-                paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+        if (
+            n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+            paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+        ) {
             paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
         }
     }
@@ -400,8 +418,13 @@ paal_rt_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ss
 {
     PyThreadState *tstate = _PyThreadState_GET();
     _PyInterpreterFrame *frame = tstate->current_frame;
-    if (nargs < 1 || frame == nullptr || paal_rt_tls_disabled || !PyCode_Check(args[0]) ||
-            reinterpret_cast<PyObject *>(_PyFrame_GetCode(frame)) != args[0]) {
+    if (
+        nargs < 1 ||
+        frame == nullptr ||
+        paal_rt_tls_disabled ||
+        !PyCode_Check(args[0]) ||
+        reinterpret_cast<PyObject *>(_PyFrame_GetCode(frame)) != args[0]
+    ) {
         Py_RETURN_NONE;
     }
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(args[0]);
@@ -428,8 +451,10 @@ paal_rt_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ss
     int status = paal_cs_status(code_state);
     if (status == PAAL_CODE_COUNTING) {
         uint64_t n = paal_cs_bump(&code_state->counter);
-        if (n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
-                paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)) {
+        if (
+            n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+            paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+        ) {
             paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
         }
     }
@@ -441,8 +466,11 @@ paal_rt_hookless_start(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ss
         // never through function->vectorcall, and module/class bodies have no function object at all: disable PY_START
         // so the interpreter stops firing callbacks on every call.
         PyObject *func = PyStackRef_AsPyObjectBorrow(frame->f_funcobj);
-        if ((code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0 ||
-                func == nullptr || !PyFunction_Check(func)) {
+        if (
+            (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0 ||
+            func == nullptr ||
+            !PyFunction_Check(func)
+        ) {
             if (state->monitoring_disable != nullptr) {
                 return Py_NewRef(state->monitoring_disable);
             }
@@ -587,9 +615,14 @@ paal_rt_eval_pushed_frame(PyThreadState *tstate, _PyInterpreterFrame *frame)
         PyCodeObject *code = _PyFrame_GetCode(frame);
         PaalRtState *state = nullptr;
         PaalCodeState *code_state = paal_rt_hot_code_state(tstate, code, &state);
-        if (code_state != nullptr && paal_cs_status(code_state) == PAAL_CODE_READY &&
-                (_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) ||
-                    !paal_rt_monitoring_active_tstate(tstate, code))) {
+        if (
+            code_state != nullptr &&
+            paal_cs_status(code_state) == PAAL_CODE_READY &&
+            (
+                _Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) ||
+                !paal_rt_monitoring_active_tstate(tstate, code)
+            )
+        ) {
             PaalJitEntry entry = reinterpret_cast<PaalJitEntry>(_Py_atomic_load_ptr_acquire(&code_state->entry));
             if (entry != nullptr) {
                 return paal_rt_enter_ready(tstate, frame, state, code, code_state, entry);

@@ -125,7 +125,8 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "internal_api", "cpython-3.15",
         "pinned_python_version", PAAL_PY_VERSION,
         "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX),
-        "tsan", tsan);
+        "tsan", tsan
+    );
 }
 
 
@@ -217,7 +218,8 @@ paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "sign_mask", _PyLong_SIGN_MASK,
         "both_compact_limit", 2 << _PyLong_NON_SIZE_BITS,
         "compact_value_limit", static_cast<Py_ssize_t>(static_cast<Py_ssize_t>(1) << PyLong_SHIFT),
-        "int_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyLong_Type)));
+        "int_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyLong_Type))
+    );
 }
 
 
@@ -232,7 +234,8 @@ paal_rt_get_float_layout(PyObject *module, PyObject *Py_UNUSED(args))
     return Py_BuildValue(
         "{s:n,s:n}",
         "fval_offset", static_cast<Py_ssize_t>(offsetof(PyFloatObject, ob_fval)),
-        "float_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyFloat_Type)));
+        "float_type_addr", static_cast<Py_ssize_t>(reinterpret_cast<uintptr_t>(&PyFloat_Type))
+    );
 }
 
 
@@ -242,8 +245,11 @@ PyObject *
 paal_rt_get_yield_tags(PyObject *Py_UNUSED(module), PyObject *Py_UNUSED(args))
 {
     static_assert(alignof(PyObject) >= 8, "the yield tags are bits 1 and 2 of an object's address");
-    return Py_BuildValue("(KK)", static_cast<unsigned long long>(PAAL_YIELD_TAG),
-                         static_cast<unsigned long long>(PAAL_YIELD_FROM_TAG));
+    return Py_BuildValue(
+        "(KK)",
+         static_cast<unsigned long long>(PAAL_YIELD_TAG),
+         static_cast<unsigned long long>(PAAL_YIELD_FROM_TAG)
+     );
 }
 
 
@@ -285,7 +291,8 @@ paal_rt_get_type_layout(PyObject *module, PyObject *Py_UNUSED(args))
         // Heap-type subclass dict pointer + flags for zero-subclass leaf `isinstance` fast paths.
         "subclasses_offset", static_cast<Py_ssize_t>(offsetof(PyTypeObject, tp_subclasses)),
         "heaptype_flag", static_cast<unsigned long>(Py_TPFLAGS_HEAPTYPE),
-        "basetype_flag", static_cast<unsigned long>(Py_TPFLAGS_BASETYPE));
+        "basetype_flag", static_cast<unsigned long>(Py_TPFLAGS_BASETYPE)
+    );
 }
 
 
@@ -896,7 +903,8 @@ paal_rt_get_rote_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("adaptive_warmup_backoff", ADAPTIVE_WARMUP_BACKOFF);
     PAAL_LAYOUT(
         "longest_backoff",
-        restart_backoff_counter(make_backoff_counter(0, MAX_BACKOFF)).value_and_backoff);
+        restart_backoff_counter(make_backoff_counter(0, MAX_BACKOFF)).value_and_backoff
+    );
     // the code state's recompile fuse (rt.hh): the generated code arms it where it hands a frame to the interpreter
     PAAL_LAYOUT("code_state_native_calls_offset", offsetof(PaalCodeState, native_calls));
     PAAL_LAYOUT("code_state_tier_up_at_offset", offsetof(PaalCodeState, tier_up_at));
@@ -962,8 +970,9 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
         "branchless yield state calculation assumes FRAME_SUSPENDED_YIELD_FROM == FRAME_SUSPENDED + 1");
     static_assert(
         offsetof(_PyInterpreterFrame, return_offset) == offsetof(_PyInterpreterFrame, tlbc_index) + 4 &&
-            offsetof(_PyInterpreterFrame, localsplus) == offsetof(_PyInterpreterFrame, tlbc_index) + 8,
-        "tlbc_index, return_offset, owner and visited are the eight bytes before localsplus");
+        offsetof(_PyInterpreterFrame, localsplus) == offsetof(_PyInterpreterFrame, tlbc_index) + 8,
+        "tlbc_index, return_offset, owner and visited are the eight bytes before localsplus"
+    );
     PAAL_LAYOUT("tstate_datastack_top_offset", offsetof(PyThreadState, datastack_top));
     PAAL_LAYOUT("tstate_datastack_limit_offset", offsetof(PyThreadState, datastack_limit));
     PAAL_LAYOUT("tstate_py_recursion_remaining_offset", offsetof(PyThreadState, py_recursion_remaining));

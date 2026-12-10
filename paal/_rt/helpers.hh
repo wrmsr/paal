@@ -36,7 +36,8 @@ paal_bind_args(
     int npos,
     PyObject *kwnames,
     _PyStackRef *bound,
-    bool *from_default_out);
+    bool *from_default_out
+);
 
 PyObject *
 paal_helpers_call_py(PyThreadState *tstate, _PyInterpreterFrame *caller, _PyStackRef *window, int oparg);

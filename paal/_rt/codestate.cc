@@ -665,8 +665,8 @@ paal_rt_enqueue_code_locked(
     PyCodeObject *code,
     bool tier_up,
     PaalRequestOrigin *origin,
-    bool requeue_if_in_flight)
-{
+    bool requeue_if_in_flight
+) {
     if (!tier_up) {
         int rc = paal_rt_queue_push(&state->compile_queue, code, origin);
         if (rc == 0) {
@@ -696,15 +696,19 @@ paal_rt_enqueue_code_locked(
 PaalCompileRequest
 paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight, bool *was_tier_up)
 {
-    if (state->tier_up_queue.len != 0 &&
-            (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)) {
+    if (
+        state->tier_up_queue.len != 0 &&
+        (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)
+    ) {
         state->tier_up_streak++;
         paal_rt_queue_hottest_to_head(&state->tier_up_queue, state, true);
         PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
         PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
         if (code_state != nullptr) {
             _Py_atomic_store_int_release(
-                &code_state->tier_up_queued, mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE);
+                &code_state->tier_up_queued,
+                mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE
+            );
             if (!mark_in_flight) {
                 paal_cs_restore_detached_locked(code_state);
             }
@@ -765,18 +769,31 @@ paal_rt_enqueue_claimed(
     bool requeue_if_in_flight,
     bool detach_entry,
     void *expected_entry,
-    bool for_storm)
-{
+    bool for_storm
+) {
     PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();
     int rc = 0;
     {
         paal::RuntimeLockGuard guard;
-        if (state->installed &&
-                (expected_entry == nullptr || _Py_atomic_load_ptr_acquire(&code_state->entry) == expected_entry)) {
-            rc = paal_rt_enqueue_code_locked(state, code_state, code, tier_up, &origin, requeue_if_in_flight);
-            if (rc == 0 && tier_up && detach_entry &&
-                    _Py_atomic_load_int_acquire(&code_state->tier_up_queued) != PAAL_TIER_UP_IDLE) {
+        if (
+            state->installed &&
+            (expected_entry == nullptr || _Py_atomic_load_ptr_acquire(&code_state->entry) == expected_entry)
+        ) {
+            rc = paal_rt_enqueue_code_locked(
+                state,
+                code_state,
+                code,
+                tier_up,
+                &origin,
+                requeue_if_in_flight
+            );
+            if (
+                rc == 0 &&
+                tier_up &&
+                detach_entry &&
+                _Py_atomic_load_int_acquire(&code_state->tier_up_queued) != PAAL_TIER_UP_IDLE
+            ) {
                 paal_cs_detach_for_recompile_locked(code_state, for_storm);
             }
         }
@@ -800,8 +817,8 @@ paal_rt_note_deopt(
     PaalCodeState *code_state,
     PyCodeObject *code,
     _PyInterpreterFrame *frame,
-    uint32_t offset)
-{
+    uint32_t offset
+) {
     void *observed_entry = _Py_atomic_load_ptr_acquire(&code_state->entry);
     uint64_t deopts = paal_cs_bump(&code_state->deopts);
     paal_cs_note_deopt_site(code_state, offset);
@@ -867,8 +884,11 @@ paal_rt_note_deopt(
             return;
         }
         paal::RuntimeLockGuard guard;
-        if (state->installed && paal_cs_status(code_state) == PAAL_CODE_READY &&
-                _Py_atomic_load_ptr_acquire(&code_state->entry) == observed_entry) {
+        if (
+            state->installed &&
+            paal_cs_status(code_state) == PAAL_CODE_READY &&
+            _Py_atomic_load_ptr_acquire(&code_state->entry) == observed_entry
+        ) {
             int cur_q = _Py_atomic_load_int_acquire(&code_state->tier_up_queued);
             if (cur_q != PAAL_TIER_UP_IDLE) {
                 paal_cs_detach_for_recompile_locked(code_state, for_storm);
@@ -884,7 +904,17 @@ paal_rt_note_deopt(
         return;
     }
     paal_rt_enqueue_claimed(
-        state, code_state, code, -1, true, frame, false, should_detach, observed_entry, for_storm);
+        state,
+        code_state,
+        code,
+        -1,
+        true,
+        frame,
+        false,
+        should_detach,
+        observed_entry,
+        for_storm
+    );
 }
 
 
