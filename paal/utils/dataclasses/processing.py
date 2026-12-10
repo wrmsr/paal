@@ -233,6 +233,16 @@ class _FuncBuilder:
 ##
 
 
+_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
+
+_SELF_LOCAL = '__dataclass_self__'
+_HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
+_OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
+_RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
+
+_DEFAULT_VALUE_LOCAL_PREFIX = 'dataclass_dflt'
+
+
 class _ClassProcessingContext:
     def __init__(
             self,
@@ -389,7 +399,7 @@ class _InitProcessor(_AspectProcessor):
         # Return the text of the line in the body of __init__ that will initialize this field.
 
         value: str | None
-        default_name = f'__dataclass_dflt_{f.name}__'
+        default_name = f'__{_DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
         fn_locals: dict[str, ta.Any] | None = None
         if f.default_factory is not dc.MISSING:
             if f.init:
@@ -397,7 +407,7 @@ class _InitProcessor(_AspectProcessor):
                 fn_locals = {default_name: f.default_factory}
                 value = (
                     f'{default_name}() '
-                    f'if {f.name} is __dataclass_HAS_DEFAULT_FACTORY__ '
+                    f'if {f.name} is {_HAS_DEFAULT_VALUE_FACTORY_LOCAL} '
                     f'else {f.name}'
                 )
 
@@ -455,7 +465,7 @@ class _InitProcessor(_AspectProcessor):
     @cached_nullary
     def _self_name(self) -> str:
         # The name to use for the "self" param in __init__. Use "self" if possible.
-        return '__dataclass_self__' if 'self' in self._ctx.fields_by_name() else 'self'
+        return _SELF_LOCAL if 'self' in self._ctx.fields_by_name() else 'self'
 
     def _field_assign(
             self,
@@ -467,7 +477,7 @@ class _InitProcessor(_AspectProcessor):
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
         if self._ctx._params.frozen:
-            return f'        __dataclass_builtins_object_setattr__({self._self_name()}, {name!r}, {value})'
+            return f'        {_OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
         return f'        {self._self_name()}.{name} = {value}'
 
     def _init_param(self, f: dc.Field) -> str:
@@ -479,11 +489,11 @@ class _InitProcessor(_AspectProcessor):
 
         elif f.default is not dc.MISSING:
             # There's a default, this will be the name that's used to look it up.
-            default = f'=__dataclass_dflt_{f.name}__'
+            default = f'=__{_DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
 
         elif f.default_factory is not dc.MISSING:
             # There's a factory function. Set a marker.
-            default = '=__dataclass_HAS_DEFAULT_FACTORY__'
+            default = f'={_HAS_DEFAULT_VALUE_FACTORY_LOCAL}'
 
         return f'{f.name}{default}'  # noqa
 
@@ -549,8 +559,8 @@ class _InitProcessor(_AspectProcessor):
         self._check_defaults()
 
         fn_locals: dict[str, ta.Any] = {
-            '__dataclass_HAS_DEFAULT_FACTORY__': _HAS_DEFAULT_FACTORY,
-            '__dataclass_builtins_object_setattr__': object.__setattr__,
+            _HAS_DEFAULT_VALUE_FACTORY_LOCAL: _HAS_DEFAULT_FACTORY,
+            _OBJECT_SETATTR_LOCAL: object.__setattr__,
         }
 
         for fi in self._field_inits():
@@ -651,7 +661,7 @@ class _ReprProcessor(_AspectProcessor):
                 '            ")"',
                 '        )',
             ],
-            decorator='@__dataclasses_recursive_repr()',
+            decorator=f'@{_RECURSIVE_REPR_LOCAL}()',
         )
 
     def process(self) -> _AspectProcessor._ProcessResult:
@@ -660,7 +670,7 @@ class _ReprProcessor(_AspectProcessor):
                 _Func(
                     '__repr__',
                     self._build_src,
-                    locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
+                    locals={_RECURSIVE_REPR_LOCAL: reprlib.recursive_repr},
                 ),
             ],
         )
@@ -761,9 +771,6 @@ class _OrderProcessor(_AspectProcessor):
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
         )
-
-
-_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
 
 
 class _HashProcessor(_AspectProcessor):
