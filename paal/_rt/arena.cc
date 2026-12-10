@@ -11,9 +11,11 @@
 #include "internal/pycore_qsbr.h"
 #include "internal/pycore_runtime_structs.h"
 
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <sys/mman.h>
+#include <thread>
 
 
 uintptr_t g_paal_arena_cage_base = 0;
@@ -438,41 +440,66 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
     struct _qsbr_thread_state *qsbr = current_qsbr(ts);
     PaalArenaSlab *stolen = nullptr;
     PaalArenaSlab *to_release = nullptr;
-    bool polled = false;
 
     PyMutex_Lock(&g_cage_mutex);
-    while (g_global_quarantine_head != nullptr) {
-        PaalArenaSlab *s = g_global_quarantine_head;
-        if (s->qsbr_goal == UINT64_MAX) {
-            // Stamped by a detached thread; assign a real QSBR goal now.
-            s->qsbr_goal = qsbr_advance_goal(ts);
+    if (g_global_quarantine_head != nullptr) {
+        // First pass: stamp every detached-thread UINT64_MAX sentinel with a single QSBR goal, and find the highest
+        // goal not yet reached by rd_seq so a single force_poll covers the entire queue.
+        uint64_t stamped_goal = 0;
+        bool has_stamped = false;
+        uint64_t need_poll_goal = 0;
+        bool need_poll = false;
+        for (PaalArenaSlab *s = g_global_quarantine_head; s != nullptr; s = s->next) {
+            if (s->qsbr_goal == UINT64_MAX) {
+                if (!has_stamped) {
+                    stamped_goal = qsbr_advance_goal(ts);
+                    has_stamped = true;
+                }
+                s->qsbr_goal = stamped_goal;
+            }
+            if (!qsbr_goal_reached_fast(qsbr, s->qsbr_goal)) {
+                if (!need_poll || QSBR_LT(need_poll_goal, s->qsbr_goal)) {
+                    need_poll_goal = s->qsbr_goal;
+                    need_poll = true;
+                }
+            }
         }
-        bool ok = qsbr_goal_reached_fast(qsbr, s->qsbr_goal);
-        if (!ok && force_poll && !polled) {
+
+        if (need_poll && force_poll) {
             // Drop cage lock around QSBR scan to avoid lock-order inversion with shared->mutex.
-            uint64_t goal = s->qsbr_goal;
             PyMutex_Unlock(&g_cage_mutex);
-            polled = true;
-            (void)qsbr_goal_reached_poll(qsbr, goal);
+            (void)qsbr_goal_reached_poll(qsbr, need_poll_goal);
             PyMutex_Lock(&g_cage_mutex);
-            continue;
         }
-        if (!ok) {
-            break;
-        }
-        g_global_quarantine_head = s->next;
-        if (g_global_quarantine_head == nullptr) {
-            g_global_quarantine_tail = nullptr;
-        }
-        --g_global_quarantine_count;
-        s->next = nullptr;
-        s->qsbr_goal = 0;
-        if (want_slab && stolen == nullptr) {
-            stolen = s;
-            ++g_total_slabs_reused;
-        } else {
-            s->next = to_release;
-            to_release = s;
+
+        // Second pass: unlink every slab whose QSBR goal is now satisfied (do not stop on an out-of-order head).
+        PaalArenaSlab *prev = nullptr;
+        PaalArenaSlab *cur = g_global_quarantine_head;
+        while (cur != nullptr) {
+            PaalArenaSlab *nxt = cur->next;
+            if (cur->qsbr_goal != UINT64_MAX && qsbr_goal_reached_fast(qsbr, cur->qsbr_goal)) {
+                if (prev != nullptr) {
+                    prev->next = nxt;
+                } else {
+                    g_global_quarantine_head = nxt;
+                }
+                if (nxt == nullptr) {
+                    g_global_quarantine_tail = prev;
+                }
+                --g_global_quarantine_count;
+                cur->next = nullptr;
+                cur->qsbr_goal = 0;
+                if (want_slab && stolen == nullptr) {
+                    stolen = cur;
+                    ++g_total_slabs_reused;
+                } else {
+                    cur->next = to_release;
+                    to_release = cur;
+                }
+            } else {
+                prev = cur;
+            }
+            cur = nxt;
         }
     }
     PyMutex_Unlock(&g_cage_mutex);
@@ -1261,7 +1288,50 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
     PaalArenaTls *tls = &g_arena_tls;
     drain_foreign_closed(tls);
     drain_tls_quarantine(tls, true);
+
+    // Move any still-unreclaimed TLS quarantine slabs into the global quarantine FIFO so idle/exiting threads never
+    // trap slabs in private TLS quarantine (another thread can drain them as soon as QSBR advances).
+    if (tls->quarantine_head != nullptr) {
+        PyMutex_Lock(&g_cage_mutex);
+        if (g_global_quarantine_tail != nullptr) {
+            g_global_quarantine_tail->next = tls->quarantine_head;
+        } else {
+            g_global_quarantine_head = tls->quarantine_head;
+        }
+        g_global_quarantine_tail = tls->quarantine_tail;
+        g_global_quarantine_count += tls->quarantine_count;
+        PyMutex_Unlock(&g_cage_mutex);
+        tls->quarantine_head = nullptr;
+        tls->quarantine_tail = nullptr;
+        tls->quarantine_count = 0;
+    }
+
     (void)drain_global_quarantine_for_slab(false, true);
+
+    // If any slabs remain in global quarantine or pending in an exiting thread's foreign_closed list (e.g. an exiting
+    // thread's `PyThreadState_DeleteCurrent()` or `~PaalArenaTls()` raced slightly past `t.join()`), detach briefly
+    // and re-poll up to a few times.
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        PyMutex_Lock(&g_cage_mutex);
+        uint32_t gq = g_global_quarantine_count;
+        bool has_fc = false;
+        for (PaalArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
+            if (t->foreign_closed != nullptr) {
+                has_fc = true;
+                break;
+            }
+        }
+        PyMutex_Unlock(&g_cage_mutex);
+        if (gq == 0 && !has_fc) {
+            break;
+        }
+        Py_BEGIN_ALLOW_THREADS
+        std::this_thread::sleep_for(std::chrono::microseconds(250));
+        Py_END_ALLOW_THREADS
+        drain_foreign_closed(tls);
+        drain_tls_quarantine(tls, true);
+        (void)drain_global_quarantine_for_slab(false, true);
+    }
 
     uint64_t released = 0;
     while (tls->ready_head != nullptr) {
@@ -1271,6 +1341,13 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
         --tls->ready_count;
         return_slab_to_cage(s);
         ++released;
+    }
+
+    // Advance this thread's QSBR sequence past every slab goal just retired so exiting threads never block
+    // subsequent callers' arena_reclaim() before pthread teardown completes.
+    struct _qsbr_thread_state *qsbr = current_qsbr(PyThreadState_GetUnchecked());
+    if (qsbr != nullptr) {
+        _Py_qsbr_quiescent_state(qsbr);
     }
     return PyLong_FromUnsignedLongLong(released);
 }

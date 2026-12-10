@@ -525,6 +525,7 @@ class JitRuntime:
             set_text_stage(None)
             if stage is not None:
                 stage.close()
+            _rt.arena_reclaim()
             _rt.set_thread_disabled(False)
 
     def configure(self, *, engine: Engine | None = None) -> None:

@@ -1277,7 +1277,7 @@ def test_arena_alloc_cached_cross_process() -> None:
     """)
 
     runner = textwrap.dedent("""
-        import json, sys
+        import gc, json, sys
         import paal
         from paal import _rt
         from paal.hir.vault import CacheConfig, register_engine
@@ -1305,6 +1305,7 @@ def test_arena_alloc_cached_cross_process() -> None:
             errs = list(eng._cache_errors)
         finally:
             paal.shutdown()
+        gc.collect()
         arena_reclaim()
         print('JSON_RESULT:' + json.dumps({
             'res': res,

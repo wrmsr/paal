@@ -73,6 +73,10 @@ def test_arena_cage_invariants_and_zero_naughty_header_writes() -> None:
     # Helper count invariant stays <= 30 (currently 29).
     assert len(_rt.get_helper_addrs()) <= 30
 
+    gc.collect()
+    arena_reclaim()
+    assert arena_cage_stats()['slabs_in_use'] == 0
+
     st = arena_cage_stats()
     base = st['cage_base']
     size = st['cage_size']
@@ -139,6 +143,10 @@ def test_arena_decorator_and_type_validation() -> None:
 
 
 def test_arena_object_slots_kwargs_weakrefs_and_init_exception_safety() -> None:
+    gc.collect()
+    arena_reclaim()
+    assert arena_cage_stats()['slabs_in_use'] == 0
+
     @dc.dataclass(slots=True)
     @dc.no_gc(True)
     @dc.arena(True)
@@ -180,6 +188,7 @@ def test_arena_object_slots_kwargs_weakrefs_and_init_exception_safety() -> None:
 
 
 def test_arena_escape_past_close_and_slab_reclamation() -> None:
+    gc.collect()
     arena_reclaim()
     assert arena_cage_stats()['slabs_in_use'] == 0
 
@@ -207,6 +216,7 @@ def test_arena_escape_past_close_and_slab_reclamation() -> None:
 
 
 def test_arena_streaming_open_slab_cap_and_oversized_fallback() -> None:
+    gc.collect()
     arena_reclaim()
     assert arena_cage_stats()['slabs_in_use'] == 0
 
@@ -237,6 +247,7 @@ def test_arena_streaming_open_slab_cap_and_oversized_fallback() -> None:
 
 
 def test_arena_multithreaded_cross_thread_escape_and_qsbr_stress() -> None:
+    gc.collect()
     arena_reclaim()
     assert arena_cage_stats()['slabs_in_use'] == 0
 
@@ -261,6 +272,8 @@ def test_arena_multithreaded_cross_thread_escape_and_qsbr_stress() -> None:
                     a.close()
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
+        finally:
+            arena_reclaim()
 
     def consumer() -> None:
         try:
@@ -276,6 +289,8 @@ def test_arena_multithreaded_cross_thread_escape_and_qsbr_stress() -> None:
                 batch.clear()
         except BaseException as exc:  # noqa: BLE001
             errors.append(exc)
+        finally:
+            arena_reclaim()
 
     producers = [threading.Thread(target=producer, args=(k,)) for k in range(3)]
     consumers = [threading.Thread(target=consumer) for _ in range(3)]
@@ -368,6 +383,7 @@ class _FakeArena:
 
 
 def test_arena_hir_jit_inline_bump_splicing_and_exceptions() -> None:
+    gc.collect()
     arena_reclaim()
     assert arena_cage_stats()['slabs_in_use'] == 0
 

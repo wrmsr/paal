@@ -366,10 +366,11 @@ class ScratchRunner:
                 hold = None
                 _SCRATCH_TLS.caches = None
                 if self._stop:
-                    # Drain & disable this scratch thread's CPython freelists and await one QSBR epoch BEFORE exiting
-                    # so CPython's `_mi_heap_destroy_pages()` frees 100% of empty GC pages instead of abandoning them
-                    # as `used=0` zombies when another thread is concurrently attached.
+                    # Flush this scratch thread's arena slabs before QSBR drain, drain & disable CPython freelists and
+                    # await one QSBR epoch, then reclaim any slabs whose QSBR epoch just elapsed before exiting.
+                    _rt.arena_reclaim()
                     _rt.drain_thread_freelists(True, 50)
+                    _rt.arena_reclaim()
                     break
                 fn = self._fn
                 self._fn = None
@@ -400,6 +401,7 @@ class ScratchRunner:
         finally:
             hold = None  # noqa: F841
             self._alive = False
+            _rt.arena_reclaim()
             if self._done_lock.locked():
                 try:
                     self._done_lock.release()
