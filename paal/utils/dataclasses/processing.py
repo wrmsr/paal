@@ -967,7 +967,7 @@ class _ClassProcessor:
         if params.slots:
             cso = ctx.class_struct_options()
 
-            slot_fields = list(ctx.fields_by_name().values())
+            slot_fields = list(ctx.all_fields())
             for apr in aprs:
                 slot_fields.extend(apr.extra_slots or ())
 
