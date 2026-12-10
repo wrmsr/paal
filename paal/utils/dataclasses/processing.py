@@ -233,14 +233,16 @@ class _FuncBuilder:
 ##
 
 
-_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
-
 _SELF_LOCAL = '__dataclass_self__'
-_HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
-_OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
-_RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 
 _DEFAULT_VALUE_LOCAL_PREFIX = 'dataclass_dflt'
+_HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
+
+_OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
+
+_RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
+
+_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
 
 
 class _ClassProcessingContext:
