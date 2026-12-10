@@ -128,20 +128,12 @@ class _FuncBuilder:
 
         self._fns: list[_Func] = []
         self._locals: dict[str, ta.Any] = {}
-        self._overwrite_errors: dict[str, bool | str] = {}
         self._unconditional_adds: dict[str, bool] = {}
         self._method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
 
     def add_fn(self, fn: _Func) -> None:
         if fn.locals is not None:
             self._locals.update(fn.locals)
-
-        # Keep track if this method is allowed to be overwritten if it already exists in the class. The error is
-        # method-specific, so keep it with the name. We'll use this when we generate all of the functions in the
-        # add_fns_to_class call. overwrite_error is either True, in which case we'll raise an error, or it's a string,
-        # in which case we'll raise an error and append this string.
-        if fn.overwrite_error:
-            self._overwrite_errors[fn.name] = fn.overwrite_error
 
         # Should this function always overwrite anything that's already in the class?  The default is to not overwrite a
         # function that already exists.
@@ -241,7 +233,7 @@ class _FuncBuilder:
                 already_exists = _set_new_attribute(cls, fn.name, cfn)
 
                 # See if it's an error to overwrite this particular function.
-                if already_exists and (msg_extra := self._overwrite_errors.get(fn.name)):
+                if already_exists and (msg_extra := fn.overwrite_error):
                     error_msg = f'Cannot overwrite attribute {cfn.__name__} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
