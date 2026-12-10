@@ -119,27 +119,33 @@ class _Func:
 
 
 class _FuncBuilder:
-    def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
+    def __init__(
+            self,
+            globals: dict[str, ta.Any],  # noqa
+            fns: ta.Sequence[_Func],
+    ) -> None:  # noqa
         super().__init__()
 
         self._globals = globals
-
-        self._fns: list[_Func] = []
-
-    def add_fn(self, fn: _Func) -> None:
-        self._fns.append(fn)
+        self._fns = list(fns)
 
     def build_txt(self, fn_locals: dict[str, ta.Any]) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
+        #
         # def __create_fn__():
         #     def __init__(self, x, y):
         #         self.x = x
         #         self.y = y
+        #
         #     @recursive_repr
         #     def __repr__(self):
         #         return f"cls(x={self.x!r},y={self.y!r})"
-        #     return __init__,__repr__
+        #
+        #     return (
+        #         __init__,
+        #         __repr__,
+        #     )
 
         src: list[str] = []
 
@@ -884,6 +890,51 @@ class _ClassProcessor:
                 raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
 
     ##
+    # Slots
+
+    def _rebuild_for_slots(
+            self,
+            cls: type,
+            aprs: ta.Sequence[_AspectProcessor._ProcessResult],
+    ) -> type:
+        ctx = self._ctx
+        params = ctx.params
+
+        cso = ctx.class_struct_options()
+
+        slot_fields = list(ctx.instance_fields())
+        for apr in aprs:
+            slot_fields.extend(apr.extra_slots or ())
+
+        struct_plan = _plan_struct(
+            cls,
+            slot_fields,
+            no_gc=cso.no_gc or False,
+            unboxed=cso.unboxed,
+        )
+
+        if struct_plan is not None:
+            ret_cls = _make_struct_class(
+                cls,
+                slot_fields,
+                struct_plan,
+                is_frozen=params.frozen,
+                weakref_slot=params.weakref_slot,
+                no_gc=cso.no_gc or False,
+                arena=cso.arena or False,
+            )
+
+        else:
+            ret_cls = _add_slots(
+                cls,
+                slot_fields,
+                is_frozen=params.frozen,
+                weakref_slot=params.weakref_slot,
+            )
+
+        return ret_cls
+
+    ##
     # Process
 
     def _process_class(self) -> type:
@@ -936,14 +987,11 @@ class _ClassProcessor:
             # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
             fn_globals = {}
 
-        func_builder = _FuncBuilder(fn_globals)
-
-        for apr in aprs:
-            for ap_fn in (apr.funcs or ()):
-                func_builder.add_fn(ap_fn)
-
         # Generate the methods and add them to the class.
-        func_builder.add_fns_to_class(cls)
+        _FuncBuilder(
+            fn_globals,
+            [*(apr.funcs or ()) for apr in aprs],
+        ).add_fns_to_class(cls)
 
         ##
         # Postprocessing
@@ -965,37 +1013,7 @@ class _ClassProcessor:
         ret_cls = cls
 
         if params.slots:
-            cso = ctx.class_struct_options()
-
-            slot_fields = list(ctx.instance_fields())
-            for apr in aprs:
-                slot_fields.extend(apr.extra_slots or ())
-
-            struct_plan = _plan_struct(
-                ret_cls,
-                slot_fields,
-                no_gc=cso.no_gc or False,
-                unboxed=cso.unboxed,
-            )
-
-            if struct_plan is not None:
-                ret_cls = _make_struct_class(
-                    ret_cls,
-                    slot_fields,
-                    struct_plan,
-                    is_frozen=params.frozen,
-                    weakref_slot=params.weakref_slot,
-                    no_gc=cso.no_gc or False,
-                    arena=cso.arena or False,
-                )
-
-            else:
-                ret_cls = _add_slots(
-                    ret_cls,
-                    slot_fields,
-                    is_frozen=params.frozen,
-                    weakref_slot=params.weakref_slot,
-                )
+            ret_cls = self._rebuild_for_slots(cls, aprs)
 
         abc.update_abstractmethods(ret_cls)
 
