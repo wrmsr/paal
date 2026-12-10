@@ -80,16 +80,17 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     PyObject *monitoring_disable = nullptr;
     long long storm_window_ns = PAAL_DEOPT_WINDOW_DEFAULT_NS;
     if (!PyArg_ParseTupleAndKeywords(
-            args,
-            kwargs,
-            "|KpppOL:install",
-            kwlist,
-            &threshold,
-            &call_stats,
-            &fresh,
-            &hookless,
-            &monitoring_disable,
-            &storm_window_ns)) {
+        args,
+        kwargs,
+        "|KpppOL:install",
+        kwlist,
+        &threshold,
+        &call_stats,
+        &fresh,
+        &hookless,
+        &monitoring_disable,
+        &storm_window_ns
+    )) {
         return nullptr;
     }
     if (threshold == 0) {
@@ -100,8 +101,10 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     _PyFrameEvalFunction current = _PyInterpreterState_GetEvalFrameFunc(interp);
 
     if (_Py_atomic_load_int_acquire(&state->installed)) {
-        if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp ||
-                (!_Py_atomic_load_int_relaxed(&state->hookless) && current != paal_eval_frame)) {
+        if (
+            _Py_atomic_load_ptr_relaxed(&state->interp) != interp ||
+            (!_Py_atomic_load_int_relaxed(&state->hookless) && current != paal_eval_frame)
+        ) {
             PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook state is inconsistent");
             return nullptr;
         }
@@ -258,7 +261,10 @@ paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
     if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp) {
         Py_RETURN_FALSE;
     }
-    if (_Py_atomic_load_int_relaxed(&state->hookless) || _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
+    if (
+        _Py_atomic_load_int_relaxed(&state->hookless) ||
+        _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame
+    ) {
         Py_RETURN_TRUE;
     }
     Py_RETURN_FALSE;
@@ -524,8 +530,10 @@ paal_rt_set_direct_entry(PyObject *module, PyObject *args)
         Py_RETURN_FALSE;
     }
     void *ptr = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
-    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
-            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
+    if (
+        _Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
+        _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr
+    ) {
         code_state->saved_direct = ptr;
     }
     else {
