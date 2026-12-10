@@ -3,6 +3,10 @@
 
 SHELL:=/bin/bash
 
+PYTHON_VERSION:=3.15.3
+
+BOOTSTRAP_PYTHON:=~/.pyenv/versions/${PYTHON_VERSION}t/bin/python
+
 PYTHON:=.venv/bin/python
 
 SRCS:=\
@@ -28,12 +32,17 @@ fgc: fix gen check
 
 .PHONY: venv
 venv:
-	if ! [ -d .venv ] ; then \
-		~/.pyenv/versions/3.15.3t/bin/python -mvenv .venv ; \
+	@if ! [ -d .venv ] ; then \
+		if ! [ -f ${BOOTSTRAP_PYTHON} ] ; then \
+			echo 'boostrap python ${BOOTSTRAP_PYTHON} not found!' >&2 ; \
+			exit 1 ; \
+		fi ; \
+		\
+		${BOOTSTRAP_PYTHON} -mvenv .venv ; \
 		\
 		${MAKE} dep-refresh ; \
 		\
-		@.venv/bin/python3 -m omcore.diag._pycharm.runhack install -e || true ; \
+		${PYTHON} -m omcore.diag._pycharm.runhack install -e || true ; \
 	fi ;
 
 
