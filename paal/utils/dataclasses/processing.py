@@ -79,8 +79,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .extras import get_extra_class_options
-from .extras import ExtraClassOptions
+from .structs import get_class_struct_options
+from .structs import ClassStructOptions
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .structs import _make_struct_class
@@ -807,8 +807,8 @@ class _ClassProcessor:
     # Process
 
     @cached_nullary
-    def extra_class_options(self) -> ExtraClassOptions:
-        return get_extra_class_options(self._cls)
+    def class_struct_options(self) -> ClassStructOptions:
+        return get_class_struct_options(self._cls)
 
     def _check_params(self) -> None:
         # If we're generating ordering methods, we must be generating the eq methods.
@@ -819,14 +819,14 @@ class _ClassProcessor:
         if self._params.weakref_slot and not self._params.slots:
             raise TypeError('weakref_slot is True but slots is False')
 
-        eco = self.extra_class_options()
-        if eco.no_gc and not self._params.slots:
+        cso = self.class_struct_options()
+        if cso.no_gc and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: no_gc requires slots=True')
-        if eco.unboxed in (True, 'auto') and not self._params.slots:
+        if cso.unboxed in (True, 'auto') and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: unboxed requires slots=True')
-        if eco.arena and not self._params.slots:
+        if cso.arena and not self._params.slots:
             raise TypeError(f'{self._cls.__name__}: arena requires slots=True')
-        if eco.arena and not eco.no_gc:
+        if cso.arena and not cso.no_gc:
             raise TypeError(f'{self._cls.__name__}: arena requires no_gc=True')
 
     def _check_frozen(self) -> None:
@@ -917,12 +917,12 @@ class _ClassProcessor:
         ret_cls = self._cls
 
         if self._params.slots:
-            eco = self.extra_class_options()
+            cso = self.class_struct_options()
             struct_plan = _plan_paal_struct(
                 ret_cls,
                 self.fields_by_name(),
-                no_gc=eco.no_gc or False,
-                unboxed=eco.unboxed,
+                no_gc=cso.no_gc or False,
+                unboxed=cso.unboxed,
             )
 
             if struct_plan is not None:
@@ -931,8 +931,8 @@ class _ClassProcessor:
                     self._params.frozen,
                     self._params.weakref_slot,
                     struct_plan,
-                    no_gc=eco.no_gc or False,
-                    arena=eco.arena or False,
+                    no_gc=cso.no_gc or False,
+                    arena=cso.arena or False,
                 )
 
             else:
