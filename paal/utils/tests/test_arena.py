@@ -499,12 +499,13 @@ def test_arena_hir_jit_inline_bump_splicing_and_exceptions() -> None:
             assert make_from_holder(holder, 200, tag_obj) == sum(range(200))
 
         def _expect_raises(exc_cls: type[BaseException], substr: str, fn: ta.Callable[[], object]) -> None:
+            msg: str | None = None
             try:
                 fn()
             except exc_cls as exc:
-                assert substr in str(exc), str(exc)
-            else:
-                raise AssertionError(f'expected {exc_cls.__name__} matching {substr!r}')
+                msg = str(exc)
+            assert msg is not None, f'expected {exc_cls.__name__} matching {substr!r}'
+            assert substr in msg, msg
 
         # 6. Closed-arena RuntimeError from frameless, spliced-callee, and non-frameless HIR functions!
         closed_a = Arena()
