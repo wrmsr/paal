@@ -104,8 +104,8 @@ def field_extra_options(
 
 
 def get_class_extra_options(cls: type) -> ClassExtraOptions:
-    raise NotImplementedError
+    return cls.__dict__.get(_EXTRA_OPTIONS_ATTR, ClassExtraOptions())
 
 
 def get_field_extra_options(cls: type, f: dc.Field) -> FieldExtraOptions:
-    raise NotImplementedError
+    return f.metadata.get(FieldExtraOptions, FieldExtraOptions())

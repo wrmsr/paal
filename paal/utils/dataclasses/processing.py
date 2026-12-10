@@ -369,7 +369,7 @@ class _AspectProcessor:
     @_dc.dataclass(frozen=True, kw_only=True)
     class _ProcessResult:
         funcs: ta.Sequence[_Func] | None = None
-        extra_slots: ta.Sequence[str] | None = None
+        extra_slots: ta.Sequence[tuple[str, ta.Any]] | None = None
 
     def process(self) -> _ProcessResult | None:
         raise NotImplementedError
@@ -759,10 +759,14 @@ class _OrderProcessor(_AspectProcessor):
         )
 
 
+_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
+
+
 class _HashProcessor(_AspectProcessor):
     def process(self) -> _AspectProcessor._ProcessResult | None:
-        cls = self._ctx._cls
-        params = self._ctx._params
+        ctx = self._ctx
+        cls = ctx._cls
+        params = ctx._params
 
         # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then python
         # will automatically set __hash__ to None. This is a heuristic, as it's possible that such a __hash__ == None
@@ -815,6 +819,7 @@ class _HashProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
+            extra_slots=[(_CACHED_HASH_ATTR, int)] if ctx.class_extra_options().cache_hash else None,
         )
 
 
@@ -964,12 +969,14 @@ class _ClassProcessor:
         if params.slots:
             cso = ctx.class_struct_options()
 
+            # FIXME: _add_slots recalcs names anyway lol
             slot_fields = dict(ctx.fields_by_name())
             for apr in aprs:
-                for ap_slot in apr.extra_slots or ():
+                for ap_slot_name, ap_slot_type in apr.extra_slots or ():
                     ap_slot_fld = field()
-                    ap_slot_fld.name = ap_slot
-                    slot_fields[ap_slot] = ap_slot_fld
+                    ap_slot_fld.name = ap_slot_name
+                    ap_slot_fld.type = ap_slot_type
+                    slot_fields[ap_slot_name] = ap_slot_fld
 
             struct_plan = _plan_paal_struct(
                 ret_cls,
