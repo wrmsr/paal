@@ -60,12 +60,16 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _is_kw_only,  # noqa
     _get_type_from_annotation,  # noqa
     _get_field,  # noqa
+
     _set_new_attribute,  # noqa
+
     _hash_set_none,  # noqa
     _hash_add,  # noqa
     _hash_exception,  # noqa
     _hash_action,  # noqa
+
     _auto_docstring,  # noqa
+
     _add_slots,  # noqa
 )
 

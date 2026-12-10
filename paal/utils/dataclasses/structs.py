@@ -4,26 +4,21 @@ Options involving memory layout / allocation, *possibly* later intended for use 
 
 Because this may evolve to be used outside this codebase it's stored on class and fields as an untyped dict.
 """
-import annotationlib
 import builtins
 import dataclasses as dc
-import inspect
 import itertools
 import sys
 import types
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELDS,  # noqa
-
     _get_slots,  # noqa
-    _dataclass_getstate,  # noqa
-    _dataclass_setstate,  # noqa
-    _update_func_cell_for__class__,  # noqa
 )
 
 from .. import check
 from .fields_ import field_modifier
+from .slots import _pre_add_slots
+from .slots import _post_add_slots
 
 
 T = ta.TypeVar('T')
@@ -303,23 +298,18 @@ def _make_struct_class(
         no_gc: bool = False,  # noqa
         arena: bool = False,  # noqa
 ) -> type:
+    (
+        cls_dict,
+        inherited_slots,
+    ) = _pre_add_slots(cls)
+
+    #
+
     from ... import _rt  # noqa: PLC0415
 
-    if '__slots__' in cls.__dict__:
-        raise TypeError(f'{cls.__name__} already specifies __slots__')
-
-    inherited_slots = set(itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])))
     add_weakref = weakref_slot and '__weakref__' not in inherited_slots
 
-    cls_dict = dict(cls.__dict__)
-    for field_name in tuple(f.name for f in dc.fields(cls)):
-        cls_dict.pop(field_name, None)
-    cls_dict.pop('__dict__', None)
-    cls_dict.pop('__weakref__', None)
-    cls_dict.pop('__slots__', None)
-
     module = cls_dict.pop('__module__', None)
-    qualname = cls.__qualname__
     spec_name = f'{module}.{cls.__name__}' if isinstance(module, str) and module else cls.__name__
 
     newcls = _rt.make_struct_type(
@@ -333,51 +323,22 @@ def _make_struct_class(
     )
 
     if module is not None:
-        newcls.__module__ = module
-    if qualname is not None:
-        newcls.__qualname__ = qualname
+        newcls.__module__ = module  # noqa
 
     setattr(newcls, '__slots__', (*plan.own_names, *(('__weakref__',) if add_weakref else ())))
 
     for k, v in cls_dict.items():
         setattr(newcls, k, v)
         if k != '__doc__' and (set_name := getattr(type(v), '__set_name__', None)) is not None:
-            set_name(v, newcls, k)
+            set_name(v, newcls, k)  # noqa
 
-    if is_frozen:
-        if '__getstate__' not in cls_dict:
-            setattr(newcls, '__getstate__', _dataclass_getstate)
-        if '__setstate__' not in cls_dict:
-            setattr(newcls, '__setstate__', _dataclass_setstate)
+    #
 
-    for member in newcls.__dict__.values():
-        if isinstance(member, (classmethod, staticmethod)):
-            member = member.__func__
-        if not isinstance(member, type) and hasattr(member, '__wrapped__'):
-            member = inspect.unwrap(member)
-        if isinstance(member, types.FunctionType):
-            if _update_func_cell_for__class__(member, cls, newcls):
-                break
-        elif isinstance(member, property):
-            if (
-                    _update_func_cell_for__class__(member.fget, cls, newcls) or
-                    _update_func_cell_for__class__(member.fset, cls, newcls) or
-                    _update_func_cell_for__class__(member.fdel, cls, newcls)
-            ):
-                break
-
-    newcls_ann = annotationlib.get_annotations(newcls, format=annotationlib.Format.FORWARDREF)
-    for f in getattr(newcls, _FIELDS).values():
-        try:
-            ann = newcls_ann[f.name]
-        except KeyError:
-            pass
-        else:
-            f.type = ann
-
-    init = getattr(newcls, '__init__', None)
-    if (init_annotate := getattr(init, '__annotate__', None)) is not None:
-        if getattr(init_annotate, '__generated_by_dataclasses__', False):
-            _update_func_cell_for__class__(init_annotate, cls, newcls)
+    _post_add_slots(
+        cls,
+        cls_dict,
+        newcls,
+        is_frozen=is_frozen,
+    )
 
     return newcls
