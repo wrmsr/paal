@@ -15,6 +15,7 @@ import tomllib
 
 import pytest
 
+from .. import __about__
 from .. import _rt
 from .. import pyops
 
@@ -46,6 +47,7 @@ def _source_file(*parts: str) -> str:
 def test_pin_is_the_running_interpreter() -> None:
     version, hexversion = _pin()
     major, minor, micro = map(int, version.split('.'))
+    assert __about__.__python_version__ == (major, minor, micro)
     assert hexversion == (major << 24) | (minor << 16) | (micro << 8) | 0xF0  # python.hh's two macros agree (final)
     assert sys.hexversion == hexversion
     assert sysconfig.get_config_var('Py_GIL_DISABLED') == 1

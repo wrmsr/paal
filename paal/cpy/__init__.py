@@ -1,7 +1,7 @@
 """
 CPython internals, hand-written against paal's IR.
 
-paal targets exactly one CPython (free-threaded 3.15.2, pinned by PAAL_PY_VERSION in _rt/python.hh). That pin is what
+paal targets exactly one CPython (free-threaded 3.15.3, pinned by PAAL_PY_VERSION in _rt/python.hh). That pin is what
 makes this package possible: the generated code can implement CPython's own inline functions and macros - a stackref
 close, a biased-refcount incref, a frame-field update - directly, against the exact layout of the exact build, instead
 of calling an _rt shim that wraps them. Expressed as IR they are visible to paal's passes (which can, e.g., prove a

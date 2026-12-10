@@ -127,29 +127,37 @@ ABC_SGA_ORIGIN_IDX_OFF: int = LL['abc_sga_origin_idx_offset']
 # Inline cache & helper primitives
 
 
+# cpy: Include/object.h:PyType_FastSubclass, Include/object.h:Py_TPFLAGS_TYPE_SUBCLASS
 @mir_inline
 def _is_type_obj(obj: ptr) -> bool_:
     return (PyType(PyObj(obj).ob_type).tp_flags & u64(TPFLAGS_TYPE_SUBCLASS)) != u64(0)
 
 
+# cpy: none (PAAL plain-class cache slot addressing)
 @mir_inline
 def _plain_class_entry(tp: ptr) -> ptr:
     idx: u64 = (u64(tp) * u64(_CACHE_HASH_MUL)) >> u64(PLAIN_CLASS_SHIFT)
     return ptr(PLAIN_CLASS_CACHE_ADDR) + i64(idx) * 16
 
 
+# cpy: Include/cpython/object.h:PyTypeObject, Objects/typeobject.c:type_cache_entry
 @mir_inline
 def _plain_class_cached(tp: ptr) -> bool_:
+    ver: u32 = PyType(tp).tp_version_tag
+    if ver == u32(0):
+        return False
     e: ptr = _plain_class_entry(tp)
-    return atomic_load_ptr_relaxed(e, 0) == tp and atomic_load_u32_relaxed(e, 8) == PyType(tp).tp_version_tag
+    return atomic_load_ptr_relaxed(e, 0) == tp and atomic_load_u32_relaxed(e, 8) == ver
 
 
+# cpy: none (PAAL ABCMeta-subclass cache slot addressing)
 @mir_inline
 def _abc_submeta_entry(mt: ptr) -> ptr:
     idx: u64 = (u64(mt) * u64(_CACHE_HASH_MUL)) >> u64(ABC_SUBMETA_SHIFT)
     return ptr(ABC_SUBMETA_CACHE_ADDR) + i64(idx) * 16
 
 
+# cpy: Include/cpython/object.h:PyTypeObject, Objects/typeobject.c:type_cache_entry
 @mir_inline
 def _abc_submeta_cached(mt: ptr) -> bool_:
     ver: u32 = PyType(mt).tp_version_tag
@@ -159,6 +167,7 @@ def _abc_submeta_cached(mt: ptr) -> bool_:
     return atomic_load_ptr_relaxed(e, 0) == mt and atomic_load_u32_relaxed(e, 8) == ver
 
 
+# cpy: none (PAAL ABC cache key hash)
 @mir_inline
 def _abc_key(tp: ptr, cls: ptr) -> u64:
     tv: u64 = u64(PyType(tp).tp_version_tag)
@@ -168,11 +177,13 @@ def _abc_key(tp: ptr, cls: ptr) -> u64:
     return (tv << u64(32)) | cv
 
 
+# cpy: none (PAAL ABC cache slot indexing)
 @mir_inline
 def _abc_index(key: u64) -> i64:
     return i64((key * u64(_CACHE_HASH_MUL)) >> u64(ABC_SHIFT))
 
 
+# cpy: none (PAAL ABC open-addressed cache probe)
 @mir_inline
 def _abc_lookup(tp: ptr, cls: ptr, counter: ptr) -> i32:
     gen: u64 = atomic_load_u64_acquire(ptr(ABC_GEN_ADDR))
@@ -189,6 +200,7 @@ def _abc_lookup(tp: ptr, cls: ptr, counter: ptr) -> i32:
     return -1
 
 
+# cpy: Include/object.h:_object, Include/cpython/object.h:PyTypeObject, Lib/abc.py:ABCMeta
 @mir_inline
 def _abc_is_fast(cls: ptr) -> bool_:
     meta: ptr = atomic_load_ptr_acquire(ptr(ABC_SGA_STATE_ADDR) + ABC_SGA_META_OFF)
@@ -202,12 +214,14 @@ def _abc_is_fast(cls: ptr) -> bool_:
 # Out-of-line internal helpers
 
 
+# cpy: Objects/typeobject.c:PyUnstable_Type_AssignVersionTag, Objects/typeobject.c:_PyType_LookupRef
+# cpy: Objects/object.c:PyObject_GenericGetAttr
 @mir_fn
 def _ll_plain_class_version(tp: ptr) -> u32:
-    if PyType(tp).tp_getattro != ptr(OBJECT_GENERIC_GETATTR_ADDR) and tp != ptr(TYPE_TYPE_ADDR):
-        return u32(0)
     ver: u32 = PyType(tp).tp_version_tag
     if ver == u32(0):
+        return u32(0)
+    if PyType(tp).tp_getattro != ptr(OBJECT_GENERIC_GETATTR_ADDR) and tp != ptr(TYPE_TYPE_ADDR):
         return u32(0)
     found: ptr = cpy.PyType_LookupRef(tp, ptr(STR_CLASS_ADDR))
     plain: bool_ = found == ptr(OBJECT_CLASS_DESCR_ADDR)
@@ -218,6 +232,7 @@ def _ll_plain_class_version(tp: ptr) -> u32:
     return u32(0)
 
 
+# cpy: Include/cpython/object.h:PyTypeObject, Objects/typeobject.c:object_get_class
 @mir_fn
 def _ll_plain_class_remember(tp: ptr) -> None:
     ver: u32 = stub_call(_ll_plain_class_version, tp)
@@ -227,6 +242,7 @@ def _ll_plain_class_remember(tp: ptr) -> None:
         atomic_store_u32_relaxed(e, 8, ver)
 
 
+# cpy: Objects/typeobject.c:PyUnstable_Type_AssignVersionTag, Objects/typeobject.c:_PyType_LookupRef
 @mir_fn
 def _ll_plain_class_check_and_remember(tp: ptr) -> i32:
     if _plain_class_cached(tp):
@@ -242,6 +258,8 @@ def _ll_plain_class_check_and_remember(tp: ptr) -> i32:
     return 1
 
 
+# cpy: Lib/typing.py:_SpecialGenericAlias, Objects/dictobject.c:_PyObject_TryGetInstanceAttribute
+# cpy: Objects/dictobject.c:PyDict_GetItemRef, Include/internal/pycore_dict.h:PyDictValues
 @mir_fn
 def _ll_sga_unwrap(item: ptr) -> ptr:
     sga: ptr = atomic_load_ptr_acquire(ptr(ABC_SGA_STATE_ADDR) + ABC_SGA_SGA_TYPE_OFF)
@@ -252,7 +270,7 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
     origin_idx: i64 = load_i64(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_ORIGIN_IDX_OFF)
     if origin_idx >= 0:
         values: ptr = item + PyType(sga).tp_basicsize
-        if PyDictValues(values).valid != u8(0):
+        if PyDictValues(values).valid != u8(0) and u64(origin_idx) < u64(PyDictValues(values).capacity):
             slot: ptr = values + DICTVALUES_VALUES_OFF + origin_idx * 8
             origin: ptr = atomic_load_ptr_acquire(slot)
             if origin != NULL:
@@ -264,18 +282,28 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
 
             return NULL
 
-    dict_obj: ptr = NULL
+    dict_slot: ptr = NULL
     if (PyType(sga).tp_flags & u64(TPFLAGS_MANAGED_DICT)) != u64(0):
-        dict_obj = atomic_load_ptr_acquire(item + MANAGED_DICT_OFF)
+        dict_slot = item + MANAGED_DICT_OFF
 
     elif PyType(sga).tp_dictoffset > 0:
-        dict_obj = load_ptr(item, PyType(sga).tp_dictoffset)
+        dict_slot = item + PyType(sga).tp_dictoffset
 
-    if dict_obj == NULL or PyObj(dict_obj).ob_type != ptr(DICT_TYPE_ADDR):
+    if dict_slot == NULL:
+        return NULL
+    dict_raw: ptr = atomic_load_ptr_acquire(dict_slot)
+    if dict_raw == NULL:
+        return NULL
+    dict_obj: ptr = rt.paal_try_incref_compare_strong(dict_slot, dict_raw)
+    if dict_obj == NULL:
+        return NULL
+    if PyObj(dict_obj).ob_type != ptr(DICT_TYPE_ADDR):
+        cpy.Py_DecRef(dict_obj)
         return NULL
     out_slot: ptr = stack_alloc(8)
     store_ptr(out_slot, 0, NULL)
     rc: i32 = cpy.PyDict_GetItemRef(dict_obj, ptr(STR_ORIGIN_ADDR), out_slot)
+    cpy.Py_DecRef(dict_obj)
     orig2: ptr = load_ptr(out_slot, 0)
     if rc <= 0 or orig2 == NULL:
         if cpy.PyErr_Occurred() != NULL:
@@ -291,6 +319,8 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
     return orig2
 
 
+# cpy: Lib/abc.py:ABCMeta, Objects/typeobject.c:PyType_IsSubtype
+# cpy: Objects/typeobject.c:PyUnstable_Type_AssignVersionTag
 @mir_fn
 def _ll_abc_is_or_probe(cls: ptr) -> i32:
     meta: ptr = atomic_load_ptr_acquire(ptr(ABC_SGA_STATE_ADDR) + ABC_SGA_META_OFF)
@@ -322,6 +352,7 @@ def _ll_abc_is_or_probe(cls: ptr) -> i32:
     return 1
 
 
+# cpy: Modules/_abc.c:_abc__abc_instancecheck_impl, Modules/_abc.c:_abc_get_cache_token_impl
 @mir_fn
 def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
     cpy.PyMutex_Lock(ptr(ABC_MUTEX_ADDR))
@@ -350,6 +381,7 @@ def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
     cpy.PyMutex_Unlock(ptr(ABC_MUTEX_ADDR))
 
 
+# cpy: Modules/_abc.c:_abc__abc_instancecheck_impl, Objects/abstract.c:PyObject_IsInstance
 @mir_fn
 def _ll_abc_instance(inst: ptr, cls: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
@@ -386,25 +418,32 @@ def _ll_abc_instance(inst: ptr, cls: ptr) -> i32:
 # Registered runtime stubs
 
 
+# cpy: Objects/typeobject.c:object_get_class, Objects/object.c:PyObject_GenericGetAttr
 @mir_fn
 def paal_load_class(owner: ptr) -> ptr:
     tp: ptr = PyObj(owner).ob_type
-    if _plain_class_cached(tp) or stub_call(_ll_plain_class_check_and_remember, tp) != 0:
+    if _plain_class_cached(tp):
         cpy.Py_IncRef(tp)
         return tp
-
+    cpy.Py_IncRef(tp)
+    if stub_call(_ll_plain_class_check_and_remember, tp) != 0:
+        return tp
+    cpy.Py_DecRef(tp)
     return NULL
 
 
+# cpy: Objects/abstract.c:PyObject_IsInstance, Objects/abstract.c:object_recursive_isinstance
+# cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
 def paal_isinstance(inst: ptr, cls: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
     if PyObj(cls).ob_type == ptr(TUPLE_TYPE_ADDR):
-        plain: bool_ = _plain_class_cached(tp)
         tup = PyTuple(cls)
         n: i64 = tup.ob_size
         i: i64 = 0
         while i < n:
+            tp = PyObj(inst).ob_type
+            plain: bool_ = _plain_class_cached(tp)
             item: ptr = tup.ob_item[i]
             if tp == item:
                 return 1
@@ -447,9 +486,11 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
                 return r_gen
             i += 1
 
-        stub_call(_ll_plain_class_remember, tp)
+        stub_call(_ll_plain_class_remember, PyObj(inst).ob_type)
         return 0
 
+    if tp == cls:
+        return 1
     if stub_call(_ll_abc_is_or_probe, cls) != 0:
         return stub_call(_ll_abc_instance, inst, cls)
     orig: ptr = stub_call(_ll_sga_unwrap, cls)
@@ -470,10 +511,12 @@ def paal_isinstance(inst: ptr, cls: ptr) -> i32:
 
     r: i32 = cpy.PyObject_IsInstance(inst, cls)
     if r == 0 and PyObj(cls).ob_type == ptr(TYPE_TYPE_ADDR):
-        stub_call(_ll_plain_class_remember, tp)
+        stub_call(_ll_plain_class_remember, PyObj(inst).ob_type)
     return r
 
 
+# cpy: Objects/abstract.c:PyObject_IsInstance, Modules/_abc.c:_abc__abc_instancecheck_impl
+# cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
 def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
@@ -486,7 +529,6 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
         items = cls + OBJ.tuple_items_offset
 
     plain_checked: bool_ = False
-    counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
     i: i64 = 0
     while i < n:
         item: ptr = load_ptr(items, i * 8)
@@ -502,7 +544,10 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
                     return -1
                 plain_checked = True
 
-        elif _abc_is_fast(item) and counter != NULL:
+        elif _abc_is_fast(item):
+            counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+            if counter == NULL:
+                return -1
             known_abc: i32 = _abc_lookup(tp, item, counter)
             if known_abc != 0:
                 return known_abc
@@ -515,8 +560,10 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
             if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
                 known_sga = 1 if cpy.PyType_IsSubtype(tp, origin) != 0 else 0
 
-            elif _abc_is_fast(origin) and counter != NULL:
-                known_sga = _abc_lookup(tp, origin, counter)
+            elif _abc_is_fast(origin):
+                counter_s: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+                if counter_s != NULL:
+                    known_sga = _abc_lookup(tp, origin, counter_s)
 
             cpy.Py_DecRef(origin)
             if known_sga != 0:
@@ -527,6 +574,8 @@ def paal_isinstance_remembered(inst: ptr, cls: ptr) -> i32:
     return 0
 
 
+# cpy: Objects/abstract.c:PyObject_IsSubclass, Modules/_abc.c:_abc__abc_subclasscheck_impl
+# cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
 def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
     if not _is_type_obj(derived):
@@ -539,7 +588,6 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
         n = PyTuple(cls).ob_size
         items = cls + OBJ.tuple_items_offset
 
-    counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
     i: i64 = 0
     while i < n:
         item: ptr = load_ptr(items, i * 8)
@@ -547,7 +595,10 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
             if derived == item or cpy.PyType_IsSubtype(derived, item) != 0:
                 return 1
 
-        elif _abc_is_fast(item) and counter != NULL:
+        elif _abc_is_fast(item):
+            counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+            if counter == NULL:
+                return -1
             known_abc: i32 = _abc_lookup(derived, item, counter)
             if known_abc != 0:
                 return known_abc
@@ -560,8 +611,10 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
             if PyObj(origin).ob_type == ptr(TYPE_TYPE_ADDR):
                 known_sga = 1 if (derived == origin or cpy.PyType_IsSubtype(derived, origin) != 0) else 0
 
-            elif _abc_is_fast(origin) and counter != NULL:
-                known_sga = _abc_lookup(derived, origin, counter)
+            elif _abc_is_fast(origin):
+                counter_s: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+                if counter_s != NULL:
+                    known_sga = _abc_lookup(derived, origin, counter_s)
 
             cpy.Py_DecRef(origin)
             if known_sga != 0:
@@ -572,6 +625,8 @@ def paal_issubclass_remembered(derived: ptr, cls: ptr) -> i32:
     return 0
 
 
+# cpy: Objects/abstract.c:PyObject_IsSubclass, Objects/abstract.c:abstract_issubclass
+# cpy: Objects/typeobject.c:PyType_IsSubtype
 @mir_fn
 def paal_issubclass(derived: ptr, cls: ptr) -> i32:
     is_tp: bool_ = _is_type_obj(derived)
@@ -583,35 +638,38 @@ def paal_issubclass(derived: ptr, cls: ptr) -> i32:
             cpy.Py_DecRef(unwrapped)
             return r_t
 
-        counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
-        if counter != NULL and stub_call(_ll_abc_is_or_probe, target) != 0:
-            known: i32 = _abc_lookup(derived, target, counter)
-            if known >= 0:
+        if stub_call(_ll_abc_is_or_probe, target) != 0:
+            counter: ptr = load_ptr(ptr(ABC_SGA_STATE_ADDR), ABC_SGA_COUNTER_OFF)
+            if counter != NULL:
+                known: i32 = _abc_lookup(derived, target, counter)
+                if known >= 0:
+                    if unwrapped != NULL:
+                        cpy.Py_DecRef(unwrapped)
+                    return known
+
+                asked_at: u64 = atomic_load_u64_acquire(counter)
+                key: u64 = _abc_key(derived, target)
+                if key == u64(0):
+                    cpy.PyUnstable_Type_AssignVersionTag(derived)
+                    cpy.PyUnstable_Type_AssignVersionTag(target)
+                    key = _abc_key(derived, target)
+
+                r_sub: i32 = cpy.PyObject_IsSubclass(derived, target)
+                if r_sub >= 0 and key != u64(0) and _abc_key(derived, target) == key:
+                    if stub_call(_ll_plain_class_version, derived) == u32(key >> u64(32)):
+                        stub_call(_ll_abc_remember, key, counter, asked_at, r_sub)
+
                 if unwrapped != NULL:
                     cpy.Py_DecRef(unwrapped)
-                return known
-
-            asked_at: u64 = atomic_load_u64_acquire(counter)
-            key: u64 = _abc_key(derived, target)
-            if key == u64(0):
-                cpy.PyUnstable_Type_AssignVersionTag(derived)
-                cpy.PyUnstable_Type_AssignVersionTag(target)
-                key = _abc_key(derived, target)
-
-            r_sub: i32 = cpy.PyObject_IsSubclass(derived, target)
-            if r_sub >= 0 and key != u64(0) and _abc_key(derived, target) == key:
-                if stub_call(_ll_plain_class_version, derived) == u32(key >> u64(32)):
-                    stub_call(_ll_abc_remember, key, counter, asked_at, r_sub)
-
-            if unwrapped != NULL:
-                cpy.Py_DecRef(unwrapped)
-            return r_sub
+                return r_sub
 
     if unwrapped != NULL:
         cpy.Py_DecRef(unwrapped)
     return cpy.PyObject_IsSubclass(derived, cls)
 
 
+# cpy: Objects/abstract.c:PyObject_IsInstance, Objects/typeobject.c:PyType_IsSubtype
+# cpy: Include/cpython/object.h:PyTypeObject
 @mir_fn
 def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
     """
@@ -624,10 +682,12 @@ def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
     if tv == u32(0):
         cpy.PyUnstable_Type_AssignVersionTag(tp)
         tv = PyType(tp).tp_version_tag
-    cv: u32 = PyType(cls).tp_version_tag
-    if cv == u32(0) and PyObj(cls).ob_type == ptr(TYPE_TYPE_ADDR):
-        cpy.PyUnstable_Type_AssignVersionTag(cls)
+    cv: u32 = u32(0)
+    if PyObj(cls).ob_type == ptr(TYPE_TYPE_ADDR):
         cv = PyType(cls).tp_version_tag
+        if cv == u32(0):
+            cpy.PyUnstable_Type_AssignVersionTag(cls)
+            cv = PyType(cls).tp_version_tag
 
     known: i32 = stub_call(paal_isinstance_remembered, inst, cls)
     if known < 0 or PyObj(cls).ob_type != ptr(TYPE_TYPE_ADDR) or tv == u32(0) or cv == u32(0):
@@ -644,6 +704,8 @@ def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
     return known
 
 
+# cpy: Objects/abstract.c:PyObject_IsInstance, Objects/typeobject.c:PyType_IsSubtype
+# cpy: Include/object.h:_object
 @mir_fn
 def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     tp: ptr = PyObj(inst).ob_type
@@ -675,6 +737,8 @@ def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     return known
 
 
+# cpy: Modules/_abc.c:_abc__abc_instancecheck_impl, Lib/typing.py:_SpecialGenericAlias
+# cpy: Include/cpython/object.h:PyTypeObject
 @mir_fn
 def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32:
     tok0: u64 = atomic_load_u64_acquire(counter) if counter != NULL else u64(0)
@@ -703,6 +767,7 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
     return known
 
 
+# cpy: Objects/typeobject.c:type_name, Include/cpython/object.h:PyTypeObject
 @mir_fn
 def ll_type_name(cls: ptr, qualname: i32) -> ptr:
     if qualname != 0:

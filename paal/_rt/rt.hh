@@ -305,7 +305,7 @@ paal_function_is_plain(PyObject *func)
 }
 
 
-// _PyFrame_PushUnchecked and _PyFrame_Initialize, transcribed (pycore_interpframe.h, 3.15.2; docs/56).
+// _PyFrame_PushUnchecked and _PyFrame_Initialize, transcribed (pycore_interpframe.h, 3.15.3; docs/56).
 static inline _PyInterpreterFrame *
 paal_frame_push(
     PyThreadState *tstate,

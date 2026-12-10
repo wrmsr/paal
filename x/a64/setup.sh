@@ -1,6 +1,6 @@
 #!/bin/bash
 # Creates the whole emulated-aarch64 environment from nothing, in $A64 (env.sh; /tmp/paal-a64 unless set), in
-# about 2-3 minutes: sysroot, cross-built CPython 3.15.2t, the pure-Python test dependencies. Reads the
+# about 2-3 minutes: sysroot, cross-built CPython 3.15.3t, the pure-Python test dependencies. Reads the
 # repository's ref/cpython; writes nothing into the repository.
 set -euo pipefail
 . "$(dirname -- "$0")/env.sh"

@@ -29,8 +29,11 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
+from ..types import atomic_store_i64_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import bool_
 from ..types import call_ptr
@@ -197,6 +200,7 @@ CH_I: int = ord('I')
 # Inline hot-path indexing helpers (emitted straight into caller MIR with zero C calls)
 
 
+# cpy: Objects/unicodeobject.c:unicode_getitem, Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_inline
 def str_item_fast_inline(s: ptr, idx: i64) -> ptr:
     u = PyUnicode(s)
@@ -225,6 +229,7 @@ def str_item_fast_inline(s: ptr, idx: i64) -> ptr:
     return NULL
 
 
+# cpy: Objects/tupleobject.c:tuple_item, Objects/tupleobject.c:tuple_subscript
 @mir_inline
 def tuple_item_inline(tup: ptr, idx: i64) -> ptr:
     t = PyTuple(tup)
@@ -236,6 +241,7 @@ def tuple_item_inline(tup: ptr, idx: i64) -> ptr:
     return t.ob_item[idx]
 
 
+# cpy: Objects/bytesobject.c:bytes_item, Objects/bytesobject.c:bytes_subscript
 @mir_inline
 def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
     b = PyBytes(b_obj)
@@ -247,18 +253,22 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
     return i64(b.ob_sval[idx])
 
 
+# cpy: none (PAAL single-threaded gate; reads PyInterpreterState.threads)
 @mir_inline
 def _st_fast_global() -> bool_:
     st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and load_ptr(INTERP_THREADS_HEAD_ADDR) == st
+    return st != NULL and atomic_load_ptr_relaxed(INTERP_THREADS_HEAD_ADDR) == st
 
 
+# cpy: none (PAAL single-threaded gate; reads PyInterpreterState.threads)
 @mir_inline
 def _st_fast_ts(tstate: ptr) -> bool_:
     st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_subscript_lock_held
+# cpy: Include/cpython/bytearrayobject.h:PyByteArrayObject
 @mir_inline
 def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
     """
@@ -295,6 +305,8 @@ def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
     return val
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_setitem_lock_held
+# cpy: Include/cpython/bytearrayobject.h:PyByteArrayObject
 @mir_inline
 def bytearray_store_inline(ba: ptr, idx: i64, val: i64, tid: u64) -> i32:
     """
@@ -334,6 +346,7 @@ def bytearray_store_inline(ba: ptr, idx: i64, val: i64, tid: u64) -> i32:
     return 1
 
 
+# cpy: Objects/unicodeobject.c:unicode_getitem, Python/bltinmodule.c:builtin_ord
 @mir_inline
 def str_ord_item_inline(s: ptr, idx: i64) -> i64:
     u = PyUnicode(s)
@@ -358,6 +371,7 @@ def str_ord_item_inline(s: ptr, idx: i64) -> i64:
     return i64(load_u32(data, idx * 4))
 
 
+# cpy: Objects/longobject.c:int_from_bytes_impl, Objects/longobject.c:_PyLong_FromByteArray
 @mir_inline
 def bytes_to_int_inline(b_obj: ptr, big_endian: bool_) -> i64:
     n: i64 = PyBytes(b_obj).ob_size
@@ -380,6 +394,7 @@ def bytes_to_int_inline(b_obj: ptr, big_endian: bool_) -> i64:
     return acc
 
 
+# cpy: Objects/longobject.c:_PyLong_FromByteArray, Objects/sliceobject.c:PySlice_AdjustIndices
 @mir_inline
 def bytes_slice_to_int_inline(b_obj: ptr, start: i64, stop: i64, none_mask: i32, big_endian: bool_) -> i64:
     n: i64 = PyBytes(b_obj).ob_size
@@ -424,6 +439,7 @@ def bytes_slice_to_int_inline(b_obj: ptr, start: i64, stop: i64, none_mask: i32,
     return acc
 
 
+# cpy: Objects/listobject.c:_PyList_GetItemRefNoLock, Include/internal/pycore_object.h:_Py_TryIncrefFast
 @mir_inline
 def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> sr:
     """
@@ -460,6 +476,7 @@ def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> sr:
     return sr(STACKREF_NULL)
 
 
+# cpy: Objects/listobject.c:list_ass_item_lock_held, Objects/listobject.c:list_ass_subscript_lock_held
 @mir_inline
 def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) -> ptr:
     l_obj = PyList(lst)
@@ -495,6 +512,7 @@ def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) 
     return old
 
 
+# cpy: Include/internal/pycore_list.h:_PyList_AppendTakeRef
 @mir_inline
 def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
@@ -524,6 +542,7 @@ def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
     return 1
 
 
+# cpy: Objects/listobject.c:list_ass_item_lock_held
 @mir_inline
 def list_store_unique_inline(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
     l_obj = PyList(lst)
@@ -554,6 +573,7 @@ def list_store_unique_inline(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
     return old
 
 
+# cpy: Include/internal/pycore_list.h:_PyList_AppendTakeRef
 @mir_inline
 def list_append_unique_inline(lst: ptr, item: sr, tid: u64) -> i32:
     l_obj = PyList(lst)
@@ -577,6 +597,7 @@ def list_append_unique_inline(lst: ptr, item: sr, tid: u64) -> i32:
 # Compiled immortal stubs: indexing, slicing, bytes, list ops
 
 
+# cpy: Objects/listobject.c:list_get_item_ref, Include/internal/pycore_object.h:_Py_TryIncrefCompare
 @mir_fn
 def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
     l_obj = PyList(lst)
@@ -600,6 +621,7 @@ def ll_list_item(lst: ptr, idx: i64, tid: u64) -> ptr:
     return sr_try_new_compare_strong(slot, obj, tid)
 
 
+# cpy: Objects/unicodeobject.c:unicode_getitem, Objects/unicodeobject.c:unicode_subscript
 @mir_fn
 def paal_str_item(s: ptr, idx: i64) -> ptr:
     u = PyUnicode(s)
@@ -637,6 +659,7 @@ def paal_str_item(s: ptr, idx: i64) -> ptr:
     return made
 
 
+# cpy: Objects/unicodeobject.c:PyUnicode_Substring, Objects/unicodeobject.c:_PyUnicode_BinarySlice
 @mir_fn
 def paal_str_slice(s: ptr, start: i64, stop: i64) -> ptr:
     u = PyUnicode(s)
@@ -686,6 +709,7 @@ def paal_str_slice(s: ptr, start: i64, stop: i64) -> ptr:
     return cpy.PyUnicode_Substring(s, start, stop)
 
 
+# cpy: Objects/bytesobject.c:bytes_subscript, Objects/sliceobject.c:PySlice_AdjustIndices
 @mir_fn
 def paal_bytes_slice(b: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     n: i64 = PyBytes(b).ob_size
@@ -718,6 +742,7 @@ def paal_bytes_slice(b: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     return cpy.PyBytes_FromStringAndSize(b + BYTES_SVAL_OFF + lo, hi - lo)
 
 
+# cpy: Objects/bytesobject.c:bytes_compare_eq
 @mir_fn
 def paal_bytes_eq(a: ptr, b: ptr) -> i32:
     if a == b:
@@ -730,6 +755,7 @@ def paal_bytes_eq(a: ptr, b: ptr) -> i32:
     return 1 if cpy.memcmp(a + BYTES_SVAL_OFF, b + BYTES_SVAL_OFF, u64(n)) == 0 else 0
 
 
+# cpy: Objects/bytesobject.c:_PyBytes_Concat
 @mir_fn
 def paal_bytes_concat(a: ptr, b: ptr) -> ptr:
     na: i64 = PyBytes(a).ob_size
@@ -753,6 +779,7 @@ def paal_bytes_concat(a: ptr, b: ptr) -> ptr:
     return out
 
 
+# cpy: Objects/bytesobject.c:_PyBytes_Concat
 @mir_fn
 def paal_bytes_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
     na: i64 = PyBytes(a).ob_size
@@ -780,6 +807,7 @@ def paal_bytes_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
     return out
 
 
+# cpy: Objects/bytesobject.c:_PyBytes_Concat, Objects/stringlib/join.h:bytes_join_lock_held
 @mir_fn
 def paal_bytes_join_arr(items: ptr, n: i64) -> ptr:
     total: i64 = 0
@@ -819,6 +847,7 @@ def paal_bytes_join_arr(items: ptr, n: i64) -> ptr:
     return out
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_iconcat_lock_held, Objects/bytearrayobject.c:bytearray_iconcat
 @mir_fn
 def paal_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
     nb: i64 = PyBytes(b).ob_size
@@ -850,7 +879,7 @@ def paal_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
 
                     new_sz: i64 = old + nb
                     store_u8(start, new_sz, u8(0))
-                    store_i64(ba, BA_SIZE_OFF, new_sz)
+                    atomic_store_i64_relaxed(ba, BA_SIZE_OFF, new_sz)
                     cpy.PyCriticalSection_End(cs)
                     return 1
 
@@ -863,6 +892,7 @@ def paal_bytearray_iadd_bytes(ba: ptr, b: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_subscript_lock_held, Objects/bytearrayobject.c:bytearray_subscript
 @mir_fn
 def ll_bytearray_item(ba: ptr, idx: i64) -> i64:
     if unlikely(BA_VALID == 0):
@@ -879,6 +909,7 @@ def ll_bytearray_item(ba: ptr, idx: i64) -> i64:
     return out
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_setitem_lock_held, Objects/bytearrayobject.c:bytearray_setitem
 @mir_fn
 def ll_bytearray_store(ba: ptr, idx: i64, val: i64) -> i32:
     if unlikely(u64(val) >= u64(256) or BA_VALID == 0):
@@ -896,6 +927,7 @@ def ll_bytearray_store(ba: ptr, idx: i64, val: i64) -> i32:
     return ok
 
 
+# cpy: Objects/bytearrayobject.c:bytearray_subscript_lock_held, Objects/sliceobject.c:PySlice_AdjustIndices
 @mir_fn
 def ll_bytearray_slice(ba: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     if unlikely(BA_VALID == 0):
@@ -932,6 +964,7 @@ def ll_bytearray_slice(ba: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     return res
 
 
+# cpy: Objects/unicodeobject.c:unicode_repeat
 @mir_fn
 def ll_str_repeat(s: ptr, n: i64) -> ptr:
     if n <= 0:
@@ -960,6 +993,7 @@ def ll_str_repeat(s: ptr, n: i64) -> ptr:
     return res
 
 
+# cpy: Objects/tupleobject.c:tuple_slice, Objects/tupleobject.c:_PyTuple_BinarySlice
 @mir_fn
 def ll_tuple_slice(t: ptr, start: i64, stop: i64, none_mask: i32, tid: u64) -> ptr:
     n: i64 = PyTuple(t).ob_size
@@ -1010,6 +1044,7 @@ def ll_tuple_slice(t: ptr, start: i64, stop: i64, none_mask: i32, tid: u64) -> p
     return out
 
 
+# cpy: Objects/tupleobject.c:_PyTuple_Concat
 @mir_fn
 def ll_tuple_concat(a: ptr, b: ptr, tid: u64) -> ptr:
     na: i64 = PyTuple(a).ob_size
@@ -1055,6 +1090,7 @@ def ll_tuple_concat(a: ptr, b: ptr, tid: u64) -> ptr:
     return out
 
 
+# cpy: Objects/listobject.c:PyList_AsTuple, Objects/tupleobject.c:PyTuple_FromArray
 @mir_fn
 def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
     hdr = PyObj(lst)
@@ -1093,6 +1129,7 @@ def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
     return res
 
 
+# cpy: Objects/tupleobject.c:PyTuple_New, Python/bytecodes.c:BUILD_TUPLE
 @mir_fn
 def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
     cs: ptr = stack_alloc(CS_SIZE)
@@ -1223,6 +1260,7 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
     return out
 
 
+# cpy: Objects/listobject.c:list_slice_lock_held, Objects/listobject.c:_PyList_BinarySlice
 @mir_fn
 def paal_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     cs: ptr = stack_alloc(CS_SIZE)
@@ -1265,6 +1303,7 @@ def paal_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
     return res
 
 
+# cpy: Objects/listobject.c:list_slice_lock_held, Objects/listobject.c:_PyList_BinarySlice
 @mir_fn
 def ll_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32, tstate: ptr, tid: u64) -> ptr:
     st_fast: bool_ = (
@@ -1310,6 +1349,7 @@ def ll_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32, tstate: ptr, 
     return res
 
 
+# cpy: Objects/listobject.c:list_slice_step_lock_held, Objects/listobject.c:list_slice_wrap
 @mir_fn
 def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i32, tstate: ptr, tid: u64) -> ptr:
     if unlikely(step == 0):
@@ -1370,7 +1410,9 @@ def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i3
         cnt = ((lo - hi - 1) // neg_step + 1) if lo > hi else 0
 
     res: ptr = cpy.PyList_New(cnt)
-    if res != NULL and cnt > 0:
+    if unlikely(res == NULL):
+        cpy.PyErr_Clear()
+    elif cnt > 0:
         src: ptr = l_obj.ob_item
         dst: ptr = PyList(res).ob_item
         cur: i64 = lo
@@ -1387,6 +1429,7 @@ def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i3
     return res
 
 
+# cpy: Objects/listobject.c:list_ass_slice_lock_held, Objects/listobject.c:list_ass_slice
 @mir_fn
 def ll_list_store_slice(
         lst: ptr, start: i64, stop: i64, none_mask: i32, val: ptr, tstate: ptr, tid: u64,
@@ -1483,6 +1526,7 @@ def ll_list_store_slice(
     return 1
 
 
+# cpy: Objects/listobject.c:reverse_slice, Objects/listobject.c:list_reverse_impl
 @mir_fn
 def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
     if unlikely(k < 0):
@@ -1527,6 +1571,7 @@ def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/listobject.c:list_repeat_lock_held, Objects/listobject.c:list_repeat
 @mir_fn
 def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
     l_obj = PyList(lst)
@@ -1542,7 +1587,7 @@ def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
     owned: bool_ = (
         l_obj.ob_tid == tid
         and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0
-        and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
         and (
             _st_fast_global()
             or (l_obj.ob_ref_local == u32(1) and l_obj.ob_ref_shared == 0)
@@ -1588,6 +1633,7 @@ def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
     return slow
 
 
+# cpy: Objects/listobject.c:PyList_Extend, Objects/listobject.c:list_extend_fast
 @mir_fn
 def paal_list_extend_seq(lst: ptr, seq: ptr) -> i32:
     tp: ptr = PyObj(seq).ob_type
@@ -1599,6 +1645,7 @@ def paal_list_extend_seq(lst: ptr, seq: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/listobject.c:listiter_next, Objects/listobject.c:list_item_impl
 @mir_fn
 def paal_list_viter_next(lst: ptr, idx: i64) -> ptr:
     if unlikely(idx < 0):
@@ -1615,6 +1662,7 @@ def paal_list_viter_next(lst: ptr, idx: i64) -> ptr:
     return item
 
 
+# cpy: Include/internal/pycore_list.h:_PyList_AppendTakeRef, Objects/listobject.c:_PyList_AppendTakeRefListResize
 @mir_fn
 def ll_list_append_steal(lst: ptr, item: sr, tid: u64) -> i32:
     obj: ptr = sr_as_obj_steal(item, tid)
@@ -1642,15 +1690,14 @@ def ll_list_append_steal(lst: ptr, item: sr, tid: u64) -> i32:
             mutex_unlock(lst)
             return 0
 
-        rc_r: i32 = cpy.PyList_AppendTakeRefListResize(lst, obj)
         mutex_unlock(lst)
-        return rc_r
 
     rc: i32 = cpy.PyList_Append(lst, obj)
     decref(obj, tid)
     return rc
 
 
+# cpy: Objects/listobject.c:list_ass_item_lock_held, Objects/listobject.c:list_ass_item
 @mir_fn
 def paal_store_subscr_list_int(lst: ptr, idx: i64, val: ptr) -> i32:
     if unlikely(not mutex_trylock(lst)):
@@ -1672,6 +1719,7 @@ def paal_store_subscr_list_int(lst: ptr, idx: i64, val: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/listobject.c:list_ass_item_lock_held, Objects/listobject.c:list_ass_item
 @mir_fn
 def ll_store_subscr_list_int_keep(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
     l_obj = PyList(lst)
@@ -1709,6 +1757,7 @@ def ll_store_subscr_list_int_keep(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
     return old
 
 
+# cpy: Python/bytecodes.c:UNPACK_SEQUENCE_LIST
 @mir_fn
 def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
     if unlikely(not mutex_trylock(lst)):
@@ -1731,6 +1780,7 @@ def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
     return 1
 
 
+# cpy: Python/bytecodes.c:UNPACK_SEQUENCE_LIST
 @mir_fn
 def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
@@ -1773,6 +1823,8 @@ def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     return 1
 
 
+# cpy: Objects/abstract.c:PyObject_Size, Objects/memoryobject.c:memory_length
+# cpy: Modules/arraymodule.c:array_length
 @mir_fn
 def paal_fast_len(obj: ptr) -> i64:
     tp: ptr = PyObj(obj).ob_type
@@ -1791,7 +1843,7 @@ def paal_fast_len(obj: ptr) -> i64:
             return load_i64(mv.shape)
 
     if ARR_VALID == 1 and tp == ARRAY_TYPE_ADDR:
-        return load_i64(obj, ARR_SIZE_OFF)
+        return atomic_load_i64_relaxed(obj, ARR_SIZE_OFF)
 
     return -1
 
@@ -1800,6 +1852,7 @@ def paal_fast_len(obj: ptr) -> i64:
 # Compiled immortal stubs: `array.array` buffer-protocol fast paths
 
 
+# cpy: Modules/arraymodule.c:array_item, Modules/arraymodule.c:d_getitem
 @mir_fn
 def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -1822,7 +1875,7 @@ def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
     view = PyBuffer(view_p)
     ok: i32 = 0
     fmt: ptr = view.format
-    if fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
+    if view.ndim == i32(1) and fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
         n: i64 = view.len >> 3
         if idx < 0:
             idx += n
@@ -1835,6 +1888,7 @@ def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
     return ok
 
 
+# cpy: Modules/arraymodule.c:array_ass_item, Modules/arraymodule.c:d_setitem
 @mir_fn
 def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -1857,7 +1911,14 @@ def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
     view = PyBuffer(view_p)
     ok: i32 = 0
     fmt: ptr = view.format
-    if view.readonly == 0 and fmt != NULL and load_u8(fmt, 0) == CH_d and load_u8(fmt, 1) == 0 and view.itemsize == 8:
+    if (
+            view.ndim == i32(1)
+            and view.readonly == 0
+            and fmt != NULL
+            and load_u8(fmt, 0) == CH_d
+            and load_u8(fmt, 1) == 0
+            and view.itemsize == 8
+    ):
         n: i64 = view.len >> 3
         if idx < 0:
             idx += n
@@ -1870,6 +1931,7 @@ def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
     return ok
 
 
+# cpy: Modules/arraymodule.c:array_item
 @mir_fn
 def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -1919,7 +1981,7 @@ def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
     ok: i32 = 0
     fmt: ptr = view.format
     isz: i64 = view.itemsize
-    if fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
+    if view.ndim == i32(1) and fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
         n: i64 = view.len // isz
         if idx < 0:
             idx += n
@@ -1967,6 +2029,7 @@ def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
     return ok
 
 
+# cpy: Modules/arraymodule.c:array_ass_item
 @mir_fn
 def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -2019,7 +2082,7 @@ def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
     ok: i32 = 0
     fmt: ptr = view.format
     isz: i64 = view.itemsize
-    if view.readonly == 0 and fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
+    if view.ndim == i32(1) and view.readonly == 0 and fmt != NULL and load_u8(fmt, 1) == 0 and isz > 0:
         n: i64 = view.len // isz
         if idx < 0:
             idx += n
@@ -2071,6 +2134,7 @@ def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
     return ok
 
 
+# cpy: Modules/arraymodule.c:array_array_append_impl
 @mir_fn
 def ll_array_append_int(arr: ptr, val: i64) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -2112,7 +2176,7 @@ def ll_array_append_int(arr: ptr, val: i64) -> i32:
                     store_f64(buf_f, sz * 8, f64(val))
                     ok_f = 1
                 if ok_f != 0:
-                    store_i64(arr, ARR_SIZE_OFF, sz + 1)
+                    atomic_store_i64_relaxed(arr, ARR_SIZE_OFF, sz + 1)
         mutex_unlock(arr)
         if ok_f != 0:
             return 1
@@ -2133,6 +2197,7 @@ def ll_array_append_int(arr: ptr, val: i64) -> i32:
     return 0
 
 
+# cpy: Modules/arraymodule.c:array_array_pop_impl
 @mir_fn
 def ll_array_pop_int(arr: ptr, out: ptr) -> i32:
     if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
@@ -2168,7 +2233,7 @@ def ll_array_pop_int(arr: ptr, out: ptr) -> i32:
                     matched_f = False
 
                 if matched_f and vf >= -COMPACT_INT_LIMIT and vf < COMPACT_INT_LIMIT:
-                    store_i64(arr, ARR_SIZE_OFF, idx)
+                    atomic_store_i64_relaxed(arr, ARR_SIZE_OFF, idx)
                     store_i64(out, vf)
                     ok_f = 1
         mutex_unlock(arr)
@@ -2177,6 +2242,7 @@ def ll_array_pop_int(arr: ptr, out: ptr) -> i32:
     return 0
 
 
+# cpy: Modules/arraymodule.c:arrayiter_next
 @mir_fn
 def ll_array_viter_next_int(arr: ptr, idx: i64, out: ptr) -> i32:
     # Returns: 1 = item stored to `*out`, 0 = exhausted, -1 = leave to interpreter (unsupported tc / non-s59 / lock).
@@ -2223,6 +2289,7 @@ def ll_array_viter_next_int(arr: ptr, idx: i64, out: ptr) -> i32:
     return -1
 
 
+# cpy: Objects/tupleobject.c:tuple_richcompare, Objects/unicodeobject.c:PyUnicode_Compare
 @mir_inline
 def _elem_order_cmp(a: ptr, b: ptr) -> i32:
     # Returns: -2 = bail/slow, -1 = a < b, 0 = a == b, 1 = a > b, 2 = unordered (NaN).
@@ -2296,6 +2363,7 @@ def _elem_order_cmp(a: ptr, b: ptr) -> i32:
     return -2
 
 
+# cpy: none (pure order-op dispatch helper for tuple_richcompare)
 @mir_inline
 def _apply_order_op(op_code: i32, cmp_res: i32) -> i32:
     # op_code: 0 = lt, 1 = le, 2 = gt, 3 = ge
@@ -2312,6 +2380,7 @@ def _apply_order_op(op_code: i32, cmp_res: i32) -> i32:
     return 1 if cmp_res >= 0 else 0
 
 
+# cpy: Objects/tupleobject.c:tuple_richcompare
 @mir_fn
 def ll_tuple_order_cmp(op_code: i32, a: ptr, b: ptr) -> i32:
     na: i64 = PyTuple(a).ob_size
@@ -2329,6 +2398,7 @@ def ll_tuple_order_cmp(op_code: i32, a: ptr, b: ptr) -> i32:
     return _apply_order_op(op_code, lc)
 
 
+# cpy: Objects/tupleobject.c:tuple_richcompare
 @mir_fn
 def ll_tuple2_vs_tuple_order_cmp(op_code: i32, a0: ptr, a1: ptr, other: ptr, swapped: i32) -> i32:
     nb: i64 = PyTuple(other).ob_size
@@ -2353,6 +2423,7 @@ def ll_tuple2_vs_tuple_order_cmp(op_code: i32, a0: ptr, a1: ptr, other: ptr, swa
     return _apply_order_op(op_code, lc2)
 
 
+# cpy: Objects/tupleobject.c:tuple_richcompare
 @mir_fn
 def ll_tuple2_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, b0: ptr, b1: ptr) -> i32:
     c0: i32 = _elem_order_cmp(a0, b0)
@@ -2362,6 +2433,7 @@ def ll_tuple2_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, b0: ptr, b1: ptr) -
     return _apply_order_op(op_code, c1)
 
 
+# cpy: Objects/tupleobject.c:tuple_richcompare
 @mir_fn
 def ll_tuple3_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, a2: ptr, b0: ptr, b1: ptr, b2: ptr) -> i32:
     c0: i32 = _elem_order_cmp(a0, b0)
@@ -2374,6 +2446,7 @@ def ll_tuple3_pair_order_cmp(op_code: i32, a0: ptr, a1: ptr, a2: ptr, b0: ptr, b
     return _apply_order_op(op_code, c2)
 
 
+# cpy: Modules/_bisectmodule.c:internal_bisect_right, Modules/_bisectmodule.c:internal_bisect_left
 @mir_fn
 def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     # Free-threaded pure binary search for `bisect.bisect_right` / `bisect.bisect_left` on `tuple[int, ...]` or

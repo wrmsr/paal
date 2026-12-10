@@ -41,7 +41,7 @@ class PyVarObj(CStruct):
     ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
     ob_ref_local = Field(OBJ.ob_ref_local_offset, u32, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
-    ob_size = Field(OBJ.var_size_offset, i64)
+    ob_size = Field(OBJ.var_size_offset, i64, atomic='relaxed')
 
 
 class PyType(CStruct):
@@ -116,13 +116,13 @@ class PyList(CStruct):
 
 class PyTupleIter(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
-    it_index = Field(OBJ.tupleiter_index_offset, i64)
+    it_index = Field(OBJ.tupleiter_index_offset, i64, atomic='relaxed')
     it_seq = Field(OBJ.tupleiter_seq_offset, ptr)
 
 
 class PyListIter(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
-    it_index = Field(OBJ.seqiter_index_offset, i64)
+    it_index = Field(OBJ.seqiter_index_offset, i64, atomic='relaxed')
     it_seq = Field(OBJ.seqiter_seq_offset, ptr)
 
 
@@ -145,7 +145,7 @@ class PyDict(CStruct):
     ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
     ma_used = Field(OBJ.dict_used_offset, i64, atomic='relaxed')
-    ma_watcher_tag = Field(LL['dict_watcher_tag_offset'], u64)
+    ma_watcher_tag = Field(LL['dict_watcher_tag_offset'], u64, atomic='relaxed')
     ma_keys = Field(OBJ.dict_keys_offset, ptr)
     ma_values = Field(LL['dict_values_offset'], ptr)
 
@@ -157,7 +157,7 @@ class PyDictKeys(CStruct):
     dk_kind = Field(LL['dictkeys_kind_offset'], u8)
     dk_version = Field(OBJ.dictkeys_version_offset, u32, atomic='relaxed')
     dk_usable = Field(LL['dictkeys_usable_offset'], i64)
-    dk_nentries = Field(LL['dictkeys_nentries_offset'], i64)
+    dk_nentries = Field(LL['dictkeys_nentries_offset'], i64, atomic='relaxed')
     dk_indices = ArrayField(LL['dictkeys_indices_offset'], u8, 1)
 
 
@@ -183,6 +183,7 @@ class PyBuffer(CStruct):
     len = Field(LL['pybuffer_len_offset'], i64)
     itemsize = Field(LL['pybuffer_itemsize_offset'], i64)
     readonly = Field(LL['pybuffer_readonly_offset'], i32)
+    ndim = Field(LL['pybuffer_ndim_offset'], i32)
     format = Field(LL['pybuffer_format_offset'], ptr)
 
 
@@ -217,7 +218,7 @@ class PyFunction(CStruct):
     func_defaults = Field(OBJ.function_defaults_offset, ptr)
     func_closure = Field(OBJ.function_closure_offset, ptr)
     func_builtins = Field(OBJ.function_builtins_offset, ptr)
-    func_qualname = Field(LL['function_qualname_offset'], ptr)
+    func_qualname = Field(LL['function_qualname_offset'], ptr, atomic='relaxed')
     vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr, atomic='relaxed')
 
 

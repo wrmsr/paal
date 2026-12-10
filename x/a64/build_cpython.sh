@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cross-compiles CPython 3.15.2 (free-threaded, shared) for aarch64 glibc Linux with the host clang + lld against
+# Cross-compiles CPython 3.15.3 (free-threaded, shared) for aarch64 glibc Linux with the host clang + lld against
 # $A64/sysroot, installs it into $A64/py, and replaces bin/python3.15t by a shell script that re-enters qemu (there
 # is no binfmt_misc here, and sys.executable has to be something execve() can start).
 set -euo pipefail

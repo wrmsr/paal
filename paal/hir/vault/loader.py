@@ -634,7 +634,7 @@ def _resolve_patch_slot(
         return (id(obj) + slot.addend) | slot.tag_or
 
     if isinstance(slot, FloatBitsSlot):
-        fobj = struct.unpack('<d', slot.bits.to_bytes(8, 'little'))[0]
+        fobj = struct.unpack('<d', (slot.bits & 0xFFFF_FFFF_FFFF_FFFF).to_bytes(8, 'little'))[0]
         extra_pins.append(fobj)
         return id(fobj) + _FLOAT['fval_offset']
 

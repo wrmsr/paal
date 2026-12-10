@@ -72,6 +72,7 @@ from ..types import u32
 from ..types import u64
 from ..types import unlikely
 from .builtins import paal_for_iter_map_filter
+from .runtime import ll_code_local_monitors_active
 from .typechecks import STR_CLASS_ADDR
 from .typechecks import paal_load_class
 
@@ -146,6 +147,7 @@ MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
 CLEAN_IVERS_ADDR: int = ENTRY['clean_ivers_addr']
 
 
+# cpy: Python/ceval_macros.h:check_periodics, Include/internal/pycore_ceval.h:_PY_EVAL_EVENTS_MASK
 @mir_inline
 def _breaker_clean(tstate: ptr) -> bool_:
     return (
@@ -220,11 +222,13 @@ PY_VECTORCALL_ARGUMENTS_OFFSET: int = 1 << 63
 # Inline helpers (frame push, stack space, bytecode lookup, zero-variadic TypeError)
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyFrame_GetCode
 @mir_inline
 def _frame_code(frame: ptr) -> ptr:
     return ptr(PyFrame(frame).f_executable & u64(STACKREF_OBJ_MASK))
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyFrame_GetBytecode
 @mir_inline
 def _frame_bytecode(frame: ptr, code: ptr) -> ptr:
     tidx: i32 = PyFrame(frame).tlbc_index
@@ -234,12 +238,14 @@ def _frame_bytecode(frame: ptr, code: ptr) -> ptr:
     return load_ptr(arr + CODEARRAY_ENTRIES_OFF, i64(tidx) * 8)
 
 
+# cpy: Objects/funcobject.c:_PyFunction_Vectorcall
 @mir_inline
 def _func_is_plain(func: ptr) -> bool_:
     vc: ptr = PyFunction(func).vectorcall
     return vc == ptr(DEFAULT_FUNC_VC_ADDR) or vc == ptr(PAAL_FUNC_VC_ADDR)
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyThreadState_HasStackSpace
 @mir_inline
 def _has_stack_space(tstate: ptr, size: i32) -> bool_:
     top: ptr = load_ptr(tstate, TSTATE_DATASTACK_TOP_OFF)
@@ -249,6 +255,8 @@ def _has_stack_space(tstate: ptr, size: i32) -> bool_:
     return (i64(size) * 8) < i64(lim - top)
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyFrame_Initialize
+# cpy: Include/internal/pycore_interpframe.h:_PyFrame_InitializeTLBC
 @mir_inline
 def _ll_frame_push(
         tstate: ptr,
@@ -303,6 +311,7 @@ def _ll_frame_push(
     return frame
 
 
+# cpy: Python/errors.c:PyErr_SetObject, Objects/unicodeobject.c:_PyUnicode_JoinArray
 @mir_inline
 def _set_type_err_wrap_cstr(pre_addr: ptr, c_name: ptr, suf_addr: ptr) -> None:
     s_name: ptr = cpy.PyUnicode_FromString(c_name)
@@ -324,6 +333,7 @@ def _set_type_err_wrap_cstr(pre_addr: ptr, c_name: ptr, suf_addr: ptr) -> None:
 # Direct & general call stubs
 
 
+# cpy: Python/bytecodes.c:_CALL_NON_PY_GENERAL, Objects/call.c:PyObject_Vectorcall
 @mir_fn
 def paal_call(tstate: ptr, slots: ptr, oparg: i32) -> ptr:
     callable_obj: ptr = sr_as_obj_borrow(load_sr(slots, 0))
@@ -347,6 +357,7 @@ def paal_call(tstate: ptr, slots: ptr, oparg: i32) -> ptr:
     return res
 
 
+# cpy: Objects/genobject.c:_Py_MakeCoro, Python/bytecodes.c:RETURN_GENERATOR
 @mir_fn
 def paal_make_gen1(tstate: ptr, func: ptr, self_obj: ptr, code_state: ptr) -> ptr:
     return call_ptr(
@@ -363,6 +374,7 @@ def paal_make_gen1(tstate: ptr, func: ptr, self_obj: ptr, code_state: ptr) -> pt
     )
 
 
+# cpy: Python/bytecodes.c:_INIT_CALL_PY_EXACT_ARGS, Include/internal/pycore_interpframe.h:_PyFrame_Initialize
 @mir_fn
 def paal_call_known(tstate: ptr, caller: ptr, window: ptr, oparg: i32, code_state: ptr) -> ptr:
     func_sr: sr = load_sr(window, 0)
@@ -406,6 +418,7 @@ def paal_call_known(tstate: ptr, caller: ptr, window: ptr, oparg: i32, code_stat
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
 
+# cpy: Python/ceval.c:initialize_locals, Include/internal/pycore_interpframe.h:_PyFrame_Initialize
 @mir_fn
 def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, code_state: ptr) -> ptr:
     cs = PaalCodeState(code_state)
@@ -447,6 +460,15 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
         )
         if gen != NULL:
             return gen
+        # Re-read defaults after RT_MAKE_GEN_DIRECT_WINDOW_ADDR (could detach / run GC).
+        defaults = PyFunction(func_obj).func_defaults
+        ndefaults = (
+            PyTuple(defaults).ob_size
+            if (defaults != NULL and PyObj(defaults).ob_type == ptr(TUPLE_TYPE_ADDR))
+            else 0
+        )
+        if unlikely(i64(missing) > ndefaults):
+            return rt.paal_call_py(tstate, caller, window, oparg)
 
     if unlikely(not _has_stack_space(tstate, co.co_framesize)):
         return rt.paal_call_py(tstate, caller, window, oparg)
@@ -471,6 +493,7 @@ def paal_call_known_defaults(tstate: ptr, caller: ptr, window: ptr, oparg: i32, 
     return call_ptr(ptr(RT_EVAL_PUSHED_FRAME_KNOWN_ADDR), ptr, (ptr, tstate), (ptr, callee), (ptr, code_state))
 
 
+# cpy: Python/bytecodes.c:_INIT_CALL_PY_EXACT_ARGS, Objects/call.c:PyObject_Vectorcall
 @mir_fn
 def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code_state: ptr) -> ptr:
     cs = PaalCodeState(code_state)
@@ -501,7 +524,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
 
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     framesize: i32 = cs.framesize
-    if likely(_has_stack_space(tstate, framesize)):
+    if likely(_has_stack_space(tstate, framesize) and _func_is_plain(func_obj)):
         func_sr: sr = sr_new(func_obj, tid)
         callee: ptr = _ll_frame_push(tstate, func_sr, code, framesize, cs.nlocalsplus, nparams, caller, tid)
         dst: ptr = callee + FRAME_LOCALSPLUS_OFF
@@ -562,6 +585,7 @@ def paal_call_bound(tstate: ptr, caller: ptr, bound_buf: ptr, nparams: i32, code
     return res
 
 
+# cpy: Python/bytecodes.c:_LOAD_ATTR_PROPERTY_FRAME, Objects/descrobject.c:property_descr_get
 @mir_fn
 def paal_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state: ptr) -> ptr:
     cs = PaalCodeState(code_state)
@@ -589,6 +613,7 @@ def paal_call_getter(tstate: ptr, caller: ptr, slot: ptr, fget: ptr, code_state:
 # Attribute lookup & special-method lookup stubs
 
 
+# cpy: Python/bytecodes.c:_LOAD_ATTR, Objects/object.c:PyObject_GetAttr
 @mir_fn
 def paal_getattr(tstate: ptr, frame: ptr, owner: ptr, oparg: u32) -> ptr:
     code: ptr = _frame_code(frame)
@@ -602,6 +627,7 @@ def paal_getattr(tstate: ptr, frame: ptr, owner: ptr, oparg: u32) -> ptr:
     return res
 
 
+# cpy: Python/bytecodes.c:_LOAD_ATTR_INSTANCE_VALUE, Python/bytecodes.c:_LOAD_ATTR_SLOT
 @mir_fn
 def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: ptr) -> ptr:
     code: ptr = _frame_code(frame)
@@ -659,6 +685,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
     return res
 
 
+# cpy: Python/bytecodes.c:_LOAD_SPECIAL, Python/ceval.c:_Py_SpecialMethods
 @mir_fn
 def paal_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
     entry: ptr = ptr(SPECIAL_METHODS_ADDR) + i64(oparg) * SPECIAL_METHOD_SIZE
@@ -680,7 +707,20 @@ def paal_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
             ):
                 s_suf: ptr = cpy.PyUnicode_FromString(errfmt + 3)
                 if s_suf != NULL:
-                    _set_type_err_wrap_cstr(ptr(ERR_QUOTE_ADDR), PyType(PyObj(owner).ob_type).tp_name, s_suf)
+                    fqn: ptr = cpy.PyType_GetFullyQualifiedName(PyObj(owner).ob_type)
+                    if fqn != NULL:
+                        parts: ptr = stack_alloc(24)
+                        store_ptr(parts, 0, ptr(ERR_QUOTE_ADDR))
+                        store_ptr(parts, 8, fqn)
+                        store_ptr(parts, 16, s_suf)
+                        msg: ptr = cpy.PyUnicode_JoinArray(ptr(EMPTY_STR_ADDR), parts, 3)
+                        cpy.Py_DecRef(fqn)
+                        if msg != NULL:
+                            cpy.PyErr_SetObject(ptr(TYPE_ERROR_ADDR), msg)
+                            cpy.Py_DecRef(msg)
+                    else:
+                        cpy.PyErr_Clear()
+                        _set_type_err_wrap_cstr(ptr(ERR_QUOTE_ADDR), PyType(PyObj(owner).ob_type).tp_name, s_suf)
                     cpy.Py_DecRef(s_suf)
             else:
                 cpy.PyErr_SetString(ptr(TYPE_ERROR_ADDR), errfmt)
@@ -694,6 +734,7 @@ def paal_load_special(tstate: ptr, method_and_self: ptr, oparg: i32) -> i32:
 # Iterator / generator / coroutine stepping & periodic eval-breaker stubs
 
 
+# cpy: Python/bytecodes.c:_FOR_ITER, Python/ceval.c:_PyForIter_VirtualIteratorNext
 @mir_fn
 def paal_for_iter(tstate: ptr, frame: ptr, iter_sr: sr, idx_ptr: ptr) -> ptr:
     if load_u64(idx_ptr, 0) != u64(STACKREF_NULL):
@@ -738,6 +779,7 @@ def paal_for_iter(tstate: ptr, frame: ptr, iter_sr: sr, idx_ptr: ptr) -> ptr:
     return next_o
 
 
+# cpy: Python/bytecodes.c:_SEND, Objects/abstract.c:PyIter_Send, Objects/genobject.c:PyGen_am_send
 @mir_fn
 def paal_send(tstate: ptr, frame: ptr, receiver_sr: sr, idx_ptr: ptr, v: ptr, out: ptr) -> i32:
     if load_u64(idx_ptr, 0) != u64(STACKREF_NULL):
@@ -764,13 +806,16 @@ def paal_send(tstate: ptr, frame: ptr, receiver_sr: sr, idx_ptr: ptr, v: ptr, ou
         )
         if direct != PAAL_GEN_NOT_TAKEN:
             return direct
-        am: ptr = PyType(tp).tp_as_async
-        how: i32 = call_ptr(PyAsyncMethods(am).am_send, i32, (ptr, receiver), (ptr, v), (ptr, out))
-        if how == PYGEN_NEXT:
-            return 0
-        if how == PYGEN_RETURN:
-            return 1
-        return -1
+    am: ptr = PyType(tp).tp_as_async
+    if am != NULL:
+        am_send_fn: ptr = PyAsyncMethods(am).am_send
+        if am_send_fn != NULL:
+            how: i32 = call_ptr(am_send_fn, i32, (ptr, receiver), (ptr, v), (ptr, out))
+            if how == PYGEN_NEXT:
+                return 0
+            if how == PYGEN_RETURN:
+                return 1
+            return -1
 
     res: ptr = NULL
     if v == ptr(NONE_ADDR) and cpy.PyIter_Check(receiver) != 0:
@@ -794,6 +839,7 @@ def paal_send(tstate: ptr, frame: ptr, receiver_sr: sr, idx_ptr: ptr, v: ptr, ou
     return 1 if cpy.PyGen_FetchStopIterationValue(out) == 0 else -1
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyThreadState_UpdateLastProfiledFrame
 @mir_inline
 def _update_last_profiled_frame(tstate: ptr, frame: ptr, previous: ptr) -> None:
     if unlikely(load_ptr(tstate, TSTATE_LAST_PROFILED_FRAME_OFF) == frame):
@@ -805,6 +851,16 @@ def _update_last_profiled_frame(tstate: ptr, frame: ptr, previous: ptr) -> None:
         )
 
 
+# cpy: Python/instrumentation.c:update_instrumentation_data
+@mir_inline
+def _code_has_local_monitors(code: ptr) -> bool_:
+    if unlikely(atomic_load_ptr_acquire(code + CODE_MONITORING_OFF) != NULL):
+        if stub_call(ll_code_local_monitors_active, code) != 0:
+            return True
+    return False
+
+
+# cpy: Objects/codeobject.c:PyUnstable_Code_GetExtra, Include/internal/pycore_instruments.h:_PyCoMonitoringData
 @mir_inline
 def _gen_resolve_native(
         gen: ptr,
@@ -818,16 +874,13 @@ def _gen_resolve_native(
     if unlikely(i64(load_i32(frame, FRAME_TLBC_INDEX_OFF)) != index):
         return False
     code: ptr = ptr(load_u64(frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
-    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
-    if unlikely(mon != NULL):
-        tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
-        if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
-            return False
+    if unlikely(_code_has_local_monitors(code)):
+        return False
 
     extra: ptr = atomic_load_ptr_acquire(code + CODE_EXTRA_OFF)
     if unlikely(extra == NULL or load_i64(extra, CODE_EXTRA_SIZE_OFF) <= extra_idx):
         return False
-    cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + extra_idx * 8)
+    cs: ptr = atomic_load_ptr_acquire(extra + CODE_EXTRA_ENTRIES_OFF + extra_idx * 8)
     if unlikely(cs == NULL):
         return False
     body: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_GEN_OFF)
@@ -844,6 +897,7 @@ def _gen_resolve_native(
     return True
 
 
+# cpy: Python/bytecodes.c:_YIELD_VALUE, Objects/genobject.c:gen_send_ex2
 @mir_inline
 def _yf_unwind_yielded(
         tstate: ptr,
@@ -854,6 +908,10 @@ def _yf_unwind_yielded(
         orig_exc: ptr,
         orig_depth: i32,
 ) -> None:
+    store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
+    store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
+    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth)
+    store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
     i: i64 = k - 1
     while i >= 0:
         gi: ptr = load_ptr(gens, i * 8)
@@ -866,12 +924,8 @@ def _yf_unwind_yielded(
         atomic_store_u8_release(gi + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
         i -= 1
 
-    store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
-    store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
-    store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth)
-    store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
 
-
+# cpy: Python/bytecodes.c:END_SEND, Objects/genobject.c:gen_send_ex2
 @mir_fn
 def _paal_yf_depth1_ended(
         tstate: ptr,
@@ -891,14 +945,14 @@ def _paal_yf_depth1_ended(
     how: i32 = rt.paal_hir_send_ended(tstate, sub, sub_cs, result, out)
     if how == 0:
         _update_last_profiled_frame(tstate, frame0, orig_frame)
-        store_ptr(frame0, FRAME_INSTR_PTR_OFF, resume_ip)
-        store_ptr(frame0, FRAME_PREVIOUS_OFF, NULL)
-        store_ptr(gen0 + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
-        atomic_store_u8_release(gen0 + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
         store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
         store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
         store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF) + 1)
         store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
+        store_ptr(frame0, FRAME_INSTR_PTR_OFF, resume_ip)
+        store_ptr(frame0, FRAME_PREVIOUS_OFF, NULL)
+        store_ptr(gen0 + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
+        atomic_store_u8_release(gen0 + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
         return 0
 
     if how == 1:
@@ -935,15 +989,15 @@ def _paal_yf_depth1_ended(
             )
             if likely(res0 != ptr(DEOPT_SENTINEL) and (u64(res0) & u64(YIELD_TAG)) != u64(0)):
                 _update_last_profiled_frame(tstate, frame0, orig_frame)
+                store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
+                store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
+                store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
                 store_ptr(frame0, FRAME_PREVIOUS_OFF, NULL)
                 store_ptr(gen0 + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
                 if (u64(res0) & u64(YIELD_FROM_TAG)) != u64(0):
                     atomic_store_u8_release(gen0 + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
                 else:
                     atomic_store_u8_release(gen0 + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED))
-                store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
-                store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
-                store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
                 store_ptr(out, 0, ptr(i64(res0) & i64(YIELD_BOTH_MASK)))
                 return 0
             return rt.paal_hir_send_ended(tstate, gen0, cs0, res0, out)
@@ -965,6 +1019,7 @@ def _paal_yf_depth1_ended(
     return 0 if load_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF) == i32(GENERATOR_YIELD) else 1
 
 
+# cpy: Python/bytecodes.c:_SEND_GEN_FRAME, Python/bytecodes.c:_YIELD_VALUE, Objects/genobject.c:gen_send_ex2
 @mir_fn
 def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     """Multi-level (depth >= 2) iterative `yield from` chain-walker for `paal_yf_step`."""
@@ -1140,13 +1195,13 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
             store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, d_after)
             if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
                 _update_last_profiled_frame(tstate, lframe, load_ptr(lframe, FRAME_PREVIOUS_OFF))
+                _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
                 store_ptr(lframe, FRAME_PREVIOUS_OFF, NULL)
                 store_ptr(cur + GEN_EXC_STATE_OFF, EXC_PREVIOUS_ITEM_OFF, NULL)
                 if (u64(result) & u64(YIELD_FROM_TAG)) != u64(0):
                     atomic_store_u8_release(cur + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
                 else:
                     atomic_store_u8_release(cur + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED))
-                _yf_unwind_yielded(tstate, gens, ips, k, orig_frame, orig_exc, orig_depth)
                 store_ptr(out, 0, ptr(i64(result) & i64(YIELD_BOTH_MASK)))
                 return 0
 
@@ -1220,6 +1275,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                 return -1
 
 
+# cpy: Python/bytecodes.c:_SEND_GEN_FRAME, Python/bytecodes.c:_YIELD_VALUE, Objects/genobject.c:gen_send_ex2
 @mir_fn
 def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     """
@@ -1244,6 +1300,12 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
         return 2
 
     frame0: ptr = gen0 + GEN_IFRAME_OFF
+    index: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
+    if unlikely(i64(load_i32(frame0, FRAME_TLBC_INDEX_OFF)) != index):
+        return 2
+    code0: ptr = ptr(load_u64(frame0, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
+    if unlikely(_code_has_local_monitors(code0)):
+        return 2
     resume_ip: ptr = load_ptr(frame0, FRAME_INSTR_PTR_OFF)
     op0: u8 = load_u8(resume_ip, 0)
     op1: u8 = load_u8(resume_ip, 4)
@@ -1274,7 +1336,6 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     if unlikely(sub_st == u8(FRAME_SUSPENDED_YIELD_FROM)):
         return _paal_yf_step_deep(tstate, gen0, out)
 
-    index: i64 = i64(load_i32(tstate, TSTATE_TLBC_INDEX_OFF))
     tmp_cs: ptr = stack_alloc(8)
     tmp_body: ptr = stack_alloc(8)
     tmp_bc: ptr = stack_alloc(8)
@@ -1325,21 +1386,21 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     )
     if likely(result != ptr(DEOPT_SENTINEL) and (u64(result) & u64(YIELD_TAG)) != u64(0)):
         _update_last_profiled_frame(tstate, lframe, frame0)
+        _update_last_profiled_frame(tstate, frame0, orig_frame)
+        store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
+        store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
+        store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth)
+        store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
         store_ptr(lframe, FRAME_PREVIOUS_OFF, NULL)
         store_ptr(lexc, EXC_PREVIOUS_ITEM_OFF, NULL)
         if unlikely((u64(result) & u64(YIELD_FROM_TAG)) != u64(0)):
             atomic_store_u8_release(sub + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
         else:
             atomic_store_u8_release(sub + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED))
-        _update_last_profiled_frame(tstate, frame0, orig_frame)
         store_ptr(frame0, FRAME_INSTR_PTR_OFF, resume_ip)
         store_ptr(frame0, FRAME_PREVIOUS_OFF, NULL)
         store_ptr(exc0, EXC_PREVIOUS_ITEM_OFF, NULL)
         atomic_store_u8_release(gen0 + GEN_FRAME_STATE_OFF, u8(FRAME_SUSPENDED_YIELD_FROM))
-        store_ptr(tstate, TSTATE_CURRENT_FRAME_OFF, orig_frame)
-        store_ptr(tstate, TSTATE_EXC_INFO_OFF, orig_exc)
-        store_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF, orig_depth)
-        store_i32(tstate, TSTATE_GENERATOR_RETURN_KIND_OFF, i32(GENERATOR_YIELD))
         store_ptr(out, 0, ptr(i64(result) & i64(YIELD_BOTH_MASK)))
         return 0
 
@@ -1347,6 +1408,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     return _paal_yf_depth1_ended(tstate, gen0, resume_ip, sub_cs, result, out)
 
 
+# cpy: Objects/genobject.c:gen_iternext, Objects/genobject.c:gen_send_ex2, Python/bytecodes.c:_YIELD_VALUE
 @mir_fn
 def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
     """Fast native generator step for builtin iterators (`sum`/`list`/`min`/`max`/`any`/`all`/`map`/`filter`)."""
@@ -1444,9 +1506,13 @@ def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
         return NULL
     tp: ptr = PyObj(gen).ob_type
     iternext: ptr = load_ptr(tp, TYPE_ITERNEXT_OFF)
-    return call_ptr(iternext, ptr, (ptr, gen))
+    nxt: ptr = call_ptr(iternext, ptr, (ptr, gen))
+    if nxt == NULL and cpy.PyErr_Occurred() != NULL and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != 0:
+        cpy.PyErr_Clear()
+    return nxt
 
 
+# cpy: Objects/genobject.c:gen_send_ex2, Python/bltinmodule.c:builtin_sum_impl
 @mir_fn
 def paal_gen_sum_int(
         tstate: ptr,
@@ -1479,6 +1545,7 @@ def paal_gen_sum_int(
     gbody: ptr = load_ptr(tmp_body, 0) if has_native else NULL
     gbc: ptr = load_ptr(tmp_bc, 0) if has_native else NULL
     gframe: ptr = gen + GEN_IFRAME_OFF
+    gcode: ptr = ptr(load_u64(gframe, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
     gexc: ptr = gen + GEN_EXC_STATE_OFF
     yf_out: ptr = stack_alloc(8)
 
@@ -1489,6 +1556,7 @@ def paal_gen_sum_int(
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if unlikely(
                     not has_native
+                    or _code_has_local_monitors(gcode)
                     or atomic_load_ptr_acquire(gcs + CODE_STATE_FAST_GEN_OFF) != gbody
                     or not _breaker_clean(tstate)
                     or orig_depth <= 0,
@@ -1586,6 +1654,7 @@ def paal_gen_sum_int(
         return item
 
 
+# cpy: Python/ceval_macros.h:check_periodics, Python/ceval_gil.c:_Py_HandlePending
 @mir_fn
 def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     qsbr: ptr = load_ptr(tstate, TSTATE_QSBR_OFF)
@@ -1600,6 +1669,7 @@ def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     return 2 if wants != 0 else 1
 
 
+# cpy: Python/ceval_macros.h:check_periodics, Python/ceval_gil.c:_Py_HandlePending
 @mir_fn
 def paal_check_periodic_no_python(tstate: ptr, frame: ptr) -> i64:
     """Advance QSBR and hand over (`2`) if any pending event or local monitoring is set, never running Python."""
@@ -1614,6 +1684,7 @@ def paal_check_periodic_no_python(tstate: ptr, frame: ptr) -> i64:
     return 2 if wants != 0 else 1
 
 
+# cpy: Python/ceval_macros.h:check_periodics, Python/ceval_gil.c:_Py_HandlePending
 @mir_fn
 def paal_check_pending(tstate: ptr) -> i64:
     """CPython 3.15 `check_periodics_at_end` + monitoring handoff for post-call `CheckBreaker`."""

@@ -441,7 +441,7 @@ def _materialize_ll_part(part: CachedStubPart, helpers: SymbolTable, arch: str) 
         elif isinstance(s, FloatBitsSlot):
             from ...llpy.compiler import _pin_float  # noqa: PLC0415
 
-            fval = struct.unpack('<d', s.bits.to_bytes(8, 'little'))[0]
+            fval = struct.unpack('<d', (s.bits & 0xFFFF_FFFF_FFFF_FFFF).to_bytes(8, 'little'))[0]
             pt_words.append(_pin_float(fval) & 0xFFFF_FFFF_FFFF_FFFF)
 
         elif isinstance(s, CStrSlot):

@@ -42,7 +42,8 @@ check.state(LONG_SHIFT == 30, 'paal.llpy.lib.ints expects 30-bit PyLong digits')
 
 LONG_NON_SIZE_BITS: int = LL['long_non_size_bits']
 LONG_SIGN_MASK: int = LONG['sign_mask']
-LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
+LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
+LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG_BOTH_COMPACT_LIMIT // 2)
 NAN_F64: float = float('nan')
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
@@ -80,6 +81,7 @@ SMALL_INT_POS: int = OBJ.small_int_pos_count
 SMALL_INT_SPAN: int = SMALL_INT_NEG + SMALL_INT_POS
 
 
+# cpy: Objects/longobject.c:PyLong_FromLongLong, Include/internal/pycore_long.h:_PyLong_SMALL_INTS
 @mir_inline
 def box_i64_fast(v: i64) -> ptr:
     if u64(v + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
@@ -90,6 +92,7 @@ def box_i64_fast(v: i64) -> ptr:
     return out
 
 
+# cpy: Objects/longobject.c:PyLong_FromUnsignedLongLong, Include/internal/pycore_long.h:_PyLong_SMALL_INTS
 @mir_inline
 def box_u64_fast(u: u64) -> ptr:
     if u < u64(SMALL_INT_POS):
@@ -104,6 +107,7 @@ def box_u64_fast(u: u64) -> ptr:
 # Inline bit-manipulation & PyLong decoding primitives
 
 
+# cpy: Include/internal/pycore_bitutils.h:_Py_bit_length
 @mir_inline
 def u32_bit_length(x: u32) -> i64:
     if x == 0:
@@ -130,6 +134,7 @@ def u32_bit_length(x: u32) -> i64:
     return n
 
 
+# cpy: Include/internal/pycore_bitutils.h:_Py_bit_length
 @mir_inline
 def u64_bit_length(u: u64) -> i64:
     if u == 0:
@@ -160,6 +165,7 @@ def u64_bit_length(u: u64) -> i64:
     return n
 
 
+# cpy: Include/internal/pycore_bitutils.h:_Py_popcount32
 @mir_inline
 def u32_popcount(x: u32) -> i64:
     x = x - ((x >> 1) & 0x55555555)
@@ -168,6 +174,7 @@ def u32_popcount(x: u32) -> i64:
     return i64((x * 0x01010101) >> 24)
 
 
+# cpy: Include/internal/pycore_bitutils.h:_Py_popcount32
 @mir_inline
 def u64_popcount(u: u64) -> i64:
     u = u - ((u >> 1) & 0x5555555555555555)
@@ -176,18 +183,21 @@ def u64_popcount(u: u64) -> i64:
     return i64((u * 0x0101010101010101) >> 56)
 
 
+# cpy: Objects/longobject.c:int_bit_length_impl, Include/internal/pycore_bitutils.h:_Py_bit_length
 @mir_inline
 def i64_bit_length(v: i64) -> i64:
     u: u64 = u64(-v) if v < 0 else u64(v)
     return u64_bit_length(u)
 
 
+# cpy: Objects/longobject.c:int_bit_count_impl, Include/internal/pycore_bitutils.h:_Py_popcount32
 @mir_inline
 def i64_bit_count(v: i64) -> i64:
     u: u64 = u64(-v) if v < 0 else u64(v)
     return u64_popcount(u)
 
 
+# cpy: Objects/longobject.c:PyLong_AsLongLong, Include/cpython/longintrepr.h:_PyLongValue
 @mir_inline
 def try_int64(obj: ptr, out: ptr) -> bool_:
     v = PyLong(obj)
@@ -222,6 +232,7 @@ def try_int64(obj: ptr, out: ptr) -> bool_:
     return False
 
 
+# cpy: Objects/longobject.c:PyLong_AsUnsignedLongLong, Include/cpython/longintrepr.h:_PyLongValue
 @mir_inline
 def try_uint64(obj: ptr, out: ptr) -> bool_:
     v = PyLong(obj)
@@ -250,6 +261,7 @@ def try_uint64(obj: ptr, out: ptr) -> bool_:
     return False
 
 
+# cpy: Objects/longobject.c:long_bitwise, Include/cpython/longintrepr.h:_PyLongValue
 @mir_inline
 def try_neg_u64_mask(obj: ptr, out: ptr) -> bool_:
     """
@@ -285,6 +297,7 @@ def try_neg_u64_mask(obj: ptr, out: ptr) -> bool_:
     return False
 
 
+# cpy: Include/object.h:_object, Include/cpython/object.h:PyTypeObject, Objects/longobject.c:long_richcompare
 @mir_inline
 def is_plain_int_cmp_obj(x: ptr) -> bool_:
     tp: ptr = PyObj(x).ob_type
@@ -298,6 +311,8 @@ def is_plain_int_cmp_obj(x: ptr) -> bool_:
 # Compiled immortal stubs
 
 
+# cpy: Objects/abstract.c:_PyNumber_Index, Objects/longobject.c:long_long
+# cpy: Include/cpython/object.h:PyNumberMethods
 @mir_fn
 def paal_is_plain_int_index(tp: ptr) -> i32:
     if tp == INT_TYPE_ADDR:
@@ -311,6 +326,7 @@ def paal_is_plain_int_index(tp: ptr) -> i32:
     return 0
 
 
+# cpy: Objects/longobject.c:int_bit_length_impl
 @mir_fn
 def paal_int_bit_length(a: ptr) -> i64:
     tp: ptr = PyObj(a).ob_type
@@ -327,6 +343,7 @@ def paal_int_bit_length(a: ptr) -> i64:
     return bits
 
 
+# cpy: Objects/longobject.c:int_bit_count_impl
 @mir_fn
 def paal_int_bit_count(a: ptr) -> i64:
     tp: ptr = PyObj(a).ob_type
@@ -345,6 +362,7 @@ def paal_int_bit_count(a: ptr) -> i64:
     return cnt
 
 
+# cpy: Objects/longobject.c:long_neg, Objects/longobject.c:long_abs, Objects/longobject.c:long_invert
 @mir_fn
 def paal_int_unary(kind: i32, a: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR):
@@ -380,6 +398,7 @@ def paal_int_unary(kind: i32, a: ptr) -> ptr:
     return res
 
 
+# cpy: Objects/longobject.c:long_richcompare, Objects/object.c:PyObject_RichCompare
 @mir_fn
 def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
     if unlikely(not is_plain_int_cmp_obj(a) or not is_plain_int_cmp_obj(b)):
@@ -434,6 +453,8 @@ def paal_int_cmp(op: i32, a: ptr, b: ptr) -> i32:
     return ans
 
 
+# cpy: Objects/longobject.c:long_add, Objects/longobject.c:long_sub, Objects/longobject.c:long_mul
+# cpy: Objects/longobject.c:long_div, Objects/longobject.c:long_mod, Objects/longobject.c:long_true_divide
 @mir_fn
 def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
@@ -521,6 +542,8 @@ def paal_int_arith(kind: i32, a: ptr, b: ptr) -> ptr:
     return slow
 
 
+# cpy: Objects/longobject.c:long_and, Objects/longobject.c:long_or, Objects/longobject.c:long_xor
+# cpy: Objects/longobject.c:long_lshift_method, Objects/longobject.c:long_rshift
 @mir_fn
 def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
     if unlikely(PyObj(a).ob_type != INT_TYPE_ADDR or PyObj(b).ob_type != INT_TYPE_ADDR):
@@ -635,12 +658,18 @@ def paal_int_bitop(kind: i32, a: ptr, b: ptr) -> ptr:
     return slow
 
 
+# cpy: Include/cpython/longintrepr.h:_PyLongValue, Include/internal/pycore_long.h:_PyLong_DigitCount
 @mir_fn
 def ll_unbox_int_wide(obj: ptr) -> i64:
     """Cold 2-digit PyLong unbox for `UnboxInt`; returns `INT64_MIN` if outside `[-2**59, 2**59 - 1]`."""
 
     v = PyLong(obj)
     tag: u64 = v.lv_tag
+    if unlikely(tag < u64(LONG_BOTH_COMPACT_LIMIT)):
+        if tag < u64(1 << LONG_NON_SIZE_BITS):
+            return 0
+        mag1: i64 = i64(v.ob_digit[0])
+        return -mag1 if (tag & LONG_SIGN_MASK) != u64(0) else mag1
     if tag >= u64(LONG_THREE_DIGIT_LIMIT):
         return INT64_MIN
     mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
@@ -651,12 +680,18 @@ def ll_unbox_int_wide(obj: ptr) -> i64:
     return val
 
 
+# cpy: Include/cpython/longintrepr.h:_PyLongValue, Include/cpython/floatobject.h:PyFloatObject
 @mir_fn
 def ll_unbox_number_wide(obj: ptr) -> f64:
     """Cold 2-digit PyLong -> f64 unbox for `UnboxNumber`; returns `NaN` if `|x| > 2**53`."""
 
     v = PyLong(obj)
     tag: u64 = v.lv_tag
+    if unlikely(tag < u64(LONG_BOTH_COMPACT_LIMIT)):
+        if tag < u64(1 << LONG_NON_SIZE_BITS):
+            return 0.0
+        mag1: i64 = i64(v.ob_digit[0])
+        return f64(-mag1 if (tag & LONG_SIGN_MASK) != u64(0) else mag1)
     if tag >= u64(LONG_THREE_DIGIT_LIMIT):
         return NAN_F64
     mag: i64 = (i64(v.ob_digit[1]) << 30) | i64(v.ob_digit[0])
@@ -666,12 +701,15 @@ def ll_unbox_number_wide(obj: ptr) -> f64:
     return f64(sign * mag)
 
 
+# cpy: none (PAAL signed 59-bit overflow-checked i64 multiply helper)
 @mir_fn
 def ll_mul_s59_checked(a: i64, b: i64) -> i64:
     """Cold checked `a * b` for 59-bit `IntBinary(mul)`; returns `INT64_MIN` on overflow."""
 
     if b == 0:
         return 0
+    if unlikely(a == INT64_MIN and b == -1):
+        return INT64_MIN
     res: i64 = a * b
     if res // b != a:
         return INT64_MIN

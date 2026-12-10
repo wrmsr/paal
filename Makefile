@@ -29,7 +29,7 @@ fgc: fix gen check
 .PHONY: venv
 venv:
 	if ! [ -d .venv ] ; then \
-		~/.pyenv/versions/3.15.2t/bin/python -mvenv .venv ; \
+		~/.pyenv/versions/3.15.3t/bin/python -mvenv .venv ; \
 		\
 		${MAKE} dep-refresh ; \
 		\

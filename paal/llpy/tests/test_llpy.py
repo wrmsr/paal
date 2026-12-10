@@ -2,6 +2,8 @@
 import array
 import ctypes
 import math
+import operator
+import typing as ta
 import weakref
 
 import pytest
@@ -749,7 +751,6 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
 
     import collections  # noqa: PLC0415
     import types  # noqa: PLC0415
-    import typing as ta  # noqa: PLC0415
 
     from ...cpy.pipeline import legalize  # noqa: PLC0415
     from ...mir.builder import FunctionBuilder  # noqa: PLC0415
@@ -968,3 +969,252 @@ def test_mutex_ops_reject_binop_and_use_single_offset() -> None:
         lhs, rhs = adds[addr]
         assert rhs == Const(ob_mutex_off)
         assert lhs not in adds  # direct param + ob_mutex_offset, never double-offsetted
+
+
+def test_llpy_lib_cpy_annotations() -> None:
+    """
+    Every `@mir_fn` / `@mir_inline` in `paal/llpy/lib/*.py` must carry `# cpy: <relpath>:<symbol>` (or `# cpy: none
+    (...)`) annotations directly above its decorator, and when `ref/cpython` is checked out every cited file and
+    symbol must exist in it.
+    """
+
+    import ast  # noqa: PLC0415
+    import pathlib  # noqa: PLC0415
+    import re  # noqa: PLC0415
+
+    lib_dir = pathlib.Path(__file__).resolve().parent.parent / 'lib'
+    cpy_root = pathlib.Path(__file__).resolve().parents[3] / 'ref' / 'cpython'
+    ref_re = re.compile(r'^([A-Za-z0-9_./-]+\.[chpy]+):([A-Za-z0-9_]+)$')
+    file_cache: dict[str, str] = {}
+
+    lib_files = sorted(p for p in lib_dir.glob('*.py') if p.name != '__init__.py')
+    assert len(lib_files) >= 8
+
+    total = 0
+    for path in lib_files:
+        src = path.read_text(encoding='utf-8')
+        lines = src.splitlines()
+        tree = ast.parse(src, str(path))
+        for node in tree.body:
+            if not isinstance(node, ast.FunctionDef) or not node.decorator_list:
+                continue
+            dec_names = [
+                d.id for d in node.decorator_list if isinstance(d, ast.Name)
+            ] + [
+                d.func.id for d in node.decorator_list if isinstance(d, ast.Call) and isinstance(d.func, ast.Name)
+            ]
+            if not any(dn in ('mir_fn', 'mir_inline') for dn in dec_names):
+                continue
+
+            total += 1
+            top = min(d.lineno for d in node.decorator_list) - 1
+            ann: list[str] = []
+            idx = top - 1
+            while idx >= 0 and lines[idx].lstrip().startswith('# cpy:'):
+                ann.append(lines[idx].strip())
+                idx -= 1
+            ann.reverse()
+            assert ann, f'{path.name}:{node.lineno} {node.name} is missing `# cpy:` annotation above its decorator'
+
+            for al in ann:
+                assert al.startswith('# cpy: '), (path.name, node.name, al)
+                body = al[len('# cpy: '):]
+                if body.startswith('none ('):
+                    assert body.endswith(')'), (path.name, node.name, al)
+                    continue
+                for part in body.split(','):
+                    ref = part.strip()
+                    m = ref_re.match(ref)
+                    assert m, f'malformed `# cpy:` ref in {path.name}:{node.name}: {ref!r}'
+                    if cpy_root.is_dir():
+                        rel, sym = m.group(1), m.group(2)
+                        cpath = cpy_root / rel
+                        assert cpath.is_file(), f'{path.name}:{node.name} references missing CPython file {rel!r}'
+                        if rel not in file_cache:
+                            file_cache[rel] = cpath.read_text(encoding='utf-8', errors='replace')
+                        assert sym in file_cache[rel], f'{path.name}:{node.name} symbol {sym!r} not found in {rel}'
+
+    assert total >= 400
+
+
+def test_llpy_3153_audit_regressions() -> None:
+    """Permanent regressions for CPython 3.15.3 `paal/llpy/lib` audit findings."""
+
+    import abc  # noqa: PLC0415
+    import math  # noqa: PLC0415
+
+    from ...hir.testing import hir_session  # noqa: PLC0415
+
+    # 1. `ll_unbox_int_wide` / `ll_unbox_number_wide` on 0/1-digit ints and `ll_mul_s59_checked(INT64_MIN, -1)`
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+    unbox_w = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(
+        check.not_none(reg.resolve_addr('ll_unbox_int_wide', syms)),
+    )
+    unbox_nw = ctypes.PYFUNCTYPE(ctypes.c_double, ctypes.py_object)(
+        check.not_none(reg.resolve_addr('ll_unbox_number_wide', syms)),
+    )
+    mul_s59 = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(
+        check.not_none(reg.resolve_addr('ll_mul_s59_checked', syms)),
+    )
+    int64_min = -(1 << 63)
+    for x in (0, 1, -1, 42, -42, (1 << 30) - 1, -(1 << 30) + 1):
+        assert unbox_w(x) == x
+        assert unbox_nw(x) == float(x)
+    assert mul_s59(int64_min, -1) == int64_min
+
+    # 2. `paal_isinstance` exact-type short-circuit before ABC `__subclasshook__`
+    class _WeirdABC(abc.ABC):  # noqa: B024
+        @classmethod
+        def __subclasshook__(cls, subclass: type) -> bool:
+            return False
+
+    class _Sub(_WeirdABC):
+        pass
+
+    isinst_fn = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+        check.not_none(reg.resolve_addr('paal_isinstance', syms)),
+    )
+    assert isinst_fn(_WeirdABC(), _WeirdABC) == 1
+    assert isinst_fn(_Sub(), _Sub) == 1
+
+    # 3. End-to-end HIR-compiled regressions
+    with hir_session(threshold=1):
+        # 3a. tuple_iterator & list_iterator exhaustion via `all()` must NOT NULL `it_seq` (3.15t segfault regression)
+        def exhaust_it(it: object) -> bool:
+            return all(it)  # type: ignore[arg-type]
+
+        for _ in range(4):
+            tit = iter((1, 2))
+            assert exhaust_it(tit) is True
+            assert next(tit, 'done') == 'done'
+            assert operator.length_hint(tit) == 0
+            assert isinstance(tit.__reduce__(), tuple)
+
+            lit = iter([1, 2])
+            assert exhaust_it(lit) is True
+            assert next(lit, 'done') == 'done'
+            assert operator.length_hint(lit) == 0
+            assert isinstance(lit.__reduce__(), tuple)
+
+        # 3b. `sum()` overflow -> inf (not NaN) and Neumaier int/bool/float transitions
+        def sum_gen(xs: list[object]) -> object:
+            return sum(x for x in xs)  # type: ignore[misc]
+
+        for _ in range(4):
+            assert math.isinf(sum_gen([1e308, 1e308]))  # type: ignore[arg-type]
+            assert sum_gen([1, 1e-16, -1.0]) == 0.0
+            assert sum_gen([0.1, 0, 10**16, -10**16]) == 0.1
+            assert sum_gen([True, 0.0, 1e16, 1.0, -1e16]) == 2.0
+
+        # 3c. `bytearray == <ctypes buffer>` must be True (not short-circuited to False)
+        def eq_poly(a: object, b: object) -> bool:
+            return a == b
+
+        cbuf = (ctypes.c_char * 3)(b'a', b'b', b'c')
+        for _ in range(4):
+            assert eq_poly(bytearray(b'abc'), cbuf) is True
+            assert eq_poly(cbuf, bytearray(b'abc')) is True
+            assert eq_poly(b'abc', cbuf) is False
+
+        # 3d. `map()` callback raising StopIteration & generator returning non-None value
+        def stop_fn(_x: int) -> int:
+            raise StopIteration
+
+        def gen_ret_val() -> ta.Generator[int, None, int]:
+            yield 1
+            return 42
+
+        def run_map_and_gen() -> tuple[list[int], list[int]]:
+            return list(map(stop_fn, [1, 2])), list(gen_ret_val())
+
+        for _ in range(4):
+            assert run_map_and_gen() == ([], [1])
+
+        # 3e. `list.sort()` detects append+clear mutation and reverses back on error when reverse=True
+        def sort_with_key(xs: list[ta.Any], k: ta.Any, rev: bool) -> None:
+            xs.sort(key=k, reverse=rev)
+
+        for _ in range(4):
+            xs_m = [3, 1, 2]
+
+            def mut_key(v: int) -> int:
+                if v == 1:
+                    xs_m.append(9)
+                    xs_m.clear()
+                return v
+
+            with pytest.raises(ValueError, match='list modified during sort'):
+                sort_with_key(xs_m, mut_key, False)
+            assert xs_m == [1, 2, 3]
+
+            class _Boom:
+                def __init__(self, v: int) -> None:
+                    self.v = v
+
+                def __lt__(self, other: _Boom) -> bool:
+                    if self.v == 2 or other.v == 2:
+                        raise RuntimeError('boom')
+                    return self.v < other.v
+
+            xs_b = [_Boom(1), _Boom(2), _Boom(3)]
+            with pytest.raises(RuntimeError, match='boom'):
+                sort_with_key(xs_b, None, True)
+            assert [b.v for b in xs_b] == [1, 2, 3]
+
+        # 3f. `min(dict, key=...)` catches mutation on last entry
+        def min_dict(d: dict[str, int]) -> str:
+            def _key(_k: str) -> int:
+                d.clear()
+                return 0
+            return min(d, key=_key)
+
+        for _ in range(4):
+            with pytest.raises(RuntimeError, match='dictionary changed size during iteration'):
+                min_dict({'a': 1})
+
+        # 3g. `raise` non-BaseException cause, bare reraise text, and `dict_update` real AttributeError preservation
+        class _BadExcError(Exception):
+            def __new__(cls) -> int:  # type: ignore[misc]
+                return 42
+
+        def raise_bad_exc() -> None:
+            raise _BadExcError
+
+        def raise_from_bad_cause() -> None:
+            raise ValueError('x') from _BadExcError
+
+        def raise_from_int_cause() -> None:
+            raise ValueError('x') from 42  # type: ignore[misc]
+
+        def bare_reraise() -> None:
+            raise  # noqa: PLE0704
+
+        class _HasKeysRaisesAttr:
+            def keys(self) -> list[str]:
+                raise AttributeError('inner attr boom')
+
+        def spread_mapping(m: object) -> dict[object, object]:
+            return {**m}  # type: ignore[dict-item]
+
+        for _ in range(4):
+            with pytest.raises(TypeError, match='should have returned an instance of BaseException, not'):
+                raise_bad_exc()
+            with pytest.raises(TypeError, match='should have returned an instance of BaseException, not'):
+                raise_from_bad_cause()
+            with pytest.raises(TypeError, match='exception causes must derive from BaseException'):
+                raise_from_int_cause()
+            with pytest.raises(RuntimeError, match=r'^No active exception to reraise$'):
+                bare_reraise()
+            with pytest.raises(AttributeError, match='inner attr boom'):
+                spread_mapping(_HasKeysRaisesAttr())
+
+        # 3h. `SET_FUNCTION_ATTRIBUTE` preserves `__annotate__.__qualname__`
+        def make_ann() -> object:
+            def inner(x: int) -> str:
+                return str(x)
+            return inner
+
+        for _ in range(4):
+            f_ann = make_ann()
+            assert f_ann.__annotate__.__qualname__.endswith('inner.__annotate__')  # type: ignore[attr-defined]

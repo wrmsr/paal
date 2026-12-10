@@ -32,8 +32,10 @@ from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_ptr_release
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -202,21 +204,25 @@ UNICODE_COMPACT_ASCII_VALUE: int = OBJ.unicode_compact_ascii_value
 
 TYPE_ITERNEXT_OFF: int = ROTE['type_iternext_offset']
 TUPLE_ITEMS_OFF: int = OBJ.tuple_items_offset
+LIST_ITEMS_OFF: int = OBJ.list_items_offset
 TSTATE_TID_OFF: int = ENTRY['tstate_tid_offset']
 TSTATE_CURRENT_FRAME_OFF: int = LL['tstate_current_frame_offset']
 TSTATE_EVAL_BREAKER_OFF: int = LL['tstate_eval_breaker_offset']
+TSTATE_C_STACK_SOFT_LIMIT_OFF: int = ENTRY['tstate_c_stack_soft_limit_offset']
 TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
 INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
 ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 
 
+# cpy: none (PAAL single-threaded gate; reads PyInterpreterState.threads)
 @mir_inline
 def _st_fast_ts(tstate: ptr) -> bool_:
     st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
 
 
+# cpy: none (PAAL eval_breaker guard; reads PyThreadState.eval_breaker)
 @mir_inline
 def _breaker_clean(tstate: ptr) -> bool_:
     return (
@@ -273,6 +279,7 @@ F64_INF_BITS: int = 0x7FF0_0000_0000_0000
 # Inline building blocks
 
 
+# cpy: Python/bltinmodule.c:builtin_ord, Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_inline
 def ord_fast_inline(obj: ptr) -> i64:
     """Inline `ord(c)` for 1-char compact `str` (ASCII/UCS1/UCS2/UCS4) and 1-byte `bytes`; returns -1 on miss."""
@@ -306,6 +313,7 @@ def ord_fast_inline(obj: ptr) -> i64:
     return -1
 
 
+# cpy: Objects/longobject.c:PyLong_FromSsize_t
 @mir_inline
 def _box_i64_inline(v: i64) -> ptr:
     if u64(v + SMALL_INT_NEG) < u64(SMALL_INT_SPAN):
@@ -313,6 +321,7 @@ def _box_i64_inline(v: i64) -> ptr:
     return cpy.PyLong_FromSsize_t(v)
 
 
+# cpy: Objects/object.c:PyObject_IsTrue
 @mir_inline
 def _fast_is_true_pure(obj: ptr) -> i32:
     """Pure non-Python truthiness check: returns 0 (falsy), 1 (truthy), or 2 (custom type, call PyObject_IsTrue)."""
@@ -339,6 +348,7 @@ def _fast_is_true_pure(obj: ptr) -> i32:
     return i32(2)
 
 
+# cpy: Objects/object.c:PyObject_IsTrue
 @mir_inline
 def _fast_is_true(obj: ptr) -> i32:
     t: i32 = _fast_is_true_pure(obj)
@@ -347,6 +357,7 @@ def _fast_is_true(obj: ptr) -> i32:
     return cpy.PyObject_IsTrue(obj)
 
 
+# cpy: Include/internal/pycore_list.h:_PyList_AppendTakeRef, Objects/listobject.c:_PyList_AppendTakeRefListResize
 @mir_inline
 def _fast_list_append_steal(res: ptr, item: ptr, tid: u64) -> i32:
     """Append stolen `item` to a freshly-allocated unshared `list` `res`; returns 0 on ok, -1 on OOM."""
@@ -361,6 +372,7 @@ def _fast_list_append_steal(res: ptr, item: ptr, tid: u64) -> i32:
     return cpy.PyList_AppendTakeRefListResize(res, item)
 
 
+# cpy: Include/internal/pycore_dict.h:_DK_ENTRIES, Include/internal/pycore_dict.h:DK_ENTRIES
 @mir_inline
 def _dictkeys_entries(keys: ptr) -> ptr:
     return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
@@ -370,6 +382,7 @@ def _dictkeys_entries(keys: ptr) -> ptr:
 # Fast 1-arg callable dispatch (frameless Python function / bound method / METH_O C builtin / fallback)
 
 
+# cpy: Objects/abstract.c:PyObject_CallOneArg, Objects/methodobject.c:cfunction_vectorcall_O
 @mir_fn
 def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
     """Call `func(arg)` through `fast_frameless_entry` (func or bound method) or direct `METH_O`, else vectorcall."""
@@ -380,12 +393,13 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
         vc: ptr = fn.vectorcall
         if likely(vc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)):
             code: ptr = fn.func_code
-            if likely(PyCode(code).co_argcount == i32(1)):
+            co = PyCode(code)
+            if likely(co.co_argcount == i32(1) and co.co_kwonlyargcount == i32(0)):
                 if likely(_breaker_clean(tstate)):
                     extra: ptr = atomic_load_ptr_acquire(code + CODE_EXTRA_OFF)
                     idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
                     if likely(extra != NULL and u64(idx) < load_u64(extra, CODE_EXTRA_SIZE_OFF)):
-                        cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + idx * 8)
+                        cs: ptr = atomic_load_ptr_acquire(extra + CODE_EXTRA_ENTRIES_OFF + idx * 8)
                         if likely(cs != NULL):
                             fl: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_FRAMELESS_OFF)
                             if likely(fl != NULL and atomic_load_ptr_acquire(cs + CODE_STATE_FAST_DIRECT_OFF) != NULL):
@@ -393,7 +407,7 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                                 if likely(u64(res) > u64(FRAMELESS_RESUME)):
                                     return res
 
-                                if u64(res) == u64(FRAMELESS_RESUME):
+                                if u64(res) != u64(FRAMELESS_DEOPT):
                                     return rt.paal_hir_frameless_finish(
                                         tstate, load_ptr(tstate, TSTATE_CURRENT_FRAME_OFF))
 
@@ -404,12 +418,13 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
             mvc: ptr = mfn.vectorcall
             if likely(mvc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)):
                 mcode: ptr = mfn.func_code
-                if likely(PyCode(mcode).co_argcount == i32(2)):
+                mco = PyCode(mcode)
+                if likely(mco.co_argcount == i32(2) and mco.co_kwonlyargcount == i32(0)):
                     if likely(_breaker_clean(tstate)):
                         mextra: ptr = atomic_load_ptr_acquire(mcode + CODE_EXTRA_OFF)
                         midx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
                         if likely(mextra != NULL and u64(midx) < load_u64(mextra, CODE_EXTRA_SIZE_OFF)):
-                            mcs: ptr = load_ptr(mextra, CODE_EXTRA_ENTRIES_OFF + midx * 8)
+                            mcs: ptr = atomic_load_ptr_acquire(mextra + CODE_EXTRA_ENTRIES_OFF + midx * 8)
                             if likely(mcs != NULL):
                                 mfl: ptr = atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_FRAMELESS_OFF)
                                 if likely(
@@ -429,13 +444,18 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
                                     if likely(u64(mres) > u64(FRAMELESS_RESUME)):
                                         return mres
 
-                                    if u64(mres) == u64(FRAMELESS_RESUME):
+                                    if u64(mres) != u64(FRAMELESS_DEOPT):
                                         return rt.paal_hir_frameless_finish(
                                             tstate, load_ptr(tstate, TSTATE_CURRENT_FRAME_OFF))
 
     elif tp == CFUNCTION_TYPE_ADDR:
         ml: ptr = load_ptr(func, CFUNCTION_ML_OFF)
-        if load_i32(ml, METHODDEF_FLAGS_OFF) == i32(METH_O):
+        here: ptr = stack_alloc(8)
+        if (
+                load_i32(ml, METHODDEF_FLAGS_OFF) == i32(METH_O)
+                and _breaker_clean(tstate)
+                and u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)
+        ):
             meth: ptr = load_ptr(ml, METHODDEF_METH_OFF)
             c_self: ptr = load_ptr(func, CFUNCTION_SELF_OFF)
             return call_ptr(meth, ptr, (ptr, c_self), (ptr, arg))
@@ -447,6 +467,8 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
 # Fast iterator stepping (gen, listiter, tupleiter, rangeiter, map, filter, generic)
 
 
+# cpy: Objects/listobject.c:listiter_next, Objects/tupleobject.c:tupleiter_next
+# cpy: Objects/rangeobject.c:rangeiter_next
 @mir_fn
 def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
     """Advance non-map/filter iterator `it` without C-to-Python callbacks; returns owned item or NULL."""
@@ -461,7 +483,7 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
         if unlikely(seq == NULL):
             return NULL
 
-        if likely(PyList(seq).ob_tid == tid):
+        if likely(_st_fast_ts(tstate)):
             idx: i64 = li.it_index
             l_seq = PyList(seq)
             if likely(u64(idx) < u64(l_seq.ob_size)):
@@ -471,8 +493,6 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
                 return item
 
             li.it_index = -1
-            li.it_seq = NULL
-            decref(seq, tid)
             return NULL
 
     elif tp == TUPLEITER_TYPE_ADDR:
@@ -488,20 +508,19 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
             incref(titem, tid)
             return titem
 
-        ti.it_seq = NULL
-        decref(tseq, tid)
         return NULL
 
     elif tp == RANGEITER_TYPE_ADDR:
-        ri = PyRangeIter(it)
-        rem: i64 = ri.len
-        if likely(rem > 0):
-            cur: i64 = ri.start
-            ri.start = cur + ri.step
-            ri.len = rem - 1
-            return _box_i64_inline(cur)
+        if likely(_st_fast_ts(tstate)):
+            ri = PyRangeIter(it)
+            rem: i64 = ri.len
+            if likely(rem > 0):
+                cur: i64 = ri.start
+                ri.start = cur + ri.step
+                ri.len = rem - 1
+                return _box_i64_inline(cur)
 
-        return NULL
+            return NULL
 
     func: ptr = load_ptr(tp, TYPE_ITERNEXT_OFF)
     if unlikely(func == NULL):
@@ -512,6 +531,7 @@ def _ll_iter_next_leaf(tstate: ptr, it: ptr, tid: u64) -> ptr:
     return nxt
 
 
+# cpy: Python/bltinmodule.c:map_next, Python/bltinmodule.c:filter_next, Objects/abstract.c:PyIter_Next
 @mir_fn
 def _ll_iter_next_fast(tstate: ptr, it: ptr, tid: u64) -> ptr:
     """Advance iterator `it` (including 1-iter `map` and `filter`) without C-to-Python callbacks."""
@@ -527,6 +547,12 @@ def _ll_iter_next_fast(tstate: ptr, it: ptr, tid: u64) -> ptr:
             fn_m: ptr = load_ptr(it, MAP_FUNC_OFF)
             mapped: ptr = _ll_call1_fast(tstate, fn_m, tid, raw_item)
             decref(raw_item, tid)
+            if unlikely(
+                    mapped == NULL
+                    and cpy.PyErr_Occurred() != NULL
+                    and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0),
+            ):
+                cpy.PyErr_Clear()
             return mapped
 
     elif tp == FILTER_TYPE_ADDR:
@@ -543,11 +569,15 @@ def _ll_iter_next_fast(tstate: ptr, it: ptr, tid: u64) -> ptr:
                     return fitem
                 decref(fitem, tid)
                 if unlikely(ok_n < i32(0)):
+                    if cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0):
+                        cpy.PyErr_Clear()
                     return NULL
             else:
                 pred: ptr = _ll_call1_fast(tstate, fn_f, tid, fitem)
                 if unlikely(pred == NULL):
                     decref(fitem, tid)
+                    if cpy.PyErr_Occurred() != NULL and cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0):
+                        cpy.PyErr_Clear()
                     return NULL
 
                 ok_p: i32 = _fast_is_true(pred)
@@ -556,11 +586,14 @@ def _ll_iter_next_fast(tstate: ptr, it: ptr, tid: u64) -> ptr:
                     return fitem
                 decref(fitem, tid)
                 if unlikely(ok_p < i32(0)):
+                    if cpy.PyErr_ExceptionMatches(ptr(STOP_ITER_ADDR)) != i32(0):
+                        cpy.PyErr_Clear()
                     return NULL
 
     return _ll_iter_next_leaf(tstate, it, tid)
 
 
+# cpy: Python/bltinmodule.c:map_next, Python/bltinmodule.c:filter_next
 @mir_fn
 def paal_for_iter_map_filter(tstate: ptr, iter_o: ptr, tid: u64) -> ptr:
     """Fast `FOR_ITER` path for `map` (1-iter) and `filter` objects, avoiding C-to-Python callbacks."""
@@ -572,16 +605,17 @@ def paal_for_iter_map_filter(tstate: ptr, iter_o: ptr, tid: u64) -> ptr:
 # `all(iterable)` and `any(iterable)` (compile-time specialized via `spec={'is_any': False/True}`)
 
 
+# cpy: Python/bltinmodule.c:builtin_all, Python/bltinmodule.c:builtin_any
 @mir_fn
 def _ll_builtin_all_any(tstate: ptr, iterable: ptr, is_any: bool_) -> i32:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(PyList(iterable).ob_tid == tid):
+        if likely(_st_fast_ts(tstate)):
             i: i64 = 0
             while True:
-                if unlikely(PyList(iterable).ob_tid != tid):
-                    # List became shared mid-iteration (custom __bool__ spawned/shared): finish from index `i`.
+                if unlikely(not _st_fast_ts(tstate)):
+                    # Multi-threading became active mid-iteration (custom __bool__ spawned a thread): finish safely.
                     while True:
                         el_s: ptr = cpy.PyList_GetItemRef(iterable, i)
                         if el_s == NULL:
@@ -758,6 +792,7 @@ def _ll_builtin_all_any(tstate: ptr, iterable: ptr, is_any: bool_) -> i32:
 # `sum(iterable[, start])`
 
 
+# cpy: Python/bltinmodule.c:builtin_sum_impl
 @mir_fn
 def _ll_sum_delegate(iterable: ptr, start: ptr) -> ptr:
     argv: ptr = stack_alloc(16)
@@ -768,6 +803,7 @@ def _ll_sum_delegate(iterable: ptr, start: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(BUILTIN_SUM_ADDR), argv, u64(2), NULL)
 
 
+# cpy: Include/internal/pycore_long.h:_PyLong_IsCompact, Include/internal/pycore_long.h:_PyLong_CompactValue
 @mir_inline
 def _unbox_compact_int(obj: ptr, out_ok: ptr) -> i64:
     """If `obj` is an exact 1-digit `int`, writes 1 to `*out_ok` and returns its i64 value; else writes 0."""
@@ -784,11 +820,21 @@ def _unbox_compact_int(obj: ptr, out_ok: ptr) -> i64:
     return 0
 
 
+# cpy: none (IEEE-754 f64 abs bitmask helper for Python/bltinmodule.c:cs_add)
 @mir_inline
 def _f64_abs(x: f64) -> i64:
     return f64_bits(x) & F64_ABS_MASK
 
 
+# cpy: Python/bltinmodule.c:cs_to_double
+@mir_inline
+def _cs_to_double(hi: f64, lo: f64) -> f64:
+    if lo != 0.0 and (f64_bits(lo) & F64_ABS_MASK) < F64_INF_BITS:
+        return hi + lo
+    return hi
+
+
+# cpy: Python/bltinmodule.c:builtin_sum_impl
 @mir_fn
 def _ll_sum_rest_boxed(tstate: ptr, it: ptr, acc_obj: ptr, first_item: ptr, tid: u64) -> ptr:
     """Continue `sum` from an owned `acc_obj` and owned `first_item` over owned iterator `it`."""
@@ -820,6 +866,7 @@ def _ll_sum_rest_boxed(tstate: ptr, it: ptr, acc_obj: ptr, first_item: ptr, tid:
         acc = tmp
 
 
+# cpy: Python/bltinmodule.c:builtin_sum_impl, Python/bltinmodule.c:cs_add, Python/bltinmodule.c:cs_to_double
 @mir_fn
 def paal_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
     """Fast `sum(iterable[, start])` with unboxed s59 int loop over list/tuple/gen/map/filter/iter."""
@@ -840,7 +887,7 @@ def paal_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
 
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(PyList(iterable).ob_tid == tid):
+        if likely(_st_fast_ts(tstate)):
             l_obj = PyList(iterable)
             sz: i64 = l_obj.ob_size
             items: ptr = l_obj.ob_item
@@ -916,67 +963,61 @@ def paal_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
                     acc = inxt
                     decref(item, tid)
                     continue
+            elif PyObj(item).ob_type == BOOL_TYPE_ADDR:
+                bval: i64 = 1 if item == TRUE_ADDR else 0
+                bnxt: i64 = acc + bval
+                if likely(((bnxt << 4) >> 4) == bnxt):
+                    acc = bnxt
+                    decref(item, tid)
+                    continue
 
         # Non-int (e.g. float, custom) or s59 overflow: switch seamlessly without losing already-yielded items.
         if PyObj(item).ob_type == FLOAT_TYPE_ADDR:
-            fsum: f64 = f64(acc)
+            # Match CPython builtin_sum_impl: uncompensated first add (int + float), then Neumaier cs_add loop.
+            fsum: f64 = f64(acc) + PyFloat(item).ob_fval
             comp: f64 = 0.0
-            cur_f: ptr = item
+            decref(item, tid)
             while True:
-                xv: f64 = PyFloat(cur_f).ob_fval
-                if unlikely((f64_bits(xv) & F64_ABS_MASK) >= F64_INF_BITS):
-                    # Non-finite float: finish cleanly via PyNumber_Add.
-                    base_f: ptr = cpy.PyFloat_FromDouble(fsum + comp)
-                    if unlikely(base_f == NULL):
-                        decref(cur_f, tid)
-                        decref(it, tid)
-                        return NULL
-
-                    return _ll_sum_rest_boxed(tstate, it, base_f, cur_f, tid)
-
-                t_f: f64 = fsum + xv
-                if _f64_abs(fsum) >= _f64_abs(xv):
-                    comp += (fsum - t_f) + xv
-                else:
-                    comp += (xv - t_f) + fsum
-
-                fsum = t_f
-                decref(cur_f, tid)
                 nxt_f: ptr = _ll_iter_next_fast(tstate, it, tid)
                 if nxt_f == NULL:
                     decref(it, tid)
                     if unlikely(cpy.PyErr_Occurred() != NULL):
                         return NULL
-                    return cpy.PyFloat_FromDouble(fsum + comp)
+                    return cpy.PyFloat_FromDouble(_cs_to_double(fsum, comp))
 
-                if PyObj(nxt_f).ob_type == FLOAT_TYPE_ADDR:
-                    cur_f = nxt_f
+                ntp: ptr = PyObj(nxt_f).ob_type
+                if likely(ntp == FLOAT_TYPE_ADDR):
+                    xv: f64 = PyFloat(nxt_f).ob_fval
+                    t_f: f64 = fsum + xv
+                    if _f64_abs(fsum) >= _f64_abs(xv):
+                        comp += (fsum - t_f) + xv
+                    else:
+                        comp += (xv - t_f) + fsum
+                    fsum = t_f
+                    decref(nxt_f, tid)
                     continue
 
-                if PyObj(nxt_f).ob_type == INT_TYPE_ADDR:
+                if ntp == INT_TYPE_ADDR:
                     iv2: i64 = _unbox_compact_int(nxt_f, ok_slot)
-                    if load_ptr(ok_slot, 0) != NULL:
-                        xv2: f64 = f64(iv2)
-                        t_f2: f64 = fsum + xv2
-                        if _f64_abs(fsum) >= _f64_abs(xv2):
-                            comp += (fsum - t_f2) + xv2
-                        else:
-                            comp += (xv2 - t_f2) + fsum
-
-                        fsum = t_f2
-                        decref(nxt_f, tid)
-                        nxt_f = _ll_iter_next_fast(tstate, it, tid)
-                        if nxt_f == NULL:
+                    xv2: f64 = 0.0
+                    if likely(load_ptr(ok_slot, 0) != NULL):
+                        xv2 = f64(iv2)
+                    else:
+                        xv2 = cpy.PyLong_AsDouble(nxt_f)
+                        if unlikely(xv2 == -1.0 and cpy.PyErr_Occurred() != NULL):
+                            decref(nxt_f, tid)
                             decref(it, tid)
-                            if unlikely(cpy.PyErr_Occurred() != NULL):
-                                return NULL
-                            return cpy.PyFloat_FromDouble(fsum + comp)
+                            return NULL
+                    t_f2: f64 = fsum + xv2
+                    if _f64_abs(fsum) >= _f64_abs(xv2):
+                        comp += (fsum - t_f2) + xv2
+                    else:
+                        comp += (xv2 - t_f2) + fsum
+                    fsum = t_f2
+                    decref(nxt_f, tid)
+                    continue
 
-                        if PyObj(nxt_f).ob_type == FLOAT_TYPE_ADDR:
-                            cur_f = nxt_f
-                            continue
-
-                base_f2: ptr = cpy.PyFloat_FromDouble(fsum + comp)
+                base_f2: ptr = cpy.PyFloat_FromDouble(_cs_to_double(fsum, comp))
                 if unlikely(base_f2 == NULL):
                     decref(nxt_f, tid)
                     decref(it, tid)
@@ -997,6 +1038,7 @@ def paal_builtin_sum(tstate: ptr, iterable: ptr, start: ptr) -> ptr:
 # `list(iterable)`, `tuple(iterable)`, `set(iterable)` — fast gen / map / filter / seq materialization
 
 
+# cpy: Objects/abstract.c:PySequence_List, Objects/listobject.c:_list_extend
 @mir_fn
 def paal_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
     """Fast `list(iterable)` driving compiled generators, `map`, `filter`, `list`, and `tuple` without C callbacks."""
@@ -1004,7 +1046,7 @@ def paal_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     tp: ptr = PyObj(iterable).ob_type
     if tp == LIST_TYPE_ADDR:
-        if likely(PyList(iterable).ob_tid == tid):
+        if likely(_st_fast_ts(tstate)):
             l_in = PyList(iterable)
             sz: i64 = l_in.ob_size
             res_l: ptr = cpy.PyList_New(sz)
@@ -1058,6 +1100,7 @@ def paal_builtin_list(tstate: ptr, iterable: ptr) -> ptr:
     return cpy.PySequence_List(iterable)
 
 
+# cpy: Objects/abstract.c:PySequence_Tuple, Objects/listobject.c:PyList_AsTuple
 @mir_fn
 def paal_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
     """Fast `tuple(iterable)` with zero-list stack buffer for <=16-item generators (`nqueens`) and fast map/filter."""
@@ -1069,7 +1112,7 @@ def paal_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
         return iterable
 
     if tp == LIST_TYPE_ADDR:
-        if likely(PyList(iterable).ob_tid == tid):
+        if likely(_st_fast_ts(tstate)):
             l_in = PyList(iterable)
             sz: i64 = l_in.ob_size
             tup_l: ptr = cpy.PyTuple_New(sz)
@@ -1152,6 +1195,7 @@ def paal_builtin_tuple(tstate: ptr, iterable: ptr) -> ptr:
     return cpy.PySequence_Tuple(iterable)
 
 
+# cpy: Objects/setobject.c:PySet_New, Objects/setobject.c:PySet_Add
 @mir_fn
 def paal_builtin_set(tstate: ptr, iterable: ptr) -> ptr:
     """Fast `set(iterable)` driving compiled generators, `map`, and `filter` directly via `rt_gen_resume`."""
@@ -1185,6 +1229,7 @@ def paal_builtin_set(tstate: ptr, iterable: ptr) -> ptr:
 # `min(iterable[, key=fn])` and `max(iterable[, key=fn])`
 
 
+# cpy: Python/bltinmodule.c:min_max, Objects/object.c:PyObject_RichCompareBool
 @mir_inline
 def _fast_better(cand: ptr, best: ptr, is_max: bool_) -> i32:
     """Returns 1 if `cand` beats `best` (`cand > best` if `is_max` else `cand < best`), 0 if not, -1 on error."""
@@ -1211,6 +1256,7 @@ def _fast_better(cand: ptr, best: ptr, is_max: bool_) -> i32:
     return cpy.PyObject_RichCompareBool(cand, best, i32(PY_GT) if is_max else i32(PY_LT))
 
 
+# cpy: Python/bltinmodule.c:min_max, Objects/dictobject.c:dictiter_iternextkey_lock_held
 @mir_fn
 def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> ptr:
     tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
@@ -1290,6 +1336,14 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
                         else:
                             decref(dk_k, tid)
                             decref(cand_k, tid)
+
+                if unlikely(d.ma_keys != dk or d.ma_used != used0 or PyDictKeys(dk).dk_nentries != nentries):
+                    if best_item != NULL:
+                        decref(best_item, tid)
+                        decref(best_key, tid)
+
+                    cpy.PyErr_SetString(ptr(RUNTIME_ERROR_ADDR), ptr(ERR_DICT_CHANGED_ADDR))
+                    return NULL
 
                 if best_item != NULL:
                     decref(best_key, tid)
@@ -1372,6 +1426,7 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
 # `list.sort(*, key=None, reverse=False)` and `sorted(iterable, *, key=None, reverse=False)`
 
 
+# cpy: Objects/listobject.c:unsafe_long_compare, Objects/listobject.c:unsafe_float_compare
 @mir_inline
 def _fast_cmp_scalar_3way(a: ptr, b: ptr) -> i32:
     """
@@ -1412,6 +1467,7 @@ def _fast_cmp_scalar_3way(a: ptr, b: ptr) -> i32:
     return i32(3)
 
 
+# cpy: Objects/listobject.c:unsafe_tuple_compare, Objects/object.c:PyObject_RichCompareBool
 @mir_inline
 def _fast_lt(a: ptr, b: ptr) -> i32:
     """Fast `a < b` for sort keys: compact `int`, `bool`, `float`, and 2/3-tuples of scalars; else RichCompareBool."""
@@ -1451,6 +1507,7 @@ def _fast_lt(a: ptr, b: ptr) -> i32:
     return cpy.PyObject_RichCompareBool(a, b, i32(PY_LT))
 
 
+# cpy: Objects/listobject.c:list_sort_impl
 @mir_fn
 def _ll_list_sort_delegate(lst: ptr, key: ptr, reverse: ptr) -> i32:
     argv: ptr = stack_alloc(24)
@@ -1477,6 +1534,7 @@ def _ll_list_sort_delegate(lst: ptr, key: ptr, reverse: ptr) -> i32:
     return i32(0)
 
 
+# cpy: Objects/listobject.c:binarysort
 @mir_fn
 def _ll_sort_insertion_range(keys: ptr, items: ptr, lo: i64, hi: i64, has_keys: bool_) -> i32:
     """Stable ascending insertion sort on `[lo, hi)` of `items` (and parallel `keys` if `has_keys`)."""
@@ -1521,6 +1579,7 @@ def _ll_sort_insertion_range(keys: ptr, items: ptr, lo: i64, hi: i64, has_keys: 
     return i32(0)
 
 
+# cpy: Objects/listobject.c:list_sort_impl, Objects/listobject.c:merge_at
 @mir_fn
 def _ll_sort_merge_runs(keys: ptr, items: ptr, tmp_keys: ptr, tmp_items: ptr, n: i64, has_keys: bool_) -> i32:
     """Stable O(n log n) bottom-up merge sort (O(n) on already-sorted input) over `items` (and `keys`)."""
@@ -1620,6 +1679,7 @@ def _ll_sort_merge_runs(keys: ptr, items: ptr, tmp_keys: ptr, tmp_items: ptr, n:
     return i32(0)
 
 
+# cpy: Objects/listobject.c:reverse_slice
 @mir_inline
 def _reverse_ptrs(arr: ptr, n: i64) -> None:
     lo: i64 = 0
@@ -1633,6 +1693,7 @@ def _reverse_ptrs(arr: ptr, n: i64) -> None:
         hi -= 1
 
 
+# cpy: Objects/listobject.c:list_sort_impl
 @mir_fn
 def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32:
     """
@@ -1651,14 +1712,20 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
     ):
         return _ll_list_sort_delegate(lst, key, reverse)
 
+    # Hold a critical section on `lst` (suspends across Python key/comparison callbacks, matching CPython).
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, lst)
+
     rev_flag: i32 = i32(0)
     if reverse != NULL:
         rev_flag = _fast_is_true(reverse)
         if unlikely(rev_flag < i32(0)):
+            cpy.PyCriticalSection_End(cs)
             return i32(-1)
 
     n: i64 = l_obj.ob_size
     if n == 0:
+        cpy.PyCriticalSection_End(cs)
         return i32(0)
 
     has_key: bool_ = key != NULL and key != NONE_ADDR
@@ -1668,22 +1735,25 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
         items_chk: ptr = l_obj.ob_item
         tp0: ptr = PyObj(load_ptr(items_chk, 0)).ob_type
         if tp0 not in (INT_TYPE_ADDR, FLOAT_TYPE_ADDR):
+            cpy.PyCriticalSection_End(cs)
             return _ll_list_sort_delegate(lst, key, reverse)
         ci: i64 = 0
         while ci < n:
             el_c: ptr = load_ptr(items_chk, ci * 8)
             if PyObj(el_c).ob_type != tp0:
+                cpy.PyCriticalSection_End(cs)
                 return _ll_list_sort_delegate(lst, key, reverse)
             if tp0 == INT_TYPE_ADDR and PyLong(el_c).lv_tag >= u64(BOTH_COMPACT_LIMIT):
+                cpy.PyCriticalSection_End(cs)
                 return _ll_list_sort_delegate(lst, key, reverse)
             ci += 1
 
-    # Steal list buffer during key computation and sort (identical to CPython `list_sort_impl`).
+    # Steal list buffer during key computation and sort (identical to CPython `list_sort_impl`, `allocated = -1`).
     saved_items: ptr = l_obj.ob_item
     saved_alloc: i64 = l_obj.allocated
-    l_obj.ob_item = NULL
+    atomic_store_ptr_release(lst + LIST_ITEMS_OFF, NULL)
     l_obj.ob_size = 0
-    l_obj.allocated = 0
+    l_obj.allocated = -1
 
     stack_keys: ptr = stack_alloc(256)  # 32 pointers (zero malloc for n <= 32!)
     heap_buf: ptr = NULL
@@ -1735,7 +1805,7 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
         else:
             err = _ll_sort_merge_runs(keys, saved_items, tmp_keys, tmp_items, n, has_key)
 
-        if rev_flag != i32(0) and err == i32(0):
+        if rev_flag != i32(0):
             _reverse_ptrs(saved_items, n)
 
     if has_key:
@@ -1747,23 +1817,36 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
     if heap_buf != NULL:
         cpy.PyMem_Free(heap_buf)
 
-    if unlikely(l_obj.ob_item != NULL):
-        # Free-threaded CPython 3.15t allocates `ob_item` inside a `_PyListArray` header (+8 bytes) and frees it via
-        # QSBR; let `PyList_Clear` decref elements and release the mutated array safely.
-        cpy.PyList_Clear(lst)
-        l_obj.ob_item = saved_items
+    if unlikely(l_obj.allocated != -1):
+        # Move any mutated items into a temporary list first so `lst` already holds `saved_items` before
+        # element finalizers run (matching CPython `list_sort_impl`) and `_PyListArray` frees via QSBR.
+        mut_items: ptr = l_obj.ob_item
+        mut_sz: i64 = l_obj.ob_size
+        mut_alloc: i64 = l_obj.allocated
+        atomic_store_ptr_release(lst + LIST_ITEMS_OFF, saved_items)
         l_obj.ob_size = n
         l_obj.allocated = saved_alloc
+        if mut_items != NULL:
+            tmp_l: ptr = cpy.PyList_New(0)
+            if tmp_l != NULL:
+                tl = PyList(tmp_l)
+                atomic_store_ptr_release(tmp_l + LIST_ITEMS_OFF, mut_items)
+                tl.ob_size = mut_sz
+                tl.allocated = mut_alloc
+                cpy.Py_DecRef(tmp_l)
         if cpy.PyErr_Occurred() == NULL:
             cpy.PyErr_SetString(ptr(VALUE_ERROR_ADDR), ptr(ERR_LIST_MODIFIED_ADDR))
+        cpy.PyCriticalSection_End(cs)
         return i32(-1)
 
-    l_obj.ob_item = saved_items
+    atomic_store_ptr_release(lst + LIST_ITEMS_OFF, saved_items)
     l_obj.ob_size = n
     l_obj.allocated = saved_alloc
+    cpy.PyCriticalSection_End(cs)
     return err
 
 
+# cpy: Python/bltinmodule.c:builtin_sorted
 @mir_fn
 def paal_builtin_sorted(tstate: ptr, iterable: ptr, key: ptr, reverse: ptr) -> ptr:
     """Fast `sorted(iterable, *, key=None, reverse=False)` built on `paal_builtin_list` + `paal_builtin_list_sort`."""
@@ -1780,6 +1863,7 @@ def paal_builtin_sorted(tstate: ptr, iterable: ptr, key: ptr, reverse: ptr) -> p
     return res
 
 
+# cpy: none (inline short-buffer byte copy helper)
 @mir_inline
 def _copy_ascii_bytes(dst: ptr, src: ptr, n: i64) -> None:
     if likely(n <= 16):
@@ -1791,6 +1875,7 @@ def _copy_ascii_bytes(dst: ptr, src: ptr, n: i64) -> None:
         cpy.memcpy(dst, src, u64(n))
 
 
+# cpy: Objects/unicodeobject.c:_Py_ascii_whitespace
 @mir_inline
 def _is_ascii_space(c: u8) -> bool_:
     if c == u8(32):
@@ -1800,6 +1885,7 @@ def _is_ascii_space(c: u8) -> bool_:
     return (c >= u8(9) and c <= u8(13)) or c >= u8(28)
 
 
+# cpy: Objects/unicodeobject.c:do_strip, Objects/unicodeobject.c:unicode_strip_impl
 @mir_fn
 def _ll_str_strip0(s: ptr, do_left: bool_, do_right: bool_) -> ptr:
     u = PyUnicode(s)
@@ -1839,6 +1925,7 @@ def _ll_str_strip0(s: ptr, do_left: bool_, do_right: bool_) -> ptr:
     )
 
 
+# cpy: Objects/unicodeobject.c:ascii_upper_or_lower, Objects/unicodeobject.c:unicode_lower_impl
 @mir_fn
 def _ll_str_case(s: ptr, to_upper: bool_) -> ptr:
     u = PyUnicode(s)
@@ -1881,6 +1968,7 @@ def _ll_str_case(s: ptr, to_upper: bool_) -> ptr:
     return cpy.PyObject_CallOneArg(ptr(STR_UPPER_ADDR if to_upper else STR_LOWER_ADDR), s)
 
 
+# cpy: Objects/unicodeobject.c:tailmatch, Objects/unicodeobject.c:unicode_startswith_impl
 @mir_fn
 def _ll_str_affix1(s: ptr, sub: ptr, is_end: bool_) -> ptr:
     if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
@@ -1915,6 +2003,7 @@ def _ll_str_affix1(s: ptr, sub: ptr, is_end: bool_) -> ptr:
     )
 
 
+# cpy: Objects/unicodeobject.c:PyUnicode_Join, Objects/unicodeobject.c:_PyUnicode_JoinArray
 @mir_fn
 def paal_str_join(sep: ptr, seq: ptr) -> ptr:
     us = PyUnicode(sep)
@@ -1966,9 +2055,8 @@ def paal_str_join(sep: ptr, seq: ptr) -> ptr:
                 i += 1
 
             if likely(ok != 0):
-                sep_total: i64 = sep_len * (cnt - 1) if sep_len > 0 else 0
-                if likely(sep_len == 0 or (sep_total >= 0 and sep_total <= PY_SSIZE_T_MAX - total)):
-                    total_out: i64 = total + sep_total
+                if likely(sep_len == 0 or (cnt - 1) <= (PY_SSIZE_T_MAX - total) // sep_len):
+                    total_out: i64 = total + (sep_len * (cnt - 1) if sep_len > 0 else 0)
                     if total_out == 0:
                         if is_list:
                             cpy.PyCriticalSection_End(cs)
@@ -2004,6 +2092,7 @@ def paal_str_join(sep: ptr, seq: ptr) -> ptr:
     return cpy.PyUnicode_Join(sep, seq)
 
 
+# cpy: Objects/bytesobject.c:bytes_join_impl, Objects/stringlib/join.h:bytes_join_lock_held
 @mir_fn
 def paal_bytes_join(sep: ptr, seq: ptr) -> ptr:
     tp: ptr = PyObj(seq).ob_type
@@ -2052,9 +2141,8 @@ def paal_bytes_join(sep: ptr, seq: ptr) -> ptr:
             i += 1
 
         if likely(ok != 0):
-            sep_total: i64 = sep_len * (cnt - 1) if sep_len > 0 else 0
-            if likely(sep_len == 0 or (sep_total >= 0 and sep_total <= PY_SSIZE_T_MAX - total)):
-                total_out: i64 = total + sep_total
+            if likely(sep_len == 0 or (cnt - 1) <= (PY_SSIZE_T_MAX - total) // sep_len):
+                total_out: i64 = total + (sep_len * (cnt - 1) if sep_len > 0 else 0)
                 if total_out == 0:
                     if is_list:
                         cpy.PyCriticalSection_End(cs)
@@ -2093,6 +2181,7 @@ def paal_bytes_join(sep: ptr, seq: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(BYTES_JOIN_ADDR), args, u64(2), NULL)
 
 
+# cpy: Objects/unicodeobject.c:unicode_isdigit_impl, Objects/unicodeobject.c:unicode_isalpha_impl
 @mir_fn
 def _ll_str_ctype(s: ptr, mode: i32) -> ptr:
     u = PyUnicode(s)
@@ -2137,6 +2226,7 @@ def _ll_str_ctype(s: ptr, mode: i32) -> ptr:
     )
 
 
+# cpy: Objects/longobject.c:PyLong_FromLongLong
 @mir_inline
 def _box_small_or_long(v: i64) -> ptr:
     shifted: u64 = u64(v + SMALL_INT_NEG)
@@ -2145,6 +2235,7 @@ def _box_small_or_long(v: i64) -> ptr:
     return cpy.PyLong_FromLongLong(v)
 
 
+# cpy: Objects/unicodeobject.c:any_find_slice, Objects/stringlib/find.h:find_slice
 @mir_inline
 def _ascii_find_core(sdata: ptr, slen: i64, pdata: ptr, plen: i64, start: i64) -> i64:
     lo: i64 = start
@@ -2180,6 +2271,7 @@ def _ascii_find_core(sdata: ptr, slen: i64, pdata: ptr, plen: i64, start: i64) -
     return -1
 
 
+# cpy: Objects/unicodeobject.c:unicode_find_impl, Objects/unicodeobject.c:any_find_slice
 @mir_fn
 def paal_str_find1(s: ptr, sub: ptr) -> ptr:
     if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
@@ -2202,6 +2294,7 @@ def paal_str_find1(s: ptr, sub: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(STR_FIND_ADDR), args, u64(2), NULL)
 
 
+# cpy: Objects/unicodeobject.c:unicode_find_impl, Objects/unicodeobject.c:any_find_slice
 @mir_fn
 def paal_str_find2(s: ptr, sub: ptr, start_obj: ptr) -> ptr:
     if likely(PyObj(sub).ob_type == UNICODE_TYPE_ADDR):
@@ -2233,6 +2326,7 @@ def paal_str_find2(s: ptr, sub: ptr, start_obj: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(STR_FIND_ADDR), args, u64(3), NULL)
 
 
+# cpy: Objects/unicodeobject.c:unicode_split_impl, Objects/stringlib/split.h:split_char
 @mir_fn
 def paal_str_split1(s: ptr, sep: ptr) -> ptr:
     if likely(PyObj(sep).ob_type == UNICODE_TYPE_ADDR):
@@ -2316,6 +2410,7 @@ def paal_str_split1(s: ptr, sep: ptr) -> ptr:
     return cpy.PyObject_Vectorcall(ptr(STR_SPLIT_ADDR), args, u64(2), NULL)
 
 
+# cpy: Objects/longobject.c:int_to_bytes_impl, Objects/longobject.c:_PyLong_AsByteArray
 @mir_fn
 def paal_int_to_bytes1(val_obj: ptr, len_obj: ptr) -> ptr:
     ok_slot: ptr = stack_alloc(8)

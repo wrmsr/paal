@@ -11,15 +11,15 @@ be told apart from the interpreter by: `CAVEATS.md`. How the code is written: `C
   machines are a Threadripper 3960X (Zen 2) and an M4 Max (macOS, arm64): nothing here can run macOS, and arm64 runs
   only under emulation (section 7).
 - **The repository** is `/work/git`. `ref/cpython` is a submodule at the one CPython version paal supports -
-  **3.15.2, free-threaded** - and is read by tools (never build inside it). `paal/pyops` holds what was extracted
+  **3.15.3, free-threaded** - and is read by tools (never build inside it). `paal/pyops` holds what was extracted
   from it.
 - **Interpreters** live in `~/.pyenv/versions`:
 
   | prefix | configured | use |
   | --- | --- | --- |
-  | `3.15.2t-pgo-lto` | `--enable-shared --disable-gil --with-lto --enable-optimizations` | **the one to use**: `.venv` is made from it |
-  | `3.15.2t` | pyenv's default: plain `./configure` (`-O3`, no PGO, no LTO) | A/B only (`.venv-plain`) |
-  | `3.15.2t-lto` | LTO without PGO | A/B only (`.venv-lto`) |
+  | `3.15.3t-pgo-lto` | `--enable-shared --disable-gil --with-lto --enable-optimizations` | **the one to use**: `.venv` is made from it |
+  | `3.15.3t` | pyenv's default: plain `./configure` (`-O3`, no PGO, no LTO) | A/B only (`.venv-plain`) |
+  | `3.15.3t-lto` | LTO without PGO | A/B only (`.venv-lto`) |
 
 - **`./python`** is a five-line script that puts the repository on `PYTHONPATH` and runs `.venv/bin/python`. Use it
   for everything (`./python -m pytest ...`, `./python x/hirdiff.py ...`). It only works where a `.venv` sits beside
@@ -36,7 +36,7 @@ alone is worse than plain). Every "x the interpreter" in docs/24 to docs/66 was 
 is too kind by up to that much (docs/68) - the owner found out by failing to reproduce the numbers outside the
 container.
 
-- The bench tools print the build (`interpreter: CPython 3.15.2t, built with PGO and LTO`, or a warning). Check
+- The bench tools print the build (`interpreter: CPython 3.15.3t, built with PGO and LTO`, or a warning). Check
   that line, or `./python -c "import sysconfig; print(sysconfig.get_config_var('CONFIG_ARGS'))"`.
 - A PGO build is recognisable in a profile by the symbol `_PyEval_EvalFrameDefault.localalias.lto_priv.0`.
 - Say the build with every ratio you report. When comparing with a number from another machine, compare the
@@ -49,7 +49,7 @@ container.
 ### Rebuilding it all in a new container
 
 ```
-P=~/.pyenv/versions/3.15.2t-pgo-lto
+P=~/.pyenv/versions/3.15.3t-pgo-lto
 mkdir -p /tmp/cpython-build && cd /tmp/cpython-build          # never in ref/cpython itself
 /work/git/ref/cpython/configure --prefix=$P --enable-shared --libdir=$P/lib --disable-gil \
     LDFLAGS="-L$P/lib -Wl,-rpath,$P/lib" LIBS="-L$P/lib -Wl,-rpath,$P/lib" CPPFLAGS="-I$P/include" \
@@ -59,7 +59,7 @@ cd /work/git && $P/bin/python3 -m venv .venv && .venv/bin/python -m pip install 
 ```
 
 With pyenv itself: `PYTHON_CONFIGURE_OPTS='--enable-shared --enable-optimizations --with-lto'`. **`make venv` names
-pyenv's plain `3.15.2t`**: if `.venv` is ever recreated, make it from the PGO+LTO prefix as above.
+pyenv's plain `3.15.3t`**: if `.venv` is ever recreated, make it from the PGO+LTO prefix as above.
 
 A CPython version bump is: the `ref/cpython` submodule, `paal/pyops`'s extracted inputs and regenerated outputs
 (`make gen-opinfo`), every pin in code and docs, a dev-log entry. No multi-version shims.
@@ -371,7 +371,7 @@ Three levels, cheapest first:
    ```
 
    What it is: an Ubuntu noble arm64 sysroot unpacked from `.deb`s (no aarch64 gcc or libc is installed; qemu-user
-   and aarch64 binutils are); CPython 3.15.2t cross-compiled by the host clang with lld; `sys.executable` a shell
+   and aarch64 binutils are); CPython 3.15.3t cross-compiled by the host clang with lld; `sys.executable` a shell
    script that re-enters qemu (there is no binfmt_misc, and subprocesses - xdist workers, compile workers - must
    be able to start); pure-Python test dependencies installed by the host pip with `--target`. `_rt` is built by
    the emulated Python's own `setup.py build_ext`, whose compiler processes are ordinary host processes.

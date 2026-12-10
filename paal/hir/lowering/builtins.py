@@ -3693,7 +3693,7 @@ def _alloc_instance(e: Emitter, op: AllocInstance) -> MirValue | None:
         if basicsize <= _LL['arena_max_obj_size'] and basicsize >= 32 and (basicsize & 7) == 0:
             obj = check.not_none(b.call(
                 e.helper('ll_arena_alloc_fast'),
-                [(Ty.L, arena_obj), (Ty.L, cls_ptr), (Ty.L, MirConst(basicsize)), (Ty.L, b.tid)],
+                [(Ty.L, e.tstate), (Ty.L, arena_obj), (Ty.L, cls_ptr), (Ty.L, MirConst(basicsize)), (Ty.L, b.tid)],
                 ty=Ty.L,
             ))
         else:

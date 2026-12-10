@@ -15,7 +15,7 @@
 # Bumping the pin: set PYTHON_VERSION, then move the manylinux tags/digests and uv to releases that ship it (uv's release
 # notes say "Add CPython X.Y.Z"). paal/tests/test_pin.py checks PYTHON_VERSION against the pin.
 
-ARG PYTHON_VERSION=3.15.2
+ARG PYTHON_VERSION=3.15.3
 
 ARG TEST_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 

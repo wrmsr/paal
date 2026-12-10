@@ -10,7 +10,7 @@ Run the upstream `pyperformance` suite (`ref/pyperformance`) under CPython's int
     ./python -m paal.tools.bench_pyperf --compare a.json b.json      # diff two saved JSON runs
 
 Engines (columns):
-    ceval          CPython interpreter (PGO+LTO 3.15.2t, no JIT installed)
+    ceval          CPython interpreter (PGO+LTO 3.15.3t, no JIT installed)
     rote           paal.install(engine='rote')
     hir hookless   paal.install(engine='hir', hookless=True, direct_entries=True)
     hir direct     paal.install(engine='hir', hookless=False, direct_entries=True)
@@ -475,7 +475,7 @@ def find_cinderx_base_python(pyenv_root: str = _DEFAULT_PYENV_ROOT) -> str:
     """
     Locate a GIL-enabled CPython 3.15/3.14 interpreter in `~/.pyenv/versions` for CinderX.
 
-    Prefers PGO+LTO builds and higher minor/patch versions (e.g. `3.15.2-pgo-lto`). Excludes free-threaded (`*t`)
+    Prefers PGO+LTO builds and higher minor/patch versions (e.g. `3.15.3-pgo-lto`). Excludes free-threaded (`*t`)
     builds by default because CinderX's free-threaded JIT currently serializes JIT entrypoints behind a global guard
     lock and runs 2-3x slower than GIL CinderX; pass `--cinderx-python` to override explicitly.
     """

@@ -63,7 +63,7 @@ from .types import MType
 
 _FLOAT_FVAL_OFFSET = _rt.get_float_layout()['fval_offset']
 _BYTES_SVAL_OFFSET = _rt.get_ll_layout()['bytes_sval_offset']
-_STRUCT_Q = struct.Struct('<q')
+_STRUCT_Q = struct.Struct('<Q')
 _STRUCT_D = struct.Struct('<d')
 _PINNED_FLOATS: dict[int, float] = {}
 _PINNED_CSTRS: dict[str, bytes] = {}
@@ -341,7 +341,10 @@ _LOAD_INTRINSICS: dict[str, MType] = {
 }
 
 _ATOMIC_LOAD_RELAXED_INTRINSICS: dict[str, MType] = {
+    'atomic_load_i8_relaxed': MTYPES['i8'],
     'atomic_load_u8_relaxed': MTYPES['u8'],
+    'atomic_load_i16_relaxed': MTYPES['i16'],
+    'atomic_load_i32_relaxed': MTYPES['i32'],
     'atomic_load_u32_relaxed': MTYPES['u32'],
     'atomic_load_u64_relaxed': MTYPES['u64'],
     'atomic_load_i64_relaxed': MTYPES['i64'],
@@ -349,9 +352,13 @@ _ATOMIC_LOAD_RELAXED_INTRINSICS: dict[str, MType] = {
 }
 
 _ATOMIC_STORE_RELAXED_INTRINSICS: dict[str, MType] = {
+    'atomic_store_i8_relaxed': MTYPES['i8'],
     'atomic_store_u8_relaxed': MTYPES['u8'],
+    'atomic_store_i16_relaxed': MTYPES['i16'],
+    'atomic_store_i32_relaxed': MTYPES['i32'],
     'atomic_store_u32_relaxed': MTYPES['u32'],
     'atomic_store_u64_relaxed': MTYPES['u64'],
+    'atomic_store_i64_relaxed': MTYPES['i64'],
     'atomic_store_ptr_relaxed': MTYPES['ptr'],
 }
 

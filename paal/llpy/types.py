@@ -169,6 +169,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyLong_FromUnsignedLongLong': (ptr, (u64,)),
     'PyLong_FromSsize_t': (ptr, (i64,)),
     'PyLong_FromLong': (ptr, (i64,)),
+    'PyLong_AsDouble': (f64, (ptr,)),
     'PyFloat_FromDouble': (ptr, (f64,)),
     # Bytes & Unicode
     'PyBytes_FromStringAndSize': (ptr, (ptr, i64)),
@@ -252,6 +253,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyObject_IsInstance': (i32, (ptr, ptr)),
     'PyObject_IsSubclass': (i32, (ptr, ptr)),
     'PyObject_GetAttr': (ptr, (ptr, ptr)),
+    'PyObject_HasAttrWithError': (i32, (ptr, ptr)),
     'PyObject_GetItem': (ptr, (ptr, ptr)),
     'PyObject_SetItem': (i32, (ptr, ptr, ptr)),
     'PyObject_DelItem': (i32, (ptr, ptr)),
@@ -283,6 +285,8 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyType_LookupRef': (ptr, (ptr, ptr)),
     'PyType_GetName': (ptr, (ptr,)),
     'PyType_GetQualName': (ptr, (ptr,)),
+    'PyType_GetFullyQualifiedName': (ptr, (ptr,)),
+    '_PyObject_ThreadIncrefSlow': (void, (ptr, u64)),
     'PyUnicode_Compare': (i32, (ptr, ptr)),
     'PyObjectArray_FromStackRefArray': (ptr, (ptr, i64, ptr)),
     'PyObjectArray_Free': (void, (ptr, ptr)),
@@ -298,6 +302,8 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyErr_SetObject': (void, (ptr, ptr)),
     'PyErr_SetRaisedException': (void, (ptr,)),
     'PyErr_SetRaisedExceptionInternal': (void, (ptr, ptr)),
+    'PyErr_GetRaisedException': (ptr, ()),
+    '_PyErr_ChainExceptions1': (void, (ptr,)),
     'PyErr_Format': (ptr, (ptr, ptr, ptr)),
     'Py_FatalError': (void, (ptr,)),
     # libc / libm
@@ -524,7 +530,19 @@ def sr_try_new_compare_strong(src: ta.Any, obj: ta.Any, tid: ta.Any) -> ta.Any: 
     return 0
 
 
+def atomic_load_i8_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
 def atomic_load_u8_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_i16_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_i32_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
     return 0
 
 
@@ -544,7 +562,19 @@ def atomic_load_ptr_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma:
     return 0
 
 
+def atomic_store_i8_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
 def atomic_store_u8_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_i16_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_i32_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
     pass
 
 
@@ -553,6 +583,10 @@ def atomic_store_u32_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = Non
 
 
 def atomic_store_u64_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_i64_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
     pass
 
 

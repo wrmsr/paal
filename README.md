@@ -4,7 +4,7 @@
 
 ## Target Platform & CPython Pin
 
-- **CPython:** Free-threaded **3.15.2t** (`--disable-gil`) only — pinned to a single patch release and bumped deliberately. `PAAL_PY_VERSION` in `paal/_rt/python.hh` is the source of truth, verified at build time, module load time, and by `paal/tests/test_pin.py`.
+- **CPython:** Free-threaded **3.15.3t** (`--disable-gil`) only — pinned to a single patch release and bumped deliberately. `PAAL_PY_VERSION` in `paal/_rt/python.hh` is the source of truth, verified at build time, module load time, and by `paal/tests/test_pin.py`.
 - **Architectures & OS:** `amd64` (x86-64) and `arm64` (AArch64) on Linux and macOS (Darwin).
 
 ## Quick Start
@@ -68,7 +68,7 @@ Everything lives under the `paal/` package:
 - **`paal/qbe/`** — Pure-Python port of the QBE SSA compiler backend (instruction selection, register allocation, ABI lowering for `amd64` and `arm64`).
 - **`paal/asm/`** — Pure-Python `amd64`/`arm64` assembly toolbox: direct machine-code emission, disassembly, asm text parsing/rendering, and ELF/Mach-O object support.
 - **`paal/rote/`** — Independent template-style baseline engine that unrolls CPython's specializing interpreter caches directly (zero imports of `paal/hir`).
-- **`paal/cpy/`, `paal/bytecode/`, `paal/opinfo/`, `paal/pyops/`, `paal/sites/`** — CPython 3.15.2t ABI layout definitions, bytecode decoding, extracted opcode/specialization metadata, and site-planning utilities shared across engines.
+- **`paal/cpy/`, `paal/bytecode/`, `paal/opinfo/`, `paal/pyops/`, `paal/sites/`** — CPython 3.15.3t ABI layout definitions, bytecode decoding, extracted opcode/specialization metadata, and site-planning utilities shared across engines.
 - **`paal/viz/`** — Opt-in JIT introspection, event tracer, and static HTML report generator (`viz.html` / `viz.css` / `viz.js`).
 - **`paal/_rt/`** — Modular C++20 runtime extension compiled into a single `paal._rt` shared library (`setup.py` / `CMakeLists.txt`):
   - `rt.cc` / `rt.hh` — Module lifecycle, session install/uninstall, code-state & compile-queue Python API, diagnostics.
@@ -82,7 +82,7 @@ Everything lives under the `paal/` package:
 
 ### Reference Submodules (`ref/`)
 
-- `ref/cpython` (`v3.15.2`) — Pinned CPython source reference and input to `paal/pyops` / `make gen-opinfo`.
+- `ref/cpython` (`v3.15.3`) — Pinned CPython source reference and input to `paal/pyops` / `make gen-opinfo`.
 - `ref/qbe` — Original C QBE source that `paal/qbe` was ported from.
 - `ref/pyperformance` — Standard Python benchmark suite for comparative performance measurement.
 

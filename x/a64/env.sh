@@ -17,8 +17,8 @@ A64_PLUGINS=$A64_SCRIPTS/plugins    # a64_patience.py
 A64_PYTHON=$A64_PREFIX/bin/python3.15t          # the shell script that re-enters qemu (sys.executable)
 A64_PYTHON_ELF=$A64_PREFIX/bin/python3.15t.elf  # the real aarch64 ELF
 
-# the host (x86-64) 3.15.2t that cross-builds: any build of the pinned version
-A64_BUILD_PYTHON=${A64_BUILD_PYTHON:-/om/.pyenv/versions/3.15.2t-pgo-lto/bin/python3.15t}
+# the host (x86-64) 3.15.3t that cross-builds: any build of the pinned version
+A64_BUILD_PYTHON=${A64_BUILD_PYTHON:-/om/.pyenv/versions/3.15.3t-pgo-lto/bin/python3.15t}
 
 A64_TARGET=aarch64-linux-gnu
 A64_CC="clang --target=$A64_TARGET --sysroot=$A64_SYSROOT"

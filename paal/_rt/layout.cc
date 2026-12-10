@@ -621,6 +621,7 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("pybuffer_len_offset", offsetof(Py_buffer, len));
     PAAL_LL("pybuffer_itemsize_offset", offsetof(Py_buffer, itemsize));
     PAAL_LL("pybuffer_readonly_offset", offsetof(Py_buffer, readonly));
+    PAAL_LL("pybuffer_ndim_offset", offsetof(Py_buffer, ndim));
     PAAL_LL("pybuffer_format_offset", offsetof(Py_buffer, format));
     PAAL_LL("pybuf_format", PyBUF_FORMAT);
     PAAL_LL("pybuf_writable", PyBUF_WRITABLE);
@@ -710,6 +711,9 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("tstate_eval_breaker_offset", offsetof(PyThreadState, eval_breaker));
     PAAL_LL("tstate_qsbr_offset", offsetof(_PyThreadStateImpl, qsbr));
     PAAL_LL("tstate_tlbc_index_offset", offsetof(_PyThreadStateImpl, tlbc_index));
+    PAAL_LL("tstate_refcounts_values_offset", offsetof(_PyThreadStateImpl, refcounts.values));
+    PAAL_LL("tstate_refcounts_size_offset", offsetof(_PyThreadStateImpl, refcounts.size));
+    PAAL_LL("heaptype_unique_id_offset", offsetof(PyHeapTypeObject, unique_id));
     PAAL_LL("qsbr_seq_offset", offsetof(struct _qsbr_thread_state, seq));
     PAAL_LL("qsbr_shared_offset", offsetof(struct _qsbr_thread_state, shared));
     PAAL_LL("qsbr_shared_wr_seq_offset", offsetof(struct _qsbr_shared, wr_seq));

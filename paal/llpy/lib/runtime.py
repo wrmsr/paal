@@ -32,6 +32,7 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_load_u64_relaxed
@@ -91,8 +92,8 @@ RUNTIME_ERROR_ADDR: int = id(RuntimeError)
 UNBOUND_LOCAL_ERROR_ADDR: int = id(UnboundLocalError)
 STOP_ASYNC_ITER_ADDR: int = id(StopAsyncIteration)
 
-# Module-lifetime pinned string fragments for zero-variadic error formatting & __annotate__ qualname.
-_DOT_ANNOTATE = '.__annotate__'
+# Module-lifetime pinned string fragments for zero-variadic error formatting & dict-update key check.
+_STR_KEYS = sys.intern('keys')
 _ERR_STORE_LOCALS = 'no locals found when storing '
 _ERR_DEL_LOCALS = 'no locals when deleting '
 _ERR_LIST_EXTEND = 'Value after * must be an iterable, not '
@@ -101,9 +102,9 @@ _ERR_NOT_MAPPING = "' object is not a mapping"
 _ERR_AITER = "'async for' requires an object with __aiter__ method, got "
 _ERR_ANEXT = "'async for' received an object from __aiter__ that does not implement __anext__: "
 _ERR_RAISE_CALL_PRE = 'calling '
-_ERR_RAISE_CALL_SUF = ' did not return an instance of BaseException'
+_ERR_RAISE_CALL_MID = ' should have returned an instance of BaseException, not '
 
-DOT_ANNOTATE_ADDR: int = id(_DOT_ANNOTATE)
+STR_KEYS_ADDR: int = id(_STR_KEYS)
 ERR_STORE_LOCALS_ADDR: int = id(_ERR_STORE_LOCALS)
 ERR_DEL_LOCALS_ADDR: int = id(_ERR_DEL_LOCALS)
 ERR_LIST_EXTEND_ADDR: int = id(_ERR_LIST_EXTEND)
@@ -112,7 +113,7 @@ ERR_NOT_MAPPING_ADDR: int = id(_ERR_NOT_MAPPING)
 ERR_AITER_ADDR: int = id(_ERR_AITER)
 ERR_ANEXT_ADDR: int = id(_ERR_ANEXT)
 ERR_RAISE_CALL_PRE_ADDR: int = id(_ERR_RAISE_CALL_PRE)
-ERR_RAISE_CALL_SUF_ADDR: int = id(_ERR_RAISE_CALL_SUF)
+ERR_RAISE_CALL_MID_ADDR: int = id(_ERR_RAISE_CALL_MID)
 
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
@@ -151,10 +152,11 @@ ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
 
 
+# cpy: none (PAAL single-threaded fast-path gate; reads PyInterpreterState.threads)
 @mir_inline
 def _st_fast_ts(tstate: ptr) -> bool_:
     st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
-    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+    return st != NULL and atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
 
 
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
@@ -219,31 +221,37 @@ CH_B: int = ord('B')
 # Inline helpers (frame accessors, zero-variadic error formatting, exception predicates)
 
 
+# cpy: Include/internal/pycore_interpframe.h:_PyFrame_GetCode
 @mir_inline
 def frame_code(frame: ptr) -> ptr:
     return ptr(PyFrame(frame).f_executable & u64(STACKREF_OBJ_MASK))
 
 
+# cpy: Python/ceval_macros.h:FRAME_CO_NAMES
 @mir_inline
 def frame_name(frame: ptr, index: u32) -> ptr:
     return PyTuple(PyCode(frame_code(frame)).co_names).ob_item[i64(index)]
 
 
+# cpy: Include/object.h:PyType_Check
 @mir_inline
 def is_type_obj(obj: ptr) -> bool_:
     return (PyType(PyObj(obj).ob_type).tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0
 
 
+# cpy: Include/pyerrors.h:PyExceptionClass_Check
 @mir_inline
 def is_exc_class(obj: ptr) -> bool_:
     return is_type_obj(obj) and (PyType(obj).tp_flags & TPFLAGS_BASE_EXC_SUBCLASS) != 0
 
 
+# cpy: Include/pyerrors.h:PyExceptionInstance_Check
 @mir_inline
 def is_exc_instance(obj: ptr) -> bool_:
     return (PyType(PyObj(obj).ob_type).tp_flags & TPFLAGS_BASE_EXC_SUBCLASS) != 0
 
 
+# cpy: Python/errors.c:PyErr_SetObject, Objects/unicodeobject.c:PyUnicode_Concat
 @mir_inline
 def set_err_cstr_suffix(exc_type: ptr, prefix_addr: ptr, c_name: ptr) -> None:
     s_name: ptr = cpy.PyUnicode_FromString(c_name)
@@ -257,6 +265,7 @@ def set_err_cstr_suffix(exc_type: ptr, prefix_addr: ptr, c_name: ptr) -> None:
     cpy.Py_DecRef(msg)
 
 
+# cpy: Python/errors.c:PyErr_SetObject, Objects/unicodeobject.c:_PyUnicode_JoinArray
 @mir_inline
 def set_err_cstr_wrap(exc_type: ptr, pre_addr: ptr, c_name: ptr, suf_addr: ptr) -> None:
     s_name: ptr = cpy.PyUnicode_FromString(c_name)
@@ -274,6 +283,7 @@ def set_err_cstr_wrap(exc_type: ptr, pre_addr: ptr, c_name: ptr, suf_addr: ptr) 
     cpy.Py_DecRef(msg)
 
 
+# cpy: Python/errors.c:PyErr_SetObject, Objects/object.c:PyObject_Repr
 @mir_inline
 def set_err_repr_suffix(exc_type: ptr, prefix_addr: ptr, obj: ptr) -> None:
     s_repr: ptr = cpy.PyObject_Repr(obj)
@@ -287,6 +297,7 @@ def set_err_repr_suffix(exc_type: ptr, prefix_addr: ptr, obj: ptr) -> None:
     cpy.Py_DecRef(msg)
 
 
+# cpy: Python/errors.c:PyErr_SetObject, Objects/object.c:PyObject_Repr
 @mir_inline
 def set_err_repr_wrap(exc_type: ptr, pre_addr: ptr, obj: ptr, suf_addr: ptr) -> None:
     s_repr: ptr = cpy.PyObject_Repr(obj)
@@ -304,6 +315,7 @@ def set_err_repr_wrap(exc_type: ptr, pre_addr: ptr, obj: ptr, suf_addr: ptr) -> 
     cpy.Py_DecRef(msg)
 
 
+# cpy: none (PAAL Tier-1 type/operand feedback probe)
 @mir_inline
 def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
     cur: u64 = atomic_load_u64_relaxed(word)
@@ -351,6 +363,7 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
 # Stackref primitives (`paal_sr_*`)
 
 
+# cpy: Include/internal/pycore_stackref.h:PyStackRef_DUP
 @mir_fn
 def paal_sr_dup(ref: sr) -> sr:
     if (u64(ref) & u64(STACKREF_TAG_REFCNT)) == u64(0):
@@ -360,6 +373,7 @@ def paal_sr_dup(ref: sr) -> sr:
     return ref
 
 
+# cpy: Include/internal/pycore_stackref.h:_PyStackRef_FromPyObjectNew
 @mir_fn
 def paal_sr_new(obj: ptr) -> sr:
     o = PyObj(obj)
@@ -369,6 +383,7 @@ def paal_sr_new(obj: ptr) -> sr:
     return sr(obj)
 
 
+# cpy: Include/internal/pycore_stackref.h:_PyStackRef_FromPyObjectNew
 @mir_fn
 def ll_sr_new_nullable(obj: ptr) -> sr:
     if obj == NULL:
@@ -380,6 +395,7 @@ def ll_sr_new_nullable(obj: ptr) -> sr:
     return sr(obj)
 
 
+# cpy: Include/internal/pycore_stackref.h:PyStackRef_CLOSE
 @mir_fn
 def paal_sr_close(ref: sr) -> None:
     if (u64(ref) & u64(STACKREF_TAG_REFCNT)) == u64(0):
@@ -387,6 +403,7 @@ def paal_sr_close(ref: sr) -> None:
             cpy.Py_DecRef(ptr(ref))
 
 
+# cpy: Include/internal/pycore_stackref.h:PyStackRef_AsPyObjectSteal
 @mir_fn
 def paal_sr_as_object_steal(ref: sr) -> ptr:
     obj: ptr = ptr(u64(ref) & u64(STACKREF_OBJ_MASK))
@@ -401,22 +418,26 @@ def paal_sr_as_object_steal(ref: sr) -> ptr:
 # Frames, constants, names, globals, scopes & closures
 
 
+# cpy: Python/bytecodes.c:LOAD_CONST, Python/ceval_macros.h:FRAME_CO_CONSTS
 @mir_fn
 def paal_frame_const(frame: ptr, index: u32) -> ptr:
     return PyTuple(PyCode(frame_code(frame)).co_consts).ob_item[i64(index)]
 
 
+# cpy: Python/ceval_macros.h:FRAME_CO_NAMES
 @mir_fn
 def paal_frame_name(frame: ptr, index: u32) -> ptr:
     return frame_name(frame, index)
 
 
+# cpy: Python/bytecodes.c:LOAD_COMMON_CONSTANT
 @mir_fn
 def paal_common_constant(tstate: ptr, oparg: u32) -> ptr:
     interp: ptr = PyThreadState(tstate).interp
     return load_ptr(interp, INTERP_COMMON_CONSTS_OFF + i64(oparg) * 8)
 
 
+# cpy: Python/bytecodes.c:LOAD_FAST_CHECK, Python/ceval.c:_PyEval_FormatExcCheckArg
 @mir_fn
 def paal_unbound_local(tstate: ptr, frame: ptr, oparg: u32) -> None:
     name: ptr = PyTuple(PyCode(frame_code(frame)).co_localsplusnames).ob_item[i64(oparg)]
@@ -428,6 +449,7 @@ def paal_unbound_local(tstate: ptr, frame: ptr, oparg: u32) -> None:
     )
 
 
+# cpy: Python/bytecodes.c:_UNPACK_SEQUENCE, Python/ceval.c:_PyEval_UnpackIterableStackRef
 @mir_fn
 def paal_unpack_sequence(tstate: ptr, seq: ptr, oparg: i32, sp: ptr) -> i32:
     res: i32 = cpy.PyEval_UnpackIterableStackRef(tstate, seq, oparg, -1, sp)
@@ -435,18 +457,21 @@ def paal_unpack_sequence(tstate: ptr, seq: ptr, oparg: i32, sp: ptr) -> i32:
     return res
 
 
+# cpy: Python/bytecodes.c:CONVERT_VALUE, Python/ceval.c:_PyEval_ConversionFuncs
 @mir_fn
 def paal_convert_value(oparg: u32, value: ptr) -> ptr:
     fn: ptr = load_ptr(CONVERSION_FUNCS_ADDR, i64(oparg) * 8)
     return call_ptr(fn, ptr, (ptr, value))
 
 
+# cpy: Python/bytecodes.c:_CALL_INTRINSIC_1, Python/intrinsics.c:_PyIntrinsics_UnaryFunctions
 @mir_fn
 def paal_call_intrinsic_1(tstate: ptr, oparg: u32, value: ptr) -> ptr:
     fn: ptr = load_ptr(INTRINSICS_UNARY_ADDR, i64(oparg) * INTRINSIC_FUNC1_SIZE + INTRINSIC_FUNC1_FUNC_OFF)
     return call_ptr(fn, ptr, (ptr, tstate), (ptr, value))
 
 
+# cpy: Python/bytecodes.c:MAKE_CELL, Objects/cellobject.c:PyCell_New
 @mir_fn
 def paal_make_cell(frame: ptr, oparg: u32) -> i32:
     slot: ptr = frame + FRAME_LOCALSPLUS_OFF + i64(oparg) * 8
@@ -460,6 +485,7 @@ def paal_make_cell(frame: ptr, oparg: u32) -> i32:
     return 0
 
 
+# cpy: Python/bytecodes.c:COPY_FREE_VARS
 @mir_fn
 def paal_copy_free_vars(frame: ptr, oparg: u32) -> None:
     co = PyCode(frame_code(frame))
@@ -474,6 +500,7 @@ def paal_copy_free_vars(frame: ptr, oparg: u32) -> None:
         i += 1
 
 
+# cpy: Python/bytecodes.c:LOAD_DEREF, Include/internal/pycore_cell.h:_PyCell_GetStackRef
 @mir_fn
 def paal_load_deref(tstate: ptr, frame: ptr, oparg: u32) -> ptr:
     cell: ptr = sr_as_obj_borrow(load_sr(frame, FRAME_LOCALSPLUS_OFF + i64(oparg) * 8))
@@ -489,12 +516,14 @@ def paal_load_deref(tstate: ptr, frame: ptr, oparg: u32) -> ptr:
     return out
 
 
+# cpy: Python/bytecodes.c:STORE_DEREF, Objects/cellobject.c:PyCell_Set
 @mir_fn
 def paal_store_deref(frame: ptr, oparg: u32, v: ptr) -> None:
     cell: ptr = sr_as_obj_borrow(load_sr(frame, FRAME_LOCALSPLUS_OFF + i64(oparg) * 8))
     cpy.PyCell_Set(cell, v)
 
 
+# cpy: Python/bytecodes.c:_MAKE_FUNCTION, Objects/funcobject.c:_PyFunction_SetVersion
 @mir_fn
 def paal_make_function(frame: ptr, codeobj: ptr) -> ptr:
     func: ptr = cpy.PyFunction_New(codeobj, PyFrame(frame).f_globals)
@@ -503,41 +532,37 @@ def paal_make_function(frame: ptr, codeobj: ptr) -> ptr:
     return func
 
 
+# cpy: Python/bytecodes.c:SET_FUNCTION_ATTRIBUTE, Python/ceval.c:_Py_FunctionAttributeOffsets
 @mir_fn
 def paal_set_function_attribute(func: ptr, oparg: u32, attr: ptr) -> None:
     off: i64 = load_i64(FUNC_ATTR_OFFSETS_ADDR, i64(oparg) * 8)
     store_ptr(func, off, attr)
-    if oparg == u32(MAKE_FUNCTION_ANNOTATE) and PyObj(attr).ob_type == FUNCTION_TYPE_ADDR:
-        qn: ptr = PyFunction(func).func_qualname
-        if qn != NULL:
-            fq: ptr = cpy.PyUnicode_Concat(qn, DOT_ANNOTATE_ADDR)
-            if fq != NULL:
-                old: ptr = PyFunction(attr).func_qualname
-                PyFunction(attr).func_qualname = fq
-                if old != NULL:
-                    cpy.Py_DecRef(old)
-            else:
-                cpy.PyErr_Clear()
 
 
+# cpy: Python/bytecodes.c:STORE_GLOBAL
 @mir_fn
 def paal_store_global(frame: ptr, oparg: u32, v: ptr) -> i32:
     return cpy.PyDict_SetItem(PyFrame(frame).f_globals, frame_name(frame, oparg), v)
 
 
+# cpy: Python/bytecodes.c:_LOAD_GLOBAL, Python/ceval.c:_PyEval_LoadGlobalStackRef
+# cpy: Objects/dictobject.c:_PyDict_LoadGlobalStackRef
 @mir_fn
 def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     f = PyFrame(frame)
     name: ptr = frame_name(frame, oparg >> u32(1))
     globs: ptr = f.f_globals
+    tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
     if (
             (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR)
+            and PyDict(globs).ob_tid == tid
+            and (PyDict(globs).ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0)
             and atomic_load_u8_relaxed(globs, OB_MUTEX_OFF) == u8(0)
             and _st_fast_ts(tstate)
     ):
         gd = PyDict(globs)
         if gd.ma_values == NULL:
-            keys: ptr = gd.ma_keys
+            keys: ptr = atomic_load_ptr_acquire(globs + DICT_KEYS_OFF)
             k = PyDictKeys(keys)
             if k.dk_kind == u8(DICT_KEYS_UNICODE):
                 h: i64 = PyUnicode(name).hash
@@ -554,9 +579,9 @@ def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
                         if ix >= 0:
                             ent: ptr = entries + ix * DICT_UNICODE_ENTRY_SIZE
                             if load_ptr(ent, DICT_UNICODE_ENTRY_KEY_OFF) == name:
-                                val: ptr = load_ptr(ent, DICT_UNICODE_ENTRY_VAL_OFF)
+                                val: ptr = atomic_load_ptr_acquire(ent + DICT_UNICODE_ENTRY_VAL_OFF)
                                 if val != NULL and PyObj(val).ob_type != LAZY_IMPORT_TYPE_ADDR:
-                                    incref(val, load_u64(tstate, TSTATE_TID_OFF))
+                                    incref(val, tid)
                                     return u64(val)
 
                                 break
@@ -571,11 +596,13 @@ def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     return u64(0) if bits == u64(STACKREF_NULL) else bits
 
 
+# cpy: Python/bytecodes.c:LOAD_NAME, Python/ceval.c:_PyEval_LoadName
 @mir_fn
 def paal_load_name(tstate: ptr, frame: ptr, oparg: u32) -> ptr:
     return cpy.PyEval_LoadName(tstate, frame, frame_name(frame, oparg))
 
 
+# cpy: Python/bytecodes.c:STORE_NAME
 @mir_fn
 def paal_store_name(tstate: ptr, frame: ptr, oparg: u32, v: ptr) -> i32:
     name: ptr = frame_name(frame, oparg)
@@ -589,6 +616,7 @@ def paal_store_name(tstate: ptr, frame: ptr, oparg: u32, v: ptr) -> i32:
     return cpy.PyObject_SetItem(ns, name, v)
 
 
+# cpy: Python/bytecodes.c:DELETE_NAME
 @mir_fn
 def paal_delete_name(tstate: ptr, frame: ptr, oparg: u32) -> i32:
     name: ptr = frame_name(frame, oparg)
@@ -604,6 +632,7 @@ def paal_delete_name(tstate: ptr, frame: ptr, oparg: u32) -> i32:
     return 0
 
 
+# cpy: Python/bytecodes.c:LOAD_LOCALS
 @mir_fn
 def paal_load_locals(tstate: ptr, frame: ptr) -> ptr:
     ns: ptr = PyFrame(frame).f_locals
@@ -615,6 +644,7 @@ def paal_load_locals(tstate: ptr, frame: ptr) -> ptr:
     return ns
 
 
+# cpy: Python/bytecodes.c:LOAD_FROM_DICT_OR_GLOBALS, Objects/lazyimportobject.c:_PyLazyImport_Reify
 @mir_fn
 def paal_load_from_dict_or_globals(tstate: ptr, frame: ptr, oparg: u32, mapping: ptr) -> ptr:
     name: ptr = frame_name(frame, oparg)
@@ -639,6 +669,7 @@ def paal_load_from_dict_or_globals(tstate: ptr, frame: ptr, oparg: u32, mapping:
     return stub_call(paal_sr_as_object_steal, ref)
 
 
+# cpy: Python/bytecodes.c:LOAD_FROM_DICT_OR_DEREF, Objects/lazyimportobject.c:_PyLazyImport_Reify
 @mir_fn
 def paal_load_from_dict_or_deref(tstate: ptr, frame: ptr, oparg: u32, class_dict: ptr) -> ptr:
     co: ptr = frame_code(frame)
@@ -662,6 +693,8 @@ def paal_load_from_dict_or_deref(tstate: ptr, frame: ptr, oparg: u32, class_dict
     return v
 
 
+# cpy: Python/bytecodes.c:_LOAD_SUPER_ATTR, Python/bytecodes.c:LOAD_SUPER_ATTR_ATTR
+# cpy: Objects/typeobject.c:_PySuper_Lookup
 @mir_fn
 def paal_load_super_attr(tstate: ptr, frame: ptr, oparg: u32, global_super: ptr, cls: ptr, self_obj: ptr) -> ptr:
     name: ptr = frame_name(frame, oparg >> u32(2))
@@ -678,6 +711,8 @@ def paal_load_super_attr(tstate: ptr, frame: ptr, oparg: u32, global_super: ptr,
     return attr
 
 
+# cpy: Python/bytecodes.c:IMPORT_NAME, Python/ceval.c:_PyEval_LazyImportName
+# cpy: Python/ceval.c:_PyEval_ImportName
 @mir_fn
 def paal_import_name(tstate: ptr, frame: ptr, oparg: u32, fromlist: ptr, level: ptr) -> ptr:
     name: ptr = frame_name(frame, oparg >> u32(2))
@@ -689,6 +724,8 @@ def paal_import_name(tstate: ptr, frame: ptr, oparg: u32, fromlist: ptr, level: 
     return cpy.PyEval_ImportName(tstate, f.f_builtins, f.f_globals, f.f_locals, name, fromlist, level)
 
 
+# cpy: Python/bytecodes.c:IMPORT_FROM, Objects/lazyimportobject.c:_PyEval_LazyImportFrom
+# cpy: Python/ceval.c:_PyEval_ImportFrom
 @mir_fn
 def paal_import_from(tstate: ptr, frame: ptr, oparg: u32, from_mod: ptr) -> ptr:
     name: ptr = frame_name(frame, oparg)
@@ -701,6 +738,7 @@ def paal_import_from(tstate: ptr, frame: ptr, oparg: u32, from_mod: ptr) -> ptr:
 # Container spreads (`LIST_EXTEND`, `DICT_UPDATE`, `DICT_MERGE`)
 
 
+# cpy: Python/bytecodes.c:_LIST_EXTEND, Objects/listobject.c:_PyList_Extend
 @mir_fn
 def paal_list_extend(tstate: ptr, lst: ptr, iterable: ptr) -> i32:
     none_val: ptr = cpy.PyList_ExtendInternal(lst, iterable)
@@ -719,21 +757,44 @@ def paal_list_extend(tstate: ptr, lst: ptr, iterable: ptr) -> i32:
     return 0
 
 
+# cpy: Python/bytecodes.c:_DICT_UPDATE
 @mir_fn
 def paal_dict_update(tstate: ptr, dict_obj: ptr, update: ptr) -> i32:
     err: i32 = cpy.PyDict_Update(dict_obj, update)
     if unlikely(err < 0):
         if cpy.PyErr_ExceptionMatches(ATTR_ERROR_ADDR) != 0:
-            cpy.PyErr_Clear()
-            set_err_cstr_wrap(
-                TYPE_ERROR_ADDR, ERR_QUOTE_ADDR, PyType(PyObj(update).ob_type).tp_name, ERR_NOT_MAPPING_ADDR,
-            )
+            exc: ptr = cpy.PyErr_GetRaisedException()
+            has_keys: i32 = cpy.PyObject_HasAttrWithError(update, ptr(STR_KEYS_ADDR))
+            if has_keys == 0:
+                if exc != NULL:
+                    cpy.Py_DecRef(exc)
+                fqn: ptr = cpy.PyType_GetFullyQualifiedName(PyObj(update).ob_type)
+                if fqn != NULL:
+                    parts: ptr = stack_alloc(24)
+                    store_ptr(parts, 0, ptr(ERR_QUOTE_ADDR))
+                    store_ptr(parts, 8, fqn)
+                    store_ptr(parts, 16, ptr(ERR_NOT_MAPPING_ADDR))
+                    msg: ptr = cpy.PyUnicode_JoinArray(ptr(EMPTY_STR_ADDR), parts, 3)
+                    cpy.Py_DecRef(fqn)
+                    if msg != NULL:
+                        cpy.PyErr_SetObject(ptr(TYPE_ERROR_ADDR), msg)
+                        cpy.Py_DecRef(msg)
+                else:
+                    cpy.PyErr_Clear()
+                    set_err_cstr_wrap(
+                        TYPE_ERROR_ADDR, ERR_QUOTE_ADDR, PyType(PyObj(update).ob_type).tp_name, ERR_NOT_MAPPING_ADDR,
+                    )
+            elif has_keys > 0:
+                cpy.PyErr_SetRaisedException(exc)
+            elif exc != NULL:
+                cpy._PyErr_ChainExceptions1(exc)  # noqa: SLF001
 
         return -1
 
     return 0
 
 
+# cpy: Python/bytecodes.c:_DICT_MERGE, Objects/dictobject.c:_PyDict_MergeUniq
 @mir_fn
 def paal_dict_merge(tstate: ptr, callable_obj: ptr, dict_obj: ptr, update: ptr) -> i32:
     dupkey_buf: ptr = stack_alloc(8)
@@ -753,11 +814,13 @@ def paal_dict_merge(tstate: ptr, callable_obj: ptr, dict_obj: ptr, update: ptr) 
 # Async, generator, exception, traceback & context-manager shims
 
 
+# cpy: Python/bytecodes.c:_GET_ITER, Python/ceval.c:_PyEval_GetIter
 @mir_fn
 def paal_get_iter(iterable_sr: sr, idx_out: ptr, oparg: i32) -> sr:
     return cpy.PyEval_GetIter(iterable_sr, idx_out, oparg)
 
 
+# cpy: Python/bytecodes.c:GET_AWAITABLE, Python/ceval.c:_PyEval_GetAwaitable
 @mir_fn
 def paal_get_awaitable(iterable: ptr, oparg: i32) -> ptr:
     if PyObj(iterable).ob_type == ptr(CORO_TYPE_ADDR):
@@ -769,11 +832,13 @@ def paal_get_awaitable(iterable: ptr, oparg: i32) -> ptr:
     return cpy.PyEval_GetAwaitable(iterable, oparg)
 
 
+# cpy: Python/bytecodes.c:GET_ANEXT, Python/ceval.c:_PyEval_GetANext
 @mir_fn
 def paal_get_anext(obj: ptr) -> ptr:
     return cpy.PyEval_GetANext(obj)
 
 
+# cpy: Python/bytecodes.c:GET_AITER
 @mir_fn
 def paal_get_aiter(obj: ptr) -> ptr:
     tp = PyType(PyObj(obj).ob_type)
@@ -796,6 +861,7 @@ def paal_get_aiter(obj: ptr) -> ptr:
     return it
 
 
+# cpy: Python/bytecodes.c:_END_ASYNC_FOR
 @mir_fn
 def paal_end_async_for(tstate: ptr, exc: ptr) -> i32:
     if cpy.PyErr_GivenExceptionMatches(exc, STOP_ASYNC_ITER_ADDR) != 0:
@@ -805,11 +871,13 @@ def paal_end_async_for(tstate: ptr, exc: ptr) -> i32:
     return 0
 
 
+# cpy: Python/errors.c:PyErr_Occurred
 @mir_fn
 def paal_err_occurred(tstate: ptr) -> ptr:
     return cpy.PyErr_Occurred()
 
 
+# cpy: Python/bytecodes.c:PUSH_EXC_INFO
 @mir_fn
 def paal_push_exc_info(tstate: ptr, exc: ptr) -> ptr:
     ei = PyErrStackItem(PyThreadState(tstate).exc_info)
@@ -819,6 +887,7 @@ def paal_push_exc_info(tstate: ptr, exc: ptr) -> ptr:
     return prev if prev != NULL else NONE_ADDR
 
 
+# cpy: Include/cpython/pystate.h:_PyErr_StackItem
 @mir_fn
 def paal_exc_info_value(tstate: ptr) -> ptr:
     prev: ptr = PyErrStackItem(PyThreadState(tstate).exc_info).exc_value
@@ -829,6 +898,7 @@ def paal_exc_info_value(tstate: ptr) -> ptr:
     return NONE_ADDR
 
 
+# cpy: Python/bytecodes.c:CHECK_EXC_MATCH, Python/ceval.c:_PyEval_CheckExceptTypeValid
 @mir_fn
 def paal_check_exc_match(tstate: ptr, left: ptr, right: ptr) -> ptr:
     if unlikely(cpy.PyEval_CheckExceptTypeValid(tstate, right) < 0):
@@ -836,6 +906,7 @@ def paal_check_exc_match(tstate: ptr, left: ptr, right: ptr) -> ptr:
     return TRUE_ADDR if cpy.PyErr_GivenExceptionMatches(left, right) != 0 else FALSE_ADDR
 
 
+# cpy: Python/bytecodes.c:POP_EXCEPT
 @mir_fn
 def paal_pop_except(tstate: ptr, exc_value: ptr) -> None:
     ei = PyErrStackItem(PyThreadState(tstate).exc_info)
@@ -845,6 +916,7 @@ def paal_pop_except(tstate: ptr, exc_value: ptr) -> None:
         cpy.Py_DecRef(old)
 
 
+# cpy: Python/bytecodes.c:WITH_EXCEPT_START
 @mir_fn
 def paal_with_except_start(window: ptr) -> ptr:
     val_o: ptr = sr_as_obj_borrow(load_sr(window, 32))
@@ -868,6 +940,8 @@ def paal_with_except_start(window: ptr) -> ptr:
     return res_o
 
 
+# cpy: Python/bytecodes.c:error, Python/pystate.c:PyThreadState_GetFrame
+# cpy: Python/traceback.c:PyTraceBack_Here
 @mir_fn
 def paal_traceback_here(tstate: ptr, frame: ptr) -> None:
     if unlikely(cpy.PyErr_Occurred() == NULL):
@@ -881,6 +955,7 @@ def paal_traceback_here(tstate: ptr, frame: ptr) -> None:
         cpy.PyErr_NoMemory()
 
 
+# cpy: Python/ceval.h:do_raise, Python/bytecodes.c:RAISE_VARARGS
 @mir_fn
 def paal_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
     if exc == NULL:
@@ -895,28 +970,46 @@ def paal_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
 
         val0: ptr = PyErrStackItem(ei_p).exc_value
         if val0 == NULL or val0 == NONE_ADDR:  # noqa: SIM109
-            cpy.PyErr_SetString(RUNTIME_ERROR_ADDR, cstr('No active exception to re-raise'))
+            cpy.PyErr_SetString(RUNTIME_ERROR_ADDR, cstr('No active exception to reraise'))
             return 0
 
         cpy.Py_IncRef(val0)
         cpy.PyErr_SetRaisedException(val0)
         return 1
 
+    exc_type: ptr = NULL
     value: ptr = NULL
     if is_exc_class(exc):
         value = cpy.PyObject_CallNoArgs(exc)
-        cpy.Py_DecRef(exc)
         if unlikely(value == NULL):
+            cpy.Py_DecRef(exc)
             if cause != NULL:
                 cpy.Py_DecRef(cause)
             return 0
 
         if unlikely(not is_exc_instance(value)):
-            set_err_repr_wrap(TYPE_ERROR_ADDR, ERR_RAISE_CALL_PRE_ADDR, PyObj(value).ob_type, ERR_RAISE_CALL_SUF_ADDR)
+            r_exc: ptr = cpy.PyObject_Repr(exc)
+            r_vtp: ptr = cpy.PyObject_Repr(PyObj(value).ob_type) if r_exc != NULL else NULL
+            if r_exc != NULL and r_vtp != NULL:
+                parts: ptr = stack_alloc(32)
+                store_ptr(parts, 0, ptr(ERR_RAISE_CALL_PRE_ADDR))
+                store_ptr(parts, 8, r_exc)
+                store_ptr(parts, 16, ptr(ERR_RAISE_CALL_MID_ADDR))
+                store_ptr(parts, 24, r_vtp)
+                msg: ptr = cpy.PyUnicode_JoinArray(ptr(EMPTY_STR_ADDR), parts, 4)
+                if msg != NULL:
+                    cpy.PyErr_SetObject(ptr(TYPE_ERROR_ADDR), msg)
+                    cpy.Py_DecRef(msg)
+            if r_exc != NULL:
+                cpy.Py_DecRef(r_exc)
+            if r_vtp != NULL:
+                cpy.Py_DecRef(r_vtp)
+            cpy.Py_DecRef(exc)
             cpy.Py_DecRef(value)
             if cause != NULL:
                 cpy.Py_DecRef(cause)
             return 0
+        exc_type = exc
 
     elif is_exc_instance(exc):
         value = exc
@@ -932,10 +1025,36 @@ def paal_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
         fixed_cause: ptr = NULL
         if is_exc_class(cause):
             fixed_cause = cpy.PyObject_CallNoArgs(cause)
-            cpy.Py_DecRef(cause)
             if unlikely(fixed_cause == NULL):
+                cpy.Py_DecRef(cause)
+                if exc_type != NULL:
+                    cpy.Py_DecRef(exc_type)
                 cpy.Py_DecRef(value)
                 return 0
+            if unlikely(not is_exc_instance(fixed_cause)):
+                r_c: ptr = cpy.PyObject_Repr(cause)
+                r_ctp: ptr = cpy.PyObject_Repr(PyObj(fixed_cause).ob_type) if r_c != NULL else NULL
+                if r_c != NULL and r_ctp != NULL:
+                    cparts: ptr = stack_alloc(32)
+                    store_ptr(cparts, 0, ptr(ERR_RAISE_CALL_PRE_ADDR))
+                    store_ptr(cparts, 8, r_c)
+                    store_ptr(cparts, 16, ptr(ERR_RAISE_CALL_MID_ADDR))
+                    store_ptr(cparts, 24, r_ctp)
+                    cmsg: ptr = cpy.PyUnicode_JoinArray(ptr(EMPTY_STR_ADDR), cparts, 4)
+                    if cmsg != NULL:
+                        cpy.PyErr_SetObject(ptr(TYPE_ERROR_ADDR), cmsg)
+                        cpy.Py_DecRef(cmsg)
+                if r_c != NULL:
+                    cpy.Py_DecRef(r_c)
+                if r_ctp != NULL:
+                    cpy.Py_DecRef(r_ctp)
+                cpy.Py_DecRef(cause)
+                cpy.Py_DecRef(fixed_cause)
+                if exc_type != NULL:
+                    cpy.Py_DecRef(exc_type)
+                cpy.Py_DecRef(value)
+                return 0
+            cpy.Py_DecRef(cause)
 
         elif is_exc_instance(cause):
             fixed_cause = cause
@@ -946,13 +1065,19 @@ def paal_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
 
         else:
             cpy.Py_DecRef(cause)
+            if exc_type != NULL:
+                cpy.Py_DecRef(exc_type)
             cpy.Py_DecRef(value)
             cpy.PyErr_SetString(TYPE_ERROR_ADDR, cstr('exception causes must derive from BaseException'))
             return 0
 
         cpy.PyException_SetCause(value, fixed_cause)
 
-    cpy.PyErr_SetObject(PyObj(value).ob_type, value)
+    if exc_type != NULL:
+        cpy.PyErr_SetObject(exc_type, value)
+        cpy.Py_DecRef(exc_type)
+    else:
+        cpy.PyErr_SetObject(PyObj(value).ob_type, value)
     cpy.Py_DecRef(value)
     return 0
 
@@ -961,11 +1086,13 @@ def paal_raise(tstate: ptr, exc: ptr, cause: ptr) -> i32:
 # Feedback profiling probes
 
 
+# cpy: none (PAAL Tier-1 type/operand feedback probe wrapper)
 @mir_fn
 def paal_profile_seen(word: ptr, value: u64, a_type: i64) -> None:
     profile_seen_inline(word, value, a_type)
 
 
+# cpy: Include/cpython/longintrepr.h:_PyLongValue, Modules/arraymodule.c:arrayobject
 @mir_fn
 def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
     tp: u64 = u64(PyObj(obj).ob_type)
@@ -983,6 +1110,7 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
     profile_seen_inline(word, tp, 1)
 
 
+# cpy: none (PAAL Tier-1 6-way type feedback probe)
 @mir_fn
 def paal_profile_seen_six(words: ptr, value: u64) -> None:
     i: i64 = 0
@@ -1003,6 +1131,7 @@ def paal_profile_seen_six(words: ptr, value: u64) -> None:
     atomic_store_u64_relaxed(words, 40, u64(1))
 
 
+# cpy: none (PAAL Tier-1 polymorphic callee feedback helper)
 @mir_inline
 def _profile_callee_poly_record(words: ptr, entry: u64, note: bool_) -> None:
     if atomic_load_u64_relaxed(words, 48) == u64(1):
@@ -1031,6 +1160,8 @@ def _profile_callee_poly_record(words: ptr, entry: u64, note: bool_) -> None:
     atomic_store_u64_relaxed(words, 48, u64(1))
 
 
+# cpy: Include/cpython/funcobject.h:PyFunctionObject, Include/methodobject.h:PyCFunctionObject
+# cpy: Include/cpython/classobject.h:PyMethodObject, Include/cpython/descrobject.h:PyWrapperDescrObject
 @mir_inline
 def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> None:
     value: u64 = u64(0)
@@ -1114,16 +1245,19 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
             profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
 
 
+# cpy: none (PAAL Tier-1 callee feedback probe wrapper)
 @mir_fn
 def paal_profile_callee(words: ptr, callable_obj: ptr) -> None:
     _profile_callee_inline(words, callable_obj, NULL)
 
 
+# cpy: none (PAAL Tier-1 callee feedback probe wrapper)
 @mir_fn
 def paal_profile_callee_ex(words: ptr, callable_obj: ptr, caller_code: ptr) -> None:
     _profile_callee_inline(words, callable_obj, caller_code)
 
 
+# cpy: Include/object.h:PyObject
 @mir_fn
 def paal_profile_callee_arg0(words: ptr, callable_obj: ptr, arg0: ptr, caller_code: ptr) -> None:
     _profile_callee_inline(words, callable_obj, caller_code)
@@ -1133,6 +1267,7 @@ def paal_profile_callee_arg0(words: ptr, callable_obj: ptr, arg0: ptr, caller_co
         profile_seen_inline(words + 16, tp0, 1)
 
 
+# cpy: Include/cpython/object.h:PyTypeObject, Include/object.h:Py_TPFLAGS_TYPE_SUBCLASS
 @mir_fn
 def paal_profile_owner(words: ptr, owner: ptr) -> None:
     tp: ptr = PyObj(owner).ob_type
@@ -1159,6 +1294,7 @@ def paal_profile_owner(words: ptr, owner: ptr) -> None:
     atomic_store_u64_relaxed(words, 40, u64(1))
 
 
+# cpy: none (PAAL Tier-1 branch truthiness feedback probe)
 @mir_fn
 def paal_profile_branch(words: ptr, val: ptr) -> None:
     if val == NONE_ADDR:
@@ -1178,6 +1314,7 @@ def paal_profile_branch(words: ptr, val: ptr) -> None:
 # Direct vectorcall, isinstance site caches & record constructors
 
 
+# cpy: Objects/dictobject.c:dictkeys_get_index
 @mir_inline
 def _rt_dictkeys_get_index(keys: ptr, i: u64) -> i64:
     log2size: u8 = PyDictKeys(keys).dk_log2_size
@@ -1191,33 +1328,52 @@ def _rt_dictkeys_get_index(keys: ptr, i: u64) -> i64:
     return load_i64(base, i64(i) * 8)
 
 
+# cpy: Include/internal/pycore_dict.h:_DK_ENTRIES
 @mir_inline
 def _rt_dictkeys_entries(keys: ptr) -> ptr:
     return (keys + DICTKEYS_INDICES_OFF) + i64(u64(1) << u64(PyDictKeys(keys).dk_log2_index_bytes))
 
 
+# cpy: Objects/funcobject.c:_PyFunction_Vectorcall
 @mir_inline
 def _is_plain_function(func: ptr) -> bool_:
     vc: ptr = PyFunction(func).vectorcall
     return vc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)
 
 
+# cpy: Python/instrumentation.c:update_instrumentation_data
+@mir_fn
+def ll_code_local_monitors_active(code: ptr) -> i32:
+    cs: ptr = stack_alloc(CS_SIZE)
+    cpy.PyCriticalSection_Begin(cs, code)
+    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
+    active: i32 = 0
+    if mon != NULL:
+        tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
+        if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
+            active = 1
+    cpy.PyCriticalSection_End(cs)
+    return active
+
+
+# cpy: Include/internal/pycore_instruments.h:_PyCoMonitoringData
+# cpy: Include/internal/pycore_interp_structs.h:PyInterpreterState
 @mir_inline
 def _code_monitored(tstate: ptr, code: ptr) -> bool_:
     interp: ptr = PyThreadState(tstate).interp
-    g0: u64 = load_u64(interp, INTERP_MONITORS_OFF) & ~load_u64(OWN_MONITORS_ADDR)
+    g0: u64 = load_u64(interp, INTERP_MONITORS_OFF) & ~atomic_load_u64_relaxed(OWN_MONITORS_ADDR)
     g1: u64 = load_u64(interp, INTERP_MONITORS_OFF + 8)
     if unlikely((g0 | g1) != u64(0)):
         return True
-    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
-    if unlikely(mon != NULL):
-        tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
-        if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
+    if unlikely(atomic_load_ptr_acquire(code + CODE_MONITORING_OFF) != NULL):
+        if stub_call(ll_code_local_monitors_active, code) != 0:
             return True
 
     return False
 
 
+# cpy: Python/bytecodes.c:_CALL_NON_PY_GENERAL, Python/ceval.c:_PyObjectArray_FromStackRefArray
+# cpy: Objects/call.c:_Py_CheckFunctionResult
 @mir_fn
 def paal_call_vectorcall(tstate: ptr, caller: ptr, window: ptr, oparg: i32, vc: ptr) -> ptr:
     callable_obj: ptr = sr_as_obj_borrow(load_sr(window, 0))
@@ -1259,6 +1415,7 @@ def paal_call_vectorcall(tstate: ptr, caller: ptr, window: ptr, oparg: i32, vc: 
     return res
 
 
+# cpy: Objects/tupleobject.c:tuple_subtype_new, Objects/dictobject.c:_PyDict_GetItemRef_KnownHash_LockHeld
 @mir_fn
 def paal_new_tuple_record(
         tstate: ptr,
@@ -1309,19 +1466,21 @@ def paal_new_tuple_record(
                 perturb >>= 5
                 idx = mask & (idx * 5 + perturb + 1)
     else:
-        keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
-        ver: u64 = u64(PyDictKeys(keys_s).dk_version)
-        guard: u64 = atomic_load_u64_acquire(cell)
-        entry: u64 = atomic_load_u64_relaxed(cell, 8)
-        if (
-                guard != u64(0)
-                and (guard >> u64(32)) == ver
-                and (entry >> u64(32)) == ver
-                and (guard & u64(0xFFFFFFFF)) == u64(0)
-                and (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0)
-        ):
-            ok_ns = load_ptr(keys_s, i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
-        else:
+        fast_hit: bool_ = False
+        if (d.ob_gc_bits & u8(GC_BITS_SHARED)) != u8(0):
+            keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
+            ver: u64 = u64(PyDictKeys(keys_s).dk_version)
+            guard: u64 = atomic_load_u64_acquire(cell)
+            entry: u64 = atomic_load_u64_relaxed(cell, 8)
+            if (
+                    guard != u64(0)
+                    and (guard >> u64(32)) == ver
+                    and (entry >> u64(32)) == ver
+                    and (guard & u64(0xFFFFFFFF)) == u64(0)
+            ):
+                ok_ns = atomic_load_ptr_acquire(keys_s + i64(entry & u64(0xFFFFFFFF))) == TUPLE_NEW_ADDR
+                fast_hit = True
+        if not fast_hit:
             cs: ptr = stack_alloc(CS_SIZE)
             vbuf: ptr = stack_alloc(8)
             store_ptr(vbuf, NULL)
@@ -1376,6 +1535,8 @@ def paal_new_tuple_record(
     return obj
 
 
+# cpy: Objects/dictobject.c:_PyObject_InitInlineValues
+# cpy: Include/internal/pycore_dict.h:_PyDictValues_AddToInsertionOrder
 @mir_fn
 def paal_new_dataclass(
         tstate: ptr,
@@ -1394,7 +1555,7 @@ def paal_new_dataclass(
             PyFunction(init_fn).func_code != init_code
             or not _is_plain_function(init_fn)
             or _code_monitored(tstate, init_code)
-            or (cell_obj != NULL and load_ptr(cell_obj, CELL_REF_OFF) != want_cell),
+            or (cell_obj != NULL and atomic_load_ptr_acquire(cell_obj + CELL_REF_OFF) != want_cell),
     ):
         return ptr(1)
 
@@ -1425,6 +1586,8 @@ def paal_new_dataclass(
     return obj
 
 
+# cpy: Objects/dictobject.c:_PyObject_InitInlineValues
+# cpy: Include/internal/pycore_dict.h:_PyDictValues_AddToInsertionOrder
 @mir_fn
 def ll_alloc_dataclass_unchecked(
         tstate: ptr,
@@ -1495,6 +1658,7 @@ def register(reg: StubRegistry) -> None:
             paal_new_tuple_record,
             paal_new_dataclass,
             ll_alloc_dataclass_unchecked,
+            ll_code_local_monitors_active,
     ):
         reg.register(fn.__name__, fn)
 

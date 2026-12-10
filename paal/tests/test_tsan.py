@@ -84,7 +84,7 @@ def _drive_tier2(
             md = get_compiled_metadata(fn)
         finally:
             _rt.set_thread_disabled(False)
-        if md is not None and md.get('kind') == 'hir':
+        if md is not None and md.get('kind') in ('hir', 'rote'):
             return md
         for _ in range(40):
             step(idx)
@@ -271,7 +271,7 @@ def test_tsan_concurrent_dicts_and_lists() -> None:
         return len(lst)
 
     iters = 150 if _TSAN else 300
-    with jit_session(threshold=10):
+    with jit_session(threshold=10, engine='hir'):
         _warm_stubs()
         for i in range(15):
             dict_ops(shared_d, shared_t2, frozen_d, f'k{i}', i, i + 1, False)
@@ -322,7 +322,7 @@ def test_tsan_concurrent_containers_and_lru() -> None:
         return int(c) + u + inter + int(disj) + bv + cv
 
     iters = 150 if _TSAN else 300
-    with jit_session(threshold=10):
+    with jit_session(threshold=10, engine='hir'):
         _warm_stubs()
         for i in range(20):
             cached_fn(i)
@@ -375,7 +375,7 @@ def test_tsan_concurrent_attrs_globals_and_watches() -> None:
         return r
 
     iters = 150 if _TSAN else 300
-    with jit_session(threshold=10):
+    with jit_session(threshold=10, engine='hir'):
         _warm_stubs()
         for i in range(15):
             attr_global_ops(io, so, mo, True, i)
@@ -407,7 +407,7 @@ def test_tsan_concurrent_generators_hookless_and_rote() -> None:
     iters = 80 if _TSAN else 200
     for kwargs in (
             {'threshold': 10},
-            {'threshold': 10, 'hookless': True},
+            {'threshold': 10, 'engine': 'hir', 'hookless': True},
             {'threshold': 10, 'engine': 'rote'},
     ):
         with jit_session(**kwargs):
@@ -438,7 +438,7 @@ def test_tsan_concurrent_isinstance_and_records() -> None:
 
     items: list[ta.Any] = [_Sub1(), _Sub2(), _Leaf(), [1, 2], (3, 4), 'hi', 42]
     iters = 150 if _TSAN else 300
-    with jit_session(threshold=10):
+    with jit_session(threshold=10, engine='hir'):
         _warm_stubs()
         for i in range(15):
             check_ops(items[i % len(items)], i)

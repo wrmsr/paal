@@ -9,11 +9,13 @@ import ctypes
 import sys
 
 from ...cpy.layout import array_layout
+from ...utils import check
 from ..compiler import StubRegistry
 from ..layouts import FLOAT
 from ..layouts import LL
 from ..layouts import LONG
 from ..layouts import OBJ
+from ..layouts import ROTE
 from ..layouts import PyBytes
 from ..layouts import PyFloat
 from ..layouts import PyList
@@ -29,6 +31,9 @@ from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_i64_relaxed
+from ..types import atomic_store_ptr_relaxed
+from ..types import atomic_store_u64_relaxed
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -37,7 +42,6 @@ from ..types import f64
 from ..types import f64_bits
 from ..types import i32
 from ..types import i64
-from ..types import incref
 from ..types import likely
 from ..types import load_i64
 from ..types import load_ptr
@@ -130,9 +134,18 @@ ARENA_SLAB_OWNER_TID_OFF: int = LL['arena_slab_owner_tid_offset']
 ARENA_ALLOC_SLOW_ADDR: int = LL['arena_alloc_slow_addr']
 
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
+TSTATE_REFCOUNTS_VALUES_OFF: int = LL['tstate_refcounts_values_offset']
+TSTATE_REFCOUNTS_SIZE_OFF: int = LL['tstate_refcounts_size_offset']
+HEAPTYPE_UNIQUE_ID_OFF: int = LL['heaptype_unique_id_offset']
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
 STACKREF_NULL: int = OBJ.stackref_null
 STACKREF_TAG_REFCNT: int = OBJ.stackref_tag_refcnt
+
+check.state(OBJ.ob_tid_offset == 0)
+check.state(OBJ.ob_ref_local_offset == 12)
+check.state(OBJ.ob_ref_shared_offset == 16)
+check.state(OBJ.ob_type_offset == 24)
 
 LONG_BOTH_COMPACT_LIMIT: int = LONG['both_compact_limit']
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG_BOTH_COMPACT_LIMIT // 2)
@@ -234,6 +247,7 @@ NAN_F64: float = float('nan')
 # Tuple & list builders (stealing stackrefs for HIR + borrowing for generic opinfo)
 
 
+# cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
 @mir_fn
 def ll_make_tuple_steal(values: ptr, n: i64, tid: u64) -> ptr:
     tup: ptr = cpy.PyTuple_New(n)
@@ -254,6 +268,7 @@ def ll_make_tuple_steal(values: ptr, n: i64, tid: u64) -> ptr:
     return tup
 
 
+# cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
 @mir_fn
 def ll_make_tuple1_steal(a0: sr, tid: u64) -> ptr:
     tup: ptr = cpy.PyTuple_New(1)
@@ -266,6 +281,7 @@ def ll_make_tuple1_steal(a0: sr, tid: u64) -> ptr:
     return tup
 
 
+# cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
 @mir_fn
 def ll_make_tuple2_steal(a0: sr, a1: sr, tid: u64) -> ptr:
     tup: ptr = cpy.PyTuple_New(2)
@@ -282,6 +298,7 @@ def ll_make_tuple2_steal(a0: sr, a1: sr, tid: u64) -> ptr:
     return tup
 
 
+# cpy: Objects/tupleobject.c:PyTuple_New, Include/cpython/tupleobject.h:PyTupleObject
 @mir_fn
 def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tid: u64) -> ptr:
     tup: ptr = cpy.PyTuple_New(3)
@@ -304,6 +321,7 @@ def ll_make_tuple3_steal(a0: sr, a1: sr, a2: sr, tid: u64) -> ptr:
     return tup
 
 
+# cpy: Objects/listobject.c:PyList_New, Include/cpython/listobject.h:PyListObject
 @mir_fn
 def ll_make_list_steal(values: ptr, n: i64, tid: u64) -> ptr:
     lst: ptr = cpy.PyList_New(n)
@@ -318,6 +336,7 @@ def ll_make_list_steal(values: ptr, n: i64, tid: u64) -> ptr:
     return lst
 
 
+# cpy: Python/bytecodes.c:BUILD_LIST, Objects/listobject.c:PyList_New
 @mir_fn
 def paal_build_list(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -335,6 +354,7 @@ def paal_build_list(values: ptr, oparg: i32) -> ptr:
     return lst
 
 
+# cpy: Python/bytecodes.c:BUILD_TUPLE, Objects/tupleobject.c:PyTuple_New
 @mir_fn
 def paal_build_tuple(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -357,6 +377,7 @@ def paal_build_tuple(values: ptr, oparg: i32) -> ptr:
     return tup
 
 
+# cpy: Python/bytecodes.c:BUILD_SET, Objects/setobject.c:PySet_New, Objects/setobject.c:PySet_Add
 @mir_fn
 def paal_build_set(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -375,6 +396,8 @@ def paal_build_set(values: ptr, oparg: i32) -> ptr:
     return s
 
 
+# cpy: Python/bytecodes.c:BUILD_MAP, Objects/dictobject.c:_PyDict_NewPresized
+# cpy: Objects/dictobject.c:PyDict_SetItem
 @mir_fn
 def paal_build_map(values: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -394,6 +417,7 @@ def paal_build_map(values: ptr, oparg: i32) -> ptr:
     return m
 
 
+# cpy: Python/bytecodes.c:BUILD_SLICE, Objects/sliceobject.c:PySlice_New
 @mir_fn
 def paal_build_slice_obj(args: ptr, oparg: i32) -> ptr:
     start: ptr = sr_as_obj_borrow(load_sr(args, 0))
@@ -402,6 +426,7 @@ def paal_build_slice_obj(args: ptr, oparg: i32) -> ptr:
     return cpy.PySlice_New(start, stop, step)
 
 
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_inline
 def _copy_ascii(dst: ptr, src: ptr, n: i64) -> None:
     if likely(n <= 16):
@@ -413,6 +438,8 @@ def _copy_ascii(dst: ptr, src: ptr, n: i64) -> None:
         cpy.memcpy(dst, src, u64(n))
 
 
+# cpy: Objects/longobject.c:long_to_decimal_string, Objects/unicodeobject.c:PyUnicode_New
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
 def paal_i64_to_str(v: i64) -> ptr:
     off: i64 = v - SMALL_INT_STR_MIN
@@ -444,6 +471,7 @@ def paal_i64_to_str(v: i64) -> ptr:
     return out
 
 
+# cpy: Objects/longobject.c:long_to_decimal_string, Include/cpython/longintrepr.h:_PyLongValue
 @mir_inline
 def _int_to_str_inline(value: ptr) -> ptr:
     tag: u64 = PyLong(value).lv_tag
@@ -468,11 +496,14 @@ def _int_to_str_inline(value: ptr) -> ptr:
     return cpy.PyObject_Str(value)
 
 
+# cpy: Objects/longobject.c:long_to_decimal_string, Objects/object.c:PyObject_Str
 @mir_fn
 def paal_int_to_str(value: ptr) -> ptr:
     return _int_to_str_inline(value)
 
 
+# cpy: Objects/unicodeobject.c:PyUnicode_Concat, Objects/unicodeobject.c:PyUnicode_New
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
 def paal_str_concat2(a: ptr, b: ptr) -> ptr:
     ua = PyUnicode(a)
@@ -504,6 +535,8 @@ def paal_str_concat2(a: ptr, b: ptr) -> ptr:
     return cpy.PyUnicode_Concat(a, b)
 
 
+# cpy: Objects/unicodeobject.c:PyUnicode_Concat, Objects/unicodeobject.c:PyUnicode_New
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
 def paal_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
     ua = PyUnicode(a)
@@ -539,6 +572,8 @@ def paal_str_concat3(a: ptr, b: ptr, c: ptr) -> ptr:
     return cpy.PyUnicode_JoinArray(EMPTY_STR_ADDR, items, 3)
 
 
+# cpy: Objects/unicodeobject.c:_PyUnicode_JoinArray, Objects/unicodeobject.c:PyUnicode_New
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
 def paal_str_join_arr(items: ptr, n: i64) -> ptr:
     tot: i64 = 0
@@ -582,6 +617,8 @@ def paal_str_join_arr(items: ptr, n: i64) -> ptr:
     return cpy.PyUnicode_JoinArray(EMPTY_STR_ADDR, items, n)
 
 
+# cpy: Python/bytecodes.c:BUILD_STRING, Objects/unicodeobject.c:_PyUnicode_JoinArray
+# cpy: Include/cpython/unicodeobject.h:PyASCIIObject
 @mir_fn
 def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
     n: i64 = i64(oparg)
@@ -649,6 +686,8 @@ def paal_build_string(pieces: ptr, oparg: i32) -> ptr:
 # Cold deopt materialization of virtual iterators (100% non-variadic C-API calls)
 
 
+# cpy: Objects/abstract.c:PyObject_GetIter, Objects/listobject.c:list_iter, Objects/tupleobject.c:tuple_iter
+# cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Modules/arraymodule.c:arrayiterobject
 @mir_fn
 def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
@@ -691,6 +730,8 @@ def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     return it
 
 
+# cpy: Objects/listobject.c:PyList_GetSlice, Objects/listobject.c:list_iter
+# cpy: Include/internal/pycore_list.h:_PyListIterObject
 @mir_fn
 def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
@@ -703,12 +744,17 @@ def paal_make_list_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     return it
 
 
+# cpy: Objects/bytesobject.c:PyBytes_FromStringAndSize, Objects/bytesobject.c:bytes_iter
+# cpy: Objects/bytesobject.c:striterobject
 @mir_fn
 def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
+    sz: i64 = PyBytes(seq).ob_size
+    c_end: i64 = sz if end > sz else end
+    c_idx: i64 = 0 if idx < 0 else idx
     sliced: ptr = (
-        cpy.PyBytes_FromStringAndSize(seq + BYTES_SVAL_OFF + idx, end - idx)
-        if (idx >= 0 and idx < end) else cpy.PyBytes_FromStringAndSize(NULL, 0)
+        cpy.PyBytes_FromStringAndSize(seq + BYTES_SVAL_OFF + c_idx, c_end - c_idx)
+        if c_idx < c_end else cpy.PyBytes_FromStringAndSize(NULL, 0)
     )
     cpy.Py_DecRef(seq)
     if unlikely(sliced == NULL):
@@ -718,6 +764,8 @@ def paal_make_bytes_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     return it
 
 
+# cpy: Objects/tupleobject.c:PyTuple_GetSlice, Objects/tupleobject.c:tuple_iter
+# cpy: Include/internal/pycore_tuple.h:_PyTupleIterObject
 @mir_fn
 def paal_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
@@ -730,6 +778,7 @@ def paal_make_tuple_slice_iter_steal(seq_ref: sr, idx: i64, end: i64) -> ptr:
     return it
 
 
+# cpy: Objects/enumobject.c:enum_new_impl, Objects/enumobject.c:enumobject
 @mir_fn
 def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq_iter: ptr = paal_make_seq_iter_steal(seq_ref, idx)
@@ -749,6 +798,8 @@ def paal_make_enum_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     return en
 
 
+# cpy: Objects/dictobject.c:dictiter_new, Objects/dictobject.c:dictiterobject
+# cpy: Include/cpython/pylock.h:PyMutex_Lock
 @mir_fn
 def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64, remaining: i64) -> ptr:
     d: ptr = stub_call(paal_sr_as_object_steal, dict_ref)
@@ -781,11 +832,13 @@ def paal_make_dict_iter_steal(dict_ref: sr, mode: i32, pos: i64, start_used: i64
     else:
         store_i64(it, DICTITER_USED_OFF, start_used)
         store_i64(it, DICTITER_POS_OFF, pos)
-        store_i64(it, DICTITER_LEN_OFF, remaining)
+        store_i64(it, DICTITER_LEN_OFF, 0 if remaining < 0 else remaining)
 
     return it
 
 
+# cpy: Objects/setobject.c:set_iter, Objects/setobject.c:setiterobject
+# cpy: Include/cpython/pylock.h:PyMutex_Lock
 @mir_fn
 def paal_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: i64) -> ptr:
     s: ptr = stub_call(paal_sr_as_object_steal, set_ref)
@@ -809,6 +862,7 @@ def paal_make_set_iter_steal(set_ref: sr, pos: i64, start_used: i64, remaining: 
     return it
 
 
+# cpy: Objects/rangeobject.c:range_iter, Include/internal/pycore_range.h:_PyRangeIterObject
 @mir_fn
 def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
     r: ptr = cpy.PyObject_CallOneArg(RANGE_TYPE_ADDR, SMALL_INT_0_ADDR)
@@ -828,6 +882,8 @@ def paal_make_range_iter(cur: i64, rem: i64, step: i64) -> ptr:
     return it
 
 
+# cpy: Objects/listobject.c:list___reversed___impl, Objects/listobject.c:listreviterobject
+# cpy: Objects/enumobject.c:reversed_new_impl
 @mir_fn
 def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
     seq: ptr = stub_call(paal_sr_as_object_steal, seq_ref)
@@ -860,6 +916,8 @@ def paal_make_rev_iter_steal(seq_ref: sr, idx: i64) -> ptr:
 # Local numeric materialization, stack-slot cleanup, float pow & leaf shims
 
 
+# cpy: Objects/longobject.c:PyLong_FromLongLong, Include/internal/pycore_freelist.h:_Py_FREELIST_POP
+# cpy: Include/internal/pycore_long.h:_PyLong_SMALL_INTS
 @mir_fn
 def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
     cur: sr = load_sr(slot)
@@ -900,6 +958,7 @@ def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
+# cpy: Objects/floatobject.c:PyFloat_FromDouble, Include/internal/pycore_freelist.h:_Py_FREELIST_POP
 @mir_fn
 def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
     cur: sr = load_sr(slot)
@@ -920,6 +979,7 @@ def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
+# cpy: Include/internal/pycore_stackref.h:PyStackRef_CLOSE, Include/refcount.h:Py_DECREF
 @mir_fn
 def paal_close_slots(slots: ptr, n: i64) -> None:
     i: i64 = 0
@@ -931,6 +991,8 @@ def paal_close_slots(slots: ptr, n: i64) -> None:
         i += 1
 
 
+# cpy: Objects/floatobject.c:PyFloat_FromDouble, Include/internal/pycore_freelist.h:_PyFreeList_Pop
+# cpy: Include/object.h:_object
 @mir_inline
 def box_float_freelist_inline(val: f64, tstate: ptr, tid: u64) -> ptr:
     fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
@@ -940,16 +1002,20 @@ def box_float_freelist_inline(val: f64, tstate: ptr, tid: u64) -> ptr:
     nxt: ptr = load_ptr(obj)
     store_ptr(fl, nxt)
     store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
-    store_u64(obj, 0, tid)
-    store_u64(obj, 8, u64(1) << 32)
-    store_i64(obj, 16, 0)
+    atomic_store_u64_relaxed(obj, 0, tid)
+    atomic_store_u64_relaxed(obj, 8, u64(1) << 32)
+    atomic_store_i64_relaxed(obj, 16, 0)
     store_f64(obj, FLOAT_FVAL_OFF, val)
     return obj
 
 
+# cpy: Objects/longobject.c:long_alloc, Include/internal/pycore_freelist.h:_PyFreeList_Pop
+# cpy: Include/cpython/longintrepr.h:_PyLongValue
 @mir_inline
 def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
-    # Caller already handled CPython small ints [-5, 1024] (so val != 0). Fast-path 1-digit ints |val| < 2**30.
+    # Fast-path 1-digit ints |val| < 2**30 (val == 0 returns immortal small int 0).
+    if unlikely(val == 0):
+        return ptr(SMALL_INT_ZERO_ADDR)
     if unlikely(u64(val + 0x3FFFFFFF) > u64(0x7FFFFFFE)):
         return NULL
     fl: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
@@ -959,9 +1025,9 @@ def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
     nxt: ptr = load_ptr(obj)
     store_ptr(fl, nxt)
     store_i64(fl, FREELIST_SIZE_OFF, load_i64(fl, FREELIST_SIZE_OFF) - 1)
-    store_u64(obj, 0, tid)
-    store_u64(obj, 8, u64(1) << 32)
-    store_i64(obj, 16, 0)
+    atomic_store_u64_relaxed(obj, 0, tid)
+    atomic_store_u64_relaxed(obj, 8, u64(1) << 32)
+    atomic_store_i64_relaxed(obj, 16, 0)
     if val < 0:
         store_u64(obj, LONG_TAG_OFF, u64(10))
         store_u32(obj, LONG_DIGIT_OFF, u32(-val))
@@ -972,6 +1038,8 @@ def box_int_freelist_inline(val: i64, tstate: ptr, tid: u64) -> ptr:
     return obj
 
 
+# cpy: Include/internal/pycore_freelist.h:_PyFreeList_Push, Objects/floatobject.c:float_dealloc
+# cpy: Objects/longobject.c:long_dealloc
 @mir_inline
 def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
     if unlikely(atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) != u64(0)):
@@ -983,7 +1051,8 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
         fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
         sz: i64 = load_i64(fl, FREELIST_SIZE_OFF)
         if likely(u64(sz) < u64(FLOATS_MAXFREELIST)):
-            store_ptr(obj, load_ptr(fl))
+            PyObj(obj).ob_ref_local = u32(0)
+            atomic_store_ptr_relaxed(obj, 0, load_ptr(fl))
             store_ptr(fl, obj)
             store_i64(fl, FREELIST_SIZE_OFF, sz + 1)
             return True
@@ -994,7 +1063,8 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
             fl_i: ptr = tstate + TSTATE_FREELISTS_INTS_OFF
             sz_i: i64 = load_i64(fl_i, FREELIST_SIZE_OFF)
             if likely(u64(sz_i) < u64(INTS_MAXFREELIST)):
-                store_ptr(obj, load_ptr(fl_i))
+                PyObj(obj).ob_ref_local = u32(0)
+                atomic_store_ptr_relaxed(obj, 0, load_ptr(fl_i))
                 store_ptr(fl_i, obj)
                 store_i64(fl_i, FREELIST_SIZE_OFF, sz_i + 1)
                 return True
@@ -1002,17 +1072,23 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
     return False
 
 
+# cpy: Include/internal/pycore_object.h:_PyObject_Init, Include/internal/pycore_object.h:_Py_INCREF_TYPE
+# cpy: Objects/object.c:new_reference, Include/object.h:_object
 @mir_fn
-def ll_arena_alloc_fast(arena: ptr, cls: ptr, basicsize: i64, tid: u64) -> ptr:
+def ll_arena_alloc_fast(tstate: ptr, arena: ptr, cls: ptr, basicsize: i64, tid: u64) -> ptr:
     """
     Fast bump allocation from an exact `paal._rt.Arena` for an `@dc.arena(True)` `no_gc` struct type.
     Initializes the standard CPython 3.15t `PyObject` header with ZERO naughty header writes, increments
-    `slab->local_live` (non-atomic on owner thread) and `cls` refcount, zeroes payload `[32, basicsize)`,
+    `slab->local_live` (non-atomic on owner thread) and `_Py_INCREF_TYPE(cls)`, zeroes payload `[32, basicsize)`,
     and falls back to `paal_arena_alloc_raw_slow` on slab exhaustion, foreign thread, closed arena, or ref tracer.
     """
 
     aligned: i64 = (basicsize + 15) & ~15
-    if likely(load_u64(arena, ARENA_OWNER_TID_OFF) == tid and load_ptr(REF_TRACER_FUNC_ADDR) == NULL):
+    if likely(
+            aligned <= ARENA_MAX_OBJ_SIZE
+            and load_u64(arena, ARENA_OWNER_TID_OFF) == tid
+            and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
+    ):
         cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
         lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
         if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
@@ -1020,11 +1096,17 @@ def ll_arena_alloc_fast(arena: ptr, cls: ptr, basicsize: i64, tid: u64) -> ptr:
             slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
             store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
             store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
-            store_u64(cur, 0, tid)
-            store_u64(cur, 8, u64(1) << 32)
-            store_i64(cur, 16, 0)
+            atomic_store_u64_relaxed(cur, 0, tid)
+            atomic_store_u64_relaxed(cur, 8, u64(1) << 32)
+            atomic_store_i64_relaxed(cur, 16, 0)
             store_ptr(cur, 24, cls)
-            incref(cls, tid)
+            if likely((PyType(cls).tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)):
+                rc_idx: u64 = u64(load_i64(cls, HEAPTYPE_UNIQUE_ID_OFF) - 1)
+                if likely(rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))):
+                    rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
+                    store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) + 1)
+                else:
+                    cpy._PyObject_ThreadIncrefSlow(cls, rc_idx)  # noqa: SLF001
             p: ptr = cur + 32
             end: ptr = cur + basicsize
             while u64(p) < u64(end):
@@ -1034,6 +1116,8 @@ def ll_arena_alloc_fast(arena: ptr, cls: ptr, basicsize: i64, tid: u64) -> ptr:
     return call_ptr(ptr(ARENA_ALLOC_SLOW_ADDR), ptr, (ptr, arena), (ptr, cls))
 
 
+# cpy: Include/refcount.h:Py_DECREF, Objects/floatobject.c:float_dealloc
+# cpy: Include/internal/pycore_freelist.h:_PyFreeList_Push
 @mir_inline
 def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     """
@@ -1051,7 +1135,8 @@ def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
             fl: ptr = tstate + TSTATE_FREELISTS_FLOATS_OFF
             sz: i64 = load_i64(fl, FREELIST_SIZE_OFF)
             if likely(u64(sz) < u64(FLOATS_MAXFREELIST)):
-                store_ptr(obj, load_ptr(fl))
+                o.ob_ref_local = u32(0)
+                atomic_store_ptr_relaxed(obj, 0, load_ptr(fl))
                 store_ptr(fl, obj)
                 store_i64(fl, FREELIST_SIZE_OFF, sz + 1)
                 return True
@@ -1059,6 +1144,7 @@ def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     return False
 
 
+# cpy: Include/refcount.h:Py_DECREF, Include/internal/pycore_freelist.h:_PyFreeList_Push
 @mir_fn
 def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
     o = PyObj(obj)
@@ -1081,6 +1167,8 @@ def ll_decref_fast(tstate: ptr, obj: ptr, tid: u64) -> None:
     cpy.Py_DecRef(obj)
 
 
+# cpy: Include/internal/pycore_stackref.h:PyStackRef_CLOSE, Include/refcount.h:Py_DECREF
+# cpy: Include/internal/pycore_freelist.h:_PyFreeList_Push, Include/internal/pycore_object.h:_Py_DECREF_TYPE
 @mir_fn
 def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
     if ref == STACKREF_NULL or (u64(ref) & STACKREF_TAG_REFCNT) != 0:
@@ -1097,15 +1185,11 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
 
     tp: ptr = o.ob_type
     if tp == INT_TYPE_ADDR or tp == FLOAT_TYPE_ADDR:  # noqa: SIM109
-        if likely(o.ob_tid == tid):
-            if likely(local == u32(1)):
-                if _try_push_freelist_zero(obj, tp, tstate):
-                    return 0
-                o.ob_ref_local = u32(0)
-                cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
+        if likely(o.ob_tid == tid and local == u32(1)):
+            if _try_push_freelist_zero(obj, tp, tstate):
                 return 0
-
-            o.ob_ref_local = local - u32(1)
+            o.ob_ref_local = u32(0)
+            cpy._Py_MergeZeroLocalRefcount(obj)  # noqa: SLF001
             return 0
 
         cpy.Py_DecRef(obj)
@@ -1120,37 +1204,46 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
             COMPLEX_TYPE_ADDR,
             RANGE_TYPE_ADDR,
             RANGEITER_TYPE_ADDR,
-            SENTINEL_TYPE_ADDR,
     ):
         cpy.Py_DecRef(obj)
         return 0
 
     t = PyType(tp)
-    if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL and PyObj(tp).ob_ref_local > u32(1):
-        if likely(
-                o.ob_tid == tid and local == u32(1)
-                and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
-                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL
-                and (u64(obj) - u64(ARENA_CAGE_BASE_ADDR)) < u64(ARENA_CAGE_SIZE),
-        ):
-            slab: ptr = ptr(u64(obj) & u64(ARENA_SLAB_MASK))
-            if likely(atomic_load_u64_relaxed(slab + ARENA_SLAB_OWNER_TID_OFF) == tid):
-                nl: u32 = load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) - u32(1)
-                if likely(nl > u32(1)):
-                    store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, nl)
-                    if likely(PyObj(tp).ob_tid == tid):
-                        tp_loc: u32 = PyObj(tp).ob_ref_local
+    if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL:
+        tp_o = PyObj(tp)
+        tp_loc: u32 = tp_o.ob_ref_local
+        rc_idx: u64 = (
+            u64(load_i64(tp, HEAPTYPE_UNIQUE_ID_OFF) - 1)
+            if (t.tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)
+            else u64(0xFFFFFFFFFFFFFFFF)
+        )
+        rc_has_slot: bool_ = rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))
+        if rc_has_slot or tp_loc == u32(IMMORTAL_LOCAL) or (tp_o.ob_tid == tid and tp_loc > u32(1)):
+            if likely(
+                    o.ob_tid == tid and local == u32(1)
+                    and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
+                    and load_ptr(REF_TRACER_FUNC_ADDR) == NULL
+                    and (u64(obj) - u64(ARENA_CAGE_BASE_ADDR)) < u64(ARENA_CAGE_SIZE),
+            ):
+                slab: ptr = ptr(u64(obj) & u64(ARENA_SLAB_MASK))
+                if likely(atomic_load_u64_relaxed(slab + ARENA_SLAB_OWNER_TID_OFF) == tid):
+                    nl: u32 = load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) - u32(1)
+                    if likely(nl > u32(1)):
+                        store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, nl)
+                        if likely(rc_has_slot):
+                            rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
+                            store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) - 1)
+                            return 0
                         if tp_loc != u32(IMMORTAL_LOCAL):
-                            PyObj(tp).ob_ref_local = tp_loc - u32(1)
+                            tp_o.ob_ref_local = tp_loc - u32(1)
                         return 0
-                    cpy.Py_DecRef(tp)
-                    return 0
-        cpy.Py_DecRef(obj)
-        return 0
+            cpy.Py_DecRef(obj)
+            return 0
 
     return 1
 
 
+# cpy: Objects/floatobject.c:float_pow, Include/internal/pycore_pymath.h:_Py_ADJUST_ERANGE1
 @mir_fn
 def paal_float_pow(iv: f64, iw: f64) -> f64:
     if unlikely(not (iv > 0.0) or iv == 1.0 or iw == 0.0):
@@ -1163,6 +1256,8 @@ def paal_float_pow(iv: f64, iw: f64) -> f64:
     return ix
 
 
+# cpy: Python/bytecodes.c:BINARY_SLICE, Objects/sliceobject.c:PySlice_New
+# cpy: Objects/abstract.c:PyObject_GetItem
 @mir_fn
 def paal_binary_slice(container: ptr, start: ptr, stop: ptr) -> ptr:
     sl: ptr = cpy.PySlice_New(start, stop, NULL)
@@ -1173,6 +1268,8 @@ def paal_binary_slice(container: ptr, start: ptr, stop: ptr) -> ptr:
     return res
 
 
+# cpy: Python/bytecodes.c:STORE_SLICE, Objects/sliceobject.c:PySlice_New
+# cpy: Objects/abstract.c:PyObject_SetItem
 @mir_fn
 def paal_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
     sl: ptr = cpy.PySlice_New(start, stop, NULL)
@@ -1183,6 +1280,7 @@ def paal_store_slice(container: ptr, start: ptr, stop: ptr, v: ptr) -> i32:
     return err
 
 
+# cpy: Python/bytecodes.c:FORMAT_SIMPLE, Objects/abstract.c:PyObject_Format
 @mir_fn
 def paal_format_simple(value: ptr) -> ptr:
     tp: ptr = PyObj(value).ob_type
@@ -1195,6 +1293,7 @@ def paal_format_simple(value: ptr) -> ptr:
     return cpy.PyObject_Format(value, NULL)
 
 
+# cpy: Objects/weakrefobject.c:weakref_vectorcall, Objects/weakrefobject.c:PyWeakref_GetRef
 @mir_fn
 def paal_weakref_call(wr: ptr) -> ptr:
     out: ptr = stack_alloc(8)
@@ -1208,22 +1307,26 @@ def paal_weakref_call(wr: ptr) -> ptr:
     return obj
 
 
+# cpy: Python/bytecodes.c:UNARY_NOT, Objects/object.c:PyObject_IsTrue
 @mir_fn
 def paal_unary_not(value: ptr) -> ptr:
     return TRUE_ADDR if value == FALSE_ADDR else FALSE_ADDR
 
 
+# cpy: Include/internal/pycore_long.h:_PyLong_SMALL_INTS, Objects/longobject.c:PyLong_FromLongLong
 @mir_fn
 def paal_small_int(oparg: u32) -> sr:
     addr: u64 = u64(SMALL_INT_ZERO_ADDR) + u64(oparg) * u64(SMALL_INT_STRIDE)
     return sr(addr | u64(STACKREF_TAG_REFCNT))
 
 
+# cpy: Objects/abstract.c:PyObject_SetItem
 @mir_fn
 def paal_setitem(container: ptr, sub: ptr, v: ptr) -> ptr:
     return ptr(1) if cpy.PyObject_SetItem(container, sub, v) == 0 else NULL
 
 
+# cpy: Python/bytecodes.c:SET_ADD, Objects/setobject.c:PySet_Add
 @mir_fn
 def paal_set_add(s: ptr, v: ptr) -> i32:
     tp: ptr = PyObj(s).ob_type
@@ -1245,6 +1348,7 @@ def paal_set_add(s: ptr, v: ptr) -> i32:
     return cpy.PySet_Add(s, v)
 
 
+# cpy: Objects/typeobject.c:slot_tp_init
 @mir_fn
 def paal_init_non_none_error(res: ptr) -> None:
     tp: ptr = PyObj(res).ob_type
