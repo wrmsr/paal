@@ -589,13 +589,13 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
     assert not (ConcreteRole.__flags__ & (1 << 14))
 
 
-# def test_cached_hash_new():
-#     @dc.dataclass(frozen=True, slots=True)
-#     @dc.class_extra_options(cache_hash=True)
-#     class Foo:
-#         x: int
-#         y: int
-#
-#     foo = Foo(1, 2)
-#     for _ in range(2):
-#         assert hash(foo) == hash(Foo(1, 2))
+def test_cached_hash_new():
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_extra_options(cache_hash=True)
+    class Foo:
+        x: int
+        y: int
+
+    foo = Foo(1, 2)
+    for _ in range(2):
+        assert hash(foo) == hash(Foo(1, 2))
