@@ -28,6 +28,7 @@ from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_u64_acquire
+from ..types import atomic_load_u64_relaxed
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -1133,7 +1134,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
                 and (u64(obj) - u64(ARENA_CAGE_BASE_ADDR)) < u64(ARENA_CAGE_SIZE),
         ):
             slab: ptr = ptr(u64(obj) & u64(ARENA_SLAB_MASK))
-            if likely(load_u64(slab, ARENA_SLAB_OWNER_TID_OFF) == tid):
+            if likely(atomic_load_u64_relaxed(slab + ARENA_SLAB_OWNER_TID_OFF) == tid):
                 nl: u32 = load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) - u32(1)
                 if likely(nl > u32(1)):
                     store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, nl)

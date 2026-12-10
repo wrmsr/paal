@@ -70,7 +70,7 @@ def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
     tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
     if op.cls in IMMUTABLE_TYPES or e.is_watched(op):
         return b.cmp('ceql', tp, id(op.cls), ty=Ty.W)
-    version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+    version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
     return b.cmp('ceqw', version, op.version, ty=Ty.W)
 
 
@@ -78,7 +78,7 @@ def _is_type_version(e: Emitter, op: IsTypeVersion) -> MirValue | None:
 def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
     if e.is_watched(op):
         return None
-    version = e.b.load_u32(e.b.add(e.obj(op.args[0]), _TYPE['version_offset']))
+    version = e.b.load_u32(e.b.add(e.obj(op.args[0]), _TYPE['version_offset']), atomic='relaxed')
     e.must(e.b.cmp('ceqw', version, op.version, ty=Ty.W), check.not_none(op.state))
     return None
 
@@ -87,7 +87,7 @@ def _guard_class_version(e: Emitter, op: GuardClassVersion) -> MirValue | None:
 def _guard_version_set(e: Emitter, op: GuardVersionSet) -> MirValue | None:
     b = e.b
     tp = b.load(b.add(e.obj(op.args[0]), _TYPE['ob_type_offset']), ty=Ty.L)
-    ver = b.load_u32(b.add(tp, _TYPE['version_offset']))
+    ver = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
     idx = b.extuw(b.and_(ver, op.mask, ty=Ty.W))
     table = e.subtype_table(op)
     slot = b.add(b.copy(table), b.shl(idx, 2, ty=Ty.L))
@@ -101,7 +101,7 @@ def _guard_no_dict(e: Emitter, op: GuardNoDict) -> MirValue | None:
     b = e.b
     obj = e.obj(op.args[0])
     addr = b.sub(obj, -op.offset) if op.offset < 0 else b.add(obj, op.offset)
-    held = b.load(addr, ty=Ty.L)
+    held = b.load(addr, ty=Ty.L, op='ldarl')
     e.must(b.cmp('ceql', held, 0, ty=Ty.W), check.not_none(op.state))
     return None
 
@@ -413,7 +413,7 @@ def _delete_field(e: Emitter, op: DeleteField) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     obj = e.obj(op.args[0])
-    e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+    e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
     if op.landing is not None:
         there, absent = e.cont(), e.cont(cold=True)
         b.jnz(b.cmp('cnel', b.load(b.add(obj, op.offset), ty=Ty.L), 0, ty=Ty.W), there, absent)

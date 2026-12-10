@@ -19,7 +19,13 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_ptr_relaxed
+from ..types import atomic_load_u32_relaxed
 from ..types import atomic_load_u64_acquire
+from ..types import atomic_load_u64_relaxed
+from ..types import atomic_store_ptr_relaxed
+from ..types import atomic_store_u32_relaxed
+from ..types import atomic_store_u64_relaxed
 from ..types import atomic_store_u64_release
 from ..types import bool_
 from ..types import cpy
@@ -28,15 +34,12 @@ from ..types import i64
 from ..types import load_i64
 from ..types import load_ptr
 from ..types import load_u32
-from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
 from ..types import ptr
 from ..types import rt
 from ..types import stack_alloc
 from ..types import store_ptr
-from ..types import store_u32
-from ..types import store_u64
 from ..types import stub_call
 from ..types import u8
 from ..types import u32
@@ -138,7 +141,7 @@ def _plain_class_entry(tp: ptr) -> ptr:
 @mir_inline
 def _plain_class_cached(tp: ptr) -> bool_:
     e: ptr = _plain_class_entry(tp)
-    return load_ptr(e, 0) == tp and load_u32(e, 8) == PyType(tp).tp_version_tag
+    return atomic_load_ptr_relaxed(e, 0) == tp and atomic_load_u32_relaxed(e, 8) == PyType(tp).tp_version_tag
 
 
 @mir_inline
@@ -153,7 +156,7 @@ def _abc_submeta_cached(mt: ptr) -> bool_:
     if ver == u32(0):
         return False
     e: ptr = _abc_submeta_entry(mt)
-    return load_ptr(e, 0) == mt and load_u32(e, 8) == ver
+    return atomic_load_ptr_relaxed(e, 0) == mt and atomic_load_u32_relaxed(e, 8) == ver
 
 
 @mir_inline
@@ -179,9 +182,9 @@ def _abc_lookup(tp: ptr, cls: ptr, counter: ptr) -> i32:
     if key == u64(0):
         return -1
     off: i64 = _abc_index(key) * 8
-    if load_u64(ptr(ABC_YES_ADDR), off) == key:
+    if atomic_load_u64_relaxed(ptr(ABC_YES_ADDR), off) == key:
         return 1
-    if load_u64(ptr(ABC_NO_ADDR), off) == key:
+    if atomic_load_u64_relaxed(ptr(ABC_NO_ADDR), off) == key:
         return 0
     return -1
 
@@ -220,8 +223,8 @@ def _ll_plain_class_remember(tp: ptr) -> None:
     ver: u32 = stub_call(_ll_plain_class_version, tp)
     if ver != u32(0):
         e: ptr = _plain_class_entry(tp)
-        store_ptr(e, 0, tp)
-        store_u32(e, 8, ver)
+        atomic_store_ptr_relaxed(e, 0, tp)
+        atomic_store_u32_relaxed(e, 8, ver)
 
 
 @mir_fn
@@ -234,8 +237,8 @@ def _ll_plain_class_check_and_remember(tp: ptr) -> i32:
     if ver == u32(0):
         return 0
     e: ptr = _plain_class_entry(tp)
-    store_ptr(e, 0, tp)
-    store_u32(e, 8, ver)
+    atomic_store_ptr_relaxed(e, 0, tp)
+    atomic_store_u32_relaxed(e, 8, ver)
     return 1
 
 
@@ -314,8 +317,8 @@ def _ll_abc_is_or_probe(cls: ptr) -> i32:
     if not ok or PyType(mt).tp_version_tag != ver:
         return 0
     e: ptr = _abc_submeta_entry(mt)
-    store_ptr(e, 0, mt)
-    store_u32(e, 8, ver)
+    atomic_store_ptr_relaxed(e, 0, mt)
+    atomic_store_u32_relaxed(e, 8, ver)
     return 1
 
 
@@ -323,26 +326,26 @@ def _ll_abc_is_or_probe(cls: ptr) -> i32:
 def _ll_abc_remember(key: u64, counter: ptr, asked_at: u64, r: i32) -> None:
     cpy.PyMutex_Lock(ptr(ABC_MUTEX_ADDR))
     if atomic_load_u64_acquire(counter) == asked_at:
-        if load_u64(ptr(ABC_GEN_ADDR), 0) != asked_at:
+        if atomic_load_u64_relaxed(ptr(ABC_GEN_ADDR), 0) != asked_at:
             atomic_store_u64_release(ptr(ABC_GEN_ADDR), u64(_ABC_NO_GENERATION))
             i: i64 = 0
             while i < ABC_LEN:
                 off: i64 = i * 8
-                store_u64(ptr(ABC_YES_ADDR), off, u64(0))
-                store_u64(ptr(ABC_NO_ADDR), off, u64(0))
+                atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), off, u64(0))
+                atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), off, u64(0))
                 i += 1
 
             atomic_store_u64_release(ptr(ABC_GEN_ADDR), asked_at)
 
         slot_off: i64 = _abc_index(key) * 8
         if r != 0:
-            if load_u64(ptr(ABC_NO_ADDR), slot_off) == key:
-                store_u64(ptr(ABC_NO_ADDR), slot_off, u64(0))
-            store_u64(ptr(ABC_YES_ADDR), slot_off, key)
+            if atomic_load_u64_relaxed(ptr(ABC_NO_ADDR), slot_off) == key:
+                atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), slot_off, u64(0))
+            atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), slot_off, key)
         else:
-            if load_u64(ptr(ABC_YES_ADDR), slot_off) == key:
-                store_u64(ptr(ABC_YES_ADDR), slot_off, u64(0))
-            store_u64(ptr(ABC_NO_ADDR), slot_off, key)
+            if atomic_load_u64_relaxed(ptr(ABC_YES_ADDR), slot_off) == key:
+                atomic_store_u64_relaxed(ptr(ABC_YES_ADDR), slot_off, u64(0))
+            atomic_store_u64_relaxed(ptr(ABC_NO_ADDR), slot_off, key)
 
     cpy.PyMutex_Unlock(ptr(ABC_MUTEX_ADDR))
 
@@ -634,9 +637,9 @@ def paal_isinstance_pair_cache(inst: ptr, cls: ptr) -> i32:
         key: u64 = (u64(tv) << u64(32)) | u64(cv)
         off: i64 = i64((key * u64(_CACHE_HASH_MUL)) >> u64(INST_SHIFT)) * 8
         if known != 0:
-            store_u64(ptr(INST_YES_ADDR), off, key)
+            atomic_store_u64_relaxed(ptr(INST_YES_ADDR), off, key)
         else:
-            store_u64(ptr(INST_NO_ADDR), off, key)
+            atomic_store_u64_relaxed(ptr(INST_NO_ADDR), off, key)
 
     return known
 
@@ -664,10 +667,10 @@ def paal_isinstance_site4(inst: ptr, cls: ptr, words: ptr) -> i32:
     if PyType(tp).tp_version_tag == version:
         base: i64 = 16 if known != 0 else 0
         ver64: u64 = u64(version)
-        prev: u64 = load_u64(words, base)
+        prev: u64 = atomic_load_u64_relaxed(words, base)
         if prev != ver64:
-            store_u64(words, base + 8, prev)
-            store_u64(words, base, ver64)
+            atomic_store_u64_relaxed(words, base + 8, prev)
+            atomic_store_u64_relaxed(words, base, ver64)
 
     return known
 
@@ -690,12 +693,12 @@ def ll_isinstance_abc_site(inst: ptr, cls: ptr, words: ptr, counter: ptr) -> i32
     if PyType(tp).tp_version_tag == version and atomic_load_u64_acquire(counter) == tok0:
         packed: u64 = (tok0 << u64(32)) | u64(version)
         if known != 0:
-            store_u64(words, 0, packed)
+            atomic_store_u64_relaxed(words, 0, packed)
         else:
-            prev: u64 = load_u64(words, 8)
+            prev: u64 = atomic_load_u64_relaxed(words, 8)
             if prev != packed:
-                store_u64(words, 16, prev)
-                store_u64(words, 8, packed)
+                atomic_store_u64_relaxed(words, 16, prev)
+                atomic_store_u64_relaxed(words, 8, packed)
 
     return known
 

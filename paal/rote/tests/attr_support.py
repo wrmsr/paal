@@ -56,7 +56,7 @@ def counters(fn: ta.Callable[..., ta.Any], offsets: ta.Sequence[int]) -> list[tu
 
     return [
         tuple(int.from_bytes(copy[off + 2:off + 4], sys.byteorder) for off in offsets)
-        for copy in _rt.get_bytecode_copies(fn.__code__)
+        for copy in _rt.get_bytecode_copies(fn.__code__, True)
     ]
 
 

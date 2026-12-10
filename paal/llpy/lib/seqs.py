@@ -30,6 +30,7 @@ from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import bool_
 from ..types import call_ptr
@@ -247,6 +248,18 @@ def bytes_item_inline(b_obj: ptr, idx: i64) -> i64:
 
 
 @mir_inline
+def _st_fast_global() -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(INTERP_THREADS_HEAD_ADDR) == st
+
+
+@mir_inline
+def _st_fast_ts(tstate: ptr) -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+
+
+@mir_inline
 def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
     """
     Free-threaded inline `bytearray[idx]`: returns `0..255` on hit, `-1` on out-of-bounds (leave),
@@ -260,7 +273,7 @@ def bytearray_item_inline(ba: ptr, idx: i64, tid: u64) -> i64:
             o.ob_ref_local == u32(1)
             and o.ob_tid == tid
             and o.ob_ref_shared == 0
-            and load_u8(ba, OB_MUTEX_OFF) == u8(0)
+            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         if idx < 0:
@@ -298,7 +311,7 @@ def bytearray_store_inline(ba: ptr, idx: i64, val: i64, tid: u64) -> i32:
             o.ob_ref_local == u32(1)
             and o.ob_tid == tid
             and o.ob_ref_shared == 0
-            and load_u8(ba, OB_MUTEX_OFF) == u8(0)
+            and atomic_load_u8_relaxed(ba, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = load_i64(ba, BA_SIZE_OFF)
         if idx < 0:
@@ -451,10 +464,10 @@ def list_item_fast_inline(lst: ptr, idx: i64, tid: u64) -> sr:
 def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) -> ptr:
     l_obj = PyList(lst)
     if (
-            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
             and (
                 (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
-                or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+                or _st_fast_ts(tstate)
             )
     ):
         sz0: i64 = l_obj.ob_size
@@ -486,10 +499,10 @@ def list_store_local_inline(lst: ptr, idx: i64, val: sr, tstate: ptr, tid: u64) 
 def list_append_local_inline(lst: ptr, item: sr, tstate: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
     if (
-            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
             and (
                 (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
-                or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+                or _st_fast_ts(tstate)
             )
     ):
         sz0: i64 = l_obj.ob_size
@@ -518,7 +531,7 @@ def list_store_unique_inline(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
             l_obj.ob_ref_local == u32(1)
             and l_obj.ob_tid == tid
             and l_obj.ob_ref_shared == 0
-            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
     ):
         if unlikely(u64(idx) >= u64(l_obj.ob_size)):
             return NULL
@@ -548,7 +561,7 @@ def list_append_unique_inline(lst: ptr, item: sr, tid: u64) -> i32:
             l_obj.ob_ref_local != u32(1)
             or l_obj.ob_tid != tid
             or l_obj.ob_ref_shared != 0
-            or load_u8(lst, OB_MUTEX_OFF) != u8(0),
+            or atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) != u8(0),
     ):
         return 0
 
@@ -1047,7 +1060,7 @@ def ll_list_to_tuple(lst: ptr, tid: u64) -> ptr:
     hdr = PyObj(lst)
     if likely(
             hdr.ob_ref_local == u32(1) and hdr.ob_tid == tid and
-            hdr.ob_ref_shared == i64(0) and load_u8(lst, OB_MUTEX_OFF) == u8(0),
+            hdr.ob_ref_shared == i64(0) and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0),
     ):
         l_obj = PyList(lst)
         n: i64 = l_obj.ob_size
@@ -1102,7 +1115,7 @@ def ll_tuple_splice(desc: ptr, nparts: i64, tid: u64) -> ptr:
                 hdr = PyObj(obj)
                 if not (
                         hdr.ob_ref_local == u32(1) and hdr.ob_tid == tid and
-                        hdr.ob_ref_shared == i64(0) and load_u8(obj, OB_MUTEX_OFF) == u8(0)
+                        hdr.ob_ref_shared == i64(0) and atomic_load_u8_relaxed(obj, OB_MUTEX_OFF) == u8(0)
                 ):
                     if locked_lst == NULL:
                         cpy.PyCriticalSection_Begin(cs, obj)
@@ -1255,8 +1268,8 @@ def paal_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32) -> ptr:
 @mir_fn
 def ll_list_slice(lst: ptr, start: i64, stop: i64, none_mask: i32, tstate: ptr, tid: u64) -> ptr:
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     if not st_fast:
         return stub_call(paal_list_slice, lst, start, stop, none_mask)
@@ -1302,11 +1315,11 @@ def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i3
     if unlikely(step == 0):
         return NULL
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     if not st_fast:
-        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+        if unlikely(not mutex_trylock(lst)):
             return NULL
 
     l_obj = PyList(lst)
@@ -1370,7 +1383,7 @@ def ll_list_slice_step(lst: ptr, start: i64, stop: i64, step: i64, none_mask: i3
             i += 1
 
     if not st_fast:
-        mutex_unlock(lst + OB_MUTEX_OFF)
+        mutex_unlock(lst)
     return res
 
 
@@ -1385,14 +1398,14 @@ def ll_list_store_slice(
         return 0
     l_obj = PyList(lst)
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     lst_local: bool_ = (
         l_obj.ob_ref_local == u32(1)
         and l_obj.ob_tid == tid
         and l_obj.ob_ref_shared == 0
-        and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+        and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
     )
     if unlikely(not st_fast and not lst_local):
         return 0
@@ -1400,12 +1413,12 @@ def ll_list_store_slice(
     if vtp == LIST_TYPE_ADDR:
         v_obj = PyList(val)
         val_ok: bool_ = (
-            (st_fast and load_u8(val, OB_MUTEX_OFF) == u8(0))
+            (st_fast and atomic_load_u8_relaxed(val, OB_MUTEX_OFF) == u8(0))
             or (
                 v_obj.ob_ref_local == u32(1)
                 and v_obj.ob_tid == tid
                 and v_obj.ob_ref_shared == 0
-                and load_u8(val, OB_MUTEX_OFF) == u8(0)
+                and atomic_load_u8_relaxed(val, OB_MUTEX_OFF) == u8(0)
             )
         )
         if unlikely(not val_ok):
@@ -1475,18 +1488,18 @@ def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
     if unlikely(k < 0):
         return 0
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     if not st_fast:
-        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+        if unlikely(not mutex_trylock(lst)):
             return 0
 
     l_obj = PyList(lst)
     n: i64 = l_obj.ob_size
     if unlikely(k >= n):
         if not st_fast:
-            mutex_unlock(lst + OB_MUTEX_OFF)
+            mutex_unlock(lst)
         return 0
 
     items: ptr = l_obj.ob_item
@@ -1510,7 +1523,7 @@ def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
             hi -= 1
 
     if not st_fast:
-        mutex_unlock(lst + OB_MUTEX_OFF)
+        mutex_unlock(lst)
     return 1
 
 
@@ -1531,7 +1544,7 @@ def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
         and (l_obj.ob_gc_bits & GC_BITS_SHARED) == 0
         and load_u8(lst, OB_MUTEX_OFF) == u8(0)
         and (
-            load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR)
+            _st_fast_global()
             or (l_obj.ob_ref_local == u32(1) and l_obj.ob_ref_shared == 0)
         )
     )
@@ -1610,7 +1623,7 @@ def ll_list_append_steal(lst: ptr, item: sr, tid: u64) -> i32:
             l_obj.ob_ref_local == u32(1)
             and l_obj.ob_tid == tid
             and l_obj.ob_ref_shared == 0
-            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
     ):
         # Uniquely owned by the current thread and unlocked: sole reference in the process, so no lock is needed.
         sz0: i64 = l_obj.ob_size
@@ -1666,7 +1679,7 @@ def ll_store_subscr_list_int_keep(lst: ptr, idx: i64, val: sr, tid: u64) -> ptr:
             l_obj.ob_ref_local == u32(1)
             and l_obj.ob_tid == tid
             and l_obj.ob_ref_shared == 0
-            and load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
     ):
         sz0: i64 = l_obj.ob_size
         if idx < 0:
@@ -1722,9 +1735,9 @@ def paal_unpack_list(lst: ptr, n: i64, out: ptr) -> i32:
 def ll_unpack_list(lst: ptr, n: i64, out: ptr, tid: u64) -> i32:
     l_obj = PyList(lst)
     if (
-            load_u8(lst, OB_MUTEX_OFF) == u8(0)
+            atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
             and (
-                load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR)
+                _st_fast_global()
                 or (l_obj.ob_ref_local == u32(1) and l_obj.ob_tid == tid and l_obj.ob_ref_shared == 0)
             )
     ):
@@ -2377,9 +2390,9 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     elif tp == LIST_TYPE_ADDR:
         if not (
                 o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0 and
-                load_u8(seq, OB_MUTEX_OFF) == u8(0)
+                atomic_load_u8_relaxed(seq, OB_MUTEX_OFF) == u8(0)
         ):
-            if not mutex_trylock(seq + OB_MUTEX_OFF):
+            if not mutex_trylock(seq):
                 return -1
             locked = 1
         hi = PyList(seq).ob_size
@@ -2394,7 +2407,7 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
         elem: ptr = load_ptr(items, mid * 8)
         if unlikely(elem == NULL or PyObj(elem).ob_type != INT_TYPE_ADDR or not try_int64(elem, ibuf)):
             if locked != 0:
-                mutex_unlock(seq + OB_MUTEX_OFF)
+                mutex_unlock(seq)
             return -1
         ev: i64 = load_i64(ibuf)
         if is_right != 0:
@@ -2408,7 +2421,7 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
             hi = mid
 
     if locked != 0:
-        mutex_unlock(seq + OB_MUTEX_OFF)
+        mutex_unlock(seq)
     return lo
 
 

@@ -27,6 +27,8 @@ from .textstage import assemble_asm
 from .textstage import current_text_stage
 from .textstage import module_code
 from .textstage import run_text_stage_in_process
+from .tsan import instrument_tsan
+from .tsan import tsan_addrs
 
 
 if ta.TYPE_CHECKING:
@@ -241,6 +243,7 @@ def assemble(
         via_text: bool = False,
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
+        tsan: bool | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -249,6 +252,11 @@ def assemble(
     diagnostics do one each. A worker is always sent the IL text, and a dump of the asm goes through the asm text. The
     code is the same every way (docs/56, docs/57).
     """
+
+    if tsan is None:
+        tsan = tsan_addrs() is not None
+    if tsan:
+        fn = instrument_tsan(fn)
 
     d = diag.get()
     if dump_level is None:

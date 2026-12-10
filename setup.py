@@ -1,10 +1,22 @@
 import os.path
 import sys
+import sysconfig
 
 import setuptools as st
 
 
 ##
+
+
+def _is_tsan_python() -> bool:
+    for var in ('CFLAGS', 'BASECFLAGS', 'LDFLAGS', 'PY_CFLAGS', 'PY_LDFLAGS'):
+        val = sysconfig.get_config_var(var)
+        if isinstance(val, str) and '-fsanitize=thread' in val:
+            return True
+    return False
+
+
+_TSAN = _is_tsan_python()
 
 
 st.setup(
@@ -27,9 +39,11 @@ st.setup(
                 '-Wextra',
                 '-Werror',
                 '-Wno-unused-parameter',
+                *(['-fsanitize=thread'] if _TSAN else []),
             ],
             extra_link_args=[
                 '-fvisibility=hidden',
+                *(['-fsanitize=thread'] if _TSAN else []),
                 *([
                     '-bundle',
                     '-undefined',

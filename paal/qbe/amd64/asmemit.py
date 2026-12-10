@@ -519,6 +519,11 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         if i.op == O.dbgloc:
             return  # (debug info: no code)
 
+        if i.op == O.retaddr:
+            check(e.fp == RBP and is_reg(i.to))
+            self._emit('movq', Amd64Memory(_reg(RBP, _SLONG), None, 1, 8), _reg(i.to.val, _SLONG))
+            return
+
         if is_xsel(i.op):
             if req(i.to, i.arg[1]):
                 self._emitf(_CMOV[i.op - OXSEL][0], i, e)

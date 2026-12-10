@@ -2,11 +2,11 @@
 Compile-result types shared by the runtime and the engines: the small vocabulary of what a compile produces
 (CompiledCode) or why it didn't (CompileFailure).
 """
-import dis
 import types
 import typing as ta
 
 from . import _rt
+from .bytecode.codeattrs import code_instructions
 from .utils import dataclasses as dc
 
 
@@ -40,6 +40,6 @@ def format_instructions(code: types.CodeType) -> tuple[str, ...]:
             )
             if part
         )
-        for instr in dis.get_instructions(code)
+        for instr in code_instructions(code)
         if instr.opname != 'RESUME'
     )

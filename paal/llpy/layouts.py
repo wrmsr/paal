@@ -29,17 +29,17 @@ ROTE = _rt.get_rote_layout()
 
 
 class PyObj(CStruct):
-    ob_tid = Field(OBJ.ob_tid_offset, u64)
-    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8)
-    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32)
-    ob_ref_shared = Field(OBJ.ob_ref_shared_offset, i64)
+    ob_tid = Field(OBJ.ob_tid_offset, u64, atomic='relaxed')
+    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
+    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32, atomic='relaxed')
+    ob_ref_shared = Field(OBJ.ob_ref_shared_offset, i64, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
 
 
 class PyVarObj(CStruct):
-    ob_tid = Field(OBJ.ob_tid_offset, u64)
-    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8)
-    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32)
+    ob_tid = Field(OBJ.ob_tid_offset, u64, atomic='relaxed')
+    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
+    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
     ob_size = Field(OBJ.var_size_offset, i64)
 
@@ -62,7 +62,7 @@ class PyType(CStruct):
     tp_getattro = Field(ROTE['type_getattro_offset'], ptr)
     tp_dictoffset = Field(ROTE['type_dictoffset_offset'], i64)
     tp_name = Field(LL['type_name_offset'], ptr)
-    tp_version_tag = Field(TYPE['version_offset'], u32)
+    tp_version_tag = Field(TYPE['version_offset'], u32, atomic='relaxed')
 
 
 class PyAsyncMethods(CStruct):
@@ -91,7 +91,7 @@ class PyBytes(CStruct):
 class PyUnicode(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
     length = Field(OBJ.unicode_length_offset, i64)
-    hash = Field(LL['unicode_hash_offset'], i64)
+    hash = Field(LL['unicode_hash_offset'], i64, atomic='relaxed')
     state = Field(OBJ.unicode_state_offset, u32)
     data_any = Field(LL['unicode_data_offset'], ptr)
 
@@ -99,18 +99,18 @@ class PyUnicode(CStruct):
 class PyTuple(CStruct):
     ob_type = Field(OBJ.ob_type_offset, ptr)
     ob_size = Field(OBJ.var_size_offset, i64)
-    ob_hash = Field(LL['tuple_hash_offset'], i64)
+    ob_hash = Field(LL['tuple_hash_offset'], i64, atomic='relaxed')
     ob_item = ArrayField(OBJ.tuple_items_offset, ptr, 8)
 
 
 class PyList(CStruct):
-    ob_tid = Field(OBJ.ob_tid_offset, u64)
-    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8)
-    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32)
-    ob_ref_shared = Field(OBJ.ob_ref_shared_offset, i64)
+    ob_tid = Field(OBJ.ob_tid_offset, u64, atomic='relaxed')
+    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
+    ob_ref_local = Field(OBJ.ob_ref_local_offset, u32, atomic='relaxed')
+    ob_ref_shared = Field(OBJ.ob_ref_shared_offset, i64, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
-    ob_size = Field(OBJ.var_size_offset, i64)
-    ob_item = Field(OBJ.list_items_offset, ptr)
+    ob_size = Field(OBJ.var_size_offset, i64, atomic='relaxed')
+    ob_item = Field(OBJ.list_items_offset, ptr, atomic='relaxed')
     allocated = Field(LL['list_allocated_offset'], i64)
 
 
@@ -141,10 +141,10 @@ class PyMemoryView(CStruct):
 
 
 class PyDict(CStruct):
-    ob_tid = Field(OBJ.ob_tid_offset, u64)
-    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8)
+    ob_tid = Field(OBJ.ob_tid_offset, u64, atomic='relaxed')
+    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
-    ma_used = Field(OBJ.dict_used_offset, i64)
+    ma_used = Field(OBJ.dict_used_offset, i64, atomic='relaxed')
     ma_watcher_tag = Field(LL['dict_watcher_tag_offset'], u64)
     ma_keys = Field(OBJ.dict_keys_offset, ptr)
     ma_values = Field(LL['dict_values_offset'], ptr)
@@ -155,7 +155,7 @@ class PyDictKeys(CStruct):
     dk_log2_size = Field(LL['dictkeys_log2_size_offset'], u8)
     dk_log2_index_bytes = Field(LL['dictkeys_log2_index_bytes_offset'], u8)
     dk_kind = Field(LL['dictkeys_kind_offset'], u8)
-    dk_version = Field(OBJ.dictkeys_version_offset, u32)
+    dk_version = Field(OBJ.dictkeys_version_offset, u32, atomic='relaxed')
     dk_usable = Field(LL['dictkeys_usable_offset'], i64)
     dk_nentries = Field(LL['dictkeys_nentries_offset'], i64)
     dk_indices = ArrayField(LL['dictkeys_indices_offset'], u8, 1)
@@ -164,16 +164,16 @@ class PyDictKeys(CStruct):
 class PyDictValues(CStruct):
     capacity = Field(LL['dictvalues_capacity_offset'], u8)
     size = Field(LL['dictvalues_size_offset'], u8)
-    valid = Field(LL['dictvalues_valid_offset'], u8)
+    valid = Field(LL['dictvalues_valid_offset'], u8, atomic='relaxed')
     values = ArrayField(LL['dictvalues_values_offset'], ptr, 8)
 
 
 class PySet(CStruct):
-    ob_tid = Field(OBJ.ob_tid_offset, u64)
-    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8)
+    ob_tid = Field(OBJ.ob_tid_offset, u64, atomic='relaxed')
+    ob_gc_bits = Field(OBJ.ob_gc_bits_offset, u8, atomic='relaxed')
     ob_type = Field(OBJ.ob_type_offset, ptr)
     fill = Field(LL['set_fill_offset'], i64)
-    used = Field(OBJ.set_used_offset, i64)
+    used = Field(OBJ.set_used_offset, i64, atomic='relaxed')
     mask = Field(LL['set_mask_offset'], i64)
     table = Field(LL['set_table_offset'], ptr)
 
@@ -218,7 +218,7 @@ class PyFunction(CStruct):
     func_closure = Field(OBJ.function_closure_offset, ptr)
     func_builtins = Field(OBJ.function_builtins_offset, ptr)
     func_qualname = Field(LL['function_qualname_offset'], ptr)
-    vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr)
+    vectorcall = Field(ENTRY['function_vectorcall_offset'], ptr, atomic='relaxed')
 
 
 class PaalCodeState(CStruct):

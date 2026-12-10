@@ -11,7 +11,9 @@ Reading `PyCodeObject.co_localsplusnames` and `co_localspluskinds` directly (lay
 identical temporary tuples that die with the scratch compile and never populate `code._co_cached`.
 """
 import ctypes
+import dis
 import types
+import typing as ta
 
 from .. import _rt
 
@@ -112,9 +114,33 @@ def has_freevars(code: types.CodeType) -> bool:
     return bool(code.co_freevars)
 
 
+def code_bytes(code: types.CodeType) -> bytes:
+    """Deoptimized canonical bytecode without racing against concurrent specialization in `_PyCode_GetCode`."""
+
+    return _rt.get_code_bytes(code)
+
+
+def code_instructions(code: types.CodeType, *, positions: bool = False) -> ta.Iterator[dis.Instruction]:
+    """`dis.get_instructions(code)` backed by atomic `code_bytes(code)` (zero `_PyCode_GetCode` race)."""
+
+    raw = code_bytes(code)
+    arg_resolver = dis.ArgResolver(  # type: ignore[attr-defined]
+        co_consts=code.co_consts,
+        names=code.co_names,
+        varname_from_oparg=code._varname_from_oparg,  # type: ignore[attr-defined]  # noqa: SLF001
+        labels_map=dis._make_labels_map(raw),  # type: ignore[attr-defined]  # noqa: SLF001
+    )
+    return dis._get_instructions_bytes(  # type: ignore[attr-defined]  # noqa: SLF001
+        raw,
+        co_positions=code.co_positions() if positions else None,
+        original_code=raw,
+        arg_resolver=arg_resolver,
+    )
+
+
 def warm_code_attrs(code: types.CodeType) -> None:
     """
     Populate `code._co_cached` on the current (clean) thread so `_rt.get_code_info(code)` never allocates on scratch.
     """
 
-    _ = (code.co_varnames, code.co_cellvars, code.co_freevars, code.co_code)
+    _ = (code.co_varnames, code.co_cellvars, code.co_freevars)

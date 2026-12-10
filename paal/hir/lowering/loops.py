@@ -89,18 +89,19 @@ def _list_virtual(
         generic: str,
 ) -> None:
     b = e.b
-    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W)
     shared_bit = b.and_(
-        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+        _OBJ.gc_bits_shared, ty=Ty.W)
     readable = e.cont()
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
     b.block(readable)
     idx = b.sar(idx_val, _OBJ.stackref_int_shift)
     done, in_size = e.cont(), e.cont()
-    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
     b.block(in_size)
-    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
     has_items = e.cont()
     b.jnz_nonnull(items, has_items, done)
     b.block(has_items)
@@ -109,7 +110,7 @@ def _list_virtual(
     b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
     b.block(in_cap)
     item_addr = b.add(items, b.mul(idx, 8))
-    obj = b.load(item_addr, ty=Ty.L)
+    obj = b.load(item_addr, ty=Ty.L, op='ldarl')
     has_obj = e.cont()
     b.jnz_nonnull(obj, has_obj, generic)
     b.block(has_obj)
@@ -319,17 +320,18 @@ def _viter_list_step(
         b.jnz(b.cmp('cultl', idx, end, ty=Ty.W), in_end, done)
         b.block(in_end)
 
-    owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    owned = b.cmp('ceql', b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W)
     shared_bit = b.and_(
-        b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+        b.load(b.add(seq_obj, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+        _OBJ.gc_bits_shared, ty=Ty.W)
     readable, slow = e.cont(), e.cont(cold=True)
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, slow)
     b.block(readable)
     in_size = e.cont()
-    size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L)
+    size = b.load(b.add(seq_obj, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
     b.block(in_size)
-    items = b.load(b.add(seq_obj, _OBJ.list_items_offset), ty=Ty.L)
+    items = b.load(b.add(seq_obj, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
     has_items = e.cont()
     b.jnz_nonnull(items, has_items, done)
     b.block(has_items)
@@ -338,7 +340,7 @@ def _viter_list_step(
     b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
     b.block(in_cap)
     item_addr = b.add(items, b.mul(idx, 8))
-    obj = b.load(item_addr, ty=Ty.L)
+    obj = b.load(item_addr, ty=Ty.L, op='ldarl')
     has_obj = e.cont()
     b.jnz_nonnull(obj, has_obj, slow)
     b.block(has_obj)
@@ -695,21 +697,28 @@ def for_iter_virtual_dict(
 
     b = e.b
     if not frozen:
-        tid_ok, mtx_ok, uniq_chk, uniq_sh, fast_ok = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+        tid_ok, mtx_ok, chk_hd, uniq_chk, uniq_sh, fast_ok = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+        )
         locked = e.cont(cold=True)
-        b.jnz(b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W), tid_ok, locked)
+        b.jnz(
+            b.cmp('ceql', b.load(b.add(dict_obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W),
+            tid_ok, locked,
+        )
         b.block(tid_ok)
-        mtx = b.load(b.add(dict_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+        mtx = b.load(b.add(dict_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
         b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), mtx_ok, locked)
         b.block(mtx_ok)
+        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
+        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, uniq_chk)
+        b.block(chk_hd)
         hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
-        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
         b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast_ok, uniq_chk)
         b.block(uniq_chk)
-        ref_loc = b.load_u32(b.add(dict_obj, _OBJ.ob_ref_local_offset))
+        ref_loc = b.load_u32(b.add(dict_obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
         b.jnz(b.cmp('ceql', ref_loc, 1, ty=Ty.W), uniq_sh, locked)
         b.block(uniq_sh)
-        ref_sh = b.load(b.add(dict_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+        ref_sh = b.load(b.add(dict_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
         b.jnz(b.cmp('ceql', ref_sh, 0, ty=Ty.W), fast_ok, locked)
         b.block(locked, cold=True)
         step_rc = check.not_none(b.call(
@@ -946,19 +955,20 @@ def _list(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, e
     has_seq = e.cont()
     b.jnz_nonnull(seq, has_seq, generic)
     b.block(has_seq)
-    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), b.tid, ty=Ty.W)
+    owned = b.cmp('ceql', b.load(b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), b.tid, ty=Ty.W)
     shared_bit = b.and_(
-        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+        b.load(b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+        _OBJ.gc_bits_shared, ty=Ty.W)
     readable = e.cont()
     b.jnz(b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
     b.block(readable)
     index_addr = b.add(it, _OBJ.seqiter_index_offset)
     idx = b.load(index_addr, ty=Ty.L)
     done, in_size = e.cont(), e.cont()
-    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+    size = b.load(b.add(seq, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), in_size, done)
     b.block(in_size)
-    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+    items = b.load(b.add(seq, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
     has_items = e.cont()
     b.jnz_nonnull(items, has_items, done)
     b.block(has_items)
@@ -967,7 +977,7 @@ def _list(e: Emitter, step: Step, it: MirValue, slot: MirValue, has_next: str, e
     b.jnz(b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, done)
     b.block(in_cap)
     item_addr = b.add(items, b.mul(idx, 8))
-    obj = b.load(item_addr, ty=Ty.L)
+    obj = b.load(item_addr, ty=Ty.L, op='ldarl')
     has_obj = e.cont()
     b.jnz_nonnull(obj, has_obj, generic)  # (a lost race: the slow path)
     b.block(has_obj)
@@ -1053,7 +1063,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     instr = op.instr
-    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     left = b.sub(b.load(e.trips, ty=Ty.L), 1)
     b.store(left, e.trips, ty=Ty.L)
     slow, counted, cont = e.cont(cold=True), e.cont(), e.cont()
@@ -1068,7 +1078,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         brk_ok, mon_chk, mon_ok = e.cont(cold=True), e.cont(cold=True), e.cont(cold=True)
         b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), leave_lbl, brk_ok)
         b.block(brk_ok, cold=True)
-        mon = b.load(b.copy(id(e.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+        mon = b.load(b.copy(id(e.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, mon_chk)
         b.block(mon_chk, cold=True)
         tools = b.add(mon, _OBJ.monitoring_local_tools_offset)

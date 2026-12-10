@@ -55,6 +55,7 @@ from .nodes import Load
 from .nodes import Macro
 from .nodes import Phi
 from .nodes import Ret
+from .nodes import RetAddr
 from .nodes import Store
 from .nodes import Temp
 from .nodes import Term
@@ -175,6 +176,9 @@ class _Records:
                 O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, il.Cls.W),
             ))
 
+        elif isinstance(inst, RetAddr):
+            out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, il.Cls.L)))
+
         elif isinstance(inst, Alloc):
             out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))
 
@@ -252,6 +256,7 @@ _STORE_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'store{ty.value}']) for t
 _OPAR = int(O.par)
 _OCOPY = int(O.copy)
 _OCASB = int(O.casb)
+_ORETADDR = int(O.retaddr)
 _OALLOC8 = int(O.alloc8)
 _OARG = int(O.arg)
 _OCALL = int(O.call)
@@ -486,6 +491,12 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.packed)
                 insb.append(arena.alloc(QbeIns, _OCASB, KW, r, [a0, a1]))
                 _qbe_set_cls(tmps, r, KW)
+
+            elif isinstance(inst, RetAddr):
+                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                curf.leaf = False
+                insb.append(arena.alloc(QbeIns, _ORETADDR, KL, r, [R, R]))
+                _qbe_set_cls(tmps, r, KL)
 
             elif isinstance(inst, Macro):
                 raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass)')

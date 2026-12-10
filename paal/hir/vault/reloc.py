@@ -1921,9 +1921,9 @@ def _validate_field_read_common(
             cand_name = sc.co_names[instr.oparg >> 1]
             if cand_name == '__dict__':
                 is_own_value = True
-                import dis  # noqa: PLC0415
+                from ...bytecode.codeattrs import code_instructions  # noqa: PLC0415
 
-                ins_list = list(dis.get_instructions(sc))
+                ins_list = list(code_instructions(sc))
                 for idx, di in enumerate(ins_list):
                     if di.offset == instr.offset and idx + 1 < len(ins_list):
                         nxt = ins_list[idx + 1]

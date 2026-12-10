@@ -646,6 +646,11 @@ class _Amd64Emitfn:
             emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
             return
 
+        if i.op == O.retaddr:
+            check(e.fp == RBP and is_reg(i.to))
+            e.f.write(f'\tmovq 8(%rbp), %{_RNAME[i.to.val][_SLONG]}\n')
+            return
+
         if is_xsel(i.op):
             if req(i.to, i.arg[1]):
                 self._emitf(_CMOV[i.op - OXSEL][0], i, e)

@@ -925,3 +925,46 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
             c1 = assemble(m_pe, arch=arch, via_text=False)
             c2 = assemble(m_pe, arch=arch, via_text=True)
             assert c1 == c2 and len(c1) > 0, (pe_fn.__name__, arch)
+
+
+def _bad_trylock_offset(obj: ptr) -> bool_:
+    return mutex_trylock(obj + 10)
+
+
+def _bad_unlock_offset(obj: ptr) -> None:
+    mutex_unlock(obj + 10)
+
+
+def _good_mutex_pair(obj: ptr) -> i64:
+    if mutex_trylock(obj):
+        mutex_unlock(obj)
+        return 1
+    return 0
+
+
+def test_mutex_ops_reject_binop_and_use_single_offset() -> None:
+    from ...mir.nodes import Add  # noqa: PLC0415
+    from ...mir.nodes import CasB  # noqa: PLC0415
+    from ...mir.nodes import Const  # noqa: PLC0415
+
+    syms = SymbolTable(_rt.get_helper_addrs())
+    for bad_fn in (_bad_trylock_offset, _bad_unlock_offset):
+        with pytest.raises(TypeError, match=r'PyObject\* directly'):
+            compile_ast(bad_fn, syms, arch='amd64')
+
+    fn = compile_ast(_good_mutex_pair, syms, arch='amd64')
+    ob_mutex_off = _rt.get_ll_layout()['ob_mutex_offset']
+    adds: dict[object, tuple[object, object]] = {}
+    cas_addrs: list[object] = []
+    for blk in fn.blocks:
+        for inst in blk.insts:
+            if isinstance(inst, Add):
+                adds[inst.dst] = (inst.lhs, inst.rhs)
+            elif isinstance(inst, CasB):
+                cas_addrs.append(inst.addr)
+
+    assert len(cas_addrs) == 2
+    for addr in cas_addrs:
+        lhs, rhs = adds[addr]
+        assert rhs == Const(ob_mutex_off)
+        assert lhs not in adds  # direct param + ob_mutex_offset, never double-offsetted

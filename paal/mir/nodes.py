@@ -227,12 +227,14 @@ class Load(Inst):
     """
     Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
     ``loaduw`` loads a 32-bit value zero-extended into an ``l`` dst - to unbox a PyLong digit without over-reading.
+    ``atomic`` marks a relaxed/acquire atomic load for TSan instrumentation (no-op on normal builds).
     """
 
     dst: Temp
     ty: Ty
     addr: Value
     op: str | None = None
+    atomic: ta.Literal['relaxed', 'acquire'] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -241,7 +243,8 @@ class Load(Inst):
 class Store(Inst):
     """
     Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``). ``op`` overrides the QBE store mnemonic,
-    for a narrower store of a ``w`` value: ``storeh`` (16 bits), ``storeb`` (8).
+    for a narrower store of a ``w`` value: ``storeh`` (16 bits), ``storeb`` (8). ``atomic`` marks a relaxed/release
+    atomic store for TSan instrumentation (no-op on normal builds).
     """
 
     dst: ta.ClassVar[Temp | None] = None
@@ -249,6 +252,16 @@ class Store(Inst):
     val: Value
     addr: Value
     op: str | None = None
+    atomic: ta.Literal['relaxed', 'release'] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+@dc.no_gc(True)
+@dc.arena(True)
+class RetAddr(Inst):
+    """Read the caller's return address (``__builtin_return_address(0)``) into a 64-bit temp."""
+
+    dst: Temp
 
 
 @dc.dataclass(frozen=True, slots=True)

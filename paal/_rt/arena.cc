@@ -238,8 +238,8 @@ struct PaalArenaTls {
             }
             tls_prev = nullptr;
             tls_next = nullptr;
-            fc = foreign_closed;
-            foreign_closed = nullptr;
+            fc = __atomic_load_n(&foreign_closed, __ATOMIC_ACQUIRE);
+            __atomic_store_n(&foreign_closed, nullptr, __ATOMIC_RELEASE);
             registered = false;
             PyMutex_Unlock(&g_cage_mutex);
         }
@@ -272,7 +272,7 @@ struct PaalArenaTls {
                 g_global_quarantine_head = quarantine_head;
             }
             g_global_quarantine_tail = quarantine_tail;
-            g_global_quarantine_count += quarantine_count;
+            __atomic_fetch_add(&g_global_quarantine_count, quarantine_count, __ATOMIC_RELAXED);
             PyMutex_Unlock(&g_cage_mutex);
             quarantine_head = nullptr;
             quarantine_tail = nullptr;
@@ -295,7 +295,7 @@ push_global_quarantine(PaalArenaSlab *slab)
         g_global_quarantine_head = slab;
     }
     g_global_quarantine_tail = slab;
-    ++g_global_quarantine_count;
+    __atomic_fetch_add(&g_global_quarantine_count, uint32_t(1), __ATOMIC_RELAXED);
     PyMutex_Unlock(&g_cage_mutex);
 }
 
@@ -390,8 +390,8 @@ drain_foreign_closed(PaalArenaTls *tls)
         return;
     }
     PyMutex_Lock(&g_cage_mutex);
-    PaalArenaSlab *fc = tls->foreign_closed;
-    tls->foreign_closed = nullptr;
+    PaalArenaSlab *fc = __atomic_load_n(&tls->foreign_closed, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&tls->foreign_closed, nullptr, __ATOMIC_RELEASE);
     PyMutex_Unlock(&g_cage_mutex);
     while (fc != nullptr) {
         PaalArenaSlab *nxt = fc->fc_next;
@@ -486,12 +486,12 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
                 if (nxt == nullptr) {
                     g_global_quarantine_tail = prev;
                 }
-                --g_global_quarantine_count;
+                __atomic_fetch_sub(&g_global_quarantine_count, uint32_t(1), __ATOMIC_RELAXED);
                 cur->next = nullptr;
                 cur->qsbr_goal = 0;
                 if (want_slab && stolen == nullptr) {
                     stolen = cur;
-                    ++g_total_slabs_reused;
+                    __atomic_fetch_add(&g_total_slabs_reused, uint64_t(1), __ATOMIC_RELAXED);
                 } else {
                     cur->next = to_release;
                     to_release = cur;
@@ -534,7 +534,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
             --tls->ready_count;
             __atomic_fetch_add(&g_total_slabs_reused, uint64_t(1), __ATOMIC_RELAXED);
             s->magic = PAAL_ARENA_SLAB_MAGIC;
-            s->owner_tid = tid;
+            __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
             s->local_live = 1;
             __atomic_store_n(&s->shared_live, int64_t(0), __ATOMIC_RELAXED);
             s->qsbr_goal = 0;
@@ -551,7 +551,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
         PaalArenaSlab *s = drain_global_quarantine_for_slab(true, true);
         if (s != nullptr) {
             s->magic = PAAL_ARENA_SLAB_MAGIC;
-            s->owner_tid = tid;
+            __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
             s->local_live = 1;
             __atomic_store_n(&s->shared_live, int64_t(0), __ATOMIC_RELAXED);
             s->qsbr_goal = 0;
@@ -609,7 +609,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
     }
 
     s->magic = PAAL_ARENA_SLAB_MAGIC;
-    s->owner_tid = tid;
+    __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
     s->local_live = 1;
     s->slab_idx = idx;
     __atomic_store_n(&s->shared_live, int64_t(0), __ATOMIC_RELAXED);
@@ -685,7 +685,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
                     g_global_quarantine_head = dead_head;
                 }
                 g_global_quarantine_tail = dead_tail;
-                g_global_quarantine_count += dead_count;
+                __atomic_fetch_add(&g_global_quarantine_count, dead_count, __ATOMIC_RELAXED);
                 PyMutex_Unlock(&g_cage_mutex);
             } else {
                 uint64_t goal = qsbr_advance_goal(ts);
@@ -719,7 +719,7 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
                         g_global_quarantine_head = dead_head;
                     }
                     g_global_quarantine_tail = dead_tail;
-                    g_global_quarantine_count += dead_count;
+                    __atomic_fetch_add(&g_global_quarantine_count, dead_count, __ATOMIC_RELAXED);
                     PyMutex_Unlock(&g_cage_mutex);
                 }
             }
@@ -744,8 +744,8 @@ arena_close_impl(PaalArenaObject *arena, bool from_dealloc)
         while (slabs != nullptr) {
             PaalArenaSlab *nxt = slabs->next;
             slabs->next = nullptr;
-            slabs->fc_next = owner_tls->foreign_closed;
-            owner_tls->foreign_closed = slabs;
+            slabs->fc_next = __atomic_load_n(&owner_tls->foreign_closed, __ATOMIC_RELAXED);
+            __atomic_store_n(&owner_tls->foreign_closed, slabs, __ATOMIC_RELEASE);
             __atomic_store_n(&slabs->foreign_close, uint32_t(1), __ATOMIC_RELEASE);
             slabs = nxt;
         }
@@ -1122,15 +1122,24 @@ paal_arena_obj_dealloc_finish(void *p)
             PaalArenaTls *tls = &g_arena_tls;
             bool removed = false;
             PyMutex_Lock(&g_cage_mutex);
-            PaalArenaSlab **pp = &tls->foreign_closed;
-            while (*pp != nullptr) {
-                if (*pp == slab) {
-                    *pp = slab->fc_next;
-                    slab->fc_next = nullptr;
-                    removed = true;
-                    break;
+            PaalArenaSlab *head = __atomic_load_n(&tls->foreign_closed, __ATOMIC_RELAXED);
+            if (head == slab) {
+                __atomic_store_n(&tls->foreign_closed, slab->fc_next, __ATOMIC_RELEASE);
+                slab->fc_next = nullptr;
+                removed = true;
+            } else if (head != nullptr) {
+                PaalArenaSlab *prev = head;
+                PaalArenaSlab *cur = head->fc_next;
+                while (cur != nullptr) {
+                    if (cur == slab) {
+                        prev->fc_next = slab->fc_next;
+                        slab->fc_next = nullptr;
+                        removed = true;
+                        break;
+                    }
+                    prev = cur;
+                    cur = cur->fc_next;
                 }
-                pp = &(*pp)->fc_next;
             }
             PyMutex_Unlock(&g_cage_mutex);
             if (removed) {
@@ -1258,7 +1267,7 @@ paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
     uint64_t madvised = 0;
     PyMutex_Lock(&g_cage_mutex);
     in_use = g_slabs_in_use_count;
-    gq = g_global_quarantine_count;
+    gq = __atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED);
     claimed = g_total_slabs_claimed;
     reused = __atomic_load_n(&g_total_slabs_reused, __ATOMIC_RELAXED);
     madvised = g_total_slabs_madvise;
@@ -1299,7 +1308,7 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
             g_global_quarantine_head = tls->quarantine_head;
         }
         g_global_quarantine_tail = tls->quarantine_tail;
-        g_global_quarantine_count += tls->quarantine_count;
+        __atomic_fetch_add(&g_global_quarantine_count, tls->quarantine_count, __ATOMIC_RELAXED);
         PyMutex_Unlock(&g_cage_mutex);
         tls->quarantine_head = nullptr;
         tls->quarantine_tail = nullptr;
@@ -1313,10 +1322,10 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
     // and re-poll up to a few times.
     for (int attempt = 0; attempt < 20; ++attempt) {
         PyMutex_Lock(&g_cage_mutex);
-        uint32_t gq = g_global_quarantine_count;
+        uint32_t gq = __atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED);
         bool has_fc = false;
         for (PaalArenaTls *t = g_live_tls_head; t != nullptr; t = t->tls_next) {
-            if (t->foreign_closed != nullptr) {
+            if (__atomic_load_n(&t->foreign_closed, __ATOMIC_RELAXED) != nullptr) {
                 has_fc = true;
                 break;
             }

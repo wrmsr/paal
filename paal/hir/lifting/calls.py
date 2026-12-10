@@ -27,6 +27,7 @@ import typing as ta
 import weakref
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
@@ -394,15 +395,16 @@ _OP_POP_TOP = opcode.opmap['POP_TOP']
 
 
 def _is_coro_sync_candidate(code: types.CodeType) -> bool:
+    cb = code_bytes(code)
     return (
         (code.co_flags & _CO_CORO_SYNC_MASK) == _CO_CORO_SYNC_WANT and
         code.co_kwonlyargcount == 0 and
         not has_cellvars(code) and
         not has_freevars(code) and
         0 <= code.co_argcount <= 5 and
-        len(code.co_code) >= 4 and
-        code.co_code[0] == _OP_RETURN_GENERATOR and
-        code.co_code[2] == _OP_POP_TOP
+        len(cb) >= 4 and
+        cb[0] == _OP_RETURN_GENERATOR and
+        cb[2] == _OP_POP_TOP
     )
 
 

@@ -25,8 +25,11 @@ from ..layouts import PyTuple
 from ..layouts import PyType
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
+from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_u8_release
+from ..types import atomic_store_u64_relaxed
 from ..types import atomic_store_u64_release
 from ..types import bool_
 from ..types import call_ptr
@@ -141,6 +144,16 @@ CODE_STATE_FAST_GEN_OFF: int = ENTRY['code_state_fast_gen_offset']
 CODE_MONITORING_OFF: int = OBJ.code_monitoring_offset
 MONITORING_LOCAL_TOOLS_OFF: int = OBJ.monitoring_local_tools_offset
 CLEAN_IVERS_ADDR: int = ENTRY['clean_ivers_addr']
+
+
+@mir_inline
+def _breaker_clean(tstate: ptr) -> bool_:
+    return (
+        atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF)
+        == atomic_load_u64_relaxed(ptr(CLEAN_IVERS_ADDR), 0)
+    )
+
+
 TSTATE_C_STACK_SOFT_LIMIT_OFF: int = ENTRY['tstate_c_stack_soft_limit_offset']
 TSTATE_PY_RECURSION_REMAINING_OFF: int = ENTRY['tstate_py_recursion_remaining_offset']
 TSTATE_EXC_INFO_OFF: int = ENTRY['tstate_exc_info_offset']
@@ -608,7 +621,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
     same_ver: bool_ = False
     if ver != u32(0):
         idx: i64 = i64((ver ^ (ver >> u32(5))) & u32(7))
-        w0: u64 = load_u64(words, idx * 8)
+        w0: u64 = atomic_load_u64_relaxed(words, idx * 8)
         if u32(w0 >> u64(32)) == ver:
             same_ver = True
             kind: u32 = u32(w0 & u64(0xf))
@@ -616,7 +629,7 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
             tid: u64 = load_u64(tstate, TSTATE_TID_OFF)
             if kind == u32(PAAL_ATTR_INLINE):
                 valid_off: i64 = i64((w0 >> u64(4)) & u64(0xfff))
-                if load_u8(owner, valid_off) != u8(0):
+                if atomic_load_u8_relaxed(owner, valid_off) != u8(0):
                     slot_in: ptr = owner + val_off
                     v_in: ptr = atomic_load_ptr_acquire(slot_in)
                     if v_in != NULL:
@@ -634,14 +647,14 @@ def paal_getattr_site(tstate: ptr, frame: ptr, owner: ptr, oparg: u32, words: pt
 
     res: ptr = cpy.PyObject_GetAttr(owner, name)
     if res != NULL and not same_ver and PyObj(owner).ob_type == tp:
-        fills: u64 = load_u64(words, 64)
+        fills: u64 = atomic_load_u64_relaxed(words, 64)
         if fills < u64(32):
-            store_u64(words, 64, fills + u64(1))
+            atomic_store_u64_relaxed(words, 64, fills + u64(1))
             nw0: u64 = call_ptr(ptr(RT_PLAN_ATTR_SITE_ADDR), u64, (ptr, tp), (ptr, name))
             if nw0 != u64(0):
                 nver: u32 = u32(nw0 >> u64(32))
                 nidx: i64 = i64((nver ^ (nver >> u32(5))) & u32(7))
-                store_u64(words, nidx * 8, nw0)
+                atomic_store_u64_relaxed(words, nidx * 8, nw0)
 
     return res
 
@@ -805,24 +818,24 @@ def _gen_resolve_native(
     if unlikely(i64(load_i32(frame, FRAME_TLBC_INDEX_OFF)) != index):
         return False
     code: ptr = ptr(load_u64(frame, FRAME_EXECUTABLE_OFF) & u64(STACKREF_OBJ_MASK))
-    mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
+    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
     if unlikely(mon != NULL):
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
         if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
             return False
 
-    extra: ptr = load_ptr(code, CODE_EXTRA_OFF)
+    extra: ptr = atomic_load_ptr_acquire(code + CODE_EXTRA_OFF)
     if unlikely(extra == NULL or load_i64(extra, CODE_EXTRA_SIZE_OFF) <= extra_idx):
         return False
     cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + extra_idx * 8)
     if unlikely(cs == NULL):
         return False
-    body: ptr = load_ptr(cs, CODE_STATE_FAST_GEN_OFF)
+    body: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_GEN_OFF)
     if unlikely(body == NULL):
         return False
     bc: ptr = code + CODE_BYTECODE_OFF
     if unlikely(index != 0):
-        tlbc: ptr = load_ptr(code, CODE_TLBC_OFF)
+        tlbc: ptr = atomic_load_ptr_acquire(code + CODE_TLBC_OFF)
         bc = load_ptr(tlbc, CODEARRAY_ENTRIES_OFF + index * 8)
 
     store_ptr(cs_out, 0, cs)
@@ -899,7 +912,7 @@ def _paal_yf_depth1_ended(
         tmp_bc: ptr = stack_alloc(8)
         if likely(
                 extra_idx >= 0
-                and load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0)
+                and _breaker_clean(tstate)
                 and _gen_resolve_native(gen0, extra_idx, index, tmp_cs, tmp_body, tmp_bc),
         ):
             cs0: ptr = load_ptr(tmp_cs, 0)
@@ -959,7 +972,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     extra_idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
     if unlikely(extra_idx < 0):
         return 2
-    if unlikely(load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) != load_u64(ptr(CLEAN_IVERS_ADDR), 0)):
+    if unlikely(not _breaker_clean(tstate)):
         return 2
     here: ptr = stack_alloc(8)
     if unlikely(u64(here) < load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)):
@@ -996,7 +1009,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
 
     walking: bool_ = True
     while walking and k < i64(YF_MAX_DEPTH) and depth > 1:
-        if load_u8(cur, GEN_FRAME_STATE_OFF) != u8(FRAME_SUSPENDED_YIELD_FROM):
+        if atomic_load_u8_relaxed(cur, GEN_FRAME_STATE_OFF) != u8(FRAME_SUSPENDED_YIELD_FROM):
             walking = False
         else:
             frame: ptr = cur + GEN_IFRAME_OFF
@@ -1028,7 +1041,8 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
                             sub_tp: ptr = PyObj(sub).ob_type
                             if unlikely(
                                     (sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR))
-                                    or load_u8(sub, GEN_FRAME_STATE_OFF) >= u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED),
+                                    or atomic_load_u8_relaxed(sub, GEN_FRAME_STATE_OFF)
+                                    >= u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED),
                             ):
                                 walking = False
                             else:
@@ -1082,7 +1096,7 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
         return 2
 
     # Claim leaf `cur` atomically before touching its stack/links.
-    leaf_st: u8 = load_u8(cur, GEN_FRAME_STATE_OFF)
+    leaf_st: u8 = atomic_load_u8_relaxed(cur, GEN_FRAME_STATE_OFF)
     claimed: bool_ = False
     if leaf_st == u8(FRAME_SUSPENDED):
         claimed = casb(cur + GEN_FRAME_STATE_OFF, FRAME_SUSPENDED, FRAME_EXECUTING)
@@ -1108,10 +1122,10 @@ def _paal_yf_step_deep(tstate: ptr, gen0: ptr, out: ptr) -> i32:
 
     while True:
         # Refresh `fast_gen_entry` & eval breaker before resuming a popped parent (leaf was just validated).
-        live_body: ptr = load_ptr(cur_cs, CODE_STATE_FAST_GEN_OFF)
+        live_body: ptr = atomic_load_ptr_acquire(cur_cs + CODE_STATE_FAST_GEN_OFF)
         if likely(
                 live_body != NULL
-                and load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0),
+                and _breaker_clean(tstate),
         ):
             result: ptr = call_ptr(
                 live_body,
@@ -1218,7 +1232,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     extra_idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
     if unlikely(extra_idx < 0):
         return 2
-    if unlikely(load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) != load_u64(ptr(CLEAN_IVERS_ADDR), 0)):
+    if unlikely(not _breaker_clean(tstate)):
         return 2
     here: ptr = stack_alloc(8)
     if unlikely(u64(here) < load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)):
@@ -1226,7 +1240,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
     if unlikely(orig_depth <= 1):
         return 2
-    if unlikely(load_u8(gen0, GEN_FRAME_STATE_OFF) != u8(FRAME_SUSPENDED_YIELD_FROM)):
+    if unlikely(atomic_load_u8_relaxed(gen0, GEN_FRAME_STATE_OFF) != u8(FRAME_SUSPENDED_YIELD_FROM)):
         return 2
 
     frame0: ptr = gen0 + GEN_IFRAME_OFF
@@ -1254,7 +1268,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
     sub_tp: ptr = PyObj(sub).ob_type
     if unlikely(sub_tp != ptr(GEN_TYPE_ADDR) and sub_tp != ptr(CORO_TYPE_ADDR)):
         return 2
-    sub_st: u8 = load_u8(sub, GEN_FRAME_STATE_OFF)
+    sub_st: u8 = atomic_load_u8_relaxed(sub, GEN_FRAME_STATE_OFF)
     if unlikely(sub_st >= u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED)):
         return 2
     if unlikely(sub_st == u8(FRAME_SUSPENDED_YIELD_FROM)):
@@ -1337,7 +1351,7 @@ def paal_yf_step(tstate: ptr, gen0: ptr, out: ptr) -> i32:
 def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
     """Fast native generator step for builtin iterators (`sum`/`list`/`min`/`max`/`any`/`all`/`map`/`filter`)."""
 
-    fstate: u8 = load_u8(gen, GEN_FRAME_STATE_OFF)
+    fstate: u8 = atomic_load_u8_relaxed(gen, GEN_FRAME_STATE_OFF)
     if likely(fstate < u8(FRAME_SUSPENDED_YIELD_FROM_LOCKED)):
         if fstate == u8(FRAME_SUSPENDED_YIELD_FROM):
             yf_out: ptr = stack_alloc(8)
@@ -1355,7 +1369,7 @@ def paal_gen_next_fast(tstate: ptr, gen: ptr, tid: u64) -> ptr:
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if likely(
                     extra_idx >= 0
-                    and load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0)
+                    and _breaker_clean(tstate)
                     and u64(here) >= load_u64(tstate, TSTATE_C_STACK_SOFT_LIMIT_OFF)
                     and orig_depth > 0,
             ):
@@ -1470,13 +1484,13 @@ def paal_gen_sum_int(
 
     while True:
         item: ptr = NULL
-        fstate: u8 = load_u8(gen, GEN_FRAME_STATE_OFF)
+        fstate: u8 = atomic_load_u8_relaxed(gen, GEN_FRAME_STATE_OFF)
         if likely(fstate == u8(FRAME_SUSPENDED) or fstate == u8(FRAME_CREATED)):
             orig_depth: i32 = load_i32(tstate, TSTATE_PY_RECURSION_REMAINING_OFF)
             if unlikely(
                     not has_native
-                    or load_ptr(gcs, CODE_STATE_FAST_GEN_OFF) != gbody
-                    or load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) != load_u64(ptr(CLEAN_IVERS_ADDR), 0)
+                    or atomic_load_ptr_acquire(gcs + CODE_STATE_FAST_GEN_OFF) != gbody
+                    or not _breaker_clean(tstate)
                     or orig_depth <= 0,
             ):
                 store_i64(acc_out, 0, acc)
@@ -1578,7 +1592,7 @@ def paal_check_periodic(tstate: ptr, frame: ptr) -> i64:
     shared: ptr = load_ptr(qsbr, QSBR_SHARED_OFF)
     seq: u64 = atomic_load_u64_acquire(shared + QSBR_SHARED_WR_SEQ_OFF)
     atomic_store_u64_release(qsbr + QSBR_SEQ_OFF, seq)
-    if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
+    if (atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
         if cpy.Py_HandlePending(tstate) != 0:
             return 0
 
@@ -1594,7 +1608,7 @@ def paal_check_periodic_no_python(tstate: ptr, frame: ptr) -> i64:
     shared: ptr = load_ptr(qsbr, QSBR_SHARED_OFF)
     seq: u64 = atomic_load_u64_acquire(shared + QSBR_SHARED_WR_SEQ_OFF)
     atomic_store_u64_release(qsbr + QSBR_SEQ_OFF, seq)
-    if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
+    if (atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
         return 2
     wants: i32 = call_ptr(ptr(RT_FRAME_WANTS_INTERP_ADDR), i32, (ptr, tstate), (ptr, frame))
     return 2 if wants != 0 else 1
@@ -1609,7 +1623,7 @@ def paal_check_pending(tstate: ptr) -> i64:
     shared: ptr = load_ptr(qsbr, QSBR_SHARED_OFF)
     seq: u64 = atomic_load_u64_acquire(shared + QSBR_SHARED_WR_SEQ_OFF)
     atomic_store_u64_release(qsbr + QSBR_SEQ_OFF, seq)
-    if (load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
+    if (atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF) & u64(EVAL_EVENTS_MASK)) != u64(0):
         # Defer pending interrupts immediately after `LOAD_SPECIAL` + `CALL` (e.g. `with cm:` `__enter__`
         # interrupted by SIGINT must enter the try-range so `__exit__` runs).
         ip: ptr = load_ptr(frame, FRAME_INSTR_PTR_OFF)

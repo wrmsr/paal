@@ -74,7 +74,7 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
         is_coro, fast, slow, ok_s, done = e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
         b.jnz(b.cmp('ceql', tp, _CORO_TYPE_ADDR, ty=Ty.W), is_coro, slow)
         b.block(is_coro)
-        fstate = b.load(b.add(arg_obj, _GEN_FRAME_STATE_OFF), ty=Ty.W, op='loadub')
+        fstate = b.load(b.add(arg_obj, _GEN_FRAME_STATE_OFF), ty=Ty.W, op='loadub', atomic='relaxed')
         b.jnz(b.cmp('ceqw', fstate, _FRAME_CREATED, ty=Ty.W), fast, slow)
         b.block(fast)
         b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)

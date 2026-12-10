@@ -425,6 +425,11 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         if i.op == O.dbgloc:
             return  # (debug info: no code)
 
+        if i.op == O.retaddr:
+            check(is_reg(i.to))
+            emit('ldr', _reg(i.to.val, KL), Arm64MemOffset(_X29, 8))
+            return
+
         if i.op in (O.casb, O.xcasb):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg[0]))
             addr_m = Arm64MemOffset(_reg(i.arg[0].val, KL), 0)

@@ -169,7 +169,7 @@ def _decref_inputs(s: Site, *, null_self: bool = False) -> None:
 
 def _instrumentation(s: Site) -> Temp:
     # the instrumentation version: the eval breaker's bits above its events
-    breaker = s.b.load(s.b.add(s.lo.tstate, L.tstate_eval_breaker_offset), ty=Ty.L)
+    breaker = s.b.load(s.b.add(s.lo.tstate, L.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     return s.b.and_(breaker, ~L.eval_events_mask)
 
 
@@ -194,7 +194,7 @@ def _after_call(s: Site, before: Value, *, periodic: bool = False) -> None:
     """
 
     s.settle()
-    now = s.b.load(s.b.add(s.lo.tstate, L.tstate_eval_breaker_offset), ty=Ty.L)
+    now = s.b.load(s.b.add(s.lo.tstate, L.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     slow = s.lo.block(cold=True)
     cont = s.lo.block()
     if not periodic:

@@ -6,6 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#ifdef _Py_THREAD_SANITIZER
+#include <dlfcn.h>
+#endif
 
 #include "arena.hh"
 #include "codestate.hh"
@@ -31,6 +34,7 @@
 #include "internal/pycore_lazyimportobject.h" // PyLazyImport_Type
 #include "internal/pycore_list.h"             // _PyListIterObject
 #include "internal/pycore_long.h"             // _PyLong_SMALL_INTS, _PY_NSMALLNEGINTS
+#include "internal/pycore_opcode_metadata.h"  // _PyOpcode_Caches
 #include "internal/pycore_opcode_utils.h"     // MAKE_FUNCTION_ANNOTATE
 #include "internal/pycore_qsbr.h"             // _qsbr_thread_state, _qsbr_shared
 #include "internal/pycore_range.h"            // _PyRangeIterObject
@@ -104,8 +108,14 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
+#ifdef _Py_THREAD_SANITIZER
+    PyObject *tsan = Py_True;
+#else
+    PyObject *tsan = Py_False;
+#endif
+
     return Py_BuildValue(
-        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k}",
+        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O}",
         "python_version", Py_GetVersion(),
         "python_platform", Py_GetPlatform(),
         "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
@@ -114,7 +124,77 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "supports_execmem", paal_rt_supports_execmem() ? Py_True : Py_False,
         "internal_api", "cpython-3.15",
         "pinned_python_version", PAAL_PY_VERSION,
-        "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX));
+        "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX),
+        "tsan", tsan);
+}
+
+
+PyObject *
+paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+
+#ifndef _Py_THREAD_SANITIZER
+    Py_RETURN_NONE;
+#else
+    static const struct {
+        const char *key;
+        const char *sym;
+    } kSyms[] = {
+        {"func_entry", "__tsan_func_entry"},
+        {"func_exit", "__tsan_func_exit"},
+        {"read1", "__tsan_read1"},
+        {"read2", "__tsan_read2"},
+        {"read4", "__tsan_read4"},
+        {"read8", "__tsan_read8"},
+        {"write1", "__tsan_write1"},
+        {"write2", "__tsan_write2"},
+        {"write4", "__tsan_write4"},
+        {"write8", "__tsan_write8"},
+        {"unaligned_read2", "__tsan_unaligned_read2"},
+        {"unaligned_read4", "__tsan_unaligned_read4"},
+        {"unaligned_read8", "__tsan_unaligned_read8"},
+        {"unaligned_write2", "__tsan_unaligned_write2"},
+        {"unaligned_write4", "__tsan_unaligned_write4"},
+        {"unaligned_write8", "__tsan_unaligned_write8"},
+        {"atomic8_load", "__tsan_atomic8_load"},
+        {"atomic16_load", "__tsan_atomic16_load"},
+        {"atomic32_load", "__tsan_atomic32_load"},
+        {"atomic64_load", "__tsan_atomic64_load"},
+        {"atomic8_store", "__tsan_atomic8_store"},
+        {"atomic16_store", "__tsan_atomic16_store"},
+        {"atomic32_store", "__tsan_atomic32_store"},
+        {"atomic64_store", "__tsan_atomic64_store"},
+        {"atomic8_cas_val", "__tsan_atomic8_compare_exchange_val"},
+    };
+    PyObject *dict = PyDict_New();
+    if (dict == nullptr) {
+        return nullptr;
+    }
+    for (const auto &entry : kSyms) {
+        void *addr = dlsym(RTLD_DEFAULT, entry.sym);
+        if (addr == nullptr) {
+            Py_DECREF(dict);
+            PyErr_Format(PyExc_RuntimeError, "TSan runtime symbol not found: %s", entry.sym);
+            return nullptr;
+        }
+        PyObject *v = PyLong_FromUnsignedLongLong(
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(addr)));
+        if (v == nullptr) {
+            Py_DECREF(dict);
+            return nullptr;
+        }
+        int rc = PyDict_SetItemString(dict, entry.key, v);
+        Py_DECREF(v);
+        if (rc < 0) {
+            Py_DECREF(dict);
+            return nullptr;
+        }
+    }
+    return dict;
+#endif
 }
 
 
@@ -976,8 +1056,75 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
 // Every copy of a code object's bytecode: the code object's own (co_code_adaptive), then each thread's (co_tlbc) -
 // as bytes, read while their threads may be specializing them (a reader gets some mix of before and after, which is
 // all the rote engine's snapshot asks: it decides what to compile a fast path for, not what the fast path trusts).
+static void
+paal_copy_opcodes_atomic(PyCodeObject *co, char *dst, const char *src, Py_ssize_t len)
+{
+    // Read only instruction-head opcodes (written atomically via _Py_atomic_compare_exchange_uint8 in
+    // specialize.c / instrumentation.c) and immutable opargs; zero out inline-cache slots (which the owning
+    // thread mutates non-atomically via ADVANCE_ADAPTIVE_COUNTER in thread-local bytecode).
+    const _Py_CODEUNIT *s = reinterpret_cast<const _Py_CODEUNIT *>(src);
+    _Py_CODEUNIT *d = reinterpret_cast<_Py_CODEUNIT *>(dst);
+    for (Py_ssize_t i = 0; i < len; i++) {
+        uint8_t op = _Py_atomic_load_uint8_relaxed(&s[i].op.code);
+        uint8_t base = _Py_GetBaseCodeUnit(co, static_cast<int>(i)).op.code;
+        int caches = _PyOpcode_Caches[base];
+        d[i].op.code = op;
+        d[i].op.arg = s[i].op.arg;
+        for (int j = 1; j <= caches && i + j < len; j++) {
+            d[i + j].cache = 0;
+        }
+        i += caches;
+    }
+}
+
+
+static void
+paal_copy_codeunits_relaxed(char *dst, const char *src, Py_ssize_t nbytes)
+{
+    const uint16_t *s = reinterpret_cast<const uint16_t *>(src);
+    Py_ssize_t nunits = nbytes / static_cast<Py_ssize_t>(sizeof(uint16_t));
+    for (Py_ssize_t i = 0; i < nunits; i++) {
+        uint16_t v = _Py_atomic_load_uint16_relaxed(&s[i]);
+        memcpy(dst + i * static_cast<Py_ssize_t>(sizeof(uint16_t)), &v, sizeof(uint16_t));
+    }
+}
+
+
+static PyObject *
+paal_code_get_code_atomic(PyCodeObject *co)
+{
+    // Matches _PyCode_GetCode without CPython's redundant non-atomic memcpy of
+    // co_code_adaptive before deopt_code() (which races with concurrent specialization
+    // on free-threaded builds). Also avoids populating co->_co_cached on scratch threads.
+    _PyCoCached *cached = static_cast<_PyCoCached *>(_Py_atomic_load_ptr_acquire(&co->_co_cached));
+    if (cached != nullptr) {
+        PyObject *code = static_cast<PyObject *>(_Py_atomic_load_ptr_acquire(&cached->_co_code));
+        if (code != nullptr) {
+            return Py_NewRef(code);
+        }
+    }
+    Py_ssize_t len = Py_SIZE(co);
+    Py_ssize_t nbytes = len * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT));
+    paal::PyRef b = paal::PyRef::steal(PyBytes_FromStringAndSize(nullptr, nbytes));
+    if (!b) {
+        return nullptr;
+    }
+    _Py_CODEUNIT *dst = reinterpret_cast<_Py_CODEUNIT *>(PyBytes_AS_STRING(b.get()));
+    for (Py_ssize_t i = 0; i < len; i++) {
+        _Py_CODEUNIT inst = _Py_GetBaseCodeUnit(co, static_cast<int>(i));
+        int caches = _PyOpcode_Caches[inst.op.code];
+        dst[i] = inst;
+        for (int j = 1; j <= caches && i + j < len; j++) {
+            dst[i + j].cache = 0;
+        }
+        i += caches;
+    }
+    return b.release();
+}
+
+
 PyObject *
-paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg)
+paal_rt_get_code_bytes(PyObject *module, PyObject *arg)
 {
     if (paal_rt_get_state(module) == nullptr) {
         return nullptr;
@@ -986,8 +1133,36 @@ paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "expected a code object");
         return nullptr;
     }
+    return paal_code_get_code_atomic(reinterpret_cast<PyCodeObject *>(arg));
+}
+
+
+PyObject *
+paal_rt_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    if (nargs < 1 || nargs > 2) {
+        PyErr_SetString(PyExc_TypeError, "get_bytecode_copies() takes 1 or 2 arguments");
+        return nullptr;
+    }
+    PyObject *arg = args[0];
+    if (!PyCode_Check(arg)) {
+        PyErr_SetString(PyExc_TypeError, "expected a code object");
+        return nullptr;
+    }
+    bool include_caches = false;
+    if (nargs == 2) {
+        int v = PyObject_IsTrue(args[1]);
+        if (v < 0) {
+            return nullptr;
+        }
+        include_caches = (v != 0);
+    }
     PyCodeObject *co = reinterpret_cast<PyCodeObject *>(arg);
-    Py_ssize_t nbytes = Py_SIZE(co) * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT));
+    Py_ssize_t len = Py_SIZE(co);
+    Py_ssize_t nbytes = len * static_cast<Py_ssize_t>(sizeof(_Py_CODEUNIT));
     paal::PyRef copies = paal::PyRef::steal(PyList_New(0));
     if (!copies) {
         return nullptr;
@@ -1007,10 +1182,12 @@ paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg)
         }
     }
     Py_ssize_t filled = 0;
-    memcpy(
-        PyBytes_AS_STRING(PyList_GET_ITEM(copies.get(), filled++)),
-        co->co_code_adaptive,
-        static_cast<size_t>(nbytes));
+    char *dst0 = PyBytes_AS_STRING(PyList_GET_ITEM(copies.get(), filled++));
+    if (include_caches) {
+        paal_copy_codeunits_relaxed(dst0, co->co_code_adaptive, nbytes);
+    } else {
+        paal_copy_opcodes_atomic(co, dst0, co->co_code_adaptive, len);
+    }
 #ifdef Py_GIL_DISABLED
     // (the array as it is now: replaced, not grown in place - the old one freed only once every thread has passed a
     // quiescent state, which this one does not between here and the last copy)
@@ -1018,7 +1195,12 @@ paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg)
     for (Py_ssize_t i = 1; tlbc != nullptr && i < tlbc->size && filled < n; i++) {
         char *entry = static_cast<char *>(_Py_atomic_load_ptr_acquire(&tlbc->entries[i]));
         if (entry != nullptr) {
-            memcpy(PyBytes_AS_STRING(PyList_GET_ITEM(copies.get(), filled++)), entry, static_cast<size_t>(nbytes));
+            char *dst = PyBytes_AS_STRING(PyList_GET_ITEM(copies.get(), filled++));
+            if (include_caches) {
+                paal_copy_codeunits_relaxed(dst, entry, nbytes);
+            } else {
+                paal_copy_opcodes_atomic(co, dst, entry, len);
+            }
         }
     }
 #endif
@@ -1042,7 +1224,7 @@ paal_rt_get_code_info(PyObject *module, PyObject *arg)
 
     PyCodeObject *code = reinterpret_cast<PyCodeObject *>(arg);
 
-    paal::PyRef bytecode = paal::PyRef::steal(PyCode_GetCode(code));
+    paal::PyRef bytecode = paal::PyRef::steal(paal_code_get_code_atomic(code));
     if (!bytecode) {
         return nullptr;
     }

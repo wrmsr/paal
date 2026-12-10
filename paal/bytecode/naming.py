@@ -1,7 +1,8 @@
 """What a compiled code object is called in a dump, and what is written beside its machine code: for every engine."""
-import dis
 import os.path
 import types
+
+from .codeattrs import code_instructions
 
 
 ##
@@ -29,7 +30,7 @@ def bytecode_notes(code: types.CodeType) -> dict[int, str]:
     """
 
     out: dict[int, str] = {}
-    for ins in dis.get_instructions(code):
+    for ins in code_instructions(code, positions=True):
         line = ins.positions.lineno if ins.positions is not None else None
         arg = ins.argrepr or (str(ins.arg) if ins.arg is not None else '')
         out[ins.offset] = f'{ins.offset} {ins.opname}' + (f' {arg}' if arg else '') + (

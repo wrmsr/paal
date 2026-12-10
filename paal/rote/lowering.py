@@ -280,7 +280,7 @@ class _Lowering:
 
         if any(i.opinfo.name in _CALLS_PYTHON or i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
             self._entry_ivers = self._b.and_(
-                self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L),
+                self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed'),
                 ~_OBJ.eval_events_mask)
 
         if any(i.opinfo.name == 'JUMP_BACKWARD' for i in self._decoded.instrs):
@@ -660,7 +660,7 @@ class _Lowering:
         nxt = self._next_offset.get(instr.offset)
         if nxt is None:
             return
-        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
         slow = self._new_cont(cold=True)
         pending = self._new_cont(cold=True)
         checked = self._new_cont(cold=True)
@@ -1058,19 +1058,21 @@ class _Lowering:
         self._b.jnz(self._b.cmp('ceql', tp, _OBJ.list_type_addr, ty=Ty.W), v_list, v_not_list)
 
         self._b.block(v_list)
-        v_owned = self._b.cmp('ceql', self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L), self._b.tid, ty=Ty.W)
+        v_owned = self._b.cmp(
+            'ceql', self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), self._b.tid, ty=Ty.W)
         v_shared = self._b.and_(
-            self._b.load(self._b.add(it, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+            self._b.load(self._b.add(it, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+            _OBJ.gc_bits_shared, ty=Ty.W)
         v_readable = self._new_cont()
         self._b.jnz(self._b.or_(v_owned, v_shared, ty=Ty.W), v_readable, generic)
         self._b.block(v_readable)
         v_idx = self._b.sar(idx_val, _OBJ.stackref_int_shift)
         v_done = self._new_cont()
         v_in_size = self._new_cont()
-        v_size = self._b.load(self._b.add(it, _OBJ.var_size_offset), ty=Ty.L)
+        v_size = self._b.load(self._b.add(it, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
         self._b.jnz(self._b.cmp('cultl', v_idx, v_size, ty=Ty.W), v_in_size, v_done)
         self._b.block(v_in_size)
-        v_items = self._b.load(self._b.add(it, _OBJ.list_items_offset), ty=Ty.L)
+        v_items = self._b.load(self._b.add(it, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
         v_has_items = self._new_cont()
         self._b.jnz_nonnull(v_items, v_has_items, v_done)
         self._b.block(v_has_items)
@@ -1079,7 +1081,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('cultl', v_idx, v_cap, ty=Ty.W), v_in_cap, v_done)
         self._b.block(v_in_cap)
         v_item_addr = self._b.add(v_items, self._b.mul(v_idx, 8))
-        v_obj = self._b.load(v_item_addr, ty=Ty.L)
+        v_obj = self._b.load(v_item_addr, ty=Ty.L, op='ldarl')
         v_has_obj = self._new_cont()
         self._b.jnz_nonnull(v_obj, v_has_obj, generic)
         self._b.block(v_has_obj)
@@ -1116,13 +1118,13 @@ class _Lowering:
             ok_tid = self._new_cont()
             ok_local = self._new_cont()
             ok_shared = self._new_cont()
-            tid = self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L)
+            tid = self._b.load(self._b.add(it, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
             self._b.jnz(self._b.cmp('ceql', tid, self._b.tid, ty=Ty.W), ok_tid, miss)
             self._b.block(ok_tid)
-            local = self._b.load_u32(self._b.add(it, _OBJ.ob_ref_local_offset))
+            local = self._b.load_u32(self._b.add(it, _OBJ.ob_ref_local_offset), atomic='relaxed')
             self._b.jnz(self._b.cmp('ceql', local, 1, ty=Ty.W), ok_local, miss)
             self._b.block(ok_local)
-            shared = self._b.load(self._b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+            shared = self._b.load(self._b.add(it, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
             self._b.jnz(self._b.cmp('ceql', shared, 0, ty=Ty.W), ok_shared, miss)
             self._b.block(ok_shared)
 
@@ -1136,9 +1138,11 @@ class _Lowering:
         has_seq = self._new_cont()
         self._b.jnz_nonnull(seq, has_seq, generic)
         self._b.block(has_seq)
-        owned = self._b.cmp('ceql', self._b.load(self._b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L), self._b.tid, ty=Ty.W)
+        owned = self._b.cmp(
+            'ceql', self._b.load(self._b.add(seq, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed'), self._b.tid, ty=Ty.W)
         shared_bit = self._b.and_(
-            self._b.load(self._b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub'), _OBJ.gc_bits_shared, ty=Ty.W)
+            self._b.load(self._b.add(seq, _OBJ.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed'),
+            _OBJ.gc_bits_shared, ty=Ty.W)
         readable = self._new_cont()
         self._b.jnz(self._b.or_(owned, shared_bit, ty=Ty.W), readable, generic)
         self._b.block(readable)
@@ -1146,10 +1150,10 @@ class _Lowering:
         idx = self._b.load(index_addr, ty=Ty.L)
         list_done = self._new_cont()
         in_size = self._new_cont()
-        size = self._b.load(self._b.add(seq, _OBJ.var_size_offset), ty=Ty.L)
+        size = self._b.load(self._b.add(seq, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
         self._b.jnz(self._b.cmp('cultl', idx, size, ty=Ty.W), in_size, list_done)
         self._b.block(in_size)
-        items = self._b.load(self._b.add(seq, _OBJ.list_items_offset), ty=Ty.L)
+        items = self._b.load(self._b.add(seq, _OBJ.list_items_offset), ty=Ty.L, op='ldarl')
         has_items = self._new_cont()
         self._b.jnz_nonnull(items, has_items, list_done)
         self._b.block(has_items)
@@ -1158,7 +1162,7 @@ class _Lowering:
         self._b.jnz(self._b.cmp('cultl', idx, cap, ty=Ty.W), in_cap, list_done)
         self._b.block(in_cap)
         item_addr = self._b.add(items, self._b.mul(idx, 8))
-        obj = self._b.load(item_addr, ty=Ty.L)
+        obj = self._b.load(item_addr, ty=Ty.L, op='ldarl')
         has_obj = self._new_cont()
         self._b.jnz_nonnull(obj, has_obj, generic)
         self._b.block(has_obj)
@@ -1397,7 +1401,7 @@ class _Lowering:
     def _lower_periodic_check(self, intr: LeafCall, env: Env, instr: DecodedInstr) -> None:
         countdown = check.not_none(self._periodic_countdown)
         entry = check.not_none(self._entry_ivers)
-        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+        breaker = self._b.load(self._b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
         left = self._b.sub(self._b.load(countdown, ty=Ty.L), 1)
         self._b.store(left, countdown, ty=Ty.L)
         slow = self._new_cont(cold=True)

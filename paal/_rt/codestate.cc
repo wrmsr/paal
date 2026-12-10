@@ -10,6 +10,7 @@
 #include "rt.hh"
 
 #include "internal/pycore_lock.h"
+#include "internal/pycore_runtime_structs.h"
 
 
 static PyThread_type_lock paal_rt_lock = nullptr;
@@ -258,7 +259,8 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
         // A state from a previous install session: an already-compiled (READY) or already-failed result is
         // session-independent and reused as-is (no recompile churn). But a QUEUED state is stale - its request was
         // dropped when the prior session's queue was released - so re-count it. Adopt the current generation either way.
-        uint64_t want_gen = state->generation != 0 ? state->generation : UINT64_MAX;
+        uint64_t state_gen = _Py_atomic_load_uint64_relaxed(&state->generation);
+        uint64_t want_gen = state_gen != 0 ? state_gen : UINT64_MAX;
         uint64_t generation = _Py_atomic_load_uint64_relaxed(&code_state->generation);
         if (generation != want_gen) {
             int status = _Py_atomic_load_int_acquire(&code_state->status);
@@ -340,10 +342,11 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->metadata = nullptr;
     code_state->native_calls = 0;
     code_state->deopts = 0;
-    code_state->generation = state->generation != 0 ? state->generation : UINT64_MAX;
+    uint64_t state_gen = _Py_atomic_load_uint64_relaxed(&state->generation);
+    code_state->generation = state_gen != 0 ? state_gen : UINT64_MAX;
     code_state->tier_up_at = 0;
     code_state->tier_up_queued = 0;
-    code_state->run_under_monitoring = 0;
+    _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, 0);
     code_state->hookless_queued = 0;
     code_state->retired_code_mem = nullptr;
     code_state->retired_code_mem_len = 0;
@@ -895,11 +898,13 @@ paal_rt_compute_st_head(Py_ssize_t worker_count)
         return 0;
     }
     PyInterpreterState *interp = PyInterpreterState_Get();
+    PyMutex_Lock(&interp->runtime->interpreters.mutex);
     Py_ssize_t n = 0;
     PyThreadState *head = interp->threads.head;
     for (PyThreadState *ts = head; ts != nullptr && n <= worker_count + 2; ts = ts->next) {
         n++;
     }
+    PyMutex_Unlock(&interp->runtime->interpreters.mutex);
     return (n == 1 + worker_count) ? reinterpret_cast<uintptr_t>(head) : 0;
 }
 
@@ -930,16 +935,9 @@ paal_rt_set_workers_busy(PyObject *Py_UNUSED(module), PyObject *arg)
         _Py_atomic_store_uintptr_release(&paal_st_head, 0);
         Py_RETURN_NONE;
     }
-    uintptr_t val = _Py_atomic_load_uintptr_acquire(&paal_st_expected_head);
-    if (val == 0) {
-        Py_ssize_t wc = _Py_atomic_load_ssize_relaxed(&paal_st_worker_count);
-        if (wc > 0) {
-            val = paal_rt_compute_st_head(wc);
-            if (val != 0) {
-                _Py_atomic_store_uintptr_release(&paal_st_expected_head, val);
-            }
-        }
-    }
+    Py_ssize_t wc = _Py_atomic_load_ssize_relaxed(&paal_st_worker_count);
+    uintptr_t val = (wc > 0) ? paal_rt_compute_st_head(wc) : 0;
+    _Py_atomic_store_uintptr_release(&paal_st_expected_head, val);
     _Py_atomic_store_uintptr_release(&paal_st_head, val);
     Py_RETURN_NONE;
 }

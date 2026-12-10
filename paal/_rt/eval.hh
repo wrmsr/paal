@@ -68,7 +68,7 @@ __attribute__((noinline)) PyObject *
 paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame, PaalCodeState *entry_code_state);
 
 __attribute__((noinline)) bool
-paal_rt_local_monitors_active(_PyCoMonitoringData *m);
+paal_rt_local_monitors_active(PyCodeObject *code);
 
 __attribute__((noinline)) bool
 paal_rt_global_monitors_clean_slow(PyThreadState *tstate);
@@ -189,8 +189,8 @@ paal_rt_monitoring_active(PyInterpreterState *interp, PyCodeObject *code)
     if ((g[0] | g[1]) != 0) {
         return true;
     }
-    _PyCoMonitoringData *m = code->_co_monitoring;
-    return m != nullptr && paal_rt_local_monitors_active(m);
+    _PyCoMonitoringData *m = static_cast<_PyCoMonitoringData *>(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
+    return m != nullptr && paal_rt_local_monitors_active(code);
 }
 
 
@@ -215,8 +215,8 @@ paal_rt_monitoring_active_tstate(PyThreadState *tstate, PyCodeObject *code)
     if (!paal_rt_global_monitors_clean(tstate)) {
         return true;
     }
-    _PyCoMonitoringData *m = code->_co_monitoring;
-    return m != nullptr && paal_rt_local_monitors_active(m);
+    _PyCoMonitoringData *m = static_cast<_PyCoMonitoringData *>(_Py_atomic_load_ptr_acquire(&code->_co_monitoring));
+    return m != nullptr && paal_rt_local_monitors_active(code);
 }
 
 
@@ -335,7 +335,7 @@ paal_rt_enter_ready(
     PaalJitEntry entry)
 {
     uint64_t at = _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at);
-    if (at != 0 || state->call_stats) {
+    if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
             paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame, true);

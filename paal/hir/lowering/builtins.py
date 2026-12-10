@@ -651,7 +651,7 @@ def _guard_field_is(e: Emitter, op: GuardFieldIs) -> MirValue | None:
     state = check.not_none(op.state)
     obj = e.obj(op.args[0])
     if op.valid_offset:
-        e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+        e.must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
     held = b.load(b.add(obj, op.offset), ty=Ty.L)
     e.must(b.cmp('ceql', held, id(op.obj), ty=Ty.W), state)
     return None
@@ -737,7 +737,7 @@ def _truth(e: Emitter, op: Truth) -> MirValue | None:
         size = _deque_len_call(e, obj)
         return b.cmp('cnel', size, 0, ty=Ty.W)
 
-    return b.cmp('cnel', b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L), 0, ty=Ty.W)
+    return b.cmp('cnel', b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L, atomic='relaxed'), 0, ty=Ty.W)
 
 
 @lowers(Length)
@@ -748,7 +748,7 @@ def _length(e: Emitter, op: Length) -> MirValue | None:
         size = _deque_len_call(e, obj)
 
     elif op.kind is not None:
-        size = b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L)
+        size = b.load(b.add(obj, _SIZES[op.kind]), ty=Ty.L, atomic='relaxed')
 
     else:
         size = check.not_none(b.call(e.helper('paal_fast_len'), [(Ty.L, obj)], ty=Ty.L))
@@ -2078,21 +2078,23 @@ def _emit_array_uncontended(
     """
 
     b = e.b
-    chk_st, chk_uniq, chk_loc, chk_sh = e.cont(), e.cont(), e.cont(), e.cont()
-    mtx = b.load(b.add(arr, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+    chk_st, chk_hd, chk_uniq, chk_loc, chk_sh = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+    mtx = b.load(b.add(arr, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, fail_lbl)
     b.block(chk_st)
+    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
+    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, chk_uniq)
+    b.block(chk_hd)
     hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
-    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
     b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), ok_lbl, chk_uniq)
     b.block(chk_uniq)
-    tid = b.load(b.add(arr, _OBJ.ob_tid_offset), ty=Ty.L)
+    tid = b.load(b.add(arr, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', tid, e.tid, ty=Ty.W), chk_loc, fail_lbl)
     b.block(chk_loc)
-    loc = b.load_u32(b.add(arr, _OBJ.ob_ref_local_offset))
+    loc = b.load_u32(b.add(arr, _OBJ.ob_ref_local_offset), atomic='relaxed')
     b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, fail_lbl)
     b.block(chk_sh)
-    sh = b.load(b.add(arr, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+    sh = b.load(b.add(arr, _OBJ.ob_ref_shared_offset), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), ok_lbl, fail_lbl)
 
 
@@ -3621,15 +3623,17 @@ def _unpack_list(e: Emitter, op: UnpackList) -> MirValue | None:
         return None
 
     miss = e.leave(state)
-    chk_st, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-    mtx = b.load(b.add(lst, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+    chk_st, chk_hd, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+    mtx = b.load(b.add(lst, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub', atomic='relaxed')
     b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
     b.block(chk_st)
+    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
+    b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, slow)
+    b.block(chk_hd)
     hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
-    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
     b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast, slow)
     b.block(fast)
-    sz = b.load(b.add(lst, _OBJ.var_size_offset), ty=Ty.L)
+    sz = b.load(b.add(lst, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
     sz_ok = e.cont()
     b.jnz(b.cmp('ceql', sz, op.size, ty=Ty.W), sz_ok, miss)
     b.block(sz_ok)

@@ -34,7 +34,7 @@ class Executions(Probe[int]):
         # (this thread's add: a count that loses one now and then to another thread's is still the count it is for)
         b = e.b
         w = b.copy(words)
-        b.store(b.add(b.load(w, ty=Ty.L), 1), w, ty=Ty.L)
+        b.store(b.add(b.load(w, ty=Ty.L, atomic='relaxed'), 1), w, ty=Ty.L, atomic='relaxed')
 
     def read(self, words: ta.Sequence[int], look: Lookup) -> int:
         return words[0]

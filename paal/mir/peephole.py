@@ -18,6 +18,7 @@ from .nodes import Load
 from .nodes import Macro
 from .nodes import Phi
 from .nodes import Ret
+from .nodes import RetAddr
 from .nodes import Store
 from .nodes import Temp
 
@@ -83,7 +84,7 @@ def inst_uses(inst: Inst) -> ta.Iterator[Temp]:
     if isinstance(inst, Macro):
         return iter([v for v in inst.args if isinstance(v, Temp)])
 
-    if isinstance(inst, (Alloc, Comment)):
+    if isinstance(inst, (Alloc, Comment, RetAddr)):
         return iter(())
 
     out = []
@@ -159,7 +160,7 @@ def sink_compares(fn: Function) -> int:
                     if isinstance(mv, Temp):
                         uses[mv] = uses.get(mv, 0) + 1
 
-            elif not isinstance(inst, (Alloc, Comment)):
+            elif not isinstance(inst, (Alloc, Comment, RetAddr)):
                 for temp in inst_uses(inst):
                     uses[temp] = uses.get(temp, 0) + 1
 

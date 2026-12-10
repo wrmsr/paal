@@ -41,7 +41,7 @@ def _to_bool_int(s: Site) -> None:
 @uop('_TO_BOOL_LIST')
 def _to_bool_list(s: Site) -> None:
     # (value -- res, v): PyList_GET_SIZE(value_o) != 0
-    size = s.b.load(s.b.add(s.obj(s.peek()), L.var_size_offset), ty=Ty.L)
+    size = s.b.load(s.b.add(s.obj(s.peek()), L.var_size_offset), ty=Ty.L, atomic='relaxed')
     _push_below(s, s.b.cmp('cnel', size, 0, ty=Ty.L))
 
 

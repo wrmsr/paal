@@ -127,6 +127,7 @@ class Ptr:
 class Field:
     offset: int
     mtype: ta.Any
+    atomic: ta.Literal['relaxed', 'acquire', 'release'] | None = None
 
     if ta.TYPE_CHECKING:
         def __get__(self, inst: object, owner: type | None = None) -> ta.Any: ...
@@ -521,6 +522,42 @@ def sr_try_new_compare(src: ta.Any, obj: ta.Any, tid: ta.Any) -> ta.Any:  # prag
 
 def sr_try_new_compare_strong(src: ta.Any, obj: ta.Any, tid: ta.Any) -> ta.Any:  # pragma: no cover
     return 0
+
+
+def atomic_load_u8_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_u32_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_u64_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_i64_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_load_ptr_relaxed(addr: ta.Any, off: ta.Any = 0) -> ta.Any:  # pragma: no cover
+    return 0
+
+
+def atomic_store_u8_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_u32_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_u64_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
+
+
+def atomic_store_ptr_relaxed(addr: ta.Any, off_or_val: ta.Any, val: ta.Any = None) -> None:  # pragma: no cover
+    pass
 
 
 def atomic_load_ptr_acquire(addr: ta.Any) -> ta.Any:  # pragma: no cover

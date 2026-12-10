@@ -688,6 +688,11 @@ class _Arm64Emitfn:
             emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
             return
 
+        if i.op == O.retaddr:
+            check(is_reg(i.to))
+            e.f.write(f'\tldr\t{_rname(i.to.val, KL)}, [x29, #8]\n')
+            return
+
         if i.op in (O.casb, O.xcasb):
             check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg[0]))
             addr = _rname(i.arg[0].val, KL)

@@ -140,18 +140,18 @@ def _remembered(
     if abc_cached and (counter_addr := _rt.abc_counter_addr()):
         words = e.site_words(3, 0)
         at = b.copy(words)
-        tok = b.load(b.copy(counter_addr), ty=Ty.L)
+        tok = b.load(b.copy(counter_addr), ty=Ty.L, op='ldarl')
         tok_ok = e.cont()
         b.jnz(b.cmp('cultl', tok, 1 << 31, ty=Ty.W), tok_ok, asked)
         b.block(tok_ok)
-        version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+        version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
         key = b.or_(b.mul(tok, 1 << 32), version)
         chk_no0, chk_no1, no = e.cont(), e.cont(), e.cont()
-        b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L), key, ty=Ty.W), yes, chk_no0)
+        b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L, atomic='relaxed'), key, ty=Ty.W), yes, chk_no0)
         b.block(chk_no0)
-        b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L), key, ty=Ty.W), no, chk_no1)
+        b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L, atomic='relaxed'), key, ty=Ty.W), no, chk_no1)
         b.block(chk_no1)
-        b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L), key, ty=Ty.W), no, asked)
+        b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L, atomic='relaxed'), key, ty=Ty.W), no, asked)
         b.block(no)
         b.store(0, e.meet_w, ty=Ty.W)
         b.jmp(done)
@@ -188,15 +188,18 @@ def _remembered(
                         b.jnz(b.cmp('ceql', sub_p, 0, ty=Ty.W), sub_ok, asked_cold)
                         b.block(sub_ok)
 
-                version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+                version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
                 ver_ok, ent_ok = e.cont(), e.cont()
                 b.jnz(b.cmp('cnel', version, 0, ty=Ty.W), ver_ok, asked_cold)
                 b.block(ver_ok)
                 idx = b.shr(b.mul(tp, b.copy(_PLAIN_CLASS_HASH_MUL)), _PLAIN_CLASS_SHIFT)
                 ent = b.add(b.copy(_PLAIN_CLASS_CACHE_ADDR), b.shl(idx, 4))
-                b.jnz(b.cmp('ceql', b.load(ent, ty=Ty.L), tp, ty=Ty.W), ent_ok, asked_cold)
+                b.jnz(b.cmp('ceql', b.load(ent, ty=Ty.L, atomic='relaxed'), tp, ty=Ty.W), ent_ok, asked_cold)
                 b.block(ent_ok)
-                b.jnz(b.cmp('ceql', b.load_u32(b.add(ent, 8)), version, ty=Ty.W), no, asked_cold)
+                b.jnz(
+                    b.cmp('ceql', b.load_u32(b.add(ent, 8), atomic='relaxed'), version, ty=Ty.W),
+                    no, asked_cold,
+                )
 
                 b.block(no)
                 b.store(0, e.meet_w, ty=Ty.W)
@@ -216,8 +219,8 @@ def _remembered(
                 c0 = exact_types[0]
                 no = e.cont()
                 asked_cold = e.cont(cold=True)
-                tv = b.load_u32(b.add(tp, _TYPE['version_offset']))
-                cv = b.load_u32(b.add(b.copy(id(c0)), _TYPE['version_offset']))
+                tv = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
+                cv = b.load_u32(b.add(b.copy(id(c0)), _TYPE['version_offset']), atomic='relaxed')
                 tv_ok, cv_ok, chk_no = e.cont(), e.cont(), e.cont()
                 b.jnz(b.cmp('cnel', tv, 0, ty=Ty.W), tv_ok, asked_cold)
                 b.block(tv_ok)
@@ -225,9 +228,15 @@ def _remembered(
                 b.block(cv_ok)
                 key = b.or_(b.shl(tv, 32), cv)
                 off = b.shl(b.shr(b.mul(key, b.copy(_PLAIN_CLASS_HASH_MUL)), _INST_SHIFT), 3)
-                b.jnz(b.cmp('ceql', b.load(b.add(b.copy(_INST_YES_ADDR), off), ty=Ty.L), key, ty=Ty.W), yes, chk_no)
+                b.jnz(
+                    b.cmp('ceql', b.load(b.add(b.copy(_INST_YES_ADDR), off), ty=Ty.L, atomic='relaxed'), key, ty=Ty.W),
+                    yes, chk_no,
+                )
                 b.block(chk_no)
-                b.jnz(b.cmp('ceql', b.load(b.add(b.copy(_INST_NO_ADDR), off), ty=Ty.L), key, ty=Ty.W), no, asked_cold)
+                b.jnz(
+                    b.cmp('ceql', b.load(b.add(b.copy(_INST_NO_ADDR), off), ty=Ty.L, atomic='relaxed'), key, ty=Ty.W),
+                    no, asked_cold,
+                )
 
                 b.block(no)
                 b.store(0, e.meet_w, ty=Ty.W)
@@ -241,27 +250,27 @@ def _remembered(
                     e.helper('paal_isinstance_pair_cache'), [(Ty.L, obj), (Ty.L, cls)], ty=Ty.W))
 
             words = e.site_words(4, _NO_VERSION)
-            version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+            version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
             at = b.copy(words)
             chk_no1, chk_yes_sub, no = e.cont(), e.cont(), e.cont()
-            b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L), version, ty=Ty.W), no, chk_no1)
+            b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), no, chk_no1)
             b.block(chk_no1)
-            b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L), version, ty=Ty.W), no, chk_yes_sub)
+            b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), no, chk_yes_sub)
             b.block(chk_yes_sub)
-            b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L), version, ty=Ty.W), yes, asked)
+            b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), yes, asked)
 
         else:
             words = e.site_words(4, _NO_VERSION)
-            version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+            version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
             at = b.copy(words)
             chk_yes1, chk_no0, chk_no1, no = e.cont(), e.cont(), e.cont(), e.cont()
-            b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L), version, ty=Ty.W), yes, chk_yes1)
+            b.jnz(b.cmp('ceql', b.load(b.add(at, 16), ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), yes, chk_yes1)
             b.block(chk_yes1)
-            b.jnz(b.cmp('ceql', b.load(b.add(at, 24), ty=Ty.L), version, ty=Ty.W), yes, chk_no0)
+            b.jnz(b.cmp('ceql', b.load(b.add(at, 24), ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), yes, chk_no0)
             b.block(chk_no0)
-            b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L), version, ty=Ty.W), no, chk_no1)
+            b.jnz(b.cmp('ceql', b.load(at, ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), no, chk_no1)
             b.block(chk_no1)
-            b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L), version, ty=Ty.W), no, asked)
+            b.jnz(b.cmp('ceql', b.load(b.add(at, 8), ty=Ty.L, atomic='relaxed'), version, ty=Ty.W), no, asked)
 
         b.block(no)
         b.store(0, e.meet_w, ty=Ty.W)
@@ -553,12 +562,12 @@ def _emit_frameless_prefix(
     lay = entry_layout()
     fallback = e.cont(cold=True)
 
-    fast_fn = b.load(b.add(b.copy(state_addr), lay.code_state_fast_frameless_offset), ty=Ty.L)
+    fast_fn = b.load(b.add(b.copy(state_addr), lay.code_state_fast_frameless_offset), ty=Ty.L, op='ldarl')
     has_fast = e.cont()
     b.jnz_nonnull(fast_fn, has_fast, fallback)
     b.block(has_fast)
 
-    brk = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+    brk = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     brk_ok = e.cont()
     b.jnz(b.cmp('ceql', brk, e.entry_breaker, ty=Ty.W), brk_ok, fallback)
     b.block(brk_ok)
@@ -574,7 +583,7 @@ def _emit_frameless_prefix(
         b.jnz(b.cmp('ceql', code, code_addr, ty=Ty.W), code_ok, fallback)
         b.block(code_ok)
 
-    vc = b.load(b.add(func_val, lay.function_vectorcall_offset), ty=Ty.L)
+    vc = b.load(b.add(func_val, lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
     vc_ok, vc_paal = e.cont(), e.cont(cold=True)
     b.jnz(b.cmp('ceql', vc, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_paal)
     b.block(vc_paal, cold=True)
@@ -1463,7 +1472,7 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
             other = miss_len if idx_s == len(_SIZED) - 1 else e.cont()
             b.jnz(b.cmp('ceql', tp, type_addr, ty=Ty.W), hit, other)
             b.block(hit)
-            b.store(b.load(b.add(arg, offset), ty=Ty.L), e.scratch, ty=Ty.L)
+            b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), e.scratch, ty=Ty.L)
             b.jmp(counted)
             if other is not miss_len:
                 b.block(other)
@@ -1507,7 +1516,7 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
             hit, other = e.cont(), e.cont()
             b.jnz(b.cmp('ceql', tp, type_addr, ty=Ty.W), hit, other)
             b.block(hit)
-            b.store(b.load(b.add(arg, offset), ty=Ty.L), e.scratch, ty=Ty.L)
+            b.store(b.load(b.add(arg, offset), ty=Ty.L, atomic='relaxed'), e.scratch, ty=Ty.L)
             b.jmp(counted)
             b.block(other)
 
@@ -1688,7 +1697,7 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
         miss = e.leave(state)
         current, handled, made = e.cont(), e.cont(), e.cont()
         err = e.cont(cold=True)
-        version = b.load_u32(b.add(callee, _TYPE['version_offset']))
+        version = b.load_u32(b.add(callee, _TYPE['version_offset']), atomic='relaxed')
         b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
         b.block(current)
 
@@ -1696,7 +1705,7 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
             its, as_it_was = e.cont(), e.cont()
             b.jnz(b.cmp('ceql', _type(e, callee), ctor.meta_addr, ty=Ty.W), its, miss)
             b.block(its)
-            meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']))
+            meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']), atomic='relaxed')
             b.jnz(b.cmp('ceqw', meta_version, ctor.meta_version, ty=Ty.W), as_it_was, miss)
             b.block(as_it_was)
 
@@ -1748,7 +1757,7 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
     b.block(same)
     b.jnz(b.cmp('ceql', e.val(op.args[1]), b.sr_null(), ty=Ty.W), alone, miss)
     b.block(alone)
-    version = b.load_u32(b.add(callee, _TYPE['version_offset']))
+    version = b.load_u32(b.add(callee, _TYPE['version_offset']), atomic='relaxed')
     b.jnz(b.cmp('ceqw', version, ctor.version, ty=Ty.W), current, miss)
     b.block(current)
     if ctor.meta_addr:
@@ -1757,7 +1766,7 @@ def _call_record(e: Emitter, op: CallRecord) -> MirValue | None:
         its, as_it_was = e.cont(), e.cont()
         b.jnz(b.cmp('ceql', _type(e, callee), ctor.meta_addr, ty=Ty.W), its, miss)
         b.block(its)
-        meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']))
+        meta_version = b.load_u32(b.copy(ctor.meta_addr + _TYPE['version_offset']), atomic='relaxed')
         b.jnz(b.cmp('ceqw', meta_version, ctor.meta_version, ty=Ty.W), as_it_was, miss)
         b.block(as_it_was)
 
@@ -1807,7 +1816,7 @@ def _check_breaker(e: Emitter, op: CheckBreaker) -> MirValue | None:
     # runs here, with the frame in order as it stands after the call, and what it raises is raised at the CALL.
     b = e.b
     state = check.not_none(op.state)
-    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+    breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     cont = e.cont()
     leave = e.leave(state)
     if e.frameless is not None:

@@ -11,8 +11,10 @@
 
 #include "internal/pycore_critical_section.h"  // Py_BEGIN_CRITICAL_SECTION2 (global watch fill)
 #include "internal/pycore_dict.h"              // DK_UNICODE_ENTRIES (global watch fill)
+#include "internal/pycore_interp_structs.h"    // PyInterpreterState::type_watchers, active_func_watchers
 #include "internal/pycore_lazyimportobject.h"  // PyLazyImport_CheckExact
 #include "internal/pycore_lock.h"              // PyMutex_LockFlags
+#include "internal/pycore_pystate.h"           // _PyEval_StopTheWorld, _PyEval_StartTheWorld
 #include "internal/pycore_typeobject.h"        // _PyType_LookupRef
 
 
@@ -149,6 +151,7 @@ static const uint64_t PAAL_GLOBAL_REF_IMMORTAL = 1;  // (== Py_TAG_REFCNT: the w
 static const uint64_t PAAL_GLOBAL_REF_DEFERRED = 3;
 static_assert(PAAL_GLOBAL_REF_IMMORTAL == Py_TAG_REFCNT, "an immortal's cell word is its stackref");
 static int paal_global_watcher_id = -1;
+static int paal_global_watch_init = 0;
 static PaalGlobalWatch *paal_global_watch = nullptr;  // allocated once, never freed (watchers fire to the very end)
 
 
@@ -164,7 +167,7 @@ paal_watched_name_clear(PaalWatchedName &wn)
 static int
 paal_global_watcher(PyDict_WatchEvent event, PyObject *dict, PyObject *key, PyObject *Py_UNUSED(new_value))
 {
-    PaalGlobalWatch *w = paal_global_watch;
+    PaalGlobalWatch *w = static_cast<PaalGlobalWatch *>(_Py_atomic_load_ptr_acquire(&paal_global_watch));
     if (w == nullptr) {
         return 0;
     }
@@ -223,7 +226,7 @@ paal_global_watch_register(PaalGlobalWatch *w, PyObject *dict, PyObject *name, P
 {
     try {
         auto [it, fresh] = w->dicts.try_emplace(dict);
-        if (fresh && PyDict_Watch(paal_global_watcher_id, dict) < 0) {
+        if (fresh && PyDict_Watch(_Py_atomic_load_int_relaxed(&paal_global_watcher_id), dict) < 0) {
             PyErr_Clear();
             w->dicts.erase(it);
             return false;
@@ -254,8 +257,9 @@ paal_global_watch_register(PaalGlobalWatch *w, PyObject *dict, PyObject *name, P
 static void
 paal_global_watch_fill(PyDictObject *globals, PyDictObject *builtins, PyObject *name, PaalGlobalCell *cell)
 {
-    PaalGlobalWatch *w = paal_global_watch;
-    if (w == nullptr || paal_global_watcher_id < 0 || !PyUnicode_CHECK_INTERNED(name) || !_Py_IsImmortal(name)) {
+    PaalGlobalWatch *w = static_cast<PaalGlobalWatch *>(_Py_atomic_load_ptr_acquire(&paal_global_watch));
+    if (w == nullptr || _Py_atomic_load_int_acquire(&paal_global_watcher_id) < 0 ||
+            !PyUnicode_CHECK_INTERNED(name) || !_Py_IsImmortal(name)) {
         return;
     }
     Py_hash_t hash = PyObject_Hash(name);
@@ -338,7 +342,7 @@ paal_global_cells_release(uintptr_t addr, size_t nbytes)
 {
     uint64_t *lo = reinterpret_cast<uint64_t *>(addr);
     uint64_t *hi = reinterpret_cast<uint64_t *>(addr + nbytes);
-    PaalGlobalWatch *w = paal_global_watch;
+    PaalGlobalWatch *w = static_cast<PaalGlobalWatch *>(_Py_atomic_load_ptr_acquire(&paal_global_watch));
     if (w != nullptr) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         for (auto &dict : w->dicts) {
@@ -361,21 +365,26 @@ paal_global_cells_release(uintptr_t addr, size_t nbytes)
 bool
 paal_global_watch_available(void)
 {
+    if (_Py_atomic_load_int_acquire(&paal_global_watch_init) != 0) {
+        return _Py_atomic_load_int_relaxed(&paal_global_watcher_id) >= 0;
+    }
     static PyMutex once;
     PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
-    if (paal_global_watch == nullptr) {
+    if (_Py_atomic_load_int_relaxed(&paal_global_watch_init) == 0) {
         PaalGlobalWatch *w = new (std::nothrow) PaalGlobalWatch();
         if (w != nullptr) {
+            _Py_atomic_store_ptr_release(&paal_global_watch, w);
             int id = PyDict_AddWatcher(paal_global_watcher);
             if (id < 0) {
                 PyErr_Clear();
             }
-            paal_global_watcher_id = id;
-            paal_global_watch = w;
+            _Py_atomic_store_int_release(&paal_global_watcher_id, id);
+            _Py_atomic_store_int_release(&paal_global_watch_init, 1);
         }
     }
     PyMutex_Unlock(&once);
-    return paal_global_watch != nullptr && paal_global_watcher_id >= 0;
+    return _Py_atomic_load_int_acquire(&paal_global_watch_init) != 0 &&
+        _Py_atomic_load_int_relaxed(&paal_global_watcher_id) >= 0;
 }
 
 
@@ -400,15 +409,17 @@ struct PaalFuncWatch {
 };
 
 static int paal_type_watcher_id = -1;
+static int paal_type_watch_init = 0;
 static PaalTypeWatch *paal_type_watch = nullptr;
 static int paal_func_watcher_id = -1;
+static int paal_func_watch_init = 0;
 static PaalFuncWatch *paal_func_watch = nullptr;
 
 
 static int
 paal_type_watcher(PyTypeObject *type)
 {
-    PaalTypeWatch *tw = paal_type_watch;
+    PaalTypeWatch *tw = static_cast<PaalTypeWatch *>(_Py_atomic_load_ptr_acquire(&paal_type_watch));
     if (tw == nullptr) {
         return 0;
     }
@@ -428,21 +439,38 @@ paal_type_watcher(PyTypeObject *type)
 static bool
 paal_type_watch_available(void)
 {
-    static PyMutex once;
-    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
-    if (paal_type_watch == nullptr) {
-        PaalTypeWatch *tw = new (std::nothrow) PaalTypeWatch();
-        if (tw != nullptr) {
-            int id = PyType_AddWatcher(paal_type_watcher);
-            if (id < 0) {
-                PyErr_Clear();
-            }
-            paal_type_watcher_id = id;
-            paal_type_watch = tw;
-        }
+    if (_Py_atomic_load_int_acquire(&paal_type_watch_init) != 0) {
+        return _Py_atomic_load_int_relaxed(&paal_type_watcher_id) >= 0;
     }
-    PyMutex_Unlock(&once);
-    return paal_type_watch != nullptr && paal_type_watcher_id >= 0;
+    PyInterpreterState *interp = PyInterpreterState_Get();
+    PaalTypeWatch *tw = new (std::nothrow) PaalTypeWatch();
+    if (tw == nullptr) {
+        return false;
+    }
+    bool need_delete = false;
+    // PyType_AddWatcher writes interp->type_watchers[] non-atomically without a lock (Objects/typeobject.c); stop
+    // the world for this one-time registration so concurrent PyType_Modified calls never race with it.
+    _PyEval_StopTheWorld(interp);
+    if (_Py_atomic_load_int_relaxed(&paal_type_watch_init) == 0) {
+        _Py_atomic_store_ptr_release(&paal_type_watch, tw);
+        int id = -1;
+        for (int i = 1; i < TYPE_MAX_WATCHERS; i++) {
+            if (interp->type_watchers[i] == nullptr) {
+                id = PyType_AddWatcher(paal_type_watcher);
+                break;
+            }
+        }
+        _Py_atomic_store_int_release(&paal_type_watcher_id, id);
+        _Py_atomic_store_int_release(&paal_type_watch_init, 1);
+    }
+    else {
+        need_delete = true;
+    }
+    _PyEval_StartTheWorld(interp);
+    if (need_delete) {
+        delete tw;
+    }
+    return _Py_atomic_load_int_acquire(&paal_type_watcher_id) >= 0;
 }
 
 
@@ -453,7 +481,7 @@ paal_func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject 
     if (__builtin_expect(event < PyFunction_EVENT_MODIFY_CODE, 1)) {
         return 0;
     }
-    PaalFuncWatch *fw = paal_func_watch;
+    PaalFuncWatch *fw = static_cast<PaalFuncWatch *>(_Py_atomic_load_ptr_acquire(&paal_func_watch));
     if (fw == nullptr || _Py_atomic_load_uintptr_relaxed(&fw->count) == 0) {
         return 0;
     }
@@ -474,22 +502,37 @@ paal_func_watcher(PyFunction_WatchEvent event, PyFunctionObject *func, PyObject 
 static bool
 paal_func_watch_available(void)
 {
-    static PyMutex once;
-    PyMutex_LockFlags(&once, _Py_LOCK_DONT_DETACH);
-    if (paal_func_watch == nullptr) {
-        PaalFuncWatch *fw = new (std::nothrow) PaalFuncWatch();
-        if (fw != nullptr) {
-            fw->count = 0;
-            int id = PyFunction_AddWatcher(paal_func_watcher);
-            if (id < 0) {
-                PyErr_Clear();
-            }
-            paal_func_watcher_id = id;
-            paal_func_watch = fw;
-        }
+    if (_Py_atomic_load_int_acquire(&paal_func_watch_init) != 0) {
+        return _Py_atomic_load_int_relaxed(&paal_func_watcher_id) >= 0;
     }
-    PyMutex_Unlock(&once);
-    return paal_func_watch != nullptr && paal_func_watcher_id >= 0;
+    PyInterpreterState *interp = PyInterpreterState_Get();
+    PaalFuncWatch *fw = new (std::nothrow) PaalFuncWatch();
+    if (fw == nullptr) {
+        return false;
+    }
+    fw->count = 0;
+    bool need_delete = false;
+    // PyFunction_AddWatcher writes interp->func_watchers[] and active_func_watchers non-atomically without a lock
+    // (Objects/funcobject.c); stop the world for this one-time registration so concurrent PyFunction_New/func_dealloc
+    // calls on other threads never race with it.
+    _PyEval_StopTheWorld(interp);
+    if (_Py_atomic_load_int_relaxed(&paal_func_watch_init) == 0) {
+        _Py_atomic_store_ptr_release(&paal_func_watch, fw);
+        int id = -1;
+        if (interp->active_func_watchers != 0xFF) {
+            id = PyFunction_AddWatcher(paal_func_watcher);
+        }
+        _Py_atomic_store_int_release(&paal_func_watcher_id, id);
+        _Py_atomic_store_int_release(&paal_func_watch_init, 1);
+    }
+    else {
+        need_delete = true;
+    }
+    _PyEval_StartTheWorld(interp);
+    if (need_delete) {
+        delete fw;
+    }
+    return _Py_atomic_load_int_acquire(&paal_func_watcher_id) >= 0;
 }
 
 
@@ -527,8 +570,9 @@ paal_deps_release(uintptr_t addr)
         return;
     }
     uint64_t *ref = &b->valid;
-    if (!b->dict_keys.empty() && paal_global_watch != nullptr) {
-        PaalGlobalWatch *w = paal_global_watch;
+    PaalGlobalWatch *gw = static_cast<PaalGlobalWatch *>(_Py_atomic_load_ptr_acquire(&paal_global_watch));
+    if (!b->dict_keys.empty() && gw != nullptr) {
+        PaalGlobalWatch *w = gw;
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         for (const PaalDepDictKey &dk : b->dict_keys) {
             auto dit = w->dicts.find(dk.dict);
@@ -548,8 +592,9 @@ paal_deps_release(uintptr_t addr)
         paal_watch_bloom_rebuild(w);
         PyMutex_Unlock(&w->mutex);
     }
-    if (!b->types.empty() && paal_type_watch != nullptr) {
-        PaalTypeWatch *tw = paal_type_watch;
+    PaalTypeWatch *tw_cur = static_cast<PaalTypeWatch *>(_Py_atomic_load_ptr_acquire(&paal_type_watch));
+    if (!b->types.empty() && tw_cur != nullptr) {
+        PaalTypeWatch *tw = tw_cur;
         PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
         for (PyTypeObject *cls : b->types) {
             auto it = tw->types.find(cls);
@@ -562,8 +607,9 @@ paal_deps_release(uintptr_t addr)
         }
         PyMutex_Unlock(&tw->mutex);
     }
-    if (!b->funcs.empty() && paal_func_watch != nullptr) {
-        PaalFuncWatch *fw = paal_func_watch;
+    PaalFuncWatch *fw_cur = static_cast<PaalFuncWatch *>(_Py_atomic_load_ptr_acquire(&paal_func_watch));
+    if (!b->funcs.empty() && fw_cur != nullptr) {
+        PaalFuncWatch *fw = fw_cur;
         PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
         for (PyFunctionObject *fn : b->funcs) {
             auto it = fw->funcs.find(fn);
@@ -590,7 +636,7 @@ paal_deps_watch_global(uintptr_t addr, PyObject *globals, PyObject *builtins, Py
             !PyUnicode_CheckExact(name) || !PyUnicode_CHECK_INTERNED(name) || !_Py_IsImmortal(name)) {
         return 0;
     }
-    PaalGlobalWatch *w = paal_global_watch;
+    PaalGlobalWatch *w = static_cast<PaalGlobalWatch *>(_Py_atomic_load_ptr_acquire(&paal_global_watch));
     Py_hash_t hash = PyObject_Hash(name);
     bool ok = false;
     bool from_builtins = false;
@@ -642,11 +688,11 @@ paal_deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_versio
     }
     PyTypeObject *cls = reinterpret_cast<PyTypeObject *>(cls_obj);
     // Watch BEFORE locking tw->mutex to match CPython's lock order (PyType_Modified -> types.mutex -> tw->mutex).
-    if (PyType_Watch(paal_type_watcher_id, cls_obj) < 0) {
+    if (PyType_Watch(_Py_atomic_load_int_relaxed(&paal_type_watcher_id), cls_obj) < 0) {
         PyErr_Clear();
         return 0;
     }
-    PaalTypeWatch *tw = paal_type_watch;
+    PaalTypeWatch *tw = static_cast<PaalTypeWatch *>(_Py_atomic_load_ptr_acquire(&paal_type_watch));
     bool ok = false;
     PyMutex_LockFlags(&tw->mutex, _Py_LOCK_DONT_DETACH);
     try {
@@ -688,7 +734,7 @@ paal_deps_watch_func(
     PyFunctionObject *fn = reinterpret_cast<PyFunctionObject *>(func_obj);
     PyObject *want_defs = expected_defaults == Py_None ? nullptr : expected_defaults;
     PyObject *want_kwdefs = expected_kwdefaults == Py_None ? nullptr : expected_kwdefaults;
-    PaalFuncWatch *fw = paal_func_watch;
+    PaalFuncWatch *fw = static_cast<PaalFuncWatch *>(_Py_atomic_load_ptr_acquire(&paal_func_watch));
     bool ok = false;
     PyMutex_LockFlags(&fw->mutex, _Py_LOCK_DONT_DETACH);
     try {
@@ -699,7 +745,7 @@ paal_deps_watch_func(
                 fn->func_defaults == want_defs &&
                 fn->func_kwdefaults == want_kwdefs &&
                 paal_function_is_plain(func_obj) &&
-                (expected_version == 0 || fn->func_version == expected_version)) {
+                (expected_version == 0 || _Py_atomic_load_uint32_relaxed(&fn->func_version) == expected_version)) {
             ok = true;
             if (inserted) {
                 b->funcs.push_back(fn);

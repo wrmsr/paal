@@ -8,6 +8,7 @@ import queue
 import sys
 import threading
 import types
+import typing as ta
 import weakref
 
 import pytest
@@ -497,15 +498,20 @@ def test_arena_hir_jit_inline_bump_splicing_and_exceptions() -> None:
             assert 'AllocInstance ObjNode arena' in rep_h.graph_text, rep_h.graph_text
             assert make_from_holder(holder, 200, tag_obj) == sum(range(200))
 
+        def _expect_raises(exc_cls: type[BaseException], substr: str, fn: ta.Callable[[], object]) -> None:
+            try:
+                fn()
+            except exc_cls as exc:
+                assert substr in str(exc), str(exc)
+            else:
+                raise AssertionError(f'expected {exc_cls.__name__} matching {substr!r}')
+
         # 6. Closed-arena RuntimeError from frameless, spliced-callee, and non-frameless HIR functions!
         closed_a = Arena()
         closed_a.close()
-        with pytest.raises(RuntimeError, match='closed Arena'):
-            make_pods(closed_a, 1)
-        with pytest.raises(RuntimeError, match='closed Arena'):
-            make_bare(closed_a, 1)
-        with pytest.raises(RuntimeError, match='closed Arena'):
-            make_from_holder(_ArenaHolder(closed_a), 1, tag_obj)
+        _expect_raises(RuntimeError, 'closed Arena', lambda: make_pods(closed_a, 1))
+        _expect_raises(RuntimeError, 'closed Arena', lambda: make_bare(closed_a, 1))
+        _expect_raises(RuntimeError, 'closed Arena', lambda: make_from_holder(_ArenaHolder(closed_a), 1, tag_obj))
 
         with Arena() as a:
             hir_drive(make_non_frameless_closed, [(a,)])
@@ -521,8 +527,7 @@ def test_arena_hir_jit_inline_bump_splicing_and_exceptions() -> None:
             hir_drive(make_exploding, [(a, tag_obj, 5)])
             rep_ex = _req(make_exploding)
             assert 'AllocInstance ExplodingArenaNode arena' in rep_ex.graph_text, rep_ex.graph_text
-            with pytest.raises(ValueError, match='arena init boom'):
-                make_exploding(a, tag_obj, -1)
+            _expect_raises(ValueError, 'arena init boom', lambda: make_exploding(a, tag_obj, -1))
             assert make_exploding(a, tag_obj, 7) == 7
 
     # 9. Forced-leave parity & `--hir-refs` refcount verification on arena allocations!

@@ -31,6 +31,9 @@ from ..layouts import PyTupleIter
 from ..layouts import PyUnicode
 from ..layouts import PyVarObj
 from ..types import NULL
+from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
+from ..types import atomic_load_u64_relaxed
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -206,6 +209,22 @@ TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
 INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
 ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+
+
+@mir_inline
+def _st_fast_ts(tstate: ptr) -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+
+
+@mir_inline
+def _breaker_clean(tstate: ptr) -> bool_:
+    return (
+        atomic_load_u64_relaxed(tstate, TSTATE_EVAL_BREAKER_OFF)
+        == atomic_load_u64_relaxed(ptr(CLEAN_IVERS_ADDR), 0)
+    )
+
+
 _BA_LAY = bytearray_layout()
 BA_VALID: int = 1 if _BA_LAY.valid else 0
 BA_SIZE_OFF: int = _BA_LAY.ob_size_offset
@@ -362,14 +381,14 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
         if likely(vc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)):
             code: ptr = fn.func_code
             if likely(PyCode(code).co_argcount == i32(1)):
-                if likely(load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0)):
-                    extra: ptr = load_ptr(code, CODE_EXTRA_OFF)
+                if likely(_breaker_clean(tstate)):
+                    extra: ptr = atomic_load_ptr_acquire(code + CODE_EXTRA_OFF)
                     idx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
                     if likely(extra != NULL and u64(idx) < load_u64(extra, CODE_EXTRA_SIZE_OFF)):
                         cs: ptr = load_ptr(extra, CODE_EXTRA_ENTRIES_OFF + idx * 8)
                         if likely(cs != NULL):
-                            fl: ptr = load_ptr(cs, CODE_STATE_FAST_FRAMELESS_OFF)
-                            if likely(fl != NULL and load_ptr(cs, CODE_STATE_FAST_DIRECT_OFF) != NULL):
+                            fl: ptr = atomic_load_ptr_acquire(cs + CODE_STATE_FAST_FRAMELESS_OFF)
+                            if likely(fl != NULL and atomic_load_ptr_acquire(cs + CODE_STATE_FAST_DIRECT_OFF) != NULL):
                                 res: ptr = call_ptr(fl, ptr, (ptr, tstate), (ptr, func), (u64, tid), (ptr, arg))
                                 if likely(u64(res) > u64(FRAMELESS_RESUME)):
                                     return res
@@ -386,14 +405,17 @@ def _ll_call1_fast(tstate: ptr, func: ptr, tid: u64, arg: ptr) -> ptr:
             if likely(mvc in (DEFAULT_FUNC_VC_ADDR, PAAL_FUNC_VC_ADDR)):
                 mcode: ptr = mfn.func_code
                 if likely(PyCode(mcode).co_argcount == i32(2)):
-                    if likely(load_u64(tstate, TSTATE_EVAL_BREAKER_OFF) == load_u64(ptr(CLEAN_IVERS_ADDR), 0)):
-                        mextra: ptr = load_ptr(mcode, CODE_EXTRA_OFF)
+                    if likely(_breaker_clean(tstate)):
+                        mextra: ptr = atomic_load_ptr_acquire(mcode + CODE_EXTRA_OFF)
                         midx: i64 = load_i64(ptr(CODE_EXTRA_INDEX_ADDR), 0)
                         if likely(mextra != NULL and u64(midx) < load_u64(mextra, CODE_EXTRA_SIZE_OFF)):
                             mcs: ptr = load_ptr(mextra, CODE_EXTRA_ENTRIES_OFF + midx * 8)
                             if likely(mcs != NULL):
-                                mfl: ptr = load_ptr(mcs, CODE_STATE_FAST_FRAMELESS_OFF)
-                                if likely(mfl != NULL and load_ptr(mcs, CODE_STATE_FAST_DIRECT_OFF) != NULL):
+                                mfl: ptr = atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_FRAMELESS_OFF)
+                                if likely(
+                                        mfl != NULL
+                                        and atomic_load_ptr_acquire(mcs + CODE_STATE_FAST_DIRECT_OFF) != NULL,
+                                ):
                                     m_self: ptr = load_ptr(func, METHOD_SELF_OFF)
                                     mres: ptr = call_ptr(
                                         mfl,
@@ -1201,8 +1223,8 @@ def _ll_builtin_minmax(tstate: ptr, iterable: ptr, key: ptr, is_max: bool_) -> p
         if likely(
                 d.ob_tid == tid
                 and d.ma_values == NULL
-                and load_u8(iterable, OB_MUTEX_OFF) == u8(0)
-                and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR),
+                and atomic_load_u8_relaxed(iterable, OB_MUTEX_OFF) == u8(0)
+                and _st_fast_ts(tstate),
         ):
             dk: ptr = d.ma_keys
             kind: u8 = PyDictKeys(dk).dk_kind
@@ -1624,8 +1646,8 @@ def paal_builtin_list_sort(tstate: ptr, lst: ptr, key: ptr, reverse: ptr) -> i32
     l_obj = PyList(lst)
     if unlikely(
             l_obj.ob_tid != tid
-            or load_u8(lst, OB_MUTEX_OFF) != u8(0)
-            or load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) != load_ptr(ST_HEAD_ADDR),
+            or atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) != u8(0)
+            or not _st_fast_ts(tstate),
     ):
         return _ll_list_sort_delegate(lst, key, reverse)
 

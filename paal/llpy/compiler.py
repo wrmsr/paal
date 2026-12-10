@@ -340,6 +340,21 @@ _LOAD_INTRINSICS: dict[str, MType] = {
     'load_sr': MTYPES['sr'],
 }
 
+_ATOMIC_LOAD_RELAXED_INTRINSICS: dict[str, MType] = {
+    'atomic_load_u8_relaxed': MTYPES['u8'],
+    'atomic_load_u32_relaxed': MTYPES['u32'],
+    'atomic_load_u64_relaxed': MTYPES['u64'],
+    'atomic_load_i64_relaxed': MTYPES['i64'],
+    'atomic_load_ptr_relaxed': MTYPES['ptr'],
+}
+
+_ATOMIC_STORE_RELAXED_INTRINSICS: dict[str, MType] = {
+    'atomic_store_u8_relaxed': MTYPES['u8'],
+    'atomic_store_u32_relaxed': MTYPES['u32'],
+    'atomic_store_u64_relaxed': MTYPES['u64'],
+    'atomic_store_ptr_relaxed': MTYPES['ptr'],
+}
+
 _STORE_INTRINSICS: dict[str, MType] = {
     'store_i64': MTYPES['i64'],
     'store_u64': MTYPES['u64'],
@@ -720,7 +735,8 @@ class _Compiler:
                 return Val(Const(tp), _PTR, tp)
 
             addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
-            return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op), fld.mtype)
+            ld_atomic = fld.atomic if fld.atomic in ('relaxed', 'acquire') else None
+            return Val(self.b.load(addr, ty=_ty(fld.mtype), op=fld.mtype.load_op, atomic=ld_atomic), fld.mtype)
 
         if isinstance(node, ast.Subscript):
             ok, obj = self._try_const_obj(node)
@@ -1012,6 +1028,29 @@ class _Compiler:
             addr = self._addr_arg(node.args)
             return Val(self.b.load(addr, ty=_ty(mt), op=mt.load_op), mt)
 
+        if name in _ATOMIC_LOAD_RELAXED_INTRINSICS:
+            mt = _ATOMIC_LOAD_RELAXED_INTRINSICS[name]
+            addr = self._addr_arg(node.args)
+            return Val(self.b.load(addr, ty=_ty(mt), op=mt.load_op, atomic='relaxed'), mt)
+
+        if name in _ATOMIC_STORE_RELAXED_INTRINSICS:
+            mt = _ATOMIC_STORE_RELAXED_INTRINSICS[name]
+            if len(node.args) == 2:
+                addr = self._cast(self._eval(node.args[0]), _PTR).v
+                val = self._cast(self._eval(node.args[1]), mt)
+
+            elif len(node.args) == 3:
+                base = self._cast(self._eval(node.args[0]), _PTR).v
+                off = self._cast(self._eval(node.args[1]), _I64)
+                addr = self._add_off(base, off)
+                val = self._cast(self._eval(node.args[2]), mt)
+
+            else:
+                raise TypeError(f'{name} expects 2 or 3 args')
+
+            self.b.store(val.v, addr, ty=_ty(mt), op=mt.store_op, atomic='relaxed')
+            return Val(Const(0), _VOID)
+
         if name in _STORE_INTRINSICS:
             mt = _STORE_INTRINSICS[name]
             if len(node.args) == 2:
@@ -1190,12 +1229,20 @@ class _Compiler:
             return Val(self.b.casb(addr, int(exp.cval), int(des.cval)), _BOOL)
 
         if name == 'mutex_trylock':
+            if isinstance(node.args[0], ast.BinOp):
+                raise TypeError(
+                    'mutex_trylock takes the PyObject* directly (ob_mutex_offset is added automatically)',
+                )
             mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
             maddr = self.b.add(mobj, moff) if moff else mobj
             return Val(self.b.casb(maddr, 0, 1), _BOOL)
 
         if name == 'mutex_unlock':
+            if isinstance(node.args[0], ast.BinOp):
+                raise TypeError(
+                    'mutex_unlock takes the PyObject* directly (ob_mutex_offset is added automatically)',
+                )
             mobj = self._cast(self._eval(node.args[0]), _PTR).v
             moff = _rt.get_ll_layout()['ob_mutex_offset']
             maddr = self.b.add(mobj, moff) if moff else mobj
@@ -1429,7 +1476,8 @@ class _Compiler:
                 raise TypeError(f'cannot assign directly to ArrayField .{tgt.attr}')
             addr = self.b.add(base.v, fld.offset) if fld.offset else base.v
             v = self._cast(val, fld.mtype)
-            self.b.store(v.v, addr, ty=_ty(fld.mtype), op=fld.mtype.store_op)
+            st_atomic = fld.atomic if fld.atomic in ('relaxed', 'release') else None
+            self.b.store(v.v, addr, ty=_ty(fld.mtype), op=fld.mtype.store_op, atomic=st_atomic)
             return
 
         if isinstance(tgt, ast.Subscript) and isinstance(tgt.value, ast.Attribute):

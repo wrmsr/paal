@@ -28,6 +28,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.decoding import UnsupportedError
 from ...bytecode.decoding import decode
 from .kinds.operand_types import OperandTypes
@@ -81,7 +82,7 @@ _LOOPS: ta.Mapping[str, tuple[type, ...]] = {
 def _forms(code: types.CodeType) -> dict[int, str]:
     """Offset -> the specialized form there, over every copy of the bytecode: where those that have one agree."""
 
-    canonical = code.co_code
+    canonical = code_bytes(code)
     names = opcode.opname
     seen: dict[int, str | None] = {}
     for copy in _rt.get_bytecode_copies(code):

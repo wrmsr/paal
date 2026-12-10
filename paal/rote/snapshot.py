@@ -38,7 +38,7 @@ def take(code: types.CodeType) -> Snapshot:
 
     forms = dsl.forms()
     names = opcode.opname
-    canonical = code.co_code
+    canonical = _rt.get_code_bytes(code)
     seen: dict[int, dict[str, int]] = {}
     for copy in _copies(code):
         if len(copy) != len(canonical):

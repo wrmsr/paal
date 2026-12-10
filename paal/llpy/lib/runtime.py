@@ -32,7 +32,12 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
+from ..types import atomic_load_u64_acquire
+from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_ptr_release
+from ..types import atomic_store_u64_relaxed
+from ..types import atomic_store_u64_release
 from ..types import bool_
 from ..types import call_ptr
 from ..types import cpy
@@ -144,6 +149,14 @@ TSTATE_INTERP_OFF: int = LL['tstate_interp_offset']
 INTERP_THREADS_HEAD_OFF: int = LL['interp_threads_head_offset']
 ST_HEAD_ADDR: int = LL['st_head_addr']
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+
+
+@mir_inline
+def _st_fast_ts(tstate: ptr) -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+
+
 DEFAULT_FUNC_VC_ADDR: int = ENTRY['function_default_vectorcall_addr']
 PAAL_FUNC_VC_ADDR: int = ENTRY['function_paal_vectorcall_addr']
 INTERP_MONITORS_OFF: int = ENTRY['interp_monitors_offset']
@@ -293,7 +306,7 @@ def set_err_repr_wrap(exc_type: ptr, pre_addr: ptr, obj: ptr, suf_addr: ptr) -> 
 
 @mir_inline
 def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
-    cur: u64 = load_u64(word)
+    cur: u64 = atomic_load_u64_relaxed(word)
     if cur == u64(0):
         if a_type != 0:
             note_val: u64 = value
@@ -303,12 +316,12 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                 note_val = u64(ARRAY_TYPE_ADDR)
             rt.paal_feedback_note_type(ptr(note_val))
 
-        store_u64(word, value)
+        atomic_store_u64_relaxed(word, value)
 
     elif cur != value and cur != u64(1):
         if a_type != 0:
             if cur == u64(INT_TYPE_ADDR) and value == u64(PAAL_SEEN_BIG_INT):
-                store_u64(word, u64(PAAL_SEEN_BIG_INT))
+                atomic_store_u64_relaxed(word, u64(PAAL_SEEN_BIG_INT))
                 return
 
             if cur == u64(PAAL_SEEN_BIG_INT) and value == u64(INT_TYPE_ADDR):
@@ -319,7 +332,7 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                     and value in (u64(INT_TYPE_ADDR), u64(FLOAT_TYPE_ADDR), u64(PAAL_SEEN_BIG_INT))
             ):
                 if cur != u64(PAAL_SEEN_NUMBER):
-                    store_u64(word, u64(PAAL_SEEN_NUMBER))
+                    atomic_store_u64_relaxed(word, u64(PAAL_SEEN_NUMBER))
                 return
 
             if (
@@ -328,10 +341,10 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                     and value in (u64(ARRAY_TYPE_ADDR), u64(PAAL_SEEN_ARRAY_INT), u64(PAAL_SEEN_ARRAY_DBL))
             ):
                 if cur != u64(ARRAY_TYPE_ADDR):
-                    store_u64(word, u64(ARRAY_TYPE_ADDR))
+                    atomic_store_u64_relaxed(word, u64(ARRAY_TYPE_ADDR))
                 return
 
-        store_u64(word, u64(1))
+        atomic_store_u64_relaxed(word, u64(1))
 
 
 ##
@@ -519,8 +532,8 @@ def paal_load_global(tstate: ptr, frame: ptr, oparg: u32) -> u64:
     globs: ptr = f.f_globals
     if (
             (PyObj(globs).ob_type == DICT_TYPE_ADDR or PyObj(globs).ob_type == FROZENDICT_TYPE_ADDR)
-            and load_u8(globs, OB_MUTEX_OFF) == u8(0)
-            and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            and atomic_load_u8_relaxed(globs, OB_MUTEX_OFF) == u8(0)
+            and _st_fast_ts(tstate)
     ):
         gd = PyDict(globs)
         if gd.ma_values == NULL:
@@ -749,7 +762,7 @@ def paal_get_iter(iterable_sr: sr, idx_out: ptr, oparg: i32) -> sr:
 def paal_get_awaitable(iterable: ptr, oparg: i32) -> ptr:
     if PyObj(iterable).ob_type == ptr(CORO_TYPE_ADDR):
         # A freshly created coroutine (`FRAME_CREATED`) cannot already be awaited (`_PyGen_yf == NULL`).
-        if load_u8(iterable, GEN_FRAME_STATE_OFF) == u8(FRAME_CREATED):
+        if atomic_load_u8_relaxed(iterable, GEN_FRAME_STATE_OFF) == u8(FRAME_CREATED):
             cpy.Py_IncRef(iterable)
             return iterable
 
@@ -964,7 +977,7 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
             tp = u64(PAAL_SEEN_ARRAY_DBL)
         elif tc in (CH_i, CH_q, CH_l, CH_I, CH_B):
             tp = u64(PAAL_SEEN_ARRAY_INT)
-    cur: u64 = load_u64(word)
+    cur: u64 = atomic_load_u64_relaxed(word)
     if cur == tp or cur == u64(1):
         return
     profile_seen_inline(word, tp, 1)
@@ -974,48 +987,48 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
 def paal_profile_seen_six(words: ptr, value: u64) -> None:
     i: i64 = 0
     while i < 6:
-        cur: u64 = load_u64(words, i * 8)
+        cur: u64 = atomic_load_u64_relaxed(words, i * 8)
         if cur == value:
             return
 
         if cur == u64(0):
             rt.paal_feedback_note_type(ptr(value))
-            store_u64(words, i * 8, value)
+            atomic_store_u64_relaxed(words, i * 8, value)
             return
 
         if cur == u64(1):
             return
         i += 1
 
-    store_u64(words, 40, u64(1))
+    atomic_store_u64_relaxed(words, 40, u64(1))
 
 
 @mir_inline
 def _profile_callee_poly_record(words: ptr, entry: u64, note: bool_) -> None:
-    if load_u64(words, 48) == u64(1):
+    if atomic_load_u64_relaxed(words, 48) == u64(1):
         return
 
     if entry <= u64(1):
-        store_u64(words, 48, u64(1))
+        atomic_store_u64_relaxed(words, 48, u64(1))
         return
 
     i: i64 = 0
     while i < 4:
-        cur_p: u64 = load_u64(words, 24 + i * 8)
+        cur_p: u64 = atomic_load_u64_relaxed(words, 24 + i * 8)
         if cur_p == entry:
             return
 
         if cur_p == u64(0):
             if note:
                 rt.paal_feedback_note_type(ptr(entry & ~u64(2)))
-            store_u64(words, 24 + i * 8, entry)
+            atomic_store_u64_relaxed(words, 24 + i * 8, entry)
             return
 
         if cur_p == u64(1):
             return
         i += 1
 
-    store_u64(words, 48, u64(1))
+    atomic_store_u64_relaxed(words, 48, u64(1))
 
 
 @mir_inline
@@ -1037,8 +1050,8 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
             while ci < nc:
                 if PyTuple(consts).ob_item[ci] == fn_code:
                     is_local = 1
-                    if load_u64(words, 8) == u64(0):
-                        store_u64(words, 8, u64(1))
+                    if atomic_load_u64_relaxed(words, 8) == u64(0):
+                        atomic_store_u64_relaxed(words, 8, u64(1))
                     break
 
                 ci += 1
@@ -1067,10 +1080,10 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
         if tp == WRAPPER_DESCR_TYPE_ADDR and load_ptr(callable_obj, WRAPPER_DESCR_OWNER_OFF) == BASEOBJECT_TYPE_ADDR:
             func_val = u64(callable_obj)
 
-    cur: u64 = load_u64(words, 0)
+    cur: u64 = atomic_load_u64_relaxed(words, 0)
     if cur == value:
         if func_val != u64(0):
-            cur_fn: u64 = load_u64(words, 8)
+            cur_fn: u64 = atomic_load_u64_relaxed(words, 8)
             if cur_fn != func_val and cur_fn != u64(1):
                 profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
 
@@ -1081,14 +1094,14 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
         return
 
     if cur != u64(0):
-        prev_fn: u64 = load_u64(words, 8)
+        prev_fn: u64 = atomic_load_u64_relaxed(words, 8)
         prev_kind: u64 = cur & u64(6)
         if prev_fn > u64(1) and (prev_kind == u64(0) or prev_kind == u64(2)):
             # `prev_fn` was already passed to `paal_feedback_note_type` when stored in `words[8]` and may since have
             # been freed; never dereference or re-register it here.
             _profile_callee_poly_record(words, prev_fn | prev_kind, False)
         else:
-            store_u64(words, 48, u64(1))
+            atomic_store_u64_relaxed(words, 48, u64(1))
 
         profile_seen_inline(words, value, a_type)
         _profile_callee_poly_record(words, poly_entry, True)
@@ -1096,7 +1109,7 @@ def _profile_callee_inline(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
 
     profile_seen_inline(words, value, a_type)
     if func_val != u64(0):
-        cur_fn2: u64 = load_u64(words, 8)
+        cur_fn2: u64 = atomic_load_u64_relaxed(words, 8)
         if cur_fn2 != func_val and cur_fn2 != u64(1):
             profile_seen_inline(words + 8, func_val, 0 if tp == WRAPPER_DESCR_TYPE_ADDR else 1)
 
@@ -1115,7 +1128,7 @@ def paal_profile_callee_ex(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
 def paal_profile_callee_arg0(words: ptr, callable_obj: ptr, arg0: ptr, caller_code: ptr) -> None:
     _profile_callee_inline(words, callable_obj, caller_code)
     tp0: u64 = u64(PyObj(arg0).ob_type)
-    cur0: u64 = load_u64(words, 16)
+    cur0: u64 = atomic_load_u64_relaxed(words, 16)
     if cur0 != tp0 and cur0 != u64(1):
         profile_seen_inline(words + 16, tp0, 1)
 
@@ -1130,35 +1143,35 @@ def paal_profile_owner(words: ptr, owner: ptr) -> None:
     )
     i: i64 = 0
     while i < 6:
-        cur: u64 = load_u64(words, i * 8)
+        cur: u64 = atomic_load_u64_relaxed(words, i * 8)
         if cur == seen:
             return
 
         if cur == u64(0):
             rt.paal_feedback_note_type(ptr(seen))
-            store_u64(words, i * 8, seen)
+            atomic_store_u64_relaxed(words, i * 8, seen)
             return
 
         if cur == u64(1):
             return
         i += 1
 
-    store_u64(words, 40, u64(1))
+    atomic_store_u64_relaxed(words, 40, u64(1))
 
 
 @mir_fn
 def paal_profile_branch(words: ptr, val: ptr) -> None:
     if val == NONE_ADDR:
-        store_u64(words, 0, load_u64(words, 0) + u64(1))
+        atomic_store_u64_relaxed(words, 0, atomic_load_u64_relaxed(words, 0) + u64(1))
 
     elif val == FALSE_ADDR:
-        store_u64(words, 8, load_u64(words, 8) + u64(1))
+        atomic_store_u64_relaxed(words, 8, atomic_load_u64_relaxed(words, 8) + u64(1))
 
     elif val == TRUE_ADDR:
-        store_u64(words, 16, load_u64(words, 16) + u64(1))
+        atomic_store_u64_relaxed(words, 16, atomic_load_u64_relaxed(words, 16) + u64(1))
 
     else:
-        store_u64(words, 24, load_u64(words, 24) + u64(1))
+        atomic_store_u64_relaxed(words, 24, atomic_load_u64_relaxed(words, 24) + u64(1))
 
 
 ##
@@ -1196,7 +1209,7 @@ def _code_monitored(tstate: ptr, code: ptr) -> bool_:
     g1: u64 = load_u64(interp, INTERP_MONITORS_OFF + 8)
     if unlikely((g0 | g1) != u64(0)):
         return True
-    mon: ptr = load_ptr(code, CODE_MONITORING_OFF)
+    mon: ptr = atomic_load_ptr_acquire(code + CODE_MONITORING_OFF)
     if unlikely(mon != NULL):
         tools: ptr = mon + MONITORING_LOCAL_TOOLS_OFF
         if (load_u64(tools, 0) | load_u64(tools, 8)) != u64(0):
@@ -1272,8 +1285,8 @@ def paal_new_tuple_record(
     if (
             d.ob_tid == tid
             and (d.ob_gc_bits & u8(GC_BITS_SHARED)) == u8(0)
-            and load_u8(ns, OB_MUTEX_OFF) == u8(0)
-            and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+            and atomic_load_u8_relaxed(ns, OB_MUTEX_OFF) == u8(0)
+            and _st_fast_ts(tstate)
     ):
         keys0: ptr = d.ma_keys
         if PyDictKeys(keys0).dk_kind == u8(DICT_KEYS_UNICODE):
@@ -1298,8 +1311,8 @@ def paal_new_tuple_record(
     else:
         keys_s: ptr = atomic_load_ptr_acquire(ns + DICT_KEYS_OFF)
         ver: u64 = u64(PyDictKeys(keys_s).dk_version)
-        guard: u64 = load_u64(cell, 0)
-        entry: u64 = load_u64(cell, 8)
+        guard: u64 = atomic_load_u64_acquire(cell)
+        entry: u64 = atomic_load_u64_relaxed(cell, 8)
         if (
                 guard != u64(0)
                 and (guard >> u64(32)) == ver
@@ -1329,8 +1342,8 @@ def paal_new_tuple_record(
                                 ek_l != NULL and cpy.PyUnicode_Equal(ek_l, STR_TUPLE_NEW_ADDR) != 0
                         ):
                             voff: u64 = u64((ep_l + DICT_UNICODE_ENTRY_VAL_OFF) - keys_l)
-                            store_u64(cell, 8, (ver_l << u64(32)) | voff)
-                            store_u64(cell, 0, ver_l << u64(32))
+                            atomic_store_u64_relaxed(cell, 8, (ver_l << u64(32)) | voff)
+                            atomic_store_u64_release(cell, ver_l << u64(32))
                             break
 
                         k += 1

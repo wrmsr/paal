@@ -11,6 +11,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import code_freevars
 from ...bytecode.codeattrs import code_varnames
 from ...bytecode.codeattrs import has_cellvars
@@ -250,12 +251,13 @@ class Inliner:
     def _is_plain_coro(code: types.CodeType) -> bool:
         """Whether `code` is a plain `CO_COROUTINE` starting with `RETURN_GENERATOR; POP_TOP` (no cellvars)."""
 
+        cb = code_bytes(code)
         return (
             (code.co_flags & _CO_NOT_PLAIN) == _CO_COROUTINE and
             not has_cellvars(code) and
-            len(code.co_code) >= 4 and
-            code.co_code[0] == _RETURN_GENERATOR and
-            code.co_code[2] == _POP_TOP
+            len(cb) >= 4 and
+            cb[0] == _RETURN_GENERATOR and
+            cb[2] == _POP_TOP
         )
 
     def _splice_profiled_call(

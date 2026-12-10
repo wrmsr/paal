@@ -16,6 +16,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.codeattrs import has_freevars
 from ...bytecode.decoding import DecodedInstr
@@ -281,12 +282,13 @@ _PLAIN_GEN_WANT = 0x21   # CO_OPTIMIZED | CO_GENERATOR
 
 def _is_plain_gen1(fn: types.FunctionType) -> bool:
     code = fn.__code__
+    cb = code_bytes(code)
     return (
         (code.co_flags & _PLAIN_GEN_MASK) == _PLAIN_GEN_WANT and
         code.co_argcount == 1 and code.co_kwonlyargcount == 0 and
         not has_freevars(code) and not has_cellvars(code) and
         fn.__defaults__ is None and fn.__kwdefaults__ is None and
-        bool(code.co_code) and code.co_code[0] == _RETURN_GENERATOR
+        bool(cb) and cb[0] == _RETURN_GENERATOR
     )
 
 

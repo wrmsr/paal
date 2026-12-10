@@ -97,7 +97,7 @@ paal_raw_words_write_u64(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     if (val == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
         return nullptr;
     }
-    self->buf[idx] = static_cast<uint64_t>(val);
+    __atomic_store_n(&self->buf[idx], static_cast<uint64_t>(val), __ATOMIC_RELAXED);
     Py_RETURN_NONE;
 }
 
@@ -114,7 +114,40 @@ paal_raw_words_read_u64(PyObject *obj, PyObject *arg)
         PyErr_SetString(PyExc_IndexError, "RawWords index out of range");
         return nullptr;
     }
-    return PyLong_FromUnsignedLongLong(self->buf[idx]);
+    return PyLong_FromUnsignedLongLong(__atomic_load_n(&self->buf[idx], __ATOMIC_RELAXED));
+}
+
+
+PyObject *
+paal_rt_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
+    if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        return nullptr;
+    }
+    auto *p = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(addr));
+    return PyLong_FromUnsignedLongLong(__atomic_load_n(p, __ATOMIC_RELAXED));
+}
+
+
+PyObject *
+paal_rt_atomic_write_u64(PyObject *Py_UNUSED(module), PyObject *const *args, Py_ssize_t nargs)
+{
+    if (nargs != 2) {
+        PyErr_SetString(PyExc_TypeError, "atomic_write_u64() takes exactly 2 arguments (addr, value)");
+        return nullptr;
+    }
+    unsigned long long addr = PyLong_AsUnsignedLongLong(args[0]);
+    if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        return nullptr;
+    }
+    unsigned long long val = PyLong_AsUnsignedLongLongMask(args[1]);
+    if (val == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        return nullptr;
+    }
+    auto *p = reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(addr));
+    __atomic_store_n(p, static_cast<uint64_t>(val), __ATOMIC_RELAXED);
+    Py_RETURN_NONE;
 }
 
 

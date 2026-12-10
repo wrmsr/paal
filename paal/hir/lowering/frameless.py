@@ -31,6 +31,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.codeattrs import has_freevars
 from ...cpy.layout import object_layout
@@ -677,7 +678,8 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
         return None
     if not (0 <= code.co_argcount <= FRAMELESS_MAX_ARGS):
         return None
-    if len(code.co_code) < 4 or code.co_code[0] != _OP_RETURN_GENERATOR or code.co_code[2] != _OP_POP_TOP:
+    cb = code_bytes(code)
+    if len(cb) < 4 or cb[0] != _OP_RETURN_GENERATOR or cb[2] != _OP_POP_TOP:
         return None
     root_term = graph.entry.term
     if not isinstance(root_term, Dispatch):
@@ -867,7 +869,7 @@ class FramelessHelper:
         b.block(d_ok)
 
         # 3. Local code monitoring inactive
-        mon = b.load(b.copy(id(lo.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+        mon = b.load(b.copy(id(lo.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
         mon_ok, has_mon = lo.cont(), lo.cont(cold=True)
         b.jnz(b.cmp('ceql', mon, 0, ty=Ty.W), mon_ok, has_mon)
         b.block(has_mon, cold=True)

@@ -468,7 +468,7 @@ class Lowerer(Emitter):
                 # A word that did not fill - dicts the watcher does not take, a name it cannot key on - or that
                 # holds something else already (the program rebound the name since the graph was made) would be a
                 # guard that never passes: every call a way out to the interpreter. Such code is not made.
-                word = ctypes.c_uint64.from_address(cell + _WATCHED_WORD).value
+                word = _rt.atomic_read_u64(cell + _WATCHED_WORD)
                 if (word & ~3 != id(guard.obj)) if isinstance(guard, GuardGlobal) else not word:
                     raise HirUnsupportedError(
                         'global', f'{guard.global_name}, read through a watched cell, cannot be watched',
@@ -1094,7 +1094,7 @@ class Lowerer(Emitter):
 
     def _deps_ok(self) -> MirValue:
         b = self._b
-        return b.cmp('cnel', b.load(b.copy(self.deps.addr), ty=Ty.L), 0, ty=Ty.W)
+        return b.cmp('cnel', b.load(b.copy(self.deps.addr), ty=Ty.L, op='ldarl'), 0, ty=Ty.W)
 
     def emit_deps_cold_check(self, hand_over: str) -> None:
         if not self._cur_cold_deps:
@@ -2584,7 +2584,7 @@ class Lowerer(Emitter):
                 self._must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)
             else:
                 # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
-                version = b.load_u32(b.add(tp, _TYPE['version_offset']))
+                version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
                 self._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)
 
         elif isinstance(op, GuardUnshadowed):
@@ -2593,7 +2593,7 @@ class Lowerer(Emitter):
             # probing the materialized managed dict for `op.attr` instead of deopting.
             state = check.not_none(op.state)
             obj = self._obj(op.args[0])
-            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub')
+            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
             if op.managed_dict and op.attr:
                 inline_ok, slow_dict, done = self._cont(), self._cont(cold=True), self._cont()
                 b.jnz(valid, inline_ok, slow_dict)
@@ -2607,14 +2607,14 @@ class Lowerer(Emitter):
                 b.jmp(done)
                 b.block(inline_ok)
                 keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
                 self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
                 b.jmp(done)
                 b.block(done)
             else:
                 self._must(valid, state)
                 keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
                 self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
 
         elif isinstance(op, LoadField):
@@ -2630,7 +2630,7 @@ class Lowerer(Emitter):
                 return
             # the cell's watched word is the name's value with its kind in the two low bits (docs/55), or nothing
             cell = self._body_cell[op]
-            word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
+            word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
             same = self._cont()
             miss = self._leave(
                 check.not_none(op.state), _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
@@ -2650,7 +2650,7 @@ class Lowerer(Emitter):
                 # (PyFunction_SetVectorcall does not fire PyFunction_AddWatcher) and local monitoring on op.code
                 # (both deduplicated per distinct function across non-clobbering spans).
                 lay = entry_layout()
-                vectorcall = b.load(b.copy(id(op.func) + lay.function_vectorcall_offset), ty=Ty.L)
+                vectorcall = b.load(b.copy(id(op.func) + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
                 if op.own:
                     vc_ok, vc_ours = self._cont(), self._cont(cold=True)
                     b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_ours)
@@ -2661,7 +2661,7 @@ class Lowerer(Emitter):
                 else:
                     self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
 
-                monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+                monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
                 watched_lbl = self._cont(cold=True)
                 quiet = self._cont()
                 b.jnz_nonnull(monitoring, watched_lbl, quiet)
@@ -2691,7 +2691,7 @@ class Lowerer(Emitter):
                 self._must(b.cmp(
                     'ceql', b.load(b.copy(func_at + _OBJ.function_kwdefaults_offset), ty=Ty.L),
                     id(op.kwdefaults) if op.kwdefaults is not None else 0, ty=Ty.W), state)
-                vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L)
+                vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
                 ours, made_with = self._cont(), self._cont()
                 b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
                 b.block(made_with)
@@ -2702,7 +2702,7 @@ class Lowerer(Emitter):
             # ... and nothing is monitoring the function's code itself (sys.monitoring.set_local_events): a body
             # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code
             # is the function's: just asked. Eleven bytes of tools by event, read as two words.)
-            monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L)
+            monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
             watched = self._cont(cold=True)
             quiet = self._cont()
             b.jnz_nonnull(monitoring, watched, quiet)
@@ -2743,7 +2743,7 @@ class Lowerer(Emitter):
 
         elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
             if isinstance(op, VirtualSeqIter) and op.sliced:
-                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L)
+                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
 
                 # Clamp start/stop using exact Python slice semantics into [0, sz], storing lo/hi in promotable allocas.
                 if op.none_mask & 1:
@@ -2793,7 +2793,7 @@ class Lowerer(Emitter):
                     b.block(e_done)
 
             elif isinstance(op, VirtualSeqIter) and op.reverse:
-                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L)
+                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
                 b.store(b.sub(sz, 1), self._viter_idx[op], ty=Ty.L)
 
             else:
@@ -2860,7 +2860,7 @@ class Lowerer(Emitter):
             slow_dict = self._cont(cold=True)
             absent_lbl = self._cont(cold=True) if op.landing is not None else ''
             empty_lbl = self._cont(cold=True) if op.cold_attr else ''
-            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub')
+            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
             b.jnz(valid, inline_ok, slow_dict)
             b.block(slow_dict, cold=True)
             fb_arg: MirValue = b.copy(id(op.default)) if op.has_default else MirConst(0)
@@ -2890,7 +2890,7 @@ class Lowerer(Emitter):
             b.block(inline_ok)
             if op.keys_version and op.cls is not None:
                 keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset))
+                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
                 self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
                 b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
                 b.jmp(done)
@@ -2898,7 +2898,7 @@ class Lowerer(Emitter):
                 return b.load(home, ty=Ty.L)
 
         elif op.valid_offset:
-            self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub'), state)
+            self._must(b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed'), state)
             absent_lbl = self._cont(cold=True) if op.landing is not None else ''
             empty_lbl = self._cont(cold=True) if op.cold_attr else ''
 
@@ -2907,7 +2907,7 @@ class Lowerer(Emitter):
             empty_lbl = self._cont(cold=True) if op.cold_attr else ''
 
         slot = b.add(obj, op.offset)
-        value = b.load(slot, ty=Ty.L)
+        value = b.load(slot, ty=Ty.L, op='ldarl')
         if op.landing is not None:
             # the slot empty, under a handler whose body is all an absent attribute comes to: gone on with there
             there = self._cont()
@@ -2959,7 +2959,7 @@ class Lowerer(Emitter):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, left, chk_brk)
             b.block(chk_brk, cold=True)
-            breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L)
+            breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
             b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
             b.block(left, cold=True)
             self.materialize_viter_slots(state)
@@ -3112,7 +3112,7 @@ class Lowerer(Emitter):
         empty = self._cont(cold=True) if (state.callee is None and self._fl is None) else miss
         b.jmp(read)
         b.block(read)
-        word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L)
+        word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
         b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), filled, empty)
         if state.callee is None and self._fl is None:
             # The word empty: the name was rebound since it filled (a global the program keeps assigning empties it each
@@ -3127,7 +3127,7 @@ class Lowerer(Emitter):
                 ty=None)
             for form in made:
                 b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
-            b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L), 0, ty=Ty.W), read, miss)
+            b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl'), 0, ty=Ty.W), read, miss)
 
         b.block(filled)
         kind = b.and_(word, 3)
@@ -3649,7 +3649,8 @@ class Lowerer(Emitter):
         # the breaker word's version as the code is entered: what the checks after calls and on back-edges compare
         # the word with (one compare for "something is pending, or the code is watched now")
         self._entry_ivers = b.and_(
-            b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L), ~_OBJ.eval_events_mask)
+            b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed'),
+            ~_OBJ.eval_events_mask)
         # the count of trips round a loop to the next full periodic check (ops.BackEdge)
         self._trips: Temp | None = None
         if any(isinstance(op, BackEdge) for blk in order for op in blk.ops):

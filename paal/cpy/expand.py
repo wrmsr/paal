@@ -240,13 +240,27 @@ class Expander:
         self.emit(self._arena.alloc(Cmp, d, ty, op, self._v(a), self._v(b)))
         return d
 
-    def load(self, addr: Value, ty: Ty = Ty.L, op: str | None = None) -> Temp:
+    def load(
+            self,
+            addr: Value,
+            ty: Ty = Ty.L,
+            op: str | None = None,
+            *,
+            atomic: ta.Literal['relaxed', 'acquire'] | None = None,
+    ) -> Temp:
         d = self.tmp()
-        self.emit(self._arena.alloc(Load, d, ty, addr, op))
+        self.emit(self._arena.alloc(Load, d, ty, addr, op, atomic))
         return d
 
-    def store(self, val: Value | int, addr: Value, ty: Ty = Ty.L) -> None:
-        self.emit(self._arena.alloc(Store, ty, self._v(val), addr))
+    def store(
+            self,
+            val: Value | int,
+            addr: Value,
+            ty: Ty = Ty.L,
+            *,
+            atomic: ta.Literal['relaxed', 'release'] | None = None,
+    ) -> None:
+        self.emit(self._arena.alloc(Store, ty, self._v(val), addr, None, atomic))
 
     def copy(self, dst: Temp, src: Value) -> None:
         self.emit(self._arena.alloc(Copy, dst, Ty.L, src))
@@ -355,7 +369,7 @@ class Expander:
         lay = self.lay
         hot = self.cur.cold
         mine, fast, other, cont = self.label(), self.label(), self.label(), self.label()
-        owner = self.load(self.addr(obj, lay.ob_tid_offset))
+        owner = self.load(self.addr(obj, lay.ob_tid_offset), atomic='relaxed')
         self.jnz(self.cmp('ceql', owner, tid), mine, other)
         self.open(mine, cold=hot)
         if closing:
@@ -421,7 +435,7 @@ class Expander:
         mortal, mine, fast_label, slow_label, cont = (self.label() for _ in range(5))
         self.jnz(self.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
         self.open(mortal, cold=hot)
-        owner = self.load(self.addr(obj, lay.ob_tid_offset))
+        owner = self.load(self.addr(obj, lay.ob_tid_offset), atomic='relaxed')
         self.jnz(self.cmp('cnel', owner, tid), slow_label, mine if closing else fast_label)
         if closing:
             self.open(mine, cold=hot)
@@ -439,10 +453,10 @@ class Expander:
             self.call('Py_IncRef', [obj])
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
-        local = self.load(local_addr, Ty.W, 'loaduw')
+        local = self.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
         self.count_inline(
             obj, tid, local, closing=False,
-            fast=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W),
+            fast=lambda: self.store(self.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed'),
             # another thread's: the shared add
             slow=lambda: self.call('Py_IncRef', [obj]),
         )
@@ -452,11 +466,11 @@ class Expander:
             self.call('Py_DecRef', [obj])
             return
         local_addr = self.addr(obj, self.lay.ob_ref_local_offset)
-        local = self.load(local_addr, Ty.W, 'loaduw')
+        local = self.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
         tstate = self._tstate_param
         self.count_inline(
             obj, tid, local, closing=True,
-            fast=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W),
+            fast=lambda: self.store(self.bin(Sub, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed'),
             # another thread's (the shared decrement), or the last local reference (the merge, which may deallocate -
             # fast-paths float/int freelist recycling via `tstate->freelists` without __tls_get_addr)
             slow=(
@@ -611,7 +625,7 @@ def _sr_new(e: Expander, m: Macro) -> None:
     lay = e.lay
     if lay.stackref_tag_refcnt != 1:  # pragma: no cover - a layout change on a pin bump
         raise RuntimeError('SrNew expansion assumes Py_TAG_REFCNT == 1')
-    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
+    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub', atomic='relaxed')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0, Ty.L)
     e.emit(e.arena.alloc(Or, _dst(m), Ty.L, obj, deferred))
     t, cont = e.label(), e.label()
@@ -633,10 +647,10 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
     def not_deferred() -> Value:
         local_addr = e.addr(obj, lay.ob_ref_local_offset)
-        local = e.load(local_addr, Ty.W, 'loaduw')
+        local = e.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
 
         def owned() -> Value:
-            e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+            e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
             return obj
 
         def cold() -> Value:  # another thread's: the shared add and re-check
@@ -652,7 +666,7 @@ def _sr_try_new_compare(e: Expander, m: Macro) -> None:
 
         return check.not_none(e.owned_hot(obj, tid, local, closing=False, then=owned, orelse=not_owned))
 
-    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
+    bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub', atomic='relaxed')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0)
     res = e.select(deferred, lambda: e.bin(Or, obj, lay.stackref_tag_refcnt), not_deferred)
     e.copy(_dst(m), res)
@@ -668,14 +682,14 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     hot = e.cur.cold
     mortal, fast, cold, cont = e.label(), e.label(), e.label(), e.label()
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
-    local = e.load(local_addr, Ty.W, 'loaduw')
+    local = e.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
     e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
     imm_lbl = e.cur.label
     e.open(mortal, cold=hot)
-    owner = e.load(e.addr(obj, lay.ob_tid_offset))
+    owner = e.load(e.addr(obj, lay.ob_tid_offset), atomic='relaxed')
     e.jnz(e.cmp('cnel', owner, tid), cold, fast)
     e.open(fast, cold=hot)
-    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
     fast_lbl = e.cur.label
     e.jmp(cont)
     e.open(cold, cold=True)
@@ -701,13 +715,13 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     e.copy(_dst(m), obj)
     mortal, fast, cold = e.label(), e.label(), e.label()
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
-    local = e.load(local_addr, Ty.W, 'loaduw')
+    local = e.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
     e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), ok, mortal)
     e.open(mortal, cold=hot)
-    owner = e.load(e.addr(obj, lay.ob_tid_offset))
+    owner = e.load(e.addr(obj, lay.ob_tid_offset), atomic='relaxed')
     e.jnz(e.cmp('cnel', owner, tid), cold, fast)
     e.open(fast, cold=hot)
-    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
+    e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
     e.jmp(ok)
     e.open(cold, cold=True)
     d = e.tmp()
@@ -764,10 +778,10 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
 
     def counted() -> Value:
         local_addr = e.addr(ref, lay.ob_ref_local_offset)
-        local = e.load(local_addr, Ty.W, 'loaduw')
+        local = e.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
 
         def mine() -> Value:
-            e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
+            e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
             return e.const(0)
 
         def other() -> Value:
@@ -781,7 +795,7 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
 
                 # (another thread's object is the rare one of these, and the only one with a call in it: out of
                 # line - a close's site is then half the bytes on the way everything else takes, docs/81)
-                owner = e.load(e.addr(ref, lay.ob_tid_offset))
+                owner = e.load(e.addr(ref, lay.ob_tid_offset), atomic='relaxed')
                 return e.select(e.cmp('cnel', owner, tid), shared, lambda: e.const(1), cold_then=True)
 
             return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: e.const(0))
@@ -816,7 +830,7 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
         e.jnz(e.bin(And, ref, lay.stackref_tag_refcnt), done, counted)
         e.open(counted, cold=hot)
     local_addr = e.addr(ref, lay.ob_ref_local_offset)
-    local = e.load(local_addr, Ty.W, 'loaduw')
+    local = e.load(local_addr, Ty.W, 'loaduw', atomic='relaxed')
     # count_inline's order (docs/70): the immortal object leaves by one short branch, everything else that is not
     # the decrement is out of line, and the decrement falls into what follows the close. One compare more than a
     # range test for "not the last, not immortal" after the owner's; nothing to jump over (docs/81: 3.5% of a
@@ -824,14 +838,14 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     mortal, mine, fast, shared = e.label(), e.label(), e.label(), e.label()
     e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), done, mortal)
     e.open(mortal, cold=hot)
-    owner = e.load(e.addr(ref, lay.ob_tid_offset))
+    owner = e.load(e.addr(ref, lay.ob_tid_offset), atomic='relaxed')
     # another thread's: its shared count, where the decrement runs nothing - the one arm with a call in it
     e.jnz(e.cmp('cnel', owner, tid), shared, mine)
     e.open(mine, cold=hot)
     # this thread's, at its last local reference: the caller's
     e.jnz(e.cmp('cultw', local, 2), undone, fast)
     e.open(fast, cold=hot)
-    e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
+    e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W, atomic='relaxed')
     e.jmp(done)
     e.open(shared, cold=True)
     d = e.tmp()

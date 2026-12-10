@@ -303,7 +303,7 @@ def _alloc_runtime_parts(
             extra_pins.extend([gdict, bdict, iname])
             caddr = body_cells.addr(idx)
             refill(id(gdict), id(bdict), id(iname), caddr)
-            word = ctypes.c_uint64.from_address(caddr + _WATCHED_WORD).value
+            word = _rt.atomic_read_u64(caddr + _WATCHED_WORD)
             if bspec.is_guard:
                 if bspec.expected_ref is None:
                     raise LoadError(f'body_cell {idx}: missing expected_ref')

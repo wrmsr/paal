@@ -185,12 +185,14 @@ class O(enum.IntEnum):
     xselfo = enum.auto()
     xselfuo = enum.auto()
 
-    # Paal extension ops (not in upstream qbe ops.h): 64/8-bit acquire/release load/store, atomic byte CAS, f64 sqrt.
+    # Paal extension ops (not in upstream qbe ops.h): 64/8-bit acquire/release load/store, atomic byte CAS, f64 sqrt,
+    # caller return address (for TSan __tsan_func_entry).
     ldarl = enum.auto()
     stlrl = enum.auto()
     stlrb = enum.auto()
     casb = enum.auto()
     sqrtd = enum.auto()
+    retaddr = enum.auto()
     xcasb = enum.auto()  # post-isel lowered form (amd64 lock cmpxchgb / arm64 nonzero-desired LL/SC)
 
 
@@ -442,6 +444,7 @@ PAAL_OPS: tuple[OpRow, ...] = (
     ('stlrb', 'weeemeee', '0000000001', (0, 0, 1), 0),
     ('casb', 'meeeweee', '0000000001', (0, 0, 0), 0),
     ('sqrtd', 'eeedxxxx', '0000000000', (0, 0, 1), 0),
+    ('retaddr', 'exeeexee', '0000000001', (0, 0, 1), 0),
     ('xcasb', 'meeeweee', '0000000001', (0, 1, 0), 0),
 )
 
@@ -538,4 +541,4 @@ def is_xsel(o: int) -> bool:
 
 
 def is_pub_op(o: int) -> bool:
-    return (0 < o < NPUBOP) or (O.ldarl <= o <= O.sqrtd)
+    return (0 < o < NPUBOP) or (O.ldarl <= o <= O.retaddr)

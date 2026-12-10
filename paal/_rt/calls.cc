@@ -112,8 +112,14 @@ paal_resolve_dunder_call(PyObject *callable)
             PyTypeObject *ctp = static_cast<PyTypeObject *>(_Py_atomic_load_ptr_relaxed(&ce->tp));
             uint32_t cv = _Py_atomic_load_uint32_relaxed(&ce->version);
             PyObject *cfn = static_cast<PyObject *>(_Py_atomic_load_ptr_relaxed(&ce->fn));
+#ifdef _Py_THREAD_SANITIZER
+            // GCC warns (-Wtsan) on atomic_thread_fence; a seq_cst load of seq orders the preceding
+            // __tsan_atomic*_load calls both for the CPU and for TSan without weakening the seqlock.
+            uint32_t s2 = _Py_atomic_load_uint32(&ce->seq);
+#else
             std::atomic_thread_fence(std::memory_order_acquire);
             uint32_t s2 = _Py_atomic_load_uint32_relaxed(&ce->seq);
+#endif
             if (s1 == s2 && ctp == tp && cv == ver && cfn != nullptr &&
                     _Py_atomic_load_uint_relaxed(&tp->tp_version_tag) == ver &&
                     paal_function_is_plain(cfn)) {
@@ -221,7 +227,8 @@ paal_try_direct_call_ready(
     if (entry == nullptr || live_gen == 0 ||
             _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
             _Py_atomic_load_uint64_relaxed(&code_state->tier_up_at) != 0 ||
-            (!code_state->run_under_monitoring && paal_rt_monitoring_active_tstate(tstate, code)) ||
+            (!_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
+                paal_rt_monitoring_active_tstate(tstate, code)) ||
             !_PyThreadState_HasStackSpace(tstate, code_state->framesize) ||
             _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0) {
         return false;
@@ -373,7 +380,8 @@ paal_rt_make_gen_direct_window(
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
     PyCodeObject *code = code_state->code;
     if (live_gen == 0 || _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
-            (!code_state->run_under_monitoring && paal_rt_monitoring_active_tstate(tstate, code))) {
+            (!_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
+                paal_rt_monitoring_active_tstate(tstate, code))) {
         return nullptr;
     }
     return paal_make_gen_in_place_window(
@@ -399,7 +407,8 @@ paal_rt_make_gen_direct_borrowed(
     uint64_t live_gen = _Py_atomic_load_uint64_relaxed(&paal_rt_live_generation);
     PyCodeObject *code = code_state->code;
     if (live_gen == 0 || _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
-            (!code_state->run_under_monitoring && paal_rt_monitoring_active_tstate(tstate, code))) {
+            (!_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
+                paal_rt_monitoring_active_tstate(tstate, code))) {
         return nullptr;
     }
     return paal_make_gen_in_place_borrowed(
@@ -1583,7 +1592,8 @@ paal_rt_gen_resume(PyThreadState *tstate, PyGenObject *gen, PyObject *arg, PyObj
     if (entry == nullptr || live_gen == 0 ||
             _Py_atomic_load_uint64_relaxed(&code_state->generation) != live_gen ||
             (_Py_atomic_load_uintptr_relaxed(&tstate->eval_breaker) & _PY_EVAL_EVENTS_MASK) != 0 ||
-            (!code_state->run_under_monitoring && paal_rt_monitoring_active_tstate(tstate, code)) ||
+            (!_Py_atomic_load_int_relaxed(&code_state->run_under_monitoring) &&
+                paal_rt_monitoring_active_tstate(tstate, code)) ||
             _Py_MakeRecCheck(tstate) || tstate->py_recursion_remaining <= 0 ||
             !paal_rt_frame_on_thread_bytecode(tstate, frame)) {
         return PAAL_GEN_NOT_TAKEN;

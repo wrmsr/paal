@@ -99,8 +99,9 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     PyInterpreterState *interp = PyInterpreterState_Get();
     _PyFrameEvalFunction current = _PyInterpreterState_GetEvalFrameFunc(interp);
 
-    if (state->installed) {
-        if (state->interp != interp || (!state->hookless && current != paal_eval_frame)) {
+    if (_Py_atomic_load_int_acquire(&state->installed)) {
+        if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp ||
+                (!_Py_atomic_load_int_relaxed(&state->hookless) && current != paal_eval_frame)) {
             PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook state is inconsistent");
             return nullptr;
         }
@@ -123,14 +124,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
-    state->installed = 1;
-    state->interp = interp;
     state->previous_eval_frame = current;
-    state->threshold = static_cast<uint64_t>(threshold);
-    _Py_atomic_store_uint64_relaxed(&state->effective_threshold, state->threshold);
-    _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
-    state->call_stats = call_stats;
-    state->hookless = hookless;
     Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : nullptr);
     {
         paal::PyMutexGuard guard(&state->swap_mutex);
@@ -139,13 +133,22 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     _Py_atomic_store_uintptr_release(&paal_rt_clean_ivers, UINTPTR_MAX);
     _Py_atomic_store_uintptr_release(&paal_rt_monitored_ivers, UINTPTR_MAX);
     _Py_atomic_store_uint64_relaxed(&paal_rt_own_monitors, hookless ? PAAL_OWN_MONITORS : 0);
-    state->generation = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
-    if (fresh) {
-        state->reuse_from = state->generation;  // ... and what they compiled is another engine's
-    }
 
+    uint64_t gen;
     {
         paal::RuntimeLockGuard guard;
+        _Py_atomic_store_ptr_relaxed(&state->interp, interp);
+        state->threshold = static_cast<uint64_t>(threshold);
+        _Py_atomic_store_uint64_relaxed(&state->effective_threshold, state->threshold);
+        _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
+        _Py_atomic_store_int_relaxed(&state->call_stats, call_stats);
+        _Py_atomic_store_int_relaxed(&state->hookless, hookless);
+        gen = ++paal_rt_generation_counter;  // a fresh session: prior states are stale and re-count
+        _Py_atomic_store_uint64_relaxed(&state->generation, gen);
+        if (fresh) {
+            state->reuse_from = gen;  // ... and what they compiled is another engine's
+        }
+        _Py_atomic_store_int_release(&state->installed, 1);
         state->next_active = paal_rt_active_states;
         paal_rt_active_states = state;
     }
@@ -153,7 +156,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     // publish for the hook's lock-free path (after every field above is set)
     // (the word generated code compares a code state's generation with before entering its code directly: no
     // generation's in a session that counts every call - a direct entry counts none)
-    _Py_atomic_store_uint64_release(&paal_rt_live_generation, state->call_stats ? 0 : state->generation);
+    _Py_atomic_store_uint64_release(&paal_rt_live_generation, call_stats ? 0 : gen);
     _Py_atomic_store_ptr_release(&paal_rt_hot_state, state);
     (void)paal_rt_global_monitors_clean(_PyThreadState_GET());
 
@@ -173,14 +176,15 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         return nullptr;
     }
 
-    if (!state->installed) {
+    if (!_Py_atomic_load_int_acquire(&state->installed)) {
         Py_RETURN_NONE;
     }
 
     PyInterpreterState *interp = PyInterpreterState_Get();
     _PyFrameEvalFunction current = _PyInterpreterState_GetEvalFrameFunc(interp);
+    int was_hookless = _Py_atomic_load_int_relaxed(&state->hookless);
 
-    if (state->interp != interp || (!state->hookless && current != paal_eval_frame)) {
+    if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp || (!was_hookless && current != paal_eval_frame)) {
         PyErr_SetString(PyExc_RuntimeError, "paal eval-frame hook is not currently installed");
         return nullptr;
     }
@@ -195,7 +199,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         _Py_atomic_store_uintptr_release(&paal_st_head, 0);
     }
 
-    if (!state->hookless) {
+    if (!was_hookless) {
         _PyInterpreterState_SetEvalFrameFunc(
             interp,
             state->previous_eval_frame != nullptr ? state->previous_eval_frame : _PyEval_EvalFrameDefault
@@ -209,12 +213,14 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
             Py_CLEAR(state->swap_pending);
         }
         Py_CLEAR(state->monitoring_disable);
-        state->hookless = 0;
+        _Py_atomic_store_int_relaxed(&state->hookless, 0);
     }
 
     PaalCodeQueue detached[2];
     {
         paal::RuntimeLockGuard guard;
+        _Py_atomic_store_int_release(&state->installed, 0);
+        _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
         paal_fast_list_clear_all();
         PaalRtState **link = &paal_rt_active_states;
         while (*link != nullptr) {
@@ -224,6 +230,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
             }
             link = &(*link)->next_active;
         }
+        state->next_active = nullptr;
         paal_rt_detach_compile_queues(state, detached);
         // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
         // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
@@ -231,10 +238,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
     paal_rt_release_detached_queues(detached);
     paal_noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
 
-    state->installed = 0;
-    _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
     state->previous_eval_frame = nullptr;
-    state->next_active = nullptr;
 
     Py_RETURN_NONE;
 }
@@ -247,14 +251,14 @@ paal_rt_is_installed(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == nullptr) {
         return nullptr;
     }
-    if (!state->installed) {
+    if (!_Py_atomic_load_int_acquire(&state->installed)) {
         Py_RETURN_FALSE;
     }
     PyInterpreterState *interp = PyInterpreterState_Get();
-    if (state->interp != interp) {
+    if (_Py_atomic_load_ptr_relaxed(&state->interp) != interp) {
         Py_RETURN_FALSE;
     }
-    if (state->hookless || _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
+    if (_Py_atomic_load_int_relaxed(&state->hookless) || _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
         Py_RETURN_TRUE;
     }
     Py_RETURN_FALSE;
@@ -270,13 +274,14 @@ paal_rt_entry_mode(PyObject *module, PyObject *Py_UNUSED(args))
     if (state == nullptr) {
         return nullptr;
     }
-    if (!state->installed) {
+    if (!_Py_atomic_load_int_acquire(&state->installed)) {
         Py_RETURN_NONE;
     }
-    if (_PyInterpreterState_GetEvalFrameFunc(state->interp) == paal_eval_frame) {
+    PyInterpreterState *interp = static_cast<PyInterpreterState *>(_Py_atomic_load_ptr_relaxed(&state->interp));
+    if (interp != nullptr && _PyInterpreterState_GetEvalFrameFunc(interp) == paal_eval_frame) {
         return PyUnicode_FromString("hook");
     }
-    return PyUnicode_FromString(state->hookless ? "vectorcall" : "none");
+    return PyUnicode_FromString(_Py_atomic_load_int_relaxed(&state->hookless) ? "vectorcall" : "none");
 }
 
 
@@ -625,7 +630,7 @@ paal_rt_direct_entry_facts(PyObject *module, PyObject *arg)
         "tlbc_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(&code->co_tlbc)),
         "code_state_addr", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(code_state)),
         "deferred", _PyObject_HasDeferredRefcount(reinterpret_cast<PyObject *>(code)) ? Py_True : Py_False,
-        "generation", static_cast<unsigned long long>(state->generation));
+        "generation", static_cast<unsigned long long>(_Py_atomic_load_uint64_relaxed(&state->generation)));
 }
 
 
@@ -1072,7 +1077,7 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     _Py_atomic_store_uint64_relaxed(
         &code_state->tier_up_at,
         tier_up_threshold ? _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + tier_up_threshold : 0);
-    code_state->run_under_monitoring = run_under_monitoring;
+    _Py_atomic_store_int_relaxed(&code_state->run_under_monitoring, run_under_monitoring);
     // (the direct entry was the replaced code's own: the engine gives this code its own, if it makes one)
     bool was_storm_detached =
         (_Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr && code_state->detached_for_storm != 0);
@@ -1493,6 +1498,8 @@ static PyMethodDef paal_rt_methods[] = {
     // Layouts & introspection (layout.cc)
     {"get_build_info", paal_rt_get_build_info, METH_NOARGS,
      PyDoc_STR("Return build and platform information for the paal runtime.")},
+    {"get_tsan_addrs", paal_rt_get_tsan_addrs, METH_NOARGS,
+     PyDoc_STR("Return ThreadSanitizer runtime entry-point addresses when built with TSan, else None.")},
     {"get_long_layout", paal_rt_get_long_layout, METH_NOARGS,
      PyDoc_STR("Return the PyLongObject memory layout (offsets/constants) for the int-unbox fast path.")},
     {"get_float_layout", paal_rt_get_float_layout, METH_NOARGS,
@@ -1507,7 +1514,10 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("The offsets and constants a direct entry reads, from this build's headers (docs/80).")},
     {"get_rote_layout", paal_rt_get_rote_layout, METH_NOARGS,
      PyDoc_STR("Return the layout the rote engine's micro-ops read beyond get_object_layout.")},
-    {"get_bytecode_copies", paal_rt_get_bytecode_copies, METH_O,
+    {"get_code_bytes", paal_rt_get_code_bytes, METH_O,
+     PyDoc_STR("Return deoptimized canonical bytecode bytes for a code object without racing on specialization.")},
+    {"get_bytecode_copies", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_get_bytecode_copies)),
+     METH_FASTCALL,
      PyDoc_STR("Return every copy of a code object's bytecode (its own, then each thread's), as bytes.")},
     {"get_deopt_sentinel", paal_rt_get_deopt_sentinel, METH_NOARGS,
      PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result.")},
@@ -1614,6 +1624,10 @@ static PyMethodDef paal_rt_methods[] = {
     {"note_type", paal_rt_note_type, METH_O, nullptr},
     {"settle_noted_types", paal_rt_settle_noted_types, METH_NOARGS, nullptr},
     {"noted_types_count", paal_rt_noted_types_count, METH_NOARGS, nullptr},
+    {"atomic_read_u64", paal_rt_atomic_read_u64, METH_O,
+     PyDoc_STR("Relaxed-atomic 64-bit load from a raw memory address.")},
+    {"atomic_write_u64", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_atomic_write_u64)),
+     METH_FASTCALL, PyDoc_STR("Relaxed-atomic 64-bit store to a raw memory address.")},
 
     // Compile-time fast-path planners (plans.cc)
     {"has_generic_getattr", paal_rt_has_generic_getattr, METH_O,

@@ -10,7 +10,6 @@ own memory (paal.baseline, paal.rote) needs nothing more at a join; one that kee
 its phis from the same depths.
 """
 import bisect
-import dis
 import sys
 import types
 
@@ -19,6 +18,8 @@ from ..opinfo import OP_INFO_BY_NAME
 from ..opinfo import OpInfo
 from ..opinfo import eval_size
 from ..utils import dataclasses as dc
+from .codeattrs import code_bytes
+from .codeattrs import code_instructions
 from .exceptiontable import parse_exception_table
 
 
@@ -144,7 +145,7 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
 
     raw: list[_Raw] = []
     prefix = -1  # the offset of a pending EXTENDED_ARG run's first instruction
-    for ins in dis.get_instructions(code):
+    for ins in code_instructions(code):
         op = ins.opname
         if op == 'EXTENDED_ARG':
             if prefix < 0:
@@ -251,9 +252,10 @@ def decode(code: types.CodeType, *, refuse_instrumented: bool = True) -> Decoded
     # instrumentation (a @compile_under_instrumentation on the function, carried in its co_consts).
     if refuse_instrumented and _is_instrumented(code) and not marks_of(code).compile_under_instrumentation:
         raise UnsupportedError('instrumented', 'tracing/profiling/monitoring is active; refusing (fail closed)')
-    if len(code.co_code) > MAX_CODE_BYTES:
+    raw_bytes = code_bytes(code)
+    if len(raw_bytes) > MAX_CODE_BYTES:
         raise UnsupportedError(
-            'too_large', f'{len(code.co_code)} bytes of bytecode: more than {MAX_CODE_BYTES} is not compiled')
+            'too_large', f'{len(raw_bytes)} bytes of bytecode: more than {MAX_CODE_BYTES} is not compiled')
 
     # Exception table (zero-cost, table-driven since 3.11): a protected bytecode range has an invisible edge to its
     # handler. We turn each entry into a per-instruction HandlerInfo (the lowerer routes that instruction's error exit

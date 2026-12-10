@@ -28,6 +28,7 @@ from ..layouts import PyType
 from ..layouts import PyUnicode
 from ..types import NULL
 from ..types import atomic_load_ptr_acquire
+from ..types import atomic_load_u8_relaxed
 from ..types import atomic_load_u64_acquire
 from ..types import atomic_store_ptr_release
 from ..types import atomic_store_u64_release
@@ -236,10 +237,22 @@ ST_HEAD_ADDR: int = LL['st_head_addr']
 
 
 @mir_inline
+def _st_fast_global() -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(INTERP_THREADS_HEAD_ADDR) == st
+
+
+@mir_inline
+def _st_fast_ts(tstate: ptr) -> bool_:
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    return st != NULL and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+
+
+@mir_inline
 def is_unique_unlocked(obj: ptr, tid: u64) -> bool_:
-    if unlikely(load_u8(obj, OB_MUTEX_OFF) != u8(0)):
+    if unlikely(atomic_load_u8_relaxed(obj, OB_MUTEX_OFF) != u8(0)):
         return False
-    if load_ptr(INTERP_THREADS_HEAD_ADDR) == load_ptr(ST_HEAD_ADDR):
+    if _st_fast_global():
         return True
     o = PyObj(obj)
     return o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0
@@ -3984,7 +3997,7 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
         return 0
 
     if htp == LIST_TYPE_ADDR:
-        if unlikely(not mutex_trylock(haystack + OB_MUTEX_OFF)):
+        if unlikely(not mutex_trylock(haystack)):
             return -1
         l_obj = PyList(haystack)
         n_l: i64 = l_obj.ob_size
@@ -3999,7 +4012,7 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
 
             i_l += 1
 
-        mutex_unlock(haystack + OB_MUTEX_OFF)
+        mutex_unlock(haystack)
         return res_l
 
     return -1
@@ -4008,11 +4021,11 @@ def ll_contains_pure(haystack: ptr, needle: ptr, tid: u64) -> i32:
 @mir_fn
 def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     if not st_fast:
-        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+        if unlikely(not mutex_trylock(lst)):
             return -1
 
     l_obj = PyList(lst)
@@ -4052,18 +4065,18 @@ def ll_contains_list_int(lst: ptr, needle: i64, tstate: ptr) -> i32:
         i += 1
 
     if not st_fast:
-        mutex_unlock(lst + OB_MUTEX_OFF)
+        mutex_unlock(lst)
     return res
 
 
 @mir_fn
 def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
     st_fast: bool_ = (
-        load_u8(lst, OB_MUTEX_OFF) == u8(0)
-        and load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
+        atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+        and _st_fast_ts(tstate)
     )
     if not st_fast:
-        if unlikely(not mutex_trylock(lst + OB_MUTEX_OFF)):
+        if unlikely(not mutex_trylock(lst)):
             return -1
 
     l_obj = PyList(lst)
@@ -4080,7 +4093,7 @@ def ll_contains_list_pure(lst: ptr, needle: ptr, tstate: ptr) -> i32:
         i += 1
 
     if not st_fast:
-        mutex_unlock(lst + OB_MUTEX_OFF)
+        mutex_unlock(lst)
     return res
 
 
@@ -4285,12 +4298,9 @@ def store_attr_slot_keep_fast_inline(
 ) -> sr:
     if version != u32(0) and unlikely(PyType(PyObj(owner).ob_type).tp_version_tag != version):
         return sr(0)
-    if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
+    if unlikely(atomic_load_u8_relaxed(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if (
-            load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
-            or is_unique_unlocked(owner, tid)
-    ):
+    if _st_fast_ts(tstate) or is_unique_unlocked(owner, tid):
         slot0: ptr = owner + offset
         old0: ptr = load_ptr(slot0)
         store_ptr(slot0, sr_as_obj_steal(value_bits, tid))
@@ -4311,12 +4321,9 @@ def store_attr_values_keep_fast_inline(
     tp: ptr = PyObj(owner).ob_type
     if unlikely(PyType(tp).tp_version_tag != version):
         return sr(0)
-    if unlikely(load_u8(owner, OB_MUTEX_OFF) != u8(0)):
+    if unlikely(atomic_load_u8_relaxed(owner, OB_MUTEX_OFF) != u8(0)):
         return sr(0)
-    if (
-            load_ptr(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == load_ptr(ST_HEAD_ADDR)
-            or is_unique_unlocked(owner, tid)
-    ):
+    if _st_fast_ts(tstate) or is_unique_unlocked(owner, tid):
         if unlikely(load_ptr(owner, MANAGED_DICT_OFF) != NULL):
             return sr(0)
         vals: ptr = owner + PyType(tp).tp_basicsize
@@ -4859,12 +4866,12 @@ def dict_lookup_tuple2_inline(
     o = PyObj(dict_obj)
     if (
             o.ob_ref_local == u32(1) and o.ob_tid == tid and o.ob_ref_shared == 0 and
-            load_u8(dict_obj, OB_MUTEX_OFF) == u8(0)
+            atomic_load_u8_relaxed(dict_obj, OB_MUTEX_OFF) == u8(0)
     ):
         return _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
-    if mutex_trylock(dict_obj + OB_MUTEX_OFF):
+    if mutex_trylock(dict_obj):
         res: ptr = _dict_probe_tuple2_lock_held(dict_obj, k0, k1, default, mode, tid)
-        mutex_unlock(dict_obj + OB_MUTEX_OFF)
+        mutex_unlock(dict_obj)
         return res
     return ptr(1)
 
@@ -4965,19 +4972,19 @@ def lru_cache_hit_inline(wrapper: ptr, key: ptr, tid: u64) -> ptr:
 
     if unlikely(h == -1):
         return NULL
-    if mutex_trylock(wrapper + OB_MUTEX_OFF):
+    if mutex_trylock(wrapper):
         cache: ptr = load_ptr(wrapper, LRU_CACHE_DICT_OFF)
         if unlikely(cache == NULL):
-            mutex_unlock(wrapper + OB_MUTEX_OFF)
+            mutex_unlock(wrapper)
             return NULL
-        if mutex_trylock(cache + OB_MUTEX_OFF):
+        if mutex_trylock(cache):
             val: ptr = _lru_cache_probe_lock_held(cache, key, h, tid)
             if val != NULL:
                 store_i64(wrapper, LRU_CACHE_HITS_OFF, load_i64(wrapper, LRU_CACHE_HITS_OFF) + 1)
-            mutex_unlock(cache + OB_MUTEX_OFF)
-            mutex_unlock(wrapper + OB_MUTEX_OFF)
+            mutex_unlock(cache)
+            mutex_unlock(wrapper)
             return val
-        mutex_unlock(wrapper + OB_MUTEX_OFF)
+        mutex_unlock(wrapper)
     return ptr(1)
 
 

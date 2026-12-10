@@ -13,6 +13,7 @@ import types
 import typing as ta
 import weakref
 
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import code_cellvars
 from ...bytecode.codeattrs import code_freevars
 from ...bytecode.codeattrs import code_varnames
@@ -134,7 +135,7 @@ def code_digest(code: types.CodeType) -> bytes:
     if cached is not None:
         return cached
     parts: list[bytes] = [b'paal-code-v1\0']
-    _append_bytes(parts, code.co_code)
+    _append_bytes(parts, code_bytes(code))
     _append_bytes(parts, code.co_exceptiontable)
     parts.append(_HDR_PACK(
         code.co_argcount,

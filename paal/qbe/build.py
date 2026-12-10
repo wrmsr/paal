@@ -142,6 +142,7 @@ _OSTLRL = int(O.stlrl)
 _OSTLRB = int(O.stlrb)
 _OLDARL = int(O.ldarl)
 _OSQRTD = int(O.sqrtd)
+_ORETADDR = int(O.retaddr)
 _NPUBOP = int(NPUBOP)
 
 
@@ -488,8 +489,10 @@ class Builder:
             else:
                 k = kk
 
-        if not (0 < op < _NPUBOP or _OLDARL <= op <= _OSQRTD):
+        if not (0 < op < _NPUBOP or _OLDARL <= op <= _ORETADDR):
             self.err('invalid instruction')
+        if op == _ORETADDR:
+            self._curf.leaf = False
         if op == _OVASTART and not self._curf.vararg:
             self.err('cannot use vastart in non-variadic function')
         if k >= KSB:

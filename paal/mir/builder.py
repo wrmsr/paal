@@ -28,6 +28,7 @@ from .nodes import Or
 from .nodes import Param
 from .nodes import Rem
 from .nodes import Ret
+from .nodes import RetAddr
 from .nodes import Sar
 from .nodes import Shl
 from .nodes import Shr
@@ -214,18 +215,43 @@ class FunctionBuilder:
         self._emit(self._arena.alloc(Cmp, d, ty, op, self._as_value(lhs), self._as_value(rhs)))
         return d
 
-    def load(self, addr: Value | int, *, ty: Ty = Ty.L, op: str | None = None) -> Temp:
+    def load(
+            self,
+            addr: Value | int,
+            *,
+            ty: Ty = Ty.L,
+            op: str | None = None,
+            atomic: ta.Literal['relaxed', 'acquire'] | None = None,
+    ) -> Temp:
         d = self.tmp()
-        self._emit(self._arena.alloc(Load, d, ty, self._as_value(addr), op))
+        self._emit(self._arena.alloc(Load, d, ty, self._as_value(addr), op, atomic))
         return d
 
-    def load_u32(self, addr: Value | int) -> Temp:
+    def load_u32(
+            self,
+            addr: Value | int,
+            *,
+            atomic: ta.Literal['relaxed', 'acquire'] | None = None,
+    ) -> Temp:
         # a 32-bit unsigned load zero-extended into a 64-bit temp (QBE loaduw): unbox a PyLong digit without the 4-byte
         # over-read a full `loadl` would do at a single-digit int's tail.
-        return self.load(addr, ty=Ty.L, op='loaduw')
+        return self.load(addr, ty=Ty.L, op='loaduw', atomic=atomic)
 
-    def store(self, val: Value | int, addr: Value | int, *, ty: Ty = Ty.L, op: str | None = None) -> None:
-        self._emit(self._arena.alloc(Store, ty, self._as_value(val), self._as_value(addr), op))
+    def store(
+            self,
+            val: Value | int,
+            addr: Value | int,
+            *,
+            ty: Ty = Ty.L,
+            op: str | None = None,
+            atomic: ta.Literal['relaxed', 'release'] | None = None,
+    ) -> None:
+        self._emit(self._arena.alloc(Store, ty, self._as_value(val), self._as_value(addr), op, atomic))
+
+    def retaddr(self) -> Temp:
+        d = self.tmp()
+        self._emit(self._arena.alloc(RetAddr, d))
+        return d
 
     def casb(self, addr: Value | int, expected: int, desired: int) -> Temp:
         d = self.tmp()

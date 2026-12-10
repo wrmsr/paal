@@ -39,7 +39,7 @@ class EmptyDicts(Probe[int]):
         b = e.b
         obj = e.obj(seen[0])
         w = b.copy(words)
-        cur = b.load(w, ty=Ty.L)
+        cur = b.load(w, ty=Ty.L, atomic='relaxed')
         is_dict, is_empty, set_empty, non_empty, set_non, done = (
             e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
         )
@@ -50,19 +50,19 @@ class EmptyDicts(Probe[int]):
         )
         b.block(is_dict)
         b.jnz(
-            b.cmp('ceql', b.load(b.add(obj, _OBJ.dict_used_offset), ty=Ty.L), 0, ty=Ty.W),
+            b.cmp('ceql', b.load(b.add(obj, _OBJ.dict_used_offset), ty=Ty.L, atomic='relaxed'), 0, ty=Ty.W),
             is_empty,
             non_empty,
         )
         b.block(is_empty)
         b.jnz(b.cmp('cnel', b.and_(cur, 1, ty=Ty.L), 0, ty=Ty.W), done, set_empty)
         b.block(set_empty)
-        b.store(b.or_(cur, 1, ty=Ty.L), w, ty=Ty.L)
+        b.store(b.or_(cur, 1, ty=Ty.L), w, ty=Ty.L, atomic='relaxed')
         b.jmp(done)
         b.block(non_empty)
         b.jnz(b.cmp('cnel', b.and_(cur, 2, ty=Ty.L), 0, ty=Ty.W), done, set_non)
         b.block(set_non)
-        b.store(b.or_(cur, 2, ty=Ty.L), w, ty=Ty.L)
+        b.store(b.or_(cur, 2, ty=Ty.L), w, ty=Ty.L, atomic='relaxed')
         b.jmp(done)
         b.block(done)
 

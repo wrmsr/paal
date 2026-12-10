@@ -11,6 +11,9 @@ PyObject *
 paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args));
 
 PyObject *
+paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args));
+
+PyObject *
 paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args));
 
 PyObject *
@@ -38,7 +41,10 @@ PyObject *
 paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args));
 
 PyObject *
-paal_rt_get_bytecode_copies(PyObject *module, PyObject *arg);
+paal_rt_get_code_bytes(PyObject *module, PyObject *arg);
+
+PyObject *
+paal_rt_get_bytecode_copies(PyObject *module, PyObject *const *args, Py_ssize_t nargs);
 
 PyObject *
 paal_rt_get_code_info(PyObject *module, PyObject *arg);

@@ -37,6 +37,7 @@ import types
 import typing as ta
 
 from ... import _rt
+from ...bytecode.codeattrs import code_bytes
 from ...bytecode.codeattrs import code_cellvars
 from ...bytecode.codeattrs import has_cellvars
 from ...bytecode.consumers import consuming_call_across
@@ -3781,7 +3782,7 @@ class Lifter(Lifting):
                         co.co_argcount == 1 and
                         co.co_kwonlyargcount == 0 and
                         not has_cellvars(co) and
-                        len(co.co_code) >= 4
+                        len(code_bytes(co)) >= 4
                 ):
                     self._local_genexprs[fn_val] = (co, None)
 

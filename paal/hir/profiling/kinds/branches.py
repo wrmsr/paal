@@ -51,21 +51,21 @@ class Branches(Probe[tuple[int, int, int, int]]):
         v = seen[0]
         if isinstance(v, ConstBool):
             slot = b.copy(words + (16 if v.value else 8))
-            b.store(b.add(b.load(slot, ty=Ty.L), 1), slot, ty=Ty.L)
+            b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         elif v.rep is Rep.BOOL:
             # 0 -> word[1] (offset 8, False), 1 -> word[2] (offset 16, True); zero extra CFG blocks.
             slot = b.add(b.copy(words + 8), b.shl(b.extuw(e.val(v)), 3))
-            b.store(b.add(b.load(slot, ty=Ty.L), 1), slot, ty=Ty.L)
+            b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         elif isinstance(v, Const):
             off = 0 if v.obj is None else (8 if v.obj is False else (16 if v.obj is True else 24))
             slot = b.copy(words + off)
-            b.store(b.add(b.load(slot, ty=Ty.L), 1), slot, ty=Ty.L)
+            b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         elif v.rep in (Rep.INT, Rep.FLOAT) or isinstance(v, (VirtualBoundMethod, VirtualEmptyDict, VirtualTuple)):
             slot = b.copy(words + 24)
-            b.store(b.add(b.load(slot, ty=Ty.L), 1), slot, ty=Ty.L)
+            b.store(b.add(b.load(slot, ty=Ty.L, atomic='relaxed'), 1), slot, ty=Ty.L, atomic='relaxed')
 
         else:
             b.call(e.helper('paal_profile_branch'), [(Ty.L, b.copy(words)), (Ty.L, e.obj(v))], ty=None)

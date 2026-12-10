@@ -9,7 +9,6 @@ a few instructions), once or twice in its life; and nothing writes a word that w
 threads run does not have them trading its cache line for nothing.
 """
 import array as _array
-import ctypes
 import typing as ta
 
 from ... import _rt
@@ -68,26 +67,25 @@ def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
     which then needs no code at all. (The word may be written by running code meanwhile: the same benign race.)
     """
 
-    at = ctypes.c_uint64.from_address(word)
-    cur = at.value
+    cur = _rt.atomic_read_u64(word)
     val = BIG_INT if (big_int and tp is int) else id(tp)
     if cur == 0:
         _rt.note_type(tp)
-        at.value = val
+        _rt.atomic_write_u64(word, val)
 
     elif cur != val:
         if tp is int and cur in (id(int), BIG_INT):
             if big_int:
-                at.value = BIG_INT
+                _rt.atomic_write_u64(word, BIG_INT)
 
         elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
-            at.value = NUMBER
+            _rt.atomic_write_u64(word, NUMBER)
 
         elif tp is _array.array and cur in (id(_array.array), ARRAY_INT, ARRAY_DBL):
-            at.value = id(_array.array)
+            _rt.atomic_write_u64(word, id(_array.array))
 
         else:
-            at.value = SEVERAL
+            _rt.atomic_write_u64(word, SEVERAL)
 
 
 def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
@@ -136,7 +134,7 @@ def one_or_several(e: Emitter, word: int, value: MirValue, *, a_type: bool) -> N
     w = b.copy(word)
     done = e.cont()
     other = e.cont(cold=True)
-    cur = b.load(w, ty=Ty.L)
+    cur = b.load(w, ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('cnel', cur, value, ty=Ty.W), other, done)
     b.block(other)
     changes = e.cont()

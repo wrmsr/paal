@@ -252,7 +252,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         b.jmp('is_func')
         b.block('is_func')
         function = b.load(func_home)
-        extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset))
+        extra = b.load(b.add(b.load(b.add(function, obj.function_code_offset)), lay.code_extra_offset), op='ldarl')
         must(b.cmp('cnel', extra, 0, ty=Ty.W))
         must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
@@ -262,12 +262,12 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         state = params['state']
 
     # Combined READY && direct != 0 && entry != 0 && tier_up_at == 0 && live session check in a single load:
-    body = b.load(b.add(state, lay.code_state_fast_direct_offset))
+    body = b.load(b.add(state, lay.code_state_fast_direct_offset), op='ldarl')
     must(b.cmp('cnel', body, 0, ty=Ty.W))
 
     # the function is called by pushing its frame: its vectorcall is the one every function is made with, or the
     # one this runtime gives it in a session with no hook (PyFunction_SetVectorcall is honoured)
-    vectorcall = b.load(b.add(function, lay.function_vectorcall_offset))
+    vectorcall = b.load(b.add(function, lay.function_vectorcall_offset), atomic='relaxed')
     b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), 'plain', 'given')
     b.block('given', cold=True)
     must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W))
@@ -277,13 +277,16 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         given = b.and_(params['oparg'], 0xFFFFFFFF)
         want = b.load(b.add(state, lay.code_state_direct_args_offset), ty=Ty.L, op='loadsw')
         must(b.cmp('ceql', want, given, ty=Ty.W))
-        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset))
+        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
         b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
         b.block('fl_check_arity')
         b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
         b.block('fl_check_breaker')
         must(b.cmp(
-            'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
+            'ceql',
+            b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+            b.load(lay.clean_ivers_addr, atomic='relaxed'),
+            ty=Ty.W))
         b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_dispatch')
         b.block('fl_dispatch')
         b.jnz(b.cmp('culel', given, 3, ty=Ty.W), 'fl_le3', 'fl_gt3')
@@ -346,13 +349,16 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
         # Frameless register-passing fast path for exact-arg dynamic CALL / CALL_VEC calls (`body != 0` already
         # guarantees `has_direct_entry(code)`, excluding generators/coroutines/varargs/varkw).
         b.block('exact_args_ok')
-        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset))
+        fl = b.load(b.add(state, lay.code_state_fast_frameless_offset), op='ldarl')
         b.jnz(b.cmp('cnel', fl, 0, ty=Ty.W), 'fl_check_arity', 'args_checked')
         b.block('fl_check_arity')
         b.jnz(b.cmp('culel', given, 7, ty=Ty.W), 'fl_check_breaker', 'args_checked')
         b.block('fl_check_breaker')
         must(b.cmp(
-            'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
+            'ceql',
+            b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+            b.load(lay.clean_ivers_addr, atomic='relaxed'),
+            ty=Ty.W))
         b.jnz(b.cmp('ceql', given, 0, ty=Ty.W), 'fl_call_0', 'fl_prep_args')
         b.block('fl_prep_args')
         fl_mself = b.load(self_home)
@@ -443,7 +449,7 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     # monitoring has the table - every one has, in a session with no hook, whose interpreted frames paal counts
     # by its own tool's events - so the table is read where there is one: eleven bytes of tools by event, as two
     # words (paal_rt_local_monitors_active).
-    monitoring = b.load(b.add(code, obj.code_monitoring_offset))
+    monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
@@ -452,7 +458,10 @@ def _direct_entry(helpers: ta.Mapping[str, int], target: Target, *, mode: str) -
     b.block('no_table')
     # Global monitoring clean and no pending eval-breaker events in one compare against `paal_rt_clean_ivers`.
     must(b.cmp(
-        'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
+        'ceql',
+        b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+        b.load(lay.clean_ivers_addr, atomic='relaxed'),
+        ty=Ty.W))
 
     # This thread's copy of the bytecode. The main thread's is the code's own; another thread's is in the code's
     # table, if it has been made (the runtime's call makes it). The table is read as the interpreter reads it but
@@ -815,7 +824,7 @@ class _Stub:
         """The runtime's state of `code` (paal_rt_find_code_state, its loads plain: lowering.entries on why)."""
 
         b, lay = self.b, layout()
-        extra = b.load(b.add(code, lay.code_extra_offset))
+        extra = b.load(b.add(code, lay.code_extra_offset), op='ldarl')
         self.must(b.cmp('cnel', extra, 0, ty=Ty.W))
         self.must(b.cmp('cugtl', b.load(b.add(extra, lay.code_extra_size_offset)), lay.code_extra_index, ty=Ty.W))
         state = b.load(b.add(extra, lay.code_extra_entries_offset + lay.code_extra_index * 8))
@@ -855,9 +864,9 @@ def _gen_resume_checks(
     code = b.and_(b.load(b.add(frame, lay.frame_executable_offset)), ~lay.stackref_tag_refcnt)
     state = stub.state_of(code)
     # Combined READY && entry != 0 && tier_up_at == 0 && live session check in a single load:
-    body = b.load(b.add(state, lay.code_state_fast_gen_offset))
+    body = b.load(b.add(state, lay.code_state_fast_gen_offset), op='ldarl')
     stub.must(b.cmp('cnel', body, 0, ty=Ty.W))
-    monitoring = b.load(b.add(code, obj.code_monitoring_offset))
+    monitoring = b.load(b.add(code, obj.code_monitoring_offset), op='ldarl')
     b.jnz(b.cmp('ceql', monitoring, 0, ty=Ty.W), 'no_table', 'has_table')
     b.block('has_table', cold=True)
     tools = b.add(monitoring, obj.monitoring_local_tools_offset)
@@ -866,7 +875,10 @@ def _gen_resume_checks(
     b.block('no_table')
     # Global monitoring clean AND zero pending eval-breaker events in a single compare against `paal_rt_clean_ivers`.
     stub.must(b.cmp(
-        'ceql', b.load(b.add(tstate, lay.tstate_eval_breaker_offset)), b.load(lay.clean_ivers_addr), ty=Ty.W))
+        'ceql',
+        b.load(b.add(tstate, lay.tstate_eval_breaker_offset), atomic='relaxed'),
+        b.load(lay.clean_ivers_addr, atomic='relaxed'),
+        ty=Ty.W))
     # room on the machine stack and in the Python depth; the frame on this thread's copy of the bytecode
     stub.must(b.cmp('cugel', here, b.load(b.add(tstate, lay.tstate_c_stack_soft_limit_offset)), ty=Ty.W))
     depth_at = b.add(tstate, lay.tstate_py_recursion_remaining_offset)

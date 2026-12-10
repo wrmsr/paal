@@ -45,7 +45,7 @@ def guard_shared(s: Site, dict_o: Value) -> None:
     baseline's cached globals guard the same: paal.baseline.lowering, _lower_global_cache).
     """
 
-    bits = s.b.load(s.b.add(dict_o, L.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+    bits = s.b.load(s.b.add(dict_o, L.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed')
     s.exit_unless(s.b.and_(bits, L.gc_bits_shared, ty=Ty.W))
 
 
@@ -55,8 +55,9 @@ def keys_at_version(s: Site, dict_o: Value, version: Value) -> Temp:
     (a keys object's version is its alone, and is dropped when a key is added or removed).
     """
 
-    keys = s.b.load(s.b.add(dict_o, L.dict_keys_offset), ty=Ty.L)
-    s.exit_if(s.b.cmp('cnel', s.b.load_u32(s.b.add(keys, L.dictkeys_version_offset)), version, ty=Ty.W))
+    keys = s.b.load(s.b.add(dict_o, L.dict_keys_offset), ty=Ty.L, op='ldarl')
+    dk_ver = s.b.load_u32(s.b.add(keys, L.dictkeys_version_offset), atomic='relaxed')
+    s.exit_if(s.b.cmp('cnel', dk_ver, version, ty=Ty.W))
     return keys
 
 
@@ -75,7 +76,7 @@ def new_ref_from(s: Site, slot: Value) -> Temp:
     it is still the slot's (_Py_TryIncrefCompareStackRef).
     """
 
-    obj = s.b.load(slot, ty=Ty.L)
+    obj = s.b.load(slot, ty=Ty.L, op='ldarl')
     s.exit_if_null(obj)
     ref = s.b.sr_try_new_compare(slot, obj)
     s.exit_if_null(ref)
@@ -90,7 +91,7 @@ def _guard_type_version(s: Site, type_version: Temp) -> None:
     # (owner -- owner): the owner's type is at the version the specializer saw - which pins the type, and everything
     # the rest of the instruction assumes of it
     tp = s.type_of(s.obj(s.peek()))
-    version = s.b.load_u32(s.b.add(tp, L.type_version_offset))
+    version = s.b.load_u32(s.b.add(tp, L.type_version_offset), atomic='relaxed')
     s.exit_if(s.b.cmp('cnel', version, type_version, ty=Ty.W))
 
 
@@ -99,7 +100,12 @@ def _guard_inline_values(s: Site) -> None:
     # sit after the object, at its type's tp_basicsize
     owner_o = s.obj(s.peek())
     basicsize = s.b.load(s.b.add(s.type_of(owner_o), L.type_basicsize_offset), ty=Ty.L)
-    valid = s.b.load(s.b.add(s.b.add(owner_o, basicsize), L.dictvalues_valid_offset), ty=Ty.W, op='loadub')
+    valid = s.b.load(
+        s.b.add(s.b.add(owner_o, basicsize), L.dictvalues_valid_offset),
+        ty=Ty.W,
+        op='loadub',
+        atomic='relaxed',
+    )
     s.exit_unless(valid)
 
 
@@ -165,19 +171,19 @@ def _load_attr_with_hint(s: Site, hint: Temp) -> None:
     # (owner -- attr, o): the instance has a dict of its own, and entry `hint` of it is still the name's. The dict is
     # read without its lock: only one that is this thread's own, or marked shared (its replaced keys then outlive
     # their readers).
-    dict_o = s.b.load(s.b.add(s.obj(s.peek()), L.managed_dict_offset), ty=Ty.L)
+    dict_o = s.b.load(s.b.add(s.obj(s.peek()), L.managed_dict_offset), ty=Ty.L, op='ldarl')
     s.exit_if_null(dict_o)
-    keys = s.b.load(s.b.add(dict_o, L.dict_keys_offset), ty=Ty.L)
-    mine = s.b.cmp('ceql', s.b.load(s.b.add(dict_o, L.ob_tid_offset), ty=Ty.L), s.b.tid, ty=Ty.W)
-    bits = s.b.load(s.b.add(dict_o, L.ob_gc_bits_offset), ty=Ty.W, op='loadub')
+    keys = s.b.load(s.b.add(dict_o, L.dict_keys_offset), ty=Ty.L, op='ldarl')
+    mine = s.b.cmp('ceql', s.b.load(s.b.add(dict_o, L.ob_tid_offset), ty=Ty.L, atomic='relaxed'), s.b.tid, ty=Ty.W)
+    bits = s.b.load(s.b.add(dict_o, L.ob_gc_bits_offset), ty=Ty.W, op='loadub', atomic='relaxed')
     s.exit_unless(s.b.or_(mine, s.b.and_(bits, L.gc_bits_shared, ty=Ty.W), ty=Ty.W))
-    nentries = s.b.load(s.b.add(keys, L.dictkeys_nentries_offset), ty=Ty.L)
+    nentries = s.b.load(s.b.add(keys, L.dictkeys_nentries_offset), ty=Ty.L, atomic='relaxed')
     s.exit_if(s.b.cmp('cugel', hint, nentries, ty=Ty.W))
     name = frame_name(s, s.oparg >> 1)
     kind = s.b.load(s.b.add(keys, L.dictkeys_kind_offset), ty=Ty.W, op='loadub')
     s.exit_if(s.b.cmp('cnew', kind, L.dictkeys_kind_unicode, ty=Ty.W))
     entry = unicode_entry(s, keys, hint)
-    key = s.b.load(s.b.add(entry, L.unicode_entry_key_offset), ty=Ty.L)
+    key = s.b.load(s.b.add(entry, L.unicode_entry_key_offset), ty=Ty.L, op='ldarl')
     s.exit_if(s.b.cmp('cnel', key, name, ty=Ty.W))
     _push_below_owner(s, new_ref_from(s, s.b.add(entry, L.unicode_entry_value_offset)))
 
@@ -197,8 +203,8 @@ def _guard_keys_version(s: Site, keys_version: Temp) -> None:
     # (owner -- owner): the keys the type's instances share are the ones the specializer saw, the name not among
     # them: no instance with valid inline values has an attribute of that name
     tp = s.type_of(s.obj(s.peek()))
-    keys = s.b.load(s.b.add(tp, L.heaptype_cached_keys_offset), ty=Ty.L)
-    version = s.b.load_u32(s.b.add(keys, L.dictkeys_version_offset))
+    keys = s.b.load(s.b.add(tp, L.heaptype_cached_keys_offset), ty=Ty.L, op='ldarl')
+    version = s.b.load_u32(s.b.add(keys, L.dictkeys_version_offset), atomic='relaxed')
     s.exit_if(s.b.cmp('cnel', version, keys_version, ty=Ty.W))
 
 
@@ -207,7 +213,7 @@ def _check_attr_method_lazy_dict(s: Site, dictoffset: Temp) -> None:
     # (owner -- owner): the instance's dict, kept at an offset the cache has relative to a managed dict's, has not
     # been made
     ptr = s.b.add(s.b.add(s.obj(s.peek()), L.managed_dict_offset), dictoffset)
-    s.exit_if(s.b.cmp('cnel', s.b.load(ptr, ty=Ty.L), 0, ty=Ty.W))
+    s.exit_if(s.b.cmp('cnel', s.b.load(ptr, ty=Ty.L, op='ldarl'), 0, ty=Ty.W))
 
 
 def _load_method(s: Site, descr: Temp) -> None:

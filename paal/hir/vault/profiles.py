@@ -345,7 +345,7 @@ def deserialize_profile(
             continue
         addr = store.words(probe, off, n)
         for i, w in enumerate(decoded):
-            ctypes.c_uint64.from_address(addr + 8 * i).value = w
+            _rt.atomic_write_u64(addr + 8 * i, w)
         populated += 1
 
     if populated == 0:

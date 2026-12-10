@@ -5,7 +5,6 @@ Planned from what the first tier recorded (paal.feedback), for any engine: each 
 at one instruction may assume, and nothing about how an engine lowers it.
 """
 import ctypes
-import dis
 import struct
 import sys
 import types
@@ -13,6 +12,7 @@ import typing as ta
 
 from .. import _rt
 from ..bytecode.codeattrs import code_freevars
+from ..bytecode.codeattrs import code_instructions
 from ..bytecode.codeattrs import code_varnames
 from ..bytecode.codeattrs import has_cellvars
 from ..bytecode.codeattrs import has_freevars
@@ -56,7 +56,7 @@ def _namedtuple_new(cls: type) -> types.FunctionType | None:
     want = ['RESUME', 'LOAD_GLOBAL', *(['LOAD_FAST'] * len(params)), 'BUILD_TUPLE', 'CALL', 'RETURN_VALUE']
     seen: list[str] = []
     loaded: list[str] = []
-    for ins in dis.get_instructions(code):
+    for ins in code_instructions(code):
         if ins.opname in ('LOAD_FAST', 'LOAD_FAST_BORROW'):
             seen.append('LOAD_FAST')
             loaded.append(ins.argval)
@@ -115,7 +115,7 @@ def _dict_store_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore]] 
     params = list(varnames[:code.co_argcount])
     held = varnames[code.co_argcount]
     self_name, args = params[0], params[1:]
-    ins = [i for i in dis.get_instructions(code) if i.opname not in ('RESUME', 'NOP')]
+    ins = [i for i in code_instructions(code) if i.opname not in ('RESUME', 'NOP')]
     loads = ('LOAD_FAST', 'LOAD_FAST_BORROW')
     pairs = ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW')
     if len(ins) < 5 or ins[-1].opname != 'RETURN_VALUE' or \
@@ -175,7 +175,7 @@ def _dataclass_init(cls: type) -> tuple[types.FunctionType, list[_FieldStore], t
     params = list(code_varnames(code)[:code.co_argcount])
     if len(params) < 1 or code.co_nlocals != code.co_argcount:
         return None
-    ins = [i for i in dis.get_instructions(code) if i.opname not in ('COPY_FREE_VARS', 'RESUME', 'NOP')]
+    ins = [i for i in code_instructions(code) if i.opname not in ('COPY_FREE_VARS', 'RESUME', 'NOP')]
     if len(ins) < 2 or ins[-1].opname != 'RETURN_VALUE' or \
             ins[-2].opname not in ('LOAD_CONST', 'LOAD_COMMON_CONSTANT'):
         return None
