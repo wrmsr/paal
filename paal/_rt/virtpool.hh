@@ -151,8 +151,8 @@ paal_virt_alloc(
     int &extra_idx,
     uintptr_t tag,
     bool borrowed,
-    int &pushed_active)
-{
+    int &pushed_active
+) {
     if (borrowed && pool == nullptr) {
         pool = paal_virt_pool_get(tstate);
         if (pool == nullptr) {
@@ -218,8 +218,11 @@ paal_virt_recycle_frame(PaalVirtPool *pool, _PyInterpreterFrame *f)
         PaalActiveVirt av = pool->active_back();
         pool->active_pop();
         PyObject *obj = av.obj;
-        if (_Py_IsOwnedByCurrentThread(obj) && obj->ob_ref_local == 1 &&
-                _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared) == 0) {
+        if (
+            _Py_IsOwnedByCurrentThread(obj) &&
+            obj->ob_ref_local == 1 &&
+            _Py_atomic_load_ssize_relaxed(&obj->ob_ref_shared) == 0
+        ) {
             if (av.kind == PAAL_VIRT_KIND_DICT) {
                 if (PyDict_GET_SIZE(obj) == 0 && pool->n_dicts < PAAL_VIRT_POOL_CAP) {
                     pool->empty_dicts[pool->n_dicts++] = obj;

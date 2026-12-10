@@ -32,7 +32,12 @@ bool
 paal_global_watch_available(void);
 
 void
-paal_global_watch_refill_in(PyObject *globals, PyObject *builtins, PyObject *name, PaalGlobalCell *cell);
+paal_global_watch_refill_in(
+    PyObject *globals,
+    PyObject *builtins,
+    PyObject *name,
+    PaalGlobalCell *cell
+);
 
 
 // === Watcher-driven compile dependencies (dict keys, types, functions) ===
@@ -45,7 +50,13 @@ void
 paal_deps_release(uintptr_t addr);
 
 int
-paal_deps_watch_global(uintptr_t addr, PyObject *globals, PyObject *builtins, PyObject *name, PyObject *expected);
+paal_deps_watch_global(
+    uintptr_t addr,
+    PyObject *globals,
+    PyObject *builtins,
+    PyObject *name,
+    PyObject *expected
+);
 
 int
 paal_deps_watch_type(uintptr_t addr, PyObject *cls_obj, uint32_t expected_version);
@@ -57,7 +68,8 @@ paal_deps_watch_func(
     PyObject *expected_code,
     PyObject *expected_defaults,
     PyObject *expected_kwdefaults,
-    uint32_t expected_version);
+    uint32_t expected_version
+);
 
 int
 paal_deps_is_valid(uintptr_t addr);
@@ -85,7 +97,8 @@ paal_abc_setup(
     PyObject *check,
     PyObject *abc_module,
     PyTypeObject *data_type,
-    uint64_t token);
+    uint64_t token
+);
 
 uintptr_t
 paal_abc_counter_addr(void);

@@ -169,20 +169,43 @@ paal_raw_words_adopt_clean(PyObject *obj, PyObject *Py_UNUSED(ignored))
 
 
 static PyMethodDef paal_raw_words_methods[] = {
-    {"write_u64", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_u64)),
-     METH_FASTCALL, PyDoc_STR("Write a 64-bit word at index.")},
-    {"read_u64", paal_raw_words_read_u64, METH_O, PyDoc_STR("Read a 64-bit word at index.")},
-    {"adopt_clean", paal_raw_words_adopt_clean, METH_NOARGS,
-     PyDoc_STR("Transfer ownership of the backing C buffer to a fresh RawWords on the current thread.")},
+    {
+        "write_u64",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_u64)),
+        METH_FASTCALL,
+        PyDoc_STR("Write a 64-bit word at index.")
+    },
+    {
+        "read_u64",
+        paal_raw_words_read_u64,
+        METH_O,
+        PyDoc_STR("Read a 64-bit word at index.")
+    },
+    {
+        "adopt_clean",
+        paal_raw_words_adopt_clean,
+        METH_NOARGS,
+        PyDoc_STR("Transfer ownership of the backing C buffer to a fresh RawWords on the current thread.")
+    },
     {nullptr, nullptr, 0, nullptr},
 };
 
 
 static PyGetSetDef paal_raw_words_getsets[] = {
-    {const_cast<char *>("addr"), paal_raw_words_get_addr, nullptr,
-     const_cast<char *>("Base address as an integer."), nullptr},
-    {const_cast<char *>("nwords"), paal_raw_words_get_nwords, nullptr,
-     const_cast<char *>("Number of 64-bit words."), nullptr},
+    {
+        const_cast<char *>("addr"),
+        paal_raw_words_get_addr,
+        nullptr,
+        const_cast<char *>("Base address as an integer."),
+        nullptr
+    },
+    {
+        const_cast<char *>("nwords"),
+        paal_raw_words_get_nwords,
+        nullptr,
+        const_cast<char *>("Number of 64-bit words."),
+        nullptr
+    },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
@@ -239,7 +262,10 @@ probe_name_to_id(const char *name, Py_ssize_t len, bool create)
     if (g_extra_probes != nullptr) {
         for (size_t i = 0; i < g_extra_probes->size(); i++) {
             const std::string &s = (*g_extra_probes)[i];
-            if (static_cast<Py_ssize_t>(s.size()) == len && std::memcmp(s.data(), name, static_cast<size_t>(len)) == 0) {
+            if (
+                static_cast<Py_ssize_t>(s.size()) == len &&
+                std::memcmp(s.data(), name, static_cast<size_t>(len)) == 0
+            ) {
                 PyMutex_Unlock(&g_probe_id_mutex);
                 return static_cast<int>(5 + i);
             }
@@ -343,8 +369,8 @@ profile_words_locked(
     uint64_t offset,
     uint32_t count,
     uint32_t *mismatch_out,
-    bool *oom_out)
-{
+    bool *oom_out
+) {
     *mismatch_out = 0;
     *oom_out = false;
     uint64_t key = (offset << 8) | static_cast<uint64_t>(pid);
@@ -518,14 +544,27 @@ paal_profile_store_words(PyObject *obj, PyObject *const *args, Py_ssize_t nargs)
     bool oom = false;
     PyMutex_Lock(&self->lock);
     uint64_t *ptr = profile_words_locked(
-        self, pid, static_cast<uint64_t>(offset), static_cast<uint32_t>(count), &mismatch, &oom);
+        self,
+        pid,
+        static_cast<uint64_t>(offset),
+        static_cast<uint32_t>(count),
+        &mismatch,
+        &oom
+    );
     PyMutex_Unlock(&self->lock);
 
     if (ptr == nullptr) {
         if (oom) {
             return PyErr_NoMemory();
         }
-        PyErr_Format(PyExc_ValueError, "%s at %lld has %u words, not %ld", pname, offset, mismatch, count);
+        PyErr_Format(
+            PyExc_ValueError,
+            "%s at %lld has %u words, not %ld",
+            pname,
+            offset,
+            mismatch,
+            count
+        );
         return nullptr;
     }
     return PyLong_FromUnsignedLongLong(reinterpret_cast<uintptr_t>(ptr));
@@ -848,6 +887,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
                 cur[5] = 1;
             }
         }
+
     } else if (pid == 1) {  // 'operand_types'
         const uint64_t int_addr = reinterpret_cast<uintptr_t>(&PyLong_Type);
         const uint64_t float_addr = reinterpret_cast<uintptr_t>(&PyFloat_Type);
@@ -875,6 +915,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
                 cur[i] = 1;
             }
         }
+
     } else if (pid == 2 && mn == 7) {  // 'callees': [0]=mono, [1]=func, [2]=arg0_cls, [3..6]=poly
         auto add_poly = [](uint64_t dst_arr[16], uint64_t entry) {
             if (entry == 0) {
@@ -898,6 +939,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
             }
             dst_arr[6] = 1;
         };
+
         if (missed[0] != 0) {
             if (cur[0] == 0) {
                 cur[0] = missed[0];
@@ -944,8 +986,10 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
         if (missed[2] != 0 && cur[2] != 1 && missed[2] != cur[2]) {
             cur[2] = (cur[2] == 0) ? missed[2] : 1;
         }
+
     } else {
         Py_RETURN_FALSE;
+
     }
 
     bool changed = false;
@@ -982,26 +1026,60 @@ paal_profile_store_pin(PyObject *obj, PyObject *arg)
 
 
 static PyMethodDef paal_profile_store_methods[] = {
-    {"words", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_words)),
-     METH_FASTCALL, PyDoc_STR("Allocate or return probe words address for (probe, offset, count).")},
-    {"read", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read)),
-     METH_FASTCALL, PyDoc_STR("Read probe words as a tuple of ints, or None.")},
-    {"read_bytes", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read_bytes)),
-     METH_FASTCALL, PyDoc_STR("Read raw little-endian probe word bytes, or None.")},
-    {"address_and_count",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_address_and_count)),
-     METH_FASTCALL, PyDoc_STR("Return (addr, count) for (probe, offset), or (0, 0).")},
-    {"offsets", paal_profile_store_offsets, METH_O, PyDoc_STR("Return sorted offsets recorded for probe.")},
-    {"merge_miss", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_merge_miss)),
-     METH_FASTCALL, PyDoc_STR("Merge cold-path guard-miss observations from miss_store.")},
-    {"pin", paal_profile_store_pin, METH_O, PyDoc_STR("Pin an object alive for this store's lifetime.")},
+    {
+        "words",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_words)),
+        METH_FASTCALL,
+        PyDoc_STR("Allocate or return probe words address for (probe, offset, count).")
+    },
+    {
+        "read",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read)),
+        METH_FASTCALL,
+        PyDoc_STR("Read probe words as a tuple of ints, or None.")
+    },
+    {
+        "read_bytes",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read_bytes)),
+        METH_FASTCALL,
+        PyDoc_STR("Read raw little-endian probe word bytes, or None.")
+    },
+    {
+        "address_and_count",
+         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_address_and_count)),
+        METH_FASTCALL,
+        PyDoc_STR("Return (addr, count) for (probe, offset), or (0, 0).")
+    },
+    {
+        "offsets",
+        paal_profile_store_offsets,
+        METH_O,
+        PyDoc_STR("Return sorted offsets recorded for probe.")
+    },
+    {
+        "merge_miss",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_merge_miss)),
+        METH_FASTCALL,
+        PyDoc_STR("Merge cold-path guard-miss observations from miss_store.")
+    },
+    {
+        "pin",
+        paal_profile_store_pin,
+        METH_O,
+        PyDoc_STR("Pin an object alive for this store's lifetime.")
+    },
     {nullptr, nullptr, 0, nullptr},
 };
 
 
 static PyGetSetDef paal_profile_store_getsets[] = {
-    {const_cast<char *>("has_entries"), paal_profile_store_has_entries, nullptr,
-     const_cast<char *>("Whether any probe entries have been allocated."), nullptr},
+    {
+        const_cast<char *>("has_entries"),
+        paal_profile_store_has_entries,
+        nullptr,
+        const_cast<char *>("Whether any probe entries have been allocated."),
+        nullptr
+    },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
