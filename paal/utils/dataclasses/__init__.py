@@ -64,6 +64,8 @@ from .fields_ import (
     field_names,
 
     field_modifier,
+
+    make_field,
 )
 
 from .misc import (  # noqa

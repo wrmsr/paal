@@ -1,12 +1,11 @@
 # ruff: noqa: SLF001 I001
+import dataclasses as dc
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _FIELD_CLASSVAR,  # noqa
 
     _FIELDS,  # noqa
-
-    Field,
 )
 
 from .. import check
@@ -18,7 +17,7 @@ T = ta.TypeVar('T')
 ##
 
 
-def fields_by_name(class_or_instance: ta.Any) -> ta.Mapping[str, Field]:
+def fields_by_name(class_or_instance: ta.Any) -> ta.Mapping[str, dc.Field]:
     try:
         return getattr(class_or_instance, _FIELDS)
     except AttributeError:
@@ -75,7 +74,7 @@ def field_names(cls: type) -> tuple[str, ...]:
 
 
 class field_modifier:  # noqa
-    def __init__(self, fn: ta.Callable[[Field], Field]) -> None:
+    def __init__(self, fn: ta.Callable[[dc.Field], dc.Field]) -> None:
         super().__init__()
 
         self.fn = fn
@@ -84,4 +83,41 @@ class field_modifier:  # noqa
         return self(other)
 
     def __call__(self, f: T) -> T:
-        return check.isinstance(self.fn(check.isinstance(f, Field)), Field)  # type: ignore
+        return check.isinstance(self.fn(check.isinstance(f, dc.Field)), dc.Field)  # type: ignore
+
+
+##
+
+
+def make_field(
+        name: str | None = None,
+        type: ta.Any | None = None,  # noqa
+        *,
+        default: ta.Any = dc.MISSING,
+        default_factory: ta.Any = dc.MISSING,
+        init: bool = True,
+        repr: bool = True,  # noqa
+        hash: bool | None = None,  # noqa
+        compare: bool = True,
+        metadata: ta.Mapping | None = None,
+        kw_only: ta.Any = dc.MISSING,
+        doc: ta.Any | None = None,
+) -> dc.Field:
+    fld = dc.field(
+        default=default,
+        default_factory=default_factory,
+        init=init,
+        repr=repr,
+        hash=hash,
+        compare=compare,
+        metadata=metadata,
+        kw_only=kw_only,
+        doc=doc,
+    )
+
+    if name is not None:
+        fld.name = name
+    if type is not None:
+        fld.type = type
+
+    return fld

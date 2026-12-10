@@ -1,21 +1,13 @@
 # ruff: noqa: SLF001 I001
+import dataclasses as dc
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    MISSING,
-
     _FIELD_INITVAR,  # noqa
 
     _FIELDS,  # noqa
 
-    InitVar,
-
-    Field,
-    field,
-
-    fields,
     _is_dataclass_instance,  # noqa
-    is_dataclass,
 )
 
 from .fields_ import _field_names
@@ -42,7 +34,7 @@ def replace(obj: T, /, **changes: ta.Any) -> T:
     for name in fns.init:
         if name not in changes:
             f = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]
-            if f._field_type is _FIELD_INITVAR and f.default is MISSING:
+            if f._field_type is _FIELD_INITVAR and f.default is dc.MISSING:
                 raise TypeError(f'InitVar {name!r} must be specified with replace()')
             changes[name] = getattr(obj, name)
     return cls(**changes)
@@ -58,11 +50,11 @@ def replace_(obj: T, /, **changes: ta.Any) -> T:
 
 
 def shallow_astuple(o: ta.Any) -> tuple[ta.Any, ...]:
-    return tuple(getattr(o, f.name) for f in fields(o))
+    return tuple(getattr(o, f.name) for f in dc.fields(o))
 
 
 def shallow_asdict(o: ta.Any) -> dict[str, ta.Any]:
-    return {f.name: getattr(o, f.name) for f in fields(o)}
+    return {f.name: getattr(o, f.name) for f in dc.fields(o)}
 
 
 ##
@@ -92,7 +84,7 @@ def install_cache_hash(
         cached_hash_attr: str = '__dataclass_hash__',
 ) -> ta.Callable[[type[T]], type[T]]:
     def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and is_dataclass(cls)):
+        if not (isinstance(cls, type) and dc.is_dataclass(cls)):
             raise TypeError(cls)
 
         # dict lookup, not attribute - an eq=True/frozen=False dataclass sets __hash__ to None in the class dict, which
@@ -139,7 +131,7 @@ def dataclass_repr(
         *,
         terse: bool = False,
         filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, Field, ta.Any], bool],
+            ta.Callable[[ta.Any, dc.Field, ta.Any], bool],
             ta.Literal['omit_none', 'omit_falsey'],
             None,
         ] = None,
@@ -154,7 +146,7 @@ def dataclass_repr(
     ]
 
     i = 0
-    for f in fields(obj):
+    for f in dc.fields(obj):
         if not f.repr:
             continue
 
@@ -190,13 +182,13 @@ def install_repr(
         *,
         terse: bool = False,
         filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, Field, ta.Any], bool],
+            ta.Callable[[ta.Any, dc.Field, ta.Any], bool],
             ta.Literal['omit_none', 'omit_falsey'],
             None,
         ] = None,
 ) -> ta.Callable[[type[T]], type[T]]:
     def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and is_dataclass(cls)):
+        if not (isinstance(cls, type) and dc.is_dataclass(cls)):
             raise TypeError(cls)
 
         def repr_impl(self) -> str:

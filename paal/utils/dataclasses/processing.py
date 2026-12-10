@@ -79,15 +79,20 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .structs import get_class_struct_options
-from .structs import ClassStructOptions
-from .fields_ import _FIELD_NAMES_ATTR
-from .fields_ import _build_field_names
-from .structs import _make_struct_class
-from .structs import _plan_struct
-from .misc import replace
+from ..check import check
 from .extras import ClassExtraOptions
 from .extras import get_class_extra_options
+from .fields_ import _FIELD_NAMES_ATTR
+from .fields_ import _build_field_names
+from .fields_ import make_field
+from .misc import replace
+from .structs import ClassStructOptions
+from .structs import _make_struct_class
+from .structs import _plan_struct
+from .structs import get_class_struct_options
+
+
+T = ta.TypeVar('T')
 
 
 ##
@@ -369,7 +374,7 @@ class _AspectProcessor:
     @_dc.dataclass(frozen=True, kw_only=True)
     class _ProcessResult:
         funcs: ta.Sequence[_Func] | None = None
-        extra_slots: ta.Sequence[tuple[str, ta.Any]] | None = None
+        extra_slots: ta.Sequence[Field] | None = None
 
     def process(self) -> _ProcessResult | None:
         raise NotImplementedError
@@ -819,7 +824,7 @@ class _HashProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
-            extra_slots=[(_CACHED_HASH_ATTR, int)] if ctx.class_extra_options().cache_hash else None,
+            extra_slots=[make_field(_CACHED_HASH_ATTR, int)] if ctx.class_extra_options().cache_hash else None,
         )
 
 
@@ -972,11 +977,8 @@ class _ClassProcessor:
             # FIXME: _add_slots recalcs names anyway lol
             slot_fields = dict(ctx.fields_by_name())
             for apr in aprs:
-                for ap_slot_name, ap_slot_type in apr.extra_slots or ():
-                    ap_slot_fld = field()
-                    ap_slot_fld.name = ap_slot_name
-                    ap_slot_fld.type = ap_slot_type
-                    slot_fields[ap_slot_name] = ap_slot_fld
+                for ap_slot in apr.extra_slots or ():
+                    slot_fields[check.non_empty_str(ap_slot.name)] = ap_slot
 
             struct_plan = _plan_struct(
                 ret_cls,
@@ -1013,20 +1015,20 @@ class _ClassProcessor:
 
 
 def dataclass(
-        cls=None,
+        cls: T | None = None,
         /,
         *,
-        init=True,
-        repr=True,  # noqa
-        eq=True,
-        order=False,
-        unsafe_hash=False,
-        frozen=False,
-        match_args=True,
-        kw_only=False,
-        slots=False,
-        weakref_slot=False,
-):
+        init: bool = True,
+        repr: bool = True,  # noqa
+        eq: bool = True,
+        order: bool = False,
+        unsafe_hash: bool = False,
+        frozen: bool = False,
+        match_args: bool = True,
+        kw_only: bool = False,
+        slots: bool = False,
+        weakref_slot: bool = False,
+) -> T | ta.Callable[[T], T]:
     """
     Add dunder methods based on the fields defined in the class.
 
