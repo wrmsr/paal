@@ -19,8 +19,8 @@ ARG PYTHON_VERSION=3.15.3
 
 ARG TEST_IMAGE=debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
 
-FROM quay.io/pypa/manylinux_2_28_x86_64:2026.11.07-1@sha256:9555ba6c479fa69a2aa80ad1dc57154a60d562b19df159361d9379a02beb1e36 AS base-amd64
-FROM quay.io/pypa/manylinux_2_28_aarch64:2026.11.07-1@sha256:cb37f0d66c8a75abb93cf6085cad1f1427cd7208f0c0fc48359bb1eea9924f21 AS base-arm64
+FROM quay.io/pypa/manylinux_2_28_x86_64:2026.12.09-1@sha256:0f9ea13290d1f6b5c77cffbade29e127b0b1905a240afa4d79a18f5276c1a08d AS base-amd64
+FROM quay.io/pypa/manylinux_2_28_aarch64:2026.12.09-1@sha256:dfe4867a17a887bb249f5a293a001e063c4a2a28b063b1a3a6d72f479cada460 AS base-arm64
 
 FROM ghcr.io/astral-sh/uv:0.13.7@sha256:96f40d3904aad8d0bd010539001d36c8e2188b981e1334471a90c4a1d93bb490 AS uv
 
@@ -70,7 +70,21 @@ import importlib.metadata as md
 import sys
 import sysconfig
 
-for dist in sys.argv[1:]:
+expected_version = sys.argv[1]
+expected_tuple = tuple(map(int, expected_version.split(".")))
+
+if (
+    sys.implementation.name != "cpython"
+    or sys.version_info[:3] != expected_tuple
+    or sys.version_info.releaselevel != "final"
+    or not sysconfig.get_config_var("Py_GIL_DISABLED")
+):
+    raise RuntimeError(
+        f"expected free-threaded CPython {expected_version}; "
+        f"got {sys.version!r}"
+    )
+
+for dist in sys.argv[2:]:
     d = md.distribution(dist)
     mods = []
     for f in (d.files or []):
@@ -99,7 +113,7 @@ RUN set -eux; \
     pybin="/opt/python/${PY}/bin"; \
     "${pybin}/python" -m pip install --no-deps /out/*-"${PY}"-*.whl; \
     dists="$(for w in /out/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
-    "${pybin}/python" /check.py ${dists}
+    "${pybin}/python" /check.py "${PYTHON_VERSION}" ${dists}
 
 
 ##
@@ -123,7 +137,7 @@ RUN set -eux; \
     uv venv --python "${PYTHON_VERSION}t" /venv; \
     uv pip install --python /venv/bin/python --no-deps /wheels/*-"${PY}"-*.whl; \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
-    /venv/bin/python /check.py ${dists}; \
+    /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
     echo 'smoke test ok'
 
 
