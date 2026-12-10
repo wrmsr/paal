@@ -2928,7 +2928,7 @@ class Lowerer(Emitter):
             b.store(b.sr_new(b.copy(id(op.default))), home, ty=Ty.L)
             b.jmp(done)
             b.block(there)
-            found = b.sr_try_new_compare(slot, value, strong=True)
+            found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
             self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
             b.store(found, home, ty=Ty.L)
             b.jmp(done)
@@ -2982,7 +2982,7 @@ class Lowerer(Emitter):
             b.store(b.sr_steal(got), home, ty=Ty.L)
             b.jmp(done)
             b.block(there)
-            found = b.sr_try_new_compare(slot, value, strong=True)
+            found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
             self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
             b.store(found, home, ty=Ty.L)
             b.jmp(done)
@@ -2992,7 +2992,7 @@ class Lowerer(Emitter):
         if op.landing is None:
             self._must(b.cmp('cnel', value, 0, ty=Ty.W), state)
         # (a counted reference always: the value is held where no collector looks)
-        found = b.sr_try_new_compare(slot, value, strong=True)
+        found = b.sr_try_new_compare(slot, value, strong=True, owner=obj)
         self._must(b.cmp('cnel', found, 0, ty=Ty.W), state)
         if use_managed_fb:
             b.store(found, home, ty=Ty.L)

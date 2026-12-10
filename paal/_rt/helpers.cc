@@ -13,6 +13,7 @@
 
 #include "internal/pycore_call.h"              // _PY_FASTCALL_SMALL_STACK
 #include "internal/pycore_ceval.h"             // _PyObjectArray_*
+#include "internal/pycore_dict.h"              // PyDictValues, _PyObject_InlineValues
 #include "internal/pycore_list.h"              // _PyList_AppendTakeRef
 #include "internal/pycore_lock.h"              // PyMutex_LockFast
 #include "internal/pycore_stackref.h"          // _PyStackRef and its ops
@@ -1055,10 +1056,39 @@ paal_try_incref_compare(PyObject **src, PyObject *op)
 // frame and registers: always an owned reference, so a deferred object is incref'd rather than pushed tagged (a tagged
 // reference to it is only kept alive by being on a frame's visible stack). _Py_TryIncrefCompare: the shared-count
 // increment plus the re-check that `src` still holds `op`. Returns op (owned), or 0 if the value moved.
+//
+// When `owner != nullptr` (a slot/inline-value/tuple field owned by `owner`), a cold miss on a cross-thread mortal
+// object whose `ob_ref_shared == 0` (no `_Py_REF_MAYBE_WEAKREF` bit yet) acquires `owner`'s critical section once,
+// re-checks inline validity and `*src == op`, and takes a reference with `_Py_NewRefWithLock` (setting
+// `_Py_REF_MAYBE_WEAKREF` so all subsequent cross-thread reads succeed lock-free in `_Py_TryIncrefCompare`).
 static PyObject *
-paal_try_incref_compare_strong(PyObject **src, PyObject *op)
+paal_try_incref_compare_strong(PyObject **src, PyObject *op, PyObject *owner)
 {
-    return _Py_TryIncrefCompare(src, op) ? op : nullptr;
+    if (_Py_TryIncrefCompare(src, op)) {
+        return op;
+    }
+    if (owner == nullptr) {
+        return nullptr;
+    }
+    PyObject *res = nullptr;
+    Py_BEGIN_CRITICAL_SECTION(owner);
+    bool ok = true;
+    PyTypeObject *tp = Py_TYPE(owner);
+    if ((tp->tp_flags & Py_TPFLAGS_INLINE_VALUES) != 0) {
+        char *iv_base = reinterpret_cast<char *>(owner) + tp->tp_basicsize;
+        if (reinterpret_cast<char *>(src) >= iv_base) {
+            PyDictValues *values = _PyObject_InlineValues(owner);
+            ok = values != nullptr && FT_ATOMIC_LOAD_UINT8_RELAXED(values->valid) != 0;
+        }
+    }
+    if (ok) {
+        PyObject *cur = static_cast<PyObject *>(_Py_atomic_load_ptr_acquire(src));
+        if (cur != nullptr && cur == op) {
+            res = _Py_NewRefWithLock(cur);
+        }
+    }
+    Py_END_CRITICAL_SECTION();
+    return res;
 }
 
 

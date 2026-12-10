@@ -9,11 +9,13 @@ Regression tests for bugs surfaced during the CPython 3.15.2t full-stdlib soak:
 3. Free-threaded lock discipline (`is_unique_unlocked`) in `paal/llpy/{mappings,seqs,builtins,runtime}.py` and
    `for_iter_virtual_dict` under concurrent mutation (`test_weakref.test_threaded_weak_value_dict_copy`).
 """
+import enum
 import threading
 import weakref
 
 import pytest
 
+from ..testing import check
 from ..testing import drive
 from ..testing import graph_of
 from ..testing import hir_session
@@ -296,3 +298,145 @@ def test_freethreaded_dict_pop_set_binops_and_virtual_dict_iter_zero_deopt() -> 
         finally:
             stop.set()
             bg_t.join()
+
+
+def test_cross_thread_load_field_newref_with_lock_zero_deopt() -> None:
+    """
+    Objects allocated on another thread start with `ob_tid != cur_tid` and `ob_ref_shared == 0`; reading their
+    attributes via `LoadField` must take `_Py_NewRefWithLock` cleanly with ZERO deopts and exact refcounts.
+    """
+
+    from ... import _rt
+
+    class _Box:
+        __slots__ = ('val', 'tag')
+
+        def __init__(self, val, tag) -> None:
+            self.val = val
+            self.tag = tag
+
+    def read_vals(boxes):
+        tot = 0
+        for b in boxes:
+            v = b.val
+            t = b.tag
+            tot += len(v) + len(t)
+        return tot
+
+    # Allocate boxes on a worker thread so their `ob_tid` belongs to the worker while their fields start with
+    # `ob_ref_shared == 0`. Keep the worker alive during the loop so `ob_tid` stays live.
+    created: list[_Box] = []
+    ready = threading.Event()
+    stop = threading.Event()
+
+    def creator() -> None:
+        for i in range(64):
+            created.append(_Box([i, i + 1], (i, i + 2, i + 3)))
+        ready.set()
+        stop.wait()
+
+    th = threading.Thread(target=creator)
+    th.start()
+    ready.wait()
+    try:
+        local_boxes = [_Box([1, 2], (3, 4, 5)) for _ in range(8)]
+        with hir_session():
+            drive(read_vals, [(local_boxes,)])
+            before = _rt.get_code_state(read_vals.__code__)['deopts']
+            for _ in range(50):
+                assert read_vals(created) == 64 * 5
+            after = _rt.get_code_state(read_vals.__code__)['deopts']
+            assert after - before == 0, f'cross-thread LoadField deopted {after - before}x'
+    finally:
+        stop.set()
+        th.join()
+
+
+def test_tuple_compare_bool_and_contains_set_int_enum_zero_deopt() -> None:
+    """
+    `TupleCompare` must handle `bool` elements alongside `int` without deopting, and `ContainsSetInt` must handle
+    `IntEnum` / `IntFlag` members (plain `int` subclasses with `long_richcompare`) without deopting.
+    """
+
+    from ... import _rt
+
+    class _Op(enum.IntEnum):
+        ADD = 1
+        SUB = 2
+        MUL = 3
+        CALL = 4
+
+    sink_ops = frozenset((_Op.ADD, _Op.SUB, _Op.MUL))
+
+    def cmp_tuples(a, b):
+        return (a < b, a <= b, a > b, a >= b, a == b)
+
+    def check_ops(ops):
+        n = 0
+        for raw in ops:
+            op = raw + 0
+            if op in sink_ops:
+                n += 1
+        return n
+
+    pairs = [
+        ((False, -1), (True, -1)),
+        ((True, 0), (False, 5)),
+        ((False, 1), (0, 2)),
+        ((True, 0), (1, 0)),
+        ((True, 3), (True, 2)),
+    ]
+    # Plain `int` lookup into a `frozenset` of `IntEnum` members (`op in _SINK_OPS` pattern): emits `ContainsSetInt`
+    # and exercises `int_obj_eq_i64` against `TPFLAGS_LONG_SUBCLASS` entries with zero deopts!
+    ops_seq = [1, 4, 2, 3, 4, 1, 99]
+
+    with hir_session():
+        drive(cmp_tuples, pairs)
+        drive(check_ops, [(ops_seq,)])
+        assert 'ContainsSetInt' in graph_of(check_ops)
+        b_cmp = _rt.get_code_state(cmp_tuples.__code__)['deopts']
+        b_ops = _rt.get_code_state(check_ops.__code__)['deopts']
+        for _ in range(60):
+            for a, b in pairs:
+                assert cmp_tuples(a, b) == (a < b, a <= b, a > b, a >= b, a == b)
+            assert check_ops(ops_seq) == 4
+        assert _rt.get_code_state(cmp_tuples.__code__)['deopts'] - b_cmp == 0
+        assert _rt.get_code_state(check_ops.__code__)['deopts'] - b_ops == 0
+
+    check(cmp_tuples, pairs)
+    check(check_ops, [(ops_seq,)])
+
+
+def test_tuple_item_backed_locals_and_spliced_inline_comp_after_if_join() -> None:
+    """
+    1. `TupleItem` / `LoadTupleItem` in `backed_locals` must still keep refs alive when the tuple local is
+       reassigned before the unpacked element is used.
+    2. Inlining a callee whose `if` join precedes an inline comprehension (`LOAD_FAST_AND_CLEAR`) must not
+       treat the statically-unbound comprehension local as `maybe_unbound`.
+    """
+
+    def unpack_then_overwrite(pair):
+        a, b = pair
+        pair = (object(), object())
+        return (a, b, pair[0] is not a)
+
+    def callee_with_if_and_comp(flag, xs, ys):
+        acc = 0
+        if flag:
+            acc = 1
+        else:
+            acc = 2
+        res = {e for e in xs if e not in ys}
+        return acc + len(res)
+
+    def caller_splices_comp(flag, xs, ys):
+        return callee_with_if_and_comp(flag, xs, ys) + callee_with_if_and_comp(not flag, ys, xs)
+
+    check(unpack_then_overwrite, [(([1, 2], [3, 4]),), (([5], [6, 7]),)])
+    check(
+        caller_splices_comp,
+        [
+            (True, [1, 2, 3, 4], {2, 4}),
+            (False, [5, 6], {6, 7, 8}),
+        ],
+    )

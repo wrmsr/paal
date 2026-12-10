@@ -290,14 +290,14 @@ _POLY_EQ_BUILTINS = frozenset({
     set,
     frozenset,
 })
-_POLY_EQ_SAME_SKIP = frozenset({
+_POLY_EQ_CONTAINER_SKIP = frozenset({
     list,
     dict,
     frozendict,
     set,
     frozenset,
-    float,
 })
+_POLY_EQ_SAME_SKIP = _POLY_EQ_CONTAINER_SKIP | {float}
 _IDENTITY_EQ_TYPES: tuple[type, ...] = (
     type,
     type(None),
@@ -794,6 +794,9 @@ class Lifter(Lifting):
     @property
     def spliced(self) -> SplicedSites:
         return self._spliced
+
+    def is_counted_splice(self, offset: int) -> bool:
+        return self._recorder is not None and offset in self._recorder.only_for('executions')
 
     @property
     def plan_callee(
@@ -2989,6 +2992,8 @@ class Lifter(Lifting):
         if lt is not None and not cls._is_poly_eq_safe_cls(lt):
             return False
         if rt is not None and not cls._is_poly_eq_safe_cls(rt):
+            return False
+        if (lt is None and rt in _POLY_EQ_CONTAINER_SKIP) or (rt is None and lt in _POLY_EQ_CONTAINER_SKIP):
             return False
         if lt is not None and rt is not None:
             if lt is rt and lt in _POLY_EQ_SAME_SKIP:
@@ -5297,6 +5302,13 @@ class Lifter(Lifting):
             nxt = by_label.get(blk.successors[0])
             if nxt is not None:
                 blk = nxt
+
+        if not in_inline and len(self._code.co_code) > 512:
+            # In large non-frameless functions, pruning a mid-function non-terminating cold branch risks kicking
+            # hundreds of lines of hot code into `_PyEval_EvalFrameDefault` on a single rare case; only prune
+            # terminating arms (`return`/`raise`) there.
+            if not blk.instrs or blk.instrs[-1].opinfo.control not in ('return', 'raise', 'reraise'):
+                return False
 
         for instr in blk.instrs:
             name = instr.opinfo.name

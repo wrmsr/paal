@@ -7,6 +7,7 @@ import pytest
 
 from .... import _rt
 from ....utils import dataclasses as dc
+from ...profiling.emitting import IMPURE_TUPLE
 from ...profiling.emitting import NUMBER
 from ...profiling.emitting import SEVERAL
 from ...profiling.kinds.callees import Callees
@@ -335,11 +336,12 @@ def test_profile_symbolic_roundtrip() -> None:
     _rt.note_type(_fixtures.SlottedVec)
     _rt.note_type(int)
 
-    # OperandTypes: int, NUMBER, SEVERAL
-    w_op = store.words(OperandTypes.name, 10, 3)
+    # OperandTypes: int, NUMBER, SEVERAL, IMPURE_TUPLE
+    w_op = store.words(OperandTypes.name, 10, 4)
     ctypes.c_uint64.from_address(w_op).value = id(int)
     ctypes.c_uint64.from_address(w_op + 8).value = NUMBER
     ctypes.c_uint64.from_address(w_op + 16).value = SEVERAL
+    ctypes.c_uint64.from_address(w_op + 24).value = IMPURE_TUPLE
 
     # Receivers: polymorphic [Point, SlottedVec] and class-itself [Point | _ITSELF]
     w_r1 = store.words(Receivers.name, 20, 6)
@@ -349,12 +351,17 @@ def test_profile_symbolic_roundtrip() -> None:
     w_r2 = store.words(Receivers.name, 30, 6)
     ctypes.c_uint64.from_address(w_r2).value = id(_fixtures.Point) | _ITSELF
 
-    # Callees: plain function code + arg0 type
+    # Callees: plain function code + arg0 type (and second site with IMPURE_TUPLE sentinel in word_idx == 2)
     callee_code = _fixtures._helper_kw.__code__
     w_c1 = store.words(Callees.name, 40, 3)
     ctypes.c_uint64.from_address(w_c1).value = id(callee_code)
     ctypes.c_uint64.from_address(w_c1 + 8).value = 0
     ctypes.c_uint64.from_address(w_c1 + 16).value = id(int)
+
+    w_c2 = store.words(Callees.name, 44, 3)
+    ctypes.c_uint64.from_address(w_c2).value = id(callee_code)
+    ctypes.c_uint64.from_address(w_c2 + 8).value = 0
+    ctypes.c_uint64.from_address(w_c2 + 16).value = IMPURE_TUPLE
 
     # Executions
     w_ex = store.words(Executions.name, 50, 1)
@@ -367,12 +374,15 @@ def test_profile_symbolic_roundtrip() -> None:
     assert blob is not None
     restored = deserialize_profile(blob, code, own_globals=gdict, own_builtins=bdict)
     assert restored is not None
-    assert restored.read(OperandTypes.name, 10) == (id(int), NUMBER, SEVERAL)
+    assert restored.read(OperandTypes.name, 10) == (id(int), NUMBER, SEVERAL, IMPURE_TUPLE)
     r20 = restored.read(Receivers.name, 20)
     r30 = restored.read(Receivers.name, 30)
     c40 = restored.read(Callees.name, 40)
+    c44 = restored.read(Callees.name, 44)
     assert r20 is not None and r20[:2] == (id(_fixtures.Point), id(_fixtures.SlottedVec))
     assert r30 is not None and r30[0] == (id(_fixtures.Point) | _ITSELF)
     assert c40 is not None and c40[0] == id(callee_code)
     assert c40[2] == id(int)
+    assert c44 is not None and c44[0] == id(callee_code)
+    assert c44[2] == IMPURE_TUPLE
     assert restored.read(Executions.name, 50) == (42,)

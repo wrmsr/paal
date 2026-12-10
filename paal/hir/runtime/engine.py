@@ -374,7 +374,7 @@ class HirEngine:
                             storms=storms,
                             retiers=retiers,
                             counted=(),
-                            quiet=quiet - frozenset(prev.get('spliced_sites', ())),
+                            quiet=quiet,
                             use_deps=bool(prev.get('use_deps', True)),
                             dep_invalidations=int(prev.get('dep_invalidations', 0)),
                             reprofiles=reprofiles,
@@ -954,6 +954,15 @@ class HirEngine:
                         if callee is not code:
                             s_waited.add(callee)
                         return None
+                    if cmd is not None and cmd.get('tier') == 'first':
+                        # A Tier-1 recording callee that has not yet run even a single native call has an all-zero
+                        # ProfileStore; treat it as unprofiled so callers do not treat live calls/loops inside it
+                        # as `never` and splice permanent Leave traps.
+                        c_st = _rt.get_code_state(callee)
+                        if c_st is None or c_st['native_calls'] <= cmd.get('native_calls_at_compile', 0):
+                            if callee is not code:
+                                s_waited.add(callee)
+                            return None
 
                     s_callees[callee] = theirs
                     c_miss = cmd.get('miss_store') if cmd is not None else None

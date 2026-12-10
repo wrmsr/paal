@@ -129,14 +129,24 @@ class FrameFunctionBuilder(FunctionBuilder):
     def sr_steal(self, obj: Value) -> Temp:
         return self._def(SrSteal, obj)
 
-    def sr_try_new_compare(self, src: Value, obj: Value, *, strong: bool = False) -> Temp:
+    def sr_try_new_compare(
+            self,
+            src: Value,
+            obj: Value,
+            *,
+            strong: bool = False,
+            owner: Value | None = None,
+    ) -> Temp:
         """
         A new stackref to `obj` (just loaded from slot `src`), or 0 if another thread replaced it meanwhile. `strong`:
         always an owned reference (never tagged) - required wherever the value is held outside the frame's visible stack
-        across a point a GC can run (docs/40).
+        across a point a GC can run (docs/40). `owner`: optional owning PyObject* whose critical section protects `src`
+        so a cold cross-thread miss can upgrade `obj` via `_Py_NewRefWithLock` without deopting.
         """
 
-        return self._def(SrTryNewCompareStrong if strong else SrTryNewCompare, src, obj, self.tid)
+        if strong:
+            return self._def(SrTryNewCompareStrong, src, obj, self.tid, owner if owner is not None else 0)
+        return self._def(SrTryNewCompare, src, obj, self.tid)
 
     def sr_as_obj_borrow(self, ref: Value) -> Temp:
         return self._def(SrAsObjBorrow, ref)

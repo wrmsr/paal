@@ -198,9 +198,11 @@ class _Spill:
         self._slot8: int = 0  # ditto, 8 bytes
         self._gmask: int = 0  # the registers of mask 0, as bits
         self._freg: int = 0  # the registers of mask 1, as bits
-        self._fset: set[int] = set()  # the temporaries of mask 1
-        self._told: dict[int, set[int]] = {}  # _sethint: per register set, the temporaries hinted with it
-        self._slotted: set[int] = set()  # the temporaries that have a slot
+        self._fset: BitIntSet = BitIntSet()  # the temporaries of mask 1, shifted by -TMP0
+        self._has_f: bool = False
+        self._told: dict[int, BitIntSet] = {}  # _sethint: per register set, temporaries hinted with it (-TMP0)
+        self._slotted: BitIntSet = BitIntSet()  # the temporaries that have a slot, shifted by -TMP0
+        self._nt_virt: int = 0
         self._next_use: dict[int, int] = {}  # nearest following use in this block, by original instruction index
         self._call_position: int = -1  # only call-boundary limits use the local tie breaker
 
@@ -225,7 +227,7 @@ class _Spill:
 
             s += self._locs
             self._tmp[t].slot = s
-            self._slotted.add(t)
+            self._slotted.add(t - TMP0)
 
         return SLOT(s)
 
@@ -280,8 +282,7 @@ class _Spill:
         """
 
         t_ = self._ctx.T
-        fset = self._fset
-        if not (b1.r & self._freg) and (not fset or fset.isdisjoint(b1.s)):
+        if not (b1.r & self._freg) and (not self._has_f or b1.s.isdisjoint_bitset(self._fset)):
             # nothing of the second class in it - the usual case: the second set is empty, and limiting it does nothing
             if b1.r.bit_count() + len(b1.s) > t_.ngpr - k1:
                 self._limit(b1, t_.ngpr - k1, f)
@@ -289,10 +290,11 @@ class _Spill:
 
         b2 = BSet(len(self._tmp))
         b2.r = b1.r & self._freg
-        b2.s = b1.s & fset if fset else set()
+        if self._has_f:
+            b2.s = b1.s.copy_inter_bitset(self._fset)
         b1.r &= self._gmask
         if b2.s:
-            b1.s -= b2.s
+            b1.s.diff_update(b2.s)
         self._limit(b1, t_.ngpr - k1, f)
         self._limit(b2, t_.nfpr - k2, f)
         b1.union(b2)
@@ -310,19 +312,19 @@ class _Spill:
         if told is None:
             if len(self._told) >= 32:
                 self._told.clear()
-            told = self._told[r] = set()
+            told = self._told[r] = BitIntSet(capacity_bits=self._nt_virt)
+        elif us.issubset_bitset(told):
+            return
 
         tmp = self._tmp
-        for t in us:
-            if t not in told:
-                told.add(t)
-                p = tmp[t].phi
-                if p:
-                    p = phicls(t, tmp)
-                else:
-                    p = t
+        for t in us.diff_and_add_to_bitset(told, TMP0):
+            p = tmp[t].phi
+            if p:
+                p = phicls(t, tmp)
+            else:
+                p = t
 
-                tmp[p].hint.m |= r
+            tmp[p].hint.m |= r
 
     def _reloads(self, u: BSet, v: BSet) -> None:
         """Reloads temporaries in u that are not in v from their slots."""
@@ -331,12 +333,10 @@ class _Spill:
         if not us:
             return
         vs = v.s
-        d = [t for t in us if t not in vs]
-        if d:
-            if len(d) > 1:
-                d.sort()
-            for t in d:
-                emit(self._ctx, O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
+        if us.issubset(vs):
+            return
+        for t in us.diff_to_list(vs, TMP0):
+            emit(self._ctx, O.load, self._tmp[t].cls, TMP(t), self._slot(t), R)
 
     def _store(self, r: Ref, s: int) -> None:
         if s != -1:
@@ -418,19 +418,31 @@ class _Spill:
         self._slot4 = 0
         self._slot8 = 0
         self._told = {}
-        self._slotted = {t for t in range(TMP0, ntmp) if fn.tmp[t].slot != -1}
+        nt_virt = ntmp - TMP0 if ntmp > TMP0 else 0
+        self._nt_virt = nt_virt
         tmp = fn.tmp
+        slotted = BitIntSet(capacity_bits=nt_virt)
+        for t in range(TMP0, ntmp):
+            if tmp[t].slot != -1:
+                slotted.add(t - TMP0)
+        self._slotted = slotted
         freg = 0
         for t in range(min(TMP0, ntmp)):
             if t_.fpr0 <= t < t_.fpr0 + t_.nfpr:
                 freg |= 1 << t
 
         # (kbase is 0 or 1 - or -1, of a temporary with no class, which indexes the second mask too)
-        fset = {t for t in range(TMP0, ntmp) if kbase(tmp[t].cls) != 0}
+        fset = BitIntSet(capacity_bits=nt_virt)
+        has_f = False
+        for t in range(TMP0, ntmp):
+            if kbase(tmp[t].cls) != 0:
+                fset.add(t - TMP0)
+                has_f = True
         gmask = (MASK64 if ntmp >= TMP0 else (1 << ntmp) - 1) & ~freg
         self._gmask = gmask
         self._freg = freg
         self._fset = fset
+        self._has_f = has_f
 
         for bn in range(fn.nblk - 1, -1, -1):
             b = fn.rpo[bn]
@@ -457,12 +469,15 @@ class _Spill:
                     u.copy(b.out)
                     if k == 0:
                         u.r &= gmask
-                        if fset and u.s:
-                            u.s -= fset
+                        if has_f and u.s:
+                            u.s.diff_update_bitset(fset)
                     else:
                         u.r &= freg
                         if u.s:
-                            u.s &= fset
+                            if has_f:
+                                u.s.inter_update_bitset(fset)
+                            else:
+                                u.s.clear()
                     w.copy(u)
                     u.inter(hd.gen)
                     w.diff(hd.gen)
@@ -511,12 +526,8 @@ class _Spill:
             # (live out of the block and not in a register: in a slot - which most of them have by now)
             bouts = b.out.s
             if bouts:
-                vs = v.s
-                sl = self._slotted
-                need = [t for t in bouts if t not in vs and t not in sl]
+                need = bouts.diff_bitset_to_list(v.s, self._slotted, TMP0)
                 if need:
-                    if len(need) > 1:
-                        need.sort()
                     for t in need:
                         self._slot(t)
 
@@ -737,7 +748,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
             if succ is None:
                 continue
 
-            for tid in succ.in_.s:
+            for tid in succ.in_.tmps():
                 s = fn.tmp[tid].slot
                 if s >= first_slot and not b.out.has(tid):
                     si = s - first_slot

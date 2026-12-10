@@ -275,6 +275,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PyNumber_Add': (ptr, (ptr, ptr)),
     'PyNumber_InPlaceAdd': (ptr, (ptr, ptr)),
     'PyNumber_InPlaceOr': (ptr, (ptr, ptr)),
+    'PyNumber_Subtract': (ptr, (ptr, ptr)),
     'PyObject_RichCompareBool': (i32, (ptr, ptr, i32)),
     'PyMapping_GetOptionalItem': (i32, (ptr, ptr, ptr)),
     'PyObject_GetBuffer': (i32, (ptr, ptr, i32)),
@@ -316,7 +317,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
 
 RT_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'paal_try_incref_compare': (sr, (ptr, ptr)),
-    'paal_try_incref_compare_strong': (ptr, (ptr, ptr)),
+    'paal_try_incref_compare_strong': (ptr, (ptr, ptr, ptr)),
     'paal_feedback_note_type': (void, (ptr,)),
     'paal_call_py': (ptr, (ptr, ptr, ptr, i32)),
     'paal_hir_frameless_finish': (ptr, (ptr, ptr)),

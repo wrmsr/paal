@@ -118,9 +118,11 @@ from ..profiling.kinds.callees import Callee
 from ..profiling.kinds.callees import Callees
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.operand_types import Seen
+from ..profiling.profile import EmptyProfile
 from .attributes import can_unbox_for_member
 from .attributes import unbox_for_member
 from .builtins import TRUTHS
+from .builtins import is_pure_key_cls
 from .builtins import is_pure_or_tuple_key_cls
 from .plans import CallPlans
 from .plans import plan_delete_via_object
@@ -1106,7 +1108,6 @@ class CallRules:
         ):
             recv = st.stack[-2]
             key_e = st.stack[-1]
-            key_cls = self._l.known_type(key_e.value)
             if key_e.value.rep is Rep.INT:
                 state = self._l.frame_state(instr)
                 if callee.obj is set.add:
@@ -1132,7 +1133,7 @@ class CallRules:
                 self._l.release(instr, rel_list)
                 return True
 
-            if key_cls is None or is_pure_or_tuple_key_cls(key_cls):
+            if self._allow_pure_call_key(instr, key_e):
                 if key_e.value.rep is not Rep.REF or key_e.local is not None or isinstance(
                         key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
                     key_e = st.stack[-1] = self._l.as_object(key_e)
@@ -1738,6 +1739,38 @@ class CallRules:
             lf.release(instr, [name_e.value])
         return True
 
+    def _call_arg0_impure_tuple(self, offset: int) -> bool:
+        lf = self._l
+        seen_raw = lf.profile.read(OperandTypes, offset)
+        if seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].impure_tuple:
+            return True
+        cal = lf.profile.read(Callees, offset)
+        return cal is not None and cal.arg0_impure_tuple
+
+    def _allow_pure_call_key(self, instr: DecodedInstr, key_e: Entry) -> bool:
+        lf = self._l
+        if self._call_arg0_impure_tuple(instr.offset):
+            return False
+        key_cls = lf.known_type(key_e.value)
+        if key_cls is not None:
+            return is_pure_or_tuple_key_cls(key_cls)
+        seen_ops = lf.profile.operand_types(instr.offset)
+        obs_cls = seen_ops[0] if seen_ops else None
+        cal = lf.profile.read(Callees, instr.offset)
+        if obs_cls is None and cal is not None:
+            obs_cls = cal.arg0_cls
+        if obs_cls is not None:
+            return is_pure_or_tuple_key_cls(obs_cls)
+        seen_raw = lf.profile.read(OperandTypes, instr.offset)
+        if (
+                not lf.speculates or
+                (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                (cal is not None and cal.kind == 'never') or
+                (seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].types == 0)
+        ):
+            return False
+        return True
+
     def _dict_get(self, instr: DecodedInstr, *, frozen: bool = False) -> bool:
         lf = self._l
         st = lf.state
@@ -1748,12 +1781,19 @@ class CallRules:
         want_cls = frozendict if frozen else dict
         if recv.value.rep is not Rep.REF or recv.local is not None or lf.known_type(recv.value) is not want_cls:
             return False
-        if isinstance(key_e.value, VirtualTuple) and len(key_e.value.args) == 2:
+        if (
+                not self._call_arg0_impure_tuple(instr.offset) and
+                isinstance(key_e.value, VirtualTuple) and len(key_e.value.args) == 2
+        ):
             k0_v, k1_v = key_e.value.args
-            if k0_v.rep is Rep.REF and k1_v.rep is Rep.REF and not isinstance(
-                    k0_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
-            ) and not isinstance(
-                    k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
+            k0_cls = lf.known_type(k0_v)
+            k1_cls = lf.known_type(k1_v)
+            if (
+                    k0_v.rep is Rep.REF and k1_v.rep is Rep.REF and not isinstance(
+                        k0_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
+                    ) and not isinstance(
+                        k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
+                    ) and (k0_cls is None or is_pure_key_cls(k0_cls)) and (k1_cls is None or is_pure_key_cls(k1_cls))
             ):
                 if nargs == 1:
                     def_e = Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE)))
@@ -1763,8 +1803,8 @@ class CallRules:
                     DictLookupTuple2,
                     mode='get',
                     frozen=frozen,
-                    k0_cls=lf.known_type(k0_v),
-                    k1_cls=lf.known_type(k1_v),
+                    k0_cls=k0_cls,
+                    k1_cls=k1_cls,
                     args=[recv.value, k0_v, k1_v, def_e.value],
                     state=lf.frame_state(instr),
                 ))
@@ -1776,8 +1816,7 @@ class CallRules:
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
         use_int_key = key_e.value.rep is Rep.INT
-        key_cls = int if use_int_key else lf.known_type(key_e.value)
-        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
+        if not use_int_key and not self._allow_pure_call_key(instr, key_e):
             return False
         if not use_int_key and (key_e.value.rep is not Rep.REF or key_e.local is not None):
             key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
@@ -1809,8 +1848,7 @@ class CallRules:
             return False
         if isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             return False
-        key_cls = lf.known_type(key_e.value)
-        if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
+        if not self._allow_pure_call_key(instr, key_e):
             return False
         if key_e.value.rep is not Rep.REF or key_e.local is not None:
             key_e = st.stack[-n_in + 2] = lf.as_object(key_e)

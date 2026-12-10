@@ -28,6 +28,7 @@ from ..ir.ops import ByteArrayItem
 from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
+from ..ir.ops import CallKnown
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -75,6 +76,7 @@ from ..ir.values import Phi
 from ..ir.values import Value
 from ..profiling.hints import InterpreterHints
 from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.profile import EmptyProfile
 from .plans import plan_dunder_method
 from .plans import plan_special_method
 from .rules import Lifting
@@ -599,7 +601,10 @@ class BuiltinRules:
                 seen[0] is not None and
                 lf.is_cold_exc_handler(instr)
             )
+            seen_raw = lf.profile.read(OperandTypes, instr.offset)
+            key_impure_tuple = bool(seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].impure_tuple)
             if (
+                    not key_impure_tuple and
                     isinstance(index.value, VirtualTuple) and len(index.value.args) == 2 and
                     (instr.handler is None or reraise_only or cold_handler) and
                     all(
@@ -607,22 +612,25 @@ class BuiltinRules:
                         for a in index.value.args
                     )
             ):
-                state = lf.frame_state(instr)
-                if self._exactly(container.value, kind, state):
-                    k0_v, k1_v = index.value.args
-                    item = lf.emit(self._l.arena.alloc(
-                        DictLookupTuple2,
-                        mode='item',
-                        frozen=kind is frozendict,
-                        k0_cls=lf.known_type(k0_v),
-                        k1_cls=lf.known_type(k1_v),
-                        args=[container.value, k0_v, k1_v],
-                        state=state,
-                    ))
-                    del st.stack[-2:]
-                    st.stack.append(Entry(item, owned=True))
-                    lf.release(instr, [container.value] if container.owned else [])
-                    return True
+                k0_v, k1_v = index.value.args
+                k0_cls = lf.known_type(k0_v)
+                k1_cls = lf.known_type(k1_v)
+                if (k0_cls is None or is_pure_key_cls(k0_cls)) and (k1_cls is None or is_pure_key_cls(k1_cls)):
+                    state = lf.frame_state(instr)
+                    if self._exactly(container.value, kind, state):
+                        item = lf.emit(self._l.arena.alloc(
+                            DictLookupTuple2,
+                            mode='item',
+                            frozen=kind is frozendict,
+                            k0_cls=k0_cls,
+                            k1_cls=k1_cls,
+                            args=[container.value, k0_v, k1_v],
+                            state=state,
+                        ))
+                        del st.stack[-2:]
+                        st.stack.append(Entry(item, owned=True))
+                        lf.release(instr, [container.value] if container.owned else [])
+                        return True
 
             if isinstance(index.value, (VirtualTuple, VirtualEmptyDict)):
                 index = st.stack[-1] = lf.as_object(index)
@@ -630,8 +638,17 @@ class BuiltinRules:
             if not use_int_key and (index.value.rep is not Rep.REF or index.local is not None):
                 return False
             key_cls = int if use_int_key else lf.taken_for(index, seen[1])
+            if key_impure_tuple and not use_int_key:
+                return False
             if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
+            if key_cls is None:
+                if (
+                        not lf.speculates or
+                        (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                        (seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].types == 0)
+                ):
+                    return False
             state = lf.frame_state(instr)
             landing = None
             if lf.inline is None and instr.handler is not None:
@@ -924,6 +941,9 @@ class BuiltinRules:
             return False
         if isinstance(needle.value, (VirtualTuple, VirtualEmptyDict)):
             needle = st.stack[-2] = lf.as_object(needle)
+        seen_c_raw = lf.profile.read(OperandTypes, instr.offset)
+        if seen_c_raw is not None and len(seen_c_raw) >= 1 and seen_c_raw[0].impure_tuple:
+            return False
         kind: type | None = None
         matched = False
         if known_h is str and nt is str:
@@ -1146,6 +1166,21 @@ class BuiltinRules:
                 lf.inline.done = True
             return True
 
+        if isinstance(seq_entry.value, CallKnown) and seq_entry.value.is_generator:
+            return False
+        seen_ext = lf.profile.operand_types(instr.offset)
+        seq_cls = lf.taken_for(seq_entry, seen_ext[0] if seen_ext else None)
+        if seq_cls is not None and seq_cls not in (list, tuple):
+            return False
+        if seq_cls is None:
+            seen_ext_raw = lf.profile.read(OperandTypes, instr.offset)
+            if (
+                    not lf.speculates or
+                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                    (seen_ext_raw is not None and len(seen_ext_raw) >= 1 and seen_ext_raw[0].types == 0)
+            ):
+                return False
+
         lf.emit(self._l.arena.alloc(ListExtend, args=[v, seq_entry.value], state=state))
         st.stack.pop()
         if lf.inline is not None:
@@ -1179,8 +1214,18 @@ class BuiltinRules:
             if not use_int_key and lf.inline is not None and index.local is not None:
                 return False
             key_cls = int if use_int_key else lf.taken_for(index, seen[2])
+            seen_raw = lf.profile.read(OperandTypes, instr.offset)
+            if not use_int_key and seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].impure_tuple:
+                return False
             if key_cls is not None and not is_pure_or_tuple_key_cls(key_cls):
                 return False
+            if key_cls is None:
+                if (
+                        not lf.speculates or
+                        (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                        (seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].types == 0)
+                ):
+                    return False
 
             if value.local is not None or value.value.rep is not Rep.REF or isinstance(
                     value.value, (VirtualTuple, VirtualEmptyDict)):

@@ -1294,8 +1294,19 @@ class OptimizeRefcounts(Pass):
                     continue
                 seen_v.add(cur)
                 cur = _strip_dup(cur)
-                if cur in scalar_no_fin or isinstance(cur, (TupleItem, LoadTupleItem, Const, Null, BoxBool)):
+                if cur in scalar_no_fin or isinstance(cur, (Const, Null, BoxBool)):
                     continue
+
+                if isinstance(cur, LoadLocal) and cur.index < graph.argcount and cur.index not in writes_by_local:
+                    continue
+
+                if isinstance(cur, (TupleItem, LoadTupleItem)):
+                    # Tuple elements only stay backed as long as their owning tuple itself stays alive (e.g. a tuple
+                    # unpacked from a popped list entry or a temporary return value can be freed before overwrite).
+                    if cur.args:
+                        stack_v.append(cur.args[0])
+                        continue
+                    return False
 
                 if isinstance(cur, ReadGlobal):
                     if not generic:
@@ -1308,7 +1319,12 @@ class OptimizeRefcounts(Pass):
                     return False
 
                 if isinstance(cur, Item):
-                    if cur.kind is tuple or not list_mut:
+                    if cur.kind is tuple:
+                        if cur.args:
+                            stack_v.append(cur.args[0])
+                            continue
+                        return False
+                    if not list_mut:
                         continue
                     return False
 

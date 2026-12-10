@@ -12,6 +12,7 @@ import typing as ta
 
 from ..utils import dataclasses as dc
 from ..utils.arena import Arena
+from ..utils.collections import SparseBitIntSet
 from .bits import MASK32
 from .bits import MASK64
 from .check import check
@@ -354,13 +355,9 @@ class _Words:
         if i == 0:
             return self._s.r
         check(0 < i < self._s.nt)
-        lo = i * NBIT
-        w = 0
-        for e in self._s.s:
-            if lo <= e < lo + NBIT:
-                w |= 1 << (e - lo)
-
-        return w
+        w = (i - 1) << 1
+        s = self._s.s
+        return s.word32(w) | (s.word32(w + 1) << 32)
 
     def __setitem__(self, i: int, w: int) -> None:
         if i == 0:
@@ -368,14 +365,10 @@ class _Words:
             return
 
         check(0 < i < self._s.nt)
-        lo = i * NBIT
+        wi = (i - 1) << 1
         s = self._s.s
-        for e in [e for e in s if lo <= e < lo + NBIT]:
-            s.discard(e)
-
-        for k in range(NBIT):
-            if (w >> k) & 1:
-                s.add(lo + k)
+        s.set_word32(wi, w & MASK32)
+        s.set_word32(wi + 1, (w >> 32) & MASK32)
 
     def __iter__(self) -> ta.Iterator[int]:
         return (self[i] for i in range(self._s.nt))
@@ -392,7 +385,7 @@ class BSet:
         super().__init__()
 
         self.r = 0  # the members under NBIT, as bits
-        self.s: set[int] = set()  # the others
+        self.s: SparseBitIntSet = SparseBitIntSet()  # members >= NBIT, stored shifted by -NBIT
         self.cap = 0  # the capacity in bits, a whole number of words
         if n:
             self.init(n)
@@ -408,27 +401,26 @@ class BSet:
     def init(self, n: int) -> None:
         self.cap = ((n + NBIT - 1) // NBIT) * NBIT
         self.r = 0
-        self.s = set()
+        self.s.clear()
 
     def zero(self) -> None:
         self.r = 0
-        if self.s:
-            self.s = set()
+        self.s.clear()
 
     def has(self, elt: int) -> bool:
         if elt >= NBIT:
-            return elt in self.s
+            return self.s.has(elt - NBIT)
         return (self.r >> elt) & 1 != 0
 
     def set(self, elt: int) -> None:
         if elt >= NBIT:
-            self.s.add(elt)
+            self.s.add(elt - NBIT)
         else:
             self.r |= 1 << elt
 
     def clr(self, elt: int) -> None:
         if elt >= NBIT:
-            self.s.discard(elt)
+            self.s.discard(elt - NBIT)
         else:
             self.r &= ~(1 << elt)
 
@@ -439,60 +431,51 @@ class BSet:
         if self.cap != b.cap:
             check(False)
         self.r = b.r
-        self.s = b.s.copy()
+        self.s.copy_from(b.s)
 
     def union(self, b: BSet) -> None:
         if self.cap != b.cap:
             check(False)
         self.r |= b.r
-        if b.s:
-            self.s |= b.s
+        self.s.union_update(b.s)
 
     def inter(self, b: BSet) -> None:
         if self.cap != b.cap:
             check(False)
         self.r &= b.r
-        if self.s:
-            self.s &= b.s  # (as long as the smaller of the two)
+        self.s.inter_update(b.s)
 
     def diff(self, b: BSet) -> None:
         if self.cap != b.cap:
             check(False)
         self.r &= ~b.r
-        s = self.s
-        if s and b.s:
-            if len(b.s) > 4 * len(s):
-                self.s = {e for e in s if e not in b.s}  # (`-=` is as long as its right side)
-            else:
-                s -= b.s
+        self.s.diff_update(b.s)
 
     def equal(self, b: BSet) -> bool:
         if self.cap != b.cap:
             check(False)
-        return self.r == b.r and self.s == b.s
+        return self.r == b.r and self.s.equal(b.s)
 
     def tmps(self) -> list[int]:
         """The members from TMP0 up - the temporaries, the registers left out - in increasing order."""
 
-        return sorted(self.s)
+        return self.s.to_list(0, NBIT)
 
     def __iter__(self) -> ta.Iterator[int]:
         return iter(self.iter_from(0))
 
     def iter_from(self, start: int) -> list[int]:
         if start >= NBIT:
-            if start == NBIT:
-                return sorted(self.s)
-            return sorted(e for e in self.s if e >= start)
+            return self.s.to_list(start - NBIT, NBIT)
 
-        out = []
+        out: list[int] = []
         r = self.r >> start << start
         while r:
             low = r & -r
             out.append(low.bit_length() - 1)
             r ^= low
 
-        out.extend(sorted(self.s))
+        self.s.extend_list(out, 0, NBIT)
         return out
 
 

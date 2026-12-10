@@ -201,6 +201,7 @@ class Inline:
     monomorphized: bool = False
     window: int = 0  # the entries of the caller's stack the spliced instruction takes (CalleeFrame.window)
     quiet: bool = False  # its ways out are not counted (CalleeFrame.quiet)
+    counting: bool = False  # engine is currently measuring this splice's way-out rate (counted_sites)
     # enclosing spliced body's CalleeFrame snapshot at this nested call site (depth > 1), with its operand stack
     # truncated below this call's window
     parent_frame: CalleeFrame | None = None

@@ -311,3 +311,93 @@ def test_int_list_operations() -> None:
     assert il.pop() == 123
     il.clear()
     assert len(il) == 0 and not il
+
+
+def test_sparse_bitset_bulk_and_hybrid_ops_fuzz() -> None:
+    import array as arr_mod
+
+    from ..bitset import _EMPTY_U32
+
+    # Copy-on-write sentinel must stay empty across all operations on small (<= 63) sets.
+    s0 = SparseBitIntSet([0, 31, 32, 63])
+    assert s0._keys is _EMPTY_U32 and s0._words is _EMPTY_U32  # noqa: SLF001
+    s0c = s0.copy()
+    assert s0c._keys is _EMPTY_U32 and s0c.equal(s0)  # noqa: SLF001
+    s0.add(200)
+    assert len(_EMPTY_U32) == 0 and s0c._keys is _EMPTY_U32  # noqa: SLF001
+    assert s0.word32(0) == (1 | (1 << 31))
+    assert s0.word32(1) == (1 | (1 << 31))
+    assert s0.word32(200 >> 5) == (1 << (200 & 31))
+    assert s0.word32(99) == 0
+    s0.set_word32(5, 0xA5A50001)
+    assert s0.word32(5) == 0xA5A50001
+    s0.set_word32(5, 0)
+    assert s0.word32(5) == 0
+
+    # load_u32_slice
+    raw = arr_mod.array('I', [0, 0x5, 0x80000001, 0, 0x10, 0])
+    sl = SparseBitIntSet()
+    sl.load_u32_slice(raw, 1, 4)
+    assert sl.to_list() == [0, 2, 32, 63, 100]
+    assert sl.to_list(0, 64) == [64, 66, 96, 127, 164]
+    out_ext = [1, 2]
+    sl.extend_list(out_ext, 33, 64)
+    assert out_ext == [1, 2, 127, 164]
+    sl.load_u32_slice(raw, 1, 2)
+    assert sl.to_list() == [0, 2, 32, 63]
+    assert len(_EMPTY_U32) == 0
+
+    # Aliasing safety for ior_sub_changed
+    sa_al = SparseBitIntSet([1, 40, 100, 300])
+    sb_al = SparseBitIntSet([1, 100, 200, 400])
+    assert sa_al.ior_sub_changed(sa_al, sb_al) is False
+    assert sa_al.to_list() == [1, 40, 100, 300]
+    assert sa_al.ior_sub_changed(sb_al, sa_al) is True
+    assert sa_al.to_list() == [1, 40, 100, 200, 300, 400]
+    assert sa_al.ior_sub_changed(sb_al, sa_al) is False
+
+    # Differential fuzzing against Python `set` for all hybrid SparseBitIntSet <-> BitIntSet operations
+    rng = random.Random(202612)
+    for _ in range(300):
+        vals_a = rng.sample(range(512), rng.randint(0, 25))
+        vals_b = rng.sample(range(512), rng.randint(0, 25))
+        vals_c = rng.sample(range(512), rng.randint(0, 25))
+        ra, rb, rc = set(vals_a), set(vals_b), set(vals_c)
+        sa = SparseBitIntSet(vals_a)
+        sb = SparseBitIntSet(vals_b)
+        sc = SparseBitIntSet(vals_c)
+        bc = BitIntSet(vals_c, capacity_bits=rng.choice([0, 32, 64, 256, 512]))
+
+        assert sa.issubset(sb) == ra.issubset(rb)
+        assert sa.issubset_bitset(bc) == ra.issubset(rc)
+        assert sa.isdisjoint_bitset(bc) == ra.isdisjoint(rc)
+        assert sa.inter_count_bitset(bc) == len(ra & rc)
+        assert sa.copy_inter_bitset(bc).to_list() == sorted(ra & rc)
+        assert sa.diff_to_list(sb, 64) == sorted(x + 64 for x in (ra - rb))
+        assert sa.diff_bitset_to_list(sb, bc, 64) == sorted(x + 64 for x in (ra - rb - rc))
+
+        sa_u = sa.copy()
+        chg_u = sa_u.union_update_changed(sb)
+        assert chg_u == (not rb.issubset(ra))
+        assert sa_u.to_list() == sorted(ra | rb)
+
+        sa_is = sa.copy()
+        chg_is = sa_is.ior_sub_changed(sb, sc)
+        assert chg_is == (not (rb - rc).issubset(ra))
+        assert sa_is.to_list() == sorted(ra | (rb - rc))
+
+        sa_iu = sa.copy()
+        sa_iu.inter_update_bitset(bc)
+        assert sa_iu.to_list() == sorted(ra & rc)
+
+        sa_du = sa.copy()
+        sa_du.diff_update_bitset(bc)
+        assert sa_du.to_list() == sorted(ra - rc)
+
+        bc_mut = bc.copy()
+        got_da = sa.diff_and_add_to_bitset(bc_mut, 64)
+        assert got_da == sorted(x + 64 for x in (ra - rc))
+        assert bc_mut.to_list() == sorted(rc | ra)
+        assert sa.issubset_bitset(bc_mut) is True
+        assert sa.diff_and_add_to_bitset(bc_mut, 64) == []
+    assert len(_EMPTY_U32) == 0

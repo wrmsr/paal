@@ -125,11 +125,22 @@ CFUNCTION_TYPE_ADDR: int = OBJ.builtin_function_type_addr
 TYPE_TYPE_ADDR: int = OBJ.type_type_addr
 SUPER_TYPE_ADDR: int = OBJ.super_type_addr
 INT_TYPE_ADDR: int = LONG['int_type_addr']
+BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
+UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
+BYTES_TYPE_ADDR: int = OBJ.bytes_type_addr
 FLOAT_TYPE_ADDR: int = LL['float_type_addr']
 BASEOBJECT_TYPE_ADDR: int = LL['baseobject_type_addr']
 WRAPPER_DESCR_TYPE_ADDR: int = LL['wrapper_descr_type_addr']
 GEN_TYPE_ADDR: int = LL['gen_type_addr']
 CORO_TYPE_ADDR: int = LL['coro_type_addr']
+
+TPFLAGS_LONG_SUBCLASS: int = LL['tpflags_long_subclass']
+BASEOBJECT_TP_HASH: int = LL['baseobject_tp_hash_addr']
+BASEOBJECT_TP_RICHCOMPARE: int = LL['baseobject_tp_richcompare_addr']
+TYPE_TP_HASH: int = LL['type_tp_hash_addr']
+TYPE_TP_RICHCOMPARE: int = LL['type_tp_richcompare_addr']
+LONG_TP_HASH: int = LL['long_tp_hash_addr']
+LONG_TP_RICHCOMPARE: int = LL['long_tp_richcompare_addr']
 
 _STR_TUPLE_NEW = sys.intern('_tuple_new')
 STR_TUPLE_NEW_ADDR: int = id(_STR_TUPLE_NEW)
@@ -202,6 +213,7 @@ PAAL_SEEN_NUMBER: int = 3
 PAAL_SEEN_BIG_INT: int = 5
 PAAL_SEEN_ARRAY_INT: int = 7
 PAAL_SEEN_ARRAY_DBL: int = 9
+PAAL_SEEN_IMPURE_TUPLE: int = 11
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
 
 _ARR = array_layout()
@@ -315,6 +327,101 @@ def set_err_repr_wrap(exc_type: ptr, pre_addr: ptr, obj: ptr, suf_addr: ptr) -> 
     cpy.Py_DecRef(msg)
 
 
+# cpy: Objects/typeobject.c:object_richcompare, Python/pyhash.c:PyObject_GenericHash
+@mir_inline
+def is_identity_key(obj: ptr) -> bool_:
+    tp: ptr = PyObj(obj).ob_type
+    if tp == TYPE_TYPE_ADDR:
+        return True
+    t = PyType(tp)
+    if (
+            (t.tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0
+            and t.tp_hash == TYPE_TP_HASH
+            and t.tp_richcompare == TYPE_TP_RICHCOMPARE
+    ):
+        return True
+
+    return t.tp_hash == BASEOBJECT_TP_HASH and t.tp_richcompare == BASEOBJECT_TP_RICHCOMPARE
+
+
+# cpy: Objects/longobject.c:long_hash, Objects/longobject.c:long_richcompare
+@mir_inline
+def is_plain_int_key(obj: ptr) -> bool_:
+    tp: ptr = PyObj(obj).ob_type
+    if tp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
+        return True
+    t = PyType(tp)
+    return (
+        (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0
+        and t.tp_hash == LONG_TP_HASH
+        and t.tp_richcompare == LONG_TP_RICHCOMPARE
+    )
+
+
+# cpy: none (PAAL pure-key leaf type predicate)
+@mir_inline
+def is_pure_key_leaf(key: ptr) -> bool_:
+    tp: ptr = PyObj(key).ob_type
+    if tp in (INT_TYPE_ADDR, UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR) or key == NONE_ADDR:
+        return True
+    return is_plain_int_key(key) or is_identity_key(key)
+
+
+# cpy: none (PAAL depth-2 pure-key tuple validator)
+@mir_fn
+def ll_is_pure_key_tuple_d2(key: ptr) -> i32:
+    # Tuple at depth 2: elements must all be pure leaves (depth 3 refuses nested tuples).
+    t = PyTuple(key)
+    n: i64 = t.ob_size
+    if n > 8:
+        return 0
+    i: i64 = 0
+    while i < n:
+        if not is_pure_key_leaf(t.ob_item[i]):
+            return 0
+        i += 1
+
+    return 1
+
+
+# cpy: none (PAAL depth-1 pure-key tuple validator)
+@mir_fn
+def ll_is_pure_key_tuple_d1(key: ptr) -> i32:
+    t = PyTuple(key)
+    n: i64 = t.ob_size
+    if n > 8:
+        return 0
+    i: i64 = 0
+    while i < n:
+        el: ptr = t.ob_item[i]
+        if not is_pure_key_leaf(el):
+            if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d2, el) == 0:
+                return 0
+
+        i += 1
+
+    return 1
+
+
+# cpy: none (PAAL depth-0 pure-key tuple validator)
+@mir_fn
+def ll_is_pure_key_tuple(key: ptr) -> i32:
+    t = PyTuple(key)
+    n: i64 = t.ob_size
+    if n > 8:
+        return 0
+    i: i64 = 0
+    while i < n:
+        el: ptr = t.ob_item[i]
+        if not is_pure_key_leaf(el):
+            if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d1, el) == 0:
+                return 0
+
+        i += 1
+
+    return 1
+
+
 # cpy: none (PAAL Tier-1 type/operand feedback probe)
 @mir_inline
 def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
@@ -326,6 +433,8 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                 note_val = u64(INT_TYPE_ADDR)
             elif value == u64(PAAL_SEEN_ARRAY_INT) or value == u64(PAAL_SEEN_ARRAY_DBL):
                 note_val = u64(ARRAY_TYPE_ADDR)
+            elif value == u64(PAAL_SEEN_IMPURE_TUPLE):
+                note_val = u64(TUPLE_TYPE_ADDR)
             rt.paal_feedback_note_type(ptr(note_val))
 
         atomic_store_u64_relaxed(word, value)
@@ -337,6 +446,13 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
                 return
 
             if cur == u64(PAAL_SEEN_BIG_INT) and value == u64(INT_TYPE_ADDR):
+                return
+
+            if cur == u64(TUPLE_TYPE_ADDR) and value == u64(PAAL_SEEN_IMPURE_TUPLE):
+                atomic_store_u64_relaxed(word, u64(PAAL_SEEN_IMPURE_TUPLE))
+                return
+
+            if cur == u64(PAAL_SEEN_IMPURE_TUPLE) and value == u64(TUPLE_TYPE_ADDR):
                 return
 
             if (
@@ -508,7 +624,7 @@ def paal_load_deref(tstate: ptr, frame: ptr, oparg: u32) -> ptr:
     val: ptr = atomic_load_ptr_acquire(val_slot)
     out: ptr = NULL
     if val != NULL:
-        out = rt.paal_try_incref_compare_strong(val_slot, val)
+        out = rt.paal_try_incref_compare_strong(val_slot, val, NULL)
     if out == NULL:
         out = cpy.PyCell_Get(cell)
     if out == NULL:
@@ -1095,6 +1211,9 @@ def paal_profile_seen(word: ptr, value: u64, a_type: i64) -> None:
 # cpy: Include/cpython/longintrepr.h:_PyLongValue, Modules/arraymodule.c:arrayobject
 @mir_fn
 def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
+    cur: u64 = atomic_load_u64_relaxed(word)
+    if cur == u64(1):
+        return
     tp: u64 = u64(PyObj(obj).ob_type)
     if tp == u64(INT_TYPE_ADDR) and PyLong(obj).lv_tag >= u64(LONG_THREE_DIGIT_LIMIT):
         tp = u64(PAAL_SEEN_BIG_INT)
@@ -1104,8 +1223,12 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
             tp = u64(PAAL_SEEN_ARRAY_DBL)
         elif tc in (CH_i, CH_q, CH_l, CH_I, CH_B):
             tp = u64(PAAL_SEEN_ARRAY_INT)
-    cur: u64 = atomic_load_u64_relaxed(word)
-    if cur == tp or cur == u64(1):
+    elif tp == u64(TUPLE_TYPE_ADDR):
+        if cur == u64(PAAL_SEEN_IMPURE_TUPLE):
+            return
+        if stub_call(ll_is_pure_key_tuple, obj) == 0:
+            tp = u64(PAAL_SEEN_IMPURE_TUPLE)
+    if cur == tp:
         return
     profile_seen_inline(word, tp, 1)
 
@@ -1261,9 +1384,16 @@ def paal_profile_callee_ex(words: ptr, callable_obj: ptr, caller_code: ptr) -> N
 @mir_fn
 def paal_profile_callee_arg0(words: ptr, callable_obj: ptr, arg0: ptr, caller_code: ptr) -> None:
     _profile_callee_inline(words, callable_obj, caller_code)
-    tp0: u64 = u64(PyObj(arg0).ob_type)
     cur0: u64 = atomic_load_u64_relaxed(words, 16)
-    if cur0 != tp0 and cur0 != u64(1):
+    if cur0 == u64(1):
+        return
+    tp0: u64 = u64(PyObj(arg0).ob_type)
+    if tp0 == u64(TUPLE_TYPE_ADDR):
+        if cur0 == u64(PAAL_SEEN_IMPURE_TUPLE):
+            return
+        if stub_call(ll_is_pure_key_tuple, arg0) == 0:
+            tp0 = u64(PAAL_SEEN_IMPURE_TUPLE)
+    if cur0 != tp0:
         profile_seen_inline(words + 16, tp0, 1)
 
 
@@ -1629,6 +1759,9 @@ def ll_alloc_dataclass_unchecked(
 
 def register(reg: StubRegistry) -> None:
     for fn in (
+            ll_is_pure_key_tuple_d2,
+            ll_is_pure_key_tuple_d1,
+            ll_is_pure_key_tuple,
             paal_sr_dup,
             paal_sr_new,
             ll_sr_new_nullable,

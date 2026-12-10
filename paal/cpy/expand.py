@@ -677,7 +677,11 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     #   local == immortal? -> cont (obj)      (1 short branch for immortals)
     #   ob_tid != tid?     -> cold (C helper) (out-of-line cold block)
     #   local += 1; fall through into cont    (ZERO taken branches on mortal hit)
-    src, obj, tid = m.args
+    if len(m.args) == 4:
+        src, obj, tid, owner_arg = m.args
+    else:
+        src, obj, tid = m.args
+        owner_arg = e.const(0)
     lay = e.lay
     hot = e.cur.cold
     mortal, fast, cold, cont = e.label(), e.label(), e.label(), e.label()
@@ -694,7 +698,7 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     e.jmp(cont)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('paal_try_incref_compare_strong', [src, obj], d)
+    e.call('paal_try_incref_compare_strong', [src, obj, owner_arg], d)
     cold_lbl = e.cur.label
     e.jmp(cont)
     e.open(cont, cold=hot)
@@ -703,13 +707,17 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
 
 def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
     """
-    Fused `dst = SrTryNewCompareStrong(src, obj, tid); jnz (dst != 0), ok, miss`:
+    Fused `dst = SrTryNewCompareStrong(src, obj, tid[, owner]); jnz (dst != 0), ok, miss`:
     `paal_try_incref_compare_strong` returns either `obj` or 0, and `obj` is already known non-null, so the hot
     immortal and mortal-owned paths jump/fall directly into `ok` with ZERO `dst != 0` test and ZERO phi; only the cold
     cross-thread helper checks its return value against 0.
     """
 
-    src, obj, tid = m.args
+    if len(m.args) == 4:
+        src, obj, tid, owner_arg = m.args
+    else:
+        src, obj, tid = m.args
+        owner_arg = e.const(0)
     lay = e.lay
     hot = e.cur.cold
     e.copy(_dst(m), obj)
@@ -725,7 +733,7 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     e.jmp(ok)
     e.open(cold, cold=True)
     d = e.tmp()
-    e.call('paal_try_incref_compare_strong', [src, obj], d)
+    e.call('paal_try_incref_compare_strong', [src, obj, owner_arg], d)
     e.jnz(e.cmp('cnel', d, 0), ok, miss)
 
 

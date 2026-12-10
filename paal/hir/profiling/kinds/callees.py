@@ -17,9 +17,12 @@ from ....bytecode.decoding import DecodedInstr
 from ....mir.nodes import Const as MirConst
 from ....mir.nodes import Ty
 from ....utils import dataclasses as dc
+from ...ir.ops import Const
 from ...ir.values import Value
 from ...lowering.rules import Emitter
+from ..emitting import IMPURE_TUPLE
 from ..emitting import SEVERAL
+from ..emitting import is_pure_key_const_tuple
 from ..emitting import record_now
 from ..emitting import static_type
 from ..probes import Lookup
@@ -54,6 +57,8 @@ class Callee:
     func: ta.Any = dc.field(default=None, compare=False)
     # for CALL with oparg in (1, 2, 3) (e.g. len(x), bool(x), object.__setattr__): single observed type of arg 0
     arg0_cls: type | None = dc.field(default=None, compare=False)
+    # True when arg0_cls is tuple and at least one observed tuple arg0 was not a pure hash/eq key
+    arg0_impure_tuple: bool = dc.field(default=False, compare=False)
     # 'poly': 2..4 distinct ('function'|'bound', PyFunctionObject) targets for dynamic callee PICs
     funcs: tuple[tuple[str, ta.Any], ...] = dc.field(default=(), compare=False)
 
@@ -82,7 +87,8 @@ class Callees(Probe[Callee]):
         if len(seen) > 1:
             known = static_type(seen[1])
             if known is not None:
-                record_now(words + 16, known)
+                is_impure = known is tuple and isinstance(seen[1], Const) and not is_pure_key_const_tuple(seen[1].obj)
+                record_now(words + 16, known, impure_tuple=is_impure)
                 b.call(e.helper('paal_profile_callee_ex'), [(Ty.L, w), (Ty.L, callee), (Ty.L, caller_code)], ty=None)
             else:
                 b.call(
@@ -97,9 +103,10 @@ class Callees(Probe[Callee]):
         word = words[0]
         func_word = words[1] if len(words) > 1 else 0
         arg0_word = words[2] if len(words) > 2 else 0
-        arg0_cls = look.type(arg0_word) if arg0_word > 1 else None
+        arg0_impure = arg0_word == IMPURE_TUPLE
+        arg0_cls = tuple if arg0_impure else (look.type(arg0_word) if arg0_word > 1 else None)
         if word == 0:
-            return Callee('never', arg0_cls=arg0_cls)
+            return Callee('never', arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         if word == SEVERAL:
             if len(words) >= 3 + MAX_POLY_CALLEES:
@@ -123,28 +130,36 @@ class Callees(Probe[Callee]):
                         poly_entries.append((tag, fn_p))
 
                 if not overflow and 2 <= len(poly_entries) <= MAX_POLY_CALLEES:
-                    return Callee('poly', funcs=tuple(poly_entries), arg0_cls=arg0_cls)
+                    return Callee(
+                        'poly', funcs=tuple(poly_entries), arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure,
+                    )
 
-            return Callee('several', arg0_cls=arg0_cls)
+            return Callee('several', arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         what, addr = word & _KIND, word & ~_KIND
         if what == _BOUND:
             code = look.code(addr)
             if code is None:
-                return Callee('gone', addr=addr, arg0_cls=arg0_cls)
+                return Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
             fn = look.func(func_word) if func_word > 1 else None
             if fn is not None and fn.__code__ is not code:
                 fn = None
-            return Callee('bound', code=code, func=fn, arg0_cls=arg0_cls)
+            return Callee('bound', code=code, func=fn, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         if what == _BUILTIN:
-            return Callee('builtin', addr=addr, arg0_cls=arg0_cls)
+            return Callee('builtin', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         if what == _INSTANCE:
             tp = look.type(addr)
             return (
-                Callee('instance', cls=tp, addr=func_word if func_word > 1 else 0, arg0_cls=arg0_cls)
-                if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls)
+                Callee(
+                    'instance',
+                    cls=tp,
+                    addr=func_word if func_word > 1 else 0,
+                    arg0_cls=arg0_cls,
+                    arg0_impure_tuple=arg0_impure,
+                )
+                if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
             )
 
         code = look.code(addr)
@@ -152,10 +167,10 @@ class Callees(Probe[Callee]):
             fn = look.func(func_word) if func_word > 1 else None
             if fn is not None and fn.__code__ is not code:
                 fn = None
-            return Callee('function', code=code, func=fn, arg0_cls=arg0_cls)
+            return Callee('function', code=code, func=fn, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
 
         tp = look.type(addr)
         return (
-            Callee('class', cls=tp, arg0_cls=arg0_cls)
-            if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls)
+            Callee('class', cls=tp, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
+            if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
         )

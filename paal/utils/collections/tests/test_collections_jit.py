@@ -108,6 +108,7 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         assert rep.kind == 'hir' and rep.code_bytes > 0, rep
         return rep
 
+    sb_add_base = SparseBitIntSet([130, 200, 500])
     with hir_session(on_compile=on_compile):
         # 1. BitIntSet
         b_src = BitIntSet([1, 31, 32, 64, 120], capacity_bits=160)
@@ -158,14 +159,30 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         assert bitset_kernighan_sum(bs_k) == sum([0, 5, 31, 32, 63, 64, 127])
 
         # 2. SparseBitIntSet
+        # Drive SparseBitIntSet.add across all branches (<32, <64, empty, tail, head, middle existing, shift) first.
+        drive(
+            SparseBitIntSet.add,
+            [
+                lambda: (SparseBitIntSet(), 0),
+                lambda: (SparseBitIntSet(), 40),
+                lambda: (SparseBitIntSet(), 200),
+                lambda: (sb_add_base.copy(), 131),
+                lambda: (sb_add_base.copy(), 201),
+                lambda: (sb_add_base.copy(), 501),
+                lambda: (sb_add_base.copy(), 700),
+                lambda: (sb_add_base.copy(), 300),
+            ],
+        )
         sb_b = SparseBitIntSet([1, 35, 130, 500])
         sb_c = SparseBitIntSet([2, 130, 300, 700])
-        # Exercise every branch of add (<32, <64, existing word, shift) and union_update (na==0, ==, <, >, tails).
+        # Exercise every branch of union_update (na==0, in-place, tail, merge).
+        sb_e = SparseBitIntSet([2, 130, 500, 900])
         drive(
             SparseBitIntSet.union_update,
             [
                 lambda: (SparseBitIntSet(), sb_b),
-                lambda: (SparseBitIntSet([0, 40, 800, 200, 201]), sb_c),
+                lambda: (SparseBitIntSet([0, 40, 130, 800]), sb_c),
+                lambda: (SparseBitIntSet([0, 40, 200, 500]), sb_e),
                 lambda: (SparseBitIntSet([0, 40, 200, 130, 201]), sb_b),
             ],
         )
@@ -189,6 +206,48 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         for _ in range(50):
             assert sparse_bitset_kernel(SparseBitIntSet([0, 40, 200]), sb_b) == 9 + 100
         assert _rt.get_code_state(sparse_bitset_kernel.__code__)['deopts'] == d_sb
+
+        # SparseBitIntSet bulk/hybrid hot paths used by QBE liveness & spilling: zero Generic/Leaf, unboxed array ops.
+        sb_d = SparseBitIntSet([1, 130, 500])
+        bs_mask = BitIntSet([1, 35, 200, 500], capacity_bits=600)
+        drive(
+            SparseBitIntSet.union_update_changed,
+            [
+                lambda: (SparseBitIntSet(), sb_b),
+                lambda: (SparseBitIntSet([0, 40, 131, 800]), sb_c),
+                lambda: (SparseBitIntSet([0, 40, 200, 500]), sb_e),
+                lambda: (SparseBitIntSet([1, 35, 130, 500]), sb_b),
+                lambda: (SparseBitIntSet([1, 35, 131]), sb_b),
+            ],
+        )
+        sb_sub = SparseBitIntSet([1, 300, 600, 901])
+        drive(
+            SparseBitIntSet.ior_sub_changed,
+            [
+                lambda: (SparseBitIntSet([1, 35, 131]), sb_e, sb_sub),
+                lambda: (SparseBitIntSet([0, 40, 131, 800]), sb_c, sb_sub),
+                lambda: (SparseBitIntSet(), sb_b, sb_d),
+                lambda: (SparseBitIntSet([1, 35, 130, 500]), sb_b, sb_d),
+            ],
+        )
+        drive(SparseBitIntSet.issubset, [(sb_d, sb_b), (sb_b, sb_d), (sb_b, sb_b)])
+        drive(SparseBitIntSet.issubset_bitset, [(sb_b, bs_mask), (SparseBitIntSet([1, 35, 500]), bs_mask)])
+        drive(SparseBitIntSet.diff_to_list, [(sb_b, sb_d, 64), (sb_c, sb_b, 64)])
+        drive(
+            SparseBitIntSet.diff_and_add_to_bitset,
+            [lambda: (sb_b, BitIntSet([500], capacity_bits=600), 64)],
+        )
+        for meth in (
+                SparseBitIntSet.union_update_changed,
+                SparseBitIntSet.ior_sub_changed,
+                SparseBitIntSet.issubset,
+                SparseBitIntSet.issubset_bitset,
+                SparseBitIntSet.diff_to_list,
+                SparseBitIntSet.diff_and_add_to_bitset,
+        ):
+            rep_m = _require_opt(meth)
+            assert rep_m.generic == 0 and rep_m.count('Leaf') == 0, (meth.__qualname__, rep_m.graph_text)
+            assert rep_m.count('ArrayIntItem') > 0, (meth.__qualname__, rep_m.graph_text)
 
         # 3. HashIntSet (open-addressed probe loop: ArrayIntItem + unchecked mul & add, frameless, 0 deopts!)
         hs = HashIntSet(range(-50, 150, 2))

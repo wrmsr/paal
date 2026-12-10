@@ -75,7 +75,10 @@ from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..profiling.kinds.branches import Branches
 from ..profiling.kinds.callees import Callees
+from ..profiling.kinds.operand_types import OperandTypes
+from ..profiling.kinds.receivers import Receivers
 from ..profiling.profile import EmptyProfile
 from ..profiling.profile import Profile
 from .calls import CallRules
@@ -2383,7 +2386,7 @@ class Inliner:
                 st.locals.append(lvs[0])
                 if owns[0]:
                     ctx.owned_locals.add(index)
-                if unbs[0]:
+                if unbs[0] and lvs[0] is not UNBOUND:
                     ctx.maybe_unbound.add(index)
                 continue
 
@@ -2811,6 +2814,7 @@ class Inliner:
                 ctx = Inline(call_state, total_params, depth, func, window=window, ctor_inst=ctor_inst)
                 # (the engine's say of this site - docs/81: its ways out are not counted any more)
                 ctx.quiet = instr.offset in self._lf.spliced.quiet
+                ctx.counting = self._lf.is_counted_splice(instr.offset)
                 if is_await_coro:
                     # Direct-await coroutine splices never push a CPython CalleeFrame (a CO_COROUTINE frame cannot be
                     # resumed on the normal eval stack without returning an un-awaited coroutine object): any guard
@@ -2860,6 +2864,7 @@ class Inliner:
                     done=parent_frame.done,
                     window=window,
                     quiet=outer_inline.quiet,
+                    counting=outer_inline.counting,
                     parent_frame=parent_frame,
                     ctor_inst=ctor_inst,
                 )
@@ -3223,7 +3228,30 @@ class Inliner:
 
         return False
 
-    def _body_instr(self, instr: DecodedInstr) -> bool:
+    def _callee_instr_observed(self, instr: DecodedInstr) -> bool:
+        """
+        Whether the callee's own Tier-1 profile already proved a non-call instruction `instr` executes at runtime.
+        (Un-inlined CALLs on cold arms are intentionally left to docs/81 `counted_sites` / `quiet_sites` so rare
+        cold-call arms like `if self.v is None: return make(default)` keep their splice.)
+        """
+
+        if instr.opinfo.name in ('CALL', 'CALL_KW'):
+            return False
+        off = instr.offset
+        if off in self._lf.callee_despecialized:
+            return True
+        prof = self._lf.profile
+        if isinstance(prof, EmptyProfile):
+            return False
+        seen = prof.read(OperandTypes, off)
+        if seen is not None and any(s.types > 0 for s in seen):
+            return True
+        rec = prof.read(Receivers, off)
+        if rec is not None and rec.things > 0:
+            return True
+        return False
+
+    def _body_instr(self, instr: DecodedInstr, *, block_live: bool = False) -> bool:
         """
         Lift one instruction of a body being spliced in. False: this way through the body ends here - `instr` is
         one this code has no form for in a body, and the interpreter goes on: from `instr`, in the callee, where
@@ -3252,6 +3280,13 @@ class Inliner:
         except NotInlinedError:
             if self._lf.cur is not cur or self._lf.inline is not ctx:
                 raise  # (not undone from here)
+            is_call = instr.opinfo.name in ('CALL', 'CALL_KW')
+            if not ctx.quiet and not ctx.counting and not is_call and (
+                    block_live or self._callee_instr_observed(instr)
+            ):
+                # Do not silently turn a profile-proven live instruction inside a callee into a hot Leave trap:
+                # abort the splice so the caller emits a direct fast call to the callee's own compiled code.
+                raise
             del cur.ops[mark:]
             self._lf.state = before
             (
@@ -3460,6 +3495,7 @@ class Inliner:
 
         entry_states: dict[str, tuple[State, Inline]] = {}
         joins: dict[str, _BodyJoin] = {}
+        live_blocks: set[str] = set()
         max_loop_co = 0
         any_mono = False
 
@@ -3638,7 +3674,7 @@ class Inliner:
                     st.locals.append(vals[0])
                     if owned_flags[0]:
                         ctx.owned_locals.add(index)
-                    if unbound_flags[0]:
+                    if unbound_flags[0] and vals[0] is not UNBOUND:
                         ctx.maybe_unbound.add(index)
                     continue
 
@@ -3715,9 +3751,10 @@ class Inliner:
                 self._lf.cur.term = self._lf.arena.alloc(Leave, state=self._lf.frame_state(block.instrs[0]))
                 continue
 
+            block_live = block.label in live_blocks
             left_early = False
             for instr in block.instrs[:-1]:
-                if not self._body_instr(instr):
+                if not self._body_instr(instr, block_live=block_live):
                     left_early = True
                     break
 
@@ -3753,13 +3790,15 @@ class Inliner:
                 exits.append(_Exit(self._lf.cur, st, ctx, result))
 
             elif control == 'next':
-                if not self._body_instr(last):
+                if not self._body_instr(last, block_live=block_live):
                     continue
                 ctx = check.not_none(self._lf.inline)
                 if ctx.loop_callouts > max_loop_co:
                     max_loop_co = ctx.loop_callouts
                 if ctx.monomorphized:
                     any_mono = True
+                if block_live:
+                    live_blocks.add(block.successors[0])
                 self._lf.cur.term = self._lf.arena.alloc(
                     Jump,
                     target=body_edge(self._lf.cur, block.successors[0], self._lf.state, ctx, two_way=False))
@@ -3772,6 +3811,8 @@ class Inliner:
                     ctx.done = True
                     ctx.ran_python = True
 
+                if block_live:
+                    live_blocks.add(block.successors[0])
                 self._lf.cur.term = self._lf.arena.alloc(
                     Jump, target=body_edge(self._lf.cur, block.successors[0], st, ctx, two_way=False),
                 )
@@ -3892,8 +3933,18 @@ class Inliner:
                         Jump, target=body_edge(source, chosen, self._lf.state, ctx, two_way=False),
                     )
                 else:
+                    br_counts = self._lf.profile.read(Branches, last.offset)
+                    arm_counts: tuple[int, int] | None = None
+                    if br_counts is not None:
+                        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE'):
+                            arm_counts = (br_counts[2] + br_counts[3], br_counts[1] + br_counts[0])
+                        elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE'):
+                            arm_counts = (br_counts[0], br_counts[1] + br_counts[2] + br_counts[3])
+
                     targets: list[Block] = []
                     for way_i, label in enumerate(ways):
+                        if arm_counts is not None and arm_counts[way_i] > 0:
+                            live_blocks.add(label)
                         if way_i == cold_way and pre_state is not None:
                             cold_blk = self._lf.graph.new_block('cold branch')
                             cold_blk.preds = [source]

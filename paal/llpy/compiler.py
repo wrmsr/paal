@@ -1197,8 +1197,9 @@ class _Compiler:
             src = self._cast(self._eval(node.args[0]), _PTR)
             obj = self._cast(self._eval(node.args[1]), _PTR)
             tid = self._cast(self._eval(node.args[2]), _U64)
+            owner = self._cast(self._eval(node.args[3]), _PTR).v if len(node.args) > 3 else Const(0)
             d = self.b.tmp()
-            self.b.emit(SrTryNewCompareStrong(d, (src.v, obj.v, tid.v)))
+            self.b.emit(SrTryNewCompareStrong(d, (src.v, obj.v, tid.v, owner)))
             return Val(d, _PTR)
 
         if name == 'atomic_load_ptr_acquire':

@@ -119,7 +119,7 @@ def _load_tuple_item(e: Emitter, op: LoadTupleItem) -> MirValue | None:
     if op.borrowed:
         return b.sr_steal(b.load(slot, ty=Ty.L))
     # (a counted reference: the item is held where no collector looks, and outlives the tuple's own)
-    out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True)
+    out = b.sr_try_new_compare(slot, b.load(slot, ty=Ty.L), strong=True, owner=obj)
     e.must(b.cmp('cnel', out, 0, ty=Ty.W), state)
     return out
 

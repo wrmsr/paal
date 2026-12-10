@@ -274,7 +274,7 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
             slot: ptr = values + DICTVALUES_VALUES_OFF + origin_idx * 8
             origin: ptr = atomic_load_ptr_acquire(slot)
             if origin != NULL:
-                got: ptr = rt.paal_try_incref_compare_strong(slot, origin)
+                got: ptr = rt.paal_try_incref_compare_strong(slot, origin, item)
                 if got != NULL:
                     if _is_type_obj(got):
                         return got
@@ -294,7 +294,7 @@ def _ll_sga_unwrap(item: ptr) -> ptr:
     dict_raw: ptr = atomic_load_ptr_acquire(dict_slot)
     if dict_raw == NULL:
         return NULL
-    dict_obj: ptr = rt.paal_try_incref_compare_strong(dict_slot, dict_raw)
+    dict_obj: ptr = rt.paal_try_incref_compare_strong(dict_slot, dict_raw, item)
     if dict_obj == NULL:
         return NULL
     if PyObj(dict_obj).ob_type != ptr(DICT_TYPE_ADDR):

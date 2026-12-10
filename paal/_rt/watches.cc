@@ -307,6 +307,10 @@ paal_global_watch_fill(
         else if (_PyObject_HasDeferredRefcount(value)) {
             bits |= PAAL_GLOBAL_REF_DEFERRED;
         }
+        else {
+            // Enable lock-free `_Py_TryIncrefCompare` from non-owner threads reading this watched global cell.
+            _PyObject_SetMaybeWeakref(value);
+        }
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         // (the builtin form is watched in both: the name appearing in globals shadows it)
         bool ok = (

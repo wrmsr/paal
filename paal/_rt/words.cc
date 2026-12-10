@@ -891,6 +891,7 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
     } else if (pid == 1) {  // 'operand_types'
         const uint64_t int_addr = reinterpret_cast<uintptr_t>(&PyLong_Type);
         const uint64_t float_addr = reinterpret_cast<uintptr_t>(&PyFloat_Type);
+        const uint64_t tuple_addr = reinterpret_cast<uintptr_t>(&PyTuple_Type);
         for (uint32_t i = 0; i < mn; i++) {
             uint64_t m = missed[i];
             uint64_t c = cur[i];
@@ -905,6 +906,10 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
                 cur[i] = (m == int_addr || m == 5) ? 5 : 1;
             } else if (m == 5) {
                 cur[i] = (c == int_addr || c == 5) ? 5 : 1;
+            } else if (c == 11) {
+                cur[i] = (m == tuple_addr || m == 11) ? 11 : 1;
+            } else if (m == 11) {
+                cur[i] = (c == tuple_addr || c == 11) ? 11 : 1;
             } else if (c == 3) {
                 cur[i] = (m == int_addr || m == float_addr || m == 3) ? 3 : 1;
             } else if (m == 3) {
@@ -984,7 +989,20 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
             }
         }
         if (missed[2] != 0 && cur[2] != 1 && missed[2] != cur[2]) {
-            cur[2] = (cur[2] == 0) ? missed[2] : 1;
+            const uint64_t tuple_addr = reinterpret_cast<uintptr_t>(&PyTuple_Type);
+            uint64_t c2 = cur[2];
+            uint64_t m2 = missed[2];
+            if (c2 == 0) {
+                cur[2] = m2;
+            } else if (m2 == 1) {
+                cur[2] = 1;
+            } else if (c2 == 11) {
+                cur[2] = (m2 == tuple_addr || m2 == 11) ? 11 : 1;
+            } else if (m2 == 11) {
+                cur[2] = (c2 == tuple_addr || c2 == 11) ? 11 : 1;
+            } else {
+                cur[2] = 1;
+            }
         }
 
     } else {

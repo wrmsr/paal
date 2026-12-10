@@ -107,6 +107,9 @@ class Recorder:
         self._only = recording.only
         self._call_depth_names: dict[tuple[int, int], str] = {}
 
+    def only_for(self, probe_name: str) -> ta.AbstractSet[int]:
+        return self._only.get(probe_name, frozenset())
+
     def before(self, instr: DecodedInstr) -> None:
         lf = self._l
         if lf.inline is not None:

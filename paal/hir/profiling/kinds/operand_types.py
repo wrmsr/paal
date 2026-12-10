@@ -15,6 +15,7 @@ from ...lowering.rules import Emitter
 from ..emitting import ARRAY_DBL
 from ..emitting import ARRAY_INT
 from ..emitting import BIG_INT
+from ..emitting import IMPURE_TUPLE
 from ..emitting import NUMBER
 from ..emitting import SEVERAL
 from ..emitting import record_operand_seen
@@ -36,6 +37,7 @@ class Seen:
     number: bool = False  # True when types == 2 and only exact int and exact float were seen
     big_int: bool = False  # True when types == 1, cls is int, and a >= 2**60 (3+ digit) int was seen
     array_elem: type | None = None  # int/float when types == 1, cls is array.array, and one element kind was seen
+    impure_tuple: bool = False  # True when types == 1, cls is tuple, and a non-pure-key tuple was seen
 
     @property
     def one(self) -> type | None:
@@ -69,6 +71,8 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
     def watches(self, instr: DecodedInstr) -> ta.Sequence[int] | None:
         if instr.opinfo.name == 'CALL' and instr.oparg in (1, 2):
             return (2,) if instr.oparg == 1 else (2, 3)
+        if instr.opinfo.name == 'LIST_EXTEND':
+            return (instr.oparg,)
         if instr.opinfo.name not in WATCHED:
             return None
         return single_operands(instr) or None
@@ -85,6 +89,7 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
             Seen(1, int, big_int=True) if w == BIG_INT else
             Seen(1, _array.array, array_elem=int) if w == ARRAY_INT else
             Seen(1, _array.array, array_elem=float) if w == ARRAY_DBL else
+            Seen(1, tuple, impure_tuple=True) if w == IMPURE_TUPLE else
             Seen(1, look.type(w))
             for w in words
         )

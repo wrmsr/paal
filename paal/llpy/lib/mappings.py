@@ -94,6 +94,10 @@ from .containers import SMALL_INT_ZERO_ADDR
 from .containers import box_int_freelist_inline
 from .ints import try_int64
 from .ints import try_uint64
+from .runtime import is_identity_key
+from .runtime import is_plain_int_key
+from .runtime import is_pure_key_leaf
+from .runtime import ll_is_pure_key_tuple
 from .runtime import paal_sr_as_object_steal
 
 
@@ -331,106 +335,11 @@ def is_identity_eq(obj: ptr) -> bool_:
     return t.tp_richcompare == BASEOBJECT_TP_RICHCOMPARE
 
 
-# cpy: Objects/typeobject.c:object_richcompare, Python/pyhash.c:PyObject_GenericHash
-@mir_inline
-def is_identity_key(obj: ptr) -> bool_:
-    tp: ptr = PyObj(obj).ob_type
-    if tp == TYPE_TYPE_ADDR:
-        return True
-    t = PyType(tp)
-    if (
-            (t.tp_flags & TPFLAGS_TYPE_SUBCLASS) != 0
-            and t.tp_hash == TYPE_TP_HASH
-            and t.tp_richcompare == TYPE_TP_RICHCOMPARE
-    ):
-        return True
-
-    return t.tp_hash == BASEOBJECT_TP_HASH and t.tp_richcompare == BASEOBJECT_TP_RICHCOMPARE
-
-
-# cpy: Objects/longobject.c:long_hash, Objects/longobject.c:long_richcompare
-@mir_inline
-def is_plain_int_key(obj: ptr) -> bool_:
-    tp: ptr = PyObj(obj).ob_type
-    if tp in (INT_TYPE_ADDR, BOOL_TYPE_ADDR):
-        return True
-    t = PyType(tp)
-    return (
-        (t.tp_flags & TPFLAGS_LONG_SUBCLASS) != 0
-        and t.tp_hash == LONG_TP_HASH
-        and t.tp_richcompare == LONG_TP_RICHCOMPARE
-    )
-
-
 # cpy: none (PAAL no-finalizer pure-builtin type predicate)
 @mir_inline
 def is_nofin_pure(k: ptr) -> bool_:
     tp: ptr = PyObj(k).ob_type
     return tp in (INT_TYPE_ADDR, UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR) or k == NONE_ADDR
-
-
-# cpy: none (PAAL pure-key leaf type predicate)
-@mir_inline
-def is_pure_key_leaf(key: ptr) -> bool_:
-    tp: ptr = PyObj(key).ob_type
-    if tp in (INT_TYPE_ADDR, UNICODE_TYPE_ADDR, BYTES_TYPE_ADDR, BOOL_TYPE_ADDR) or key == NONE_ADDR:
-        return True
-    return is_plain_int_key(key) or is_identity_key(key)
-
-
-# cpy: none (PAAL depth-2 pure-key tuple validator)
-@mir_fn
-def ll_is_pure_key_tuple_d2(key: ptr) -> i32:
-    # Tuple at depth 2: elements must all be pure leaves (depth 3 refuses nested tuples).
-    t = PyTuple(key)
-    n: i64 = t.ob_size
-    if n > 8:
-        return 0
-    i: i64 = 0
-    while i < n:
-        if not is_pure_key_leaf(t.ob_item[i]):
-            return 0
-        i += 1
-
-    return 1
-
-
-# cpy: none (PAAL depth-1 pure-key tuple validator)
-@mir_fn
-def ll_is_pure_key_tuple_d1(key: ptr) -> i32:
-    t = PyTuple(key)
-    n: i64 = t.ob_size
-    if n > 8:
-        return 0
-    i: i64 = 0
-    while i < n:
-        el: ptr = t.ob_item[i]
-        if not is_pure_key_leaf(el):
-            if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d2, el) == 0:
-                return 0
-
-        i += 1
-
-    return 1
-
-
-# cpy: none (PAAL depth-0 pure-key tuple validator)
-@mir_fn
-def ll_is_pure_key_tuple(key: ptr) -> i32:
-    t = PyTuple(key)
-    n: i64 = t.ob_size
-    if n > 8:
-        return 0
-    i: i64 = 0
-    while i < n:
-        el: ptr = t.ob_item[i]
-        if not is_pure_key_leaf(el):
-            if PyObj(el).ob_type != TUPLE_TYPE_ADDR or stub_call(ll_is_pure_key_tuple_d1, el) == 0:
-                return 0
-
-        i += 1
-
-    return 1
 
 
 # cpy: none (PAAL pure-key element predicate)
@@ -2131,7 +2040,11 @@ def int_obj_eq_i64(ek: ptr, k: i64) -> i32:
     """Compare boxed set/dict key `ek` against s59 machine int `k` (`1`=eq, `0`=ne, `-1`=deopt)."""
 
     tp: ptr = PyObj(ek).ob_type
-    if tp == INT_TYPE_ADDR:
+    if tp == INT_TYPE_ADDR or (
+            tp != BOOL_TYPE_ADDR and
+            (PyType(tp).tp_flags & TPFLAGS_LONG_SUBCLASS) != 0 and
+            PyType(tp).tp_richcompare == LONG_TP_RICHCOMPARE
+    ):
         lg = PyLong(ek)
         tag: u64 = lg.lv_tag
         if tag < u64(LONG_BOTH_COMPACT_LIMIT):
@@ -3075,7 +2988,10 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                         both_local: bool_ = is_thread_local_obj(a, tid) and is_thread_local_obj(b, tid)
                         unlock_pair(need_a, a, need_b, b)
                         if not both_local:
-                            return NULL
+                            ior_fb0: ptr = cpy.PyNumber_InPlaceOr(a, b)
+                            if unlikely(ior_fb0 == NULL):
+                                cpy.PyErr_Clear()
+                            return ior_fb0
                         if unlikely(cpy.PySet_Add(a, k) < 0):
                             cpy.PyErr_Clear()
                             return NULL
@@ -3122,10 +3038,7 @@ def ll_set_binop_pure(kind: i32, a: ptr, b: ptr, tid: u64) -> ptr:
                             unlock_pair(need_a, a, need_b, b)
                             return NULL
                     else:
-                        both_local = is_thread_local_obj(a, tid) and is_thread_local_obj(b, tid)
                         unlock_pair(need_a, a, need_b, b)
-                        if not both_local:
-                            return NULL
                         ior_res: ptr = cpy.PyNumber_InPlaceOr(a, b)
                         if unlikely(ior_res == NULL):
                             cpy.PyErr_Clear()
@@ -3518,7 +3431,15 @@ def ll_set_ior_sub(dst: ptr, a: ptr, b: ptr, tid: u64) -> ptr:
     will_resize: bool_ = need_d and (u64(sd.fill) + u64(to_add)) * 5 >= u64(sd.mask) * 3
     if will_resize and not (is_thread_local_obj(dst, tid) and is_thread_local_obj(a, tid)):
         _unlock_three(n0, p0, n1, p1, n2, p2)
-        return NULL
+        diff_fb: ptr = cpy.PyNumber_Subtract(a, b)
+        if unlikely(diff_fb == NULL):
+            cpy.PyErr_Clear()
+            return NULL
+        ior_sub_fb: ptr = cpy.PyNumber_InPlaceOr(dst, diff_fb)
+        decref(diff_fb, tid)
+        if unlikely(ior_sub_fb == NULL):
+            cpy.PyErr_Clear()
+        return ior_sub_fb
 
     if to_add <= 128:
         j_sub: i64 = 0
@@ -5476,9 +5397,6 @@ def ll_poly_eq_empty_dict(a: ptr) -> i32:
 
 def register(reg: StubRegistry) -> None:
     # Internal shared helper stubs (resolved via stub_call)
-    reg.register('ll_is_pure_key_tuple_d2', ll_is_pure_key_tuple_d2)
-    reg.register('ll_is_pure_key_tuple_d1', ll_is_pure_key_tuple_d1)
-    reg.register('ll_is_pure_key_tuple', ll_is_pure_key_tuple)
     reg.register('ll_pure_key_equal_d3', ll_pure_key_equal_d3)
     reg.register('ll_pure_key_equal_d2', ll_pure_key_equal_d2)
     reg.register('ll_pure_key_equal_d1', ll_pure_key_equal_d1)

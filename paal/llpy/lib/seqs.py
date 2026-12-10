@@ -104,6 +104,7 @@ UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 FLOAT_TYPE_ADDR: int = LL['float_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
+FALSE_ADDR: int = LL['false_addr']
 NONE_ADDR: int = LL['none_addr']
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
 FROZENDICT_TYPE_ADDR: int = OBJ.frozendict_type_addr
@@ -2297,7 +2298,10 @@ def _elem_order_cmp(a: ptr, b: ptr) -> i32:
         return 0
     ta: ptr = PyObj(a).ob_type
     tb: ptr = PyObj(b).ob_type
-    if ta == INT_TYPE_ADDR and tb == INT_TYPE_ADDR:
+    if ta == BOOL_TYPE_ADDR and tb == BOOL_TYPE_ADDR:
+        return -1 if a == FALSE_ADDR else 1
+
+    if (ta == INT_TYPE_ADDR or ta == BOOL_TYPE_ADDR) and (tb == INT_TYPE_ADDR or tb == BOOL_TYPE_ADDR):  # noqa: SIM109
         buf: ptr = stack_alloc(16)
         if not try_int64(a, buf) or not try_int64(b, buf + 8):
             return -2

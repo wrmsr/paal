@@ -29,6 +29,7 @@ from ...cpy.layout import object_layout
 from ..profiling.emitting import ARRAY_DBL
 from ..profiling.emitting import ARRAY_INT
 from ..profiling.emitting import BIG_INT
+from ..profiling.emitting import IMPURE_TUPLE
 from ..profiling.emitting import NUMBER
 from ..profiling.emitting import SEVERAL
 from ..profiling.kinds.branches import Branches
@@ -103,7 +104,7 @@ def _encode_word(
         return ('raw', 0)
     if word == SEVERAL:
         return ('raw', SEVERAL)
-    if probe == OperandTypes.name and word in (NUMBER, BIG_INT, ARRAY_INT, ARRAY_DBL):
+    if probe == OperandTypes.name and word in (NUMBER, BIG_INT, ARRAY_INT, ARRAY_DBL, IMPURE_TUPLE):
         return ('raw', word)
 
     def try_sym(obj: object | None) -> ObjRef | None:
@@ -143,6 +144,8 @@ def _encode_word(
 
         if word_idx == 2:
             # arg0_cls
+            if word == IMPURE_TUPLE:
+                return ('raw', IMPURE_TUPLE)
             tp = _rt.noted_type(word)
             ref = try_sym(tp)
             return ('type', ref) if ref is not None else ('raw', 0)

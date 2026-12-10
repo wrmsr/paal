@@ -383,3 +383,85 @@ def test_big_int_operand_profiling() -> None:
         at_add, = _offsets(add_num, 'BINARY_OP')
         p_num = record(add_num, [((1 << 64) - 1, 1), (1.5, 2)])
         assert p_num.operand_numbers(at_add) == (True, False)
+
+
+def test_impure_tuple_operand_and_callee_arg0_profiling() -> None:
+    """
+    Tuples containing elements with custom `__eq__`/`__hash__` must be tagged `IMPURE_TUPLE` in both
+    `OperandTypes` (`d[k]`, `k in d`) and `Callees.arg0` (`d.get(k)`, `s.add(k)`) so pure-key fast paths are not
+    speculated blindly and steady-state lookups incur zero deopts.
+    """
+
+    from ... import _rt
+    from ..profiling.kinds.callees import Callees
+    from ..profiling.kinds.operand_types import OperandTypes
+    from ..testing import drive
+    from ..testing import graph_of
+
+    class _CustomKey:
+        __slots__ = ('n',)
+
+        def __init__(self, n: int) -> None:
+            self.n = n
+
+        def __hash__(self) -> int:
+            return self.n
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, _CustomKey) and self.n == other.n
+
+    def lookup_and_get(d, s, k):
+        hit = k in d
+        v = d[k]
+        g = d.get(k, -1)
+        s.add(k)
+        return (hit, v + 1, g + 1, len(s))
+
+    at_in, = _offsets(lookup_and_get, 'CONTAINS_OP')
+    at_sub = _offsets(lookup_and_get, 'BINARY_OP')[0]
+    calls = _offsets(lookup_and_get, 'CALL')
+    at_get, at_add = calls[0], calls[1]
+
+    pure_k = (1, 'a')
+    impure_k = (1, _CustomKey(7))
+    d_pure = {pure_k: 10}
+    d_impure = {impure_k: 20}
+
+    with hir_session():
+        p_pure = record(lookup_and_get, [(d_pure, set(), pure_k)], calls=2)
+        seen_sub_pure = p_pure.read(OperandTypes, at_sub)
+        seen_in_pure = p_pure.read(OperandTypes, at_in)
+        assert seen_sub_pure is not None and seen_sub_pure[1].cls is tuple and not seen_sub_pure[1].impure_tuple
+        assert seen_in_pure is not None and seen_in_pure[0].cls is tuple and not seen_in_pure[0].impure_tuple
+        c_get_pure = p_pure.read(Callees, at_get)
+        c_add_pure = p_pure.read(Callees, at_add)
+        assert c_get_pure is not None and c_get_pure.arg0_cls is tuple and not c_get_pure.arg0_impure_tuple
+        assert c_add_pure is not None and c_add_pure.arg0_cls is tuple and not c_add_pure.arg0_impure_tuple
+
+        p_imp = record(lookup_and_get, [(d_pure, set(), pure_k), (d_impure, set(), impure_k)], calls=2)
+        seen_sub_imp = p_imp.read(OperandTypes, at_sub)
+        seen_in_imp = p_imp.read(OperandTypes, at_in)
+        assert seen_sub_imp is not None and seen_sub_imp[1].cls is tuple and seen_sub_imp[1].impure_tuple
+        assert seen_in_imp is not None and seen_in_imp[0].cls is tuple and seen_in_imp[0].impure_tuple
+        c_get_imp = p_imp.read(Callees, at_get)
+        c_add_imp = p_imp.read(Callees, at_add)
+        assert c_get_imp is not None and c_get_imp.arg0_cls is tuple and c_get_imp.arg0_impure_tuple
+        assert c_add_imp is not None and c_add_imp.arg0_cls is tuple and c_add_imp.arg0_impure_tuple
+
+    # Full optimizing compile must NOT speculate pure-key dict/set ops on impure tuple keys and must incur zero deopts.
+    def lookup_loop(d, s, keys):
+        tot = 0
+        for k in keys:
+            if k in d:
+                tot += d[k] + d.get(k, 0)
+            s.add(k)
+        return tot + len(s)
+
+    with hir_session():
+        drive(lookup_loop, [lambda: (d_impure, set(), [(1, _CustomKey(7))])])
+        g = graph_of(lookup_loop)
+        assert 'DictGet' not in g and 'DictItem' not in g and 'SetAdd' not in g, g
+        before = _rt.get_code_state(lookup_loop.__code__)['deopts']
+        for _ in range(50):
+            assert lookup_loop(d_impure, set(), [(1, _CustomKey(7)), (1, _CustomKey(7))]) == 81
+        assert _rt.get_code_state(lookup_loop.__code__)['deopts'] - before == 0

@@ -37,7 +37,35 @@ BIG_INT = 5
 ARRAY_INT = 7
 # a word's value for "only exact array.array with double typecode ('d') was seen": never 0/1/3/5/7
 ARRAY_DBL = 9
+# a word's value for "only exact tuple was seen, and at least one tuple was not a pure hash/eq key": never 0/1/3/5/7/9
+IMPURE_TUPLE = 11
 _COMPACT_INT_LIMIT = 1 << 59
+
+_PURE_CONST_LEAVES: frozenset[type] = frozenset({int, str, bytes, bool, type(None)})
+
+
+def is_pure_key_const_tuple(obj: object, depth: int = 0) -> bool:
+    """Mirror `ll_is_pure_key_tuple`: whether constant tuple `obj` can use pure-C dict/set key hashing & equality."""
+
+    if type(obj) is not tuple or len(obj) > 8:
+        return False
+    for el in obj:
+        tp: ta.Any = type(el)
+        if tp in _PURE_CONST_LEAVES:
+            continue
+        if tp is tuple:
+            if depth >= 2 or not is_pure_key_const_tuple(el, depth + 1):
+                return False
+            continue
+        if issubclass(tp, int) and tp.__hash__ is int.__hash__ and tp.__eq__ is int.__eq__:
+            continue
+        if tp is type or (issubclass(tp, type) and tp.__hash__ is type.__hash__ and tp.__eq__ is type.__eq__):
+            continue
+        if tp.__hash__ is object.__hash__ and tp.__eq__ is object.__eq__:
+            continue
+        return False
+    return True
+
 
 # what a value that is not held as an object is, by how it is held
 _REP_TYPES: ta.Mapping[Rep, type] = {
@@ -61,14 +89,18 @@ def static_type(v: Value) -> type | None:
     return known_type(v)
 
 
-def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
+def record_now(word: int, tp: type, *, big_int: bool = False, impure_tuple: bool = False) -> None:
     """
     What the one-word machine would do on seeing `tp`, done by the compile - for an operand whose type it knows,
     which then needs no code at all. (The word may be written by running code meanwhile: the same benign race.)
     """
 
     cur = _rt.atomic_read_u64(word)
-    val = BIG_INT if (big_int and tp is int) else id(tp)
+    val = (
+        BIG_INT if (big_int and tp is int) else
+        IMPURE_TUPLE if (impure_tuple and tp is tuple) else
+        id(tp)
+    )
     if cur == 0:
         _rt.note_type(tp)
         _rt.atomic_write_u64(word, val)
@@ -77,6 +109,10 @@ def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
         if tp is int and cur in (id(int), BIG_INT):
             if big_int:
                 _rt.atomic_write_u64(word, BIG_INT)
+
+        elif tp is tuple and cur in (id(tuple), IMPURE_TUPLE):
+            if impure_tuple:
+                _rt.atomic_write_u64(word, IMPURE_TUPLE)
 
         elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             _rt.atomic_write_u64(word, NUMBER)
@@ -90,7 +126,8 @@ def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
 
 def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
     """
-    Record an operand's type (plus `BIG_INT` when exact `int` values reach >= 3 digits / >= 2**60).
+    Record an operand's type (plus `BIG_INT` when exact `int` values reach >= 3 digits / >= 2**60, and
+    `IMPURE_TUPLE` when exact `tuple` values contain non-pure-key elements).
     Static values record at compile time; dynamic objects call `paal_profile_seen_operand` with zero extra CFG blocks.
     """
 
@@ -100,7 +137,10 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
             isinstance(v, Const) and type(v.obj) is int and
             not (-_COMPACT_INT_LIMIT < v.obj < _COMPACT_INT_LIMIT)
         )
-        record_now(word, known, big_int=is_big)
+        is_impure_tup = (
+            known is tuple and isinstance(v, Const) and not is_pure_key_const_tuple(v.obj)
+        )
+        record_now(word, known, big_int=is_big, impure_tuple=is_impure_tup)
         return
 
     b = e.b

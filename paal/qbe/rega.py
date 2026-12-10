@@ -680,7 +680,11 @@ class _Rega:
             end[n] = self._save(cur)
             self._doblk(b, cur)
             b.in_.r = cur.rmask
-            b.in_.s = {t for t in cur.ts if t >= TMP0}
+            bs = b.in_.s
+            bs.clear()
+            for t in cur.ts:
+                if t >= TMP0:
+                    bs.add(t - TMP0)
             p = b.phi
             while p is not None:
                 if rtype(p.to) == RTMP:
