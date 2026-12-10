@@ -866,9 +866,10 @@ class _Arm64Isel:
                             ui = nn(u.u_ins)
                             ui.arg[0 if is_load(ui.op) else 1] = slot_ref
                     else:
+                        ar = fn.arena
                         for u in uses:
                             ui = nn(u.u_ins)
-                            mem.append(Addr(Con(CBITS, bits=off), base, R, 1))
+                            mem.append(ar.alloc(Addr, ar.alloc(Con, CBITS, bits=off), base, R, 1))
                             ui.arg[0 if is_load(ui.op) else 1] = MEM(len(mem) - 1)
 
                     nopify(i)

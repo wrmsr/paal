@@ -19,12 +19,14 @@ locals are written back before it (`flush`), and after it the frame is asked whe
 object - through which alone it can have written a local: then the frame is the interpreter's, at the first
 instruction of the way the step went.
 """
+import array
 import typing as ta
 
 from ... import _rt
 from ...bytecode.decoding import DecodedInstr
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.conventions import PERIODIC_EVERY
+from ...cpy.layout import array_layout
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.lib.mappings import set_iter_step_inline as _ll_set_iter_step_inline
@@ -45,6 +47,7 @@ from .rules import lowers
 
 
 _OBJ = object_layout()
+_ARR = array_layout()
 _LL = _rt.get_ll_layout()
 
 # what a loop was seen made over (the lifter's reading of the profile) -> the paths in line for it
@@ -394,6 +397,112 @@ def _viter_bytes_step(
     b.jmp(exhausted)
 
 
+def _viter_array_int_step(
+        e: Emitter,
+        seq_obj: MirValue,
+        idx: MirValue,
+        idx_home: Temp,
+        range_idx_home: Temp,
+        body: str,
+        exhausted: str,
+        leave_lbl: str,
+) -> None:
+    b = e.b
+    chk_st, chk_uniq, chk_loc, chk_sh, chk_sz, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
+        e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+    )
+    fast_u32, fast_q, ok_q, fast_u8, fast_i, slow, slow_got, slow_nonpos, done = (
+        e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont(cold=True),
+        e.cont(),
+    )
+    # Uncontended fast path (matching `_emit_array_uncontended` in `builtins.py`)
+    mtx = b.load(b.add(seq_obj, _LL['ob_mutex_offset']), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', mtx, 0, ty=Ty.W), chk_st, slow)
+    b.block(chk_st)
+    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+    st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L)
+    b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), chk_sz, chk_uniq)
+    b.block(chk_uniq)
+    tid = b.load(b.add(seq_obj, _OBJ.ob_tid_offset), ty=Ty.L)
+    b.jnz(b.cmp('ceql', tid, e.tid, ty=Ty.W), chk_loc, slow)
+    b.block(chk_loc)
+    loc = b.load_u32(b.add(seq_obj, _OBJ.ob_ref_local_offset))
+    b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, slow)
+    b.block(chk_sh)
+    sh = b.load(b.add(seq_obj, _OBJ.ob_ref_shared_offset), ty=Ty.L)
+    b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), chk_sz, slow)
+
+    b.block(chk_sz)
+    size = b.load(b.add(seq_obj, _ARR.ob_size_offset), ty=Ty.L)
+    b.jnz(b.cmp('cultl', idx, size, ty=Ty.W), chk_tc, done)
+
+    b.block(chk_tc)
+    buf = b.load(b.add(seq_obj, _ARR.ob_item_offset), ty=Ty.L)
+    descr = b.load(b.add(seq_obj, _ARR.ob_descr_offset), ty=Ty.L)
+    tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32, chk_q)
+    b.block(chk_q)
+    if _ARR.sizeof_c_long == 8:
+        b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
+        b.block(chk_l)
+        b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
+    else:
+        b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+    b.block(chk_u8)
+    b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8, chk_i)
+    b.block(chk_i)
+    b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
+
+    b.block(fast_u32)
+    v_u32 = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(v_u32, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(fast_q)
+    v_q = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.L)
+    b.jnz(
+        b.cmp('ceql', b.sar(b.shl(v_q, 4, ty=Ty.L), 4, ty=Ty.L), v_q, ty=Ty.W),
+        ok_q,
+        slow,
+    )
+    b.block(ok_q)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(v_q, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(fast_u8)
+    v_u8 = b.load(b.add(buf, idx), ty=Ty.L, op='loadub')
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(v_u8, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(fast_i)
+    v_i = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(v_i, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+
+    b.block(slow, cold=True)
+    rc = check.not_none(b.call(
+        e.helper('ll_array_viter_next_int'),
+        [(Ty.L, seq_obj), (Ty.L, idx), (Ty.L, e.scratch)],
+        ty=Ty.W,
+    ))
+    b.jnz(b.cmp('csgtw', rc, 0, ty=Ty.W), slow_got, slow_nonpos)
+    b.block(slow_got, cold=True)
+    sval = b.load(e.scratch, ty=Ty.L)
+    b.store(b.add(idx, 1), idx_home, ty=Ty.L)
+    b.store(sval, range_idx_home, ty=Ty.L)
+    b.jmp(body)
+    b.block(slow_nonpos, cold=True)
+    b.jnz(b.cmp('ceqw', rc, 0, ty=Ty.W), done, leave_lbl)
+
+    b.block(done)
+    b.store(-1, idx_home, ty=Ty.L)
+    b.jmp(exhausted)
+
+
 def for_iter_virtual(
         e: Emitter,
         kind: type | None,
@@ -406,16 +515,30 @@ def for_iter_virtual(
         enum_idx_home: Temp | None = None,
         reverse: bool = False,
         end_home: Temp | None = None,
+        range_idx_home: Temp | None = None,
+        leave_lbl: str | None = None,
 ) -> None:
     """
     Zero-allocation FOR_ITER for an escape-analyzed `VirtualSeqIter` / `VirtualEnumIter` (`tuple`, `list`, `bytes`,
-    or polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances `idx_home` (promotable to a
-    register by QBE — never address-taken!) and writes the next item directly to `next_slot` without syncing the
-    frame or checking iterator uniqueness.
+    `array.array` unboxed int, or polymorphic `None` for `list | tuple`, forward or `reverse=True`): reads/advances
+    `idx_home` (promotable to a register by QBE — never address-taken!) and writes the next item directly to
+    `next_slot` (or `range_idx_home` for unboxed `array.array`) without syncing the frame or checking uniqueness.
     """
 
     b = e.b
     idx = b.load(idx_home, ty=Ty.L)
+    if kind is array.array:
+        _viter_array_int_step(
+            e,
+            seq_obj,
+            idx,
+            idx_home,
+            check.not_none(range_idx_home),
+            body,
+            exhausted,
+            check.not_none(leave_lbl),
+        )
+        return
     if kind is tuple:
         _viter_tuple_step(
             e,

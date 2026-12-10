@@ -11,6 +11,7 @@ move, straight after the addition tests the flags the addition left (isel's _sel
 emitted. So an addition is rewritten only where the next thing that looks at the flags is not looking at its own:
 some instruction that sets them comes first, or the block ends in a jump that does not read them.
 """
+from ...utils.arena import Arena
 from ..ops import JJF
 from ..ops import JJF1
 from ..ops import OFLAG
@@ -66,6 +67,7 @@ def lea_adds(fn: Fn) -> int:
     xcmp = O.xcmp
     con = fn.con
     mem = fn.mem
+    arena = fn.arena
     n = 0
     b = fn.start
     while b is not None:
@@ -109,7 +111,7 @@ def lea_adds(fn: Fn) -> int:
                     if a0.type == RTMP and is_reg(a0) and a0.val != RSP and a1.type == RCON:
                         c = con[a1.val]
                         if c.type == CBITS and c.bits in (3, 5, 9):
-                            mem.append(Addr(Con(), a0, a0, c.bits - 1))
+                            mem.append(arena.alloc(Addr, arena.alloc(Con), a0, a0, c.bits - 1))
                             i.op = O.addr
                             i.arg = [MEM(len(mem) - 1), R]
                             n += 1
@@ -122,7 +124,11 @@ def lea_adds(fn: Fn) -> int:
                     if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a0.val != RSP and a1.type == RCON:
                         c = con[a1.val]
                         if c.type == CBITS and c.bits in (1, 2, 3):
-                            shl_addr = Addr(Con(), a0, a0, 1) if c.bits == 1 else Addr(Con(), R, a0, 1 << c.bits)
+                            shl_addr = (
+                                arena.alloc(Addr, arena.alloc(Con), a0, a0, 1)
+                                if c.bits == 1
+                                else arena.alloc(Addr, arena.alloc(Con), R, a0, 1 << c.bits)
+                            )
                             mem.append(shl_addr)
                             i.op = O.addr
                             i.arg = [MEM(len(mem) - 1), R]
@@ -134,7 +140,7 @@ def lea_adds(fn: Fn) -> int:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
                     a0, a1 = i.arg
                     to = i.to.val
-                    addr = _sum(a0, a1, to, con)
+                    addr = _sum(a0, a1, to, con, arena)
                     if addr is not None:
                         mem.append(addr)
                         i.op = O.addr
@@ -149,7 +155,7 @@ def lea_adds(fn: Fn) -> int:
                     if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a1.type == RCON:
                         c = con[a1.val]
                         if c.type == CBITS and -(1 << 31) < c.bits <= (1 << 31) - 1:
-                            mem.append(Addr(Con(type=CBITS, bits=-c.bits), a0, R, 1))
+                            mem.append(arena.alloc(Addr, arena.alloc(Con, type=CBITS, bits=-c.bits), a0, R, 1))
                             i.op = O.addr
                             i.arg = [MEM(len(mem) - 1), R]
                             n += 1
@@ -174,7 +180,7 @@ def lea_adds(fn: Fn) -> int:
     return n
 
 
-def _sum(a0: Ref, a1: Ref, to: int, con: list[Con]) -> Addr | None:
+def _sum(a0: Ref, a1: Ref, to: int, con: list[Con], arena: Arena) -> Addr | None:
     # base + displacement, or base + index: both operands' registers other than the result's
     if a0.type == RCON:
         a0, a1 = a1, a0
@@ -185,8 +191,8 @@ def _sum(a0: Ref, a1: Ref, to: int, con: list[Con]) -> Addr | None:
         c = con[a1.val]
         if c.type != CBITS or not -(1 << 31) <= c.bits < (1 << 31):
             return None
-        return Addr(Con(type=CBITS, bits=c.bits), a0, R, 1)
+        return arena.alloc(Addr, arena.alloc(Con, type=CBITS, bits=c.bits), a0, R, 1)
 
     if a1.type == RTMP and is_reg(a1) and a1.val != to:
-        return Addr(Con(), a0, a1, 1)
+        return arena.alloc(Addr, arena.alloc(Con), a0, a1, 1)
     return None

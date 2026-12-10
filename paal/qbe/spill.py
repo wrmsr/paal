@@ -7,6 +7,7 @@ Replaces in/out liveness with "in registers at block borders" sets.
 """
 import sys
 
+from ..utils.collections import BitIntSet
 from . import dump
 from .bits import MASK64
 from .bits import wrap32
@@ -675,36 +676,44 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         return {}
     nblk = fn.nblk
     rpo = fn.rpo[:nblk]
-    if not any(b.name.endswith('.cold') for b in rpo):
+    is_cold = [b.name.endswith('.cold') for b in rpo]
+    if not any(is_cold):
         return {}
 
     slot_to_tmp: dict[int, int] = {}
-    blocked: set[int] = set()
+    blocked = BitIntSet()
+    max_slot = first_slot
     for tid in range(TMP0, fn.ntmp):
         s = fn.tmp[tid].slot
         if s >= first_slot:
+            if s > max_slot:
+                max_slot = s
             if s in slot_to_tmp:
-                blocked.add(s)
+                blocked.add(s - first_slot)
             else:
                 slot_to_tmp[s] = tid
 
     if not slot_to_tmp:
         return {}
 
-    cold_use: list[set[int]] = [set() for _ in range(nblk)]
-    cold_def: list[set[int]] = [set() for _ in range(nblk)]
+    cap = max_slot - first_slot + 1
+    cold_use: list[BitIntSet | None] = [BitIntSet(capacity_bits=cap) if is_cold[i] else None for i in range(nblk)]
+    cold_def: list[BitIntSet | None] = [BitIntSet(capacity_bits=cap) if is_cold[i] else None for i in range(nblk)]
     hot_store_cnt: dict[int, int] = {}
 
+    u_set = BitIntSet(capacity_bits=cap)
+    d_set = BitIntSet(capacity_bits=cap)
     for b in rpo:
-        cold = b.name.endswith('.cold')
+        cold = is_cold[b.id]
         p = b.phi
         while p is not None:
             if p.to.type == RSLOT and (s := rsval(p.to)) >= first_slot:
+                si = s - first_slot
                 if not cold:
-                    blocked.add(s)
+                    blocked.add(si)
                 else:
-                    cold_def[b.id].add(s)
-                    blocked.add(s)
+                    nn(cold_def[b.id]).add(si)
+                    blocked.add(si)
 
             for u in range(p.narg):
                 src = p.arg[u]
@@ -712,14 +721,15 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 if src.type == RTMP and src.val >= TMP0:
                     s = fn.tmp[src.val].slot
                     if s >= first_slot and not pb.out.has(src.val):
-                        if not pb.name.endswith('.cold') and not cold:
-                            blocked.add(s)
+                        si = s - first_slot
+                        if not is_cold[pb.id] and not cold:
+                            blocked.add(si)
 
                         elif cold:
-                            cold_use[b.id].add(s)
+                            nn(cold_use[b.id]).add(si)
 
                         else:
-                            cold_use[pb.id].add(s)
+                            nn(cold_use[pb.id]).add(si)
 
             p = p.link
 
@@ -730,17 +740,19 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
             for tid in succ.in_.s:
                 s = fn.tmp[tid].slot
                 if s >= first_slot and not b.out.has(tid):
-                    if not cold and not succ.name.endswith('.cold'):
-                        blocked.add(s)
+                    si = s - first_slot
+                    if not cold and not is_cold[succ.id]:
+                        blocked.add(si)
 
-                    elif succ.name.endswith('.cold'):
-                        cold_use[succ.id].add(s)
+                    elif is_cold[succ.id]:
+                        nn(cold_use[succ.id]).add(si)
 
                     else:
-                        cold_use[b.id].add(s)
+                        nn(cold_use[b.id]).add(si)
 
-        u_set: set[int] = set()
-        d_set: set[int] = set()
+        if cold:
+            u_set.clear()
+            d_set.clear()
         for ins in b.ins:
             is_st = is_store(ins.op) or (ins.op == O.copy and ins.to.type == RSLOT)
             for idx_a, r in enumerate(ins.arg):
@@ -748,17 +760,18 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                     if is_store(ins.op) and idx_a == 1:
                         continue
 
+                    si = s - first_slot
                     if not cold:
-                        blocked.add(s)
+                        blocked.add(si)
 
-                    elif s not in d_set:
-                        u_set.add(s)
+                    elif not d_set.has(si):
+                        u_set.add(si)
 
                 elif r.type == RMEM:
                     m = fn.mem[r.val]
                     for ma in (m.base, m.index):
                         if ma.type == RSLOT and (s := rsval(ma)) >= first_slot:
-                            blocked.add(s)
+                            blocked.add(s - first_slot)
 
             if is_st:
                 sr = ins.to if ins.op == O.copy else ins.arg[1]
@@ -766,64 +779,79 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                     if not cold:
                         hot_store_cnt[s] = hot_store_cnt.get(s, 0) + 1
                     else:
-                        d_set.add(s)
-                        blocked.add(s)
+                        si = s - first_slot
+                        d_set.add(si)
+                        blocked.add(si)
 
             if ins.op == O.addr and ins.arg[0].type == RSLOT and (s := rsval(ins.arg[0])) >= first_slot:
-                blocked.add(s)
+                blocked.add(s - first_slot)
 
         if b.jmp.arg.type == RSLOT and (s := rsval(b.jmp.arg)) >= first_slot:
+            si = s - first_slot
             if not cold:
-                blocked.add(s)
+                blocked.add(si)
 
-            elif s not in d_set:
-                u_set.add(s)
+            elif not d_set.has(si):
+                u_set.add(si)
 
         if cold:
-            cold_use[b.id] |= u_set
-            cold_def[b.id] |= d_set
+            nn(cold_use[b.id]).union_update(u_set)
+            nn(cold_def[b.id]).union_update(d_set)
 
     if not hot_store_cnt:
         return {}
 
-    live_in: list[set[int]] = [set(cold_use[i]) for i in range(nblk)]
+    live_in: list[BitIntSet | None] = [
+        nn(cold_use[i]).copy() if is_cold[i] else None
+        for i in range(nblk)
+    ]
+    out_bs = BitIntSet(capacity_bits=cap)
+    new_in = BitIntSet(capacity_bits=cap)
     changed = True
     while changed:
         changed = False
         for b in reversed(rpo):
-            if not b.name.endswith('.cold'):
+            bid = b.id
+            if not is_cold[bid]:
                 continue
-            out: set[int] = set()
-            for sc in (b.s1, b.s2):
-                if sc is not None and sc.name.endswith('.cold'):
-                    out |= live_in[sc.id]
+            out_bs.clear()
+            s1 = b.s1
+            if s1 is not None and is_cold[s1.id]:
+                out_bs.union_update(nn(live_in[s1.id]))
+            s2 = b.s2
+            if s2 is not None and is_cold[s2.id]:
+                out_bs.union_update(nn(live_in[s2.id]))
 
-            new_in = cold_use[b.id] | (out - cold_def[b.id])
-            if new_in != live_in[b.id]:
-                live_in[b.id] = new_in
+            new_in.copy_from(nn(cold_use[bid]))
+            new_in.ior_sub(out_bs, nn(cold_def[bid]))
+            cur_in = nn(live_in[bid])
+            if not new_in.equal(cur_in):
+                cur_in.copy_from(new_in)
                 changed = True
 
     hot_cold_edges: list[tuple[Blk, Blk]] = []
     for b in rpo:
-        if b.name.endswith('.cold'):
+        if is_cold[b.id]:
             continue
 
         for sc in (b.s1, b.s2):
-            if sc is not None and sc.name.endswith('.cold'):
+            if sc is not None and is_cold[sc.id]:
                 if sc is b.s2 and b.s1 is b.s2:
                     continue
                 hot_cold_edges.append((b, sc))
 
-    sunk_slots: set[int] = set()
+    sunk_slots = BitIntSet(capacity_bits=cap)
+    any_sunk = False
     edge_spills: dict[tuple[int, int], list[int]] = {}
     for s in hot_store_cnt:
-        if s in blocked or s not in slot_to_tmp:
+        si = s - first_slot
+        if blocked.has(si) or s not in slot_to_tmp:
             continue
         tid = slot_to_tmp[s]
         edges: list[tuple[int, int]] = []
         ok = True
         for b, sc in hot_cold_edges:
-            if s in live_in[sc.id]:
+            if nn(live_in[sc.id]).has(si):
                 if not b.out.has(tid):
                     ok = False
                     break
@@ -831,21 +859,24 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                 edges.append((b.id, sc.id))
 
         if ok and edges:
-            sunk_slots.add(s)
+            sunk_slots.add(si)
+            any_sunk = True
             for e in edges:
                 edge_spills.setdefault(e, []).append(tid)
 
-    if not sunk_slots:
+    if not any_sunk:
         return {}
 
     for b in rpo:
-        if b.name.endswith('.cold'):
+        if is_cold[b.id]:
             continue
         b.ins = [
             ins for ins in b.ins
             if not (
-                (is_store(ins.op) and ins.arg[1].type == RSLOT and rsval(ins.arg[1]) in sunk_slots)
-                or (ins.op == O.copy and ins.to.type == RSLOT and rsval(ins.to) in sunk_slots)
+                (is_store(ins.op) and ins.arg[1].type == RSLOT and (sv := rsval(ins.arg[1])) >= first_slot and
+                 sunk_slots.has(sv - first_slot))
+                or (ins.op == O.copy and ins.to.type == RSLOT and (sv2 := rsval(ins.to)) >= first_slot and
+                    sunk_slots.has(sv2 - first_slot))
             )
         ]
 

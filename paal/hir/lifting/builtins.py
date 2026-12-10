@@ -91,6 +91,7 @@ TRUTHS: frozenset[type] = frozenset({
     str,
     bytes,
     bytearray,
+    _array.array,
     dict,
     frozendict,
     set,
@@ -147,6 +148,7 @@ _RANGE_ITER_TYPE: type = type(iter(range(0)))
 _DICT_KEYITER_TYPE: type = type(iter({}))
 _STR_ITER_TYPE: type = type(iter(''))
 _BYTES_ITER_TYPE: type = type(iter(b''))
+_ARRAY_ITER_TYPE: type = type(iter(_array.array('i')))
 _LIST_REV_ITER_TYPE: type = type(reversed([]))
 _DICT_REV_KEYITER_TYPE: type = type(reversed({}))
 _DICT_REV_VALITER_TYPE: type = type(reversed({}.values()))
@@ -212,6 +214,7 @@ _PURE_ITERS: frozenset[type] = frozenset({
     str,
     bytes,
     bytearray,
+    _ARRAY_TYPE,
     set,
     frozenset,
     collections.deque,
@@ -244,6 +247,7 @@ _ITER_TYPES: dict[type, type] = {
     str: _STR_ITER_TYPE,
     bytes: _BYTES_ITER_TYPE,
     bytearray: type(iter(bytearray())),
+    _ARRAY_TYPE: _ARRAY_ITER_TYPE,
     set: type(iter(set())),
     frozenset: type(iter(frozenset())),
     collections.deque: type(iter(collections.deque())),
@@ -316,29 +320,33 @@ class BuiltinRules:
         top = st.stack[-1]
         v = top.value
         if v.rep is Rep.INT:
-            st.stack[-1] = Entry(lf.emit(IntCompare(cond='ne', args=[v, lf.emit(ConstInt(value=0))])))
+            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(
+                IntCompare, cond='ne', args=[v, lf.emit(self._l.arena.alloc(ConstInt, value=0))],
+            )))
             return True
 
         if v.rep is Rep.FLOAT:
             lf.pin(0.0)
-            st.stack[-1] = Entry(lf.emit(FloatCompare(cond='ne', args=[v, lf.emit(ConstFloat(obj=0.0))])))
+            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(
+                FloatCompare, cond='ne', args=[v, lf.emit(self._l.arena.alloc(ConstFloat, obj=0.0))],
+            )))
             return True
 
         if v.rep is not Rep.REF or top.local is not None:
             return False
 
         if isinstance(v, VirtualTuple):
-            st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.args))))
+            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(ConstBool, value=bool(v.args))))
             return True
 
         if isinstance(v, VirtualEmptyDict):
-            st.stack[-1] = Entry(lf.emit(ConstBool(value=False)))
+            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(ConstBool, value=False)))
             return True
 
         if isinstance(v, Const) and type(v.obj) in (
                 int, float, bool, str, bytes, tuple, frozenset, frozendict, type(None),
         ):
-            st.stack[-1] = Entry(lf.emit(ConstBool(value=bool(v.obj))))
+            st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(ConstBool, value=bool(v.obj))))
             return True
 
         seen = lf.profile.operand_types(instr.offset)
@@ -347,8 +355,8 @@ class BuiltinRules:
         flag: Value
         if cls is type(None):
             if not (isinstance(v, Const) and v.obj is None):
-                lf.emit(GuardIs(args=[v], obj=None, state=state))
-            flag = lf.emit(ConstBool(value=False))
+                lf.emit(self._l.arena.alloc(GuardIs, args=[v], obj=None, state=state))
+            flag = lf.emit(self._l.arena.alloc(ConstBool, value=False))
 
         elif (
                 cls is not None and
@@ -361,7 +369,7 @@ class BuiltinRules:
             return True
 
         elif cls in TRUTHS and self._exactly(v, cls, state):
-            flag = lf.emit(Truth(kind=cls, args=[v]))
+            flag = lf.emit(self._l.arena.alloc(Truth, kind=cls, args=[v]))
 
         elif (
                 cls is not None and
@@ -369,10 +377,10 @@ class BuiltinRules:
                 (sub_t := _seq_subclass_base(cls, '__len__')) is not None and
                 self._exactly(v, cls, state)
         ):
-            flag = lf.emit(Truth(kind=sub_t, args=[v]))
+            flag = lf.emit(self._l.arena.alloc(Truth, kind=sub_t, args=[v]))
 
         elif cls is not None and _is_always_true(cls) and self._exactly(v, cls, state):
-            flag = lf.emit(ConstBool(value=True))
+            flag = lf.emit(self._l.arena.alloc(ConstBool, value=True))
 
         elif cls is None and (poly := lf.profile.receiver_types(instr.offset)) is not None:
             return self._polymorphic_truth(instr, top, poly)
@@ -406,9 +414,9 @@ class BuiltinRules:
         for i, (cls, ver) in enumerate(zip(ordered_classes, ordered_versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
                 if c is type(None):
-                    return lf.emit(IsNone(args=[val]))
+                    return lf.emit(self._l.arena.alloc(IsNone, args=[val]))
                 lf.pin(c)
-                return lf.emit(IsTypeVersion(args=[val], cls=c, version=v))
+                return lf.emit(self._l.arena.alloc(IsTypeVersion, args=[val], cls=c, version=v))
 
             def run_arm(c: type = cls, v: int = ver, checked: bool = i < last_i) -> bool:
                 if checked:
@@ -416,21 +424,21 @@ class BuiltinRules:
                 st_now = lf.frame_state(instr)
                 if c is type(None):
                     if not checked:
-                        lf.emit(GuardIs(args=[val], obj=None, state=st_now))
-                    flag: Value = lf.emit(ConstBool(value=False))
+                        lf.emit(self._l.arena.alloc(GuardIs, args=[val], obj=None, state=st_now))
+                    flag: Value = lf.emit(self._l.arena.alloc(ConstBool, value=False))
 
                 elif c is bool:
-                    flag = lf.emit(BoolOf(args=[val], state=st_now))
+                    flag = lf.emit(self._l.arena.alloc(BoolOf, args=[val], state=st_now))
 
                 elif c in TRUTHS:
                     if not checked:
                         lf.guard_type(val, c, v, st_now)
-                    flag = lf.emit(Truth(kind=c, args=[val]))
+                    flag = lf.emit(self._l.arena.alloc(Truth, kind=c, args=[val]))
 
                 else:
                     if not checked:
                         lf.guard_type(val, c, v, st_now)
-                    flag = lf.emit(ConstBool(value=True))
+                    flag = lf.emit(self._l.arena.alloc(ConstBool, value=True))
 
                 lf.state.stack[-1] = Entry(flag)
                 if top.owned:
@@ -463,7 +471,8 @@ class BuiltinRules:
         v = top.value
         state = lf.frame_state(instr)
         lf.guard_type(v, cls, spec.version, state)
-        lf.emit(GuardFunction(
+        lf.emit(self._l.arena.alloc(
+            GuardFunction,
             func=fn,
             version=fver,
             code=code,
@@ -472,8 +481,8 @@ class BuiltinRules:
             own=own,
             state=state,
         ))
-        gen = lf.emit(MakeGen1(args=[v], func=fn, state_addr=state_addr, state=state))
-        null_v = lf.emit(Null())
+        gen = lf.emit(self._l.arena.alloc(MakeGen1, args=[v], func=fn, state_addr=state_addr, state=state))
+        null_v = lf.emit(self._l.arena.alloc(Null))
         lf.pin(cls)
         lf.pin(fn)
         lf.pin(code)
@@ -514,8 +523,8 @@ class BuiltinRules:
             if not self._exactly(v, cls, state):
                 return False
             if not top.owned:
-                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
-            st.stack.append(Entry(lf.emit(Null()), owned=False))
+                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Dup, args=[v], type=cls)), owned=True)
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null)), owned=False))
             return True
 
         iter_kind: type | None = cls if cls in _PURE_ITERS else _seq_subclass_base(cls, '__iter__')
@@ -527,12 +536,12 @@ class BuiltinRules:
 
         if cls in _SELF_ITERS:
             if not top.owned:
-                st.stack[-1] = Entry(lf.emit(Dup(args=[v], type=cls)), owned=True)
-            st.stack.append(Entry(lf.emit(Null()), owned=False))
+                st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(Dup, args=[v], type=cls)), owned=True)
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null)), owned=False))
             return True
 
-        it = lf.emit(GetIter(kind=iter_kind, args=[v], type=_ITER_TYPES[iter_kind]))
-        null_v = lf.emit(Null())
+        it = lf.emit(self._l.arena.alloc(GetIter, kind=iter_kind, args=[v], type=_ITER_TYPES[iter_kind]))
+        null_v = lf.emit(self._l.arena.alloc(Null))
         st.stack[-1] = Entry(it, owned=True)
         st.stack.append(Entry(null_v, owned=False))
         if top.owned:
@@ -542,7 +551,7 @@ class BuiltinRules:
     def _guard_pure_key(self, v: Value, cls: type, state: FrameState) -> bool:
         if cls is type(None):
             if not (isinstance(v, Const) and v.obj is None):
-                self._l.emit(GuardIs(args=[v], obj=None, state=state))
+                self._l.emit(self._l.arena.alloc(GuardIs, args=[v], obj=None, state=state))
             return True
 
         return self._exactly(v, cls, state)
@@ -599,7 +608,8 @@ class BuiltinRules:
                 state = lf.frame_state(instr)
                 if self._exactly(container.value, kind, state):
                     k0_v, k1_v = index.value.args
-                    item = lf.emit(DictLookupTuple2(
+                    item = lf.emit(self._l.arena.alloc(
+                        DictLookupTuple2,
                         mode='item',
                         frozen=kind is frozendict,
                         k0_cls=lf.known_type(k0_v),
@@ -646,7 +656,8 @@ class BuiltinRules:
                 return False
             if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
                 return False
-            item = lf.emit(DictItem(
+            item = lf.emit(self._l.arena.alloc(
+                DictItem,
                 args=[container.value, index.value],
                 frozen=kind is frozendict,
                 landing=landing,
@@ -661,7 +672,9 @@ class BuiltinRules:
             state = lf.frame_state(instr)
             if not self._exactly(container.value, bytes, state):
                 return False
-            byte_val = lf.emit(BytesItem(args=[container.value, lf.int_of(index, state)], state=state))
+            byte_val = lf.emit(self._l.arena.alloc(
+                BytesItem, args=[container.value, lf.int_of(index, state)], state=state,
+            ))
             del st.stack[-2:]
             st.stack.append(Entry(byte_val))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -671,7 +684,9 @@ class BuiltinRules:
             state = lf.frame_state(instr)
             if not self._exactly(container.value, bytearray, state):
                 return False
-            ba_val = lf.emit(ByteArrayItem(args=[container.value, lf.int_of(index, state)], state=state))
+            ba_val = lf.emit(self._l.arena.alloc(
+                ByteArrayItem, args=[container.value, lf.int_of(index, state)], state=state,
+            ))
             del st.stack[-2:]
             st.stack.append(Entry(ba_val))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -686,9 +701,9 @@ class BuiltinRules:
                 return False
             idx_v = lf.int_of(index, state)
             item_v: Value = (
-                lf.emit(ArrayIntItem(args=[container.value, idx_v], state=state))
+                lf.emit(self._l.arena.alloc(ArrayIntItem, args=[container.value, idx_v], state=state))
                 if elem_cls is int else
-                lf.emit(ArrayDoubleItem(args=[container.value, idx_v], state=state))
+                lf.emit(self._l.arena.alloc(ArrayDoubleItem, args=[container.value, idx_v], state=state))
             )
             del st.stack[-2:]
             st.stack.append(Entry(item_v))
@@ -719,36 +734,44 @@ class BuiltinRules:
                 state = lf.frame_state(instr)
                 if not self._exactly(container.value, kind, state):
                     return False
-                start_v = lf.emit(ConstInt(value=0 if s_lo is None else s_lo))
+                start_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_lo is None else s_lo))
                 if kind is str:
                     stop_v = (
-                        lf.emit(Length(kind=str, args=[container.value], state=state))
-                        if s_hi is None else lf.emit(ConstInt(value=s_hi))
+                        lf.emit(self._l.arena.alloc(Length, kind=str, args=[container.value], state=state))
+                        if s_hi is None else lf.emit(self._l.arena.alloc(ConstInt, value=s_hi))
                     )
-                    res_s: Value = lf.emit(StrSlice(args=[container.value, start_v, stop_v]))
+                    res_s: Value = lf.emit(self._l.arena.alloc(StrSlice, args=[container.value, start_v, stop_v]))
 
                 elif kind is bytes:
-                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
                     res_s = lf.emit(
-                        BytesSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+                        self._l.arena.alloc(
+                            BytesSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                        ))
 
                 elif kind is bytearray:
-                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
                     res_s = lf.emit(
-                        ByteArraySlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+                        self._l.arena.alloc(
+                            ByteArraySlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                        ))
 
                 elif kind is tuple:
-                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
                     res_s = lf.emit(
-                        TupleSlice(args=[container.value, start_v, stop_v], none_mask=none_mask, state=state))
+                        self._l.arena.alloc(
+                            TupleSlice, args=[container.value, start_v, stop_v], none_mask=none_mask, state=state,
+                        ))
 
                 else:
-                    stop_v = lf.emit(ConstInt(value=0 if s_hi is None else s_hi))
+                    stop_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_hi is None else s_hi))
                     none_mask = (1 if s_lo is None else 0) | (2 if s_hi is None else 0)
-                    res_s = lf.emit(ListSlice(args=[container.value, start_v, stop_v], none_mask=none_mask))
+                    res_s = lf.emit(self._l.arena.alloc(
+                        ListSlice, args=[container.value, start_v, stop_v], none_mask=none_mask,
+                    ))
 
                 del st.stack[-2:]
                 st.stack.append(Entry(res_s, owned=True))
@@ -774,7 +797,7 @@ class BuiltinRules:
         ):
             if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
                 return False
-            idx_val = lf.emit(UnboxIntIndex(cls=idx_cls, args=[index.value], state=state))
+            idx_val = lf.emit(self._l.arena.alloc(UnboxIntIndex, cls=idx_cls, args=[index.value], state=state))
 
         elif (
                 item_kind in (list, tuple) and idx_cls is None and
@@ -785,12 +808,13 @@ class BuiltinRules:
         ):
             if not self._exactly(container.value, kind, state):
                 return False
-            idx_val = lf.emit(UnboxIntIndex(cls=None, args=[index.value], state=state))
+            idx_val = lf.emit(self._l.arena.alloc(UnboxIntIndex, cls=None, args=[index.value], state=state))
 
         else:
             return False
 
-        item = lf.emit(Item(
+        item = lf.emit(self._l.arena.alloc(
+            Item,
             kind=item_kind,
             args=[container.value, idx_val],
             type=str if item_kind is str else None,
@@ -821,7 +845,8 @@ class BuiltinRules:
         if nt is int and (known_h is list or (lf.inline is None and ht is list)):
             if known_h is list or self._exactly(haystack.value, list, state):
                 nv = lf.int_of(needle, state)
-                flag = lf.emit(ContainsListInt(
+                flag = lf.emit(self._l.arena.alloc(
+                    ContainsListInt,
                     negate=bool(instr.oparg & 1), args=[nv, haystack.value], state=state))
                 del st.stack[-2:]
                 st.stack.append(Entry(flag))
@@ -855,7 +880,8 @@ class BuiltinRules:
 
             if set_cls is not None:
                 nv = lf.int_of(needle, state)
-                flag = lf.emit(ContainsSetInt(
+                flag = lf.emit(self._l.arena.alloc(
+                    ContainsSetInt,
                     negate=bool(instr.oparg & 1),
                     frozen=set_cls is frozenset,
                     args=[nv, haystack.value],
@@ -880,7 +906,8 @@ class BuiltinRules:
 
             if dict_cls is not None:
                 nv = lf.int_of(needle, state)
-                flag = lf.emit(ContainsDictInt(
+                flag = lf.emit(self._l.arena.alloc(
+                    ContainsDictInt,
                     negate=bool(instr.oparg & 1),
                     frozen=dict_cls is frozendict,
                     args=[nv, haystack.value],
@@ -968,7 +995,8 @@ class BuiltinRules:
 
         if not matched:
             return False
-        flag = lf.emit(Contains(
+        flag = lf.emit(self._l.arena.alloc(
+            Contains,
             kind=kind,
             negate=bool(instr.oparg & 1),
             key_type=nt if kind in (dict, frozendict, set, frozenset, list) else None,
@@ -1003,7 +1031,7 @@ class BuiltinRules:
         asked = tuple(e.value.obj for e in items)  # type: ignore[attr-defined]
         lf.pin_synth_tuple(asked)
         del st.stack[len(st.stack) - n:]
-        st.stack.append(Entry(lf.emit(Const(obj=asked, type=tuple))))
+        st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=asked, type=tuple))))
         return True
 
     def unpack_sequence(self, instr: DecodedInstr) -> bool:
@@ -1041,18 +1069,20 @@ class BuiltinRules:
             return False
 
         if cls is tuple:
-            lf.emit(GuardTupleLen(args=[v], size=n, state=state))
-            items = [Entry(lf.emit(TupleItem(args=[v], index=i)), owned=True) for i in range(n - 1, -1, -1)]
+            lf.emit(self._l.arena.alloc(GuardTupleLen, args=[v], size=n, state=state))
+            items = [Entry(lf.emit(self._l.arena.alloc(
+                TupleItem, args=[v], index=i,
+            )), owned=True) for i in range(n - 1, -1, -1)]
             st.stack.pop()
             st.stack.extend(items)
             if seq.owned:
                 # Every item now holds a fresh ref from TupleItem above, and `tuple` itself has no __del__.
-                lf.emit(Close(args=[v]))
+                lf.emit(self._l.arena.alloc(Close, args=[v]))
 
             return True
 
-        lf.emit(UnpackList(args=[v], size=n, state=state))
-        items = [Entry(lf.emit(UnpackItem(index=i)), owned=True) for i in range(n)]
+        lf.emit(self._l.arena.alloc(UnpackList, args=[v], size=n, state=state))
+        items = [Entry(lf.emit(self._l.arena.alloc(UnpackItem, index=i)), owned=True) for i in range(n)]
         st.stack.pop()
         st.stack.extend(items)
         if seq.owned:
@@ -1076,7 +1106,7 @@ class BuiltinRules:
                 return False
 
         item = lf.as_object(st.stack.pop())
-        lf.emit(ListAppend(args=[v, item.value], owned=item.owned))
+        lf.emit(self._l.arena.alloc(ListAppend, args=[v, item.value], owned=item.owned))
         return True
 
     def list_extend(self, instr: DecodedInstr) -> bool:
@@ -1107,14 +1137,14 @@ class BuiltinRules:
         if isinstance(seq_entry.value, VirtualTuple):
             for elem in seq_entry.value.args:
                 obj = lf.as_object(Entry(elem, owned=False))
-                lf.emit(ListAppend(args=[v, obj.value], owned=obj.owned))
+                lf.emit(self._l.arena.alloc(ListAppend, args=[v, obj.value], owned=obj.owned))
 
             st.stack.pop()
             if lf.inline is not None:
                 lf.inline.done = True
             return True
 
-        lf.emit(ListExtend(args=[v, seq_entry.value], state=state))
+        lf.emit(self._l.arena.alloc(ListExtend, args=[v, seq_entry.value], state=state))
         st.stack.pop()
         if lf.inline is not None:
             lf.inline.done = True
@@ -1166,7 +1196,9 @@ class BuiltinRules:
             if not use_int_key and key_cls is not None and not self._guard_pure_key(index.value, key_cls, state):
                 return False
             steal = value.owned and value.value is not container.value and value.value is not index.value
-            was = lf.emit(StoreDictItem(args=[container.value, index.value, value.value], owned=steal, state=state))
+            was = lf.emit(self._l.arena.alloc(
+                StoreDictItem, args=[container.value, index.value, value.value], owned=steal, state=state,
+            ))
             del st.stack[-3:]
             if lf.inline is not None:
                 lf.inline.done = True
@@ -1191,13 +1223,13 @@ class BuiltinRules:
                 idx = lf.int_of(index, state)
                 if val_t is int and not val_num:
                     ival = lf.int_of(value, state)
-                    lf.emit(StoreArrayInt(args=[container.value, idx, ival], state=state))
+                    lf.emit(self._l.arena.alloc(StoreArrayInt, args=[container.value, idx, ival], state=state))
                 else:
                     fval = (
                         lf.float_of(value, val_t, state) if val_t in (float, int) else
                         lf.number_val(value, val_t, state)
                     )
-                    lf.emit(StoreArrayDouble(args=[container.value, idx, fval], state=state))
+                    lf.emit(self._l.arena.alloc(StoreArrayDouble, args=[container.value, idx, fval], state=state))
 
                 del st.stack[-3:]
                 if lf.inline is not None:
@@ -1216,12 +1248,12 @@ class BuiltinRules:
                     bv = (
                         value.value
                         if value.value.rep is Rep.BOOL
-                        else lf.emit(BoolOf(args=[value.value], state=state))
+                        else lf.emit(self._l.arena.alloc(BoolOf, args=[value.value], state=state))
                     )
-                    ba_ival: Value = lf.emit(BoolToInt(args=[bv]))
+                    ba_ival: Value = lf.emit(self._l.arena.alloc(BoolToInt, args=[bv]))
                 else:
                     ba_ival = lf.int_of(value, state)
-                lf.emit(StoreByteArrayItem(args=[container.value, idx, ba_ival], state=state))
+                lf.emit(self._l.arena.alloc(StoreByteArrayItem, args=[container.value, idx, ba_ival], state=state))
                 del st.stack[-3:]
                 if lf.inline is not None:
                     lf.inline.done = True
@@ -1248,7 +1280,9 @@ class BuiltinRules:
             return False
         idx = lf.int_of(index, state)
         steal = value.owned and value.value is not container.value and value.value is not index.value
-        was = lf.emit(StoreListInt(args=[container.value, idx, value.value], owned=steal, state=state))
+        was = lf.emit(self._l.arena.alloc(
+            StoreListInt, args=[container.value, idx, value.value], owned=steal, state=state,
+        ))
         del st.stack[-3:]
         if lf.inline is not None:
             lf.inline.done = True

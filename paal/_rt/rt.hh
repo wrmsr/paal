@@ -120,6 +120,8 @@ typedef struct PaalRtState {
     PyTypeObject *code_memory_type;
     PyTypeObject *raw_words_type;
     PyTypeObject *profile_store_type;
+    PyTypeObject *arena_type;
+    PyObject *arena_init_str;
     // Hookless vectorcall mode (docs/74)
     int hookless;
     PyObject *monitoring_disable;

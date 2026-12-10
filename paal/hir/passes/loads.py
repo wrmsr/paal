@@ -20,6 +20,8 @@ from ..ir.graphs import Graph
 from ..ir.graphs import dominators
 from ..ir.ops import MEMBER_BYTE_SIZES
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -591,7 +593,7 @@ class ForwardLoads(Pass):
                     if fent is not None:
                         src, non_null, def_id = fent
                         if _is_alive(src, alive) and (non_null or (op.has_default and id(op.default) == def_id)):
-                            dup = ta.cast(Op, graph.add(Dup(args=[src], type=op.type or src.type)))
+                            dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[src], type=op.type or src.type)))
                             kept.append(dup)
                             repl[op] = dup
                             alive[dup] = -1
@@ -621,7 +623,7 @@ class ForwardLoads(Pass):
                     gkey = (id(op.globals), id(op.builtins), op.global_name)
                     gsrc = globs.get(gkey)
                     if gsrc is not None and _is_alive(gsrc, alive):
-                        dup = ta.cast(Op, graph.add(Dup(args=[gsrc], type=op.type or gsrc.type)))
+                        dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[gsrc], type=op.type or gsrc.type)))
                         kept.append(dup)
                         repl[op] = dup
                         alive[dup] = -1
@@ -637,7 +639,7 @@ class ForwardLoads(Pass):
                     tkey = (_strip_dup(op.args[0]), op.index)
                     tsrc = titems.get(tkey)
                     if tsrc is not None and _is_alive(tsrc, alive):
-                        dup = ta.cast(Op, graph.add(Dup(args=[tsrc], type=op.type or tsrc.type)))
+                        dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[tsrc], type=op.type or tsrc.type)))
                         kept.append(dup)
                         repl[op] = dup
                         alive[dup] = -1
@@ -653,7 +655,7 @@ class ForwardLoads(Pass):
                     obj = _strip_dup(op.args[0])
                     tsrc = typeofs.get(obj)
                     if tsrc is not None and _is_alive(tsrc, alive):
-                        dup = ta.cast(Op, graph.add(Dup(args=[tsrc], type=type)))
+                        dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[tsrc], type=type)))
                         kept.append(dup)
                         repl[op] = dup
                         alive[dup] = -1
@@ -683,7 +685,7 @@ class ForwardLoads(Pass):
                         dkey = (_strip_dup(op.args[0]), ksig)
                         dsrc = ditems.get(dkey)
                         if dsrc is not None and _is_alive(dsrc, alive):
-                            dup = ta.cast(Op, graph.add(Dup(args=[dsrc], type=op.type or dsrc.type)))
+                            dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[dsrc], type=op.type or dsrc.type)))
                             kept.append(dup)
                             repl[op] = dup
                             alive[dup] = -1
@@ -702,7 +704,7 @@ class ForwardLoads(Pass):
                         dkey = (d_v, ksig)
                         dsrc = ditems.get(dkey)
                         if dsrc is not None and _is_alive(dsrc, alive):
-                            dup = ta.cast(Op, graph.add(Dup(args=[dsrc], type=op.type or dsrc.type)))
+                            dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[dsrc], type=op.type or dsrc.type)))
                             kept.append(dup)
                             repl[op] = dup
                             alive[dup] = -1
@@ -712,7 +714,9 @@ class ForwardLoads(Pass):
                         dgkey = (d_v, ksig, _strip_dup(op.args[2]))
                         dgsrc = dgets.get(dgkey)
                         if dgsrc is not None and _is_alive(dgsrc, alive):
-                            dup = ta.cast(Op, graph.add(Dup(args=[dgsrc], type=op.type or dgsrc.type)))
+                            dup = ta.cast(Op, graph.add(graph.arena.alloc(
+                                Dup, args=[dgsrc], type=op.type or dgsrc.type,
+                            )))
                             kept.append(dup)
                             repl[op] = dup
                             alive[dup] = -1
@@ -847,7 +851,7 @@ class ForwardLoads(Pass):
                             if _is_alive(a, alive):
                                 titems[(op, idx)] = a
                     else:
-                        ci = ta.cast(Op, graph.add(ConstInt(value=len(op.args))))
+                        ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=len(op.args))))
                         kept.append(ci)
                         mlens[op] = ci
 
@@ -874,7 +878,7 @@ class ForwardLoads(Pass):
 
                 elif isinstance(op, (BuildEmptyDict, BuildEmptySet)):
                     alive[op] = -1
-                    ci = ta.cast(Op, graph.add(ConstInt(value=0)))
+                    ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
                     kept.append(ci)
                     mlens[op] = ci
 
@@ -887,7 +891,7 @@ class ForwardLoads(Pass):
                     if op.owned:
                         _kill_val(alive, op.args[1])
 
-                elif isinstance(op, (ListExtend, ByteArrayExtend, SetAdd, SetDiscard)):
+                elif isinstance(op, (ListExtend, ByteArrayExtend, SetAdd, SetDiscard, ArrayAppendInt, ArrayPopInt)):
                     mlens.clear()
 
                 elif isinstance(op, SetBinop):

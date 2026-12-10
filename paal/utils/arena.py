@@ -1,0 +1,28 @@
+"""
+Explicit, `ParamSpec`-typed bump-allocation `Arena` backed by the zero-naughty-write `mmap` VA Arena Cage.
+
+Classes explicitly opt in with `@dc.arena(True)` (which requires `@dc.no_gc(True)` and `slots=True`):
+
+    @dc.dataclass(slots=True)
+    @dc.no_gc(True)
+    @dc.arena(True)
+    @dc.unboxed(True)
+    class Node:
+        op: int = dc.field(default=0) | dc.unboxed_as('i32')
+        arg: object | None = None
+
+    with Arena() as a:
+        n = a.alloc(Node, 7, arg='hello')
+"""
+from .._rt import Arena
+from .._rt import arena_cage_stats
+from .._rt import arena_reclaim
+from .._rt import is_arena_struct_type
+
+
+__all__ = (
+    'Arena',
+    'arena_cage_stats',
+    'arena_reclaim',
+    'is_arena_struct_type',
+)

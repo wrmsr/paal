@@ -8,6 +8,7 @@ that changes does so in the runtime (paal._rt: paal_profile_seen and its kin - s
 a few instructions), once or twice in its life; and nothing writes a word that would not change, so a site many
 threads run does not have them trading its cache line for nothing.
 """
+import array as _array
 import ctypes
 import typing as ta
 
@@ -33,6 +34,10 @@ SEVERAL = 1
 NUMBER = 3
 # a word's value for "only exact int was seen, and at least one value was >= 2**60 (3+ digits)": never 0/1/3
 BIG_INT = 5
+# a word's value for "only exact array.array with integer typecode ('i'/'q'/'l'/'I'/'B') was seen": never 0/1/3/5
+ARRAY_INT = 7
+# a word's value for "only exact array.array with double typecode ('d') was seen": never 0/1/3/5/7
+ARRAY_DBL = 9
 _COMPACT_INT_LIMIT = 1 << 59
 
 # what a value that is not held as an object is, by how it is held
@@ -77,6 +82,9 @@ def record_now(word: int, tp: type, *, big_int: bool = False) -> None:
 
         elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             at.value = NUMBER
+
+        elif tp is _array.array and cur in (id(_array.array), ARRAY_INT, ARRAY_DBL):
+            at.value = id(_array.array)
 
         else:
             at.value = SEVERAL

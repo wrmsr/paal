@@ -1235,3 +1235,133 @@ def test_wave6_isinstance_pair_cache_and_virtual_set_cached_cross_process() -> N
         assert rl['from_cache'] is True, rl
         assert rl['has_frameless'] is True, rl
         assert rl['deopts'] == 0, rl
+
+
+def test_arena_alloc_cached_cross_process() -> None:
+    """
+    Verify Layer 2 Arena inline bump allocation (`AllocInstance ... arena`, `arena_cage_base_addr` /
+    `arena_alloc_slow_addr` / `arena_type_addr` relocations, and `TypeCheck.require_arena_basicsize` validation)
+    across processes: Process 1 trains & saves with frameless entry, Process 2 reloads read-only with
+    `from_cache=True`, `has_frameless=True`, `deopts=0`, and `slabs_in_use=0`; Process 3 adds a field to
+    `ArenaObj` (changing `basicsize` while keeping caller bytecode identical) and Vault MUST fail closed cleanly.
+    """
+
+    mod_src_template = textwrap.dedent("""
+        from paal.utils import dataclasses as dc
+        from paal.utils.arena import Arena
+
+        @dc.dataclass(slots=True)
+        @dc.no_gc(True)
+        @dc.arena(True)
+        @dc.unboxed(True)
+        class ArenaPod:
+            a: int = dc.field(default=0) | dc.unboxed_as('i32')
+            b: int = dc.field(default=0) | dc.unboxed_as('i64')
+
+        @dc.dataclass(slots=True)
+        @dc.no_gc(True)
+        @dc.arena(True)
+        @dc.unboxed(True)
+        class ArenaObj:
+            tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+            payload: object = None
+            __EXTRA_FIELD__
+
+        def arena_kernel(a, n, label):
+            tot = 0
+            for i in range(n):
+                p = a.alloc(ArenaPod, i, i * 3)
+                o = a.alloc(ArenaObj, i + 1, payload=label)
+                tot += p.a + p.b + o.tag + len(o.payload)
+            return tot
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+        from paal.utils.arena import Arena, arena_cage_stats, arena_reclaim
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import ar_mod
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_arena')
+        paal.install(threshold=2, engine='hir_cache_arena', direct_entries=True)
+        try:
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            with Arena() as a:
+                for _ in range(rounds):
+                    res = ar_mod.arena_kernel(a, 60, 'ok')
+                    assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+                res = ar_mod.arena_kernel(a, 60, 'ok')
+            md = paal.get_compiled_metadata(ar_mod.arena_kernel.__code__) or {}
+            st = _rt.get_code_state(ar_mod.arena_kernel.__code__)
+            stats_snap = eng.stats.snapshot()
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+        arena_reclaim()
+        print('JSON_RESULT:' + json.dumps({
+            'res': res,
+            'tier': md.get('tier'),
+            'from_cache': bool(md.get('from_disk_cache')),
+            'has_frameless': md.get('frameless_offset') is not None,
+            'deopts': st.get('deopts', 0),
+            'slabs_in_use': arena_cage_stats()['slabs_in_use'],
+            'stats': stats_snap,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/ar_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_template.replace('__EXTRA_FIELD__', ''))
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+        assert tr['slabs_in_use'] == 0, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == tr['res'], (rl, tr)
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl
+        assert rl['slabs_in_use'] == 0, rl
+
+        # Process 3: add an extra field to ArenaObj -> basicsize grows while arena_kernel bytecode stays identical!
+        # Vault MUST fail closed cleanly (`from_cache=False`, 0 errors, exact result, 0 slab leaks).
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_template.replace('__EXTRA_FIELD__', 'extra: object = None'))
+        pycache = f'{mod_dir}/__pycache__'
+        if os.path.isdir(pycache):
+            for fn in os.listdir(pycache):
+                os.unlink(f'{pycache}/{fn}')
+
+        rl_mut = run('reload_mut')
+        assert not rl_mut['errors'], rl_mut
+        assert rl_mut['res'] == tr['res'], (rl_mut, tr)
+        assert rl_mut['from_cache'] is False, rl_mut
+        assert rl_mut['slabs_in_use'] == 0, rl_mut

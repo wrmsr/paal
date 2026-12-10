@@ -16,6 +16,7 @@ read before it is written again, so nothing else gets to see the shared object.
 import typing as ta
 
 from ..utils import dataclasses as dc
+from ..utils.arena import Arena
 from .bits import wrap64
 from .check import check
 from .check import die
@@ -68,10 +69,12 @@ from .types import RTMP
 from .types import SYM_ZERO
 from .types import TMP
 from .types import TMP0
+from .types import Alias
 from .types import Blk
 from .types import BSet
 from .types import Con
 from .types import Fn
+from .types import Hint
 from .types import Ins
 from .types import Phi
 from .types import R
@@ -161,6 +164,7 @@ class Context:
 
         self.inpath: str = '-'
         self.lnum: int = 0
+        self.arena: Arena = Arena()
 
     def grow_insb(self, needed: int) -> None:
         if needed > NINS:
@@ -248,17 +252,26 @@ def str_(ctx: Context, id_: int) -> str:
 _ONOP = int(O.nop)
 
 
-def add_ins(vins: list[Ins], i: Ins) -> None:
+def add_ins(vins: list[Ins], i: Ins, arena: Arena | None = None) -> None:
     if i.op != _ONOP:
         arg = i.arg
-        vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
-
-
-def add_bins(vins: list[Ins], b: Blk) -> None:
-    for i in b.ins:
-        if i.op != _ONOP:
-            arg = i.arg
+        if arena is not None:
+            vins.append(arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+        else:
             vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+
+
+def add_bins(vins: list[Ins], b: Blk, arena: Arena | None = None) -> None:
+    if arena is not None:
+        for i in b.ins:
+            if i.op != _ONOP:
+                arg = i.arg
+                vins.append(arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+    else:
+        for i in b.ins:
+            if i.op != _ONOP:
+                arg = i.arg
+                vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
 
 
 def _build_iscmp() -> tuple[tuple[bool, int, int], ...]:
@@ -350,7 +363,7 @@ def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
     if -curi > len(ctx.insb):
         ctx.grow_insb(-curi)
     ctx.curi = curi
-    ctx.insb[curi] = Ins(op, k, to, [arg0, arg1])
+    ctx.insb[curi] = ctx.arena.alloc(Ins, op, k, to, [arg0, arg1])
 
 
 def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
@@ -362,7 +375,7 @@ def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
     ctx.curi = curi
     if copy:
         arg = i.arg
-        ctx.insb[curi] = Ins(i.op, i.cls, i.to, [arg[0], arg[1]])
+        ctx.insb[curi] = ctx.arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]])
     else:
         i.iid = 0  # the same positional marker as emiti's freshly constructed copy
         ctx.insb[curi] = i
@@ -377,8 +390,11 @@ def nopify(i: Ins) -> None:
     i.arg = [R, R]
 
 
-def idup(b: Blk, ins: ta.Iterable[Ins]) -> None:
-    b.ins = [Ins(i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
+def idup(b: Blk, ins: ta.Iterable[Ins], arena: Arena | None = None) -> None:
+    if arena is not None:
+        b.ins = [arena.alloc(Ins, i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
+    else:
+        b.ins = [Ins(i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
 
 
 # (negation, swap) per comparison code; -1 negation for float codes (qbe cmptab).
@@ -457,13 +473,16 @@ def phiarg(p: Phi, b: Blk) -> Ref:
 def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
     tmps = fn.tmp
     t = len(tmps)
+    arena = fn.arena
     if prfx is not None:
         ctx._tmp_counter = n = ctx._tmp_counter + 1
-        # (name, def_, use, ndef, nuse, bid, cost, slot, cls)
-        tmps.append(Tmp(f'{prfx}.{n}', None, None, 1, 1, 0, 0, -1, k))
+        name = f'{prfx}.{n}'
     else:
-        tmps.append(Tmp('', None, None, 1, 1, 0, 0, -1, k))
-
+        name = ''
+    # (name, def_, use, ndef, nuse, bid, cost, slot, cls, hint, phi, alias)
+    tmps.append(arena.alloc(
+        Tmp, name, None, None, 1, 1, 0, 0, -1, k, arena.alloc(Hint), 0, arena.alloc(Alias),
+    ))
     return TMP(t)
 
 
@@ -500,7 +519,7 @@ def new_con(c0: Con, fn: Fn) -> Ref:
     i = fn.con_index.get((c0.type, sym.type, sym.id, bits))
     if i is None:
         i = len(con)
-        con.append(Con(c0.type, sym, bits, c0.flt))
+        con.append(fn.arena.alloc(Con, c0.type, sym, bits, c0.flt))
 
     return CON(i)
 
@@ -514,7 +533,7 @@ def get_con(val: int, fn: Fn) -> Ref:
     i = fn.con_bits.get(val)
     if i is None:
         i = len(con)
-        con.append(Con(CBITS, SYM_ZERO, val))
+        con.append(fn.arena.alloc(Con, CBITS, SYM_ZERO, val))
 
     return CON(i)
 

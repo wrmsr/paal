@@ -175,13 +175,15 @@ def _store_member(e: Emitter, op: StoreMember) -> MirValue | None:
         b.store(val, addr, ty=Ty.L)
         return None
     if kind == 'u64':
-        e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
+        if op.checked:
+            e.must(b.cmp('csgel', val, 0, ty=Ty.W), check.not_none(op.state))
         b.store(val, addr, ty=Ty.L)
         return None
 
     bias, limit, sty, sop = _STORE_INT_RANGE[kind]
-    shifted = b.add(val, bias) if bias else val
-    e.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
+    if op.checked:
+        shifted = b.add(val, bias) if bias else val
+        e.must(b.cmp('cultl', shifted, limit, ty=Ty.W), check.not_none(op.state))
     b.store(val, addr, ty=sty, op=sop)
     return None
 

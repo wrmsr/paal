@@ -114,23 +114,24 @@ class _Ifconvert:
 
     def _convert(self, ifb: Blk, thenb: Blk, elseb: Blk, joinb: Blk) -> None:
         ins: list[Ins] = []
-        add_bins(ins, ifb)
+        ar = self._ctx.arena
+        add_bins(ins, ifb, ar)
         if thenb is not ifb:
-            add_bins(ins, thenb)
+            add_bins(ins, thenb, ar)
         if elseb is not ifb:
-            add_bins(ins, elseb)
+            add_bins(ins, elseb, ar)
         check(joinb.npred == 2)
         if joinb.phi is not None:
-            sel = Ins(O.sel0, KW, R, [ifb.jmp.arg, R])
-            add_ins(ins, sel)
+            sel = ar.alloc(Ins, O.sel0, KW, R, [ifb.jmp.arg, R])
+            add_ins(ins, sel, ar)
 
         p = joinb.phi
         while p is not None:
-            sel = Ins(O.sel1, p.cls, p.to, [phiarg(p, thenb), phiarg(p, elseb)])
-            add_ins(ins, sel)
+            sel = ar.alloc(Ins, O.sel1, p.cls, p.to, [phiarg(p, thenb), phiarg(p, elseb)])
+            add_ins(ins, sel, ar)
             p = p.link
 
-        idup(ifb, ins)
+        idup(ifb, ins, ar)
         ifb.jmp.type = J.jmp
         ifb.jmp.arg = R
         ifb.s1 = joinb

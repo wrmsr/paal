@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "arena.hh"
 #include "codestate.hh"
 #include "eval.hh"
 #include "helpers.hh"
@@ -384,7 +385,8 @@ paal_rt_get_object_layout(PyObject *module, PyObject *Py_UNUSED(args))
 PyObject *
 paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
 {
-    if (paal_rt_get_state(module) == nullptr) {
+    PaalRtState *st_ll = paal_rt_get_state(module);
+    if (st_ll == nullptr) {
         return nullptr;
     }
     paal::PyRef d = paal::PyRef::steal(PyDict_New());
@@ -683,6 +685,21 @@ paal_rt_get_ll_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LL("rt_diag_attr_misses_addr", reinterpret_cast<uintptr_t>(&paal_rt_diag_attr_misses));
     PAAL_LL("rt_count_attr_miss_addr", reinterpret_cast<uintptr_t>(paal_rt_count_attr_miss));
     PAAL_LL("rt_plan_attr_site_addr", reinterpret_cast<uintptr_t>(paal_plan_attr_site));
+    // Layer 2 Pillar 2: Zero-naughty-write mmap VA Arena Cage
+    PAAL_LL("arena_type_addr", reinterpret_cast<uintptr_t>(st_ll->arena_type));
+    PAAL_LL("arena_cage_base_addr", paal_arena_cage_base());
+    PAAL_LL("arena_cage_size", paal_arena_cage_size());
+    PAAL_LL("arena_slab_mask", PAAL_ARENA_SLAB_MASK);
+    PAAL_LL("arena_max_obj_size", PAAL_ARENA_MAX_OBJ_SIZE);
+    PAAL_LL("arena_cursor_offset", offsetof(PaalArenaObject, cursor));
+    PAAL_LL("arena_limit_offset", offsetof(PaalArenaObject, limit));
+    PAAL_LL("arena_cur_slab_offset", offsetof(PaalArenaObject, cur_slab));
+    PAAL_LL("arena_owner_tid_offset", offsetof(PaalArenaObject, owner_tid));
+    PAAL_LL("arena_alloc_count_offset", offsetof(PaalArenaObject, alloc_count));
+    PAAL_LL("arena_slab_local_live_offset", offsetof(PaalArenaSlab, local_live));
+    PAAL_LL("arena_slab_owner_tid_offset", offsetof(PaalArenaSlab, owner_tid));
+    PAAL_LL("arena_alloc_slow_addr", reinterpret_cast<uintptr_t>(paal_arena_alloc_raw_slow));
+    PAAL_LL("arena_obj_dealloc_finish_addr", reinterpret_cast<uintptr_t>(paal_arena_obj_dealloc_finish));
 #undef PAAL_LL_S
 #undef PAAL_LL
     return d.release();

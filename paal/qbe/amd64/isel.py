@@ -397,12 +397,12 @@ class _Amd64Isel:
 
             # load floating points from memory slots, they can't be used as immediates
             r1 = MEM(fn.nmem)
-            a = Addr()
+            a = fn.arena.alloc(Addr, fn.arena.alloc(Con))
             a.offset.type = CADDR
             nb = stashbits(ctx, fc.bits, 8 if kwide(k) else 4)
             # quote the name so that we do not add symbol prefixes on the apple target variant
             buf = f'"{t_.asloc}fp{nb}"'
-            a.offset.sym = Sym(a.offset.sym.type, intern(ctx, buf))
+            a.offset.sym = fn.arena.alloc(Sym, a.offset.sym.type, intern(ctx, buf))
             fn.mem.append(a)
 
         elif op == _OCALL and n == 0 and rt == RCON and fn.con[r0.val].type != CADDR:
@@ -485,11 +485,12 @@ class _Amd64Isel:
                 # temporary itself, or its fast local's slot. As a base it is used as often as it was as an argument.
                 t = fn.tmp[r0.val]
                 s = t.slot
+                ar = fn.arena
                 if s == -1:
-                    fn.mem.append(Addr(Con(), r0, R, 1))
+                    fn.mem.append(ar.alloc(Addr, ar.alloc(Con), r0, R, 1))
                 else:
                     t.nuse -= 1
-                    fn.mem.append(Addr(Con(), SLOT(s), R, 1))
+                    fn.mem.append(ar.alloc(Addr, ar.alloc(Con), SLOT(s), R, 1))
 
                 return MEM(len(fn.mem) - 1)
 
@@ -584,7 +585,8 @@ class _Amd64Isel:
         if use_con64:
             rbase = new_tmp(self._ctx, 'isel', KL, fn)
             emit(self._ctx, O.copy, KL, rbase, la, R)
-            fn.mem.append(Addr(Con(), rbase, R, 1))
+            ar = fn.arena
+            fn.mem.append(ar.alloc(Addr, ar.alloc(Con), rbase, R, 1))
             mref = MEM(len(fn.mem) - 1)
         else:
             mref = self._seladdr(la, tn, fn)
@@ -1458,7 +1460,8 @@ class _Amd64Isel:
 
         n = _refn(r, tn, fn.con)
         p = _FIRSTPAT[n]
-        co = Con()
+        ar = fn.arena
+        co = ar.alloc(Con)
         s = 1
         if p >= 0:
             v = [R] * 4
@@ -1475,7 +1478,7 @@ class _Amd64Isel:
                     # _seladdr's first case does - itself, or its fast local's slot, and no offset - so the offset is
                     # the displacements: co, which is in range and nobody else's.)
                     sl = fn.tmp[rb.val].slot
-                    return Addr(co, rb if sl == -1 else SLOT(sl), R, 1)
+                    return ar.alloc(Addr, co, rb if sl == -1 else SLOT(sl), R, 1)
 
                 if (a := self._amatch(tn, rb, fn)) is not None:
                     return a if self._add_disp(a.offset, co, 1) else None
@@ -1509,7 +1512,7 @@ class _Amd64Isel:
             if sl != -1:
                 base = SLOT(sl)
 
-        return Addr(co, base, index, s)
+        return ar.alloc(Addr, co, base, index, s)
 
     def amd64_isel(self, fn: Fn) -> None:
         """Instruction selection; requires use counts (as given by parsing)."""

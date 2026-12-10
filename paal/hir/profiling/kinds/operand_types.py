@@ -5,12 +5,15 @@ For the instructions whose typed forms the lifter chooses by what their operands
 (BINARY_OP), compares, truth tests, containment, attribute stores and deletes, `super()` reads, subscript stores,
 loops made over an iterable. One word an operand.
 """
+import array as _array
 import typing as ta
 
 from ....bytecode.decoding import DecodedInstr
 from ....utils import dataclasses as dc
 from ...ir.values import Value
 from ...lowering.rules import Emitter
+from ..emitting import ARRAY_DBL
+from ..emitting import ARRAY_INT
 from ..emitting import BIG_INT
 from ..emitting import NUMBER
 from ..emitting import SEVERAL
@@ -32,6 +35,7 @@ class Seen:
     cls: type | None = None  # the one type, where there was one and it still lives
     number: bool = False  # True when types == 2 and only exact int and exact float were seen
     big_int: bool = False  # True when types == 1, cls is int, and a >= 2**60 (3+ digit) int was seen
+    array_elem: type | None = None  # int/float when types == 1, cls is array.array, and one element kind was seen
 
     @property
     def one(self) -> type | None:
@@ -79,6 +83,8 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
             Seen(2) if w == SEVERAL else
             Seen(2, number=True) if w == NUMBER else
             Seen(1, int, big_int=True) if w == BIG_INT else
+            Seen(1, _array.array, array_elem=int) if w == ARRAY_INT else
+            Seen(1, _array.array, array_elem=float) if w == ARRAY_DBL else
             Seen(1, look.type(w))
             for w in words
         )

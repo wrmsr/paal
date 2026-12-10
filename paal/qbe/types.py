@@ -11,6 +11,7 @@ import struct
 import typing as ta
 
 from ..utils import dataclasses as dc
+from ..utils.arena import Arena
 from .bits import MASK32
 from .bits import MASK64
 from .check import check
@@ -193,6 +194,7 @@ DZ = 6
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Ref:
     type: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -522,6 +524,7 @@ class Op:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Ins:
     op: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -551,6 +554,7 @@ class Ins:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Phi:
     to: Ref = R
@@ -571,6 +575,7 @@ class Phi:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Jmp:
     type: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -584,6 +589,7 @@ class Jmp:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Use:
     type: int = dc.field(default=UXXX) | dc.unboxed_as('i32')
@@ -598,6 +604,7 @@ class Use:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Sym:
     type: int = dc.field(default=SGLO) | dc.unboxed_as('i32')
@@ -617,6 +624,7 @@ def symeq(s0: Sym, s1: Sym) -> bool:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Con:
     type: int = dc.field(default=CUNDEF) | dc.unboxed_as('i32')
@@ -634,6 +642,7 @@ class Con:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Num:
     n: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -671,6 +680,7 @@ class NumTable:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Alias:
     type: int = dc.field(default=ABOT) | dc.unboxed_as('i32')
@@ -697,6 +707,7 @@ class Alias:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
@@ -707,6 +718,7 @@ class Hint:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Tmp:
     name: str = ''
@@ -732,6 +744,7 @@ class Tmp:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Addr:
     offset: Con = dc.field(default_factory=Con)
@@ -749,6 +762,7 @@ Mem: ta.TypeAlias = Addr
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Lnk:
     export: bool = False
@@ -792,8 +806,9 @@ class Fn:
     # detached/bailed phis.
     blks: list[Blk] = dc.field(default_factory=list, repr=False, compare=False)
     phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
+    arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
-    def dispose(self) -> None:
+    def dispose(self, *, close_arena: bool = True) -> None:
         """Break Blk <-> Phi <-> Alias cycles across the entire function so non-GC IR frees by refcounting."""
 
         for b in self.blks:
@@ -834,10 +849,13 @@ class Fn:
         self.rpo.clear()
         self.start = None
         self.nblk = 0
+        if close_arena:
+            self.arena.close()
 
     def __del__(self) -> None:
         if self.blks or self.phis or self.tmp:
-            self.dispose()
+            # Break cycles here; `Arena.__dealloc__` closes `self.arena` safely even if GC runs on a foreign thread.
+            self.dispose(close_arena=False)
 
     @property
     def ntmp(self) -> int:
@@ -858,6 +876,7 @@ class Fn:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Field:
     type: int = dc.field(default=FEND) | dc.unboxed_as('i32')
@@ -866,6 +885,7 @@ class Field:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Typ:
     name: str = ''
@@ -886,6 +906,7 @@ class Typ:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Dat:
     type: int = DSTART
@@ -905,6 +926,7 @@ class Dat:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Blk:
     phi: Phi | None = None

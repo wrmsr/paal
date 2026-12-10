@@ -214,6 +214,7 @@ C_SIGS: dict[str, tuple[ta.Any, tuple[ta.Any, ...]]] = {
     'PySet_Clear': (i32, (ptr,)),
     'PySet_Contains': (i32, (ptr, ptr)),
     'PySlice_New': (ptr, (ptr, ptr, ptr)),
+    'PyIter_Next': (ptr, (ptr,)),
     # Closures, Functions, Frames, Imports, Eval, Exceptions
     'PyCell_New': (ptr, (ptr,)),
     'PyCell_Get': (ptr, (ptr,)),

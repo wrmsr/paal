@@ -1557,3 +1557,198 @@ def test_cold_exc_handler_spliced_dict_item() -> None:
 
     check(loop_cached, [lambda: (CachedLookup(), 15)], [lambda: (CachedLookup(), 0)])
     check(one_cached, [lambda: (CachedLookup(), 10)], [lambda: (CachedLookup(), 99)])
+
+
+def test_layer2_p1a_array_u32_u8_append_pop_and_viter() -> None:
+    """
+    Layer 2 Wave P1-A:
+    - 2-bit tagged `ArrayBuf` / `ArrayIntItem` / `StoreArrayInt` inline fast paths for `'I'` (u32), `'B'` (u8),
+      `'i'`, `'q'`, `'l'` (both hoisted and non-hoisted).
+    - Unboxed `ArrayAppendInt` (zero deopts across growth, exact `OverflowError`/`BufferError`, blocks `ArrayBuf`
+      hoisting when in-loop) and `ArrayPopInt` (exact `IndexError`/`BufferError`, non-s59 `'q'` no-corruption deopt).
+    - Zero-alloc unboxed `VirtualSeqIter(array.array, unboxed_int=True)` with `RangeIdx` box elision + cold deopt
+      materialization on non-s59 `'q'` and `'d'` arrays.
+    - Free-threaded multithreaded safety.
+    """
+
+    import array as _array  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    def bitset_or_u32(dst: _array.array, src: _array.array) -> int:
+        n = len(dst)
+        tot = 0
+        for i in range(n):
+            v = dst[i] | src[i]
+            dst[i] = v
+            tot += v.bit_count()
+        return tot
+
+    def probe_u8_u32(states: _array.array, words: _array.array, i: int) -> int:
+        if states[i] == 1:
+            return words[i]
+        states[i] = 1
+        words[i] = 0xDEADBEEF
+        return 0
+
+    def push_and_grow(arr: _array.array, n: int) -> int:
+        for i in range(n):
+            arr.append(i * 3 + 1)
+        return len(arr)
+
+    def push_and_read_same_loop(arr: _array.array, n: int) -> int:
+        s = 0
+        for i in range(n):
+            arr.append(i + 1)
+            s += arr[i]
+        return s
+
+    def pop_all(arr: _array.array) -> int:
+        s = 0
+        while arr:
+            s += arr.pop()
+        return s
+
+    def pop_one(arr: _array.array) -> int:
+        return arr.pop()
+
+    def sum_array_viter(arr: _array.array) -> int:
+        s = 0
+        for x in arr:
+            s += x
+        return s
+
+    with hir_session():
+        # 1. Hoisted 'I' (u32, including bit 31 set!) and 'B' (u8)
+        d_u32 = _array.array('I', [0x80000001, 0, 0xFFFF0000, 7])
+        s_u32 = _array.array('I', [0x7FFFFFFE, 0xFFFFFFFF, 0x0000FFFF, 8])
+        drive(bitset_or_u32, [lambda: (_array.array('I', [0x80000001, 0, 0xFFFF0000, 7]), s_u32)])
+        g_or = graph_of(bitset_or_u32)
+        assert "ArrayBuf 'i'" in g_or and 'ArrayIntItem' in g_or and 'StoreArrayInt' in g_or, g_or
+        d0 = _rt.get_code_state(bitset_or_u32.__code__)['deopts']
+        assert bitset_or_u32(d_u32, s_u32) == 32 + 32 + 32 + 4
+        assert list(d_u32) == [0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 15]
+        # Same compiled function works on 'B' and 'i' with zero deopts too!
+        d_u8 = _array.array('B', [0x0F, 0x80, 0])
+        s_u8 = _array.array('B', [0xF0, 0x7F, 0xAA])
+        assert bitset_or_u32(d_u8, s_u8) == 8 + 8 + 4
+        assert list(d_u8) == [0xFF, 0xFF, 0xAA]
+        assert _rt.get_code_state(bitset_or_u32.__code__)['deopts'] == d0
+
+        # 2. Non-hoisted 'B' + 'I'
+        drive(
+            probe_u8_u32,
+            [
+                lambda: (_array.array('B', [0, 1, 0]), _array.array('I', [10, 0xCAFEBABE, 30]), 1),
+                lambda: (_array.array('B', [0, 1, 0]), _array.array('I', [10, 0xCAFEBABE, 30]), 0),
+            ],
+        )
+        g_pr = graph_of(probe_u8_u32)
+        assert 'ArrayIntItem' in g_pr and 'StoreArrayInt' in g_pr, g_pr
+        st_b = _array.array('B', [0, 1])
+        wd_i = _array.array('I', [0, 0xCAFEBABE])
+        assert probe_u8_u32(st_b, wd_i, 1) == 0xCAFEBABE
+        assert probe_u8_u32(st_b, wd_i, 0) == 0
+        assert st_b[0] == 1 and wd_i[0] == 0xDEADBEEF
+
+        # 3. ArrayAppendInt: zero deopts across multiple reallocations!
+        drive(push_and_grow, [lambda: (_array.array('I'), 16), lambda: (_array.array('q'), 16)])
+        g_pg = graph_of(push_and_grow)
+        assert 'ArrayAppendInt' in g_pg, g_pg
+        d_pg = _rt.get_code_state(push_and_grow.__code__)['deopts']
+        a_grow = _array.array('I')
+        assert push_and_grow(a_grow, 500) == 500
+        assert a_grow[0] == 1 and a_grow[499] == 499 * 3 + 1
+        a_grow_b = _array.array('B')
+        assert push_and_grow(a_grow_b, 80) == 80
+        assert a_grow_b[79] == 79 * 3 + 1
+        assert _rt.get_code_state(push_and_grow.__code__)['deopts'] == d_pg
+
+        # OverflowError & BufferError on ArrayAppendInt
+        with pytest.raises(OverflowError):
+            push_and_grow(_array.array('B'), 100)
+        a_exp = _array.array('I', [1, 2, 3])
+        a_exp.append(4)  # ensure slack capacity (len < allocated)
+        mv = memoryview(a_exp)
+        try:
+            with pytest.raises(BufferError):
+                push_and_grow(a_exp, 1)
+            assert list(a_exp) == [1, 2, 3, 4]
+        finally:
+            mv.release()
+
+        # 4. Soundness: ArrayAppendInt in loop MUST block ArrayBuf hoisting!
+        drive(push_and_read_same_loop, [lambda: (_array.array('I'), 32)])
+        g_prl = graph_of(push_and_read_same_loop)
+        assert 'ArrayAppendInt' in g_prl and 'ArrayBuf' not in g_prl, g_prl
+        a_prl = _array.array('I')
+        assert push_and_read_same_loop(a_prl, 200) == 200 * 201 // 2
+
+        # 5. ArrayPopInt: inline fast path + Truth array + exceptions + non-s59 'q' no-corruption deopt
+        drive(pop_all, [lambda: (_array.array('I', [1, 2, 3, 0x80000000]),), lambda: (_array.array('B', [10, 20]),)])
+        g_pa = graph_of(pop_all)
+        assert 'ArrayPopInt' in g_pa and 'Truth array' in g_pa, g_pa
+        d_pa = _rt.get_code_state(pop_all.__code__)['deopts']
+        assert pop_all(_array.array('I', [0xFFFFFFFF, 1, 2])) == 0xFFFFFFFF + 3
+        assert pop_all(_array.array('q', [-5, 100, 1 << 50])) == (1 << 50) + 95
+        assert _rt.get_code_state(pop_all.__code__)['deopts'] == d_pa
+
+        drive(pop_one, [lambda: (_array.array('q', [1, 2]),)])
+        with pytest.raises(IndexError):
+            pop_one(_array.array('I'))
+        a_big = _array.array('q', [7, 1 << 62])
+        assert pop_one(a_big) == 1 << 62
+        assert list(a_big) == [7]
+        a_exp2 = _array.array('I', [10, 20])
+        mv2 = memoryview(a_exp2)
+        try:
+            with pytest.raises(BufferError):
+                pop_one(a_exp2)
+            assert list(a_exp2) == [10, 20]
+        finally:
+            mv2.release()
+
+        # 6. Zero-alloc unboxed VirtualSeqIter(array.array, unboxed_int=True) + RangeIdx box elision
+        drive(sum_array_viter, [(_array.array('I', [1, 2, 3, 0x80000000]),), (_array.array('B', [10, 20, 30]),)])
+        g_vi = graph_of(sum_array_viter)
+        assert 'VirtualSeqIter array int' in g_vi and 'RangeIdx' in g_vi, g_vi
+        assert 'BoxInt' not in g_vi and 'GetIter' not in g_vi, g_vi
+        d_vi = _rt.get_code_state(sum_array_viter.__code__)['deopts']
+        assert sum_array_viter(_array.array('I', [0xFFFFFFFF, 1, 2, 3])) == 0xFFFFFFFF + 6
+        assert sum_array_viter(_array.array('B', range(256))) == 255 * 256 // 2
+        assert sum_array_viter(_array.array('i', [-10, 20, -30, 40])) == 20
+        assert sum_array_viter(_array.array('q', [1 << 50, -(1 << 49), 5])) == (1 << 49) + 5
+        assert sum_array_viter(_array.array('I')) == 0
+        assert _rt.get_code_state(sum_array_viter.__code__)['deopts'] == d_vi
+        # Cold mid-loop deopt materializing real arrayiterator at exact index (non-s59 'q' & float 'd'):
+        assert sum_array_viter(_array.array('q', [1, 2, 1 << 61, 3])) == (1 << 61) + 6
+        assert sum_array_viter(_array.array('d', [1.5, 2.5, 3.0])) == 7.0
+
+        # 7. Multithreaded FT safety under 4 threads
+        errs: list[BaseException] = []
+
+        def worker(tid: int) -> None:
+            try:
+                for _ in range(30):
+                    arr = _array.array('I')
+                    push_and_grow(arr, 40)
+                    tot = sum_array_viter(arr)
+                    assert tot == sum(i * 3 + 1 for i in range(40))
+                    popped = pop_all(arr)
+                    assert popped == tot and len(arr) == 0
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        ts = [threading.Thread(target=worker, args=(i,)) for i in range(4)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(timeout=30.0)
+        assert not errs, errs
+
+    check(bitset_or_u32, [lambda: (_array.array('I', [1, 2]), _array.array('I', [3, 4]))],
+          [lambda: (_array.array('B', [1, 2]), _array.array('B', [4, 8]))])
+    check(push_and_grow, [lambda: (_array.array('I'), 20)], [lambda: (_array.array('q'), 50)])
+    check(pop_all, [lambda: (_array.array('I', [10, 20, 30]),)], [lambda: (_array.array('q', [-1, 1 << 50]),)])
+    check(sum_array_viter, [(_array.array('I', [1, 2, 3]),)], [(_array.array('q', [1, 1 << 61, 2]),)])

@@ -3,6 +3,7 @@ import typing as ta
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
+from ...utils.arena import Arena
 from .ops import Op
 from .states import FrameState
 from .values import Phi
@@ -32,6 +33,7 @@ class Term:
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Jump(Term):
     target: Block
 
@@ -45,6 +47,7 @@ class Jump(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
@@ -70,6 +73,7 @@ class Branch(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
@@ -86,6 +90,7 @@ class Return(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
@@ -100,6 +105,7 @@ class Leave(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class ForIter(Term):
     """
     FOR_ITER on the frame as `state` has it (lowering.loops): to `body` with the next item left on the frame's stack
@@ -135,6 +141,7 @@ class ForIter(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Raise(Term):
     """
     RAISE_VARARGS or RERAISE as the interpreter runs it, on the frame as `state` has it: the exception goes out of
@@ -153,6 +160,7 @@ class Raise(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Yield(Term):
     """
     YIELD_VALUE on the frame as `state` has it (lowering.ends): the frame is left as the interpreter leaves it - to
@@ -171,6 +179,7 @@ class Yield(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Send(Term):
     """
     SEND on the frame as `state` has it (lowering.ends): the receiver given the value on top of the stack. To
@@ -205,6 +214,7 @@ class ResumePoint(ta.NamedTuple):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed(True)
 class Dispatch(Term):
     """
@@ -247,6 +257,7 @@ class Dispatch(Term):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Block:
     number: int = dc.field() | dc.unboxed_as('i32')
@@ -297,6 +308,7 @@ class Graph:
     # detached/dead phis) so `dispose()` breaks 100% of non-GC IR cycles immediately by refcounting.
     _all_blocks: list[Block] = dc.field(default_factory=list, repr=False, compare=False)
     _all_phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
+    arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if self.blocks:
@@ -312,7 +324,7 @@ class Graph:
         return value
 
     def new_block(self, note: str = '') -> Block:
-        b = Block(number=len(self.blocks), note=note)
+        b = self.arena.alloc(Block, number=len(self.blocks), note=note)
         self.blocks.append(b)
         self._all_blocks.append(b)
         return b
@@ -337,13 +349,22 @@ class Graph:
 
             closed[old] = new
 
+        arena = self.arena
         for b in self.blocks:
             for phi in b.phis:
                 phi.replace_operands(closed)
             for op in b.ops:
-                op.replace_operands(closed)
+                if op.state is not None:
+                    op.args = [closed.get(v, v) for v in op.args]
+                    op.state = op.state.replaced(closed, arena)
+                else:
+                    op.replace_operands(closed)
             if b.term is not None:
-                b.term.replace_operands(closed)
+                term = b.term
+                if isinstance(term, (Leave, ForIter, Raise, Yield, Send)):
+                    term.state = term.state.replaced(closed, arena)
+                else:
+                    term.replace_operands(closed)
 
     def reachable(self) -> list[Block]:
         """The blocks reachable from the entry, in reverse postorder."""
@@ -381,7 +402,7 @@ class Graph:
             block.term = None
         del blocks[mark:]
 
-    def dispose(self) -> None:
+    def dispose(self, *, close_arena: bool = True) -> None:
         """Break Block <-> Term / Phi cycles across every block and phi ever allocated on this graph."""
 
         for block in self._all_blocks:
@@ -405,10 +426,13 @@ class Graph:
         self.blocks.clear()
         self.pins.clear()
         self.entry = None  # type: ignore[assignment]
+        if close_arena:
+            self.arena.close()
 
     def __del__(self) -> None:
         if self._all_blocks or self._all_phis or self.blocks:
-            self.dispose()
+            # Break cycles here; `Arena.__dealloc__` closes `self.arena` safely even if GC runs on a foreign thread.
+            self.dispose(close_arena=False)
 
 
 def dominators(order: ta.Sequence[Block]) -> dict[Block, Block | None]:

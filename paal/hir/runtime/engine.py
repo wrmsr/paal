@@ -49,6 +49,7 @@ from ..profiling.recording import Recording
 from ..profiling.store import ProfileStore
 from ..profiling.store import new_profile_store
 from ..profiling.store import recycle_profile_store
+from .compiling import CompileReport
 from .compiling import Inputs
 from .compiling import compile_code
 from .compiling import plan_sites
@@ -182,6 +183,8 @@ class HirEngine:
         self.hints: dict[str, int] = {}
         self.refused: dict[str, int] = {}  # reason -> how many compiles
         self.errors: list[HirError] = []  # the last compiles that failed as none should
+        # Explicit opt-in instrumentation hook invoked with `(code, CompileReport)` after each real compile.
+        self.on_compile: ta.Callable[[types.CodeType, CompileReport], None] | None = None
         # callees whose missing profile held back a caller's splice -> callers to wake when that callee optimizes
         # (stored in clean-heap `CodeMap` + clean-heap weakref lists instead of `WeakKeyDictionary`/`WeakSet` so
         # compiler worker threads never pin 4 MB mimalloc segments with `DictRemover` / `WeakSet` objects).
@@ -1001,14 +1004,18 @@ class HirEngine:
                         ))
 
                     try:
+                        rep_out: list[CompileReport] | None = [] if self.on_compile is not None else None
                         out = compile_code(
                             code,
                             cur_made,
                             direct_entries=self.direct_entries and tier.speculates,
                             check_stop=lambda: runtime.is_stopping,
+                            report_out=rep_out,
                         )
+                        s_report = rep_out[0] if rep_out else None
                         return 'ok', (
                             out, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_callee_rev, s_waited,
+                            s_report,
                         )
                     except HirUnsupportedError as e:
                         # one instruction whose typed form cannot be made: compiled again with it lifted as itself
@@ -1026,7 +1033,24 @@ class HirEngine:
             if status != 'ok':
                 a, b = payload
                 return status, (a, b)
-            s_compiled, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_callee_rev, s_waited = payload
+            (
+                s_compiled, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_callee_rev, s_waited, s_report,
+            ) = payload
+            clean_report = (
+                CompileReport(
+                    qualname=str(clone_clean(s_report.qualname)),
+                    tier=str(clone_clean(s_report.tier)),
+                    kind=str(clone_clean(s_report.kind)),
+                    code_bytes=int(s_report.code_bytes),
+                    frameless=bool(s_report.frameless),
+                    leaves=int(s_report.leaves),
+                    generic=int(s_report.generic),
+                    op_counts=tuple((str(clone_clean(k)), int(v)) for k, v in s_report.op_counts),
+                    unchecked_int_ops=tuple((str(clone_clean(k)), int(v)) for k, v in s_report.unchecked_int_ops),
+                    graph_text=str(clone_clean(s_report.graph_text)),
+                )
+                if s_report is not None else None
+            )
             return 'ok', (
                 s_compiled.mem,
                 clone_clean_metadata(s_compiled.metadata),
@@ -1036,6 +1060,7 @@ class HirEngine:
                 {k: tuple(v) for k, v in s_callee_md.items()} if s_callee_md else EMPTY_DICT,
                 {k: clone_clean(v) for k, v in s_callee_rev.items()} if s_callee_rev else EMPTY_DICT,
                 tuple(s_waited) if s_waited else (),
+                clean_report,
             )
 
         status, payload = runtime.run_scratch(
@@ -1066,7 +1091,7 @@ class HirEngine:
 
         (
             compiled_mem, md, callees, callee_big_ints, callee_despecialized,
-            callee_managed_dict, callee_splice_rev, waited_for,
+            callee_managed_dict, callee_splice_rev, waited_for, compile_report,
         ) = payload
 
         def _finish_on_clean() -> tuple[bool, list[types.CodeType]]:
@@ -1146,6 +1171,9 @@ class HirEngine:
             if tier.speculates:
                 self.compiled += 1
             runtime.engine_compiled(code, md, optimizing=tier.speculates)
+            hook = self.on_compile
+            if hook is not None and compile_report is not None:
+                hook(code, compile_report)
 
             # When the runtime asks about the function again, by entries of this code (0: only if it keeps leaving).
             if md.get('counted_sites'):

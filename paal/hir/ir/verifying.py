@@ -50,6 +50,7 @@ from .ops import GuardNoFrameObject
 from .ops import GuardType
 from .ops import GuardUnshadowed
 from .ops import GuardVersionSet
+from .ops import IntAbs
 from .ops import IntBinary
 from .ops import IntCompare
 from .ops import IntToFloat
@@ -138,7 +139,6 @@ _NEEDS_STATE = (
     WeakrefNew,
     UnboxInt,
     UnboxFloat,
-    IntBinary,
     Generic,
     GuardNoFrameObject,
     Release,
@@ -255,6 +255,11 @@ def verify(graph: Graph) -> None:
             if isinstance(op, (BuildEmptyDict, BuildEmptySet)) and op.args:
                 raise VerifyError(f'{what} takes no arguments')
 
+            if isinstance(op, AllocInstance) and (
+                    len(op.args) not in (0, 1) or (len(op.args) == 1 and op.args[0].rep is not Rep.REF)
+            ):
+                raise VerifyError(f'{what} takes 0 or 1 REF arguments')
+
             reps = _ARG_REPS.get(type(op), type(op).ARG_REPS)
             if reps is not None:
                 if len(op.args) != len(reps):
@@ -270,6 +275,15 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} takes a machine number, and a flag at most')
 
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
+                raise VerifyError(f'{what} can leave and has no frame state')
+
+            if (
+                    isinstance(op, IntBinary) and op.checked and
+                    op.op not in ('min', 'max', 'and', 'or', 'xor') and op.state is None
+            ):
+                raise VerifyError(f'{what} can leave and has no frame state')
+
+            if isinstance(op, IntAbs) and op.checked and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
 
             if isinstance(op, VirtualSeqIter):
@@ -370,7 +384,7 @@ def verify(graph: Graph) -> None:
                     )
                 if op.rep is not None:
                     raise VerifyError(f'{what} defines a value ({op.rep})')
-                if op.kind in MEMBER_STORE_LEAVES and op.state is None:
+                if op.kind in MEMBER_STORE_LEAVES and op.checked and op.state is None:
                     raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
 
             if isinstance(op, (ArrayDoubleItem, ArrayIntItem)):

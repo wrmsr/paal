@@ -4,9 +4,11 @@ stack-slot cleanup, slicing, weakrefs, float pow, and small leaf helpers.
 
 Replaces 24 C++ helpers in `paal/_rt/helpers.cc`.
 """
+import array
 import ctypes
 import sys
 
+from ...cpy.layout import array_layout
 from ..compiler import StubRegistry
 from ..layouts import FLOAT
 from ..layouts import LL
@@ -27,17 +29,20 @@ from ..layouts import PyVarObj
 from ..types import NULL
 from ..types import atomic_load_u64_acquire
 from ..types import bool_
+from ..types import call_ptr
 from ..types import cpy
 from ..types import cstr
 from ..types import f64
 from ..types import f64_bits
 from ..types import i32
 from ..types import i64
+from ..types import incref
 from ..types import likely
 from ..types import load_i64
 from ..types import load_ptr
 from ..types import load_sr
 from ..types import load_u8
+from ..types import load_u32
 from ..types import load_u64
 from ..types import mir_fn
 from ..types import mir_inline
@@ -96,6 +101,11 @@ RANGE_TYPE_ADDR: int = LL['range_type_addr']
 RANGEITER_TYPE_ADDR: int = OBJ.rangeiter_type_addr
 TUPLEITER_TYPE_ADDR: int = OBJ.tupleiter_type_addr
 LISTITER_TYPE_ADDR: int = OBJ.listiter_type_addr
+_ARR_LAY = array_layout()
+ARR_ITER_VALID: int = 1 if _ARR_LAY.valid else 0
+ARR_ITER_INDEX_OFF: int = _ARR_LAY.arrayiter_index_offset
+ARRAYITER_TYPE_ADDR: int = id(type(iter(array.array('i'))))
+PY_SSIZE_T_MAX: int = (1 << 63) - 1
 ENUM_TYPE_ADDR: int = LL['enum_type_addr']
 REVERSED_TYPE_ADDR: int = LL['reversed_type_addr']
 LIST_TYPE_ADDR: int = OBJ.list_type_addr
@@ -103,6 +113,20 @@ TUPLE_TYPE_ADDR: int = OBJ.tuple_type_addr
 SET_TYPE_ADDR: int = LL['set_type_addr']
 SENTINEL_TYPE_ADDR: int = OBJ.sentinel_type_addr
 STRUCT_DEALLOC_POD_ADDR: int = LL['struct_dealloc_pod_addr']
+
+# Layer 2 Pillar 2: Zero-naughty-write mmap VA Arena Cage layout
+ARENA_CAGE_BASE_ADDR: int = LL['arena_cage_base_addr']
+ARENA_CAGE_SIZE: int = LL['arena_cage_size']
+ARENA_SLAB_MASK: int = LL['arena_slab_mask']
+ARENA_MAX_OBJ_SIZE: int = LL['arena_max_obj_size']
+ARENA_CURSOR_OFF: int = LL['arena_cursor_offset']
+ARENA_LIMIT_OFF: int = LL['arena_limit_offset']
+ARENA_CUR_SLAB_OFF: int = LL['arena_cur_slab_offset']
+ARENA_OWNER_TID_OFF: int = LL['arena_owner_tid_offset']
+ARENA_ALLOC_COUNT_OFF: int = LL['arena_alloc_count_offset']
+ARENA_SLAB_LOCAL_LIVE_OFF: int = LL['arena_slab_local_live_offset']
+ARENA_SLAB_OWNER_TID_OFF: int = LL['arena_slab_owner_tid_offset']
+ARENA_ALLOC_SLOW_ADDR: int = LL['arena_alloc_slow_addr']
 
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
@@ -654,6 +678,15 @@ def paal_make_seq_iter_steal(seq_ref: sr, idx: i64) -> ptr:
         lit = PyListIter(it)
         lit.it_index = -1 if idx < 0 else idx
 
+    elif ARR_ITER_VALID == 1 and tp == ARRAYITER_TYPE_ADDR:
+        if idx < 0:
+            store_i64(it, ARR_ITER_INDEX_OFF, PY_SSIZE_T_MAX)
+            exhaust: ptr = cpy.PyIter_Next(it)
+            if unlikely(exhaust != NULL):
+                cpy.Py_DecRef(exhaust)
+        else:
+            store_i64(it, ARR_ITER_INDEX_OFF, idx)
+
     return it
 
 
@@ -968,6 +1001,38 @@ def _try_push_freelist_zero(obj: ptr, tp: ptr, tstate: ptr) -> bool_:
     return False
 
 
+@mir_fn
+def ll_arena_alloc_fast(arena: ptr, cls: ptr, basicsize: i64, tid: u64) -> ptr:
+    """
+    Fast bump allocation from an exact `paal._rt.Arena` for an `@dc.arena(True)` `no_gc` struct type.
+    Initializes the standard CPython 3.15t `PyObject` header with ZERO naughty header writes, increments
+    `slab->local_live` (non-atomic on owner thread) and `cls` refcount, zeroes payload `[32, basicsize)`,
+    and falls back to `paal_arena_alloc_raw_slow` on slab exhaustion, foreign thread, closed arena, or ref tracer.
+    """
+
+    aligned: i64 = (basicsize + 15) & ~15
+    if likely(load_u64(arena, ARENA_OWNER_TID_OFF) == tid and load_ptr(REF_TRACER_FUNC_ADDR) == NULL):
+        cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
+        lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
+        if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
+            store_ptr(arena, ARENA_CURSOR_OFF, cur + aligned)
+            slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
+            store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
+            store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
+            store_u64(cur, 0, tid)
+            store_u64(cur, 8, u64(1) << 32)
+            store_i64(cur, 16, 0)
+            store_ptr(cur, 24, cls)
+            incref(cls, tid)
+            p: ptr = cur + 32
+            end: ptr = cur + basicsize
+            while u64(p) < u64(end):
+                store_i64(p, 0)
+                p = p + 8
+            return cur
+    return call_ptr(ptr(ARENA_ALLOC_SLOW_ADDR), ptr, (ptr, arena), (ptr, cls))
+
+
 @mir_inline
 def try_close_float_freelist_inline(ref: sr, tstate: ptr, tid: u64) -> bool_:
     """
@@ -1061,6 +1126,24 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
 
     t = PyType(tp)
     if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL and PyObj(tp).ob_ref_local > u32(1):
+        if likely(
+                o.ob_tid == tid and local == u32(1)
+                and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
+                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL
+                and (u64(obj) - u64(ARENA_CAGE_BASE_ADDR)) < u64(ARENA_CAGE_SIZE),
+        ):
+            slab: ptr = ptr(u64(obj) & u64(ARENA_SLAB_MASK))
+            if likely(load_u64(slab, ARENA_SLAB_OWNER_TID_OFF) == tid):
+                nl: u32 = load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) - u32(1)
+                if likely(nl > u32(1)):
+                    store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, nl)
+                    if likely(PyObj(tp).ob_tid == tid):
+                        tp_loc: u32 = PyObj(tp).ob_ref_local
+                        if tp_loc != u32(IMMORTAL_LOCAL):
+                            PyObj(tp).ob_ref_local = tp_loc - u32(1)
+                        return 0
+                    cpy.Py_DecRef(tp)
+                    return 0
         cpy.Py_DecRef(obj)
         return 0
 
@@ -1217,6 +1300,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_close_slots', paal_close_slots)
     reg.register('ll_decref_fast', ll_decref_fast)
     reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)
+    reg.register('ll_arena_alloc_fast', ll_arena_alloc_fast)
     reg.register('paal_float_pow', paal_float_pow)
     reg.register('paal_binary_slice', paal_binary_slice)
     reg.register('paal_store_slice', paal_store_slice)

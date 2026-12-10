@@ -60,6 +60,14 @@ class Profile(Abstract):
         seen = self.read(OperandTypes, offset)
         return seen is not None and any(s.big_int for s in seen)
 
+    def operand_array_elem(self, offset: int) -> type | None:
+        """Profiled element kind (`int` or `float`) of an `array.array` container operand at `offset`, if known."""
+
+        seen = self.read(OperandTypes, offset)
+        if seen:
+            return seen[0].array_elem
+        return None
+
     def receiver(self, offset: int) -> type | None:
         """
         For the attribute read at `offset`: the one class its owner has itself been - `Color.RED`, `Config.make()` -

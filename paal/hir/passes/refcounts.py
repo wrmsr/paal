@@ -27,10 +27,12 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BackEdge
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolOf
@@ -273,6 +275,8 @@ _BORROWING_OPS = (
     StoreArrayDouble,
     ArrayIntItem,
     StoreArrayInt,
+    ArrayAppendInt,
+    ArrayPopInt,
     IntBitop,
     IntArithObj,
     IntBitLength,
@@ -681,7 +685,8 @@ class OptimizeRefcounts(Pass):
                     i += 1
                     continue
 
-                gfi = ta.cast(Op, graph.add(GuardFieldIs(
+                gfi = ta.cast(Op, graph.add(graph.arena.alloc(
+                    GuardFieldIs,
                     args=[lf.args[0]],
                     offset=lf.offset,
                     valid_offset=lf.valid_offset,
@@ -691,14 +696,14 @@ class OptimizeRefcounts(Pass):
                 graph.pins.append(target)
                 const_val: Value = lf
                 if need_const:
-                    const_val = graph.add(Const(obj=target, type=fixed_type(target)))
+                    const_val = graph.add(graph.arena.alloc(Const, obj=target, type=fixed_type(target)))
                 end_scan = kill_idx if kill_idx >= 0 else len(b.ops)
                 for m in range(j + 1, end_scan):
                     mop = b.ops[m]
                     if isinstance(mop, Release) and any(a is lf for a in mop.args[1:]):
                         mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not lf)]
                     if mop.state is not None:
-                        mop.state = mop.state.replace_borrowed_dup(lf, const_val)
+                        mop.state = mop.state.replace_borrowed_dup(lf, const_val, graph.arena)
 
                 if kill_idx >= 0:
                     del b.ops[kill_idx]
@@ -1167,7 +1172,7 @@ class OptimizeRefcounts(Pass):
                         continue
 
                     if arg0 in pure_dtor or arg0 in dom_pure:
-                        close_op = ta.cast(Op, graph.add(Close(args=[arg0])))
+                        close_op = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[arg0])))
                         kept.append(close_op)
                         changed = True
                         continue
@@ -1349,10 +1354,11 @@ class OptimizeRefcounts(Pass):
                 backed_locals.add(idx)
 
         # Even when an earlier/unrelated loop in the same function mutates lists/dicts/fields (e.g. Loop 1 populates
-        # `uses[t] = u`, Loop 2 reads `ut = uses[t]; uo = ut[c]`), a local written inside a clean natural loop from
-        # container/field reads whose kind is not mutated in that loop is safely backed within the loop body.
+        # `uses[t] = u`, Loop 2 reads `ut = uses[t]; uo = ut[c]`), OR a later cold loop reuses the same loop variable
+        # (e.g. `for i in range(m): ...` followed by a cold `for i in range(m, na): ...`), a local written inside a
+        # clean natural loop whose reaching writes are backed is safely backed within that loop body.
         loop_backed_locals: dict[Block, set[int]] = {}
-        if has_list_mut or has_dict_mut or has_delete_field or mutated_field_offsets or has_generic:
+        if any(idx >= graph.argcount and idx not in bad_locals and idx not in backed_locals for idx in writes_by_local):
             idom = dominators(order)
 
             def doms(a: Block, target: Block) -> bool:
@@ -1381,7 +1387,7 @@ class OptimizeRefcounts(Pass):
                                         body.add(p)
                                         work.append(p)
 
-            for loop_body in loops.values():
+            for hdr, loop_body in loops.items():
                 l_generic = False
                 l_list_mut = False
                 l_dict_mut = False
@@ -1393,8 +1399,21 @@ class OptimizeRefcounts(Pass):
                     if eb.ops and isinstance(eb.ops[0], Resumed):
                         continue
                     if not isinstance(eb.term, NON_CLOBBERING_TERMS):
-                        l_generic = True
-                        break
+                        if not (
+                                isinstance(eb.term, ForIter) and
+                                eb.term.state.callee is None and
+                                len(eb.term.state.stack) >= 2 and (
+                                    isinstance(eb.term.state.stack[-2].value, (
+                                        VirtualRangeIter, VirtualSeqIter, VirtualEnumIter,
+                                        VirtualDictIter, VirtualSetIter,
+                                    )) or (
+                                        isinstance(it_l := eb.term.state.stack[-2].value, GetIter) and
+                                        it_l.kind in (range, list, tuple, str, bytes)
+                                    )
+                                )
+                        ):
+                            l_generic = True
+                            break
                     for eop in eb.ops:
                         if isinstance(eop, Generic) or (
                                 not is_non_clobbering(eop) and not isinstance(eop, (Release, BackEdge))
@@ -1415,6 +1434,18 @@ class OptimizeRefcounts(Pass):
                 if l_generic:
                     continue
 
+                # Blocks that can reach `hdr` from outside `loop_body` (includes any outer loop feeding back into hdr).
+                can_reach_hdr: set[Block] = set()
+                rwork = [p for p in hdr.preds if p in in_graph and p not in loop_body]
+                while rwork:
+                    rb = rwork.pop()
+                    if rb in can_reach_hdr:
+                        continue
+                    can_reach_hdr.add(rb)
+                    for rp in rb.preds:
+                        if rp in in_graph and rp not in can_reach_hdr:
+                            rwork.append(rp)
+
                 for idx, bvals in writes_by_local.items():
                     if idx < graph.argcount or idx in bad_locals or idx in backed_locals:
                         continue
@@ -1434,7 +1465,7 @@ class OptimizeRefcounts(Pass):
                             ):
                                 ok_loop = False
                                 break
-                        else:
+                        elif wb in can_reach_hdr:
                             if not is_backed_write_val(
                                     v,
                                     list_mut=has_list_mut,

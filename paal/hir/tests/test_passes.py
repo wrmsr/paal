@@ -1447,3 +1447,189 @@ def cond_unbox_in_loop(xs, opt):
         for _ in range(10):
             assert fn_cu([1, 2, 3], None) == 7
         assert _rt.get_code_state(fn_cu.__code__)['deopts'] == d0
+
+
+def test_layer2_p1b_analyze_int_ranges() -> None:
+    """
+    Layer 2 Wave P1-B (`AnalyzeIntRanges`):
+    - Bitset shifts/masks (`1 << (x & 31)`, `w << 5`), Kernighan `while w: w &= w - 1`, and hash-probe loop phi
+      `idx = (idx + 1) & mask` become `IntBinary ... unchecked`.
+    - Explicit bounds guards (`if 0 <= u <= 0xFFFFFFFF:` and spliced `check.arg(...)`) narrow intervals, eliminate
+      `_check_s59` / `floordiv`/`mod` sign checks, and fold redundant dominated comparisons.
+    - `LoadMember('u32')` arithmetic & `StoreMember('u32')` range-check elision.
+    - Soundness: unbounded loop counters overflow cleanly to big `int` without silent wrap; negative `//` and `%`
+      keep Python floor semantics; `abs(-2**59)` leaves cleanly.
+    """
+
+    import array as _array  # noqa: PLC0415
+
+    from ...utils import dataclasses as udc  # noqa: PLC0415
+
+    @udc.dataclass(slots=True)
+    @udc.no_gc(True)
+    @udc.unboxed('auto')
+    class U32Box:
+        a: int = udc.field(default=0) | udc.unboxed_as('u32')
+        b: int = udc.field(default=0) | udc.unboxed_as('u32')
+
+    def bitset_ops(x: int) -> int:
+        if x < 0:
+            raise ValueError(x)
+        return (x >> 5) + (1 << (x & 31))
+
+    def checked_u32_guard(u: int) -> int:
+        if not (0 <= u <= 0xFFFFFFFF):
+            raise ValueError(u)
+        # Dominated redundant `u < 0` folds away; `+ 1`, `<< 16`, `// 7`, `% 7` are all unchecked!
+        if u < 0:
+            return -999
+        return ((u + 1) << 16) + (u // 7) + (u % 7)
+
+    def checked_u32_or_guard(u: int) -> int:
+        if u < 0 or u > 0xFFFFFFFF:
+            raise ValueError(u)
+        if u < 0:
+            return -999
+        return ((u + 1) << 16) + (u // 7) + (u % 7)
+
+    def checked_u32_assert(u: int) -> int:
+        assert 0 <= u <= 0xFFFFFFFF
+        if u < 0:
+            return -999
+        return ((u + 1) << 16) + (u // 7) + (u % 7)
+
+    def hash_probe_loop(states: _array.array, keys: _array.array, target: int) -> int:
+        n = len(states)
+        if n == 0:
+            return -1
+        mask = n - 1
+        idx = (target * 2654435761) & mask
+        while True:
+            st = states[idx]
+            if st == 0:
+                return -1
+            if st == 1 and keys[idx] == target:
+                return idx
+            idx = (idx + 1) & mask
+
+    def kernighan_sum(words: _array.array) -> int:
+        tot = 0
+        n = len(words)
+        for i in range(n):
+            w = words[i] & 0xFFFFFFFF
+            base = i << 5
+            while w:
+                lsb = w & -w
+                tot += base + (lsb.bit_length() - 1)
+                w &= w - 1
+        return tot
+
+    def member_u32_step(box: U32Box) -> int:
+        v = (box.a & 0xFFFF) + (box.b & 0xFFFF)
+        box.a = v
+        return v
+
+    def unbounded_counter(start: int, step: int, n: int) -> int:
+        cur = start
+        i = 0
+        while i < n:
+            cur = cur + step
+            i = i + 1
+        return cur
+
+    def signed_divmod(x: int, d: int) -> int:
+        return (x // d) * 100 + (x % d)
+
+    def bounded_abs(x: int) -> int:
+        if x < -1000:
+            return 0
+        return abs(x)
+
+    def raw_abs(x: int) -> int:
+        return abs(x)
+
+    st_arr = _array.array('B', [0, 0, 1, 1, 0, 0, 0, 0])
+    ky_arr = _array.array('q', [0, 0, 10, 18, 0, 0, 0, 0])
+    w_arr = _array.array('I', [0b10101, 0, 0x80000001])
+
+    with hir_session():
+        drive(bitset_ops, [(0,), (31,), (100,)])
+        g_bs = graph_of(bitset_ops)
+        assert 'IntBinary rshift unchecked' in g_bs, g_bs
+        assert 'IntBinary lshift unchecked' in g_bs, g_bs
+        assert bitset_ops(65) == 2 + 2
+
+        drive(checked_u32_guard, [(0,), (12345,), (0xFFFFFFFF,)])
+        g_u32 = graph_of(checked_u32_guard)
+        assert 'IntBinary add unchecked' in g_u32, g_u32
+        assert 'IntBinary lshift unchecked' in g_u32, g_u32
+        assert 'IntBinary floordiv unchecked' in g_u32, g_u32
+        assert 'IntBinary mod unchecked' in g_u32, g_u32
+        assert '-999' not in g_u32, g_u32
+        assert checked_u32_guard(0xFFFFFFFF) == ((0xFFFFFFFF + 1) << 16) + (0xFFFFFFFF // 7) + (0xFFFFFFFF % 7)
+        with pytest.raises(ValueError, match='-1'):
+            checked_u32_guard(-1)
+
+        drive(checked_u32_or_guard, [(0,), (12345,), (0xFFFFFFFF,)])
+        g_u32_or = graph_of(checked_u32_or_guard)
+        assert 'IntBinary add unchecked' in g_u32_or, g_u32_or
+        assert 'IntBinary lshift unchecked' in g_u32_or, g_u32_or
+        assert '-999' not in g_u32_or, g_u32_or
+        assert checked_u32_or_guard(0xFFFFFFFF) == ((0xFFFFFFFF + 1) << 16) + (0xFFFFFFFF // 7) + (0xFFFFFFFF % 7)
+
+        drive(checked_u32_assert, [(0,), (12345,), (0xFFFFFFFF,)])
+        g_ca = graph_of(checked_u32_assert)
+        assert 'IntBinary add unchecked' in g_ca, g_ca
+        assert 'IntBinary lshift unchecked' in g_ca, g_ca
+        assert '-999' not in g_ca, g_ca
+        assert checked_u32_assert(0xFFFFFFFF) == ((0xFFFFFFFF + 1) << 16) + (0xFFFFFFFF // 7) + (0xFFFFFFFF % 7)
+        with pytest.raises(AssertionError):
+            checked_u32_assert(-1)
+
+        drive(hash_probe_loop, [(st_arr, ky_arr, 10), (st_arr, ky_arr, 18), (st_arr, ky_arr, 26)])
+        g_hp = graph_of(hash_probe_loop)
+        assert 'IntBinary add unchecked' in g_hp, g_hp
+        assert hash_probe_loop(st_arr, ky_arr, 10) == 2
+        assert hash_probe_loop(st_arr, ky_arr, 18) == 3
+        assert hash_probe_loop(st_arr, ky_arr, 26) == -1
+
+        drive(kernighan_sum, [(w_arr,), (_array.array('I', [0xFF, 1]),)])
+        g_ks = graph_of(kernighan_sum)
+        assert 'IntBinary lshift unchecked' in g_ks, g_ks
+        assert 'IntBinary sub unchecked' in g_ks, g_ks
+        assert kernighan_sum(w_arr) == (0 + 2 + 4) + (64 + 95)
+
+        b0 = U32Box(10, 20)
+        drive(member_u32_step, [(b0,), (U32Box(0xFFFF, 0xFFFF),)])
+        g_mb = graph_of(member_u32_step)
+        assert 'IntBinary add unchecked' in g_mb, g_mb
+        # `StoreMember` on `box.a` has proven u32 range so its leave state is dropped!
+        sm_lines = [ln for ln in g_mb.splitlines() if 'StoreMember' in ln]
+        assert sm_lines and all('@' not in ln for ln in sm_lines), g_mb
+        assert member_u32_step(U32Box(100, 200)) == 300
+
+        # Soundness: unbounded counter MUST overflow cleanly to Python arbitrary-precision int!
+        drive(unbounded_counter, [(0, 1, 5), (10, 2, 5)])
+        assert unbounded_counter(1 << 58, 1 << 58, 4) == (1 << 58) * 5
+
+        # Soundness: negative floor division & modulo MUST keep Python floor semantics!
+        drive(signed_divmod, [(7, 3), (-7, 3), (-1, 5)])
+        assert signed_divmod(-7, 3) == (-3) * 100 + 2
+        assert signed_divmod(-6, 3) == (-2) * 100 + 0
+        assert signed_divmod(7, 3) == 2 * 100 + 1
+
+        # Bounded abs becomes unchecked; raw abs leaves cleanly at -2**59!
+        drive(bounded_abs, [(-5,), (10,)])
+        assert 'IntAbs unchecked' in graph_of(bounded_abs)
+        assert bounded_abs(-999) == 999
+
+        drive(raw_abs, [(-5,), (10,)])
+        assert 'IntAbs unchecked' not in graph_of(raw_abs)
+        assert raw_abs(-(1 << 59)) == 1 << 59
+
+    check(bitset_ops, [(0,), (65,)], [(1 << 40,)])
+    check(checked_u32_guard, [(0,), (0xFFFFFFFF,)], [(42,)])
+    check(kernighan_sum, [(w_arr,)], [(_array.array('I', [0, 0xFFFFFFFF]),)])
+    check(unbounded_counter, [(0, 1, 5)], [(1 << 58, 1 << 58, 3)])
+    check(signed_divmod, [(7, 3), (-7, 3)], [(-10, 4), (10, -3)])
+    check(raw_abs, [(-5,), (10,)], [(-(1 << 59),)])

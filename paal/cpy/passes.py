@@ -123,6 +123,7 @@ def resolve_known_tags(fn: Function) -> int:
         return isinstance(v, Temp) and tags.get(v) is Tag.TAGGED
 
     removed = 0
+    arena = fn.arena
     for blk in fn.blocks:
         out: list[Inst] = []
         for inst in blk.insts:
@@ -130,7 +131,7 @@ def resolve_known_tags(fn: Function) -> int:
                 removed += 1
                 continue
             if isinstance(inst, SrDup) and tagged(inst.args[0]) and inst.dst is not None:
-                out.append(Copy(inst.dst, Ty.L, inst.args[0]))
+                out.append(arena.alloc(Copy, inst.dst, Ty.L, inst.args[0]))
                 removed += 1
                 continue
             out.append(inst)
@@ -370,18 +371,23 @@ def sink_frame_stores(fn: Function) -> int:
                     out.extend(owed[s])
                     continue
                 n += 1
-                via = Block(f'{label}.fs{n}', list(owed[s]), Jmp(s), cold=by_label[s].cold or blk.cold)
+                ar = fn.arena
+                via = ar.alloc(
+                    Block, f'{label}.fs{n}', list(owed[s]), ar.alloc(Jmp, s), cold=by_label[s].cold or blk.cold,
+                )
                 edge_blocks.append((s, via))
                 renamed[(label, s)] = via.label
                 if not isinstance(term, Jnz):
                     raise TypeError(term)
-                term = blk.term = Jnz(
+                term = blk.term = ar.alloc(
+                    Jnz,
                     term.cond,
                     via.label if term.if_true == s else term.if_true,
                     via.label if term.if_false == s else term.if_false,
                 )
         blk.insts = out
     if edge_blocks:
+        ar = fn.arena
         # an edge's block sits just before its target (layout only), and the target's phis name it as their source
         placed: list[Block] = []
         for blk in fn.blocks:
@@ -391,7 +397,7 @@ def sink_frame_stores(fn: Function) -> int:
         for (pred, succ), via_label in renamed.items():
             blk = by_label[succ]
             blk.insts = [
-                Phi(i.dst, i.ty, tuple((via_label if src == pred else src, v) for src, v in i.incoming))
+                ar.alloc(Phi, i.dst, i.ty, tuple((via_label if src == pred else src, v) for src, v in i.incoming))
                 if isinstance(i, Phi) else i
                 for i in blk.insts
             ]
@@ -403,6 +409,7 @@ def expand_frame_stores(fn: Function) -> None:
     """SetStackTop / SetInstrPtr as the plain stores they are (the expansion `expand` was asked to leave, in place)."""
 
     lay = object_layout()
+    ar = fn.arena
     n = 0
     for blk in fn.blocks:
         if not any(isinstance(i, (SetStackTop, SetInstrPtr)) for i in blk.insts):
@@ -413,7 +420,7 @@ def expand_frame_stores(fn: Function) -> None:
                 frame, depth = inst.args
                 if not isinstance(depth, Const):
                     raise TypeError('SetStackTop depth must be a constant')
-                value: Value = Const(lay.frame_localsplus_offset + depth.value * lay.stackref_size)
+                value: Value = ar.alloc(Const, lay.frame_localsplus_offset + depth.value * lay.stackref_size)
                 base, field = frame, lay.frame_stackpointer_offset
             elif isinstance(inst, SetInstrPtr):
                 frame, base, value = inst.args
@@ -424,10 +431,10 @@ def expand_frame_stores(fn: Function) -> None:
                 out.append(inst)
                 continue
             n += 2
-            top, addr = Temp(f'fs{n - 1}'), Temp(f'fs{n}')
-            out.append(Add(top, Ty.L, base, value))
-            out.append(Add(addr, Ty.L, frame, Const(field)))
-            out.append(Store(Ty.L, top, addr))
+            top, addr = ar.alloc(Temp, f'fs{n - 1}'), ar.alloc(Temp, f'fs{n}')
+            out.append(ar.alloc(Add, top, Ty.L, base, value))
+            out.append(ar.alloc(Add, addr, Ty.L, frame, ar.alloc(Const, field)))
+            out.append(ar.alloc(Store, Ty.L, top, addr))
         blk.insts = out
 
 
@@ -509,7 +516,7 @@ def forward_frame_slots(fn: Function) -> int:
                     isinstance(inst, Load) and inst.op is None and inst.ty is Ty.L and
                     isinstance(inst.addr, Temp) and addr.get(inst.addr) in known
             ):
-                out.append(Copy(inst.dst, Ty.L, known[addr[inst.addr]]))
+                out.append(fn.arena.alloc(Copy, inst.dst, Ty.L, known[addr[inst.addr]]))
                 forwarded += 1
                 continue
             elif isinstance(inst, Call) or (isinstance(inst, Macro) and inst.observes_frame):

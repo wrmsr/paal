@@ -155,7 +155,7 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                     if replacement is None:
                         d = candidates[r.val]
                         replacement = new_tmp(ctx, 'remat', d.cls, fn)
-                        prefix.append(Ins(d.op, d.cls, replacement, list(d.arg)))
+                        prefix.append(fn.arena.alloc(Ins, d.op, d.cls, replacement, list(d.arg)))
                         local[r.val] = replacement
 
                     i.arg[n] = replacement
@@ -593,7 +593,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                             if rep is None:
                                 d = to_clone[a.val]
                                 rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                                prefix.append(Ins(d.op, d.cls, rep, list(d.arg)))
+                                prefix.append(fn.arena.alloc(Ins, d.op, d.cls, rep, list(d.arg)))
                                 local[a.val] = rep
                             gi.arg[n] = rep
                 out.extend(prefix)
@@ -605,7 +605,7 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                 if rep is None:
                     d = to_clone[v]
                     rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                    out.append(Ins(d.op, d.cls, rep, list(d.arg)))
+                    out.append(fn.arena.alloc(Ins, d.op, d.cls, rep, list(d.arg)))
                     local[v] = rep
                 b.jmp.arg = rep
 

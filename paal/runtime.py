@@ -461,6 +461,8 @@ class JitRuntime:
                     pass  # (as below: an allocation failing here is no reason for compiles to stop for good)
                 if taken is None:
                     idle += 1
+                    if idle == _SCRATCH_IDLE_RETIRE:
+                        _rt.arena_reclaim()
                     if runner.alive and idle >= _SCRATCH_IDLE_RETIRE and not stop.is_set() and self._busy == 0:
                         if runner.retire():
                             self._refresh_st_head_if_idle()

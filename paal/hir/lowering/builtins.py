@@ -45,10 +45,12 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolToInt
@@ -2118,33 +2120,64 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
 
     arr = e.obj(op.args[0])
     if op.typecode == 'i' and _ARR.sizeof_c_long_long == 8:
-        # Tag bit 0 of the returned buffer pointer: 0 for `'i'` (int32), 1 for `'q'` (int64).
-        # `ob_item` is heap-aligned (>= 8 bytes) when non-NULL; NULL (empty array) yields 0.
-        chk_tc, chk_q, ok_i, ok_q, tag_q, fail_lbl, done = (
-            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        # 2-bit low tag on returned buffer pointer (`ob_item` is >= 8-byte aligned when non-NULL; NULL yields 0):
+        # 0 = 'i' (int32), 1 = 'q'/'l' (int64), 2 = 'I' (uint32), 3 = 'B' (uint8).
+        chk_tc, chk_q, chk_l, chk_i, chk_u8 = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
+        ok_u32, tag_u32, ok_q, tag_q, ok_i, ok_u8, tag_u8, fail_lbl, done = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
         )
         _emit_array_uncontended(e, arr, chk_tc, fail_lbl)
         b.block(chk_tc)
         descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
         tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
-        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), ok_i, chk_q)
+        b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), ok_u32, chk_q)
         b.block(chk_q)
-        b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), ok_q, fail_lbl)
+        if _ARR.sizeof_c_long == 8:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), ok_q, chk_l)
+            b.block(chk_l)
+            b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), ok_q, chk_i)
+        else:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), ok_q, chk_i)
+        b.block(chk_i)
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), ok_i, chk_u8)
+        b.block(chk_u8)
+        b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), ok_u8, fail_lbl)
+
         b.block(ok_i)
         buf_i = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
         b.jmp(done)
+
         b.block(ok_q)
         raw_q = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
         b.jnz_nonnull(raw_q, tag_q, fail_lbl)
         b.block(tag_q)
         buf_q = b.or_(raw_q, 1)
         b.jmp(done)
+
+        b.block(ok_u32)
+        raw_u32 = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        b.jnz_nonnull(raw_u32, tag_u32, fail_lbl)
+        b.block(tag_u32)
+        buf_u32 = b.or_(raw_u32, 2)
+        b.jmp(done)
+
+        b.block(ok_u8)
+        raw_u8 = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        b.jnz_nonnull(raw_u8, tag_u8, fail_lbl)
+        b.block(tag_u8)
+        buf_u8 = b.or_(raw_u8, 3)
+        b.jmp(done)
+
         b.block(fail_lbl, cold=True)
         zero = b.copy(0)
         b.jmp(done)
         b.block(done)
         out = b.tmp()
-        b.emit(MirPhi(out, Ty.L, ((ok_i, buf_i), (tag_q, buf_q), (fail_lbl, zero))))
+        b.emit(MirPhi(
+            out,
+            Ty.L,
+            ((ok_i, buf_i), (tag_q, buf_q), (tag_u32, buf_u32), (tag_u8, buf_u8), (fail_lbl, zero)),
+        ))
         return out
 
     ok_lbl, fail_lbl, done = e.cont(), e.cont(cold=True), e.cont()
@@ -2315,15 +2348,23 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         buf = e.val(op.args[2])
         eff_len = e.val(op.args[3])
         if _ARR.sizeof_c_long_long == 8:
-            fast, fast_i, fast_q, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+            fast, fast_s, fast_u, fast_i, fast_q, fast_u32, fast_u8, slow, done = (
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+            )
             b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
             b.block(fast)
+            b.jnz(b.cmp('cnel', b.and_(buf, 2), 0, ty=Ty.W), fast_u, fast_s)
+            b.block(fast_s)
             b.jnz(b.cmp('cnel', b.and_(buf, 1), 0, ty=Ty.W), fast_q, fast_i)
+            b.block(fast_u)
+            b.jnz(b.cmp('cnel', b.and_(buf, 1), 0, ty=Ty.W), fast_u8, fast_u32)
+
             b.block(fast_i)
             ival_i = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
             b.jmp(done)
+
             b.block(fast_q)
-            base_q = b.and_(buf, -2)
+            base_q = b.and_(buf, -4)
             ival_q = b.load(b.add(base_q, b.shl(idx, 3)), ty=Ty.L)
             # Enforce Rep.INT s59 range ([-2**59, 2**59 - 1], matching `_check_s59`).
             b.jnz(
@@ -2331,6 +2372,17 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
                 done,
                 slow,
             )
+
+            b.block(fast_u32)
+            base_u32 = b.and_(buf, -4)
+            ival_u32 = b.load(b.add(base_u32, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
+            b.jmp(done)
+
+            b.block(fast_u8)
+            base_u8 = b.and_(buf, -4)
+            ival_u8 = b.load(b.add(base_u8, idx), ty=Ty.L, op='loadub')
+            b.jmp(done)
+
             b.block(slow, cold=True)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
@@ -2343,7 +2395,11 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             b.jmp(done)
             b.block(done)
             out = b.tmp()
-            b.emit(MirPhi(out, Ty.L, ((fast_i, ival_i), (fast_q, ival_q), (slow_blk, sval))))
+            b.emit(MirPhi(
+                out,
+                Ty.L,
+                ((fast_i, ival_i), (fast_q, ival_q), (fast_u32, ival_u32), (fast_u8, ival_u8), (slow_blk, sval)),
+            ))
             return out
 
         fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
@@ -2368,34 +2424,53 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
 
     if _ARR.valid and _ARR.sizeof_c_int == 4:
         if _ARR.sizeof_c_long_long == 8:
-            chk_tc, chk_q, chk_bi, chk_bq, fast_i, fast_q, slow, done = (
-                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+            chk_b, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
             )
-            _emit_array_uncontended(e, arr, chk_tc, slow)
+            fast_u32, fast_q, fast_u8, fast_i, slow, done = (
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+            )
+            _emit_array_uncontended(e, arr, chk_b, slow)
+            b.block(chk_b)
+            n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+            b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), chk_tc, slow)
             b.block(chk_tc)
+            buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
             descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
             tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
-            b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), chk_bi, chk_q)
+            b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32, chk_q)
             b.block(chk_q)
-            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), chk_bq, slow)
-            b.block(chk_bi)
-            ni = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
-            b.jnz(b.cmp('cultl', idx, ni, ty=Ty.W), fast_i, slow)
-            b.block(fast_i)
-            buf_i = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
-            ival_i = b.load(b.add(buf_i, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+            if _ARR.sizeof_c_long == 8:
+                b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
+                b.block(chk_l)
+                b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
+            else:
+                b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+            b.block(chk_u8)
+            b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8, chk_i)
+            b.block(chk_i)
+            b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
+
+            b.block(fast_u32)
+            ival_u32 = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
             b.jmp(done)
-            b.block(chk_bq)
-            nq = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
-            b.jnz(b.cmp('cultl', idx, nq, ty=Ty.W), fast_q, slow)
+
             b.block(fast_q)
-            buf_q = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
-            ival_q = b.load(b.add(buf_q, b.shl(idx, 3)), ty=Ty.L)
+            ival_q = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.L)
             b.jnz(
                 b.cmp('ceql', b.sar(b.shl(ival_q, 4, ty=Ty.L), 4, ty=Ty.L), ival_q, ty=Ty.W),
                 done,
                 slow,
             )
+
+            b.block(fast_u8)
+            ival_u8 = b.load(b.add(buf, idx), ty=Ty.L, op='loadub')
+            b.jmp(done)
+
+            b.block(fast_i)
+            ival_i = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+            b.jmp(done)
+
             b.block(slow, cold=True)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
@@ -2408,7 +2483,11 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             b.jmp(done)
             b.block(done)
             out = b.tmp()
-            b.emit(MirPhi(out, Ty.L, ((fast_i, ival_i), (fast_q, ival_q), (slow_blk, sval))))
+            b.emit(MirPhi(
+                out,
+                Ty.L,
+                ((fast_u32, ival_u32), (fast_q, ival_q), (fast_u8, ival_u8), (fast_i, ival_i), (slow_blk, sval)),
+            ))
             return out
 
         chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
@@ -2452,25 +2531,58 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
     val = e.val(op.args[2])
     state = check.not_none(op.state)
 
+    fits_u8 = bool(op.val_fits & 1)
+    fits_u32 = bool(op.val_fits & 2)
+    fits_i32 = bool(op.val_fits & 4)
+
     if _ARR.valid and _ARR.sizeof_c_int == 4 and len(op.args) == 5:
         buf = e.val(op.args[3])
         eff_len = e.val(op.args[4])
         if _ARR.sizeof_c_long_long == 8:
-            fast, chk_r, fast_i, fast_q, slow, done = (
+            fast, fast_s, fast_u, chk_ri, fast_i, fast_q, chk_ru32, fast_u32, chk_ru8, fast_u8, slow, done = (
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
                 e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
             )
             b.jnz(b.cmp('cultl', idx, eff_len, ty=Ty.W), fast, slow)
             b.block(fast)
-            b.jnz(b.cmp('cnel', b.and_(buf, 1), 0, ty=Ty.W), fast_q, chk_r)
-            b.block(chk_r)
-            b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast_i, slow)
+            b.jnz(b.cmp('cnel', b.and_(buf, 2), 0, ty=Ty.W), fast_u, fast_s)
+            b.block(fast_s)
+            b.jnz(b.cmp('cnel', b.and_(buf, 1), 0, ty=Ty.W), fast_q, fast_i if fits_i32 else chk_ri)
+            b.block(fast_u)
+            b.jnz(
+                b.cmp('cnel', b.and_(buf, 1), 0, ty=Ty.W),
+                fast_u8 if fits_u8 else chk_ru8,
+                fast_u32 if fits_u32 else chk_ru32,
+            )
+
+            if not fits_i32:
+                b.block(chk_ri)
+                b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast_i, slow)
             b.block(fast_i)
             b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
             b.jmp(done)
+
             b.block(fast_q)
-            base_q = b.and_(buf, -2)
+            base_q = b.and_(buf, -4)
             b.store(val, b.add(base_q, b.shl(idx, 3)), ty=Ty.L)
             b.jmp(done)
+
+            if not fits_u32:
+                b.block(chk_ru32)
+                b.jnz(b.cmp('cultl', val, 0x100000000, ty=Ty.W), fast_u32, slow)
+            b.block(fast_u32)
+            base_u32 = b.and_(buf, -4)
+            b.store(val, b.add(base_u32, b.shl(idx, 2)), ty=Ty.W)
+            b.jmp(done)
+
+            if not fits_u8:
+                b.block(chk_ru8)
+                b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), fast_u8, slow)
+            b.block(fast_u8)
+            base_u8 = b.and_(buf, -4)
+            b.store(val, b.add(base_u8, idx), ty=Ty.W, op='storeb')
+            b.jmp(done)
+
             b.block(slow, cold=True)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
@@ -2502,32 +2614,58 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
 
     if _ARR.valid and _ARR.sizeof_c_int == 4:
         if _ARR.sizeof_c_long_long == 8:
-            chk_tc, chk_q, chk_bi, chk_r, fast_i, chk_bq, fast_q, slow, done = (
+            chk_b, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+            )
+            chk_ru32, fast_u32, fast_q, chk_ru8, fast_u8, chk_ri, fast_i, slow, done = (
                 e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
             )
-            _emit_array_uncontended(e, arr, chk_tc, slow)
+            _emit_array_uncontended(e, arr, chk_b, slow)
+            b.block(chk_b)
+            n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+            b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), chk_tc, slow)
             b.block(chk_tc)
+            buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
             descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
             tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
-            b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), chk_bi, chk_q)
+            b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32 if fits_u32 else chk_ru32, chk_q)
             b.block(chk_q)
-            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), chk_bq, slow)
-            b.block(chk_bi)
-            ni = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
-            b.jnz(b.cmp('cultl', idx, ni, ty=Ty.W), chk_r, slow)
-            b.block(chk_r)
-            b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast_i, slow)
-            b.block(fast_i)
-            buf_i = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
-            b.store(val, b.add(buf_i, b.shl(idx, 2)), ty=Ty.W)
+            if _ARR.sizeof_c_long == 8:
+                b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
+                b.block(chk_l)
+                b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
+            else:
+                b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+            b.block(chk_u8)
+            b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8 if fits_u8 else chk_ru8, chk_i)
+            b.block(chk_i)
+            b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i if fits_i32 else chk_ri, slow)
+
+            if not fits_u32:
+                b.block(chk_ru32)
+                b.jnz(b.cmp('cultl', val, 0x100000000, ty=Ty.W), fast_u32, slow)
+            b.block(fast_u32)
+            b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
             b.jmp(done)
-            b.block(chk_bq)
-            nq = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
-            b.jnz(b.cmp('cultl', idx, nq, ty=Ty.W), fast_q, slow)
+
             b.block(fast_q)
-            buf_q = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
-            b.store(val, b.add(buf_q, b.shl(idx, 3)), ty=Ty.L)
+            b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.L)
             b.jmp(done)
+
+            if not fits_u8:
+                b.block(chk_ru8)
+                b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), fast_u8, slow)
+            b.block(fast_u8)
+            b.store(val, b.add(buf, idx), ty=Ty.W, op='storeb')
+            b.jmp(done)
+
+            if not fits_i32:
+                b.block(chk_ri)
+                b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast_i, slow)
+            b.block(fast_i)
+            b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
+            b.jmp(done)
+
             b.block(slow, cold=True)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
@@ -2568,6 +2706,191 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
     ))
     e.must(ok, state)
     return None
+
+
+@lowers(ArrayAppendInt)
+def _array_append_int(e: Emitter, op: ArrayAppendInt) -> MirValue | None:
+    b = e.b
+    arr = e.obj(op.args[0])
+    val = e.val(op.args[1])
+    state = check.not_none(op.state)
+
+    fits_u8 = bool(op.val_fits & 1)
+    fits_u32 = bool(op.val_fits & 2)
+    fits_i32 = bool(op.val_fits & 4)
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8:
+        chk_exp, chk_cap, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+        )
+        chk_ru32, fast_u32, fast_q, chk_ru8, fast_u8, chk_ri, fast_i, inc_sz, slow, done = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+            e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        )
+        _emit_array_uncontended(e, arr, chk_exp, slow)
+        b.block(chk_exp)
+        exp = b.load(b.add(arr, _ARR.ob_exports_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', exp, 0, ty=Ty.W), chk_cap, slow)
+        b.block(chk_cap)
+        sz = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        alloc = b.load(b.add(arr, _ARR.allocated_offset), ty=Ty.L)
+        b.jnz(b.cmp('csltl', sz, alloc, ty=Ty.W), chk_tc, slow)
+        b.block(chk_tc)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32 if fits_u32 else chk_ru32, chk_q)
+        b.block(chk_q)
+        if _ARR.sizeof_c_long == 8:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
+            b.block(chk_l)
+            b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
+        else:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+        b.block(chk_u8)
+        b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8 if fits_u8 else chk_ru8, chk_i)
+        b.block(chk_i)
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i if fits_i32 else chk_ri, slow)
+
+        if not fits_u32:
+            b.block(chk_ru32)
+            b.jnz(b.cmp('cultl', val, 0x100000000, ty=Ty.W), fast_u32, slow)
+        b.block(fast_u32)
+        b.store(val, b.add(buf, b.shl(sz, 2)), ty=Ty.W)
+        b.jmp(inc_sz)
+
+        b.block(fast_q)
+        b.store(val, b.add(buf, b.shl(sz, 3)), ty=Ty.L)
+        b.jmp(inc_sz)
+
+        if not fits_u8:
+            b.block(chk_ru8)
+            b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), fast_u8, slow)
+        b.block(fast_u8)
+        b.store(val, b.add(buf, sz), ty=Ty.W, op='storeb')
+        b.jmp(inc_sz)
+
+        if not fits_i32:
+            b.block(chk_ri)
+            b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast_i, slow)
+        b.block(fast_i)
+        b.store(val, b.add(buf, b.shl(sz, 2)), ty=Ty.W)
+        b.jmp(inc_sz)
+
+        b.block(inc_sz)
+        b.store(b.add(sz, 1), b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jmp(done)
+
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_append_int'),
+            [(Ty.L, arr), (Ty.L, val)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
+    ok = check.not_none(b.call(
+        e.helper('ll_array_append_int'),
+        [(Ty.L, arr), (Ty.L, val)],
+        ty=Ty.W,
+    ))
+    e.must(ok, state)
+    return None
+
+
+@lowers(ArrayPopInt)
+def _array_pop_int(e: Emitter, op: ArrayPopInt) -> MirValue | None:
+    b = e.b
+    arr = e.obj(op.args[0])
+    state = check.not_none(op.state)
+
+    if _ARR.valid and _ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8:
+        chk_exp, chk_sz, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+        )
+        fast_u32, fast_q, ok_q, fast_u8, fast_i, slow, done = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        )
+        _emit_array_uncontended(e, arr, chk_exp, slow)
+        b.block(chk_exp)
+        exp = b.load(b.add(arr, _ARR.ob_exports_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', exp, 0, ty=Ty.W), chk_sz, slow)
+        b.block(chk_sz)
+        sz = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jnz(b.cmp('csgtl', sz, 0, ty=Ty.W), chk_tc, slow)
+        b.block(chk_tc)
+        idx = b.sub(sz, 1)
+        buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('I'), ty=Ty.W), fast_u32, chk_q)
+        b.block(chk_q)
+        if _ARR.sizeof_c_long == 8:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_l)
+            b.block(chk_l)
+            b.jnz(b.cmp('ceqw', tc, ord('l'), ty=Ty.W), fast_q, chk_u8)
+        else:
+            b.jnz(b.cmp('ceqw', tc, ord('q'), ty=Ty.W), fast_q, chk_u8)
+        b.block(chk_u8)
+        b.jnz(b.cmp('ceqw', tc, ord('B'), ty=Ty.W), fast_u8, chk_i)
+        b.block(chk_i)
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), fast_i, slow)
+
+        b.block(fast_u32)
+        ival_u32 = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
+        b.store(idx, b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jmp(done)
+
+        b.block(fast_q)
+        ival_q = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.L)
+        b.jnz(
+            b.cmp('ceql', b.sar(b.shl(ival_q, 4, ty=Ty.L), 4, ty=Ty.L), ival_q, ty=Ty.W),
+            ok_q,
+            slow,
+        )
+        b.block(ok_q)
+        b.store(idx, b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jmp(done)
+
+        b.block(fast_u8)
+        ival_u8 = b.load(b.add(buf, idx), ty=Ty.L, op='loadub')
+        b.store(idx, b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jmp(done)
+
+        b.block(fast_i)
+        ival_i = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+        b.store(idx, b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+        b.jmp(done)
+
+        b.block(slow, cold=True)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_pop_int'),
+            [(Ty.L, arr), (Ty.L, e.scratch)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.L)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(
+            out,
+            Ty.L,
+            ((fast_u32, ival_u32), (ok_q, ival_q), (fast_u8, ival_u8), (fast_i, ival_i), (slow_blk, sval)),
+        ))
+        return out
+
+    ok = check.not_none(b.call(
+        e.helper('ll_array_pop_int'),
+        [(Ty.L, arr), (Ty.L, e.scratch)],
+        ty=Ty.W,
+    ))
+    e.must(ok, state)
+    return b.load(e.scratch, ty=Ty.L)
 
 
 _MIR_INT_CMPS: dict[str, str] = {
@@ -2880,8 +3203,9 @@ def _int_abs(e: Emitter, op: IntAbs) -> MirValue | None:
     x = e.val(op.args[0])
     mask = b.sar(x, 63, ty=Ty.L)
     res = b.sub(b.xor(x, mask, ty=Ty.L), mask, ty=Ty.L)
-    chk = b.sar(b.shl(res, 4, ty=Ty.L), 4, ty=Ty.L)
-    e.must(b.cmp('ceql', chk, res, ty=Ty.W), check.not_none(op.state))
+    if op.checked:
+        chk = b.sar(b.shl(res, 4, ty=Ty.L), 4, ty=Ty.L)
+        e.must(b.cmp('ceql', chk, res, ty=Ty.W), check.not_none(op.state))
     return res
 
 
@@ -3357,8 +3681,27 @@ def _build_empty_set(e: Emitter, op: BuildEmptySet) -> MirValue | None:
 def _alloc_instance(e: Emitter, op: AllocInstance) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
-    tp_alloc = b.load(MirConst(id(op.cls) + _LL['type_alloc_offset']), ty=Ty.L)
-    obj = check.not_none(b.call(tp_alloc, [(Ty.L, MirConst(id(op.cls))), (Ty.L, MirConst(0))], ty=Ty.L))
+
+    if op.args:
+        arena_obj = e.obj(op.args[0])
+        cls_ptr = MirConst(id(op.cls))
+        basicsize = op.cls.__basicsize__
+        if basicsize <= _LL['arena_max_obj_size'] and basicsize >= 32 and (basicsize & 7) == 0:
+            obj = check.not_none(b.call(
+                e.helper('ll_arena_alloc_fast'),
+                [(Ty.L, arena_obj), (Ty.L, cls_ptr), (Ty.L, MirConst(basicsize)), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+        else:
+            obj = check.not_none(b.call(
+                MirConst(_LL['arena_alloc_slow_addr']),
+                [(Ty.L, arena_obj), (Ty.L, cls_ptr)],
+                ty=Ty.L,
+            ))
+    else:
+        tp_alloc = b.load(MirConst(id(op.cls) + _LL['type_alloc_offset']), ty=Ty.L)
+        obj = check.not_none(b.call(tp_alloc, [(Ty.L, MirConst(id(op.cls))), (Ty.L, MirConst(0))], ty=Ty.L))
+
     ok, err = e.cont(), e.cont(cold=True)
     b.jnz_nonnull(obj, ok, err)
     b.block(err, cold=True)

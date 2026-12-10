@@ -23,10 +23,12 @@ from ..ir.graphs import Return
 from ..ir.graphs import dominators
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
@@ -288,6 +290,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     StoreArrayDouble,
     ArrayIntItem,
     StoreArrayInt,
+    ArrayAppendInt,
+    ArrayPopInt,
     DictItem,
     DictGet,
     DictLookupTuple2,
@@ -580,7 +584,7 @@ class EliminateGuards(Pass):
                     arg = _strip_dup(op.args[0])
                     known_cls = arg.type if arg.type in IMMUTABLE_TYPES else seen_imm_cls.get(arg)
                     if known_cls is not None:
-                        folded = ta.cast(Op, graph.add(ConstBool(value=(known_cls is op.cls))))
+                        folded = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=(known_cls is op.cls))))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
@@ -769,7 +773,7 @@ class EliminateGuards(Pass):
                     arg = _strip_dup(op.args[0])
                     kt = known_types.get(arg)
                     if kt is not None and (kt[0] != id(op.cls) or kt[1] == op.version):
-                        folded = ta.cast(Op, graph.add(ConstBool(value=(kt[0] == id(op.cls)))))
+                        folded = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=(kt[0] == id(op.cls)))))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
@@ -777,7 +781,7 @@ class EliminateGuards(Pass):
 
                     ik = (arg, id(op.cls), op.version)
                     if (kb := itv_bools.get(ik)) is not None:
-                        folded = ta.cast(Op, graph.add(ConstBool(value=kb)))
+                        folded = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=kb)))
                         kept.append(folded)
                         repl[op] = folded
                         changed = True
@@ -921,7 +925,7 @@ class EliminateGuards(Pass):
             for op in b.ops:
                 new_ops.append(op)
                 if isinstance(op, StoreField) and op in sfs:
-                    null_v = ta.cast(Op, graph.add(Null()))
+                    null_v = ta.cast(Op, graph.add(graph.arena.alloc(Null)))
                     new_ops.append(null_v)
                     repl[op] = null_v
 

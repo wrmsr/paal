@@ -119,7 +119,7 @@ class State:
 
     def copy(self) -> State:
         return State(
-            [dc.replace(e) for e in self.stack],
+            [Entry(e.value, e.owned, e.local) for e in self.stack],
             list(self.locals),
             dict(self.ints),
             dict(self.floats),

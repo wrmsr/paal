@@ -26,6 +26,8 @@ import zlib
 
 from ... import _rt
 from ...cpy.layout import object_layout
+from ..profiling.emitting import ARRAY_DBL
+from ..profiling.emitting import ARRAY_INT
 from ..profiling.emitting import BIG_INT
 from ..profiling.emitting import NUMBER
 from ..profiling.emitting import SEVERAL
@@ -101,7 +103,7 @@ def _encode_word(
         return ('raw', 0)
     if word == SEVERAL:
         return ('raw', SEVERAL)
-    if probe == OperandTypes.name and word in (NUMBER, BIG_INT):
+    if probe == OperandTypes.name and word in (NUMBER, BIG_INT, ARRAY_INT, ARRAY_DBL):
         return ('raw', word)
 
     def try_sym(obj: object | None) -> ObjRef | None:

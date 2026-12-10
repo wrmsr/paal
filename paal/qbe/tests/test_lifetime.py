@@ -9,6 +9,7 @@ import pytest
 
 from ...mir.backend import qbe_to_code
 from ...mir.backend import records_to_code
+from ...utils import dataclasses as dc
 from .. import cfg
 from .. import driver
 from .. import il
@@ -115,9 +116,12 @@ def test_driver_releases_ir_before_reading_the_next_record():
 def test_driver_releases_blocks_with_gc_disabled(monkeypatch, failure, records_input):
     blocks = []
 
+    @dc.dataclass(slots=True, weakref_slot=True, init=False)
+    @dc.no_gc(True)
+    @dc.arena(True)
     class TrackedBlock(Blk):
-        def __init__(self):
-            super().__init__()
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
             blocks.append(weakref.ref(self))
 
     monkeypatch.setattr(cfg, 'Blk', TrackedBlock)
@@ -247,11 +251,17 @@ def test_complex_loop_phis_and_aliases_release_with_gc_disabled(monkeypatch, arc
     tracked_blks: list[weakref.ref] = []
     tracked_phis: list[weakref.ref] = []
 
+    @dc.dataclass(slots=True, weakref_slot=True, init=False)
+    @dc.no_gc(True)
+    @dc.arena(True)
     class TrackedBlk(Blk):
-        def __init__(self):
-            super().__init__()
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
             tracked_blks.append(weakref.ref(self))
 
+    @dc.dataclass(slots=True, weakref_slot=True, init=False)
+    @dc.no_gc(True)
+    @dc.arena(True)
     class TrackedPhi(Phi):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)

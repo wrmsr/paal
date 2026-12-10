@@ -10,6 +10,7 @@ indirect calls, and the jmp/jnz/ret terminators), grown as the tiers needed more
 import typing as ta
 
 from ..utils import dataclasses as dc
+from ..utils.arena import Arena
 from ..utils.enum import Enum
 
 
@@ -40,6 +41,7 @@ class Value:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Temp(Value):
     """An SSA temporary, rendered ``%name``."""
 
@@ -48,6 +50,7 @@ class Temp(Value):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Const(Value):
     """An integer constant (including full 64-bit addresses baked in at compile time)."""
 
@@ -70,6 +73,7 @@ class Inst:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Comment(Inst):
     """
@@ -88,6 +92,7 @@ class Comment(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Copy(Inst):
     dst: Temp
     ty: Ty
@@ -109,84 +114,98 @@ class Bin(Inst):
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Add(Bin):
     op = 'add'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Sub(Bin):
     op = 'sub'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Mul(Bin):
     op = 'mul'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Div(Bin):
     op = 'div'  # signed for integers; IEEE division for d/s
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Udiv(Bin):
     op = 'udiv'  # unsigned integer division
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Rem(Bin):
     op = 'rem'  # signed integer remainder
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Urem(Bin):
     op = 'urem'  # unsigned integer remainder
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class And(Bin):
     op = 'and'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Or(Bin):
     op = 'or'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Xor(Bin):
     op = 'xor'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Shl(Bin):
     op = 'shl'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Sar(Bin):
     op = 'sar'  # arithmetic shift right
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Shr(Bin):
     op = 'shr'  # logical shift right
 
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Cmp(Inst):
     """
     A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
@@ -203,6 +222,7 @@ class Cmp(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Load(Inst):
     """
     Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
@@ -217,6 +237,7 @@ class Load(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Store(Inst):
     """
     Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``). ``op`` overrides the QBE store mnemonic,
@@ -232,6 +253,7 @@ class Store(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class CasB(Inst):
     """
     Atomic byte compare-and-swap: ``dst =w casb addr, packed`` where ``packed = (desired << 8) | expected`` is a
@@ -246,6 +268,7 @@ class CasB(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Conv(Inst):
     """
     A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
@@ -261,6 +284,7 @@ class Conv(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Alloc(Inst):
     """
@@ -276,6 +300,7 @@ class Alloc(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Arg:
     """One argument of a call: its type and value."""
 
@@ -285,6 +310,7 @@ class Arg:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Call(Inst):
     """A call through ``fn`` (a Temp holding an address, or a Const address). ``dst``/``ty`` are None for void calls."""
 
@@ -296,6 +322,7 @@ class Call(Inst):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Phi(Inst):
     """
     An SSA join: ``dst`` takes the value of the incoming edge control arrived by - ``incoming`` is ((pred label, value),
@@ -341,12 +368,14 @@ class Term:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Jmp(Term):
     target: str
 
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Jnz(Term):
     cond: Value
     if_true: str
@@ -355,6 +384,7 @@ class Jnz(Term):
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Ret(Term):
     value: Value | None
 
@@ -365,6 +395,7 @@ class Ret(Term):
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 @dc.unboxed('auto')
 class Block:
     label: str
@@ -380,6 +411,7 @@ class Block:
 
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class Param:
     ty: Ty
     temp: Temp
@@ -394,3 +426,19 @@ class Function:
 
     # facts a producer records for passes (e.g. the frame layout the lowering used); never rendered
     meta: dict[str, ta.Any] = dc.field(default_factory=dict)
+    arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
+
+    def dispose(self, *, close_arena: bool = True) -> None:
+        for b in self.blocks:
+            b.insts.clear()
+            b.term = None
+        self.blocks.clear()
+        self.params.clear()
+        self.meta.clear()
+        if close_arena:
+            self.arena.close()
+
+    def __del__(self) -> None:
+        if self.blocks or self.params:
+            # Break cycles here; `Arena.__dealloc__` closes `self.arena` safely even if GC runs on a foreign thread.
+            self.dispose(close_arena=False)

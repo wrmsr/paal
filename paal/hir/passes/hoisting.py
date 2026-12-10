@@ -41,10 +41,12 @@ from ..ir.graphs import Send
 from ..ir.graphs import dominators
 from ..ir.ops import MEMBER_BYTE_SIZES
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -320,6 +322,11 @@ _SET_MUT_OPS = (
     SetIorSub,
     CallC,
 )
+_ARRAY_MUT_OPS = (
+    ArrayAppendInt,
+    ArrayPopInt,
+    CallC,
+)
 _CELL_REF = object_layout().cell_ref_offset
 _ARR = array_layout()
 
@@ -331,6 +338,8 @@ _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
     ArrayIntItem,
     StoreArrayDouble,
     StoreArrayInt,
+    ArrayAppendInt,
+    ArrayPopInt,
     BoolOf,
     ByteArrayExtend,
     ByteArrayItem,
@@ -942,6 +951,8 @@ _FRAME_SAFE_CLOBBER_BARRIER_READS: tuple[type[Op], ...] = (
     StoreArrayInt,
     ArrayDoubleItem,
     StoreArrayDouble,
+    ArrayAppendInt,
+    ArrayPopInt,
 )
 
 
@@ -1381,9 +1392,10 @@ def _eliminate_self_stores(graph: Graph) -> bool:
         # - `b_other`: emit `sf_other = StoreField(obj, v_other)` with `sf.state.replaced({p_val: v_other})`.
         # - `b_join`: replace `p_val` with `sf_phi = phi(v_null, sf_other)`, delete `sf`, replace `sf -> sf_phi`.
         b_self.ops.pop()
-        v_null = ta.cast(Op, graph.add(Null()))
+        v_null = ta.cast(Op, graph.add(graph.arena.alloc(Null)))
         b_self.ops.append(v_null)
-        sf_other = ta.cast(Op, graph.add(StoreField(
+        sf_other = ta.cast(Op, graph.add(graph.arena.alloc(
+            StoreField,
             instr=sf.instr,
             offset=sf.offset,
             version=sf.version,
@@ -1394,12 +1406,12 @@ def _eliminate_self_stores(graph: Graph) -> bool:
             owned=sf.owned,
             consumed=sf.consumed,
             rep=sf.rep,
-            state=sf.state.replaced({p_val: v_other}),
+            state=sf.state.replaced({p_val: v_other}, graph.arena),
             args=[sf.args[0], v_other],
         )))
         b_other.ops.append(sf_other)
         inc_pair: list[Value] = [v_null, sf_other] if self_idx == 0 else [sf_other, v_null]
-        sf_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_pair, rep=Rep.REF)))
+        sf_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=inc_pair, rep=Rep.REF)))
         b_join.phis = [sf_phi if phi is p_val else phi for phi in b_join.phis]
         del b_join.ops[0]
         graph.replace({sf: sf_phi})
@@ -1469,7 +1481,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
         if entry is None or entry.instr.offset in graph.despecialized:
             continue
         way = header.preds.index(pre)
-        entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis})
+        entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis}, graph.arena)
         if any(where.get(v) in body or v not in where for v in entry.values()):
             continue
 
@@ -1565,7 +1577,8 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                 continue
 
             # Emit preheader load + unbox + close!
-            lf0 = ta.cast(Op, graph.add(LoadField(
+            lf0 = ta.cast(Op, graph.add(graph.arena.alloc(
+                LoadField,
                 offset=rep_lf.offset,
                 valid_offset=rep_lf.valid_offset,
                 managed_dict=rep_lf.managed_dict,
@@ -1576,7 +1589,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                 args=[obj_val],
             )))
             u0 = ta.cast(Op, graph.add(unbox_cls(args=[lf0], state=_with_drop(entry, lf0))))
-            cl0 = ta.cast(Op, graph.add(Close(args=[lf0])))
+            cl0 = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[lf0])))
             pre.ops.extend((lf0, u0, cl0))
             where[lf0] = pre
             where[u0] = pre
@@ -1590,7 +1603,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                     edge = graph.new_block('edge')
                     edge.loop = blk.loop
                     edge.preds = [p]
-                    edge.term = Jump(target=blk)
+                    edge.term = graph.arena.alloc(Jump, target=blk)
                     if isinstance(t, Branch):
                         if t.then is blk:
                             t.then = edge
@@ -1630,7 +1643,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
             # Thread SSA value through `body_rpo`!
             out_val: dict[Block, Value] = {}
             _split_critical_preds(header)
-            hdr_phi = ta.cast(Phi, graph.add(Phi(incoming=[], rep=want_rep)))
+            hdr_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=[], rep=want_rep)))
             header.phis.append(hdr_phi)
             where[hdr_phi] = header
 
@@ -1650,7 +1663,7 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                     else:
                         _split_critical_preds(b)
                         inc_vs = [out_val[split_orig.get(p, p)] for p in b.preds]
-                        m_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_vs, rep=want_rep)))
+                        m_phi = ta.cast(Phi, graph.add(graph.arena.alloc(Phi, incoming=inc_vs, rep=want_rep)))
                         b.phis.append(m_phi)
                         where[m_phi] = b
                         cur_v = m_phi
@@ -1705,7 +1718,7 @@ def _split_edge(graph: Graph, src: Block, dst: Block, note: str = 'edge') -> Blo
     edge = graph.new_block(note)
     edge.loop = dst.loop
     edge.preds = [src]
-    edge.term = Jump(target=dst)
+    edge.term = graph.arena.alloc(Jump, target=dst)
 
     if isinstance(t, Jump):
         t.target = edge
@@ -1954,7 +1967,7 @@ def _detach_loop_resumed_blocks(graph: Graph) -> bool:
         repl: dict[Value, Value] = {}
         for rb, (keep_count, leave_state, b_after) in resumed_info.items():
             rb.ops = rb.ops[:keep_count]
-            rb.term = Leave(state=leave_state)
+            rb.term = graph.arena.alloc(Leave, state=leave_state)
             detached.add(rb)
 
             if rb in b_after.preds:
@@ -2023,7 +2036,10 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
         fi = header.term
         if (
                 fi.state.callee is not None or len(fi.state.stack) < 2 or
-                not isinstance(fi.state.stack[-2].value, VirtualRangeIter)
+                not (
+                    isinstance(fi.state.stack[-2].value, VirtualRangeIter) or
+                    (isinstance(fi.state.stack[-2].value, VirtualSeqIter) and fi.state.stack[-2].value.unboxed_int)
+                )
         ):
             continue
 
@@ -2196,17 +2212,19 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
         if bad:
             continue
 
-        c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
-        c_false = ta.cast(Op, graph.add(ConstBool(value=False)))
-        c_true = ta.cast(Op, graph.add(ConstBool(value=True)))
+        c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
+        c_false = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=False)))
+        c_true = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=True)))
         pre.ops.extend((c0, c_false))
         body_blk.ops.insert(1, c_true)
 
-        phi_val = ta.cast(Phi, graph.add(Phi(
+        phi_val = ta.cast(Phi, graph.add(graph.arena.alloc(
+            Phi,
             incoming=[c0 if p is pre else ridx for p in header.preds],
             rep=Rep.INT,
         )))
-        phi_live = ta.cast(Phi, graph.add(Phi(
+        phi_live = ta.cast(Phi, graph.add(graph.arena.alloc(
+            Phi,
             incoming=[c_false if p is pre else c_true for p in header.preds],
             rep=Rep.BOOL,
         )))
@@ -2255,8 +2273,8 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
                 continue
 
             mat = ta.cast(Op, graph.add(
-                MaterializeLocal(index=idx, args=[phi_val, phi_live]) if src_b is header else
-                MaterializeLocal(index=idx, args=[ridx], type=int),
+                graph.arena.alloc(MaterializeLocal, index=idx, args=[phi_val, phi_live]) if src_b is header else
+                graph.arena.alloc(MaterializeLocal, index=idx, args=[ridx], type=int),
             ))
             if len(dst_b.preds) == 1:
                 dst_b.ops.insert(0, mat)
@@ -2458,7 +2476,7 @@ class HoistInvariants(Pass):
             if entry is None or entry.instr.offset in graph.despecialized:
                 continue  # (... or code made before kept leaving at the loop's first instruction)
             way = header.preds.index(pre)
-            entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis})
+            entry = entry.replaced({phi: phi.incoming[way] for phi in header.phis}, graph.arena)
             if any(where.get(v) in body or v not in where for v in entry.values()):
                 continue
 
@@ -2481,6 +2499,7 @@ class HoistInvariants(Pass):
             has_dict_mut = any(isinstance(op, _DICT_MUT_OPS) for b in body for op in b.ops)
             has_list_mut = any(isinstance(op, _LIST_MUT_OPS) for b in body for op in b.ops)
             has_set_mut = any(isinstance(op, _SET_MUT_OPS) for b in body for op in b.ops)
+            has_array_mut = any(isinstance(op, _ARRAY_MUT_OPS) for b in body for op in b.ops)
             has_call_c = any(isinstance(op, (CallC, ByteArrayExtend)) for b in body for op in b.ops)
 
             made: dict[tuple[ta.Any, ...], Op] = {}
@@ -2590,7 +2609,7 @@ class HoistInvariants(Pass):
                                 if isinstance(op, LoadTupleItem):
                                     op.state = entry
                                 u_op.state = _with_drop(entry, op)
-                                new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                 pre.ops.extend((op, u_op, new_cl))
                                 where[op] = pre
                                 where[u_op] = pre
@@ -2635,7 +2654,7 @@ class HoistInvariants(Pass):
                                 if first is None:
                                     op.state = entry
                                     u_op.state = _with_drop(entry, op)
-                                    new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                    new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                     pre.ops.extend((op, u_op, new_cl))
                                     where[op] = pre
                                     where[u_op] = pre
@@ -2671,7 +2690,7 @@ class HoistInvariants(Pass):
                                     where[op] = pre
                                     where[b_op] = pre
                                     if cl_b is not None:
-                                        new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                        new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                         pre.ops.append(new_cl)
                                         where[new_cl] = pre
                                     made[fkey] = b_op
@@ -2747,7 +2766,7 @@ class HoistInvariants(Pass):
                                 if first is None:
                                     op.state = entry
                                     u_op.state = _with_drop(entry, op)
-                                    new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                    new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                     pre.ops.extend((op, u_op, new_cl))
                                     where[op] = pre
                                     where[u_op] = pre
@@ -2780,7 +2799,7 @@ class HoistInvariants(Pass):
                                     where[op] = pre
                                     where[b_op] = pre
                                     if cl_b is not None:
-                                        new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                        new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                         pre.ops.append(new_cl)
                                         where[new_cl] = pre
                                     made[fkey] = b_op
@@ -2860,7 +2879,7 @@ class HoistInvariants(Pass):
                                     if first is None:
                                         op.state = entry
                                         u_op.state = _with_drop(entry, op)
-                                        new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                        new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                         pre.ops.extend((op, u_op, new_cl))
                                         where[op] = pre
                                         where[u_op] = pre
@@ -2894,7 +2913,7 @@ class HoistInvariants(Pass):
                                         where[op] = pre
                                         where[b_op] = pre
                                         if cl_b is not None:
-                                            new_cl = ta.cast(Op, graph.add(Close(args=[op])))
+                                            new_cl = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[op])))
                                             pre.ops.append(new_cl)
                                             where[new_cl] = pre
                                         made[fkey] = b_op
@@ -3049,7 +3068,7 @@ class HoistInvariants(Pass):
                         else:
                             skipped_guard_types.add(arg)
 
-                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayBuf):
+                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayBuf) and not has_array_mut:
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
                         if (
@@ -3061,7 +3080,7 @@ class HoistInvariants(Pass):
                             needs_state = False
                             nc_needed = True
 
-                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayLen):
+                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayLen) and not has_array_mut:
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
                         if (
@@ -3126,13 +3145,19 @@ class HoistInvariants(Pass):
 
                         elif isinstance(op, Length):
                             arg = op.args[0]
+                            gt_l = guarded_types.get(arg)
                             mut_ok = (
                                 (op.kind is list and not has_list_mut) or
                                 (op.kind is dict and not has_dict_mut) or
                                 (op.kind is set and not has_set_mut) or
-                                (op.kind is bytearray and not has_call_c)
+                                (op.kind is bytearray and not has_call_c) or
+                                (op.kind is array.array and not has_array_mut)
                             )
-                            if mut_ok and arg in where and where[arg] not in body and imm_types.get(arg) is op.kind:
+                            type_ok = (
+                                imm_types.get(arg) is op.kind or
+                                (gt_l is not None and gt_l[0] is op.kind and arg not in skipped_guard_types)
+                            )
+                            if mut_ok and arg in where and where[arg] not in body and type_ok:
                                 key = (Length, arg, op.kind)
                                 nc_needed = True
 
@@ -3224,7 +3249,7 @@ class HoistInvariants(Pass):
                             if tst is not None:
                                 setattr(b.term, 'state', _rewrite_state_hoisted_ref(tst, h_map, h_op))
                             if isinstance(b.term, Return) and b.term.value is not h_op:
-                                cl_r = ta.cast(Op, graph.add(Close(args=[h_op])))
+                                cl_r = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
                                 b.ops.append(cl_r)
                                 where[cl_r] = b
 
@@ -3237,7 +3262,7 @@ class HoistInvariants(Pass):
                         r_exit.term.state = _rewrite_state_hoisted_ref(r_exit.term.state, h_map, h_op)
 
                     for tgt in exit_targets:
-                        cl_e = ta.cast(Op, graph.add(Close(args=[h_op])))
+                        cl_e = ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[h_op])))
                         tgt.ops.insert(0, cl_e)
                         where[cl_e] = tgt
 
@@ -3245,7 +3270,7 @@ class HoistInvariants(Pass):
                 graph.replace(repl)
 
             # Post-pass: hoist `ArrayBuf` + `ArrayLen` for loop-invariant guarded `array.array` ops.
-            if frame_safe_ok and _ARR.valid:
+            if frame_safe_ok and _ARR.valid and not has_array_mut:
                 arr_views: dict[tuple[Value, str], tuple[Op, Op]] = {}
                 local_arr_ok: dict[Value, bool] = {}
                 for b in sorted(body, key=lambda b: index[b]):
@@ -3285,8 +3310,8 @@ class HoistInvariants(Pass):
                         vkey = (arr, tc)
                         pair = arr_views.get(vkey)
                         if pair is None:
-                            abuf = ta.cast(Op, graph.add(ArrayBuf(typecode=tc, args=[arr])))
-                            alen = ta.cast(Op, graph.add(ArrayLen(args=[arr, abuf])))
+                            abuf = ta.cast(Op, graph.add(graph.arena.alloc(ArrayBuf, typecode=tc, args=[arr])))
+                            alen = ta.cast(Op, graph.add(graph.arena.alloc(ArrayLen, args=[arr, abuf])))
                             pre.ops.extend((abuf, alen))
                             where[abuf] = pre
                             where[alen] = pre

@@ -24,6 +24,7 @@ frameless-miss:
   frame and invokes `paal_hir_frameless_finish`, which materializes real `_PyInterpreterFrame`s in
   outermost-to-innermost order and finishes execution in `_PyEval_EvalFrameDefault`.
 """
+import array
 import itertools
 import opcode
 import types
@@ -50,6 +51,8 @@ from ..ir.graphs import Return
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BoxBool
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import Call
@@ -69,6 +72,8 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictPop
 from ..ir.ops import Generic
+from ..ir.ops import IntAbs
+from ..ir.ops import IntBinary
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
@@ -155,6 +160,8 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     StoreListSlice,
     StoreArrayInt,
     StoreArrayDouble,
+    ArrayAppendInt,
+    ArrayPopInt,
     StoreByteArrayItem,
     ListAppend,
     ListExtend,
@@ -191,6 +198,7 @@ _FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
     str,
     bytes,
     bytearray,
+    array.array,
     list,
     tuple,
     dict,
@@ -351,7 +359,8 @@ def _op_never_leaves(op: Op) -> bool:
 
     return (
         (isinstance(op, StoreField) and op.fresh) or
-        (isinstance(op, (LoadMember, StoreMember)) and op.state is None)
+        (isinstance(op, (LoadMember, StoreMember)) and op.state is None) or
+        (isinstance(op, (IntBinary, IntAbs)) and not op.checked)
     )
 
 

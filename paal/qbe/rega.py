@@ -823,11 +823,12 @@ class _Rega:
                     continue
                 edge_ins: list[Ins] = []
                 if extra:
+                    ar = fn.arena
                     for tid in extra:
                         r = _sfind(end_b, tid)
                         check(r != -1, 'cold-sunk spill temp not in register at hot->cold edge')
                         t_obj = self._tmp[tid]
-                        edge_ins.append(Ins(O.storew + t_obj.cls, 0, R, [TMP(r), SLOT(t_obj.slot)]))
+                        edge_ins.append(ar.alloc(Ins, O.storew + t_obj.cls, 0, R, [TMP(r), SLOT(t_obj.slot)]))
 
                 if self._ctx.curi != 0:
                     edge_ins.extend(self._ctx.get_ins())
@@ -843,7 +844,7 @@ class _Rega:
                     b1.name = f'{b1.name}.cold'
                 self._stmov += len(edge_ins)
                 self._stblk += 1
-                idup(b1, edge_ins)
+                idup(b1, edge_ins, fn.arena)
                 b1.jmp.type = J.jmp
                 b1.s1 = s
                 if sel == 0:

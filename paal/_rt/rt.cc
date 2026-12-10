@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#include "arena.hh"
 #include "calls.hh"
 #include "codememory.hh"
 #include "codestate.hh"
@@ -1663,6 +1664,12 @@ static PyMethodDef paal_rt_methods[] = {
      PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")},
     {"is_pod_struct_type", paal_rt_is_pod_struct_type, METH_O,
      PyDoc_STR("True if cls is a non-GC paal struct type with zero object slots, no weakrefs, and no finalizer.")},
+    {"is_arena_struct_type", paal_rt_is_arena_struct_type, METH_O,
+     PyDoc_STR("True if cls is an arena-enabled non-GC paal struct type.")},
+    {"arena_cage_stats", paal_rt_arena_cage_stats, METH_NOARGS,
+     PyDoc_STR("Return global and per-thread mmap VA Arena Cage statistics.")},
+    {"arena_reclaim", paal_rt_arena_reclaim, METH_NOARGS,
+     PyDoc_STR("Poll QSBR quarantine and release unused TLS arena slabs back to the OS via madvise.")},
 
     // Helpers & low-level testing (helpers.cc / rt.cc)
     {"get_helper_addrs", paal_rt_get_helper_addrs, METH_NOARGS,
@@ -1714,7 +1721,11 @@ paal_rt_exec(PyObject *module)
     state->code_memory_type = nullptr;
     state->raw_words_type = nullptr;
     state->profile_store_type = nullptr;
+    state->arena_type = nullptr;
+    state->arena_init_str = nullptr;
     state->next_active = nullptr;
+
+    paal_arena_init();
 
     state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
         module,
@@ -1755,6 +1766,24 @@ paal_rt_exec(PyObject *module)
         return -1;
     }
 
+    state->arena_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
+        module,
+        &paal_arena_spec,
+        nullptr
+    ));
+    if (state->arena_type == nullptr) {
+        return -1;
+    }
+
+    if (PyModule_AddObjectRef(module, "Arena", reinterpret_cast<PyObject *>(state->arena_type)) < 0) {
+        return -1;
+    }
+
+    state->arena_init_str = PyUnicode_InternFromString("__init__");
+    if (state->arena_init_str == nullptr) {
+        return -1;
+    }
+
     return 0;
 }
 
@@ -1777,6 +1806,8 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     Py_VISIT(state->code_memory_type);
     Py_VISIT(state->raw_words_type);
     Py_VISIT(state->profile_store_type);
+    Py_VISIT(state->arena_type);
+    Py_VISIT(state->arena_init_str);
     Py_VISIT(state->monitoring_disable);
     Py_VISIT(state->swap_pending);
 
@@ -1802,6 +1833,8 @@ paal_rt_clear(PyObject *module)
     Py_CLEAR(state->code_memory_type);
     Py_CLEAR(state->raw_words_type);
     Py_CLEAR(state->profile_store_type);
+    Py_CLEAR(state->arena_type);
+    Py_CLEAR(state->arena_init_str);
     Py_CLEAR(state->monitoring_disable);
     Py_CLEAR(state->swap_pending);
 

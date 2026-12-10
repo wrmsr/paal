@@ -479,7 +479,7 @@ class _Gvn:
             check(b is not s)
             for i in b.ins:
                 if not optab[i.op].pinned and self._gvndup(i, False) is i:
-                    util.add_ins(s.ins, i)
+                    util.add_ins(s.ins, i, fn.arena)
 
     def gvn(self, fn: Fn) -> None:
         """Requires rpo pred ssa use; recreates rpo preds; breaks pred use dom ssa (GCM fixes ssa)."""

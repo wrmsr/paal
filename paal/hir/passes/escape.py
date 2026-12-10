@@ -18,10 +18,12 @@ Escape analysis and scalar replacement pass (skipped for `graph.observed`):
    - Rejects any iterator that escapes to Phis/returns/calls/callees/Yield/Send or stays live beneath an exception
      handler with `handler.level > iter_depth`.
 """
+import array
 import sys
 import typing as ta
 
 from ... import _rt
+from ...cpy.layout import array_layout
 from ...utils import check
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
@@ -153,6 +155,7 @@ from .refcounts import op_kills_src
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 _LIST_REV_ITER_TYPE: type = type(reversed([]))
 _COMPACT_INT_LIMIT = 1 << 59
+_ARR = array_layout()
 
 _MEMBER_INT_BOUNDS: ta.Mapping[str, tuple[int, int]] = {
     'i8': (-128, 127),
@@ -551,7 +554,7 @@ class EscapeAnalysis(Pass):
                 return st2
 
             new_pend = tuple(sorted((*st2.pending, (idx, raw)), key=lambda p: p[0]))
-            return FrameState(st2.instr, st2.stack, new_pend, st2.live, st2.drops, st2.callee)
+            return graph.arena.alloc(FrameState, st2.instr, st2.stack, new_pend, st2.live, st2.drops, st2.callee)
 
         changed = False
         for b_sw in order:
@@ -1748,7 +1751,7 @@ class EscapeAnalysis(Pass):
             b_join, hot_idx, p_cold, join_phi, cut_idx = join_info
             cb_op = p_cold.ops[cut_idx]
             p_cold.ops = p_cold.ops[:cut_idx]
-            p_cold.term = Leave(state=check.not_none(cb_op.state))
+            p_cold.term = graph.arena.alloc(Leave, state=check.not_none(cb_op.state))
             b_join.preds = [b_def]
             for q in b_join.phis:
                 if q is not join_phi:
@@ -1759,7 +1762,7 @@ class EscapeAnalysis(Pass):
         for rb, jb, h_idx, cut_i in post_resumed_redirects:
             cb_r = rb.ops[cut_i]
             rb.ops = rb.ops[:cut_i]
-            rb.term = Leave(state=check.not_none(cb_r.state))
+            rb.term = graph.arena.alloc(Leave, state=check.not_none(cb_r.state))
             jb.preds = [jb.preds[h_idx]]
             for q in jb.phis:
                 val_repl[q] = q.incoming[h_idx]
@@ -1767,8 +1770,11 @@ class EscapeAnalysis(Pass):
 
         # Emit GuardClassVersion + GuardFunction + VirtualRecord at `(b_def, i_def)`.
         g_state = _replace_state_unboxed(cr.state, box_state_repl)
-        g_cls = ta.cast(Op, graph.add(GuardClassVersion(args=[cr.args[0]], version=ctor.version, state=g_state)))
-        g_fn = ta.cast(Op, graph.add(GuardFunction(
+        g_cls = ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardClassVersion, args=[cr.args[0]], version=ctor.version, state=g_state,
+        )))
+        g_fn = ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardFunction,
             func=init_fn,
             version=init_ver,
             code=init_fn.__code__,
@@ -1777,7 +1783,8 @@ class EscapeAnalysis(Pass):
             state=g_state,
             own=True,
         )))
-        vr = ta.cast(Op, graph.add(VirtualRecord(
+        vr = ta.cast(Op, graph.add(graph.arena.alloc(
+            VirtualRecord,
             ctor=ctor,
             owned_mask=owned_mask,
             type=cls,
@@ -1813,7 +1820,7 @@ class EscapeAnalysis(Pass):
                 if (b, j) in real_kills:
                     if store_local is None and stolen_list:
                         for sv in stolen_list:
-                            new_ops.append(ta.cast(Op, graph.add(Close(args=[sv]))))
+                            new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sv]))))
 
                     continue
 
@@ -1829,7 +1836,9 @@ class EscapeAnalysis(Pass):
                 if (gt := guard_types.get((b, j))) is not None:
                     if gt.version != ctor.version:
                         gcv = ta.cast(Op, graph.add(
-                            GuardClassVersion(args=[cr.args[0]], version=gt.version, state=gt.state)))
+                            graph.arena.alloc(
+                                GuardClassVersion, args=[cr.args[0]], version=gt.version, state=gt.state,
+                            )))
                         if in_post:
                             post_ops.add(gcv)
                         new_ops.append(gcv)
@@ -1837,7 +1846,7 @@ class EscapeAnalysis(Pass):
                     continue
 
                 if (cb_val := const_bools.get((b, j))) is not None:
-                    cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
+                    cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=cb_val)))
                     val_repl[op] = cb
                     new_ops.append(cb)
                     continue
@@ -1846,19 +1855,19 @@ class EscapeAnalysis(Pass):
                     kind_p, fv_p, _, _ = lf_plans[op]
                     if kind_p == 'box':
                         if fv_p.rep is Rep.FLOAT:
-                            rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxFloat, args=[fv_p])))
 
                         elif fv_p.rep is Rep.INT:
-                            rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[fv_p])))
 
                         else:
-                            rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxBool, args=[fv_p])))
 
                         val_repl[op] = rep_op
                         new_ops.append(rep_op)
 
                     elif kind_p == 'dup':
-                        rep_op = ta.cast(Op, graph.add(Dup(args=[fv_p])))
+                        rep_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[fv_p])))
                         val_repl[op] = rep_op
                         new_ops.append(rep_op)
 
@@ -1877,7 +1886,7 @@ class EscapeAnalysis(Pass):
                 )
                 if need_close_stolen:
                     for sv in stolen_list:
-                        new_ops.append(ta.cast(Op, graph.add(Close(args=[sv]))))
+                        new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sv]))))
 
             b.ops = new_ops
 
@@ -1921,7 +1930,7 @@ class EscapeAnalysis(Pass):
                 if op.state is not None:
                     st = op.state
                     if val_repl:
-                        st = st.replaced(val_repl)
+                        st = st.replaced(val_repl, graph.arena)
                     if lf_state_unbox:
                         st = _replace_state_unboxed(st, lf_state_unbox)
                     if op is not g_cls and op is not g_fn:
@@ -2304,8 +2313,11 @@ class EscapeAnalysis(Pass):
 
         # Commit: emit GuardClassVersion + GuardFunction + initial `VirtualRecord`, and SSA snapshot `VirtualRecord`
         # at each `StoreField`!
-        g_cls = ta.cast(Op, graph.add(GuardClassVersion(args=[cr.args[0]], version=ctor.version, state=cr.state)))
-        g_fn = ta.cast(Op, graph.add(GuardFunction(
+        g_cls = ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardClassVersion, args=[cr.args[0]], version=ctor.version, state=cr.state,
+        )))
+        g_fn = ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardFunction,
             func=init_fn,
             version=init_ver,
             code=init_fn.__code__,
@@ -2315,7 +2327,8 @@ class EscapeAnalysis(Pass):
             own=True,
         )))
         cur_vals = list(init_fields)
-        cur_vr = ta.cast(Op, graph.add(VirtualRecord(
+        cur_vr = ta.cast(Op, graph.add(graph.arena.alloc(
+            VirtualRecord,
             ctor=ctor,
             owned_mask=0,
             type=cls,
@@ -2350,9 +2363,10 @@ class EscapeAnalysis(Pass):
             if j in store_by_idx:
                 sf, arg_idx, new_fv = store_by_idx[j]
                 if sf.owned and not isinstance(sf.args[1], Const):
-                    new_ops.append(ta.cast(Op, graph.add(Close(args=[sf.args[1]]))))
+                    new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sf.args[1]]))))
                 cur_vals[arg_idx] = new_fv
-                cur_vr = ta.cast(Op, graph.add(VirtualRecord(
+                cur_vr = ta.cast(Op, graph.add(graph.arena.alloc(
+                    VirtualRecord,
                     ctor=ctor,
                     owned_mask=0,
                     type=cls,
@@ -2364,14 +2378,14 @@ class EscapeAnalysis(Pass):
             if (gt := guard_types.get(j)) is not None:
                 if gt.version != ctor.version:
                     gcv = ta.cast(Op, graph.add(
-                        GuardClassVersion(args=[cr.args[0]], version=gt.version, state=gt.state)))
+                        graph.arena.alloc(GuardClassVersion, args=[cr.args[0]], version=gt.version, state=gt.state)))
                     op_vr[gcv] = (cur_vr, in_post_st)
                     new_ops.append(gcv)
 
                 continue
 
             if (cb_val := const_bools.get(j)) is not None:
-                cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
+                cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=cb_val)))
                 val_repl[op] = cb
                 new_ops.append(cb)
                 continue
@@ -2380,19 +2394,19 @@ class EscapeAnalysis(Pass):
                 kind_p, fv_p = lf_plans[op]
                 if kind_p == 'box':
                     if fv_p.rep is Rep.FLOAT:
-                        rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+                        rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxFloat, args=[fv_p])))
 
                     elif fv_p.rep is Rep.INT:
-                        rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+                        rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[fv_p])))
 
                     else:
-                        rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+                        rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxBool, args=[fv_p])))
 
                     val_repl[op] = rep_op
                     new_ops.append(rep_op)
 
                 elif kind_p == 'dup':
-                    rep_op = ta.cast(Op, graph.add(Dup(args=[fv_p])))
+                    rep_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[fv_p])))
                     val_repl[op] = rep_op
                     new_ops.append(rep_op)
 
@@ -2420,13 +2434,14 @@ class EscapeAnalysis(Pass):
                 if mop.state is not None:
                     st = mop.state
                     if sf_old_vals and any(v in sf_old_vals for v in st.drops):
-                        st = FrameState(
+                        st = graph.arena.alloc(
+                            FrameState,
                             st.instr, st.stack, st.pending, st.live,
                             tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
                         )
 
                     if val_repl:
-                        st = st.replaced(val_repl)
+                        st = st.replaced(val_repl, graph.arena)
                     if lf_state_unbox:
                         st = _replace_state_unboxed(st, lf_state_unbox)
 
@@ -2459,7 +2474,7 @@ class EscapeAnalysis(Pass):
             i = 0
             while i < len(b_def.ops):
                 ai = b_def.ops[i]
-                if not isinstance(ai, AllocInstance):
+                if not isinstance(ai, AllocInstance) or ai.args:
                     i += 1
                     continue
 
@@ -2760,11 +2775,11 @@ class EscapeAnalysis(Pass):
                     if j in store_idxs:
                         sf = store_idxs[j]
                         if sf.owned and not isinstance(sf.args[1], Const):
-                            new_ops.append(ta.cast(Op, graph.add(Close(args=[sf.args[1]]))))
+                            new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sf.args[1]]))))
                         continue
 
                     if (cb_val := const_bools.get(j)) is not None:
-                        cb = ta.cast(Op, graph.add(ConstBool(value=cb_val)))
+                        cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=cb_val)))
                         val_repl[op] = cb
                         new_ops.append(cb)
                         continue
@@ -2773,13 +2788,13 @@ class EscapeAnalysis(Pass):
                         kind_p, fv_p = lf_plans[op]
                         if kind_p == 'box':
                             if fv_p.rep is Rep.FLOAT:
-                                rep_op = ta.cast(Op, graph.add(BoxFloat(args=[fv_p])))
+                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxFloat, args=[fv_p])))
 
                             elif fv_p.rep is Rep.INT:
-                                rep_op = ta.cast(Op, graph.add(BoxInt(args=[fv_p])))
+                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[fv_p])))
 
                             else:
-                                rep_op = ta.cast(Op, graph.add(BoxBool(args=[fv_p])))
+                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxBool, args=[fv_p])))
 
                             val_repl[op] = rep_op
                             new_ops.append(rep_op)
@@ -2804,13 +2819,14 @@ class EscapeAnalysis(Pass):
                         if mop.state is not None:
                             st = mop.state
                             if sf_old_vals and any(v in sf_old_vals for v in st.drops):
-                                st = FrameState(
+                                st = graph.arena.alloc(
+                                    FrameState,
                                     st.instr, st.stack, st.pending, st.live,
                                     tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
                                 )
 
                             if val_repl:
-                                st = st.replaced(val_repl)
+                                st = st.replaced(val_repl, graph.arena)
                             if lf_state_unbox:
                                 st = _replace_state_unboxed(st, lf_state_unbox)
                             mop.state = st
@@ -2932,7 +2948,9 @@ class EscapeAnalysis(Pass):
                                     break
 
                             if ok_mid:
-                                rev = ta.cast(Op, graph.add(ListReversePrefix(args=[lst, k_val], state=op.state)))
+                                rev = ta.cast(Op, graph.add(graph.arena.alloc(
+                                    ListReversePrefix, args=[lst, k_val], state=op.state,
+                                )))
                                 drop_idxs = {i, add_idx, store_idx, kill_idx}
                                 new_ops = [o for m, o in enumerate(b.ops) if m not in drop_idxs]
                                 # Insert `rev` at `i` (shifted: all dropped indices >= i).
@@ -3088,8 +3106,8 @@ class EscapeAnalysis(Pass):
         ):
             return False
 
-        vt_l = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_l.args))))
-        vt_r = ta.cast(Op, graph.add(VirtualTuple(args=list(bt_r.args))))
+        vt_l = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt_l.args))))
+        vt_r = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt_r.args))))
         stolen_l = [a for a, own in zip(bt_l.args, bt_l.owned) if own]
         stolen_r = [a for a, own in zip(bt_r.args, bt_r.owned) if own]
 
@@ -3102,7 +3120,8 @@ class EscapeAnalysis(Pass):
                 st = _replace_virtual_tuple_state(st, bt_r, vt_r, stolen_r)
             return st
 
-        new_cmp = ta.cast(Op, graph.add(TupleCompare(
+        new_cmp = ta.cast(Op, graph.add(graph.arena.alloc(
+            TupleCompare,
             op=cmp_op.op,
             left_n=n,
             right_n=n,
@@ -3131,29 +3150,29 @@ class EscapeAnalysis(Pass):
                     )
                     for m in range(len(all_stolen)):
                         new_span.append(ta.cast(Op, graph.add(
-                            Release(args=all_stolen[m:], at=k1.at, state=k1.state),
+                            graph.arena.alloc(Release, args=all_stolen[m:], at=k1.at, state=k1.state),
                         )))
                 continue
             if j == last_l:
                 kl = b.ops[j]
                 if isinstance(kl, Close):
                     for a in stolen_l:
-                        new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                        new_span.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
                 elif isinstance(kl, Release):
                     for m in range(len(stolen_l)):
                         new_span.append(ta.cast(Op, graph.add(
-                            Release(args=stolen_l[m:], at=kl.at, state=kl.state),
+                            graph.arena.alloc(Release, args=stolen_l[m:], at=kl.at, state=kl.state),
                         )))
                 continue
             if j == last_r:
                 kr = b.ops[j]
                 if isinstance(kr, Close):
                     for a in stolen_r:
-                        new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                        new_span.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
                 elif isinstance(kr, Release):
                     for m in range(len(stolen_r)):
                         new_span.append(ta.cast(Op, graph.add(
-                            Release(args=stolen_r[m:], at=kr.at, state=kr.state),
+                            graph.arena.alloc(Release, args=stolen_r[m:], at=kr.at, state=kr.state),
                         )))
                 continue
 
@@ -3286,7 +3305,7 @@ class EscapeAnalysis(Pass):
                 continue
             movable.add(k)
 
-        vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
+        vt = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt.args))))
         stolen = [a for a, own in zip(bt.args, bt.owned) if own]
         unmoved_stolen = [a for k, (a, own) in enumerate(zip(bt.args, bt.owned)) if own and k not in movable]
 
@@ -3297,19 +3316,19 @@ class EscapeAnalysis(Pass):
                 continue
             mid = b.ops[j]
             if isinstance(mid, Length) and mid.args[0] is bt:
-                ci = ta.cast(Op, graph.add(ConstInt(value=n)))
+                ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=n)))
                 new_span.append(ci)
                 repl[mid] = ci
                 continue
 
             if isinstance(mid, Truth) and mid.args[0] is bt:
-                cb = ta.cast(Op, graph.add(ConstBool(value=bool(n))))
+                cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=bool(n))))
                 new_span.append(cb)
                 repl[mid] = cb
                 continue
 
             if isinstance(mid, IsNone) and mid.args[0] is bt:
-                cb = ta.cast(Op, graph.add(ConstBool(value=False)))
+                cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=False)))
                 new_span.append(cb)
                 repl[mid] = cb
                 continue
@@ -3320,7 +3339,8 @@ class EscapeAnalysis(Pass):
                     _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
                     if mid.state is not None else None
                 )
-                t2 = ta.cast(Op, graph.add(Tuple2Eq(
+                t2 = ta.cast(Op, graph.add(graph.arena.alloc(
+                    Tuple2Eq,
                     args=[bt.args[0], bt.args[1], other],
                     negate=mid.negate,
                     state=tstate,
@@ -3338,7 +3358,8 @@ class EscapeAnalysis(Pass):
                     if mid.state is not None else None
                 )
                 if mid.args[0] is bt:
-                    tc = ta.cast(Op, graph.add(TupleCompare(
+                    tc = ta.cast(Op, graph.add(graph.arena.alloc(
+                        TupleCompare,
                         op=mid.op,
                         left_n=2,
                         right_n=0,
@@ -3346,7 +3367,8 @@ class EscapeAnalysis(Pass):
                         state=tstate,
                     )))
                 else:
-                    tc = ta.cast(Op, graph.add(TupleCompare(
+                    tc = ta.cast(Op, graph.add(graph.arena.alloc(
+                        TupleCompare,
                         op=mid.op,
                         left_n=0,
                         right_n=2,
@@ -3362,7 +3384,8 @@ class EscapeAnalysis(Pass):
                     _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
                     if mid.state is not None else None
                 )
-                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                    DictLookupTuple2,
                     mode='get',
                     frozen=mid.frozen,
                     k0_cls=bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None,
@@ -3379,7 +3402,8 @@ class EscapeAnalysis(Pass):
                     _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
                     if mid.state is not None else None
                 )
-                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                    DictLookupTuple2,
                     mode='item',
                     frozen=mid.frozen,
                     k0_cls=bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None,
@@ -3396,7 +3420,8 @@ class EscapeAnalysis(Pass):
                     _replace_virtual_tuple_state(mid.state, bt, vt, stolen)
                     if mid.state is not None else None
                 )
-                dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                    DictLookupTuple2,
                     mode='contains',
                     frozen=mid.kind is frozendict,
                     negate=mid.negate,
@@ -3415,7 +3440,7 @@ class EscapeAnalysis(Pass):
                     repl[mid] = bt.args[k]
                 else:
                     elem = bt.args[k]
-                    dup = ta.cast(Op, graph.add(Dup(args=[elem], type=elem.type)))
+                    dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[elem], type=elem.type)))
                     new_span.append(dup)
                     repl[mid] = dup
 
@@ -3429,12 +3454,12 @@ class EscapeAnalysis(Pass):
         if unmoved_stolen:
             if isinstance(kill, Close):
                 for a in unmoved_stolen:
-                    new_span.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                    new_span.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
 
             elif isinstance(kill, Release):
                 for m in range(len(unmoved_stolen)):
                     new_span.append(ta.cast(Op, graph.add(
-                        Release(args=unmoved_stolen[m:], at=kill.at, state=kill.state),
+                        graph.arena.alloc(Release, args=unmoved_stolen[m:], at=kill.at, state=kill.state),
                     )))
 
         b.ops[i_def:i_kill + 1] = new_span
@@ -3653,7 +3678,7 @@ class EscapeAnalysis(Pass):
             return False
 
         # All checks passed: replace `bt` with `VirtualTuple` and rewrite all lookups, kills, and cold FrameStates.
-        vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
+        vt = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt.args))))
         stolen = [a for a, own in zip(bt.args, bt.owned) if own]
         k0_cls = bt.args[0].type if bt.args[0].type in (str, int, bytes, bool, type(None)) else None
         k1_cls = bt.args[1].type if bt.args[1].type in (str, int, bytes, bool, type(None)) else None
@@ -3673,12 +3698,12 @@ class EscapeAnalysis(Pass):
                     if stolen:
                         if isinstance(op, Close):
                             for a in stolen:
-                                new_mid.append(ta.cast(Op, graph.add(Close(args=[a]))))
+                                new_mid.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
                         elif isinstance(op, Release):
                             rest = op.args[1:]
                             for m in range(len(stolen)):
                                 new_mid.append(ta.cast(Op, graph.add(
-                                    Release(args=[*stolen[m:], *rest], at=op.at, state=op.state),
+                                    graph.arena.alloc(Release, args=[*stolen[m:], *rest], at=op.at, state=op.state),
                                 )))
                     continue
 
@@ -3687,7 +3712,8 @@ class EscapeAnalysis(Pass):
                         _replace_virtual_tuple_state(op.state, bt, vt, stolen)
                         if op.state is not None else None
                     )
-                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                        DictLookupTuple2,
                         mode='get',
                         frozen=op.frozen,
                         k0_cls=k0_cls,
@@ -3704,7 +3730,8 @@ class EscapeAnalysis(Pass):
                         _replace_virtual_tuple_state(op.state, bt, vt, stolen)
                         if op.state is not None else None
                     )
-                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                        DictLookupTuple2,
                         mode='item',
                         frozen=op.frozen,
                         k0_cls=k0_cls,
@@ -3721,7 +3748,8 @@ class EscapeAnalysis(Pass):
                         _replace_virtual_tuple_state(op.state, bt, vt, stolen)
                         if op.state is not None else None
                     )
-                    dl = ta.cast(Op, graph.add(DictLookupTuple2(
+                    dl = ta.cast(Op, graph.add(graph.arena.alloc(
+                        DictLookupTuple2,
                         mode='contains',
                         frozen=op.kind is frozendict,
                         negate=op.negate,
@@ -3935,11 +3963,11 @@ class EscapeAnalysis(Pass):
             return False
 
         if hot_releases_with_bt:
-            vt = ta.cast(Op, graph.add(VirtualTuple(args=list(bt.args))))
+            vt = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTuple, args=list(bt.args))))
             p_hot.ops[i_bt] = vt
             for rel in hot_releases_with_bt:
                 if rel.state is not None:
-                    rel.state = rel.state.replaced({bt: vt})
+                    rel.state = rel.state.replaced({bt: vt}, graph.arena)
                 if stolen:
                     rel.args = [*rel.args, *stolen]
         else:
@@ -3952,33 +3980,36 @@ class EscapeAnalysis(Pass):
             if k in movable:
                 hot_vals[ti] = a
             else:
-                dup = ta.cast(Op, graph.add(Dup(args=[a], type=a.type)))
+                dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[a], type=a.type)))
                 p_hot.ops.append(dup)
                 hot_vals[ti] = dup
 
         # 2. Sink unpack onto `p_cold` before `jump b`.
         cold_repl: dict[Value, Value] = {phi: v_other}
         if gt_op is not None and gt_state is not None:
-            p_cold.ops.append(ta.cast(Op, graph.add(GuardType(
-                args=[v_other], cls=tuple, version=gt_op.version, state=gt_state.replaced(cold_repl),
+            p_cold.ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+                GuardType,
+                args=[v_other], cls=tuple, version=gt_op.version, state=gt_state.replaced(cold_repl, graph.arena),
             ))))
-        p_cold.ops.append(ta.cast(Op, graph.add(GuardTupleLen(
-            args=[v_other], size=n, state=gtl_state.replaced(cold_repl),
+        p_cold.ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardTupleLen,
+            args=[v_other], size=n, state=gtl_state.replaced(cold_repl, graph.arena),
         ))))
         cold_vals: dict[TupleItem, Value] = {}
         for ti in ti_ops:
-            cti = ta.cast(Op, graph.add(TupleItem(args=[v_other], index=ti.index, type=ti.type)))
+            cti = ta.cast(Op, graph.add(graph.arena.alloc(TupleItem, args=[v_other], index=ti.index, type=ti.type)))
             p_cold.ops.append(cti)
             cold_vals[ti] = cti
 
         if isinstance(kill_op, Close):
-            p_cold.ops.append(ta.cast(Op, graph.add(Close(args=[v_other]))))
+            p_cold.ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[v_other]))))
 
         elif isinstance(kill_op, Release):
-            p_cold.ops.append(ta.cast(Op, graph.add(Release(
+            p_cold.ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+                Release,
                 args=[v_other],
                 at=kill_op.at,
-                state=kill_op.state.replaced(cold_repl) if kill_op.state is not None else None,
+                state=kill_op.state.replaced(cold_repl, graph.arena) if kill_op.state is not None else None,
             ))))
 
         # 3. Replace `phi` + sunk ops in `b` with per-element Phis.
@@ -3988,7 +4019,9 @@ class EscapeAnalysis(Pass):
             hv = hot_vals[ti]
             cv = cold_vals[ti]
             inc_pair = [hv, cv] if hot_idx == 0 else [cv, hv]
-            new_phi = ta.cast(Phi, graph.add(Phi(incoming=inc_pair, rep=Rep.REF, type=ti.type or hv.type)))
+            new_phi = ta.cast(Phi, graph.add(graph.arena.alloc(
+                Phi, incoming=inc_pair, rep=Rep.REF, type=ti.type or hv.type,
+            )))
             b.phis.append(new_phi)
             repl[ti] = new_phi
 
@@ -4005,7 +4038,7 @@ class EscapeAnalysis(Pass):
             (b, op)
             for b in order
             for op in b.ops
-            if isinstance(op, GetIter) and op.kind in (tuple, list, bytes)
+            if isinstance(op, GetIter) and op.kind in (tuple, list, bytes, array.array)
         ]
         if not cands:
             return False
@@ -4041,7 +4074,7 @@ class EscapeAnalysis(Pass):
                 steal_idx = k_st
 
         # Validate every single use of `gi` across the entire reachable graph.
-        has_for_iter = False
+        for_iters: list[ForIter] = []
         arg_kill_ops: list[Op] = []
         state_holders: list[Op | ForIter | Leave | Raise] = []
 
@@ -4143,25 +4176,70 @@ class EscapeAnalysis(Pass):
                     if _has_deeper_handler(d, instrs):
                         return False
                     if isinstance(term, ForIter) and d == len(st.stack) - 2 and isinstance(st.stack[-1].value, Null):
-                        has_for_iter = True
+                        for_iters.append(term)
 
                 state_holders.append(term)
             else:
                 return False
 
-        if not has_for_iter:
+        if not for_iters:
             return False
+
+        array_body_loads: list[tuple[Block, LoadStack]] = []
+        if gi.kind is array.array:
+            if not (_ARR.valid and _ARR.sizeof_c_int == 4 and _ARR.sizeof_c_long_long == 8):
+                return False
+            item_vals: set[Value] = set()
+            item_locals: set[int] = set()
+            for fi in for_iters:
+                body = fi.body
+                if len(body.preds) != 1 or body.phis or not body.ops:
+                    return False
+                item_op = body.ops[0]
+                if not isinstance(item_op, LoadStack) or item_op.depth != len(fi.state.stack):
+                    return False
+                array_body_loads.append((body, item_op))
+                item_vals.add(item_op)
+                if (
+                        len(body.ops) >= 2 and
+                        isinstance(body.ops[1], (StoreLocal, SwapLocal)) and
+                        body.ops[1].args[0] is item_op
+                ):
+                    item_locals.add(body.ops[1].index)
+
+            # Expand to Dup / LoadLocal aliases of the yielded element and require int (not float) consumption.
+            for b in order:
+                for op in b.ops:
+                    if isinstance(op, Dup) and op.args[0] in item_vals:
+                        item_vals.add(op)
+                    elif isinstance(op, LoadLocal) and op.index in item_locals:
+                        item_vals.add(op)
+            has_unbox_int = False
+            for b in order:
+                for op in b.ops:
+                    if isinstance(op, (UnboxFloat, UnboxNumber)) and op.args[0] in item_vals:
+                        return False
+                    if isinstance(op, UnboxInt) and op.args[0] in item_vals:
+                        has_unbox_int = True
+            if not has_unbox_int:
+                return False
+
+        unboxed_int = gi.kind is array.array
 
         # Commit rewrite:
         # 1. Obtain owned `seq_own` (stealing from `steal_next` if present, else emitting `Dup(seq)`).
         if steal_next is not None:
             seq_own = seq
             del def_block.ops[steal_idx]
-            vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=gi.kind, args=[seq_own])))
+            vsi = ta.cast(Op, graph.add(graph.arena.alloc(
+                VirtualSeqIter, kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+            )))
             def_block.ops[i_def] = vsi
         else:
-            seq_own = ta.cast(Op, graph.add(Dup(args=[seq], type=gi.kind)))
-            vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=gi.kind, args=[seq_own])))
+            seq_own = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=gi.kind)))
+            vsi = ta.cast(Op, graph.add(graph.arena.alloc(
+                VirtualSeqIter, kind=gi.kind, unboxed_int=unboxed_int, args=[seq_own],
+            )))
             def_block.ops[i_def:i_def + 1] = [seq_own, vsi]
 
         # 2. Rewrite `Release(gi, ...)` / `Close(gi)` args -> `seq_own`.
@@ -4172,7 +4250,17 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vsi}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
+
+        # 4. For unboxed integer `array.array` iteration, hand the yielded int through `RangeIdx -> BoxInt`.
+        if array_body_loads:
+            repl_items: dict[Value, Value] = {}
+            for body, item_op in array_body_loads:
+                ridx = ta.cast(Op, graph.add(graph.arena.alloc(RangeIdx)))
+                rbox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[ridx])))
+                body.ops[0:1] = [ridx, rbox]
+                repl_items[item_op] = rbox
+            graph.replace(repl_items)
 
         return True
 
@@ -4499,14 +4587,15 @@ class EscapeAnalysis(Pass):
                 continue
 
             # Commit!
-            dup = ta.cast(Op, graph.add(Dup(args=[sl.args[0]], type=vsi.kind)))
+            dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[sl.args[0]], type=vsi.kind)))
             if isinstance(sl, Leaf):
                 st_i, sp_i, nm_t = check.not_none(tuple_bounds)
-                c_start = ta.cast(Op, graph.add(ConstInt(value=st_i)))
-                c_stop = ta.cast(Op, graph.add(ConstInt(value=sp_i)))
+                c_start = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=st_i)))
+                c_stop = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=sp_i)))
                 rep_ops: list[Op] = []
                 if need_seq_gt:
-                    rep_ops.append(ta.cast(Op, graph.add(GuardType(
+                    rep_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+                        GuardType,
                         cls=tuple,
                         version=check.not_none(gt_sl).version,
                         args=[sl.args[0]],
@@ -4539,7 +4628,7 @@ class EscapeAnalysis(Pass):
             for rb, jb, _ in resumed_redirs:
                 cb = rb.ops[1]
                 rb.ops = rb.ops[:1]
-                rb.term = Leave(state=check.not_none(cb.state))
+                rb.term = graph.arena.alloc(Leave, state=check.not_none(cb.state))
                 by_jb.setdefault(jb, []).append(rb)
 
             for jb, rbs in by_jb.items():
@@ -4910,16 +4999,16 @@ class EscapeAnalysis(Pass):
         cls = seq.type if seq.type in (list, tuple) else None
         insert_ops: list[Op] = []
         if cls is None:
-            insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
+            insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(GuardListOrTuple, args=[seq], state=st_call))))
 
         if seq_ent.owned:
             seq_own: Value = seq
         else:
-            dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
+            dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=cls)))
             seq_own = dup_op
             insert_ops.append(dup_op)
 
-        vei = ta.cast(Op, graph.add(VirtualEnumIter(kind=cls, args=[seq_own])))
+        vei = ta.cast(Op, graph.add(graph.arena.alloc(VirtualEnumIter, kind=cls, args=[seq_own])))
         insert_ops.append(vei)
 
         end_del = i_def + 1 + len(skip_ops)
@@ -4931,13 +5020,13 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {call_op: vei}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         repl_items: dict[Value, Value] = {}
         for body, pair_op, to_del, ti0, ti1 in body_plans:
             pair_op.type = None
-            eidx = ta.cast(Op, graph.add(EnumIdx()))
-            ebox = ta.cast(Op, graph.add(BoxInt(args=[eidx])))
+            eidx = ta.cast(Op, graph.add(graph.arena.alloc(EnumIdx)))
+            ebox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[eidx])))
             new_body_ops: list[Op] = [pair_op, eidx, ebox]
             for op in body.ops[1:]:
                 if op not in to_del:
@@ -5042,13 +5131,13 @@ class EscapeAnalysis(Pass):
             s_own: Value = s_val
             end_del = k_st + 1
         else:
-            dup_op = ta.cast(Op, graph.add(Dup(args=[s_val], type=frozenset if frozen else set)))
+            dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[s_val], type=frozenset if frozen else set)))
             s_own = dup_op
             insert_ops.append(dup_op)
             end_del = i_def + 1
             null_op = None
 
-        vsi = ta.cast(Op, graph.add(VirtualSetIter(frozen=frozen, args=[s_own])))
+        vsi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualSetIter, frozen=frozen, args=[s_own])))
         insert_ops.append(vsi)
         if null_op is not None:
             insert_ops.append(null_op)
@@ -5058,7 +5147,7 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vsi}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         return True
 
@@ -5202,13 +5291,13 @@ class EscapeAnalysis(Pass):
             d_own: Value = d_val
             end_del = k_st + 1
         else:
-            dup_op = ta.cast(Op, graph.add(Dup(args=[d_val], type=frozendict if frozen else dict)))
+            dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[d_val], type=frozendict if frozen else dict)))
             d_own = dup_op
             insert_ops.append(dup_op)
             end_del = i_def + 1
             null_op = None
 
-        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=0, frozen=frozen, args=[d_own])))
+        vdi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualDictIter, mode=0, frozen=frozen, args=[d_own])))
         insert_ops.append(vdi)
         if null_op is not None:
             insert_ops.append(null_op)
@@ -5218,7 +5307,7 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vdi}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         return True
 
@@ -5347,8 +5436,8 @@ class EscapeAnalysis(Pass):
                 body_plans.append((body, pair_op, to_del, ti0, ti1))
 
         # Commit rewrite:
-        d_own = ta.cast(Op, graph.add(Dup(args=[d_val], type=frozendict if frozen else dict)))
-        vdi = ta.cast(Op, graph.add(VirtualDictIter(mode=mode, frozen=frozen, args=[d_own])))
+        d_own = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[d_val], type=frozendict if frozen else dict)))
+        vdi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualDictIter, mode=mode, frozen=frozen, args=[d_own])))
         new_def_ops: list[Op] = []
         for op in def_block.ops:
             if op is call_op:
@@ -5365,13 +5454,13 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vdi}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         if mode == 2:
             repl_items: dict[Value, Value] = {}
             for body, pair_op, to_del, ti0, ti1 in body_plans:
                 pair_op.type = None
-                dval = ta.cast(Op, graph.add(DictIterVal()))
+                dval = ta.cast(Op, graph.add(graph.arena.alloc(DictIterVal)))
                 new_body_ops: list[Op] = [pair_op, dval]
                 for op in body.ops[1:]:
                     if op not in to_del:
@@ -5582,10 +5671,10 @@ class EscapeAnalysis(Pass):
             return False
         kill_locs, state_holders, body_loads = validated
 
-        c_start = ta.cast(Op, graph.add(ConstInt(value=r.start)))
-        c_stop = ta.cast(Op, graph.add(ConstInt(value=r.stop)))
-        c_step = ta.cast(Op, graph.add(ConstInt(value=r.step)))
-        vri = ta.cast(Op, graph.add(VirtualRangeIter(args=[c_start, c_stop, c_step], state=None)))
+        c_start = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.start)))
+        c_stop = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.stop)))
+        c_step = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=r.step)))
+        vri = ta.cast(Op, graph.add(graph.arena.alloc(VirtualRangeIter, args=[c_start, c_stop, c_step], state=None)))
         def_block.ops[i_gi:i_gi + 1] = [c_start, c_stop, c_step, vri]
 
         kills_by_block: dict[Block, set[Op]] = {}
@@ -5597,12 +5686,12 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vri}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         repl_items: dict[Value, Value] = {}
         for body, item_op in body_loads:
-            ridx = ta.cast(Op, graph.add(RangeIdx()))
-            rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
+            ridx = ta.cast(Op, graph.add(graph.arena.alloc(RangeIdx)))
+            rbox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[ridx])))
             body.ops[0:1] = [ridx, rbox]
             repl_items[item_op] = rbox
 
@@ -5672,11 +5761,11 @@ class EscapeAnalysis(Pass):
 
         def _unbox_arg(v: Value) -> Value:
             if isinstance(v, Const) and type(v.obj) is int and -_COMPACT_INT_LIMIT < v.obj < _COMPACT_INT_LIMIT:
-                ci = ta.cast(Op, graph.add(ConstInt(value=v.obj)))
+                ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=v.obj)))
                 insert_ops.append(ci)
                 return ci
 
-            u = ta.cast(Op, graph.add(UnboxInt(args=[v], state=st_call)))
+            u = ta.cast(Op, graph.add(graph.arena.alloc(UnboxInt, args=[v], state=st_call)))
             insert_ops.append(u)
             return u
 
@@ -5685,18 +5774,18 @@ class EscapeAnalysis(Pass):
         stop_v: Value
         step_v: Value
         if nargs == 1:
-            c0 = ta.cast(Op, graph.add(ConstInt(value=0)))
+            c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
             insert_ops.append(c0)
             start_v = c0
             stop_v = _unbox_arg(raw_args[0])
-            c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
+            c1 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=1)))
             insert_ops.append(c1)
             step_v = c1
 
         elif nargs == 2:
             start_v = _unbox_arg(raw_args[0])
             stop_v = _unbox_arg(raw_args[1])
-            c1 = ta.cast(Op, graph.add(ConstInt(value=1)))
+            c1 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=1)))
             insert_ops.append(c1)
             step_v = c1
 
@@ -5706,7 +5795,8 @@ class EscapeAnalysis(Pass):
             step_v = _unbox_arg(raw_args[2])
 
         const_nonzero_step = isinstance(step_v, ConstInt) and step_v.value != 0
-        vri = ta.cast(Op, graph.add(VirtualRangeIter(
+        vri = ta.cast(Op, graph.add(graph.arena.alloc(
+            VirtualRangeIter,
             args=[start_v, stop_v, step_v],
             state=None if const_nonzero_step else st_call,
         )))
@@ -5715,7 +5805,7 @@ class EscapeAnalysis(Pass):
             insert_ops.append(null_op)
         for ent in arg_ents:
             if ent.owned and not (isinstance(ent.value, Const) and _is_immortal(ent.value.obj)):
-                insert_ops.append(ta.cast(Op, graph.add(Close(args=[ent.value]))))
+                insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[ent.value]))))
 
         def_block.ops[i_def:end_del] = insert_ops
 
@@ -5729,12 +5819,12 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {gi: vri}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         repl_items: dict[Value, Value] = {}
         for body, item_op in body_loads:
-            ridx = ta.cast(Op, graph.add(RangeIdx()))
-            rbox = ta.cast(Op, graph.add(BoxInt(args=[ridx])))
+            ridx = ta.cast(Op, graph.add(graph.arena.alloc(RangeIdx)))
+            rbox = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[ridx])))
             body.ops[0:1] = [ridx, rbox]
             repl_items[item_op] = rbox
 
@@ -5938,16 +6028,16 @@ class EscapeAnalysis(Pass):
         cls = seq.type if seq.type in (list, tuple) else None
         insert_ops: list[Op] = []
         if cls is None:
-            insert_ops.append(ta.cast(Op, graph.add(GuardListOrTuple(args=[seq], state=st_call))))
+            insert_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(GuardListOrTuple, args=[seq], state=st_call))))
 
         if seq_ent.owned:
             seq_own: Value = seq
         else:
-            dup_op = ta.cast(Op, graph.add(Dup(args=[seq], type=cls)))
+            dup_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[seq], type=cls)))
             seq_own = dup_op
             insert_ops.append(dup_op)
 
-        vsi = ta.cast(Op, graph.add(VirtualSeqIter(kind=cls, reverse=True, args=[seq_own])))
+        vsi = ta.cast(Op, graph.add(graph.arena.alloc(VirtualSeqIter, kind=cls, reverse=True, args=[seq_own])))
         insert_ops.append(vsi)
 
         end_del = i_def + 1 + len(skip_ops)
@@ -5959,7 +6049,7 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {iter_val: vsi}
         for holder in state_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         return True
 
@@ -6078,11 +6168,11 @@ class EscapeAnalysis(Pass):
             if own:
                 elems.append(a)
             else:
-                dup = ta.cast(Op, graph.add(Dup(args=[a], type=a.type)))
+                dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[a], type=a.type)))
                 dups.append(dup)
                 elems.append(dup)
 
-        vti = ta.cast(Op, graph.add(VirtualTupleIter(reverse=vsi.reverse, args=elems)))
+        vti = ta.cast(Op, graph.add(graph.arena.alloc(VirtualTupleIter, reverse=vsi.reverse, args=elems)))
         # Replace `vsi` with `[...dups, vti]` and remove `bt` (i_vsi > i_bt).
         def_block.ops[i_vsi:i_vsi + 1] = [*dups, vti]
         del def_block.ops[i_bt]
@@ -6101,7 +6191,7 @@ class EscapeAnalysis(Pass):
 
                 if isinstance(op, Close):
                     for e in elems:
-                        new_ops.append(ta.cast(Op, graph.add(Close(args=[e]))))
+                        new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[e]))))
 
                 elif isinstance(op, Release):
                     if op.args[0] is bt:
@@ -6114,7 +6204,7 @@ class EscapeAnalysis(Pass):
 
                         for m in range(len(elems)):
                             new_ops.append(ta.cast(Op, graph.add(
-                                Release(args=[*elems[m:], *tail], at=op.at, state=op.state),
+                                graph.arena.alloc(Release, args=[*elems[m:], *tail], at=op.at, state=op.state),
                             )))
                     else:
                         new_args: list[Value] = []
@@ -6132,7 +6222,7 @@ class EscapeAnalysis(Pass):
         repl_state: dict[Value, Value] = {vsi: vti}
         for holder in vsi_holders:
             if holder.state is not None:
-                holder.state = holder.state.replaced(repl_state)
+                holder.state = holder.state.replaced(repl_state, graph.arena)
 
         return True
 
@@ -6275,7 +6365,7 @@ class EscapeAnalysis(Pass):
 
         # Any operands that `bt` owned (stole) must now be explicitly closed since `src` replaces `bt`.
         extra_closes = [
-            ta.cast(Op, graph.add(Close(args=[a])))
+            ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a])))
             for a, own in zip(bt.args, bt.owned)
             if own
         ]
@@ -6374,7 +6464,8 @@ class EscapeAnalysis(Pass):
             ):
                 return False
 
-        fused = ta.cast(Op, graph.add(CallMapCtor(
+        fused = ta.cast(Op, graph.add(graph.arena.alloc(
+            CallMapCtor,
             args=[ctor_e.value, fn_e.value, seq_e.value],
             owned=(ctor_e.owned, fn_e.owned, seq_e.owned),
             instr=ctor_op.instr,
@@ -6699,7 +6790,7 @@ class EscapeAnalysis(Pass):
         sp_kinds = tuple(pk for pk, _ in parts)
         sp_args = [v for _, vs in parts for v in vs]
         sp_state = EscapeAnalysis._rewound_state(bl_state, live_inner_owned)
-        sp = ta.cast(Op, graph.add(TupleSplice(kinds=sp_kinds, args=sp_args, state=sp_state)))
+        sp = ta.cast(Op, graph.add(graph.arena.alloc(TupleSplice, kinds=sp_kinds, args=sp_args, state=sp_state)))
 
         kept_ops: list[Op] = []
         for ko, snap in kept_plan:
@@ -6709,14 +6800,15 @@ class EscapeAnalysis(Pass):
 
         after_ops: list[Op] = []
         for a in (*stolen_bl_items, *defer_close):
-            after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
+            after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
         if defer_release:
             pr = check.not_none(post_rel_op)
-            after_ops.append(ta.cast(Op, graph.add(Release(
+            after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+                Release,
                 args=list(defer_release),
                 at=pr.at,
                 quiet=True,
-                state=check.not_none(pr.state).replaced({ltt: sp}),
+                state=check.not_none(pr.state).replaced({ltt: sp}, graph.arena),
             ))))
 
         # Update post-j releases of `bl` before slicing `b.ops[i:j + 1]`.
@@ -6882,7 +6974,7 @@ class EscapeAnalysis(Pass):
         sp_kinds = tuple(pk for pk, _ in parts)
         sp_args = [v for _, vs in parts for v in vs]
         sp_state = EscapeAnalysis._rewound_state(first_state, live_inner_owned)
-        sp = ta.cast(Op, graph.add(TupleSplice(kinds=sp_kinds, args=sp_args, state=sp_state)))
+        sp = ta.cast(Op, graph.add(graph.arena.alloc(TupleSplice, kinds=sp_kinds, args=sp_args, state=sp_state)))
 
         kept_ops: list[Op] = []
         for ko, snap in kept_plan:
@@ -6892,14 +6984,15 @@ class EscapeAnalysis(Pass):
 
         after_ops: list[Op] = []
         for a in defer_close:
-            after_ops.append(ta.cast(Op, graph.add(Close(args=[a]))))
+            after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[a]))))
         if defer_release:
             pr = check.not_none(post_rel_op)
-            after_ops.append(ta.cast(Op, graph.add(Release(
+            after_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(
+                Release,
                 args=list(defer_release),
                 at=pr.at,
                 quiet=True,
-                state=check.not_none(pr.state).replaced({tc: sp}),
+                state=check.not_none(pr.state).replaced({tc: sp}, graph.arena),
             ))))
 
         kill_post_idxs: set[int] = set()
@@ -7082,12 +7175,14 @@ class EscapeAnalysis(Pass):
 
                 fused: Op
                 if op.op == 'sub':
-                    fused = ta.cast(Op, graph.add(SetIorSub(
+                    fused = ta.cast(Op, graph.add(graph.arena.alloc(
+                        SetIorSub,
                         args=[consumer.args[0], op.args[0], op.args[1]],
                         state=op.state,
                     )))
                 else:
-                    fused = ta.cast(Op, graph.add(SetAndLen(
+                    fused = ta.cast(Op, graph.add(graph.arena.alloc(
+                        SetAndLen,
                         args=[op.args[0], op.args[1]],
                         state=op.state,
                     )))
@@ -7097,7 +7192,8 @@ class EscapeAnalysis(Pass):
                     if isinstance(mop, Release) and any(a is op for a in mop.args[1:]):
                         mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not op)]
                     if mop.state is not None and any(v is op for v in mop.state.drops):
-                        mop.state = FrameState(
+                        mop.state = graph.arena.alloc(
+                            FrameState,
                             mop.state.instr,
                             mop.state.stack,
                             mop.state.pending,

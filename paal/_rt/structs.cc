@@ -5,6 +5,8 @@
 
 #include "structs.hh"
 
+#include "arena.hh"
+
 #include "internal/pycore_object.h"  // _Py_DECREF_TYPE
 
 #include <climits>
@@ -19,11 +21,15 @@ namespace {
 static constexpr uint32_t kPaalStructMetaMagic = 0x50414153u;  // "PAAS"
 static const char kPaalStructMetaCapName[] = "paal._rt.struct_meta";
 
+static constexpr uint8_t kMetaNoGc = 1u << 0;
+static constexpr uint8_t kMetaPod = 1u << 1;
+static constexpr uint8_t kMetaArena = 1u << 2;
+
 struct PaalStructMeta {
     uint32_t magic;
     uint16_t n_obj;
-    uint8_t is_nogc;
-    uint8_t is_pod;
+    uint8_t flags;
+    uint8_t _pad;
     uint16_t obj_offsets[1];
 };
 
@@ -182,7 +188,11 @@ paal_struct_dealloc_slow(PyObject *self)
             paal_struct_clear_slots_slow(self, base);
         }
     }
-    tp->tp_free(self);
+    if (paal_arena_in_cage(self)) {
+        paal_arena_obj_dealloc_finish(self);
+    } else {
+        tp->tp_free(self);
+    }
     _Py_DECREF_TYPE(tp);
 }
 
@@ -196,11 +206,19 @@ paal_struct_dealloc_pod(PyObject *self)
                 return;
             }
         }
-        PyObject_Free(self);
+        if (paal_arena_in_cage(self)) {
+            paal_arena_obj_dealloc_finish(self);
+        } else {
+            PyObject_Free(self);
+        }
         _Py_DECREF_TYPE(tp);
         return;
     }
-    tp->tp_free(self);
+    if (paal_arena_in_cage(self)) {
+        paal_arena_obj_dealloc_finish(self);
+    } else {
+        tp->tp_free(self);
+    }
     _Py_DECREF_TYPE(tp);
 }
 
@@ -232,7 +250,11 @@ paal_struct_dealloc_nogc(PyObject *self)
         } else {
             paal_struct_clear_slots_slow(self, tp);
         }
-        PyObject_Free(self);
+        if (paal_arena_in_cage(self)) {
+            paal_arena_obj_dealloc_finish(self);
+        } else {
+            PyObject_Free(self);
+        }
         _Py_DECREF_TYPE(tp);
         return;
     }
@@ -409,6 +431,40 @@ paal_rt_is_pod_struct_type(PyObject *module, PyObject *arg)
 }
 
 
+bool
+paal_struct_is_arena_type(PyTypeObject *tp)
+{
+    if (tp == nullptr || (tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0) {
+        return false;
+    }
+    if (PyType_IS_GC(tp) || tp->tp_itemsize != 0) {
+        return false;
+    }
+    if (tp->tp_new != PyBaseObject_Type.tp_new || tp->tp_alloc != PyType_GenericAlloc) {
+        return false;
+    }
+    if (tp->tp_dealloc != paal_struct_dealloc_pod && tp->tp_dealloc != paal_struct_dealloc_nogc) {
+        return false;
+    }
+    const PaalStructMeta *meta = get_struct_meta(tp);
+    return meta != nullptr && (meta->flags & (kMetaNoGc | kMetaArena)) == (kMetaNoGc | kMetaArena);
+}
+
+
+PyObject *
+paal_rt_is_arena_struct_type(PyObject *module, PyObject *arg)
+{
+    (void)module;
+    if (!PyType_Check(arg)) {
+        Py_RETURN_FALSE;
+    }
+    if (paal_struct_is_arena_type(reinterpret_cast<PyTypeObject *>(arg))) {
+        Py_RETURN_TRUE;
+    }
+    Py_RETURN_FALSE;
+}
+
+
 PyObject *
 paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -419,6 +475,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("members"),
         const_cast<char *>("no_gc"),
         const_cast<char *>("weakref"),
+        const_cast<char *>("arena"),
         nullptr,
     };
     const char *name = nullptr;
@@ -427,17 +484,23 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     PyObject *members_obj = nullptr;
     int no_gc = 0;
     int weakref = 0;
+    int arena = 0;
     if (!PyArg_ParseTupleAndKeywords(
             args,
             kwargs,
-            "sOOO|pp:make_struct_type",
+            "sOOO|ppp:make_struct_type",
             kwlist,
             &name,
             &bases_obj,
             &meta_obj,
             &members_obj,
             &no_gc,
-            &weakref)) {
+            &weakref,
+            &arena)) {
+        return nullptr;
+    }
+    if (arena && !no_gc) {
+        PyErr_SetString(PyExc_TypeError, "arena=True requires no_gc=True");
         return nullptr;
     }
 
@@ -591,8 +654,18 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         }
         smeta->magic = kPaalStructMetaMagic;
         smeta->n_obj = static_cast<uint16_t>(n_obj);
-        smeta->is_nogc = no_gc ? 1 : 0;
-        smeta->is_pod = (no_gc && n_obj == 0 && !has_weakref) ? 1 : 0;
+        uint8_t mflags = 0;
+        if (no_gc) {
+            mflags |= kMetaNoGc;
+            if (n_obj == 0 && !has_weakref) {
+                mflags |= kMetaPod;
+            }
+            if (arena) {
+                mflags |= kMetaArena;
+            }
+        }
+        smeta->flags = mflags;
+        smeta->_pad = 0;
         if (n_obj == 0) {
             smeta->obj_offsets[0] = 0;
         } else {

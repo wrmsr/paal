@@ -519,13 +519,17 @@ def generate(
         # straight-line `.text` bloat and L1i pressure.
         inline_rc = inline_refcounts_for(ir, tier.speculates)
         mir = legalize(ir, helpers, inline_refcounts=inline_rc)
-        if comments:
-            mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
-        ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
-        generic = sum(1 for op in ops if isinstance(op, Generic))
-        if abort_cb is not None:
-            abort_cb()
-        normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
+        try:
+            if comments:
+                mir.meta['symbols'] = {addr: name for name, addr in helpers.items()}
+            ops = [op for b in graph.reachable() for op in b.ops if op.rep is not None or isinstance(op, Generic)]
+            generic = sum(1 for op in ops if isinstance(op, Generic))
+            if abort_cb is not None:
+                abort_cb()
+            normal_machine = assemble(mir, tgt.arch, fast=not tier.speculates, check_abort=abort_cb)
+        finally:
+            mir.dispose()
+            ir.dispose()
         fl_machine: bytes | None = None
         fl_keep: ta.Any = ()
         coro_start = None
@@ -580,6 +584,9 @@ def generate(
                         fl_machine = assemble(fl_mir, tgt.arch, check_abort=abort_cb)
                     except QbeDieError:
                         fl_machine = None
+                    finally:
+                        fl_mir.dispose()
+                        fl_ir.dispose()
                     if fl_machine is not None:
                         fl_parts = [x for x in (fl_cells, fl_words, fl_deps) if x is not None]
                         fl_keep = tuple(fl_parts) if len(fl_parts) > 1 else (fl_parts[0] if fl_parts else ())
@@ -694,6 +701,39 @@ def warm_compiler(
             _WARMED_STUBS = True
 
 
+@dc.dataclass(frozen=True, slots=True)
+class CompileReport:
+    """
+    Read-only snapshot of an actual HIR compilation (populated only when an explicit `on_compile` instrumentation
+    hook is registered; zero overhead otherwise).
+    """
+
+    qualname: str
+    tier: str
+    kind: str
+    code_bytes: int
+    frameless: bool
+    leaves: int
+    generic: int
+    op_counts: tuple[tuple[str, int], ...]
+    unchecked_int_ops: tuple[tuple[str, int], ...]
+    graph_text: str
+
+    def count(self, op_name: str) -> int:
+        for k, v in self.op_counts:
+            if k == op_name:
+                return v
+        return 0
+
+    def unchecked_count(self, int_op: str | None = None) -> int:
+        if int_op is None:
+            return sum(v for _, v in self.unchecked_int_ops)
+        for k, v in self.unchecked_int_ops:
+            if k == int_op:
+                return v
+        return 0
+
+
 def compile_code(
         code: types.CodeType,
         made: Inputs,
@@ -702,6 +742,7 @@ def compile_code(
         force: Forcing | None = None,
         direct_entries: bool = False,
         check_stop: ta.Callable[[], bool] | None = None,
+        report_out: list[CompileReport] | None = None,
 ) -> CompiledCode:
     """`generate` for the native target, as executable memory and the metadata the runtime keeps with it."""
 
@@ -867,6 +908,27 @@ def compile_code(
             pins_list.append(clean_t)
         pins = tuple(pins_list)
         deferred_tuples = ()
+    if report_out is not None:
+        op_counts_d: dict[str, int] = {}
+        unchk_d: dict[str, int] = {}
+        for blk in gen.graph.reachable():
+            for op in blk.ops:
+                nm = type(op).__name__
+                op_counts_d[nm] = op_counts_d.get(nm, 0) + 1
+                if isinstance(op, IntBinary) and not op.checked:
+                    unchk_d[op.op] = unchk_d.get(op.op, 0) + 1
+        report_out.append(CompileReport(
+            qualname=code.co_qualname,
+            tier=tier.name,
+            kind=tier.kind,
+            code_bytes=code_bytes,
+            frameless=fl_off is not None,
+            leaves=leaves_n,
+            generic=generic_n,
+            op_counts=tuple(sorted(op_counts_d.items())),
+            unchecked_int_ops=tuple(sorted(unchk_d.items())),
+            graph_text=format_graph(gen.graph),
+        ))
     _dispose_graph(gen.graph)
     del gen
     reprof.sort()

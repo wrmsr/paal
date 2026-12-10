@@ -8,6 +8,7 @@ import array
 import sys
 
 from ..utils import dataclasses as dc
+from ..utils.arena import Arena
 from . import dump
 from .cfg import dom
 from .cfg import dom_spans
@@ -66,12 +67,13 @@ def add_use(
         *,
         ins: Ins | None = None,
         phi: Phi | None = None,
+        arena: Arena | None = None,
 ) -> None:
     if tmp.use is None:
         return
     n = tmp.nuse
     tmp.nuse += 1
-    u = Use(ty, b.id)
+    u = arena.alloc(Use, ty, b.id) if arena is not None else Use(ty, b.id)
     if ty == UPHI:
         u.u_phi = nn(phi)
 
@@ -116,6 +118,7 @@ def fill_use(fn: Fn) -> None:
 
     tmp = fn.tmp
     ntmp = len(tmp)
+    arena = fn.arena
 
     # Reuse existing `tm.use` lists and `Use` objects in-place across the 5-7 `fill_use` calls per compile to avoid
     # churning thousands of ephemeral lists and `Use` dataclasses per pass. Any excess tail slots are trimmed at the
@@ -171,9 +174,9 @@ def fill_use(fn: Fn) -> None:
                             uo.u_ins = None
                             uo.u_phi = p
                         else:
-                            ut.append(Use(UPHI, bid, None, p))
+                            ut.append(arena.alloc(Use, UPHI, bid, None, p))
                     else:
-                        add_use(tmp[t], UPHI, b, phi=p)
+                        add_use(tmp[t], UPHI, b, phi=p, arena=arena)
 
                     if tmp[t].phi:
                         t = phicls(t, tmp)
@@ -213,10 +216,10 @@ def fill_use(fn: Fn) -> None:
                         uo.u_ins = i
                         uo.u_phi = None
                     else:
-                        ut.append(Use(UINS, bid, i))
+                        ut.append(arena.alloc(Use, UINS, bid, i))
 
                 elif t != 0:  # (0 is the null ref)
-                    add_use(tmp[t], UINS, b, ins=i)
+                    add_use(tmp[t], UINS, b, ins=i, arena=arena)
 
             a1 = arg[1]
             if a1.type == RTMP:
@@ -232,10 +235,10 @@ def fill_use(fn: Fn) -> None:
                         uo.u_ins = i
                         uo.u_phi = None
                     else:
-                        ut.append(Use(UINS, bid, i))
+                        ut.append(arena.alloc(Use, UINS, bid, i))
 
                 elif t != 0:
-                    add_use(tmp[t], UINS, b, ins=i)
+                    add_use(tmp[t], UINS, b, ins=i, arena=arena)
 
         a = b.jmp.arg
         if a.type == RTMP:
@@ -251,10 +254,10 @@ def fill_use(fn: Fn) -> None:
                     uo.u_ins = None
                     uo.u_phi = None
                 else:
-                    ut.append(Use(UJMP, bid))
+                    ut.append(arena.alloc(Use, UJMP, bid))
 
             elif t != 0:
-                add_use(tmp[t], UJMP, b)
+                add_use(tmp[t], UJMP, b, arena=arena)
 
         b = b.link
 
@@ -400,6 +403,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 
 @dc.dataclass(slots=True)
 @dc.no_gc(True)
+@dc.arena(True)
 class _Name:
     r: Ref
     b: Blk
@@ -412,7 +416,7 @@ def _rendef(ctx: Context, r: Ref, b: Blk, stk: list[_Name | None], fn: Fn) -> Re
         return r
     r1 = _refindex(ctx, t, fn)
     fn.tmp[r1.val].visit = t
-    stk[t] = _Name(r1, b, stk[t])
+    stk[t] = fn.arena.alloc(_Name, r1, b, stk[t])
     return r1
 
 

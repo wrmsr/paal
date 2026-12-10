@@ -200,12 +200,16 @@ class ArrayLayout:
     valid: bool
     ob_size_offset: int
     ob_item_offset: int
+    allocated_offset: int
     ob_descr_offset: int
+    ob_exports_offset: int
     descr_typecode_offset: int
     descr_itemsize_offset: int
     sizeof_c_int: int
     sizeof_c_long: int
     sizeof_c_long_long: int
+    arrayiter_index_offset: int
+    arrayiter_ao_offset: int
 
 
 @functools.cache
@@ -216,15 +220,21 @@ def array_layout() -> ArrayLayout:
         valid=False,
         ob_size_offset=size_off,
         ob_item_offset=0,
+        allocated_offset=0,
         ob_descr_offset=0,
+        ob_exports_offset=0,
         descr_typecode_offset=0,
         descr_itemsize_offset=0,
         sizeof_c_int=array.array('i').itemsize,
         sizeof_c_long=array.array('l').itemsize,
         sizeof_c_long_long=array.array('q').itemsize,
+        arrayiter_index_offset=0,
+        arrayiter_ao_offset=0,
     )
 
     try:
+        arr_size = array.array.__basicsize__
+        scan_end = min(size_off + 64, arr_size)
         a_d = array.array('d', [1.25, 2.5, 3.75])
         a_i = array.array('i', [10, 20, 30, 40])
         a_l = array.array('l', [1, 2, 3, 4, 5])
@@ -239,7 +249,7 @@ def array_layout() -> ArrayLayout:
         buf_d = ctypes.addressof(ctypes.c_char.from_buffer(a_d))
         buf_i = ctypes.addressof(ctypes.c_char.from_buffer(a_i))
         item_off = -1
-        for off in range(size_off + 8, size_off + 64, 8):
+        for off in range(size_off + 8, scan_end, 8):
             vd = ctypes.c_uint64.from_address(id(a_d) + off).value
             vi = ctypes.c_uint64.from_address(id(a_i) + off).value
             if vd == buf_d and vi == buf_i:
@@ -271,7 +281,7 @@ def array_layout() -> ArrayLayout:
         )
         descr_off = -1
         isz_off = -1
-        for off in range(size_off + 8, size_off + 64, 8):
+        for off in range(size_off + 8, scan_end, 8):
             if off == item_off:
                 continue
 
@@ -297,16 +307,71 @@ def array_layout() -> ArrayLayout:
         if descr_off < 0:
             return invalid
 
+        # Locate `ob_exports` by toggling a live memoryview.
+        exp_offs = [off for off in range(size_off + 8, scan_end, 8) if off not in (item_off, descr_off)]
+        exp_before = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+        mv = memoryview(a_i)
+        try:
+            exp_during = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+        finally:
+            mv.release()
+        exp_after = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+        exp_cands = [off for off in exp_offs if exp_before[off] == 0 and exp_during[off] == 1 and exp_after[off] == 0]
+        if len(exp_cands) != 1:
+            return invalid
+        exports_off = exp_cands[0]
+
+        # Locate `allocated`: equals initial len (4), increases past 5 on append, increases past 105 on extend.
+        a_grow = array.array('i', [1, 2, 3, 4])
+        alloc_offs = [off for off in exp_offs if off != exports_off]
+        al_0 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        a_grow.append(5)
+        al_1 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        a_grow.extend([0] * 100)
+        al_2 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        alloc_cands = [
+            off
+            for off in alloc_offs
+            if al_0[off] == 4 and al_1[off] >= 5 and al_1[off] > al_0[off] and
+            al_2[off] >= 105 and al_2[off] > al_1[off]
+        ]
+        if len(alloc_cands) != 1:
+            return invalid
+        alloc_off = alloc_cands[0]
+
+        # Locate `arrayiterobject.{index, ao}` for cold-deopt VirtualSeqIter materialization.
+        a_it = array.array('i', [10, 20, 30])
+        it = iter(a_it)
+        it_size = type(it).__basicsize__
+        it_offs = list(range(size_off, min(size_off + 64, it_size), 8))
+        it_s0 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        it_p0 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        next(it)
+        it_s1 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        it_p1 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        next(it)
+        it_s2 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        list(it)
+        it_p3 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        idx_cands = [off for off in it_offs if it_s0[off] == 0 and it_s1[off] == 1 and it_s2[off] == 2]
+        ao_cands = [off for off in it_offs if it_p0[off] == id(a_it) and it_p1[off] == id(a_it) and it_p3[off] == 0]
+        if len(idx_cands) != 1 or len(ao_cands) != 1:
+            return invalid
+
         return ArrayLayout(
             valid=True,
             ob_size_offset=size_off,
             ob_item_offset=item_off,
+            allocated_offset=alloc_off,
             ob_descr_offset=descr_off,
+            ob_exports_offset=exports_off,
             descr_typecode_offset=0,
             descr_itemsize_offset=isz_off,
             sizeof_c_int=a_i.itemsize,
             sizeof_c_long=a_l.itemsize,
             sizeof_c_long_long=a_q.itemsize,
+            arrayiter_index_offset=idx_cands[0],
+            arrayiter_ao_offset=ao_cands[0],
         )
 
     except Exception:  # noqa: BLE001

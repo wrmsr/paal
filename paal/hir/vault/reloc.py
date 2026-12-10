@@ -1293,7 +1293,11 @@ def _analyze_graph(
             elif isinstance(op, AllocInstance):
                 cls_ref = register_obj(op.cls, extra_offsets=(_LL['type_alloc_offset'],))
                 add_pin(cls_ref)
-                add_val(TypeCheck(cls_ref, require_ctor_alloc=True))
+                add_val(TypeCheck(
+                    cls_ref,
+                    require_ctor_alloc=True,
+                    require_arena_basicsize=op.cls.__basicsize__ if op.args else 0,
+                ))
 
             elif isinstance(op, UnboxIntIndex):
                 if op.cls is not None:
@@ -2860,31 +2864,44 @@ def compile_relocatable(
         finally:
             lowerer.dispose()
 
-        inline_rc = inline_refcounts_for(ir, made.tier.speculates)
-        mir = legalize(ir, helpers, inline_refcounts=inline_rc)
+        mir: MirFunction | None = None
+        rewritten_mir: MirFunction | None = None
+        try:
+            inline_rc = inline_refcounts_for(ir, made.tier.speculates)
+            mir = legalize(ir, helpers, inline_refcounts=inline_rc)
 
-        # `SymbolTable` lazily resolves CPython symbols and `paal/llpy` stubs during `lower` & `legalize`;
-        # also pick up any newly pinned floats/cstrs from `paal.llpy.compiler`.
-        for hname, haddr in helpers.items():
-            if haddr:
-                analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+            # `SymbolTable` lazily resolves CPython symbols and `paal/llpy` stubs during `lower` & `legalize`;
+            # also pick up any newly pinned floats/cstrs from `paal.llpy.compiler`.
+            for hname, haddr in helpers.items():
+                if haddr:
+                    analysis.addr_map.setdefault(haddr, HelperSlot(hname))
 
-        ll_comp = sys.modules.get('paal.llpy.compiler')
-        if ll_comp is not None:
-            for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
-                analysis.addr_map.setdefault(caddr, HelperSlot(cname))
-            for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
-                analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
-            for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-                cstr_addr = id(cbuf) + _LL['bytes_sval_offset'] if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
-                analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
+            ll_comp = sys.modules.get('paal.llpy.compiler')
+            if ll_comp is not None:
+                for cname, caddr in list(getattr(ll_comp, '_RESOLVED_C_SYMS', {}).items()):
+                    analysis.addr_map.setdefault(caddr, HelperSlot(cname))
+                for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
+                    analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+                for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
+                    cstr_addr = (
+                        id(cbuf) + _LL['bytes_sval_offset']
+                        if isinstance(cbuf, bytes)
+                        else ctypes.addressof(cbuf)
+                    )
+                    analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
-        rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
-            mir, analysis.addr_map, analysis.op_extra_imms,
-        )
-        text_bytes, pt_offset, arm64_relocs = _assemble_relocatable(
-            rewritten_mir, len(patch_slots), arch, worker=reloc_worker,
-        )
+            rewritten_mir, patch_slots = _rewrite_mir_with_patch_table(
+                mir, analysis.addr_map, analysis.op_extra_imms,
+            )
+            text_bytes, pt_offset, arm64_relocs = _assemble_relocatable(
+                rewritten_mir, len(patch_slots), arch, worker=reloc_worker,
+            )
+        finally:
+            if rewritten_mir is not None and rewritten_mir is not mir:
+                rewritten_mir.dispose()
+            if mir is not None:
+                mir.dispose()
+            ir.dispose()
 
         # Optional secondary frameless register-passing entry (mirrors `paal/hir/runtime/compiling.py`).
         frameless_part: FramelessPart | None = None
@@ -2949,6 +2966,8 @@ def compile_relocatable(
                 fl_lowerer.dispose()
 
             if fl_ir is not None:
+                fl_mir: MirFunction | None = None
+                fl_rw: MirFunction | None = None
                 try:
                     fl_imm = fl_ir.meta.get('immortal')
                     if fl_imm:
@@ -3016,6 +3035,12 @@ def compile_relocatable(
                     )
                 except (UncacheableError, QbeDieError):
                     frameless_part = None
+                finally:
+                    if fl_rw is not None and fl_rw is not fl_mir:
+                        fl_rw.dispose()
+                    if fl_mir is not None:
+                        fl_mir.dispose()
+                    fl_ir.dispose()
 
         # Compute exact HirEngine metadata fields (mirrors `paal/hir/runtime/compiling.py:compile_code`).
         frame_guards: set[int] = set()

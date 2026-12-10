@@ -129,6 +129,7 @@ class TypeCheck(ValidationRecord):
     cls: ObjRef
     require_immutable: bool = False
     require_ctor_alloc: bool = False
+    require_arena_basicsize: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -462,6 +463,12 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'type {tcls} is no longer immutable')
         if rec.require_ctor_alloc and not (_rt.plan_ctor_alloc(tcls) or _rt.plan_list_subclass_alloc(tcls)):
             raise ValidationError(f'type {tcls} is no longer ctor-allocatable')
+        if rec.require_arena_basicsize:
+            if not _rt.is_arena_struct_type(tcls) or tcls.__basicsize__ != rec.require_arena_basicsize:
+                raise ValidationError(
+                    f'type {tcls} arena layout mismatch: basicsize={tcls.__basicsize__} '
+                    f'expected={rec.require_arena_basicsize}',
+                )
         return
 
     if isinstance(rec, InlineKeysPreseed):

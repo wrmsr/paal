@@ -56,6 +56,7 @@ from ..mir.nodes import Temp
 from ..mir.nodes import Ty
 from ..mir.nodes import Value
 from ..utils import check
+from ..utils.arena import Arena
 from .layout import ObjectLayout
 from .layout import object_layout
 from .ops import Decref
@@ -118,6 +119,7 @@ class Expander:
         self._immortal: ta.Collection[int] = fn.meta.get('immortal', ())
         self._defs: ta.Mapping[Temp, Inst] = definitions(fn) if self._immortal else {}
 
+        self._arena = Arena()
         self._blocks: list[Block] = []
         self._cur: Block | None = None
         self._n = 0
@@ -136,9 +138,25 @@ class Expander:
 
     # plumbing
 
+    @property
+    def arena(self) -> Arena:
+        return self._arena
+
+    def _v(self, x: Value | int) -> Value:
+        return self._arena.alloc(Const, x) if isinstance(x, int) else x
+
+    def const(self, x: int) -> Const:
+        return self._arena.alloc(Const, x)
+
+    def jmp(self, target: str) -> None:
+        self.cur.term = self._arena.alloc(Jmp, target)
+
+    def jnz(self, cond: Value, if_true: str, if_false: str) -> None:
+        self.cur.term = self._arena.alloc(Jnz, cond, if_true, if_false)
+
     def tmp(self) -> Temp:
         self._n += 1
-        return Temp(f'x{self._n}')
+        return self._arena.alloc(Temp, f'x{self._n}')
 
     def label(self) -> str:
         self._n += 1
@@ -148,7 +166,8 @@ class Expander:
         # a block opened for an expansion's own branch inherits the coldness of the block being expanded (docs/54),
         # and its place in a loop
         prev = self._cur
-        self._cur = Block(
+        self._cur = self._arena.alloc(
+            Block,
             label,
             cold=(prev.cold if prev is not None else False) if cold is None else cold,
             loop=(prev.loop if prev is not None else False) if loop is None else loop,
@@ -210,7 +229,7 @@ class Expander:
 
     def bin(self, cls: type[Bin], a: Value | int, b: Value | int, ty: Ty = Ty.L) -> Temp:
         d = self.tmp()
-        self.emit(cls(d, ty, _v(a), _v(b)))
+        self.emit(self._arena.alloc(cls, d, ty, self._v(a), self._v(b)))
         return d
 
     def addr(self, base: Value, off: int) -> Value:
@@ -218,23 +237,24 @@ class Expander:
 
     def cmp(self, op: str, a: Value | int, b: Value | int, ty: Ty = Ty.W) -> Temp:
         d = self.tmp()
-        self.emit(Cmp(d, ty, op, _v(a), _v(b)))
+        self.emit(self._arena.alloc(Cmp, d, ty, op, self._v(a), self._v(b)))
         return d
 
     def load(self, addr: Value, ty: Ty = Ty.L, op: str | None = None) -> Temp:
         d = self.tmp()
-        self.emit(Load(d, ty, addr, op))
+        self.emit(self._arena.alloc(Load, d, ty, addr, op))
         return d
 
     def store(self, val: Value | int, addr: Value, ty: Ty = Ty.L) -> None:
-        self.emit(Store(ty, _v(val), addr))
+        self.emit(self._arena.alloc(Store, ty, self._v(val), addr))
 
     def copy(self, dst: Temp, src: Value) -> None:
-        self.emit(Copy(dst, Ty.L, src))
+        self.emit(self._arena.alloc(Copy, dst, Ty.L, src))
 
     def call(self, sym: str, args: ta.Sequence[Value], dst: Temp | None = None) -> None:
         ty = Ty.L if dst is not None else None
-        self.emit(Call(dst, ty, Const(self._syms[sym]), tuple(Arg(Ty.L, a) for a in args)))
+        a = self._arena
+        self.emit(a.alloc(Call, dst, ty, a.alloc(Const, self._syms[sym]), tuple(a.alloc(Arg, Ty.L, x) for x in args)))
 
     # structured control flow
 
@@ -250,14 +270,14 @@ class Expander:
         hot = self.cur.cold
         t, cont = self.label(), self.label()
         f = self.label() if orelse is not None else cont
-        self.cur.term = Jnz(cond, t, f)
+        self.jnz(cond, t, f)
         self.open(t, cold=True if cold_then else None)
         then()
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         if orelse is not None:
             self.open(f, cold=hot)
             orelse()
-            self.cur.term = Jmp(cont)
+            self.jmp(cont)
         self.open(cont, cold=hot)
 
     def select(
@@ -273,18 +293,18 @@ class Expander:
 
         hot = self.cur.cold
         t, f, cont = self.label(), self.label(), self.label()
-        self.cur.term = Jnz(cond, t, f)
+        self.jnz(cond, t, f)
         self.open(t, cold=True if cold_then else hot)
         vt = then()
         lt = self.cur.label
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(f, cold=hot)
         vf = orelse()
         lf = self.cur.label
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(cont, cold=hot)
         d = self.tmp()
-        self.emit(Phi(d, ty, ((lt, vt), (lf, vf))))
+        self.emit(self._arena.alloc(Phi, d, ty, ((lt, vt), (lf, vf))))
         return d
 
     def if_tag_clear(self, ref: Value, then: ta.Callable[[], None]) -> None:
@@ -296,10 +316,10 @@ class Expander:
         elif tag is Tag.UNKNOWN:
             bit = self.bin(And, ref, self.lay.stackref_tag_refcnt)
             t, cont = self.label(), self.label()
-            self.cur.term = Jnz(bit, cont, t)
+            self.jnz(bit, cont, t)
             self.open(t)
             then()
-            self.cur.term = Jmp(cont)
+            self.jmp(cont)
             self.open(cont)
 
     def if_tag_set(self, ref: Value, then: ta.Callable[[], None]) -> None:
@@ -336,26 +356,26 @@ class Expander:
         hot = self.cur.cold
         mine, fast, other, cont = self.label(), self.label(), self.label(), self.label()
         owner = self.load(self.addr(obj, lay.ob_tid_offset))
-        self.cur.term = Jnz(self.cmp('ceql', owner, tid), mine, other)
+        self.jnz(self.cmp('ceql', owner, tid), mine, other)
         self.open(mine, cold=hot)
         if closing:
             in_range = self.cmp('cultw', self.bin(Sub, local, 2, Ty.W), _imm32(lay.immortal_refcnt_local - 2))
         else:
             in_range = self.cmp('cnew', local, _imm32(lay.immortal_refcnt_local))
-        self.cur.term = Jnz(in_range, fast, other)
+        self.jnz(in_range, fast, other)
         self.open(fast, cold=hot)
         vt = then()
         lt = self.cur.label
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(other, cold=hot)
         vf = orelse()
         lf = self.cur.label
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(cont, cold=hot)
         if vt is None or vf is None:
             return None
         d = self.tmp()
-        self.emit(Phi(d, Ty.L, ((lt, vt), (lf, vf))))
+        self.emit(self._arena.alloc(Phi, d, Ty.L, ((lt, vt), (lf, vf))))
         return d
 
     def unless_immortal(self, local: Value, slow: ta.Callable[[], None]) -> None:
@@ -399,19 +419,19 @@ class Expander:
         lay = self.lay
         hot = self.cur.cold
         mortal, mine, fast_label, slow_label, cont = (self.label() for _ in range(5))
-        self.cur.term = Jnz(self.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
+        self.jnz(self.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
         self.open(mortal, cold=hot)
         owner = self.load(self.addr(obj, lay.ob_tid_offset))
-        self.cur.term = Jnz(self.cmp('cnel', owner, tid), slow_label, mine if closing else fast_label)
+        self.jnz(self.cmp('cnel', owner, tid), slow_label, mine if closing else fast_label)
         if closing:
             self.open(mine, cold=hot)
-            self.cur.term = Jnz(self.cmp('cultw', local, 2), slow_label, fast_label)
+            self.jnz(self.cmp('cultw', local, 2), slow_label, fast_label)
         self.open(fast_label, cold=hot)
         fast()
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(slow_label, cold=True)
         slow()
-        self.cur.term = Jmp(cont)
+        self.jmp(cont)
         self.open(cont, cold=hot)
 
     def incref(self, obj: Value, tid: Value) -> None:
@@ -449,7 +469,9 @@ class Expander:
     # the driver
 
     def run(self) -> Function:
-        out = Function(self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta))
+        out = Function(
+            self._fn.name, self._fn.ret, list(self._fn.params), meta=dict(self._fn.meta), arena=self._arena,
+        )
         # Track which expanded sub-blocks belong to each original block so incoming Phi predecessor labels stay exact
         # whenever a Macro expansion splits a predecessor block.
         orig_spans: list[tuple[str, int, int]] = []
@@ -540,14 +562,10 @@ class Expander:
                         else:
                             new_inc.append((pred_lbl, val))
                     if changed:
-                        sb.insts[i] = Phi(inst.dst, inst.ty, tuple(new_inc))
+                        sb.insts[i] = self._arena.alloc(Phi, inst.dst, inst.ty, tuple(new_inc))
 
         out.blocks = self._blocks
         return out
-
-
-def _v(x: Value | int) -> Value:
-    return Const(x) if isinstance(x, int) else x
 
 
 def _dst(m: Macro) -> Temp:
@@ -562,7 +580,7 @@ def _dst(m: Macro) -> Temp:
 
 def _sr_borrow(e: Expander, m: Macro) -> None:
     (ref,) = m.args
-    e.emit(Or(_dst(m), Ty.L, ref, Const(e.lay.stackref_tag_refcnt)))
+    e.emit(e.arena.alloc(Or, _dst(m), Ty.L, ref, e.const(e.lay.stackref_tag_refcnt)))
 
 
 def _sr_steal(e: Expander, m: Macro) -> None:
@@ -595,12 +613,12 @@ def _sr_new(e: Expander, m: Macro) -> None:
         raise RuntimeError('SrNew expansion assumes Py_TAG_REFCNT == 1')
     bits = e.load(e.addr(obj, lay.ob_gc_bits_offset), Ty.W, 'loadub')
     deferred = e.cmp('cnew', e.bin(And, bits, lay.gc_bits_deferred, Ty.W), 0, Ty.L)
-    e.emit(Or(_dst(m), Ty.L, obj, deferred))
+    e.emit(e.arena.alloc(Or, _dst(m), Ty.L, obj, deferred))
     t, cont = e.label(), e.label()
-    e.cur.term = Jnz(deferred, cont, t)
+    e.jnz(deferred, cont, t)
     e.open(t)
     e.incref(obj, tid)
-    e.cur.term = Jmp(cont)
+    e.jmp(cont)
     e.open(cont)
 
 
@@ -651,22 +669,22 @@ def _sr_try_new_compare_strong(e: Expander, m: Macro) -> None:
     mortal, fast, cold, cont = e.label(), e.label(), e.label(), e.label()
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
     local = e.load(local_addr, Ty.W, 'loaduw')
-    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
+    e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), cont, mortal)
     imm_lbl = e.cur.label
     e.open(mortal, cold=hot)
     owner = e.load(e.addr(obj, lay.ob_tid_offset))
-    e.cur.term = Jnz(e.cmp('cnel', owner, tid), cold, fast)
+    e.jnz(e.cmp('cnel', owner, tid), cold, fast)
     e.open(fast, cold=hot)
     e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
     fast_lbl = e.cur.label
-    e.cur.term = Jmp(cont)
+    e.jmp(cont)
     e.open(cold, cold=True)
     d = e.tmp()
     e.call('paal_try_incref_compare_strong', [src, obj], d)
     cold_lbl = e.cur.label
-    e.cur.term = Jmp(cont)
+    e.jmp(cont)
     e.open(cont, cold=hot)
-    e.emit(Phi(_dst(m), Ty.L, ((imm_lbl, obj), (fast_lbl, obj), (cold_lbl, d))))
+    e.emit(e.arena.alloc(Phi, _dst(m), Ty.L, ((imm_lbl, obj), (fast_lbl, obj), (cold_lbl, d))))
 
 
 def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str) -> None:
@@ -684,17 +702,17 @@ def _sr_try_new_compare_strong_branch(e: Expander, m: Macro, ok: str, miss: str)
     mortal, fast, cold = e.label(), e.label(), e.label()
     local_addr = e.addr(obj, lay.ob_ref_local_offset)
     local = e.load(local_addr, Ty.W, 'loaduw')
-    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), ok, mortal)
+    e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), ok, mortal)
     e.open(mortal, cold=hot)
     owner = e.load(e.addr(obj, lay.ob_tid_offset))
-    e.cur.term = Jnz(e.cmp('cnel', owner, tid), cold, fast)
+    e.jnz(e.cmp('cnel', owner, tid), cold, fast)
     e.open(fast, cold=hot)
     e.store(e.bin(Add, local, 1, Ty.W), local_addr, Ty.W)
-    e.cur.term = Jmp(ok)
+    e.jmp(ok)
     e.open(cold, cold=True)
     d = e.tmp()
     e.call('paal_try_incref_compare_strong', [src, obj], d)
-    e.cur.term = Jnz(e.cmp('cnel', d, 0), ok, miss)
+    e.jnz(e.cmp('cnel', d, 0), ok, miss)
 
 
 def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
@@ -702,7 +720,7 @@ def _sr_as_obj_borrow(e: Expander, m: Macro) -> None:
     if e.tag(ref) is Tag.UNTAGGED:
         e.copy(_dst(m), ref)
     else:
-        e.emit(And(_dst(m), Ty.L, ref, Const(e.lay.stackref_obj_mask)))
+        e.emit(e.arena.alloc(And, _dst(m), Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
 
 
 def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
@@ -714,12 +732,12 @@ def _sr_as_obj_steal(e: Expander, m: Macro) -> None:
         return
     known = e.immortal_const(ref)
     if known is not None:
-        e.copy(dst, Const(known))  # (Py_NewRef of an immortal: the object)
+        e.copy(dst, e.const(known))  # (Py_NewRef of an immortal: the object)
         return
     if not e.inline_refcounts and e.tag(ref) is Tag.UNKNOWN:
         e.call('paal_sr_as_object_steal', [ref], dst)
         return
-    e.emit(And(dst, Ty.L, ref, Const(e.lay.stackref_obj_mask)))
+    e.emit(e.arena.alloc(And, dst, Ty.L, ref, e.const(e.lay.stackref_obj_mask)))
     e.if_tag_set(ref, lambda: e.incref(dst, tid))
 
 
@@ -741,7 +759,7 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
     dst = _dst(m)
     lay = e.lay
     if e.immortal_const(ref) is not None or e.tag(ref) is Tag.TAGGED:
-        e.copy(dst, Const(0))
+        e.copy(dst, e.const(0))
         return
 
     def counted() -> Value:
@@ -750,7 +768,7 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
 
         def mine() -> Value:
             e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
-            return Const(0)
+            return e.const(0)
 
         def other() -> Value:
             # immortal: nothing to do. Another thread's: its shared count, where the decrement runs nothing. This
@@ -764,16 +782,16 @@ def _sr_close_fast(e: Expander, m: Macro) -> None:
                 # (another thread's object is the rare one of these, and the only one with a call in it: out of
                 # line - a close's site is then half the bytes on the way everything else takes, docs/81)
                 owner = e.load(e.addr(ref, lay.ob_tid_offset))
-                return e.select(e.cmp('cnel', owner, tid), shared, lambda: Const(1), cold_then=True)
+                return e.select(e.cmp('cnel', owner, tid), shared, lambda: e.const(1), cold_then=True)
 
-            return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: Const(0))
+            return e.select(e.cmp('cnew', local, _imm32(lay.immortal_refcnt_local)), mortal, lambda: e.const(0))
 
         return check.not_none(e.owned_hot(ref, tid, local, closing=True, then=mine, orelse=other))
 
     if e.tag(ref) is Tag.UNTAGGED:
         e.copy(dst, counted())
     else:
-        e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_refcnt), lambda: Const(0), counted))
+        e.copy(dst, e.select(e.bin(And, ref, lay.stackref_tag_refcnt), lambda: e.const(0), counted))
 
 
 def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None:
@@ -790,12 +808,12 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     ref, tid = m.args
     lay = e.lay
     if e.immortal_const(ref) is not None or e.tag(ref) is Tag.TAGGED:
-        e.cur.term = Jmp(done)
+        e.jmp(done)
         return
     hot = e.cur.cold
     if e.tag(ref) is not Tag.UNTAGGED:
         counted = e.label()
-        e.cur.term = Jnz(e.bin(And, ref, lay.stackref_tag_refcnt), done, counted)
+        e.jnz(e.bin(And, ref, lay.stackref_tag_refcnt), done, counted)
         e.open(counted, cold=hot)
     local_addr = e.addr(ref, lay.ob_ref_local_offset)
     local = e.load(local_addr, Ty.W, 'loaduw')
@@ -804,34 +822,34 @@ def _sr_close_fast_branch(e: Expander, m: Macro, undone: str, done: str) -> None
     # range test for "not the last, not immortal" after the owner's; nothing to jump over (docs/81: 3.5% of a
     # request of http_ping against that form).
     mortal, mine, fast, shared = e.label(), e.label(), e.label(), e.label()
-    e.cur.term = Jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), done, mortal)
+    e.jnz(e.cmp('ceqw', local, _imm32(lay.immortal_refcnt_local)), done, mortal)
     e.open(mortal, cold=hot)
     owner = e.load(e.addr(ref, lay.ob_tid_offset))
     # another thread's: its shared count, where the decrement runs nothing - the one arm with a call in it
-    e.cur.term = Jnz(e.cmp('cnel', owner, tid), shared, mine)
+    e.jnz(e.cmp('cnel', owner, tid), shared, mine)
     e.open(mine, cold=hot)
     # this thread's, at its last local reference: the caller's
-    e.cur.term = Jnz(e.cmp('cultw', local, 2), undone, fast)
+    e.jnz(e.cmp('cultw', local, 2), undone, fast)
     e.open(fast, cold=hot)
     e.store(e.bin(Sub, local, 1, Ty.W), local_addr, Ty.W)
-    e.cur.term = Jmp(done)
+    e.jmp(done)
     e.open(shared, cold=True)
     d = e.tmp()
     e.call('paal_close_shared_quiet', [ref], d)
-    e.cur.term = Jnz(d, undone, done)
+    e.jnz(d, undone, done)
 
 
 def _sr_predicate(addr: ta.Callable[[], int], op: str) -> ta.Callable[[Expander, Macro], None]:
     def impl(e: Expander, m: Macro) -> None:
         (ref,) = m.args
         obj = ref if e.tag(ref) is Tag.UNTAGGED else e.bin(And, ref, e.lay.stackref_obj_mask)
-        e.emit(Cmp(_dst(m), Ty.W, op, obj, Const(addr())))
+        e.emit(e.arena.alloc(Cmp, _dst(m), Ty.W, op, obj, e.const(addr())))
     return impl
 
 
 def _sr_is_null(e: Expander, m: Macro) -> None:
     (ref,) = m.args
-    e.emit(Cmp(_dst(m), Ty.W, 'ceql', ref, Const(e.lay.stackref_null)))
+    e.emit(e.arena.alloc(Cmp, _dst(m), Ty.W, 'ceql', ref, e.const(e.lay.stackref_null)))
 
 
 def _incref(e: Expander, m: Macro) -> None:

@@ -26,6 +26,7 @@ from .profiling.reading import RecordedProfile
 from .profiling.recording import Recording
 from .profiling.store import ProfileStore
 from .runtime.compiling import KIND
+from .runtime.compiling import CompileReport
 from .runtime.compiling import Forcing
 from .runtime.compiling import Inputs
 from .runtime.compiling import build_graph
@@ -66,9 +67,22 @@ def same(got: ta.Sequence[Outcome], want: ta.Sequence[Outcome]) -> bool:
 
 
 @contextlib.contextmanager
-def hir_session(*, threshold: int = 2, **kwargs: ta.Any) -> ta.Iterator[None]:
+def hir_session(
+        *,
+        threshold: int = 2,
+        on_compile: ta.Callable[[ta.Any, CompileReport], None] | None = None,
+        **kwargs: ta.Any,
+) -> ta.Iterator[None]:
     with jit_session(threshold=threshold, engine=KIND, **kwargs):
-        yield
+        eng = get_engine(KIND)
+        prev = getattr(eng, 'on_compile', None)
+        if on_compile is not None:
+            setattr(eng, 'on_compile', on_compile)
+        try:
+            yield
+        finally:
+            if on_compile is not None:
+                setattr(eng, 'on_compile', prev)
 
 
 def drive(

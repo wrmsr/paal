@@ -91,6 +91,7 @@ from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
+from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
@@ -2213,11 +2214,37 @@ class Lowerer(Emitter):
             self._b.emit(MirPhi(out_mm, Ty.L, ((take_r, right), (take_l, left))))
             return out_mm
 
-        miss = self._leave(check.not_none(op.state))
         if kind in ('and', 'or', 'xor'):
             # Both operands are in [-2**59, 2**59 - 1] (bits 63..59 all equal sign bit), so bitwise ops stay in range.
             make = {'and': self._b.and_, 'or': self._b.or_, 'xor': self._b.xor}[kind]
             return make(left, right, ty=Ty.L)
+
+        if not op.checked:
+            if kind == 'add':
+                return self._b.add(left, right, ty=Ty.L)
+            if kind == 'sub':
+                return self._b.sub(left, right, ty=Ty.L)
+            if kind == 'mul':
+                return self._b.mul(left, right, ty=Ty.L)
+            if kind == 'lshift':
+                return self._b.shl(left, right, ty=Ty.L)
+            if kind == 'rshift':
+                return self._b.sar(left, right, ty=Ty.L)
+            if kind == 'floordiv':
+                right_arg = op.args[1]
+                if (isinstance(right_arg, ConstInt) and right_arg.value > 0
+                        and (right_arg.value & (right_arg.value - 1)) == 0):
+                    shift = right_arg.value.bit_length() - 1
+                    return self._b.sar(left, shift, ty=Ty.L) if shift else left
+                return self._b.div(left, right, ty=Ty.L)
+            if kind == 'mod':
+                right_arg = op.args[1]
+                if (isinstance(right_arg, ConstInt) and right_arg.value > 0
+                        and (right_arg.value & (right_arg.value - 1)) == 0):
+                    return self._b.and_(left, right_arg.value - 1, ty=Ty.L)
+                return self._b.rem(left, right, ty=Ty.L)
+
+        miss = self._leave(check.not_none(op.state))
 
         if kind == 'rshift':
             right_arg = op.args[1]
@@ -2349,11 +2376,15 @@ class Lowerer(Emitter):
 
         # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
         b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
-        can_leave = isinstance(op, _CAN_LEAVE) or op.LEAVES or isinstance(op, VirtualRangeIter)
+        can_leave = (
+            isinstance(op, _CAN_LEAVE) or op.LEAVES or isinstance(op, VirtualRangeIter) or
+            (isinstance(op, IntAbs) and op.checked)
+        )
         if (
                 op.state is not None and can_leave and
                 not (isinstance(op, FloatBinary) and op.op not in ('div', 'pow')) and
-                not (isinstance(op, IntBinary) and op.op in ('min', 'max'))
+                not (isinstance(op, IntBinary) and (op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked)) and
+                not (isinstance(op, IntAbs) and not op.checked)
         ):
             forced = self.leaves == self._force_leave
             if forced and not isinstance(op, Release):
@@ -3474,6 +3505,7 @@ class Lowerer(Emitter):
             ):
                 vsi = term.state.stack[-2].value
                 self._note(term.instr)
+                is_arr_int = isinstance(vsi, VirtualSeqIter) and vsi.unboxed_int
                 for_iter_virtual(
                     self,
                     vsi.kind,
@@ -3485,6 +3517,8 @@ class Lowerer(Emitter):
                     enum_idx_home=self._enum_idx_home if isinstance(vsi, VirtualEnumIter) else None,
                     reverse=isinstance(vsi, VirtualSeqIter) and vsi.reverse,
                     end_home=self._viter_end.get(vsi) if isinstance(vsi, VirtualSeqIter) else None,
+                    range_idx_home=self._range_idx_home if is_arr_int else None,
+                    leave_lbl=self._leave(term.state) if is_arr_int else None,
                 )
 
             elif len(term.state.stack) >= 2 and isinstance(term.state.stack[-2].value, VirtualTupleIter):
@@ -3639,6 +3673,8 @@ class Lowerer(Emitter):
                     self._viter_idx[op] = b.alloc8(8)
                     if isinstance(op, VirtualSeqIter) and op.sliced:
                         self._viter_end[op] = b.alloc8(8)
+                    if isinstance(op, VirtualSeqIter) and op.unboxed_int and self._range_idx_home is None:
+                        self._range_idx_home = b.alloc8(8)
                     if isinstance(op, VirtualEnumIter) and self._enum_idx_home is None:
                         self._enum_idx_home = b.alloc8(8)
 
@@ -3677,10 +3713,12 @@ class Lowerer(Emitter):
         words = max((op.SCRATCH for block in order for op in block.ops), default=0)
         vti_words = max(
             (
-                len(op.args)
+                1 if isinstance(op, VirtualSeqIter) else len(op.args)
                 for block in order
                 for op in block.ops
-                if isinstance(op, VirtualTupleIter) or (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
+                if isinstance(op, VirtualTupleIter)
+                or (isinstance(op, VirtualSeqIter) and op.unboxed_int)
+                or (isinstance(op, (StrConcat, BytesConcat)) and len(op.args) > 3)
             ),
             default=0,
         )

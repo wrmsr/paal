@@ -249,17 +249,18 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
     if not narrow and not ctx.debug['N']:
         return False
 
+    ar = fn.arena
     ins = (
-        [b.ins[j].copy() for j in range(npar)]
-        + [Ins(O.nop, 0, R, [R, R]) for _ in range(npar)]
-        + [b.ins[j].copy() for j in range(npar, b.nins)]
+        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, [x.arg[0], x.arg[1]], x.iid) for j in range(npar)]
+        + [ar.alloc(Ins, O.nop, 0, R, [R, R]) for _ in range(npar)]
+        + [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, [x.arg[0], x.arg[1]], x.iid) for j in range(npar, b.nins)]
     )
     b.ins = ins
 
     for j, op in narrow:
         i = b.ins[j]
         r = new_tmp(ctx, 'vw', i.cls, fn)
-        b.ins[j + npar] = Ins(op, i.cls, i.to, [r, R])
+        b.ins[j + npar] = ar.alloc(Ins, op, i.cls, i.to, [r, R])
         i.to = r
 
     return True

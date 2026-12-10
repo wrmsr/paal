@@ -6,8 +6,10 @@ constructors (`NamedTuple`, `dataclass`), isinstance site caches, and profiling 
 Replaces 53 C++ helpers in `paal/_rt/helpers.cc` with zero-variadic, cross-arch (`amd64` + `arm64`, Linux + Darwin)
 compiled native stubs.
 """
+import array as _array
 import sys
 
+from ...cpy.layout import array_layout
 from ..compiler import StubRegistry
 from ..layouts import ENTRY
 from ..layouts import LL
@@ -183,7 +185,21 @@ FUNC_ATTR_OFFSETS_ADDR: int = LL['func_attr_offsets_addr']
 PY_VECTORCALL_ARGUMENTS_OFFSET: int = 1 << 63
 PAAL_SEEN_NUMBER: int = 3
 PAAL_SEEN_BIG_INT: int = 5
+PAAL_SEEN_ARRAY_INT: int = 7
+PAAL_SEEN_ARRAY_DBL: int = 9
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
+
+_ARR = array_layout()
+ARR_VALID: int = 1 if _ARR is not None else 0
+ARRAY_TYPE_ADDR: int = id(_array.array)
+ARR_DESCR_OFF: int = _ARR.ob_descr_offset if _ARR is not None else 0
+ARR_DESCR_TC_OFF: int = _ARR.descr_typecode_offset if _ARR is not None else 0
+CH_d: int = ord('d')
+CH_i: int = ord('i')
+CH_q: int = ord('q')
+CH_l: int = ord('l')
+CH_I: int = ord('I')
+CH_B: int = ord('B')
 
 
 ##
@@ -280,7 +296,11 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
     cur: u64 = load_u64(word)
     if cur == u64(0):
         if a_type != 0:
-            note_val: u64 = u64(INT_TYPE_ADDR) if value == u64(PAAL_SEEN_BIG_INT) else value
+            note_val: u64 = value
+            if value == u64(PAAL_SEEN_BIG_INT):
+                note_val = u64(INT_TYPE_ADDR)
+            elif value == u64(PAAL_SEEN_ARRAY_INT) or value == u64(PAAL_SEEN_ARRAY_DBL):
+                note_val = u64(ARRAY_TYPE_ADDR)
             rt.paal_feedback_note_type(ptr(note_val))
 
         store_u64(word, value)
@@ -300,6 +320,15 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
             ):
                 if cur != u64(PAAL_SEEN_NUMBER):
                     store_u64(word, u64(PAAL_SEEN_NUMBER))
+                return
+
+            if (
+                    ARR_VALID == 1
+                    and cur in (u64(ARRAY_TYPE_ADDR), u64(PAAL_SEEN_ARRAY_INT), u64(PAAL_SEEN_ARRAY_DBL))
+                    and value in (u64(ARRAY_TYPE_ADDR), u64(PAAL_SEEN_ARRAY_INT), u64(PAAL_SEEN_ARRAY_DBL))
+            ):
+                if cur != u64(ARRAY_TYPE_ADDR):
+                    store_u64(word, u64(ARRAY_TYPE_ADDR))
                 return
 
         store_u64(word, u64(1))
@@ -929,6 +958,12 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
     tp: u64 = u64(PyObj(obj).ob_type)
     if tp == u64(INT_TYPE_ADDR) and PyLong(obj).lv_tag >= u64(LONG_THREE_DIGIT_LIMIT):
         tp = u64(PAAL_SEEN_BIG_INT)
+    elif ARR_VALID == 1 and tp == u64(ARRAY_TYPE_ADDR):
+        tc: i32 = i32(load_u8(load_ptr(obj, ARR_DESCR_OFF), ARR_DESCR_TC_OFF))
+        if tc == CH_d:
+            tp = u64(PAAL_SEEN_ARRAY_DBL)
+        elif tc in (CH_i, CH_q, CH_l, CH_I, CH_B):
+            tp = u64(PAAL_SEEN_ARRAY_INT)
     cur: u64 = load_u64(word)
     if cur == tp or cur == u64(1):
         return

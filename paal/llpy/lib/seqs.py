@@ -8,6 +8,7 @@ Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`
 `helpers.cc`.
 """
 import array
+import ctypes
 
 from ...cpy.layout import array_layout
 from ...cpy.layout import bytearray_layout
@@ -146,9 +147,24 @@ _ARR_LAY = array_layout()
 ARR_VALID: int = 1 if _ARR_LAY.valid else 0
 ARR_SIZE_OFF: int = _ARR_LAY.ob_size_offset
 ARR_ITEM_OFF: int = _ARR_LAY.ob_item_offset
+ARR_ALLOC_OFF: int = _ARR_LAY.allocated_offset
 ARR_DESCR_OFF: int = _ARR_LAY.ob_descr_offset
+ARR_EXPORTS_OFF: int = _ARR_LAY.ob_exports_offset
 ARR_DESCR_TC_OFF: int = _ARR_LAY.descr_typecode_offset
 ARRAY_TYPE_ADDR: int = id(array.array)
+
+
+def _probe_array_append_meth() -> int:
+    ml = ctypes.c_void_p.from_address(id(array.array.append) + OBJ.method_descr_method_offset).value or 0
+    if not ml:
+        return 0
+    flags = ctypes.c_int.from_address(ml + OBJ.methoddef_flags_offset).value
+    if flags != OBJ.meth_o:
+        return 0
+    return ctypes.c_void_p.from_address(ml + OBJ.methoddef_meth_offset).value or 0
+
+
+ARRAY_APPEND_METH: int = _probe_array_append_meth()
 
 PYBUFFER_SIZE: int = LL['pybuffer_size']
 PYBUF_FORMAT: int = LL['pybuf_format']
@@ -1761,6 +1777,9 @@ def paal_fast_len(obj: ptr) -> i64:
         if (mv.flags & MEMORYVIEW_RELEASED_FLAG) == 0 and mv.ndim > 0:
             return load_i64(mv.shape)
 
+    if ARR_VALID == 1 and tp == ARRAY_TYPE_ADDR:
+        return load_i64(obj, ARR_SIZE_OFF)
+
     return -1
 
 
@@ -2039,6 +2058,158 @@ def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
     return ok
 
 
+@mir_fn
+def ll_array_append_int(arr: ptr, val: i64) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        if load_i64(arr, ARR_EXPORTS_OFF) == 0:
+            sz: i64 = load_i64(arr, ARR_SIZE_OFF)
+            alloc: i64 = load_i64(arr, ARR_ALLOC_OFF)
+            if sz < alloc:
+                buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+                tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+                if tc == CH_I and val >= 0 and val <= 4294967295:
+                    store_u32(buf_f, sz * SIZEOF_INT, u32(val))
+                    ok_f = 1
+                elif tc == CH_q:
+                    store_i64(buf_f, sz * 8, val)
+                    ok_f = 1
+                elif tc == CH_i and val >= INT_MIN and val <= INT_MAX:
+                    store_i32(buf_f, sz * SIZEOF_INT, i32(val))
+                    ok_f = 1
+                elif tc == CH_B and val >= 0 and val <= 255:
+                    store_u8(buf_f, sz, u8(val))
+                    ok_f = 1
+                elif tc == CH_l and val >= LONG_MIN and val <= LONG_MAX:
+                    if SIZEOF_LONG == 8:
+                        store_i64(buf_f, sz * 8, val)
+                    else:
+                        store_i32(buf_f, sz * 4, i32(val))
+                    ok_f = 1
+                elif tc == CH_h and val >= -32768 and val <= 32767:
+                    store_i16(buf_f, sz * SIZEOF_SHORT, i16(val))
+                    ok_f = 1
+                elif tc == CH_H and val >= 0 and val <= 65535:
+                    store_u16(buf_f, sz * SIZEOF_SHORT, u16(val))
+                    ok_f = 1
+                elif tc == CH_b and val >= -128 and val <= 127:
+                    store_i8(buf_f, sz, i8(val))
+                    ok_f = 1
+                elif tc == CH_d:
+                    store_f64(buf_f, sz * 8, f64(val))
+                    ok_f = 1
+                if ok_f != 0:
+                    store_i64(arr, ARR_SIZE_OFF, sz + 1)
+        mutex_unlock(arr)
+        if ok_f != 0:
+            return 1
+
+    if ARRAY_APPEND_METH != 0 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+        py_val: ptr = cpy.PyLong_FromLongLong(val)
+        if unlikely(py_val == NULL):
+            cpy.PyErr_Clear()
+            return 0
+        res: ptr = call_ptr(ARRAY_APPEND_METH, ptr, (ptr, arr), (ptr, py_val))
+        cpy.Py_DecRef(py_val)
+        if unlikely(res == NULL):
+            cpy.PyErr_Clear()
+            return 0
+        cpy.Py_DecRef(res)
+        return 1
+
+    return 0
+
+
+@mir_fn
+def ll_array_pop_int(arr: ptr, out: ptr) -> i32:
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        ok_f: i32 = 0
+        if load_i64(arr, ARR_EXPORTS_OFF) == 0:
+            sz: i64 = load_i64(arr, ARR_SIZE_OFF)
+            if sz > 0:
+                idx: i64 = sz - 1
+                buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+                tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+                vf: i64 = 0
+                matched_f: bool_ = True
+                if tc == CH_I:
+                    vf = i64(load_u32(buf_f, idx * SIZEOF_INT))
+                elif tc == CH_q:
+                    vf = load_i64(buf_f, idx * 8)
+                elif tc == CH_i:
+                    vf = i64(load_i32(buf_f, idx * SIZEOF_INT))
+                elif tc == CH_B:
+                    vf = i64(load_u8(buf_f, idx))
+                elif tc == CH_l:
+                    if SIZEOF_LONG == 8:
+                        vf = load_i64(buf_f, idx * 8)
+                    else:
+                        vf = i64(load_i32(buf_f, idx * 4))
+                elif tc == CH_h:
+                    vf = i64(load_i16(buf_f, idx * SIZEOF_SHORT))
+                elif tc == CH_b:
+                    vf = i64(load_i8(buf_f, idx))
+                elif tc == CH_H:
+                    vf = i64(load_u16(buf_f, idx * SIZEOF_SHORT))
+                else:
+                    matched_f = False
+
+                if matched_f and vf >= -COMPACT_INT_LIMIT and vf < COMPACT_INT_LIMIT:
+                    store_i64(arr, ARR_SIZE_OFF, idx)
+                    store_i64(out, vf)
+                    ok_f = 1
+        mutex_unlock(arr)
+        return ok_f
+
+    return 0
+
+
+@mir_fn
+def ll_array_viter_next_int(arr: ptr, idx: i64, out: ptr) -> i32:
+    # Returns: 1 = item stored to `*out`, 0 = exhausted, -1 = leave to interpreter (unsupported tc / non-s59 / lock).
+    if unlikely(idx < 0):
+        return 0
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+        nf: i64 = load_i64(arr, ARR_SIZE_OFF)
+        if u64(idx) >= u64(nf):
+            mutex_unlock(arr)
+            return 0
+        buf_f: ptr = load_ptr(arr, ARR_ITEM_OFF)
+        tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        vf: i64 = 0
+        matched_f: bool_ = True
+        if tc == CH_I:
+            vf = i64(load_u32(buf_f, idx * SIZEOF_INT))
+        elif tc == CH_q:
+            vf = load_i64(buf_f, idx * 8)
+        elif tc == CH_i:
+            vf = i64(load_i32(buf_f, idx * SIZEOF_INT))
+        elif tc == CH_B:
+            vf = i64(load_u8(buf_f, idx))
+        elif tc == CH_l:
+            if SIZEOF_LONG == 8:
+                vf = load_i64(buf_f, idx * 8)
+            else:
+                vf = i64(load_i32(buf_f, idx * 4))
+        elif tc == CH_h:
+            vf = i64(load_i16(buf_f, idx * SIZEOF_SHORT))
+        elif tc == CH_b:
+            vf = i64(load_i8(buf_f, idx))
+        elif tc == CH_H:
+            vf = i64(load_u16(buf_f, idx * SIZEOF_SHORT))
+        else:
+            matched_f = False
+
+        rc: i32 = -1
+        if matched_f and vf >= -COMPACT_INT_LIMIT and vf < COMPACT_INT_LIMIT:
+            store_i64(out, vf)
+            rc = 1
+        mutex_unlock(arr)
+        return rc
+
+    return -1
+
+
 @mir_inline
 def _elem_order_cmp(a: ptr, b: ptr) -> i32:
     # Returns: -2 = bail/slow, -1 = a < b, 0 = a == b, 1 = a > b, 2 = unordered (NaN).
@@ -2286,3 +2457,6 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_array_set_double', paal_array_set_double)
     reg.register('paal_array_get_int', paal_array_get_int)
     reg.register('paal_array_set_int', paal_array_set_int)
+    reg.register('ll_array_append_int', ll_array_append_int)
+    reg.register('ll_array_pop_int', ll_array_pop_int)
+    reg.register('ll_array_viter_next_int', ll_array_viter_next_int)

@@ -39,6 +39,8 @@ from ...utils import dataclasses as dc
 from ..ir.ops import MEMBER_STORE_LEAVES
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayAppendInt
+from ..ir.ops import ArrayPopInt
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolNot
 from ..ir.ops import BoxBool
@@ -938,7 +940,7 @@ class CallRules:
         if nargs == 0 and isinstance(callee, Const) and callee.obj is object.__init__ and not may_be_null(nothing, st):
             self_entry = st.stack[-1]
             del st.stack[-2:]
-            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=type(None)))))
             if self_entry.owned and self_entry.value.rep is Rep.REF:
                 self._l.release(instr, [self_entry.value])
             return True
@@ -951,9 +953,56 @@ class CallRules:
         ):
             recv = st.stack[-2]
             arg_entry = self._l.as_object(st.stack[-1])
-            self._l.emit(ListAppend(args=[recv.value, arg_entry.value], owned=arg_entry.owned))
+            self._l.emit(self._l.arena.alloc(ListAppend, args=[recv.value, arg_entry.value], owned=arg_entry.owned))
             del st.stack[-3:]
-            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=type(None)))))
+            if self._l.inline is not None:
+                self._l.inline.done = True
+            if recv.owned:
+                self._l.release(instr, [recv.value])
+            return True
+
+        if (
+                nargs == 1 and isinstance(callee, Const) and callee.obj is array.array.append and
+                not may_be_null(nothing, st) and not self._l.observed and
+                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
+                self._l.known_type(st.stack[-2].value) is array.array
+        ):
+            recv = st.stack[-2]
+            arg_e = st.stack[-1]
+            ival_a: Value | None = None
+            state_a = self._l.frame_state(instr)
+            if arg_e.value.rep is Rep.INT:
+                ival_a = arg_e.value
+            elif arg_e.value.rep is Rep.REF and arg_e.local is None:
+                arg_cls_a = self._l.known_type(arg_e.value)
+                obs_a = self._observed_call_args(instr.offset, 1) if arg_cls_a is None else ()
+                if arg_cls_a is int or (
+                        obs_a and obs_a[0] is not None and obs_a[0].one is int and not obs_a[0].big_int
+                ):
+                    ival_a = self._l.emit(self._l.arena.alloc(UnboxInt, args=[arg_e.value], state=state_a))
+            if ival_a is not None:
+                self._l.emit(self._l.arena.alloc(ArrayAppendInt, args=[recv.value, ival_a], state=state_a))
+                del st.stack[-3:]
+                st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
+                if self._l.inline is not None:
+                    self._l.inline.done = True
+                rel_a = [e.value for e in (recv, arg_e) if e.owned and e.value.rep is Rep.REF]
+                if rel_a:
+                    self._l.release(instr, rel_a)
+                return True
+
+        if (
+                nargs == 0 and isinstance(callee, Const) and callee.obj is array.array.pop and
+                not may_be_null(nothing, st) and not self._l.observed and
+                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
+                self._l.known_type(st.stack[-1].value) is array.array
+        ):
+            recv = st.stack[-1]
+            state_p = self._l.frame_state(instr)
+            pop_v = self._l.emit(self._l.arena.alloc(ArrayPopInt, args=[recv.value], state=state_p))
+            del st.stack[-2:]
+            st.stack.append(Entry(pop_v))
             if self._l.inline is not None:
                 self._l.inline.done = True
             if recv.owned:
@@ -977,12 +1026,12 @@ class CallRules:
             if isinstance(arg_entry.value, VirtualTuple):
                 for elem in arg_entry.value.args:
                     obj = self._l.as_object(Entry(elem, owned=False))
-                    self._l.emit(ListAppend(args=[recv.value, obj.value], owned=obj.owned))
+                    self._l.emit(self._l.arena.alloc(ListAppend, args=[recv.value, obj.value], owned=obj.owned))
             else:
-                self._l.emit(ListExtend(args=[recv.value, arg_entry.value], state=state))
+                self._l.emit(self._l.arena.alloc(ListExtend, args=[recv.value, arg_entry.value], state=state))
 
             del st.stack[-3:]
-            st.stack.append(Entry(self._l.emit(Const(obj=None, type=type(None)))))
+            st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=type(None)))))
             if self._l.inline is not None:
                 self._l.inline.done = True
             self._l.release(instr, [e.value for e in (recv, arg_entry) if e.owned and e.value.rep is Rep.REF])
@@ -1012,7 +1061,8 @@ class CallRules:
                 self._l.known_type(st.stack[-1].value) in (None, set, frozenset)
         ):
             recv, arg_e = st.stack[-2], st.stack[-1]
-            res_dj = self._l.emit(SetIsDisjoint(
+            res_dj = self._l.emit(self._l.arena.alloc(
+                SetIsDisjoint,
                 args=[recv.value, arg_e.value],
                 state=self._l.frame_state(instr),
             ))
@@ -1058,18 +1108,20 @@ class CallRules:
             if key_e.value.rep is Rep.INT:
                 state = self._l.frame_state(instr)
                 if callee.obj is set.add:
-                    self._l.emit(SetAdd(key_type=int, args=[recv.value, key_e.value], state=state))
+                    self._l.emit(self._l.arena.alloc(SetAdd, key_type=int, args=[recv.value, key_e.value], state=state))
                     del st.stack[-3:]
-                    st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                    st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
                     if self._l.inline is not None:
                         self._l.inline.done = True
                     if recv.owned:
                         self._l.release(instr, [recv.value])
                     return True
 
-                was = self._l.emit(SetDiscard(key_type=int, args=[recv.value, key_e.value], state=state))
+                was = self._l.emit(self._l.arena.alloc(
+                    SetDiscard, key_type=int, args=[recv.value, key_e.value], state=state,
+                ))
                 del st.stack[-3:]
-                st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
                 if self._l.inline is not None:
                     self._l.inline.done = True
                 rel_list: list[Value | None] = [was]
@@ -1085,17 +1137,17 @@ class CallRules:
 
                 state = self._l.frame_state(instr)
                 if callee.obj is set.add:
-                    self._l.emit(SetAdd(args=[recv.value, key_e.value], state=state))
+                    self._l.emit(self._l.arena.alloc(SetAdd, args=[recv.value, key_e.value], state=state))
                     del st.stack[-3:]
-                    st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                    st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
                     if self._l.inline is not None:
                         self._l.inline.done = True
                     self._l.release(instr, [e.value for e in (recv, key_e) if e.owned and e.value.rep is Rep.REF])
                     return True
 
-                was = self._l.emit(SetDiscard(args=[recv.value, key_e.value], state=state))
+                was = self._l.emit(self._l.arena.alloc(SetDiscard, args=[recv.value, key_e.value], state=state))
                 del st.stack[-3:]
-                st.stack.append(Entry(self._l.emit(Const(obj=None, type=_NONE_TYPE))))
+                st.stack.append(Entry(self._l.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
                 if self._l.inline is not None:
                     self._l.inline.done = True
                 rel_list = [was]
@@ -1186,7 +1238,7 @@ class CallRules:
                     return self._object_delattr(instr, guard_callee=(held, object.__delattr__))
 
             if nargs == 1 and self._l.profile.called_class(instr.offset) is type:
-                self._l.emit(GuardIs(args=[callee], obj=type, state=self._l.frame_state(instr)))
+                self._l.emit(self._l.arena.alloc(GuardIs, args=[callee], obj=type, state=self._l.frame_state(instr)))
                 return self._type_of(instr, held)
 
             return False
@@ -1225,25 +1277,25 @@ class CallRules:
 
         if nargs == 0 and not self._l.observed:
             if callee.obj is list:
-                made = self._l.emit(BuildList(args=[], owned=()))
+                made = self._l.emit(self._l.arena.alloc(BuildList, args=[], owned=()))
                 del st.stack[-2:]
                 st.stack.append(Entry(made, owned=True))
                 return True
 
             if callee.obj is dict:
-                made = self._l.emit(BuildEmptyDict())
+                made = self._l.emit(self._l.arena.alloc(BuildEmptyDict))
                 del st.stack[-2:]
                 st.stack.append(Entry(made, owned=True))
                 return True
 
             if callee.obj is set:
-                made = self._l.emit(BuildEmptySet())
+                made = self._l.emit(self._l.arena.alloc(BuildEmptySet))
                 del st.stack[-2:]
                 st.stack.append(Entry(made, owned=True))
                 return True
 
             if callee.obj is tuple:
-                made = self._l.emit(Const(obj=(), type=tuple))
+                made = self._l.emit(self._l.arena.alloc(Const, obj=(), type=tuple))
                 del st.stack[-2:]
                 st.stack.append(Entry(made, owned=False))
                 return True
@@ -1252,7 +1304,7 @@ class CallRules:
             _ensure_abc_setup()
             counter_addr = _rt.abc_counter_addr()
             if counter_addr:
-                tok = self._l.emit(AbcToken(addr=counter_addr, state=self._l.frame_state(instr)))
+                tok = self._l.emit(self._l.arena.alloc(AbcToken, addr=counter_addr, state=self._l.frame_state(instr)))
                 del st.stack[-2:]
                 st.stack.append(Entry(tok))
                 return True
@@ -1273,7 +1325,7 @@ class CallRules:
             return False
         state = lf.frame_state(instr)
         fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(FloatSqrt(args=[fval], state=state))
+        res = lf.emit(self._l.arena.alloc(FloatSqrt, args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -1294,7 +1346,7 @@ class CallRules:
             return False
         state = lf.frame_state(instr)
         fval = lf.number_val(arg, at, state) if (is_num and at is None) else lf.float_of(arg, at, state)
-        res = lf.emit(FloatTrig(op=op_name, args=[fval], state=state))
+        res = lf.emit(self._l.arena.alloc(FloatTrig, op=op_name, args=[fval], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -1312,12 +1364,12 @@ class CallRules:
         if arg.value.rep is Rep.INT or (arg.value.rep is Rep.REF and at is int):
             state = lf.frame_state(instr)
             iv = lf.int_of(arg, state)
-            res = lf.emit(IntAbs(args=[iv], state=state))
+            res = lf.emit(self._l.arena.alloc(IntAbs, args=[iv], state=state))
 
         elif arg.value.rep is Rep.FLOAT or (arg.value.rep is Rep.REF and at is float):
             state = lf.frame_state(instr)
             fv = lf.float_of(arg, at, state)
-            res = lf.emit(FloatAbs(args=[fv]))
+            res = lf.emit(self._l.arena.alloc(FloatAbs, args=[fv]))
 
         else:
             return False
@@ -1345,13 +1397,13 @@ class CallRules:
             state = lf.frame_state(instr)
             lv = lf.int_of(left, state)
             rv = lf.int_of(right, state)
-            res = lf.emit(IntBinary(op=kind, args=[lv, rv], state=state))
+            res = lf.emit(self._l.arena.alloc(IntBinary, op=kind, args=[lv, rv], state=state))
 
         elif is_flt_l and is_flt_r:
             state = lf.frame_state(instr)
             lv = lf.float_of(left, lt, state)
             rv = lf.float_of(right, rt, state)
-            res = lf.emit(FloatBinary(op=kind, args=[lv, rv], state=state))
+            res = lf.emit(self._l.arena.alloc(FloatBinary, op=kind, args=[lv, rv], state=state))
 
         else:
             return False
@@ -1374,7 +1426,7 @@ class CallRules:
         if at is not None and at not in (str, bytes):
             return False
         state = lf.frame_state(instr)
-        res = lf.emit(Ord(args=[arg.value], state=state))
+        res = lf.emit(self._l.arena.alloc(Ord, args=[arg.value], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res))
         if arg.owned:
@@ -1418,12 +1470,14 @@ class CallRules:
         state = lf.frame_state(instr)
         if guard_callee is not None:
             lf.pin(guard_callee[1])
-            lf.emit(GuardCFunction(args=[guard_callee[0].value], func=guard_callee[1], state=state))
+            lf.emit(self._l.arena.alloc(
+                GuardCFunction, args=[guard_callee[0].value], func=guard_callee[1], state=state,
+            ))
 
         if lf.known_type(b_e.value) is not bytes:
             lf.guard_type(b_e.value, bytes, ver, state)
 
-        res = lf.emit(BytesToInt(big_endian=big_endian, args=[b_e.value], state=state))
+        res = lf.emit(self._l.arena.alloc(BytesToInt, big_endian=big_endian, args=[b_e.value], state=state))
         n_in = nargs + 2
         popped = st.stack[len(st.stack) - n_in:]
         del st.stack[len(st.stack) - n_in:]
@@ -1445,7 +1499,7 @@ class CallRules:
             return False
         state = lf.frame_state(instr)
         iv = lf.int_of(arg, state)
-        res = lf.emit(Chr(args=[iv], state=state))
+        res = lf.emit(self._l.arena.alloc(Chr, args=[iv], state=state))
         del st.stack[-3:]
         st.stack.append(Entry(res, owned=True))
         if arg.owned and arg.value.rep is Rep.REF:
@@ -1469,13 +1523,13 @@ class CallRules:
                 return True
 
             if cls is float:
-                f = lf.emit(IntToFloat(args=[v]))
+                f = lf.emit(self._l.arena.alloc(IntToFloat, args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(f))
                 return True
 
             if cls is str:
-                s = lf.emit(IntToStr(args=[v]))
+                s = lf.emit(self._l.arena.alloc(IntToStr, args=[v]))
                 del st.stack[-3:]
                 st.stack.append(Entry(s, owned=True))
                 return True
@@ -1489,7 +1543,7 @@ class CallRules:
                 return True
 
             if cls is int:
-                iv = lf.emit(FloatToInt(args=[v], state=lf.frame_state(instr)))
+                iv = lf.emit(self._l.arena.alloc(FloatToInt, args=[v], state=lf.frame_state(instr)))
                 del st.stack[-3:]
                 st.stack.append(Entry(iv))
                 return True
@@ -1516,13 +1570,13 @@ class CallRules:
             if arg.owned:
                 st.stack.append(arg)
             else:
-                st.stack.append(Entry(lf.emit(Dup(args=[v], type=cls)), owned=True))
+                st.stack.append(Entry(lf.emit(self._l.arena.alloc(Dup, args=[v], type=cls)), owned=True))
 
             return True
 
         if cls is float and seen_cls is int:
-            u = lf.emit(UnboxInt(args=[v], state=lf.frame_state(instr)))
-            f = lf.emit(IntToFloat(args=[u]))
+            u = lf.emit(self._l.arena.alloc(UnboxInt, args=[v], state=lf.frame_state(instr)))
+            f = lf.emit(self._l.arena.alloc(IntToFloat, args=[u]))
             del st.stack[-3:]
             st.stack.append(Entry(f))
             if arg.owned:
@@ -1532,7 +1586,7 @@ class CallRules:
         if cls is int and seen_cls is float:
             state = lf.frame_state(instr)
             fv = lf.float_of(arg, float, state)
-            iv = lf.emit(FloatToInt(args=[fv], state=state))
+            iv = lf.emit(self._l.arena.alloc(FloatToInt, args=[fv], state=state))
             del st.stack[-3:]
             st.stack.append(Entry(iv))
             if arg.owned:
@@ -1546,7 +1600,7 @@ class CallRules:
                     return False
                 lf.guard_type(v, int, ver, lf.frame_state(instr))
 
-            s = lf.emit(IntToStr(args=[v]))
+            s = lf.emit(self._l.arena.alloc(IntToStr, args=[v]))
             del st.stack[-3:]
             st.stack.append(Entry(s, owned=True))
             if arg.owned:
@@ -1561,7 +1615,8 @@ class CallRules:
         arg = st.stack[-1]
         if isinstance(arg.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
             arg = st.stack[-1] = lf.as_object(arg)
-        ref = lf.emit(WeakrefNew(
+        ref = lf.emit(self._l.arena.alloc(
+            WeakrefNew,
             args=[arg.value],
             instr=instr,
             type=weakref.ReferenceType,
@@ -1669,14 +1724,14 @@ class CallRules:
         state = lf.frame_state(instr)
         if guard_callee is not None:
             held_e, expected = guard_callee
-            lf.emit(GuardIs(args=[held_e.value], obj=expected, state=state))
+            lf.emit(self._l.arena.alloc(GuardIs, args=[held_e.value], obj=expected, state=state))
 
-        fn = lf.emit(ResolveMethod(args=[obj_e.value, name_e.value], state=state))
-        vbm = lf.emit(VirtualBoundMethod(args=[fn, obj_e.value], obj_owned=obj_e.owned))
+        fn = lf.emit(self._l.arena.alloc(ResolveMethod, args=[obj_e.value, name_e.value], state=state))
+        vbm = lf.emit(self._l.arena.alloc(VirtualBoundMethod, args=[fn, obj_e.value], obj_owned=obj_e.owned))
         del st.stack[-4:]
         st.stack.append(Entry(vbm, owned=False))
         if guard_callee is not None and guard_callee[0].owned:
-            lf.emit(Close(args=[guard_callee[0].value]))
+            lf.emit(self._l.arena.alloc(Close, args=[guard_callee[0].value]))
         if name_e.owned:
             lf.release(instr, [name_e.value])
         return True
@@ -1699,10 +1754,11 @@ class CallRules:
                     k1_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod),
             ):
                 if nargs == 1:
-                    def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+                    def_e = Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE)))
                 else:
                     def_e = st.stack[-1] = lf.as_object(st.stack[-1])
-                val = lf.emit(DictLookupTuple2(
+                val = lf.emit(self._l.arena.alloc(
+                    DictLookupTuple2,
                     mode='get',
                     frozen=frozen,
                     k0_cls=lf.known_type(k0_v),
@@ -1725,11 +1781,12 @@ class CallRules:
             key_e = st.stack[-n_in + 2] = lf.as_object(key_e)
 
         if nargs == 1:
-            def_e = Entry(lf.emit(Const(obj=None, type=_NONE_TYPE)))
+            def_e = Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE)))
         else:
             def_e = st.stack[-1] = lf.as_object(st.stack[-1])
 
-        val = lf.emit(DictGet(
+        val = lf.emit(self._l.arena.alloc(
+            DictGet,
             args=[recv.value, key_e.value, def_e.value],
             frozen=frozen,
             state=lf.frame_state(instr),
@@ -1764,7 +1821,7 @@ class CallRules:
             args = [recv.value, key_e.value, def_e.value]
             rel_entries = (recv, key_e, def_e)
 
-        val = lf.emit(DictPop(args=args, has_default=nargs == 2, state=lf.frame_state(instr)))
+        val = lf.emit(self._l.arena.alloc(DictPop, args=args, has_default=nargs == 2, state=lf.frame_state(instr)))
         del st.stack[-n_in:]
         st.stack.append(Entry(val, owned=True))
         if lf.inline is not None:
@@ -1804,11 +1861,12 @@ class CallRules:
             state = lf.frame_state(instr)
             if guard_callee is not None:
                 gc_e, gc_obj = guard_callee
-                lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=state))
+                lf.emit(self._l.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=state))
                 lf.pin(gc_obj)
             lf.guard_type(owner.value, cls, mplan.version, state)
             raw_val = unbox_for_member(lf, val_e, mplan.kind, state)
-            lf.emit(StoreMember(
+            lf.emit(self._l.arena.alloc(
+                StoreMember,
                 args=[owner.value, raw_val],
                 offset=mplan.offset,
                 kind=mplan.kind,
@@ -1819,7 +1877,7 @@ class CallRules:
             ))
             lf.pin(cls)
             del st.stack[-5:]
-            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
             if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
             rel_m: list[Value | None] = [
@@ -1837,7 +1895,7 @@ class CallRules:
         slot = kind == 'slot'
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.emit(self._l.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
             lf.pin(gc_obj)
 
         rel_inputs = [owner.value] if owner.owned else []
@@ -1850,7 +1908,8 @@ class CallRules:
             steal = val_e.owned and val_e.value is not owner.value
             if val_e.owned and not steal:
                 rel_inputs.append(val_e.value)
-            was = lf.emit(StoreField(
+            was = lf.emit(self._l.arena.alloc(
+                StoreField,
                 args=[owner.value, val_e.value],
                 instr=instr,
                 version=version,
@@ -1863,7 +1922,7 @@ class CallRules:
             ))
             lf.pin(cls)
             del st.stack[-5:]
-            st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
             if not (not body.in_loop and owner.value is body.ctor_inst):
                 body.done = True
             if body.in_loop:
@@ -1879,7 +1938,8 @@ class CallRules:
         steal = val_e.owned and val_e.value is not owner.value
         if val_e.owned and not steal:
             rel_inputs.append(val_e.value)
-        was = lf.emit(StoreField(
+        was = lf.emit(self._l.arena.alloc(
+            StoreField,
             args=[owner.value, val_e.value],
             instr=instr,
             version=version,
@@ -1892,7 +1952,7 @@ class CallRules:
         ))
         lf.pin(cls)
         del st.stack[-5:]
-        st.stack.append(Entry(lf.emit(Const(obj=None, type=_NONE_TYPE))))
+        st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=_NONE_TYPE))))
         lf.release(instr, [was, *rel_inputs])
         return True
 
@@ -1925,7 +1985,7 @@ class CallRules:
 
         if guard_callee is not None:
             gc_e, gc_obj = guard_callee
-            lf.emit(GuardIs(args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
+            lf.emit(self._l.arena.alloc(GuardIs, args=[gc_e.value], obj=gc_obj, state=lf.frame_state(instr)))
             lf.pin(gc_obj)
 
         lf.call_out()
@@ -1934,7 +1994,8 @@ class CallRules:
         state = lf.frame_state(instr, next_instr=then)
         lf.guard_type(owner.value, cls, plan.version, state)
         lf.pin(attr)
-        res = lf.emit(DeleteField(
+        res = lf.emit(self._l.arena.alloc(
+            DeleteField,
             args=[owner.value],
             instr=instr,
             attr=attr,
@@ -1962,32 +2023,34 @@ class CallRules:
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=bool(x.value.args), type=bool))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=bool(x.value.args), type=bool))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=False, type=bool))))
             return True
 
         if x.value.rep is Rep.INT:
-            flag = lf.emit(IntCompare(cond='ne', args=[x.value, lf.emit(ConstInt(value=0))]))
+            flag = lf.emit(self._l.arena.alloc(
+                IntCompare, cond='ne', args=[x.value, lf.emit(self._l.arena.alloc(ConstInt, value=0))],
+            ))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(BoxBool, args=[flag]))))
             return True
 
         if x.value.rep is Rep.BOOL:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[x.value]))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(BoxBool, args=[x.value]))))
             return True
 
         if x.value.rep is not Rep.REF or x.local is not None:
             return False
 
         if is_truthy_or_none(x.value):
-            flag = lf.emit(BoolNot(args=[lf.emit(IsNone(args=[x.value]))]))
+            flag = lf.emit(self._l.arena.alloc(BoolNot, args=[lf.emit(self._l.arena.alloc(IsNone, args=[x.value]))]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(BoxBool, args=[flag]))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
@@ -1997,7 +2060,7 @@ class CallRules:
             cal = lf.profile.read(Callees, instr.offset)
             arg_cls = cal.arg0_cls if cal is not None else None
             if arg_cls is _NONE_TYPE:
-                lf.emit(GuardIs(args=[x.value], obj=None, state=lf.frame_state(instr)))
+                lf.emit(self._l.arena.alloc(GuardIs, args=[x.value], obj=None, state=lf.frame_state(instr)))
                 cls = _NONE_TYPE
 
             elif arg_cls is bool or (arg_cls is not None and arg_cls in TRUTHS):
@@ -2013,15 +2076,15 @@ class CallRules:
 
         if cls is _NONE_TYPE:
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=False, type=bool))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=False, type=bool))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
 
         if cls in TRUTHS:
-            flag = lf.emit(Truth(kind=cls, args=[x.value]))
+            flag = lf.emit(self._l.arena.alloc(Truth, kind=cls, args=[x.value]))
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(BoxBool(args=[flag]))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(BoxBool, args=[flag]))))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
@@ -2034,12 +2097,12 @@ class CallRules:
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(ConstInt(value=len(x.value.args)))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(ConstInt, value=len(x.value.args)))))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(ConstInt(value=0))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(ConstInt, value=0))))
             return True
 
         def _len_kind(c: type | None) -> type | None:
@@ -2067,7 +2130,7 @@ class CallRules:
 
         if kind is None and lf.inline is None:
             return False  # (at top level, let CallBuiltin len keep its profiled plan when type is unknown)
-        length = lf.emit(Length(kind=kind, args=[x.value], state=lf.frame_state(instr)))
+        length = lf.emit(self._l.arena.alloc(Length, kind=kind, args=[x.value], state=lf.frame_state(instr)))
         del st.stack[-3:]
         st.stack.append(Entry(length))
         if x.owned:
@@ -2080,16 +2143,16 @@ class CallRules:
         x = st.stack[-1]
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=tuple, type=type))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=tuple, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                lf.emit(self._l.arena.alloc(Close, args=[callee.value]))
             return True
 
         if isinstance(x.value, VirtualEmptyDict):
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=dict, type=type))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=dict, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                lf.emit(self._l.arena.alloc(Close, args=[callee.value]))
             return True
 
         known = lf.known_type(x.value)
@@ -2100,18 +2163,20 @@ class CallRules:
         if known is not None:
             lf.pin(known)
             del st.stack[-3:]
-            st.stack.append(Entry(lf.emit(Const(obj=known, type=type))))
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=known, type=type))))
             if callee is not None and callee.owned:
-                lf.emit(Close(args=[callee.value]))
+                lf.emit(self._l.arena.alloc(Close, args=[callee.value]))
             if x.owned:
                 lf.release(instr, [x.value])
             return True
 
-        found = lf.emit(TypeOf(args=[x.value]))
+        found = lf.emit(self._l.arena.alloc(TypeOf, args=[x.value]))
         del st.stack[-3:]
         st.stack.append(Entry(found, owned=True))
         if callee is not None and callee.owned:
-            lf.emit(Close(args=[callee.value]))  # (`type`, by the guard: giving it up runs nothing)
+            lf.emit(self._l.arena.alloc(
+                Close, args=[callee.value],
+            ))  # (`type`, by the guard: giving it up runs nothing)
         if x.owned:
             lf.release(instr, [x.value])
         return True
@@ -2126,7 +2191,7 @@ class CallRules:
         if ref.value.rep is not Rep.REF or ref.local is not None or not version:
             return False
         lf.guard_type(ref.value, weakref.ref, version, lf.frame_state(instr))
-        got = lf.emit(WeakrefGet(args=[ref.value]))
+        got = lf.emit(self._l.arena.alloc(WeakrefGet, args=[ref.value]))
         del st.stack[-2:]
         st.stack.append(Entry(got, owned=True))
         if ref.owned:
@@ -2139,8 +2204,15 @@ class CallRules:
         abc_ver = _rt.type_version(origin)
         if not meta_ver or not abc_ver:
             return False
-        lf.emit(GuardClassVersion(args=[lf.emit(Const(obj=abc.ABCMeta))], version=meta_ver, state=state))
-        lf.emit(GuardClassVersion(args=[lf.emit(Const(obj=origin))], version=abc_ver, state=state))
+        lf.emit(self._l.arena.alloc(
+            GuardClassVersion,
+            args=[lf.emit(self._l.arena.alloc(Const, obj=abc.ABCMeta))],
+            version=meta_ver,
+            state=state,
+        ))
+        lf.emit(self._l.arena.alloc(
+            GuardClassVersion, args=[lf.emit(self._l.arena.alloc(Const, obj=origin))], version=abc_ver, state=state,
+        ))
         lf.pin(abc.ABCMeta)
         lf.pin(origin)
         return True
@@ -2166,7 +2238,8 @@ class CallRules:
                     if self._guard_abc_types(ak[1], state):
                         sga_ver, val_off, valid_off = lay
                         lf.guard_type(asked, type(asked.obj), sga_ver, state)
-                        lf.emit(GuardFieldIs(
+                        lf.emit(self._l.arena.alloc(
+                            GuardFieldIs,
                             args=[asked],
                             offset=val_off,
                             valid_offset=valid_off,
@@ -2180,13 +2253,13 @@ class CallRules:
         if isinstance(asked, ReadGlobal):
             now = asked.globals.get(asked.global_name, asked.builtins.get(asked.global_name))
             if _plain_classes(now):
-                lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                lf.emit(self._l.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
                 lf.pin(now)
                 return True, False, _exact_plain_types(now)
 
             if (ak := _abc_or_sga_kind(now)) is not None:
                 if ak[0] == 'abc' and _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1]):
-                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                    lf.emit(self._l.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
                     lf.pin(now)
                     self._guard_abc_types(ak[1], state)
                     return False, True, ()
@@ -2197,11 +2270,12 @@ class CallRules:
                         _rt.type_version(abc.ABCMeta) and _rt.type_version(ak[1])
                 ):
                     sga_ver, val_off, valid_off = lay
-                    lf.emit(GuardIs(args=[asked], obj=now, state=state))
+                    lf.emit(self._l.arena.alloc(GuardIs, args=[asked], obj=now, state=state))
                     lf.pin(now)
                     self._guard_abc_types(ak[1], state)
                     lf.guard_type(asked, type(now), sga_ver, state)
-                    lf.emit(GuardFieldIs(
+                    lf.emit(self._l.arena.alloc(
+                        GuardFieldIs,
                         args=[asked],
                         offset=val_off,
                         valid_offset=valid_off,
@@ -2227,7 +2301,8 @@ class CallRules:
             obj, cls = st.stack[-2], st.stack[-1]
             state = lf.frame_state(instr)
             cached, abc_cached, exact_types = self._kept(cls.value, state)
-            answer = lf.emit(IsInstanceKnown(
+            answer = lf.emit(self._l.arena.alloc(
+                IsInstanceKnown,
                 args=[obj.value, cls.value],
                 cached=cached,
                 abc_cached=abc_cached,
@@ -2248,7 +2323,8 @@ class CallRules:
         obj, cls = st.stack[-2], st.stack[-1]
         state = lf.frame_state(instr)
         cached, abc_cached, exact_types = self._kept(cls.value, state)
-        answer = lf.emit(IsInstance(
+        answer = lf.emit(self._l.arena.alloc(
+            IsInstance,
             args=[obj.value, cls.value],
             instr=instr,
             cached=cached,
@@ -2274,7 +2350,7 @@ class CallRules:
         if lf.inline is not None:
             derived, cls = st.stack[-2], st.stack[-1]
             state = lf.frame_state(instr)
-            answer = lf.emit(IsSubclassKnown(args=[derived.value, cls.value], state=state))
+            answer = lf.emit(self._l.arena.alloc(IsSubclassKnown, args=[derived.value, cls.value], state=state))
             del st.stack[-4:]
             st.stack.append(Entry(answer))
             lf.release(instr, [e.value for e in (derived, cls) if e.owned])
@@ -2285,7 +2361,7 @@ class CallRules:
         lf.call_out()
         derived, cls = st.stack[-2], st.stack[-1]
         state = lf.frame_state(instr)
-        answer = lf.emit(IsSubclass(args=[derived.value, cls.value], instr=instr, state=state))
+        answer = lf.emit(self._l.arena.alloc(IsSubclass, args=[derived.value, cls.value], instr=instr, state=state))
         del st.stack[-4:]
         st.stack.append(Entry(answer))
         lf.release(instr, [e.value for e in (derived, cls) if e.owned])
@@ -2313,7 +2389,8 @@ class CallRules:
                 isinstance(kw_names, Const) and
                 (kw_kind := _ll_kw_builtin_kind(callee_kw.obj, has_self_kw, instr.oparg, kw_names.obj)) is not None
         ):
-            op_kw = CallBuiltin(
+            op_kw = self._l.arena.alloc(
+                CallBuiltin,
                 kind=kw_kind,
                 func_addr=id(callee_kw.obj),
                 sure=True,
@@ -2325,7 +2402,8 @@ class CallRules:
                 observed=False,
             )
         else:
-            op_kw = Call(
+            op_kw = self._l.arena.alloc(
+                Call,
                 args=[e.value for e in window], instr=instr,
                 state=lf.frame_state(instr, next_instr=then),
                 observed=lf.observed,
@@ -2338,7 +2416,7 @@ class CallRules:
         if lf.inline is not None or isinstance(op_kw, CallBuiltin):
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
         if lf.inline is None:
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+            lf.emit(self._l.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
 
@@ -2388,7 +2466,8 @@ class CallRules:
                 window = st.stack[base_idx:]
                 then = lf.after(instr)
                 ll_helper = _PURE_C_LL_HELPERS.get((callee.obj, nargs)) if target.self_addr is None else None
-                result = lf.emit(CallC(
+                result = lf.emit(self._l.arena.alloc(
+                    CallC,
                     method=target.self_addr is None,
                     target=target,
                     pure=True,
@@ -2446,7 +2525,8 @@ class CallRules:
                         window = st.stack[base_idx:]
                         then = lf.after(instr)
                         lf.pin(bdescr)
-                        result = lf.emit(CallC(
+                        result = lf.emit(self._l.arena.alloc(
+                            CallC,
                             method=False,
                             target=btarget,
                             pure=True,
@@ -2479,9 +2559,9 @@ class CallRules:
                 cls_t = cls_e.value.obj
                 if _rt.plan_ctor_alloc(cls_t) and (ver := _rt.type_version(cls_t)):
                     state = lf.frame_state(instr)
-                    lf.emit(GuardClassVersion(args=[cls_e.value], version=ver, state=state))
+                    lf.emit(self._l.arena.alloc(GuardClassVersion, args=[cls_e.value], version=ver, state=state))
                     lf.pin(cls_t)
-                    inst = lf.emit(AllocInstance(cls=cls_t, version=ver, instr=instr, state=state))
+                    inst = lf.emit(self._l.arena.alloc(AllocInstance, cls=cls_t, version=ver, instr=instr, state=state))
                     del st.stack[-n_in:]
                     st.stack.append(Entry(inst, owned=True))
                     st.types[inst] = TypeFact(cls_t, ver)
@@ -2515,7 +2595,8 @@ class CallRules:
                 state = lf.frame_state(instr)
                 x_i64 = lf.int_of(x_e, state)
                 window = st.stack[base_idx:]
-                res = lf.emit(BisectInt(
+                res = lf.emit(self._l.arena.alloc(
+                    BisectInt,
                     right=(callee.obj is bisect.bisect_right),
                     args=[lst_e.value, x_i64],
                     state=state,
@@ -2548,7 +2629,8 @@ class CallRules:
                     arg_cls = None
                 then = lf.after(instr)
                 lf.pin(wobj)
-                result = lf.emit(CallLruCache(
+                result = lf.emit(self._l.arena.alloc(
+                    CallLruCache,
                     wrapper=wobj,
                     key_cls=arg_cls,
                     args=[e.value for e in window],
@@ -2575,7 +2657,8 @@ class CallRules:
                 st.stack[idx] = lf.as_object(st.stack[idx])
             window = st.stack[base_idx:]
             then = lf.after(instr)
-            result = lf.emit(CallRecord(
+            result = lf.emit(self._l.arena.alloc(
+                CallRecord,
                 ctor=record[0],
                 cell=record[1],
                 pure=True,
@@ -2604,8 +2687,8 @@ class CallRules:
             m_self = callee.obj.__self__
             lf.pin(m_func)
             lf.pin(m_self)
-            st.stack[-n_in] = Entry(lf.emit(Const(obj=m_func, type=fixed_type(m_func))))
-            st.stack[-n_in + 1] = Entry(lf.emit(Const(obj=m_self, type=fixed_type(m_self))))
+            st.stack[-n_in] = Entry(lf.emit(self._l.arena.alloc(Const, obj=m_func, type=fixed_type(m_func))))
+            st.stack[-n_in + 1] = Entry(lf.emit(self._l.arena.alloc(Const, obj=m_self, type=fixed_type(m_self))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
 
         builtin = plans.builtin.get(instr.offset) if speculate else None
@@ -2622,7 +2705,7 @@ class CallRules:
             lf.pin(cls)
             lf.pin(func)
             st.stack[-n_in + 1] = st.stack[-n_in]
-            st.stack[-n_in] = Entry(lf.emit(Const(obj=func, type=fixed_type(func))))
+            st.stack[-n_in] = Entry(lf.emit(self._l.arena.alloc(Const, obj=func, type=fixed_type(func))))
             callee, receiver = st.stack[-n_in].value, st.stack[-n_in + 1].value
             if lf.splice(instr, func, nargs + 1, n_in):
                 return True  # (the function is a constant now, as any method found on a type is: its body)
@@ -2654,7 +2737,7 @@ class CallRules:
         if record is not None and has_self is not True and (
                 not isinstance(callee, Const) or id(callee.obj) == record[0].type_addr):
             # (a callable the graph knows to be something else is a call like any other)
-            op = CallRecord(ctor=record[0], cell=record[1], **common)
+            op = self._l.arena.alloc(CallRecord, ctor=record[0], cell=record[1], **common)
 
         elif builtin is not None:
             op = self._builtin(builtin, callee, has_self, common)
@@ -2663,7 +2746,8 @@ class CallRules:
                 not many and isinstance(callee, Const) and not lf.observed and
                 has_self is True and nargs == 0 and callee.obj is list.sort
         ):
-            op = CallBuiltin(
+            op = self._l.arena.alloc(
+                CallBuiltin,
                 kind='list_sort',
                 func_addr=id(list.sort),
                 sure=True,
@@ -2675,7 +2759,8 @@ class CallRules:
                 not many and isinstance(callee, Const) and has_self is False and not lf.observed and
                 (ll_kind := _ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
         ):
-            op = CallBuiltin(
+            op = self._l.arena.alloc(
+                CallBuiltin,
                 kind=ll_kind,
                 func_addr=id(callee.obj),
                 sure=True,
@@ -2688,7 +2773,9 @@ class CallRules:
                 _NONPURE_C_LL_HELPERS.get((callee.obj, nargs))
                 if (not lf.observed and isinstance(callee, Const) and target.self_addr is None) else None
             )
-            op = CallC(method=target.self_addr is None, target=target, ll_helper=np_helper, **common)
+            op = self._l.arena.alloc(
+                CallC, method=target.self_addr is None, target=target, ll_helper=np_helper, **common,
+            )
 
         elif known is not None:
             op = self._known(known, callee, has_self, common, force_is_function=known_fn is not None)
@@ -2717,8 +2804,8 @@ class CallRules:
                     op = dc.replace(op, await_coro=True)
                     result = lf.emit(op)
                     del st.stack[len(st.stack) - n_in:]
-                    st.stack.append(Entry(lf.emit(Const(obj=None, type=type(None))), owned=False))
-                    st.stack.append(Entry(lf.emit(Null()), owned=False))
+                    st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=type(None))), owned=False))
+                    st.stack.append(Entry(lf.emit(self._l.arena.alloc(Null)), owned=False))
                     st.stack.append(Entry(result, owned=True))
                     st.clear_types()
                     lf.await_done = True
@@ -2728,14 +2815,14 @@ class CallRules:
                 not isinstance(callee, Const) or
                 type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
         ):
-            op = CallC(method=c.kind == 'method', **common)
+            op = self._l.arena.alloc(CallC, method=c.kind == 'method', **common)
 
         if op is None:
             vc = (
                 _rt.immutable_vectorcall(callee.obj)
                 if not lf.observed and isinstance(callee, Const) and has_self is False else 0
             )
-            op = Call(vectorcall=vc, **common)
+            op = self._l.arena.alloc(Call, vectorcall=vc, **common)
 
         elif lf.inline is not None and isinstance(callee, Const):
             seen_callee = lf.profile.read(Callees, instr.offset)
@@ -2750,7 +2837,7 @@ class CallRules:
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])
 
         if lf.inline is None:
-            lf.emit(CheckBreaker(instr=instr, state=lf.frame_state(then)))
+            lf.emit(self._l.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then)
         return True
 
@@ -2815,8 +2902,8 @@ class CallRules:
             return None
         return self._known_for_func(callee.obj, nargs)
 
-    @staticmethod
     def _known(
+            self,
             plan: KnownCall,
             callee: Value,
             has_self: bool | None,
@@ -2838,7 +2925,8 @@ class CallRules:
             # (a self slot known to be the other way: the arguments are not the parameters, and the runtime binds)
             exact = self_known = has_self == expects_self
 
-        return CallKnown(
+        return self._l.arena.alloc(
+            CallKnown,
             code_addr=plan.code_addr,
             state_addr=plan.state_addr,
             exact=exact,
@@ -2849,8 +2937,8 @@ class CallRules:
             **common,
         )
 
-    @staticmethod
     def _builtin(
+            self,
             plan: BuiltinCall,
             callee: Value,
             has_self: bool | None,
@@ -2865,7 +2953,7 @@ class CallRules:
         )
         if isinstance(callee, Const) and not sure and plan.kind != 'weakref_call':
             return None  # (a constant that is not the builtin)
-        return CallBuiltin(kind=plan.kind, func_addr=plan.func_addr, sure=sure, **common)
+        return self._l.arena.alloc(CallBuiltin, kind=plan.kind, func_addr=plan.func_addr, sure=sure, **common)
 
     def _c_target(self, callee: Value, receiver: Value, nargs: int) -> CTarget | None:
         """

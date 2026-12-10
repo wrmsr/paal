@@ -85,12 +85,15 @@ class Driver:
             outf.write('/* end data */\n\n')
 
     def _func(self, fn: Fn) -> None:
+        prev_arena = self.ctx.arena
+        self.ctx.arena = fn.arena
         try:
             self._compile_func(fn)
         finally:
-            cfg.free_fn(fn)
             self.ctx.insb.clear()
             self.ctx.curi = 0
+            self.ctx.arena = prev_arena
+            cfg.free_fn(fn)
 
     def _compile_func(self, fn: Fn) -> None:
         ctx = self.ctx

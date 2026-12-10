@@ -95,6 +95,9 @@ def test_hir_build_and_compile_release_all_blocks_with_gc_disabled(monkeypatch):
 
     tracked_blks: list[weakref.ref] = []
 
+    @dc.dataclass(eq=False, slots=True, weakref_slot=True, init=False)
+    @dc.no_gc(True)
+    @dc.arena(True)
     class TrackedBlock(Block):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
@@ -144,6 +147,9 @@ def test_hir_mid_pass_abort_releases_all_blocks_with_gc_disabled(monkeypatch):
 
     tracked_blks: list[weakref.ref] = []
 
+    @dc.dataclass(eq=False, slots=True, weakref_slot=True, init=False)
+    @dc.no_gc(True)
+    @dc.arena(True)
     class TrackedBlock(Block):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)

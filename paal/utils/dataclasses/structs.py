@@ -325,6 +325,7 @@ def _make_struct_class(
         packed_specs,
         no_gc=no_gc,
         weakref=add_weakref,
+        arena=arena,
     )
 
     if module is not None:

@@ -8,6 +8,7 @@ caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 import ast
 import ctypes
 import inspect
+import io
 import struct
 import textwrap
 import threading
@@ -99,13 +100,17 @@ def _pin_cstr(text: str) -> int:
 # AST helpers (no persistent global AST cache or `linecache` pollution -> zero Python GC heap overhead)
 
 
+_OPEN = io.open
+
+
 def _read_fn_source(fn: types.FunctionType) -> str:
     # Read source directly from disk without populating stdlib `linecache.cache` (which would pin entire 4 MB
-    # compiler-worker mimalloc segments with permanent source-line lists).
+    # compiler-worker mimalloc segments with permanent source-line lists) and using `io.open` captured at import time
+    # so user code mocking `builtins.open` is never intercepted by background JIT compile threads.
     filename = inspect.getsourcefile(fn)
     if filename is not None:
         try:
-            with open(filename, encoding='utf-8') as f:
+            with _OPEN(filename, encoding='utf-8') as f:
                 lines = f.readlines()
             lnum = fn.__code__.co_firstlineno - 1
             if 0 <= lnum < len(lines):
