@@ -1,5 +1,9 @@
 # ruff: noqa: SLF001 I001
-"""Options involving memory layout / allocation, *possibly* later intended for use outside of this codebase."""
+"""
+Options involving memory layout / allocation, *possibly* later intended for use outside of this codebase.
+
+Because this may evolve to be used outside this codebase it's stored on class and fields as an untyped dict.
+"""
 import annotationlib
 import builtins
 import dataclasses as dc
@@ -31,8 +35,8 @@ T = ta.TypeVar('T')
 @dc.dataclass(frozen=True, kw_only=True)
 class ClassStructOptions:
     no_gc: bool | None = None
-    unboxed: bool | ta.Literal['auto'] | None = None  # noqa
     arena: bool | None = None
+    unboxed: bool | ta.Literal['auto'] | None = None  # noqa
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -44,6 +48,103 @@ class FieldStructOptions:
 
 
 _STRUCT_OPTIONS_ATTR = '__paal_struct__'
+
+
+def class_struct_options(
+        *,
+        no_gc: bool | None = None,  # noqa
+        arena: bool | None = None,  # noqa
+        unboxed: bool | ta.Literal['auto'] | None = None,  # noqa
+) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
+            **({'no_gc': no_gc} if no_gc is not None else {}),
+            **({'arena': arena} if arena is not None else {}),
+            **({'unboxed': unboxed} if unboxed is not None else {}),
+        })
+        return cls
+
+    return inner
+
+
+def field_struct_options(
+        *,
+        unboxed: UnboxedType | ta.Literal[False] | None = None,  # noqa
+) -> field_modifier:
+    if unboxed is not None and unboxed is not False and unboxed not in UNBOXED_TYPES:
+        raise ValueError(f'unknown unboxed type: {unboxed!r}')
+
+    @field_modifier
+    def inner(f: dc.Field) -> dc.Field:
+        f.metadata = types.MappingProxyType({
+            **f.metadata,
+            _STRUCT_OPTIONS_ATTR: {
+                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
+                **({'unboxed': unboxed} if unboxed is not None else {}),
+            },
+        })
+        return f
+
+    return inner
+
+
+#
+
+
+def no_gc(v: bool = True) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
+            'no_gc': v,
+        })
+        return cls
+    return inner
+
+
+def arena(v: bool = True) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
+            'arena': v,
+        })
+        return cls
+    return inner
+
+
+def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
+    def inner(cls):
+        check.isinstance(cls, type)
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
+            'unboxed': v,
+        })
+        return cls
+    return inner
+
+
+def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
+    if uty is not False and uty not in UNBOXED_TYPES:
+        raise ValueError(f'unknown unboxed type: {uty!r}')
+
+    @field_modifier
+    def inner(f: dc.Field) -> dc.Field:
+        f.metadata = types.MappingProxyType({
+            **f.metadata,
+            _STRUCT_OPTIONS_ATTR: {
+                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
+                'unboxed': uty,
+            },
+        })
+        return f
+    return inner
+
+
+##
+
 
 _CLASS_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(ClassStructOptions))
 _FIELD_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(FieldStructOptions))
@@ -106,31 +207,6 @@ def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
 ##
 
 
-def no_gc(v: bool = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'no_gc': v,
-        })
-        return cls
-    return inner
-
-
-def arena(v: bool = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'arena': v,
-        })
-        return cls
-    return inner
-
-
-##
-
-
 UnboxedType: ta.TypeAlias = ta.Literal[
     'bool',
     'i8',
@@ -179,34 +255,6 @@ _AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
     'int': 'i64',
     'float': 'f64',
 }
-
-
-def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'unboxed': v,
-        })
-        return cls
-    return inner
-
-
-def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
-    if uty is not False and uty not in UNBOXED_TYPES:
-        raise ValueError(f'unknown unboxed type: {uty!r}')
-
-    @field_modifier
-    def inner(f: dc.Field) -> dc.Field:
-        f.metadata = types.MappingProxyType({
-            **f.metadata,
-            _STRUCT_OPTIONS_ATTR: {
-                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
-                'unboxed': uty,
-            },
-        })
-        return f
-    return inner
 
 
 def _infer_auto_unboxed(cls: type, f: dc.Field) -> str:

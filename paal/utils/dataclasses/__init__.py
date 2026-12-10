@@ -50,6 +50,14 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     dataclass,
 )
 
+from .extras import (
+    ClassExtraOptions,
+    FieldExtraOptions,
+
+    class_extra_options,
+    field_extra_options,
+)
+
 from .fields_ import (
     fields_by_name,
 
@@ -87,13 +95,16 @@ from .structs import (  # noqa
     ClassStructOptions,
     FieldStructOptions,
 
+    class_struct_options,
+    field_struct_options,
+
     no_gc,
     arena,
+    unboxed,
+    unboxed_as,
 
     UnboxedType,
     UNBOXED_TYPES,
-    unboxed,
-    unboxed_as,
 )
 
 
