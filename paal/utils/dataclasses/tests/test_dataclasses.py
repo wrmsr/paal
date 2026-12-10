@@ -237,7 +237,7 @@ def test_unboxed():
         x: int = dc.field() | dc.unboxed_as('i32')
 
     print(Foo(420))
-    assert dc.fields_by_name(Foo)['x'].metadata['__paal__']['unboxed'] == 'i32'
+    assert dc.fields_by_name(Foo)['x'].metadata['__paal_struct__']['unboxed'] == 'i32'
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -280,11 +280,11 @@ def test_no_gc_and_unboxed_validation() -> None:
         class _BadUnboxedTrue:
             x: int = dc.field() | dc.unboxed_as('i32')
 
-    # Unknown class or field __paal__ keys / invalid types fail fast.
-    with pytest.raises(TypeError, match='unknown __paal__ class option'):
+    # Unknown class or field __paal_struct__ keys / invalid types fail fast.
+    with pytest.raises(TypeError, match='unknown __paal_struct__ class option'):
         @dc.dataclass(slots=True)
         class _BadClassKey:
-            __paal__: ta.ClassVar[dict[str, ta.Any]] = {'bogus': True}
+            __paal_struct__: ta.ClassVar[dict[str, ta.Any]] = {'bogus': True}
             x: int
 
     with pytest.raises(ValueError, match='unknown unboxed type'):
@@ -294,7 +294,7 @@ def test_no_gc_and_unboxed_validation() -> None:
         @dc.dataclass(slots=True)
         @dc.unboxed(True)
         class _BadFieldType:
-            x: int = dc.field(metadata={'__paal__': {'unboxed': 'f128'}})
+            x: int = dc.field(metadata={'__paal_struct__': {'unboxed': 'f128'}})
 
     # no_gc cannot inherit from a GC-tracked base.
     class _PyGcBase:
@@ -317,12 +317,12 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
         A = 1
         B = 2
 
-    # Source-of-truth raw __paal__ dicts work identically without importing decorators.
+    # Source-of-truth raw __paal_struct__ dicts work identically without importing decorators.
     @dc.dataclass(frozen=True, slots=True)
     class RawAll:
-        __paal__: ta.ClassVar = {'no_gc': True, 'unboxed': True}
+        __paal_struct__: ta.ClassVar = {'no_gc': True, 'unboxed': True}
 
-        i8: int = dc.field(metadata={'__paal__': {'unboxed': 'i8'}, 'keep': 123})
+        i8: int = dc.field(metadata={'__paal_struct__': {'unboxed': 'i8'}, 'keep': 123})
         u8: int = dc.field() | dc.unboxed_as('u8')
         i16: int = dc.field() | dc.unboxed_as('i16')
         u16: int = dc.field() | dc.unboxed_as('u16')
@@ -335,10 +335,10 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
         b: bool = dc.field() | dc.unboxed_as('bool')
         obj: str = 'hello'
 
-    # Preserves existing field metadata keys alongside '__paal__'.
+    # Preserves existing field metadata keys alongside '__paal_struct__'.
     f_tagged = dc.field(metadata={'other': 'yes'}) | dc.unboxed_as('i32')
     assert f_tagged.metadata['other'] == 'yes'
-    assert f_tagged.metadata['__paal__']['unboxed'] == 'i32'
+    assert f_tagged.metadata['__paal_struct__']['unboxed'] == 'i32'
     assert dc.fields_by_name(RawAll)['i8'].metadata['keep'] == 123
 
     r = RawAll(-128, 255, -32768, 65535, -(1 << 31), (1 << 32) - 1, -(1 << 63), (1 << 64) - 1, 0.5, 3.25, True, 'z')

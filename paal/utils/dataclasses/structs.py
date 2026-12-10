@@ -1,4 +1,5 @@
 # ruff: noqa: SLF001 I001
+"""Options involving memory layout / allocation, *possibly* later intended for use outside of this codebase."""
 import annotationlib
 import builtins
 import dataclasses as dc
@@ -42,34 +43,36 @@ class FieldStructOptions:
 ##
 
 
-_OPTIONS_ATTR = '__paal__'
+_STRUCT_OPTIONS_ATTR = '__paal_struct__'
 
-_CLASS_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(ClassStructOptions))
-_FIELD_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(FieldStructOptions))
+_CLASS_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(ClassStructOptions))
+_FIELD_STRUCT_OPTIONS_KEYS = frozenset(f.name for f in dc.fields(FieldStructOptions))
 
 
 def get_class_struct_options(cls: type) -> ClassStructOptions:
-    raw = cls.__dict__.get(_OPTIONS_ATTR)
+    raw = cls.__dict__.get(_STRUCT_OPTIONS_ATTR)
     if raw is None:
         return ClassStructOptions()
     if not isinstance(raw, ta.Mapping):
-        raise TypeError(f'{cls.__name__}: {_OPTIONS_ATTR} must be a mapping')
+        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR} must be a mapping')
 
-    unknown = set(raw) - _CLASS_OPTIONS_KEYS
+    unknown = set(raw) - _CLASS_STRUCT_OPTIONS_KEYS
     if unknown:
-        raise TypeError(f'{cls.__name__}: unknown {_OPTIONS_ATTR} class option(s): {sorted(unknown)}')
+        raise TypeError(f'{cls.__name__}: unknown {_STRUCT_OPTIONS_ATTR} class option(s): {sorted(unknown)}')
 
     no_gc = raw.get('no_gc')
     if no_gc is not None and type(no_gc) is not bool:
-        raise TypeError(f'{cls.__name__}: {_OPTIONS_ATTR}["no_gc"] must be a bool, got {no_gc!r}')
+        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["no_gc"] must be a bool, got {no_gc!r}')
 
     unboxed = raw.get('unboxed')
     if unboxed is not None and type(unboxed) is not bool and unboxed != 'auto':
-        raise TypeError(f'{cls.__name__}: {_OPTIONS_ATTR}["unboxed"] must be bool or "auto", got {unboxed!r}')
+        raise TypeError(
+            f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["unboxed"] must be bool or "auto", got {unboxed!r}',
+        )
 
     arena = raw.get('arena', False)
     if type(arena) is not bool:
-        raise TypeError(f'{cls.__name__}: {_OPTIONS_ATTR}["arena"] must be a bool, got {arena!r}')
+        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR}["arena"] must be a bool, got {arena!r}')
 
     return ClassStructOptions(
         no_gc=no_gc,
@@ -79,15 +82,17 @@ def get_class_struct_options(cls: type) -> ClassStructOptions:
 
 
 def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
-    raw = f.metadata.get(_OPTIONS_ATTR)
+    raw = f.metadata.get(_STRUCT_OPTIONS_ATTR)
     if raw is None:
         return FieldStructOptions()
     if not isinstance(raw, ta.Mapping):
-        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_OPTIONS_ATTR!r}] must be a mapping')
+        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_STRUCT_OPTIONS_ATTR!r}] must be a mapping')
 
-    unknown = set(raw) - _FIELD_OPTIONS_KEYS
+    unknown = set(raw) - _FIELD_STRUCT_OPTIONS_KEYS
     if unknown:
-        raise TypeError(f'{cls.__name__}.{f.name}: unknown {_OPTIONS_ATTR} field option(s): {sorted(unknown)}')
+        raise TypeError(
+            f'{cls.__name__}.{f.name}: unknown {_STRUCT_OPTIONS_ATTR} field option(s): {sorted(unknown)}',
+        )
 
     unboxed = raw.get('unboxed')
     if unboxed is not None and unboxed is not False and not (isinstance(unboxed, str) and unboxed in UNBOXED_TYPES):
@@ -104,8 +109,8 @@ def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
 def no_gc(v: bool = True) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, _OPTIONS_ATTR, {
-            **cls.__dict__.get(_OPTIONS_ATTR, {}),
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
             'no_gc': v,
         })
         return cls
@@ -115,8 +120,8 @@ def no_gc(v: bool = True) -> ta.Callable[[T], T]:
 def arena(v: bool = True) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, _OPTIONS_ATTR, {
-            **cls.__dict__.get(_OPTIONS_ATTR, {}),
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
             'arena': v,
         })
         return cls
@@ -179,8 +184,8 @@ _AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
 def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, _OPTIONS_ATTR, {
-            **cls.__dict__.get(_OPTIONS_ATTR, {}),
+        setattr(cls, _STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
             'unboxed': v,
         })
         return cls
@@ -195,8 +200,8 @@ def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
     def inner(f: dc.Field) -> dc.Field:
         f.metadata = types.MappingProxyType({
             **f.metadata,
-            _OPTIONS_ATTR: {
-                **f.metadata.get(_OPTIONS_ATTR, {}),
+            _STRUCT_OPTIONS_ATTR: {
+                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
                 'unboxed': uty,
             },
         })
