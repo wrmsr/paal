@@ -128,20 +128,10 @@ class _FuncBuilder:
 
         self._fns: list[_Func] = []
         self._locals: dict[str, ta.Any] = {}
-        self._unconditional_adds: dict[str, bool] = {}
-        self._method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
 
     def add_fn(self, fn: _Func) -> None:
         if fn.locals is not None:
             self._locals.update(fn.locals)
-
-        # Should this function always overwrite anything that's already in the class?  The default is to not overwrite a
-        # function that already exists.
-        if fn.unconditional_add:
-            self._unconditional_adds[fn.name] = True
-
-        if fn.annotation_fields is not None:
-            self._method_annotations[fn.name] = (fn.annotation_fields, fn.return_type)
 
         self._fns.append(fn)
 
@@ -217,17 +207,14 @@ class _FuncBuilder:
         for fn, cfn in zip(self._fns, cfns):
             cfn.__qualname__ = f'{cls.__qualname__}.{cfn.__name__}'
 
-            try:
-                annotation_flds, return_type = self._method_annotations[fn.name]
-            except KeyError:
-                pass
-            else:
+            if fn.annotation_fields is not None:
+                return_type = fn.return_type
                 if return_type is NO_RETURN_TYPE:
                     return_type = MISSING
-                annotate_fn = _make_annotate_function(cls, fn.name, annotation_flds, return_type)
+                annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
                 cfn.__annotate__ = annotate_fn
 
-            if self._unconditional_adds.get(fn.name, False):
+            if fn.unconditional_add:
                 setattr(cls, fn.name, cfn)
             else:
                 already_exists = _set_new_attribute(cls, fn.name, cfn)
