@@ -189,14 +189,22 @@ paal_code_forced_probe(char *base, const unsigned char *nonce, size_t nonce_len)
         got = pread(fd, seen, nonce_len, static_cast<off_t>(reinterpret_cast<uintptr_t>(base)));
     } while (got < 0 && errno == EINTR);
     (void)close(fd);
-    if (got != static_cast<ssize_t>(nonce_len) || memcmp(seen, nonce, nonce_len) != 0 ||
-            memcmp(base, nonce, nonce_len) != 0) {
+    if (
+        got != static_cast<ssize_t>(nonce_len) ||
+        memcmp(seen, nonce, nonce_len) != 0 ||
+        memcmp(base, nonce, nonce_len) != 0
+    ) {
         return false;
     }
     // installed, run, replaced, run: at two places of one page, alternately
     char *other = base + PAAL_CODE_UNIT;
-    return paal_code_probe_call(base, 1) && paal_code_probe_call(other, 2) && paal_code_probe_call(base, 3) &&
-        paal_code_probe_call(other, 4) && paal_code_probe_call(base, 5);
+    return (
+        paal_code_probe_call(base, 1) &&
+        paal_code_probe_call(other, 2) &&
+        paal_code_probe_call(base, 3) &&
+        paal_code_probe_call(other, 4) &&
+        paal_code_probe_call(base, 5)
+    );
 #else
     (void)base;
     (void)nonce;
@@ -277,8 +285,12 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
             size_t n = (size + unit - 1) / unit;
             *rounded_out = n * unit;
             if (fresh != nullptr) {
-                paal_code_chunks->push_back(
-                    PaalCodeChunk{fresh, std::vector<bool>(chunk_units, false), chunk_units, 0});
+                paal_code_chunks->push_back(PaalCodeChunk{
+                    fresh,
+                    std::vector<bool>(chunk_units, false),
+                    chunk_units,
+                    0
+                });
             }
             for (int pass = 0; pass < 2 && out == nullptr; pass++) {
                 for (PaalCodeChunk &chunk : *paal_code_chunks) {
@@ -310,8 +322,12 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
                     if (base == nullptr) {
                         break;
                     }
-                    paal_code_chunks->push_back(
-                        PaalCodeChunk{base, std::vector<bool>(chunk_units, false), chunk_units, 0});
+                    paal_code_chunks->push_back(PaalCodeChunk{
+                        base,
+                        std::vector<bool>(chunk_units, false),
+                        chunk_units,
+                        0
+                    });
                 }
             }
         }
@@ -368,10 +384,13 @@ paal_code_arena_stats(void)
     }
     PyMutex_Unlock(&paal_code_arena_mutex);
     return Py_BuildValue(
-        "{s:O,s:n,s:n,s:n,s:O}", "forced", forced < 0 ? Py_None : (forced ? Py_True : Py_False),
-        "chunks", static_cast<Py_ssize_t>(chunks), "used_bytes", static_cast<Py_ssize_t>(used),
+        "{s:O,s:n,s:n,s:n,s:O}",
+        "forced", forced < 0 ? Py_None : (forced ? Py_True : Py_False),
+        "chunks", static_cast<Py_ssize_t>(chunks),
+        "used_bytes", static_cast<Py_ssize_t>(used),
         "chunk_bytes", static_cast<Py_ssize_t>(PAAL_CODE_CHUNK),
-        "off", paal_code_arena_off.load(std::memory_order_relaxed) ? Py_True : Py_False);
+        "off", paal_code_arena_off.load(std::memory_order_relaxed) ? Py_True : Py_False
+    );
 }
 
 

@@ -853,8 +853,12 @@ paal_arena_get_closed(PyObject *self_obj, void *Py_UNUSED(closure))
 
 
 static PyObject *
-paal_arena_alloc_method(PyObject *self_obj, PyObject *const *args, Py_ssize_t nargs, PyObject *kwnames)
-{
+paal_arena_alloc_method(
+    PyObject *self_obj,
+    PyObject *const *args,
+    Py_ssize_t nargs,
+    PyObject *kwnames
+) {
     auto *arena = reinterpret_cast<PaalArenaObject *>(self_obj);
     if (nargs < 1) [[unlikely]] {
         PyErr_SetString(PyExc_TypeError, "Arena.alloc() requires a class as its first argument");
@@ -879,10 +883,12 @@ paal_arena_alloc_method(PyObject *self_obj, PyObject *const *args, Py_ssize_t na
     size_t basicsize = static_cast<size_t>(cls->tp_basicsize);
     size_t aligned = align_obj_size(cls->tp_basicsize);
 
-    if (arena->owner_tid == tid &&
-            aligned <= PAAL_ARENA_MAX_OBJ_SIZE &&
-            arena->cursor != nullptr &&
-            static_cast<size_t>(arena->limit - arena->cursor) >= aligned) [[likely]] {
+    if (
+        arena->owner_tid == tid &&
+        aligned <= PAAL_ARENA_MAX_OBJ_SIZE &&
+        arena->cursor != nullptr &&
+        static_cast<size_t>(arena->limit - arena->cursor) >= aligned
+    ) [[likely]] {
         char *mem = arena->cursor;
         arena->cursor = mem + aligned;
         ++arena->cur_slab->local_live;
@@ -1009,11 +1015,13 @@ paal_arena_stats_method(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
         Py_DECREF(o);
         return rc == 0;
     };
-    if (!set_u64("allocs", self->alloc_count) ||
-            !set_u64("slabs", self->slab_count) ||
-            !set_u64("open_slabs", self->open_slabs) ||
-            !set_u64("closed", self->closed) ||
-            !set_u64("cur_slab_live", self->cur_slab != nullptr ? self->cur_slab->local_live : 0)) {
+    if (
+        !set_u64("allocs", self->alloc_count) ||
+        !set_u64("slabs", self->slab_count) ||
+        !set_u64("open_slabs", self->open_slabs) ||
+        !set_u64("closed", self->closed) ||
+        !set_u64("cur_slab_live", self->cur_slab != nullptr ? self->cur_slab->local_live : 0)
+    ) {
         Py_DECREF(d);
         return nullptr;
     }
@@ -1022,25 +1030,47 @@ paal_arena_stats_method(PyObject *self_obj, PyObject *Py_UNUSED(ignored))
 
 
 static PyMethodDef paal_arena_methods[] = {
-    {"alloc",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_alloc_method)),
-     METH_FASTCALL | METH_KEYWORDS,
-     PyDoc_STR("Allocate and initialize an arena-opted-in no_gc dataclass instance inside this Arena.")},
-    {"close", paal_arena_close, METH_NOARGS,
-     PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects.")},
-    {"__enter__", paal_arena_enter, METH_NOARGS,
-     PyDoc_STR("Context manager entry returning this Arena.")},
-    {"__exit__",
-     reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_exit)),
-     METH_FASTCALL,
-     PyDoc_STR("Context manager exit closing this Arena.")},
-    {"stats", paal_arena_stats_method, METH_NOARGS,
-     PyDoc_STR("Return per-Arena allocation and slab statistics.")},
+    {
+       "alloc",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_alloc_method)),
+        METH_FASTCALL | METH_KEYWORDS,
+        PyDoc_STR("Allocate and initialize an arena-opted-in no_gc dataclass instance inside this Arena.")
+    },
+    {
+        "close",
+         paal_arena_close,
+         METH_NOARGS,
+         PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects.")
+    },
+    {
+        "__enter__",
+        paal_arena_enter,
+        METH_NOARGS,
+        PyDoc_STR("Context manager entry returning this Arena.")
+    },
+    {
+        "__exit__",
+        reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_exit)),
+        METH_FASTCALL,
+        PyDoc_STR("Context manager exit closing this Arena.")
+    },
+    {
+        "stats",
+        paal_arena_stats_method,
+        METH_NOARGS,
+        PyDoc_STR("Return per-Arena allocation and slab statistics.")
+    },
     {nullptr, nullptr, 0, nullptr},
 };
 
 static PyGetSetDef paal_arena_getset[] = {
-    {"closed", paal_arena_get_closed, nullptr, PyDoc_STR("True once this Arena has been closed."), nullptr},
+    {
+        "closed",
+        paal_arena_get_closed,
+        nullptr,
+        PyDoc_STR("True once this Arena has been closed."),
+        nullptr
+    },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
 
@@ -1192,9 +1222,11 @@ paal_arena_alloc_raw_slow(PaalArenaObject *arena, PyTypeObject *cls)
     // If the previous cur_slab already has zero live objects (local_live == 1 and shared_live == 0), reclaim it now!
     // Otherwise, if this streaming Arena has accumulated many open slabs, seal the oldest non-current slab so
     // long-lived streaming Arenas stay bounded in memory.
-    if (arena->cur_slab != nullptr &&
-            arena->cur_slab->local_live == 1 &&
-            __atomic_load_n(&arena->cur_slab->shared_live, __ATOMIC_ACQUIRE) == 0) {
+    if (
+        arena->cur_slab != nullptr &&
+        arena->cur_slab->local_live == 1 &&
+        __atomic_load_n(&arena->cur_slab->shared_live, __ATOMIC_ACQUIRE) == 0
+    ) {
         PaalArenaSlab *empty_slab = arena->cur_slab;
         if (arena->slabs == empty_slab) {
             arena->slabs = empty_slab->next;
@@ -1274,15 +1306,17 @@ paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored))
     PyMutex_Unlock(&g_cage_mutex);
 
     PaalArenaTls *tls = &g_arena_tls;
-    if (!set_u64("cage_base", g_paal_arena_cage_base) ||
-            !set_u64("cage_size", g_paal_arena_cage_size) ||
-            !set_u64("slabs_in_use", in_use) ||
-            !set_u64("tls_ready", tls->ready_count) ||
-            !set_u64("tls_quarantine", tls->quarantine_count) ||
-            !set_u64("global_quarantine", gq) ||
-            !set_u64("total_slabs_claimed", claimed) ||
-            !set_u64("total_slabs_reused", reused) ||
-            !set_u64("total_slabs_madvise", madvised)) {
+    if (
+        !set_u64("cage_base", g_paal_arena_cage_base) ||
+        !set_u64("cage_size", g_paal_arena_cage_size) ||
+        !set_u64("slabs_in_use", in_use) ||
+        !set_u64("tls_ready", tls->ready_count) ||
+        !set_u64("tls_quarantine", tls->quarantine_count) ||
+        !set_u64("global_quarantine", gq) ||
+        !set_u64("total_slabs_claimed", claimed) ||
+        !set_u64("total_slabs_reused", reused) ||
+        !set_u64("total_slabs_madvise", madvised)
+    ) {
         Py_DECREF(d);
         return nullptr;
     }
