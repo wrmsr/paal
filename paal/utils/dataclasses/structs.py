@@ -42,7 +42,7 @@ class ClassStructOptions:
         check.isinstance(self.no_gc, (bool, None))
         check.isinstance(self.arena, (bool, None))
         if self.unboxed is not None:
-            check.arg(isinstance(self.unboxed, bool) or unboxed == 'auto')
+            check.arg(isinstance(self.unboxed, bool) or self.unboxed == 'auto')
 
 
 @dc.dataclass(frozen=True, kw_only=True)
