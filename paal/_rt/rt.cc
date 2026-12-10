@@ -2207,8 +2207,10 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
 
     // Per-code states live on their code objects' co_extra, not on the module - the code owns them, so the module does
     // not visit them here (and holds no reference to the codes: no leak). Only the compile queue holds code refs.
-    if (paal_rt_queue_traverse(&state->tier_up_queue, visit, arg) < 0 ||
-            paal_rt_queue_traverse(&state->compile_queue, visit, arg) < 0) {
+    if (
+        paal_rt_queue_traverse(&state->tier_up_queue, visit, arg) < 0 ||
+        paal_rt_queue_traverse(&state->compile_queue, visit, arg) < 0
+    ) {
         return -1;
     }
 

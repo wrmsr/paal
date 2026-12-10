@@ -182,7 +182,8 @@ paal_rt_make_gen_direct_window(
     int total_args,
     PyObject *defaults,
     Py_ssize_t missing,
-    PaalCodeState *code_state);
+    PaalCodeState *code_state
+);
 
 PyObject *
 paal_rt_make_gen_direct_borrowed(
@@ -193,7 +194,8 @@ paal_rt_make_gen_direct_borrowed(
     int nargs,
     PyObject *defaults,
     Py_ssize_t missing,
-    PaalCodeState *code_state);
+    PaalCodeState *code_state
+);
 
 // A suspended generator/coroutine whose code is compiled, resumed directly (docs/72).
 #define PAAL_GEN_NOT_TAKEN (-2)
@@ -215,14 +217,20 @@ paal_hir_gen_ended(PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_
 
 int
 paal_hir_send_ended(
-    PyThreadState *tstate, PyGenObject *gen, PaalCodeState *code_state, PyObject *result, PyObject **out);
+    PyThreadState *tstate,
+    PyGenObject *gen,
+    PaalCodeState *code_state,
+    PyObject *result,
+    PyObject **out
+);
 
 void
 paal_hir_note_resume(
     PyThreadState *tstate,
     _PyInterpreterFrame *caller,
     PaalCodeState *callee_state,
-    uint32_t callee_offset);
+    uint32_t callee_offset
+);
 
 _PyInterpreterFrame *
 paal_hir_push_callee(
@@ -230,7 +238,8 @@ paal_hir_push_callee(
     _PyInterpreterFrame *prev,
     PyObject *func,
     _PyStackRef *values,
-    uint64_t shape);
+    uint64_t shape
+);
 
 int
 paal_hir_leave_callee(
@@ -238,12 +247,14 @@ paal_hir_leave_callee(
     _PyInterpreterFrame *caller,
     _PyInterpreterFrame *callee,
     uintptr_t entry_breaker,
-    int flags);
+    int flags
+);
 
 void
 paal_hir_own_pushed(
     _PyInterpreterFrame *caller,
-    _PyInterpreterFrame *callee);
+    _PyInterpreterFrame *callee
+);
 
 PyObject *
 paal_hir_finish_pushed(
@@ -253,7 +264,8 @@ paal_hir_finish_pushed(
     PyObject *result,
     int pops,
     const int64_t *next_offsets,
-    int flags);
+    int flags
+);
 
 void
 paal_hir_frameless_push_deopt(
@@ -262,7 +274,8 @@ paal_hir_frameless_push_deopt(
     _PyStackRef *vals,
     uint64_t shape,
     int64_t next_offset,
-    _PyStackRef pending_drop);
+    _PyStackRef pending_drop
+);
 
 PyObject *
 paal_hir_frameless_finish(
@@ -314,8 +327,8 @@ paal_frame_push(
     int framesize,
     int nlocalsplus,
     int null_locals_from,
-    _PyInterpreterFrame *previous)
-{
+    _PyInterpreterFrame *previous
+) {
     _PyInterpreterFrame *frame = reinterpret_cast<_PyInterpreterFrame *>(tstate->datastack_top);
     tstate->datastack_top += framesize;
     frame->previous = previous;
