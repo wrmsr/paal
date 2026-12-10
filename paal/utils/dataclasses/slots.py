@@ -49,10 +49,15 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _dataclass_getstate,  # noqa
     _dataclass_setstate,  # noqa
     _update_func_cell_for__class__,  # noqa
+    _create_slots,  # noqa
 )
 
 
 ##
+
+
+def _get_inherited_slots(cls: type) -> set[str]:
+    return set(itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])))
 
 
 class _PreAddSlots(ta.NamedTuple):
@@ -62,18 +67,19 @@ class _PreAddSlots(ta.NamedTuple):
 
 def _pre_add_slots(
         cls: type,
+        slot_fields: ta.Sequence[dc.Field],
 ) -> _PreAddSlots:
     # Make sure __slots__ isn't already set.
     if '__slots__' in cls.__dict__:
         raise TypeError(f'{cls.__name__} already specifies __slots__')
 
     # Make sure slots don't overlap with those in base classes.
-    inherited_slots = set(itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])))
+    inherited_slots = _get_inherited_slots(cls)
 
     # Create a new dict for our new class.
     cls_dict = dict(cls.__dict__)
 
-    for field_name in tuple(f.name for f in dc.fields(cls)):
+    for field_name in tuple(f.name for f in slot_fields):
         # Remove our attributes, if present. They'll still be  available in _MARKER.
         cls_dict.pop(field_name, None)
 
@@ -85,6 +91,47 @@ def _pre_add_slots(
         cls_dict,
         inherited_slots,
     )
+
+
+def _add_slots(
+        cls: type,
+        slot_fields: ta.Sequence[dc.Field],
+        *,
+        is_frozen: bool,
+        weakref_slot: bool,
+) -> type:
+    (
+        cls_dict,
+        inherited_slots,
+    ) = _pre_add_slots(
+        cls,
+        slot_fields,
+    )
+
+    #
+
+    fields_dict = {f.name: f for f in slot_fields}
+    field_names = tuple(fields_dict)
+
+    cls_dict['__slots__'] = _create_slots(
+        fields_dict,
+        inherited_slots,
+        field_names,
+        weakref_slot,
+    )
+
+    newcls = type(cls)(cls.__name__, cls.__bases__, cls_dict)
+
+    #
+
+    _post_add_slots(
+        cls,
+        cls_dict,
+        newcls,
+        is_frozen=is_frozen,
+    )
+
+    return newcls
 
 
 def _post_add_slots(

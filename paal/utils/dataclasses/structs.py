@@ -6,7 +6,6 @@ Because this may evolve to be used outside this codebase it's stored on class an
 """
 import builtins
 import dataclasses as dc
-import itertools
 import sys
 import types
 import typing as ta
@@ -19,6 +18,7 @@ from .. import check
 from .fields_ import field_modifier
 from .slots import _pre_add_slots
 from .slots import _post_add_slots
+from .slots import _get_inherited_slots
 
 
 T = ta.TypeVar('T')
@@ -242,27 +242,28 @@ def _infer_auto_unboxed(cls: type, f: dc.Field) -> str:
 
 @dc.dataclass(frozen=True, kw_only=True)
 class _StructPlan:
-    own_names: tuple[str, ...]
-    packed_specs: tuple[tuple[str, str], ...]
+    own_names: ta.Sequence[str]
+    packed_specs: ta.Sequence[tuple[str, str]]
 
 
 def _plan_struct(
         cls: type,
-        defined_fields: ta.Mapping[str, dc.Field],
+        defined_fields: ta.Sequence[dc.Field],
         *,
         no_gc: bool,
         unboxed: bool | ta.Literal['auto'] | None,
 ) -> _StructPlan | None:
-    field_names = tuple(f.name for f in dc.fields(cls))
-    inherited_slots = set(
-        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
-    )
+    fields_dict = {f.name: f for f in defined_fields}
+    field_names = tuple(fields_dict)
+
+    inherited_slots = _get_inherited_slots(cls)
+
     own_names = tuple(n for n in field_names if n not in inherited_slots)
 
     own_specs: list[tuple[str, str]] = []
     has_unboxed = False
     for name in own_names:
-        f = defined_fields[name]
+        f = fields_dict[name]
         f_opt = get_field_struct_options(cls, f)
         if unboxed is False or f_opt.unboxed is False:
             kind = 'obj'
@@ -281,7 +282,11 @@ def _plan_struct(
 
     # Pack fields stably by descending natural alignment (8 -> 4 -> 2 -> 1) to eliminate padding waste while keeping
     # layout 100% deterministic across processes for Vault reload.
-    packed_specs = tuple(sorted(own_specs, key=lambda kv: _MEMBER_ALIGNS[kv[1]], reverse=True))
+    packed_specs = tuple(sorted(
+        own_specs,
+        key=lambda kv: _MEMBER_ALIGNS[kv[1]],
+        reverse=True,
+    ))
 
     return _StructPlan(
         own_names=own_names,
@@ -291,17 +296,21 @@ def _plan_struct(
 
 def _make_struct_class(
         cls: type,
-        is_frozen: bool,
-        weakref_slot: bool,
+        slot_fields: ta.Sequence[dc.Field],
         plan: _StructPlan,
         *,
+        is_frozen: bool,
+        weakref_slot: bool,
         no_gc: bool = False,  # noqa
         arena: bool = False,  # noqa
 ) -> type:
     (
         cls_dict,
         inherited_slots,
-    ) = _pre_add_slots(cls)
+    ) = _pre_add_slots(
+        cls,
+        slot_fields,
+    )
 
     #
 

@@ -69,18 +69,16 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _hash_action,  # noqa
 
     _auto_docstring,  # noqa
-
-    _add_slots,  # noqa
 )
 
 from ..cached import cached_nullary
-from ..check import check
 from .extras import ClassExtraOptions
 from .extras import get_class_extra_options
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .fields_ import make_field
 from .misc import replace
+from .slots import _add_slots
 from .structs import ClassStructOptions
 from .structs import _make_struct_class
 from .structs import _plan_struct
@@ -969,11 +967,9 @@ class _ClassProcessor:
         if params.slots:
             cso = ctx.class_struct_options()
 
-            # FIXME: _add_slots recalcs names anyway lol
-            slot_fields = dict(ctx.fields_by_name())
+            slot_fields = list(ctx.fields_by_name().values())
             for apr in aprs:
-                for ap_slot in apr.extra_slots or ():
-                    slot_fields[check.non_empty_str(ap_slot.name)] = ap_slot
+                slot_fields.extend(apr.extra_slots or ())
 
             struct_plan = _plan_struct(
                 ret_cls,
@@ -985,9 +981,10 @@ class _ClassProcessor:
             if struct_plan is not None:
                 ret_cls = _make_struct_class(
                     ret_cls,
-                    params.frozen,
-                    params.weakref_slot,
+                    slot_fields,
                     struct_plan,
+                    is_frozen=params.frozen,
+                    weakref_slot=params.weakref_slot,
                     no_gc=cso.no_gc or False,
                     arena=cso.arena or False,
                 )
@@ -995,9 +992,9 @@ class _ClassProcessor:
             else:
                 ret_cls = _add_slots(
                     ret_cls,
-                    params.frozen,
-                    params.weakref_slot,
                     slot_fields,
+                    is_frozen=params.frozen,
+                    weakref_slot=params.weakref_slot,
                 )
 
         abc.update_abstractmethods(ret_cls)
