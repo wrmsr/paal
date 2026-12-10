@@ -127,15 +127,11 @@ class _FuncBuilder:
         self._globals = globals
 
         self._fns: list[_Func] = []
-        self._locals: dict[str, ta.Any] = {}
 
     def add_fn(self, fn: _Func) -> None:
-        if fn.locals is not None:
-            self._locals.update(fn.locals)
-
         self._fns.append(fn)
 
-    def build_txt(self) -> str:
+    def build_txt(self, fn_locals: dict[str, ta.Any]) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
         # def __create_fn__():
@@ -150,12 +146,12 @@ class _FuncBuilder:
         src: list[str] = []
 
         # The locals they use.
-        if not self._locals:
+        if not fn_locals:
             src.append('def __create_fn__():')
         else:
             src.extend([
                 'def __create_fn__(',
-                *[f'    {n},' for n in self._locals],
+                *[f'    {n},' for n in fn_locals],
                 '):',
             ])
 
@@ -197,31 +193,33 @@ class _FuncBuilder:
         return '\n'.join(src)
 
     def add_fns_to_class(self, cls: type) -> None:
-        txt = self.build_txt()
+        fn_locals: dict[str, ta.Any] = {**(fn.locals or {}) for fn in self._fns}
+
+        txt = self.build_txt(fn_locals)
 
         ns: dict[str, ta.Any] = {}
         exec(txt, self._globals, ns)
-        cfns = ns['__create_fn__'](**self._locals)
+        cf_fns = ns['__create_fn__'](**fn_locals)
 
         # Now that we've generated the functions, assign them into cls.
-        for fn, cfn in zip(self._fns, cfns):
-            cfn.__qualname__ = f'{cls.__qualname__}.{cfn.__name__}'
+        for fn, cf_fn in zip(self._fns, cf_fns):
+            cf_fn.__qualname__ = f'{cls.__qualname__}.{cf_fn.__name__}'
 
             if fn.annotation_fields is not None:
                 return_type = fn.return_type
                 if return_type is NO_RETURN_TYPE:
                     return_type = MISSING
                 annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
-                cfn.__annotate__ = annotate_fn
+                cf_fn.__annotate__ = annotate_fn
 
             if fn.unconditional_add:
-                setattr(cls, fn.name, cfn)
+                setattr(cls, fn.name, cf_fn)
             else:
-                already_exists = _set_new_attribute(cls, fn.name, cfn)
+                already_exists = _set_new_attribute(cls, fn.name, cf_fn)
 
                 # See if it's an error to overwrite this particular function.
                 if already_exists and (msg_extra := fn.overwrite_error):
-                    error_msg = f'Cannot overwrite attribute {cfn.__name__} in class {cls.__name__}'
+                    error_msg = f'Cannot overwrite attribute {cf_fn.__name__} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
 
