@@ -129,7 +129,7 @@ class _FuncBuilder:
         self._globals = globals
         self._fns = list(fns)
 
-    def build_txt(self, fn_locals: dict[str, ta.Any]) -> str:
+    def _build_txt(self, fn_locals: dict[str, ta.Any]) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
         # Here's a greatly simplified version:
         #
@@ -199,7 +199,7 @@ class _FuncBuilder:
     def add_fns_to_class(self, cls: type) -> None:
         fn_locals: dict[str, ta.Any] = {**(fn.locals or {}) for fn in self._fns}
 
-        txt = self.build_txt(fn_locals)
+        txt = self._build_txt(fn_locals)
 
         ns: dict[str, ta.Any] = {}
         exec(txt, self._globals, ns)
@@ -599,7 +599,7 @@ class _FrozenProcessor(_AspectProcessor):
             ('self', 'name', 'value'),
             [
                 f'        if {self._condition()}:',
-                '            raise FrozenInstanceError(f"cannot assign to field {name!r}")',
+                f'            raise FrozenInstanceError(f"cannot assign to field {{name!r}}")',
                 f'        super(__class__, self).__setattr__(name, value)',
             ],
         )
@@ -609,7 +609,7 @@ class _FrozenProcessor(_AspectProcessor):
             ('self', 'name'),
             [
                 f'        if {self._condition()}:',
-                '            raise FrozenInstanceError(f"cannot delete field {name!r}")',
+                f'            raise FrozenInstanceError(f"cannot delete field {{name!r}}")',
                 f'        super(__class__, self).__delattr__(name)',
             ],
         )
@@ -652,16 +652,18 @@ class _ReprProcessor(_AspectProcessor):
 
         return _FuncSrc(
             ('self',),
-            ['        return f"{self.__class__.__qualname__}()"'] if not flds else
             [
-                '        return (',
-                '            f"{self.__class__.__qualname__}("',
+                f'        return f"{{self.__class__.__qualname__}}()"',
+            ] if not flds else
+            [
+                f'        return (',
+                f'            f"{{self.__class__.__qualname__}}("',
                 *[
                     f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(flds) - 1 else ""}"'
                     for i, f in enumerate(flds)
                 ],
-                '            ")"',
-                '        )',
+                f'            ")"',
+                f'        )',
             ],
             decorator=f'@{_RECURSIVE_REPR_LOCAL}()',
         )
@@ -687,25 +689,27 @@ class _EqProcessor(_AspectProcessor):
         flds = self.cmp_fields()
 
         if not flds:
-            field_comparisons = ['            return True']
+            field_comparisons = [
+                f'            return True',
+            ]
         else:
             field_comparisons = [
-                '            return (',
+                f'            return (',
                 *[
                     f'                self.{f.name} == other.{f.name}{" and" if i < len(flds) - 1 else ""}'
                     for i, f in enumerate(flds)
                 ],
-                '            )',
+                f'            )',
             ]
 
         return _FuncSrc(
             ('self', 'other'),
             [
-                '        if self is other:',
-                '            return True',
-                '        if other.__class__ is self.__class__:',
+                f'        if self is other:',
+                f'            return True',
+                f'        if other.__class__ is self.__class__:',
                 *field_comparisons,
-                '        return NotImplemented',
+                f'        return NotImplemented',
             ],
         )
 
@@ -729,26 +733,34 @@ class _OrderProcessor(_AspectProcessor):
     def _build_src(self, op: str, zv: bool) -> _FuncSrc:
         flds = self.order_fields()
 
-        self_tuple = [f'                self.{f.name},' for f in flds]
-        other_tuple = [f'                other.{f.name},' for f in flds]
+        self_tuple = [
+            f'                self.{f.name},'
+            for f in flds
+        ]
+        other_tuple = [
+            f'                other.{f.name},'
+            for f in flds
+        ]
 
         if not flds:
-            order_lines = [f'            return {zv!r}']
+            order_lines = [
+                f'            return {zv!r}',
+            ]
         else:
             order_lines = [
-                '            return (',
+                f'            return (',
                 *self_tuple,
                 f'            ) {op} (',
                 *other_tuple,
-                '            )',
+                f'            )',
             ]
 
         return _FuncSrc(
             ('self', 'other'),
             [
-                '        if other.__class__ is self.__class__:',
+                f'        if other.__class__ is self.__class__:',
                 *order_lines,
-                '        return NotImplemented',
+                f'        return NotImplemented',
             ],
         )
 
@@ -779,14 +791,32 @@ class _HashProcessor(_AspectProcessor):
     def _build_src(self) -> _FuncSrc:
         flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
 
-        return _FuncSrc(
-            ('self',),
-            ['        return hash(())'] if not flds else
-            [
+        if not flds:
+            body = ['        return hash(())']
+
+        elif self._ctx.class_extra_options().cache_hash:
+            body = [
+                f'        try:',
+                f'            return self.{_CACHED_HASH_ATTR}',
+                f'        except AttributeError:',
+                f'            pass',
+                f'        h = hash((',
+                *[f'            self.{f.name},' for f in flds],
+                f'        ))',
+                f'        {_OBJECT_SETATTR_LOCAL}(self, {_CACHED_HASH_ATTR!r}, h)',
+                f'        return h',
+            ]
+
+        else:
+            body = [
                 '        return hash((',
                 *[f'            self.{f.name},' for f in flds],
                 '        ))',
-            ],
+            ]
+
+        return _FuncSrc(
+            ('self',),
+            body,
         )
 
     def process(self) -> _AspectProcessor._ProcessResult | None:
