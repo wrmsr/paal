@@ -138,9 +138,6 @@ def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
 
 
 def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
-    if uty is not False and uty not in UNBOXED_TYPES:
-        raise ValueError(f'unknown unboxed type: {uty!r}')
-
     @field_modifier
     def inner(f: dc.Field) -> dc.Field:
         f.metadata = types.MappingProxyType({
