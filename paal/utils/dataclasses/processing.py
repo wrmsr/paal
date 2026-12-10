@@ -37,18 +37,13 @@
 # License Agreement.
 import abc
 import annotationlib
-import dataclasses as _dc
+import dataclasses as dc
 import reprlib
 import sys
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    FrozenInstanceError,
     _HAS_DEFAULT_FACTORY,  # noqa
-
-    MISSING,
-
-    KW_ONLY,
 
     _FIELD,  # noqa
     _FIELD_CLASSVAR,  # noqa
@@ -58,11 +53,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _PARAMS,  # noqa
     _POST_INIT_NAME,  # noqa
 
-    InitVar,
     _DataclassParams,  # noqa
-
-    Field,
-    field,
 
     _fields_in_init_order,  # noqa
     _make_annotate_function,  # noqa
@@ -98,12 +89,12 @@ T = ta.TypeVar('T')
 ##
 
 
-@_dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True)
 class _FuncSrc:
     params: ta.Sequence[str]
     body: ta.Sequence[str]
 
-    _: _dc.KW_ONLY
+    _: dc.KW_ONLY
 
     decorator: str | None = None
 
@@ -111,12 +102,12 @@ class _FuncSrc:
 NO_RETURN_TYPE = sentinel('NO_RETURN_TYPE')
 
 
-@_dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True)
 class _Func:
     name: str
     src: _FuncSrc | ta.Callable[[], _FuncSrc]
 
-    _: _dc.KW_ONLY
+    _: dc.KW_ONLY
 
     locals: ta.Mapping[str, ta.Any] | None = None  # noqa
     return_type: ta.Any = NO_RETURN_TYPE
@@ -213,7 +204,7 @@ class _FuncBuilder:
             if fn.annotation_fields is not None:
                 return_type = fn.return_type
                 if return_type is NO_RETURN_TYPE:
-                    return_type = MISSING
+                    return_type = dc.MISSING
                 annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
                 cf_fn.__annotate__ = annotate_fn
 
@@ -265,11 +256,11 @@ class _ClassProcessingContext:
     # Fields
 
     @cached_nullary
-    def fields_by_name(self) -> ta.Mapping[str, Field]:
+    def fields_by_name(self) -> ta.Mapping[str, dc.Field]:
         # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
         # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
         # which is found first.
-        fields: dict[str, Field] = {}
+        fields: dict[str, dc.Field] = {}
         for b in self._cls.__mro__[-1:0:-1]:
             base_flds = getattr(b, _FIELDS, None)
             if base_flds is not None:
@@ -287,7 +278,7 @@ class _ClassProcessingContext:
 
         # Now find fields in our class. While doing so, validate some things, and set the default values (as class
         # attributes) where we can.
-        cls_flds: list[Field] = []
+        cls_flds: list[dc.Field] = []
         # Get a reference to this module for the _is_kw_only() test.
         kw_only = self._params.kw_only
         kw_only_seen = False
@@ -297,7 +288,7 @@ class _ClassProcessingContext:
                 a_type_annotation = _get_type_from_annotation(ty, cls)
             else:
                 a_type_annotation = ty
-            if _is_kw_only(a_type_annotation, _dc):
+            if _is_kw_only(a_type_annotation, dc):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
                     raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
@@ -313,8 +304,8 @@ class _ClassProcessingContext:
             # If the class attribute (which is the default value for this field) exists and is of type 'Field', replace
             # it with the real default. This is so that normal class introspection sees a real default value, not a
             # Field.
-            if isinstance(getattr(cls, f.name, None), Field):
-                if f.default is MISSING:
+            if isinstance(getattr(cls, f.name, None), dc.Field):
+                if f.default is dc.MISSING:
                     # If there's no default, delete the class attribute. This happens if we specify field(repr=False),
                     # for example (that is, we specified a field object, but no default value). Also if we're using a
                     # default factory. The class attribute should not be set at all in the post-processed class.
@@ -324,17 +315,17 @@ class _ClassProcessingContext:
 
         # Do we have any Field members that don't also have annotations?
         for name, value in cls.__dict__.items():
-            if isinstance(value, Field) and name not in cls_annotations:
+            if isinstance(value, dc.Field) and name not in cls_annotations:
                 raise TypeError(f'{name!r} is a field but has no type annotation')
 
         return fields
 
     @cached_nullary
-    def all_fields(self) -> ta.Sequence[Field]:
+    def all_fields(self) -> ta.Sequence[dc.Field]:
         return list(self.fields_by_name().values())
 
     @cached_nullary
-    def instance_fields(self) -> ta.Sequence[Field]:
+    def instance_fields(self) -> ta.Sequence[dc.Field]:
         # Get the fields as a list, and include only real fields.
         return [
             f
@@ -343,7 +334,7 @@ class _ClassProcessingContext:
         ]
 
     @cached_nullary
-    def all_init_fields(self) -> ta.Sequence[Field]:
+    def all_init_fields(self) -> ta.Sequence[dc.Field]:
         # Include InitVars and regular fields (so, not ClassVars). This is initialized here, outside of the "if init:"
         # test, because std_init_fields is used with match_args, below.
         return [
@@ -353,8 +344,8 @@ class _ClassProcessingContext:
         ]
 
     class FieldsInInitOrder(ta.NamedTuple):
-        std_init_fields: ta.Sequence[Field]
-        kw_only_init_fields: ta.Sequence[Field]
+        std_init_fields: ta.Sequence[dc.Field]
+        kw_only_init_fields: ta.Sequence[dc.Field]
 
     @cached_nullary
     def fields_in_init_order(self) -> FieldsInInitOrder:
@@ -371,10 +362,10 @@ class _AspectProcessor:
 
         self._ctx = ctx
 
-    @_dc.dataclass(frozen=True, kw_only=True)
+    @dc.dataclass(frozen=True, kw_only=True)
     class _ProcessResult:
         funcs: ta.Sequence[_Func] | None = None
-        extra_slots: ta.Sequence[Field] | None = None
+        extra_slots: ta.Sequence[dc.Field] | None = None
 
     def process(self) -> _ProcessResult | None:
         raise NotImplementedError
@@ -382,17 +373,17 @@ class _AspectProcessor:
 
 class _InitProcessor(_AspectProcessor):
     class _FieldInit(ta.NamedTuple):
-        f: Field
+        f: dc.Field
         value: str | None
         fn_locals: dict[str, ta.Any] | None
 
-    def _field_init(self, f: Field) -> _FieldInit | None:
+    def _field_init(self, f: dc.Field) -> _FieldInit | None:
         # Return the text of the line in the body of __init__ that will initialize this field.
 
         value: str | None
         default_name = f'__dataclass_dflt_{f.name}__'
         fn_locals: dict[str, ta.Any] | None = None
-        if f.default_factory is not MISSING:
+        if f.default_factory is not dc.MISSING:
             if f.init:
                 # This field has a default factory. If a parameter is given, use it. If not, call the factory.
                 fn_locals = {default_name: f.default_factory}
@@ -418,15 +409,15 @@ class _InitProcessor(_AspectProcessor):
         else:
             # No default factory.
             if f.init:
-                if f.default is MISSING:
+                if f.default is dc.MISSING:
                     # There's no default, just do an assignment.
                     value = f.name
-                elif f.default is not MISSING:
+                elif f.default is not dc.MISSING:
                     fn_locals = {default_name: f.default}
                     value = f.name
             else:
                 # If the class has slots, then initialize this field.
-                if self._ctx._params.slots and f.default is not MISSING:
+                if self._ctx._params.slots and f.default is not dc.MISSING:
                     fn_locals = {default_name: f.default}
                     value = default_name
                 else:
@@ -471,18 +462,18 @@ class _InitProcessor(_AspectProcessor):
             return f'        __dataclass_builtins_object_setattr__({self._self_name()}, {name!r}, {value})'
         return f'        {self._self_name()}.{name} = {value}'
 
-    def _init_param(self, f: Field) -> str:
+    def _init_param(self, f: dc.Field) -> str:
         # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
         # of 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
-        if f.default is MISSING and f.default_factory is MISSING:
+        if f.default is dc.MISSING and f.default_factory is dc.MISSING:
             # There's no default, and no default_factory, just output the variable name and type.
             default = ''
 
-        elif f.default is not MISSING:
+        elif f.default is not dc.MISSING:
             # There's a default, this will be the name that's used to look it up.
             default = f'=__dataclass_dflt_{f.name}__'
 
-        elif f.default_factory is not MISSING:
+        elif f.default_factory is not dc.MISSING:
             # There's a factory function. Set a marker.
             default = '=__dataclass_HAS_DEFAULT_FACTORY__'
 
@@ -532,11 +523,11 @@ class _InitProcessor(_AspectProcessor):
         # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
         # us in case we build up the function using ast.
 
-        seen_default: Field | None = None
+        seen_default: dc.Field | None = None
         for f in std_fields:
             # Only consider the non-kw-only fields in the __init__ call.
             if f.init:
-                if not (f.default is MISSING and f.default_factory is MISSING):
+                if not (f.default is dc.MISSING and f.default_factory is dc.MISSING):
                     seen_default = f
                 elif seen_default:
                     raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
@@ -608,7 +599,7 @@ class _FrozenProcessor(_AspectProcessor):
 
         fn_locals = {
             '__class__': self._ctx._cls,
-            'FrozenInstanceError': FrozenInstanceError,
+            'FrozenInstanceError': dc.FrozenInstanceError,
             'frozen_field_names': frozenset(f.name for f in flds),
         }
 
@@ -633,7 +624,7 @@ class _FrozenProcessor(_AspectProcessor):
 
 class _ReprProcessor(_AspectProcessor):
     @cached_nullary
-    def repr_fields(self) -> ta.Sequence[Field]:
+    def repr_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.repr]
 
     def _build_src(self) -> _FuncSrc:
@@ -669,7 +660,7 @@ class _ReprProcessor(_AspectProcessor):
 
 class _EqProcessor(_AspectProcessor):
     @cached_nullary
-    def cmp_fields(self) -> ta.Sequence[Field]:
+    def cmp_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.compare]
 
     def _build_src(self) -> _FuncSrc:
@@ -712,7 +703,7 @@ class _EqProcessor(_AspectProcessor):
 
 class _OrderProcessor(_AspectProcessor):
     @cached_nullary
-    def order_fields(self) -> ta.Sequence[Field]:
+    def order_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.compare]
 
     def _build_src(self, op: str, zv: bool) -> _FuncSrc:
@@ -776,8 +767,8 @@ class _HashProcessor(_AspectProcessor):
         # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then python
         # will automatically set __hash__ to None. This is a heuristic, as it's possible that such a __hash__ == None
         # was not auto-generated, but it's close enough.
-        class_hash = cls.__dict__.get('__hash__', MISSING)
-        has_explicit_hash = not (class_hash is MISSING or (class_hash is None and '__eq__' in cls.__dict__))
+        class_hash = cls.__dict__.get('__hash__', dc.MISSING)
+        has_explicit_hash = not (class_hash is dc.MISSING or (class_hash is None and '__eq__' in cls.__dict__))
 
         # Decide if/how we're going to create a hash function.
         hash_action = _hash_action[

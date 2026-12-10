@@ -1,19 +1,24 @@
 # syntax=docker/dockerfile:1
 ##
-# Build-only image producing portable (manylinux) linux wheels.
+# Build-only image producing portable manylinux Linux wheels.
 #
-# Package-name agnostic: builds whatever project is at the context root, selects wheels by filename tags, and derives
-# import names from each dist's own metadata.
+# Package-name agnostic: builds the project at the context root, selects wheels
+# by filename tags, and derives import names from installed distribution metadata.
 #
-# paal targets exactly one CPython - the free-threaded build of the release pinned by PAAL_PY_VERSION in
-# paal/_rt/python.hh (which refuses to build against anything else) - so this builds exactly one wheel per arch,
-# cp315-cp315t, and every interpreter involved is that exact release:
-#   - the manylinux bases are pinned by tag + digest to a build whose /opt/python/cp315-cp315t is PYTHON_VERSION (pypa
-#     publishes per-arch image repos - no multiarch manifests - so the base is selected via TARGETARCH);
-#   - the smoke test installs the same release, free-threaded, with a pinned uv (no official python image is
-#     free-threaded).
-# Bumping the pin: set PYTHON_VERSION, then move the manylinux tags/digests and uv to releases that ship it (uv's release
-# notes say "Add CPython X.Y.Z"). paal/tests/test_pin.py checks PYTHON_VERSION against the pin.
+# paal requires exactly the free-threaded CPython release pinned below.
+# Both the build interpreter and smoke-test interpreter are checked before
+# importing any project extensions.
+#
+# The manylinux images pin the build interpreter and toolchain.
+# The uv executable is pinned independently, while its Python download catalog
+# is fetched from upstream main whenever the installation RUN executes.
+#
+# Bumping the Python pin:
+#   - update PYTHON_VERSION;
+#   - update both manylinux image tags/digests to images containing that release;
+#   - ensure the live uv catalog includes that release's free-threaded builds.
+#
+# Changing the Python minor version also requires updating PY's ABI tags.
 
 ARG PYTHON_VERSION=3.15.3
 
@@ -32,38 +37,17 @@ FROM base-${TARGETARCH} AS build
 ARG TARGETARCH
 ARG PYTHON_VERSION
 
-# The one interpreter to wheel for, as its /opt/python/ dirname: the free-threaded build.
+# The one interpreter to wheel for, as its /opt/python/ dirname.
 ARG PY=cp315-cp315t
 
-WORKDIR /src
-COPY . .
-
-# Fail fast, and legibly, if the base image's interpreter isn't the pinned release (_rt's build would refuse anyway, but
-# with a compiler error).
-RUN "/opt/python/${PY}/bin/python" -c "import sys, sysconfig; \
-v = '.'.join(map(str, sys.version_info[:3])); \
-assert v == '${PYTHON_VERSION}' and sysconfig.get_config_var('Py_GIL_DISABLED'), \
-f'base image /opt/python/${PY} is {sys.version!r}, not free-threaded ${PYTHON_VERSION}'"
-
-# `python -m build` targets whichever interpreter invokes it. The pip cache lives in a buildkit cache mount so repeat
-# builds don't refetch build/setuptools/wheel.
-RUN --mount=type=cache,target=/root/.cache/pip,id=pip-linux-${TARGETARCH} \
-    set -eux; \
-    pybin="/opt/python/${PY}/bin"; \
-    "${pybin}/python" -m pip install build; \
-    "${pybin}/python" -m build --wheel --outdir /tmp/wheels .
-
-# Audit + retag linux_* -> manylinux_2_28_*, vendoring any external shared libs. This *fails the build* if a .so leaks
-# symbol versions newer than the manylinux_2_28 policy allows.
-RUN set -eux; \
-    for whl in /tmp/wheels/*.whl; do \
-        auditwheel repair "${whl}" --wheel-dir /out; \
-    done; \
-    ls -l /out
-
-# Package-name-agnostic import check: reads each installed dist's top_level.txt and imports every module it declares,
-# then asserts this is a free-threaded build and the imports did not silently re-enable the GIL (i.e. the exts actually
-# declare Py_mod_gil).
+# Shared interpreter and import checker.
+#
+# Usage:
+#   python /check.py EXPECTED_VERSION [DIST ...]
+#
+# With no distributions, this only validates the interpreter.
+# With distributions, it additionally imports their extension modules and
+# verifies that those imports did not enable the GIL.
 COPY <<'CHECKEOF' /check.py
 import importlib
 import importlib.metadata as md
@@ -71,55 +55,87 @@ import sys
 import sysconfig
 
 expected_version = sys.argv[1]
-expected_tuple = tuple(map(int, expected_version.split(".")))
+expected_tuple = tuple(map(int, expected_version.split('.')))
 
 if (
-    sys.implementation.name != "cpython"
-    or sys.version_info[:3] != expected_tuple
-    or sys.version_info.releaselevel != "final"
-    or not sysconfig.get_config_var("Py_GIL_DISABLED")
+    sys.implementation.name != 'cpython' or
+    sys.version_info[:3] != expected_tuple or
+    sys.version_info.releaselevel != 'final' or
+    not sysconfig.get_config_var('Py_GIL_DISABLED')
 ):
-    raise RuntimeError(
-        f"expected free-threaded CPython {expected_version}; "
-        f"got {sys.version!r}"
-    )
+    raise RuntimeError(f'expected free-threaded CPython {expected_version}; got {sys.version!r}')
+
+if sys._is_gil_enabled():
+    raise RuntimeError('the GIL is enabled before import checks')
 
 for dist in sys.argv[2:]:
     d = md.distribution(dist)
     mods = []
     for f in (d.files or []):
-        # skip auditwheel's vendored-lib dirs and metadata - not importable
+        # Skip auditwheel's vendored-lib dirs and distribution metadata.
         if f.parts[0].endswith(('.libs', '.dist-info')):
             continue
         if f.name.endswith('.so'):
             mods.append('.'.join((*f.parts[:-1], f.name.split('.', 1)[0])))
+
     if not mods:
         mods = (d.read_text('top_level.txt') or dist.replace('-', '_')).split()
+
     for name in sorted(mods):
         mod = importlib.import_module(name)
-        print('imported', mod.__name__, 'from', getattr(mod, '__file__', '?'))
+        print(
+            'imported',
+            mod.__name__,
+            'from',
+            getattr(mod, '__file__', '?'),
+        )
 
-assert sysconfig.get_config_var('Py_GIL_DISABLED') and not sys._is_gil_enabled()
+if sys._is_gil_enabled():
+    raise RuntimeError('imports enabled the GIL')
 CHECKEOF
 
-# Check the repaired wheel with its own interpreter, installed by *path* so no dist name is needed; dist names for the
-# import check are recovered from the filenames. `--no-deps` keeps it hermetic - drop it if a package has hard runtime
-# deps needed at import time.
+# Fail before compiling if the pinned manylinux image contains the wrong Python.
+RUN "/opt/python/${PY}/bin/python" /check.py "${PYTHON_VERSION}"
+
+WORKDIR /src
+COPY . .
+
+# `python -m build` targets whichever interpreter invokes it.
+# Keep pip's download cache across builds.
+RUN --mount=type=cache,target=/root/.cache/pip,id=pip-linux-${TARGETARCH} \
+    set -eux; \
+    \
+    pybin="/opt/python/${PY}/bin"; \
+    "${pybin}/python" -m pip install build; \
+    "${pybin}/python" -m build --wheel --outdir /tmp/wheels .
+
+# Audit and repair the wheels using the manylinux image's platform policy.
+RUN set -eux; \
+    for whl in /tmp/wheels/*.whl; do \
+        auditwheel repair "${whl}" --wheel-dir /out; \
+    done; \
+    ls -l /out
+
+# Install and check the repaired wheels with the build interpreter.
 #
-# NB: must run *outside* /src - the cwd/script dir lands on sys.path, so the copied source tree would shadow the
-# installed packages.
+# Run outside /src so the source tree cannot shadow installed packages.
+# --no-deps assumes no additional runtime dependencies are needed for imports.
 RUN set -eux; \
     cd /tmp; \
+    \
     pybin="/opt/python/${PY}/bin"; \
     "${pybin}/python" -m pip install --no-deps /out/*-"${PY}"-*.whl; \
+    \
     dists="$(for w in /out/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     "${pybin}/python" /check.py "${PYTHON_VERSION}" ${dists}
 
 
 ##
 
-# Smoke test on a different distro + glibc than the build env (debian vs alma8) to back up the portability claim. The
-# interpreter is python-build-standalone's free-threaded build of the pinned release, installed by the pinned uv.
+# Smoke test on a different distro and glibc than the build environment.
+#
+# uv installs Python Build Standalone's free-threaded build of exactly
+# PYTHON_VERSION, using the current upstream download catalog.
 FROM ${TEST_IMAGE} AS test
 
 ARG PYTHON_VERSION
@@ -130,21 +146,28 @@ COPY --from=build /check.py /check.py
 COPY --from=build /out /wheels
 
 ENV UV_PYTHON_INSTALL_DIR=/opt/python-ft
+ENV UV_PYTHON_DOWNLOADS_JSON_URL=https://raw.githubusercontent.com/astral-sh/uv/main/crates/uv-python-managed/download-metadata.json
 
-RUN set -eux; \
+RUN \
+    set -eux; \
+    \
     cd /tmp; \
+    \
     uv python install --no-bin "${PYTHON_VERSION}t"; \
     uv venv --python "${PYTHON_VERSION}t" /venv; \
+    /venv/bin/python /check.py "${PYTHON_VERSION}"; \
+    \
     uv pip install --python /venv/bin/python --no-deps /wheels/*-"${PY}"-*.whl; \
     dists="$(for w in /wheels/*-"${PY}"-*.whl; do basename "${w}" | cut -d- -f1; done | sort -u)"; \
     /venv/bin/python /check.py "${PYTHON_VERSION}" ${dists}; \
+    \
     echo 'smoke test ok'
 
 
 ##
 
-# Final stage contains only the wheels; routing them through `test` forces the smoke test to run whenever `dist` is
-# targeted.
+# Export only the wheels. Routing through `test` forces the smoke test to
+# complete whenever `dist` is targeted.
 FROM scratch AS dist
 
 COPY --from=test /wheels /
