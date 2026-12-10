@@ -114,7 +114,7 @@ Update every pinned location:
 - [ ] [`pyproject.toml`](pyproject.toml): `requires-python = '==X.Y.Z'` (and classifiers + `ruff.target-version` on minor bumps)
 - [ ] [`paal/pyops/__init__.py`](paal/pyops/__init__.py): exact detached commit SHA of `ref/cpython`
 - [ ] [`docker/wheel/Dockerfile`](docker/wheel/Dockerfile): `ARG PYTHON_VERSION=X.Y.Z` (and `ARG PY=cpXY-cpXYt`, plus manylinux/uv tags & digests before publishing wheels)
-- [ ] [`Makefile`](Makefile): pyenv path in `venv` target (and `DOCKER_WHEEL_PYTHONS` on minor bumps)
+- [ ] [`Makefile`](Makefile): `PYTHON_VERSION` (on minor bumps) and `DOCKER_WHEEL_PYTHONS`
 - [ ] [`CMakeLists.txt`](CMakeLists.txt): `pythonX.Yt` names (on minor bumps)
 - [ ] [`DEVELOPING.md`](DEVELOPING.md), [`README.md`](README.md), [`paal/cpy/__init__.py`](paal/cpy/__init__.py), [`paal/_rt/rt.hh`](paal/_rt/rt.hh), [`paal/tools/bench_pyperf.py`](paal/tools/bench_pyperf.py), `x/a64/{README.txt,build_cpython.sh,env.sh,setup.sh}`
 - [ ] Verify pin consistency immediately:
