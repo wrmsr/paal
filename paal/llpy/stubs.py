@@ -11,6 +11,7 @@ from .compiler import StubRegistry
 
 
 STUBS = StubRegistry()
+
 _LOAD_LOCK = threading.Lock()
 _LOADED = False
 
@@ -32,6 +33,7 @@ def ensure_loaded() -> StubRegistry:
             from .lib import runtime  # noqa: PLC0415
             from .lib import seqs  # noqa: PLC0415
             from .lib import typechecks  # noqa: PLC0415
+
             ints.register(STUBS)
             seqs.register(STUBS)
             containers.register(STUBS)
@@ -40,6 +42,7 @@ def ensure_loaded() -> StubRegistry:
             typechecks.register(STUBS)
             calls.register(STUBS)
             ll_builtins.register(STUBS)
+
             _LOADED = True
 
     return STUBS

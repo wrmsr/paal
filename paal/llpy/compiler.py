@@ -2062,6 +2062,7 @@ class StubRegistry:
         if fn is None:
             return None
         spec = self._def_specs.get(name)
+
         a = arch or get_native_target().arch
         key = f'{name}:{a}'
         hit = self._compiled_mems.get(key)
