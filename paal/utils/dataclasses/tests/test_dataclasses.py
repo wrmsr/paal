@@ -592,7 +592,7 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
 
 @pytest.mark.parametrize('slots', [False, True])
 def test_cached_hash_new(slots):
-    @dc.dataclass(frozen=True, slots=slots)
+    @dc.dataclass(frozen=True, slots=slots)  # type: ignore
     @dc.class_extra_options(cache_hash=True)
     class Foo:
         x: int
