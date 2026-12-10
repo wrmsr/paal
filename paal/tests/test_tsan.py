@@ -1,0 +1,453 @@
+"""
+Multithreaded ThreadSanitizer (TSan) regression and concurrency stress tests.
+
+Runs cleanly on both regular and TSan-instrumented builds, exercising concurrent Tier-1 profiling, Tier-2 tier-up,
+deopt storms, shared dict/list/set/bytearray/lru_cache operations, inline/slot/managed attributes, global/type/func
+watchers, generators, hookless vectorcall, rote, isinstance/ABC caches, and atomic code-bytes reading.
+"""
+import bisect
+import collections.abc
+import dataclasses
+import functools
+import threading
+import time
+import typing as ta
+
+import pytest
+
+from .. import _rt
+from .. import get_compiled_metadata
+from ..bytecode.codeattrs import code_bytes
+from ..testing import jit_session
+from ..testing import native_backend
+
+
+##
+
+
+_TSAN = bool(_rt.get_build_info()['tsan'])
+_G_VAL = 10
+
+
+class _Base:
+    pass
+
+
+class _Sub1(_Base):
+    pass
+
+
+class _Sub2(_Base):
+    pass
+
+
+class _Leaf:
+    pass
+
+
+class _Pt(ta.NamedTuple):
+    x: int
+    y: int
+
+
+@dataclasses.dataclass
+class _Rec:
+    a: int
+    b: int
+
+
+def _wait_ready(fn: ta.Any, timeout: float = 90.0) -> dict[str, ta.Any] | None:
+    co = fn.__code__
+    _rt.set_thread_disabled(True)
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            st = _rt.get_code_state(co)
+            if st is not None and st['state'] == 'READY':
+                return st
+            time.sleep(0.02)
+        return _rt.get_code_state(co)
+    finally:
+        _rt.set_thread_disabled(False)
+
+
+def _drive_tier2(
+        fn: ta.Any,
+        step: ta.Callable[[int], ta.Any],
+        timeout: float = 90.0,
+) -> ta.Mapping[str, ta.Any] | None:
+    deadline = time.monotonic() + timeout
+    idx = 0
+    while time.monotonic() < deadline:
+        _rt.set_thread_disabled(True)
+        try:
+            md = get_compiled_metadata(fn)
+        finally:
+            _rt.set_thread_disabled(False)
+        if md is not None and md.get('kind') == 'hir':
+            return md
+        for _ in range(40):
+            step(idx)
+            idx += 1
+        time.sleep(0.02)
+    return get_compiled_metadata(fn)
+
+
+def _warm_stubs() -> None:
+    ns: dict[str, ta.Any] = {}
+    exec(compile('def _dummy(x):\n    return x + 1\n', '<tsan-warm>', 'exec'), ns)  # noqa: S102
+    dummy = ns['_dummy']
+    for _ in range(15):
+        dummy(1)
+    _wait_ready(dummy)
+
+
+def _run_threads(n_threads: int, fn: ta.Callable[[int], None]) -> None:
+    errors: list[BaseException] = []
+
+    def wrap(tid: int) -> None:
+        try:
+            fn(tid)
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    threads = [threading.Thread(target=wrap, args=(i,)) for i in range(n_threads)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, errors[:3]
+
+
+@pytest.fixture(autouse=True)
+def _native() -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+
+
+def test_get_code_bytes_matches_co_code() -> None:
+    def plain(x: int) -> int:
+        return (x + 1) * 2
+
+    def gen(n: int) -> ta.Iterator[int]:
+        for i in range(n):
+            yield i + 1
+
+    def outer(k: int) -> ta.Callable[[int], int]:
+        def inner(x: int) -> int:
+            return x + k
+
+        return inner
+
+    codes = [plain.__code__, gen.__code__, outer.__code__, outer(3).__code__, (lambda v: v * v).__code__]
+    expected = [c.co_code for c in codes]
+    for co, exp in zip(codes, expected, strict=True):
+        assert _rt.get_code_bytes(co) == exp
+        assert code_bytes(co) == exp
+
+    # Exercise concurrent execution + specialization alongside _rt.get_code_bytes (avoids _PyCode_GetCode race).
+    stop = threading.Event()
+    inner_fn = outer(5)
+
+    def runner(_tid: int) -> None:
+        while not stop.is_set():
+            plain(7)
+            list(gen(4))
+            inner_fn(9)
+
+    def reader(_tid: int) -> None:
+        for _ in range(150):
+            for co, exp in zip(codes, expected, strict=True):
+                assert _rt.get_code_bytes(co) == exp
+
+    t_run = threading.Thread(target=runner, args=(0,))
+    t_run.start()
+    try:
+        _run_threads(3, reader)
+    finally:
+        stop.set()
+        t_run.join()
+
+
+def test_tsan_concurrent_tierup_and_profiling() -> None:
+    def poly_add(a: ta.Any, b: ta.Any) -> ta.Any:
+        return a + b
+
+    class A:
+        def f(self, x: int) -> int:
+            return x + 1
+
+    class B:
+        def f(self, x: int) -> int:
+            return x + 2
+
+    def call_method(obj: ta.Any, x: int) -> int:
+        return obj.f(x)
+
+    def branch_loop(n: int, flag: int) -> int:
+        s = 0
+        for i in range(n):
+            if flag:
+                s += i
+            else:
+                s += i * 2
+        return s
+
+    iters = 250 if _TSAN else 600
+    objs: list[ta.Any] = [A(), B()]
+
+    with jit_session(threshold=10):
+        _warm_stubs()
+        for i in range(15):
+            poly_add(i, 1)
+            call_method(objs[0], i)
+            branch_loop(10, 1)
+        assert _wait_ready(poly_add) is not None
+        assert _wait_ready(call_method) is not None
+        assert _wait_ready(branch_loop) is not None
+
+        def worker(tid: int) -> None:
+            for i in range(iters):
+                if (i + tid) % 3 == 0:
+                    assert poly_add(i, 1) == i + 1
+                elif (i + tid) % 3 == 1:
+                    assert poly_add(float(i), 1.5) == float(i) + 1.5
+                else:
+                    assert poly_add('a', 'b') == 'ab'
+                o = objs[(i + tid) & 1]
+                assert call_method(o, i) == i + (1 if isinstance(o, A) else 2)
+                assert branch_loop(20, (i + tid) & 1) in (190, 380)
+
+        _run_threads(4, worker)
+
+
+def test_tsan_concurrent_dicts_and_lists() -> None:
+    shared_d: dict[str, int] = {f'k{i}': i for i in range(32)}
+    shared_t2: dict[tuple[int, int], int] = {(i, i + 1): i * 10 for i in range(32)}
+    frozen_d = frozendict({f'k{i}': i for i in range(16)})
+    shared_l = list(range(64))
+    sorted_l = list(range(0, 128, 2))
+    small_l = [1, 2, 3]
+
+    def dict_ops(
+            d: dict[str, int],
+            t2: dict[tuple[int, int], int],
+            fd: frozendict[str, int],
+            k: str,
+            a: int,
+            b: int,
+            do_mut: bool,
+    ) -> int:
+        v = d.get(k, -1)
+        present = k in d
+        tv = t2.get((a, b), -1)
+        fv = fd.get(k, -1)
+        s = 0
+        for dk, dv in d.items():
+            s += len(dk) + dv
+        if do_mut:
+            d[k] = v + 1
+            t2[(a, b)] = tv + 1
+        return (v if present else 0) + tv + fv + s
+
+    def list_read_ops(lst: list[int], slst: list[int], sml: list[int], idx: int, needle: int) -> int:
+        x = lst[idx]
+        c = needle in lst
+        bi = bisect.bisect_left(slst, needle)
+        a0, a1, a2 = sml
+        sl = lst[2:10]
+        sl2 = lst[2:14:2]
+        s = 0
+        for v in lst:
+            s += v
+        t = tuple(sml)
+        return x + int(c) + bi + a0 + a1 + a2 + len(sl) + len(sl2) + s + len(t)
+
+    def list_mut_ops(lst: list[int], idx: int, val: int) -> int:
+        lst[idx] = val
+        lst.append(val)
+        lst.pop()
+        lst[:4] = lst[:4][::-1]
+        return len(lst)
+
+    iters = 150 if _TSAN else 300
+    with jit_session(threshold=10):
+        _warm_stubs()
+        for i in range(15):
+            dict_ops(shared_d, shared_t2, frozen_d, f'k{i}', i, i + 1, False)
+            list_read_ops(shared_l, sorted_l, small_l, i, i * 2)
+            list_mut_ops(shared_l, i, i)
+        assert _wait_ready(dict_ops) is not None
+        assert _wait_ready(list_read_ops) is not None
+        assert _wait_ready(list_mut_ops) is not None
+        _drive_tier2(
+            dict_ops,
+            lambda i: dict_ops(shared_d, shared_t2, frozen_d, f'k{i % 32}', i % 32, (i % 32) + 1, False),
+        )
+        _drive_tier2(list_read_ops, lambda i: list_read_ops(shared_l, sorted_l, small_l, i % 32, (i % 64) * 2))
+        _drive_tier2(list_mut_ops, lambda i: list_mut_ops(shared_l, i % 32, i))
+
+        def worker(tid: int) -> None:
+            for i in range(iters):
+                idx = (i + tid) % 32
+                dict_ops(shared_d, shared_t2, frozen_d, f'k{idx}', idx, idx + 1, tid == 0 and i % 5 == 0)
+                if tid == 0:
+                    list_mut_ops(shared_l, idx, i)
+                else:
+                    list_read_ops(shared_l, sorted_l, small_l, idx, (i % 64) * 2)
+
+        _run_threads(4, worker)
+
+
+def test_tsan_concurrent_containers_and_lru() -> None:
+    shared_s1 = set(range(32))
+    shared_s2 = set(range(16, 48))
+    shared_ba = bytearray(range(64))
+
+    @functools.cache
+    def cached_fn(x: int) -> int:
+        return x * x + 1
+
+    def container_ops(s1: set[int], s2: set[int], ba: bytearray, i: int, do_mut: bool) -> int:
+        c = i in s1
+        u = len(s1 | s2)
+        inter = len(s1 & s2)
+        disj = s1.isdisjoint(s2)
+        bv = ba[i % 64]
+        cv = cached_fn(i % 20)
+        if do_mut:
+            s1.add(100 + (i % 8))
+            s1.discard(100 + ((i + 4) % 8))
+            ba[i % 64] = (i * 3) & 255
+        return int(c) + u + inter + int(disj) + bv + cv
+
+    iters = 150 if _TSAN else 300
+    with jit_session(threshold=10):
+        _warm_stubs()
+        for i in range(20):
+            cached_fn(i)
+        for i in range(15):
+            container_ops(shared_s1, shared_s2, shared_ba, i, False)
+        assert _wait_ready(container_ops) is not None
+        _drive_tier2(container_ops, lambda i: container_ops(shared_s1, shared_s2, shared_ba, i, False))
+
+        def worker(tid: int) -> None:
+            for i in range(iters):
+                container_ops(shared_s1, shared_s2, shared_ba, i + tid, tid == 0)
+
+        _run_threads(4, worker)
+
+
+def test_tsan_concurrent_attrs_globals_and_watches() -> None:
+    class InlineObj:
+        C = 5
+
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+    class SlotObj:
+        __slots__ = ('a', 'b')
+
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+    class ManagedObj:
+        def __init__(self, a: int, b: int) -> None:
+            self.a = a
+            self.b = b
+
+    io = InlineObj(1, 2)
+    so = SlotObj(3, 4)
+    mo = ManagedObj(5, 6)
+    _ = mo.__dict__  # materialize managed dict
+
+    def helper(x: int) -> int:
+        return x + 1
+
+    def attr_global_ops(i_obj: InlineObj, s_obj: SlotObj, m_obj: ManagedObj, do_mut: bool, v: int) -> int:
+        r = i_obj.a + i_obj.b + i_obj.C + s_obj.a + s_obj.b + m_obj.a + m_obj.b + _G_VAL + helper(v)
+        if do_mut:
+            i_obj.a = v
+            s_obj.a = v
+            m_obj.a = v
+        return r
+
+    iters = 150 if _TSAN else 300
+    with jit_session(threshold=10):
+        _warm_stubs()
+        for i in range(15):
+            attr_global_ops(io, so, mo, True, i)
+        assert _wait_ready(attr_global_ops) is not None
+        _drive_tier2(attr_global_ops, lambda i: attr_global_ops(io, so, mo, False, i))
+
+        def worker(tid: int) -> None:
+            global _G_VAL
+            for i in range(iters):
+                if tid == 0 and i % 40 == 0:
+                    _G_VAL = 10 + (i % 5)
+                    InlineObj.C = 5 + (i % 3)
+                attr_global_ops(io, so, mo, tid == 0, i)
+
+        _run_threads(4, worker)
+
+
+def test_tsan_concurrent_generators_hookless_and_rote() -> None:
+    def gen(n: int) -> ta.Iterator[int]:
+        for i in range(n):
+            yield i * 2
+
+    def sum_gen(n: int) -> int:
+        s = 0
+        for x in gen(n):
+            s += x
+        return s
+
+    iters = 80 if _TSAN else 200
+    for kwargs in (
+            {'threshold': 10},
+            {'threshold': 10, 'hookless': True},
+            {'threshold': 10, 'engine': 'rote'},
+    ):
+        with jit_session(**kwargs):
+            for _ in range(15):
+                assert sum_gen(20) == 380
+
+            def worker(_tid: int) -> None:
+                for _ in range(iters):
+                    assert sum_gen(20) == 380
+
+            _run_threads(4, worker)
+
+
+def test_tsan_concurrent_isinstance_and_records() -> None:
+    def check_ops(obj: ta.Any, i: int) -> int:
+        r = 0
+        if isinstance(obj, _Base):
+            r += 1
+        if isinstance(obj, _Leaf):
+            r += 2
+        if isinstance(obj, (_Sub1, _Leaf)):
+            r += 4
+        if isinstance(obj, collections.abc.Sequence):
+            r += 8
+        p = _Pt(i, i + 1)
+        rc = _Rec(i, i + 2)
+        return r + p.x + p.y + rc.a + rc.b
+
+    items: list[ta.Any] = [_Sub1(), _Sub2(), _Leaf(), [1, 2], (3, 4), 'hi', 42]
+    iters = 150 if _TSAN else 300
+    with jit_session(threshold=10):
+        _warm_stubs()
+        for i in range(15):
+            check_ops(items[i % len(items)], i)
+        assert _wait_ready(check_ops) is not None
+        md = _drive_tier2(check_ops, lambda i: check_ops(items[i % len(items)], i))
+        assert md is not None and md.get('kind') == 'hir', md
+
+        def worker(tid: int) -> None:
+            for i in range(iters):
+                check_ops(items[(i + tid) % len(items)], i)
+
+        _run_threads(4, worker)
