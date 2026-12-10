@@ -25,7 +25,13 @@ _HASH_MASK30 = 0x3FFFFFFF
 class IntIntMap:
     """Open-addressed `int -> int` map backed by `array('q')` keys/values and `array('B')` slot states."""
 
-    __slots__ = ('_keys', '_vals', '_states', '_len', '_used')
+    __slots__ = (
+        '_keys',
+        '_vals',
+        '_states',
+        '_len',
+        '_used',
+    )
 
     def __init__(self, items: ta.Iterable[tuple[int, int]] | None = None, *, capacity: int = _MIN_CAP) -> None:
         cap = _MIN_CAP
@@ -312,7 +318,13 @@ class IntIntMap:
 class IntMap(ta.Generic[V]):
     """Open-addressed `int -> V` map backed by `array('q')` keys, `list[V | None]` values, and `array('B')` states."""
 
-    __slots__ = ('_keys', '_vals', '_states', '_len', '_used')
+    __slots__ = (
+        '_keys',
+        '_vals',
+        '_states',
+        '_len',
+        '_used',
+    )
 
     def __init__(self, items: ta.Iterable[tuple[int, V]] | None = None, *, capacity: int = _MIN_CAP) -> None:
         cap = _MIN_CAP

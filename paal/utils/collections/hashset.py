@@ -21,7 +21,12 @@ class HashIntSet:
     (`0 = empty`, `1 = occupied`, `2 = tombstone`). Supports arbitrary signed 64-bit integers.
     """
 
-    __slots__ = ('_keys', '_states', '_len', '_used')
+    __slots__ = (
+        '_keys',
+        '_states',
+        '_len',
+        '_used',
+    )
     __hash__ = None  # type: ignore[assignment]
 
     def __init__(self, iterable: ta.Iterable[int] | None = None, *, capacity: int = _MIN_CAP) -> None:

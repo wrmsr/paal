@@ -333,7 +333,12 @@ class SparseBitIntSet:
       non-zero words stored).
     """
 
-    __slots__ = ('_r0', '_r1', '_keys', '_words')
+    __slots__ = (
+        '_r0',
+        '_r1',
+        '_keys',
+        '_words',
+    )
     __hash__ = None  # type: ignore[assignment]
 
     def __init__(self, iterable: ta.Iterable[int] | None = None) -> None:

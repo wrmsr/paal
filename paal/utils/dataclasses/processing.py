@@ -103,6 +103,23 @@ class _FuncSrc:
     decorator: str | None = None
 
 
+NO_RETURN_TYPE = sentinel('NO_RETURN_TYPE')
+
+
+@_dc.dataclass(frozen=True)
+class _Func:
+    name: str
+    src: _FuncSrc | ta.Callable[[], _FuncSrc]
+
+    _: _dc.KW_ONLY
+
+    locals: ta.Mapping[str, ta.Any] | None = None  # noqa
+    return_type: ta.Any = NO_RETURN_TYPE
+    overwrite_error: bool | str = False
+    unconditional_add: bool = False
+    annotation_fields: ta.Sequence[str] | None = None
+
+
 class _FuncBuilder:
     def __init__(self, globals: dict[str, ta.Any]) -> None:  # noqa
         super().__init__()
@@ -116,38 +133,28 @@ class _FuncBuilder:
         self._unconditional_adds: dict[str, bool] = {}
         self._method_annotations: dict[str, tuple[ta.Sequence[str], ta.Any]] = {}
 
-    def add_fn(
-            self,
-            name: str,
-            src: _FuncSrc | ta.Callable[[], _FuncSrc],
-            *,
-            locals: ta.Mapping[str, ta.Any] | None = None,  # noqa
-            return_type: ta.Any = MISSING,
-            overwrite_error: bool | str = False,
-            unconditional_add: bool = False,
-            annotation_fields: ta.Sequence[str] | None = None,
-    ) -> None:
-        if locals is not None:
-            self._locals.update(locals)
+    def add_fn(self, fn: _Func) -> None:
+        if fn.locals is not None:
+            self._locals.update(fn.locals)
 
         # Keep track if this method is allowed to be overwritten if it already exists in the class. The error is
         # method-specific, so keep it with the name. We'll use this when we generate all of the functions in the
         # add_fns_to_class call. overwrite_error is either True, in which case we'll raise an error, or it's a string,
         # in which case we'll raise an error and append this string.
-        if overwrite_error:
-            self._overwrite_errors[name] = overwrite_error
+        if fn.overwrite_error:
+            self._overwrite_errors[fn.name] = fn.overwrite_error
 
         # Should this function always overwrite anything that's already in the class?  The default is to not overwrite a
         # function that already exists.
-        if unconditional_add:
-            self._unconditional_adds[name] = True
+        if fn.unconditional_add:
+            self._unconditional_adds[fn.name] = True
 
-        self._names.append(name)
+        self._names.append(fn.name)
 
-        if annotation_fields is not None:
-            self._method_annotations[name] = (annotation_fields, return_type)
+        if fn.annotation_fields is not None:
+            self._method_annotations[fn.name] = (fn.annotation_fields, fn.return_type)
 
-        self._fns.append((name, src))
+        self._fns.append((fn.name, fn.src))
 
     def build_txt(self) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
@@ -227,6 +234,8 @@ class _FuncBuilder:
             except KeyError:
                 pass
             else:
+                if return_type is NO_RETURN_TYPE:
+                    return_type = MISSING
                 annotate_fn = _make_annotate_function(cls, name, annotation_flds, return_type)
                 fn.__annotate__ = annotate_fn
 
@@ -250,7 +259,11 @@ class _AspectProcessor:
 
         self._cp = cp
 
-    def process(self) -> None:
+    @_dc.dataclass(frozen=True, kw_only=True)
+    class _ProcessResult:
+        funcs: ta.Sequence[_Func] | None = None
+
+    def process(self) -> _ProcessResult | None:
         raise NotImplementedError
 
 
@@ -417,7 +430,7 @@ class _InitProcessor(_AspectProcessor):
 
     #
 
-    def process(self) -> None:
+    def process(self) -> _AspectProcessor._ProcessResult:
         # fields contains both real fields and InitVar pseudo-fields.
         flds = self._cp.all_init_fields()
 
@@ -434,12 +447,16 @@ class _InitProcessor(_AspectProcessor):
 
         annotation_flds = [f.name for f in flds if f.init]
 
-        self._cp._func_builder().add_fn(
-            '__init__',
-            self._build_src,
-            locals=fn_locals,
-            return_type=None,
-            annotation_fields=annotation_flds,
+        return _AspectProcessor._ProcessResult(
+            funcs=[
+                _Func(
+                    '__init__',
+                    self._build_src,
+                    locals=fn_locals,
+                    return_type=None,
+                    annotation_fields=annotation_flds,
+                ),
+            ],
         )
 
 
@@ -473,7 +490,7 @@ class _FrozenProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> None:
+    def process(self) -> _AspectProcessor._ProcessResult:
         flds = self._cp.instance_fields()
 
         fn_locals = {
@@ -482,18 +499,22 @@ class _FrozenProcessor(_AspectProcessor):
             'frozen_field_names': frozenset(f.name for f in flds),
         }
 
-        self._cp._func_builder().add_fn(
-            '__setattr__',
-            self._build_setattr_src,
-            locals=fn_locals,
-            overwrite_error=True,
-        )
+        return _AspectProcessor._ProcessResult(
+            funcs=[
+                _Func(
+                    '__setattr__',
+                    self._build_setattr_src,
+                    locals=fn_locals,
+                    overwrite_error=True,
+                ),
 
-        self._cp._func_builder().add_fn(
-            '__delattr__',
-            self._build_delattr_src,
-            locals=fn_locals,
-            overwrite_error=True,
+                _Func(
+                    '__delattr__',
+                    self._build_delattr_src,
+                    locals=fn_locals,
+                    overwrite_error=True,
+                ),
+            ],
         )
 
 
@@ -521,11 +542,15 @@ class _ReprProcessor(_AspectProcessor):
             decorator='@__dataclasses_recursive_repr()',
         )
 
-    def process(self) -> None:
-        self._cp._func_builder().add_fn(
-            '__repr__',
-            self._build_src,
-            locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
+    def process(self) -> _AspectProcessor._ProcessResult:
+        return _AspectProcessor._ProcessResult(
+            funcs=[
+                _Func(
+                    '__repr__',
+                    self._build_src,
+                    locals={'__dataclasses_recursive_repr': reprlib.recursive_repr},
+                ),
+            ],
         )
 
 
@@ -560,11 +585,15 @@ class _EqProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> None:
+    def process(self) -> _AspectProcessor._ProcessResult:
         # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-        self._cp._func_builder().add_fn(
-            '__eq__',
-            self._build_src,
+        return _AspectProcessor._ProcessResult(
+            funcs=[
+                _Func(
+                    '__eq__',
+                    self._build_src,
+                ),
+            ],
         )
 
 
@@ -599,7 +628,9 @@ class _OrderProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> None:
+    def process(self) -> _AspectProcessor._ProcessResult:
+        funcs: list[_Func] = []
+
         # Create and set the ordering methods.
         for name, op, zv in [
             ('__lt__', '<', False),
@@ -609,15 +640,19 @@ class _OrderProcessor(_AspectProcessor):
         ]:
             # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is the
             # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
-            self._cp._func_builder().add_fn(
+            funcs.append(_Func(
                 name,
                 (lambda op, zv: self._build_src(op, zv))(op, zv),  # noqa
                 overwrite_error='Consider using functools.total_ordering',
-            )
+            ))
+
+        return _AspectProcessor._ProcessResult(
+            funcs=funcs,
+        )
 
 
 class _HashProcessor(_AspectProcessor):
-    def process(self) -> None:
+    def process(self) -> _AspectProcessor._ProcessResult | None:
         cls = self._cp._cls
         params = self._cp._params
 
@@ -635,8 +670,10 @@ class _HashProcessor(_AspectProcessor):
             has_explicit_hash,
         ]
 
+        funcs: list[_Func] = []
+
         if not hash_action:
-            return
+            return None
 
         elif hash_action is _hash_set_none:
             # It's sort of a hack that I'm setting this here, instead of at func_builder.add_fns_to_class time, but
@@ -646,7 +683,7 @@ class _HashProcessor(_AspectProcessor):
 
         elif hash_action is _hash_add:
             flds = [f for f in self._cp.instance_fields() if (f.compare if f.hash is None else f.hash)]
-            self._cp._func_builder().add_fn(
+            funcs.append(_Func(
                 '__hash__',
                 lambda: _FuncSrc(
                     ('self',),
@@ -658,7 +695,7 @@ class _HashProcessor(_AspectProcessor):
                     ],
                 ),
                 unconditional_add=True,
-            )
+            ))
             cls.__hash__ = None  # type: ignore
 
         elif hash_action is _hash_exception:
@@ -667,6 +704,10 @@ class _HashProcessor(_AspectProcessor):
 
         else:
             raise ValueError(hash_action)
+
+        return _AspectProcessor._ProcessResult(
+            funcs=funcs,
+        )
 
 
 class _ClassProcessor:
@@ -800,20 +841,6 @@ class _ClassProcessor:
         )
 
     ##
-    # Funcs
-
-    @cached_nullary
-    def _func_builder(self) -> _FuncBuilder:
-        if self._cls.__module__ in sys.modules:
-            fn_globals = sys.modules[self._cls.__module__].__dict__
-        else:
-            # Theoretically this can happen if someone writes a custom string to cls.__module__. In which case such
-            # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
-            fn_globals = {}
-
-        return _FuncBuilder(fn_globals)
-
-    ##
     # Process
 
     def _check_params(self) -> None:
@@ -881,24 +908,38 @@ class _ClassProcessor:
         ##
         # Aspects
 
-        func_builder = self._func_builder()
+        aps: list[_AspectProcessor] = []
 
         if self._params.init:
-            _InitProcessor(self).process()
+            aps.append(_InitProcessor(self))
 
         if self._params.repr:
-            _ReprProcessor(self).process()
+            aps.append(_ReprProcessor(self))
 
         if self._params.eq:
-            _EqProcessor(self).process()
+            aps.append(_EqProcessor(self))
 
         if self._params.order:
-            _OrderProcessor(self).process()
+            aps.append(_OrderProcessor(self))
 
         if self._params.frozen:
-            _FrozenProcessor(self).process()
+            aps.append(_FrozenProcessor(self))
 
-        _HashProcessor(self).process()
+        aps.append(_HashProcessor(self))
+
+        if self._cls.__module__ in sys.modules:
+            fn_globals = sys.modules[self._cls.__module__].__dict__
+        else:
+            # Theoretically this can happen if someone writes a custom string to cls.__module__. In which case such
+            # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
+            fn_globals = {}
+
+        func_builder = _FuncBuilder(fn_globals)
+
+        for ap in aps:
+            if (ap_pr := ap.process()) is not None:
+                for ap_fn in (ap_pr.funcs or ()):
+                    func_builder.add_fn(ap_fn)
 
         # Generate the methods and add them to the class.
         func_builder.add_fns_to_class(cls)
