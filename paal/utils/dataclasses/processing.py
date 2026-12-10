@@ -126,8 +126,7 @@ class _FuncBuilder:
 
         self._globals = globals
 
-        self._names: list[str] = []
-        self._fns: list[tuple[str, _FuncSrc | ta.Callable[[], _FuncSrc]]] = []
+        self._fns: list[_Func] = []
         self._locals: dict[str, ta.Any] = {}
         self._overwrite_errors: dict[str, bool | str] = {}
         self._unconditional_adds: dict[str, bool] = {}
@@ -149,12 +148,10 @@ class _FuncBuilder:
         if fn.unconditional_add:
             self._unconditional_adds[fn.name] = True
 
-        self._names.append(fn.name)
-
         if fn.annotation_fields is not None:
             self._method_annotations[fn.name] = (fn.annotation_fields, fn.return_type)
 
-        self._fns.append((fn.name, fn.src))
+        self._fns.append(fn)
 
     def build_txt(self) -> str:
         # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
@@ -180,7 +177,8 @@ class _FuncBuilder:
                 '):',
             ])
 
-        for i, (name, fn_src) in enumerate(self._fns):
+        for i, fn in enumerate(self._fns):
+            fn_src = fn.src
             if not isinstance(fn_src, _FuncSrc):
                 fn_src = fn_src()
 
@@ -191,10 +189,10 @@ class _FuncBuilder:
                 src.append(f'    {fn_src.decorator}')
 
             if len(fn_src.params) < 2:
-                src.append(f'    def {name}({", ".join(fn_src.params)}):')
+                src.append(f'    def {fn.name}({", ".join(fn_src.params)}):')
             else:
                 src.extend([
-                    f'    def {name}(',
+                    f'    def {fn.name}(',
                     *[f'        {p},' for p in fn_src.params],
                     '    ):',
                 ])
@@ -202,17 +200,15 @@ class _FuncBuilder:
             # Compute the text of the entire function, add it to the text we're generating.
             src.extend(fn_src.body)
 
-        if self._fns:
-            src.append('')
-
         # The names of all of the functions, used for the return value of the outer function.  Need to handle the
         # 0-tuple specially.
-        if not self._names:
+        if not self._fns:
             src.append('    return ()')
         else:
             src.extend([
+                '',
                 '    return (',
-                *[f'        {n},' for n in self._names],
+                *[f'        {fn.name},' for fn in self._fns],
                 '    )',
             ])
 
@@ -223,30 +219,30 @@ class _FuncBuilder:
 
         ns: dict[str, ta.Any] = {}
         exec(txt, self._globals, ns)
-        fns = ns['__create_fn__'](**self._locals)
+        cfns = ns['__create_fn__'](**self._locals)
 
         # Now that we've generated the functions, assign them into cls.
-        for name, fn in zip(self._names, fns):
-            fn.__qualname__ = f'{cls.__qualname__}.{fn.__name__}'
+        for fn, cfn in zip(self._fns, cfns):
+            cfn.__qualname__ = f'{cls.__qualname__}.{cfn.__name__}'
 
             try:
-                annotation_flds, return_type = self._method_annotations[name]
+                annotation_flds, return_type = self._method_annotations[fn.name]
             except KeyError:
                 pass
             else:
                 if return_type is NO_RETURN_TYPE:
                     return_type = MISSING
-                annotate_fn = _make_annotate_function(cls, name, annotation_flds, return_type)
-                fn.__annotate__ = annotate_fn
+                annotate_fn = _make_annotate_function(cls, fn.name, annotation_flds, return_type)
+                cfn.__annotate__ = annotate_fn
 
-            if self._unconditional_adds.get(name, False):
-                setattr(cls, name, fn)
+            if self._unconditional_adds.get(fn.name, False):
+                setattr(cls, fn.name, cfn)
             else:
-                already_exists = _set_new_attribute(cls, name, fn)
+                already_exists = _set_new_attribute(cls, fn.name, cfn)
 
                 # See if it's an error to overwrite this particular function.
-                if already_exists and (msg_extra := self._overwrite_errors.get(name)):
-                    error_msg = f'Cannot overwrite attribute {fn.__name__} in class {cls.__name__}'
+                if already_exists and (msg_extra := self._overwrite_errors.get(fn.name)):
+                    error_msg = f'Cannot overwrite attribute {cfn.__name__} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
 
