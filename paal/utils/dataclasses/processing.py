@@ -84,7 +84,7 @@ from .structs import ClassStructOptions
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .structs import _make_struct_class
-from .structs import _plan_paal_struct
+from .structs import _plan_struct
 from .misc import replace
 from .extras import ClassExtraOptions
 from .extras import get_class_extra_options
@@ -978,7 +978,7 @@ class _ClassProcessor:
                     ap_slot_fld.type = ap_slot_type
                     slot_fields[ap_slot_name] = ap_slot_fld
 
-            struct_plan = _plan_paal_struct(
+            struct_plan = _plan_struct(
                 ret_cls,
                 slot_fields,
                 no_gc=cso.no_gc or False,

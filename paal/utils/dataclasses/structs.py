@@ -245,13 +245,19 @@ def _infer_auto_unboxed(cls: type, f: dc.Field) -> str:
 ##
 
 
-def _plan_paal_struct(
+@dc.dataclass(frozen=True, kw_only=True)
+class _StructPlan:
+    own_names: tuple[str, ...]
+    packed_specs: tuple[tuple[str, str], ...]
+
+
+def _plan_struct(
         cls: type,
         defined_fields: ta.Mapping[str, dc.Field],
         *,
         no_gc: bool,
         unboxed: bool | ta.Literal['auto'] | None,
-) -> tuple[tuple[str, ...], tuple[tuple[str, str], ...]] | None:
+) -> _StructPlan | None:
     field_names = tuple(f.name for f in dc.fields(cls))
     inherited_slots = set(
         itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
@@ -281,14 +287,18 @@ def _plan_paal_struct(
     # Pack fields stably by descending natural alignment (8 -> 4 -> 2 -> 1) to eliminate padding waste while keeping
     # layout 100% deterministic across processes for Vault reload.
     packed_specs = tuple(sorted(own_specs, key=lambda kv: _MEMBER_ALIGNS[kv[1]], reverse=True))
-    return (own_names, packed_specs)
+
+    return _StructPlan(
+        own_names=own_names,
+        packed_specs=packed_specs,
+    )
 
 
 def _make_struct_class(
         cls: type,
         is_frozen: bool,
         weakref_slot: bool,
-        plan: tuple[tuple[str, ...], tuple[tuple[str, str], ...]],
+        plan: _StructPlan,
         *,
         no_gc: bool = False,  # noqa
         arena: bool = False,  # noqa
@@ -298,10 +308,7 @@ def _make_struct_class(
     if '__slots__' in cls.__dict__:
         raise TypeError(f'{cls.__name__} already specifies __slots__')
 
-    own_names, packed_specs = plan
-    inherited_slots = set(
-        itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])),
-    )
+    inherited_slots = set(itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])))
     add_weakref = weakref_slot and '__weakref__' not in inherited_slots
 
     cls_dict = dict(cls.__dict__)
@@ -319,7 +326,7 @@ def _make_struct_class(
         spec_name,
         cls.__bases__,
         type(cls),
-        packed_specs,
+        plan.packed_specs,
         no_gc=no_gc,
         weakref=add_weakref,
         arena=arena,
@@ -330,7 +337,7 @@ def _make_struct_class(
     if qualname is not None:
         newcls.__qualname__ = qualname
 
-    setattr(newcls, '__slots__', (*own_names, *(('__weakref__',) if add_weakref else ())))
+    setattr(newcls, '__slots__', (*plan.own_names, *(('__weakref__',) if add_weakref else ())))
 
     for k, v in cls_dict.items():
         setattr(newcls, k, v)
