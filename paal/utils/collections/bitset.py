@@ -1387,6 +1387,64 @@ class SparseBitIntSet:
             ia += 2
         return out
 
+    def diff_bitset_into(
+            self,
+            other_sparse: SparseBitIntSet,
+            other_bitset: BitIntSet,
+            out: array.array[int],
+            offset: int = 0,
+    ) -> int:
+        """
+        Write sorted `[x + offset for x in self if x not in other_sparse and x not in other_bitset]` into `out[0:cnt]`
+        (caller guarantees `len(out)` suffices) and return `cnt`. Zero allocations and zero int boxing.
+        """
+
+        cnt = 0
+        ow = other_bitset._words
+        no = len(ow)
+        w = self._r0 & ~other_sparse._r0
+        if no > 0:
+            w &= ~ow[0]
+        while w:
+            out[cnt] = offset + ((w & -w).bit_length() - 1)
+            cnt += 1
+            w &= w - 1
+        w = self._r1 & ~other_sparse._r1
+        if no > 1:
+            w &= ~ow[1]
+        if w:
+            base = offset + 32
+            while w:
+                out[cnt] = base + ((w & -w).bit_length() - 1)
+                cnt += 1
+                w &= w - 1
+        na = self._n
+        if na == 0:
+            return cnt
+        ab = self._buf
+        bb = other_sparse._buf
+        nb = other_sparse._n
+        ib = 0
+        ia = 0
+        while ia < na:
+            ka = ab[ia]
+            w = ab[ia + 1]
+            while ib < nb and bb[ib] < ka:
+                ib += 2
+            if ib < nb and bb[ib] == ka:
+                w &= ~bb[ib + 1]
+                ib += 2
+            if ka < no:
+                w &= ~ow[ka]
+            if w != 0:
+                base = offset + (ka << 5)
+                while w:
+                    out[cnt] = base + ((w & -w).bit_length() - 1)
+                    cnt += 1
+                    w &= w - 1
+            ia += 2
+        return cnt
+
     def diff_bitset_to_list(self, other_sparse: SparseBitIntSet, other_bitset: BitIntSet, offset: int = 0) -> list[int]:
         """Return sorted `[x + offset for x in self if x not in other_sparse and x not in other_bitset]`."""
 

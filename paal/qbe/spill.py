@@ -513,6 +513,7 @@ class _Spill:
         self._b2.init(ntmp)
         self._u_pm.init(ntmp)
         nu_pos = array.array('i', bytes(ntmp * 4))
+        need_buf = array.array('i', bytes(nt_virt * 4))
         nu_stamp = array.array('i', bytes(ntmp * 4))
         self._nu_pos = nu_pos
         self._nu_stamp = nu_stamp
@@ -604,10 +605,10 @@ class _Spill:
             # (live out of the block and not in a register: in a slot - which most of them have by now)
             bouts = b.out.s
             if bouts:
-                need = bouts.diff_bitset_to_list(v.s, self._slotted, TMP0)
-                if need:
-                    for t in need:
-                        self._slot(t)
+                n_need = bouts.diff_bitset_into(v.s, self._slotted, need_buf, TMP0)
+                if n_need:
+                    for k_need in range(n_need):
+                        self._slot(need_buf[k_need])
 
             b.out.copy(v)
 

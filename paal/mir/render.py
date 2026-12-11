@@ -120,13 +120,15 @@ class _Records:
         return c
 
     def _value(self, v: Value) -> il.Operand:
-        if isinstance(v, Temp):
+        if type(v) is Temp:
             name = v.name
-            if (t := self._temps.get(name)) is None:
-                t = self._temps[name] = il.Temp(name)
+            temps = self._temps
+            t = temps.get(name)
+            if t is None:
+                t = temps[name] = il.Temp(name)
             return t
 
-        if isinstance(v, Const):
+        if type(v) is Const:
             return self._int(v.value)
 
         raise TypeError(v)
@@ -136,60 +138,88 @@ class _Records:
 
     def _note(self, value: Value) -> None:
         # a known address (a helper, a CPython function) annotated with its name when comments are on (docs/47)
-        if self._symbols and isinstance(value, Const) and (name := self._symbols.get(value.value)) is not None:
+        if self._symbols and type(value) is Const and (name := self._symbols.get(value.value)) is not None:
             self._out.append(il.Comment(name.strip()))
 
     def _inst(self, inst: Inst) -> None:
         out = self._out
+        it = type(inst)
 
-        if isinstance(inst, Load):
-            op = il.MNEMONICS[inst.op] if inst.op is not None else _LOAD_OPS[inst.ty]
-            out.append(il.Ins(op, (self._value(inst.addr),), il.Def(inst.dst.name, _CLS[inst.ty])))
+        if it is Load:
+            ty = inst.ty
+            op = il.MNEMONICS[inst.op] if inst.op is not None else (O.loadsw if ty is Ty.W else O.load)
+            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            out.append(il.Ins(op, (self._value(inst.addr),), il.Def(inst.dst.name, cls)))
 
-        elif isinstance(inst, Store):
-            op = il.MNEMONICS[inst.op] if inst.op is not None else _STORE_OPS[inst.ty]
+        elif it is Store:
+            ty = inst.ty
+            op = (
+                il.MNEMONICS[inst.op] if inst.op is not None
+                else (O.storel if ty is Ty.L else (O.storew if ty is Ty.W else (O.stored if ty is Ty.D else O.stores)))
+            )
             out.append(il.Ins(op, (self._value(inst.val), self._value(inst.addr))))
 
-        elif isinstance(inst, Copy):
-            out.append(il.Ins(O.copy, (self._value(inst.src),), il.Def(inst.dst.name, _CLS[inst.ty])))
+        elif it is Copy:
+            ty = inst.ty
+            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            out.append(il.Ins(O.copy, (self._value(inst.src),), il.Def(inst.dst.name, cls)))
             if self._symbols:
                 self._note(inst.src)
 
-        elif isinstance(inst, Call):
-            args = tuple([il.Arg(_CLS[a.ty], self._value(a.val)) for a in inst.args])
-            dst = il.Def(inst.dst.name, _CLS[check.not_none(inst.ty)]) if inst.dst is not None else None
+        elif it is Call:
+            args = tuple([
+                il.Arg(
+                    il.Cls.L if a.ty is Ty.L else (
+                        il.Cls.W if a.ty is Ty.W else (il.Cls.D if a.ty is Ty.D else il.Cls.S)
+                    ),
+                    self._value(a.val),
+                )
+                for a in inst.args
+            ])
+            if inst.dst is not None:
+                ty = check.not_none(inst.ty)
+                cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+                dst: il.Def | None = il.Def(inst.dst.name, cls)
+            else:
+                dst = None
             out.append(il.Call(self._value(inst.fn), args, dst))
             if self._symbols:
                 self._note(inst.fn)
 
-        elif isinstance(inst, Phi):
-            out.append(il.Phi(
-                il.Def(inst.dst.name, _CLS[inst.ty]),
-                tuple([(self._block_name(lbl), self._value(v)) for lbl, v in inst.incoming]),
-            ))
-
         elif isinstance(inst, (Bin, Cmp)):
+            ty = inst.ty
+            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
             out.append(il.Ins(
                 il.MNEMONICS[inst.op],
                 (self._value(inst.lhs), self._value(inst.rhs)),
-                il.Def(inst.dst.name, _CLS[inst.ty]),
+                il.Def(inst.dst.name, cls),
+            ))
+
+        elif it is Phi:
+            ty = inst.ty
+            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            out.append(il.Phi(
+                il.Def(inst.dst.name, cls),
+                tuple([(self._block_name(lbl), self._value(v)) for lbl, v in inst.incoming]),
             ))
 
         elif isinstance(inst, Conv):
-            out.append(il.Ins(il.MNEMONICS[inst.op], (self._value(inst.src),), il.Def(inst.dst.name, _CLS[inst.ty])))
+            ty = inst.ty
+            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            out.append(il.Ins(il.MNEMONICS[inst.op], (self._value(inst.src),), il.Def(inst.dst.name, cls)))
 
-        elif isinstance(inst, Alloc):
+        elif it is Alloc:
             out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))
 
-        elif isinstance(inst, Comment):
+        elif it is Comment:
             out.append(il.Comment(comment_text(inst.text).strip()))
 
-        elif isinstance(inst, CasB):
+        elif it is CasB:
             out.append(il.Ins(
                 O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, il.Cls.W),
             ))
 
-        elif isinstance(inst, RetAddr):
+        elif it is RetAddr:
             out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, il.Cls.L)))
 
         elif isinstance(inst, Macro):

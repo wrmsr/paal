@@ -17,6 +17,7 @@ ownership is, and stop paying at run time for what is already known.
   only a cold path needs (a decref's deallocation, a guard's miss) moves onto that path. `expand_frame_stores` then
   makes plain stores of what is left.
 """
+import array
 import typing as ta
 
 from ..mir.nodes import Add
@@ -396,14 +397,21 @@ def _sink_single_frame(  # noqa: C901
             stk_i.pop()
     order.reverse()
 
+    en_sp_s = bytearray(nb)  # 0=unknown, 1=written, 2=held
+    en_sp_d = array.array('i', bytes(nb * 4))
     en_sp_a: list[tuple[Value, ...] | None] = [None] * nb
-    en_sp_h = bytearray(nb)
+    en_ip_s = bytearray(nb)
+    en_ip_o = array.array('i', bytes(nb * 4))
+    en_ip_b: list[Value | None] = [None] * nb
     en_ip_a: list[tuple[Value, ...] | None] = [None] * nb
-    en_ip_h = bytearray(nb)
+
+    ex_sp_s = bytearray(nb)
+    ex_sp_d = array.array('i', bytes(nb * 4))
     ex_sp_a: list[tuple[Value, ...] | None] = [None] * nb
-    ex_sp_h = bytearray(nb)
+    ex_ip_s = bytearray(nb)
+    ex_ip_o = array.array('i', bytes(nb * 4))
+    ex_ip_b: list[Value | None] = [None] * nb
     ex_ip_a: list[tuple[Value, ...] | None] = [None] * nb
-    ex_ip_h = bytearray(nb)
     has_exit = bytearray(nb)
 
     changed = True
@@ -411,66 +419,99 @@ def _sink_single_frame(  # noqa: C901
         changed = False
         for bi in order:
             if bi == 0:
+                sp_s = 0
+                sp_d = 0
                 sp_a: tuple[Value, ...] | None = None
-                sp_h = 0
+                ip_s = 0
+                ip_o = 0
+                ip_b: Value | None = None
                 ip_a: tuple[Value, ...] | None = None
-                ip_h = 0
             else:
                 ps = preds[bi]
                 first_k = True
+                sp_s = 0
+                sp_d = 0
                 sp_a = None
-                sp_h = 0
+                ip_s = 0
+                ip_o = 0
+                ip_b = None
                 ip_a = None
-                ip_h = 0
                 for p in ps:
                     if not has_exit[p]:
                         continue
                     if first_k:
+                        sp_s = ex_sp_s[p]
+                        sp_d = ex_sp_d[p]
                         sp_a = ex_sp_a[p]
-                        sp_h = ex_sp_h[p]
+                        ip_s = ex_ip_s[p]
+                        ip_o = ex_ip_o[p]
+                        ip_b = ex_ip_b[p]
                         ip_a = ex_ip_a[p]
-                        ip_h = ex_ip_h[p]
                         first_k = False
                     else:
-                        if sp_a is not None:
-                            if ex_sp_a[p] != sp_a:
+                        if sp_s:
+                            ps_s = ex_sp_s[p]
+                            if not ps_s or ex_sp_d[p] != sp_d:
+                                sp_s = 0
                                 sp_a = None
-                                sp_h = 0
-                            elif ex_sp_h[p]:
-                                sp_h = 1
-                        if ip_a is not None:
-                            if ex_ip_a[p] != ip_a:
+                            elif ps_s == 2:
+                                sp_s = 2
+                        if ip_s:
+                            pi_s = ex_ip_s[p]
+                            if not pi_s or ex_ip_o[p] != ip_o:
+                                ip_s = 0
+                                ip_b = None
                                 ip_a = None
-                                ip_h = 0
-                            elif ex_ip_h[p]:
-                                ip_h = 1
+                            else:
+                                pb = ex_ip_b[p]
+                                if pb is not ip_b and pb != ip_b:
+                                    ip_s = 0
+                                    ip_b = None
+                                    ip_a = None
+                                elif pi_s == 2:
+                                    ip_s = 2
 
-            if (
-                    not has_exit[bi]
-                    or en_sp_h[bi] != sp_h
-                    or en_ip_h[bi] != ip_h
-                    or en_sp_a[bi] != sp_a
-                    or en_ip_a[bi] != ip_a
-            ):
+            en_diff = (
+                not has_exit[bi]
+                or en_sp_s[bi] != sp_s
+                or en_ip_s[bi] != ip_s
+                or (sp_s != 0 and en_sp_d[bi] != sp_d)
+                or (ip_s != 0 and en_ip_o[bi] != ip_o)
+            )
+            if not en_diff and ip_s:
+                eb = en_ip_b[bi]
+                if eb is not ip_b and eb != ip_b:
+                    en_diff = True
+
+            if en_diff:
+                en_sp_s[bi] = sp_s
+                en_sp_d[bi] = sp_d
                 en_sp_a[bi] = sp_a
-                en_sp_h[bi] = sp_h
+                en_ip_s[bi] = ip_s
+                en_ip_o[bi] = ip_o
+                en_ip_b[bi] = ip_b
                 en_ip_a[bi] = ip_a
-                en_ip_h[bi] = ip_h
 
                 blk = blocks[bi]
                 for inst in blk.insts:
                     if isinstance(inst, SetStackTop):
                         args = inst.args
-                        if sp_h != 0 or sp_a != args:
+                        nd = ta.cast(Const, args[1]).value
+                        if sp_s != 1 or sp_d != nd:
+                            sp_d = nd
                             sp_a = args
-                            sp_h = 1
+                            sp_s = 2
                     elif isinstance(inst, SetInstrPtr):
                         args = inst.args
-                        if ip_h != 0 or ip_a != args:
+                        nb_v = args[1]
+                        no = ta.cast(Const, args[2]).value
+                        if ip_s != 1 or ip_o != no or (ip_b is not nb_v and ip_b != nb_v):
+                            ip_o = no
+                            ip_b = nb_v
                             ip_a = args
-                            ip_h = 1
+                            ip_s = 2
                     elif isinstance(inst, Call):
-                        if sp_a is not None or ip_a is not None:
+                        if sp_s or ip_s:
                             handed = inst.fn in within
                             if not handed:
                                 for a in inst.args:
@@ -479,52 +520,67 @@ def _sink_single_frame(  # noqa: C901
                                         break
                             if handed:
                                 sp_a = None
-                                sp_h = 0
+                                sp_s = 0
+                                ip_b = None
                                 ip_a = None
-                                ip_h = 0
+                                ip_s = 0
                             else:
-                                sp_h = 0
-                                ip_h = 0
+                                if sp_s == 2:
+                                    sp_s = 1
+                                if ip_s == 2:
+                                    ip_s = 1
                     elif isinstance(inst, Store):
-                        if (sp_a is not None or ip_a is not None) and isinstance(inst.addr, Temp):
+                        if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                             if inst.addr in raw_sp:
                                 sp_a = None
-                                sp_h = 0
+                                sp_s = 0
                             elif inst.addr in raw_ip:
+                                ip_b = None
                                 ip_a = None
-                                ip_h = 0
+                                ip_s = 0
                     elif isinstance(inst, Load):
-                        if (sp_h or ip_h) and isinstance(inst.addr, Temp):
-                            if sp_h and inst.addr in raw_sp:
-                                sp_h = 0
-                            elif ip_h and inst.addr in raw_ip:
-                                ip_h = 0
+                        if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
+                            if sp_s == 2 and inst.addr in raw_sp:
+                                sp_s = 1
+                            elif ip_s == 2 and inst.addr in raw_ip:
+                                ip_s = 1
                     elif isinstance(inst, Macro):
                         if inst.observes_frame:
                             sp_a = None
-                            sp_h = 0
+                            sp_s = 0
+                            ip_b = None
                             ip_a = None
-                            ip_h = 0
+                            ip_s = 0
 
                 term = blk.term
                 if term is None or isinstance(term, Ret):
                     sp_a = None
-                    sp_h = 0
+                    sp_s = 0
+                    ip_b = None
                     ip_a = None
-                    ip_h = 0
+                    ip_s = 0
 
-                if (
-                        not has_exit[bi]
-                        or ex_sp_h[bi] != sp_h
-                        or ex_ip_h[bi] != ip_h
-                        or ex_sp_a[bi] != sp_a
-                        or ex_ip_a[bi] != ip_a
-                ):
+                ex_diff = (
+                    not has_exit[bi]
+                    or ex_sp_s[bi] != sp_s
+                    or ex_ip_s[bi] != ip_s
+                    or (sp_s != 0 and ex_sp_d[bi] != sp_d)
+                    or (ip_s != 0 and ex_ip_o[bi] != ip_o)
+                )
+                if not ex_diff and ip_s:
+                    xb = ex_ip_b[bi]
+                    if xb is not ip_b and xb != ip_b:
+                        ex_diff = True
+
+                if ex_diff:
                     has_exit[bi] = 1
+                    ex_sp_s[bi] = sp_s
+                    ex_sp_d[bi] = sp_d
                     ex_sp_a[bi] = sp_a
-                    ex_sp_h[bi] = sp_h
+                    ex_ip_s[bi] = ip_s
+                    ex_ip_o[bi] = ip_o
+                    ex_ip_b[bi] = ip_b
                     ex_ip_a[bi] = ip_a
-                    ex_ip_h[bi] = ip_h
                     changed = True
 
     ar = fn.arena
@@ -533,29 +589,38 @@ def _sink_single_frame(  # noqa: C901
     n_edge = 0
     for bi in order:
         blk = blocks[bi]
+        sp_s = en_sp_s[bi]
+        sp_d = en_sp_d[bi]
         sp_a = en_sp_a[bi]
-        sp_h = en_sp_h[bi]
+        ip_s = en_ip_s[bi]
+        ip_o = en_ip_o[bi]
+        ip_b = en_ip_b[bi]
         ip_a = en_ip_a[bi]
-        ip_h = en_ip_h[bi]
         out: list[Inst] = []
         for inst in blk.insts:
             if isinstance(inst, SetStackTop):
                 args = inst.args
-                if sp_h != 0 or sp_a != args:
+                nd = ta.cast(Const, args[1]).value
+                if sp_s != 1 or sp_d != nd:
+                    sp_d = nd
                     sp_a = args
-                    sp_h = 1
+                    sp_s = 2
                 continue
             if isinstance(inst, SetInstrPtr):
                 args = inst.args
-                if ip_h != 0 or ip_a != args:
+                nb_v = args[1]
+                no = ta.cast(Const, args[2]).value
+                if ip_s != 1 or ip_o != no or (ip_b is not nb_v and ip_b != nb_v):
+                    ip_o = no
+                    ip_b = nb_v
                     ip_a = args
-                    ip_h = 1
+                    ip_s = 2
                 continue
             if isinstance(inst, Call):
-                if sp_a is not None or ip_a is not None:
-                    if sp_h:
+                if sp_s or ip_s:
+                    if sp_s == 2:
                         out.append(ar.alloc(SetStackTop, None, sp_a))
-                    if ip_h:
+                    if ip_s == 2:
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
                     handed = inst.fn in within
                     if not handed:
@@ -565,67 +630,100 @@ def _sink_single_frame(  # noqa: C901
                                 break
                     if handed:
                         sp_a = None
-                        sp_h = 0
+                        sp_s = 0
+                        ip_b = None
                         ip_a = None
-                        ip_h = 0
+                        ip_s = 0
                     else:
-                        sp_h = 0
-                        ip_h = 0
+                        if sp_s == 2:
+                            sp_s = 1
+                        if ip_s == 2:
+                            ip_s = 1
             elif isinstance(inst, Store):
-                if (sp_a is not None or ip_a is not None) and isinstance(inst.addr, Temp):
+                if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                     if inst.addr in raw_sp:
                         sp_a = None
-                        sp_h = 0
+                        sp_s = 0
                     elif inst.addr in raw_ip:
+                        ip_b = None
                         ip_a = None
-                        ip_h = 0
+                        ip_s = 0
             elif isinstance(inst, Load):
-                if (sp_h or ip_h) and isinstance(inst.addr, Temp):
-                    if sp_h and inst.addr in raw_sp:
+                if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
+                    if sp_s == 2 and inst.addr in raw_sp:
                         out.append(ar.alloc(SetStackTop, None, sp_a))
-                        sp_h = 0
-                    elif ip_h and inst.addr in raw_ip:
+                        sp_s = 1
+                    elif ip_s == 2 and inst.addr in raw_ip:
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
-                        ip_h = 0
+                        ip_s = 1
             elif isinstance(inst, Macro):
                 if inst.observes_frame:
-                    if sp_h:
+                    if sp_s == 2:
                         out.append(ar.alloc(SetStackTop, None, sp_a))
-                    if ip_h:
+                    if ip_s == 2:
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
                     sp_a = None
-                    sp_h = 0
+                    sp_s = 0
+                    ip_b = None
                     ip_a = None
-                    ip_h = 0
+                    ip_s = 0
             out.append(inst)
 
         term = blk.term
         if term is None or isinstance(term, Ret):
-            if sp_h:
+            if sp_s == 2:
                 out.append(ar.alloc(SetStackTop, None, sp_a))
-            if ip_h:
+            if ip_s == 2:
                 out.append(ar.alloc(SetInstrPtr, None, ip_a))
-            sp_h = 0
-            ip_h = 0
+            sp_s = 0
+            ip_s = 0
 
         sc = succs_by_id[bi]
-        if sc and (sp_h or ip_h):
+        if sc and (sp_s == 2 or ip_s == 2):
             ns = len(sc)
             if ns == 1:
                 si0 = sc[0]
-                if sp_h and (not en_sp_h[si0] or en_sp_a[si0] != sp_a):
+                if sp_s == 2 and (en_sp_s[si0] != 2 or en_sp_d[si0] != sp_d):
                     out.append(ar.alloc(SetStackTop, None, sp_a))
-                if ip_h and (not en_ip_h[si0] or en_ip_a[si0] != ip_a):
+                if ip_s == 2 and (
+                        en_ip_s[si0] != 2
+                        or en_ip_o[si0] != ip_o
+                        or (en_ip_b[si0] is not ip_b and en_ip_b[si0] != ip_b)
+                ):
                     out.append(ar.alloc(SetInstrPtr, None, ip_a))
             else:
                 # Jnz with 2 distinct reachable targets
                 si0 = sc[0]
                 si1 = sc[1]
-                m0 = (1 if (sp_h and (not en_sp_h[si0] or en_sp_a[si0] != sp_a)) else 0) | (
-                    2 if (ip_h and (not en_ip_h[si0] or en_ip_a[si0] != ip_a)) else 0
+                m0 = (
+                    (1 if (sp_s == 2 and (en_sp_s[si0] != 2 or en_sp_d[si0] != sp_d)) else 0)
+                    | (
+                        2
+                        if (
+                            ip_s == 2
+                            and (
+                                en_ip_s[si0] != 2
+                                or en_ip_o[si0] != ip_o
+                                or (en_ip_b[si0] is not ip_b and en_ip_b[si0] != ip_b)
+                            )
+                        )
+                        else 0
+                    )
                 )
-                m1 = (1 if (sp_h and (not en_sp_h[si1] or en_sp_a[si1] != sp_a)) else 0) | (
-                    2 if (ip_h and (not en_ip_h[si1] or en_ip_a[si1] != ip_a)) else 0
+                m1 = (
+                    (1 if (sp_s == 2 and (en_sp_s[si1] != 2 or en_sp_d[si1] != sp_d)) else 0)
+                    | (
+                        2
+                        if (
+                            ip_s == 2
+                            and (
+                                en_ip_s[si1] != 2
+                                or en_ip_o[si1] != ip_o
+                                or (en_ip_b[si1] is not ip_b and en_ip_b[si1] != ip_b)
+                            )
+                        )
+                        else 0
+                    )
                 )
                 if m0 and m0 == m1:
                     if m0 & 1:
@@ -729,16 +827,24 @@ def sink_frame_stores(fn: Function) -> int:
     frames: set[Value] = set()
     cands: list[Inst] = []
     before = 0
+    const_fs = True
     for blk in fn.blocks:
         for inst in blk.insts:
-            if isinstance(inst, (SetStackTop, SetInstrPtr)):
+            if isinstance(inst, SetStackTop):
                 frames.add(inst.args[0])
                 before += 1
+                if len(inst.args) != 2 or not isinstance(inst.args[1], Const):
+                    const_fs = False
+            elif isinstance(inst, SetInstrPtr):
+                frames.add(inst.args[0])
+                before += 1
+                if len(inst.args) != 3 or not isinstance(inst.args[2], Const):
+                    const_fs = False
             elif isinstance(inst, (Add, Copy, Phi)):
                 cands.append(inst)
     if not frames:
         return 0
-    if len(frames) == 1:
+    if len(frames) == 1 and const_fs:
         return _sink_single_frame(fn, next(iter(frames)), cands, before, sp_off, ip_off)
     # ... and every temp that is a frame or an address in one: frame + k, and copies and phis of those
     within: dict[Value, Value] = {f: f for f in frames}

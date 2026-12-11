@@ -758,7 +758,54 @@ def _emit_frameless_prefix(
             b.jmp(e.raised(op.instr, state, taken=n_in))
             b.block(res2_ok, cold=True)
             if unboxed_ret_int:
-                e.emit_leave_after_call(op.instr, state, n_in, res2)
+                if state.callee is None:
+                    # Inline-unbox compact s59 `int` so a cold deopt/resume inside an unboxed-int callee does not
+                    # eject a large framed caller (e.g. `_Rega.rega` calling `_Rega._rref`) back to the interpreter.
+                    ub_chk, ub_compact, ub_wide, ub_two, ub_ok, ub_fail = (
+                        e.cont(cold=True),
+                        e.cont(cold=True),
+                        e.cont(cold=True),
+                        e.cont(cold=True),
+                        e.cont(cold=True),
+                        e.cont(cold=True),
+                    )
+                    tp2 = b.load(b.add(res2, _OBJ.ob_type_offset), ty=Ty.L)
+                    b.jnz(b.cmp('ceql', tp2, _LONG['int_type_addr'], ty=Ty.W), ub_chk, ub_fail)
+                    b.block(ub_chk, cold=True)
+                    tag2 = b.load(b.add(res2, _LONG['tag_offset']), ty=Ty.L)
+                    b.jnz(b.cmp('cultl', tag2, _LONG['both_compact_limit'], ty=Ty.W), ub_compact, ub_wide)
+                    b.block(ub_compact, cold=True)
+                    d0 = b.load_u32(b.add(res2, _LONG['digit_offset']))
+                    s1 = b.sub(1, b.and_(tag2, _LONG['sign_mask']))
+                    v1 = b.mul(s1, d0)
+                    b.jmp(ub_ok)
+                    b.block(ub_wide, cold=True)
+                    three_digit_limit = (_LONG['both_compact_limit'] >> 1) * 3
+                    b.jnz(b.cmp('cultl', tag2, three_digit_limit, ty=Ty.W), ub_two, ub_fail)
+                    b.block(ub_two, cold=True)
+                    d0_2 = b.load_u32(b.add(res2, _LONG['digit_offset']))
+                    d1_2 = b.load_u32(b.add(res2, _LONG['digit_offset'] + 4))
+                    mag2 = b.or_(b.shl(d1_2, 30, ty=Ty.L), d0_2)
+                    s2 = b.sub(1, b.and_(tag2, _LONG['sign_mask']))
+                    v2 = b.mul(s2, mag2)
+                    b.jnz(
+                        b.cmp('ceql', b.sar(b.shl(v2, 4, ty=Ty.L), 4, ty=Ty.L), v2, ty=Ty.W),
+                        ub_ok,
+                        ub_fail,
+                    )
+                    b.block(ub_ok, cold=True)
+                    raw_res = b.tmp()
+                    b.emit(MirPhi(raw_res, Ty.L, ((ub_compact, v1), (ub_two, v2))))
+                    b.sr_close(b.sr_steal(res2))
+                    if steals_inputs:
+                        _close_active_inputs(e, state, n_in)
+                    e.end_call_out_side(op, None, made)
+                    b.store(raw_res, e.meet, ty=Ty.L)
+                    b.jmp(done)
+                    b.block(ub_fail, cold=True)
+                    e.emit_leave_after_call(op.instr, state, n_in, res2)
+                else:
+                    e.emit_leave_after_call(op.instr, state, n_in, res2)
             else:
                 if steals_inputs:
                     _close_active_inputs(e, state, n_in)

@@ -69,6 +69,7 @@ from ..ir.ops import BytesToInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
+from ..ir.ops import CallLruCache
 from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
@@ -2704,6 +2705,196 @@ def _attach_array_locks(graph: Graph) -> bool:
     return changed
 
 
+def _elide_dead_materialize_locals(graph: Graph) -> bool:
+    """
+    Eliminate dead `MaterializeLocal(idx, raw[, live])` ops (most commonly loop-exit write-backs of loop-local
+    unboxed integers right before `Return` or an unconditional overwrite): when `m` has zero uses and every path
+    reachable from `m` reaches `Return`/`Leave`/`Raise` or unconditionally overwrites `idx` without any
+    `LoadLocal(idx)`, `SwapLocal(idx)`, `BackEdge`, or Python-calling op, delete `m` and carry `(idx, raw[, live])`
+    in cold `FrameState.pending`/`live` of any intervening state-bearing ops/terminators.
+    """
+
+    if graph.observed:
+        return False
+
+    order = graph.reachable()
+    if not any(isinstance(op, MaterializeLocal) for b in order for op in b.ops):
+        return False
+
+    idom = dominators(order)
+    used: set[Value] = set()
+    for b in order:
+        for phi in b.phis:
+            used.update(phi.incoming)
+        for op in b.ops:
+            used.update(op.operands())
+            if op.state is not None:
+                used.update(op.state.values())
+        if b.term is not None:
+            used.update(b.term.operands())
+            tst = getattr(b.term, 'state', None)
+            if tst is not None:
+                used.update(tst.values())
+
+    changed = False
+    for b_m in order:
+        i_m = len(b_m.ops) - 1
+        while i_m >= 0:
+            m = b_m.ops[i_m]
+            if (
+                    not isinstance(m, MaterializeLocal)
+                    or m in used
+                    or not (1 <= len(m.args) <= 2)
+            ):
+                i_m -= 1
+                continue
+
+            raw = m.args[0]
+            if raw.rep not in (Rep.INT, Rep.FLOAT):
+                i_m -= 1
+                continue
+            live = m.args[1] if len(m.args) == 2 else None
+            if live is not None and live.rep is not Rep.BOOL:
+                i_m -= 1
+                continue
+            idx = m.index
+
+            state_ops: list[Op] = []
+            state_terms: list[Block] = []
+            ok = True
+
+            def _scan_op(
+                    op: Op,
+                    blk: Block,
+                    need_dom: bool,
+                    _b_m: Block = b_m,
+                    _idx: int = idx,
+                    _state_ops: list[Op] = state_ops,
+            ) -> int:
+                # 0 = continue, 1 = path stopped cleanly (overwrite), -1 = reject
+                if isinstance(op, StoreLocal) and op.index == _idx:
+                    return 1
+                if isinstance(op, MaterializeLocal) and op.index == _idx:
+                    return 1 if len(op.args) == 1 else -1
+                if isinstance(op, (LoadLocal, SwapLocal)) and op.index == _idx:
+                    return -1
+                if isinstance(op, (BackEdge, Call, CallC, CallRecord, CallLruCache)) or not is_non_clobbering(op):
+                    return -1
+                st = op.state
+                if st is not None:
+                    if st.callee is not None:
+                        return -1
+                    if need_dom and not _dominates(idom, _b_m, blk):
+                        return -1
+                    if any(pi == _idx for pi, _ in st.pending) or any(li == _idx for li, _ in st.live):
+                        return -1
+                    _state_ops.append(op)
+                return 0
+
+            def _scan_term(
+                    blk: Block,
+                    need_dom: bool,
+                    _b_m: Block = b_m,
+                    _idx: int = idx,
+                    _state_terms: list[Block] = state_terms,
+            ) -> ta.Sequence[Block] | None:
+                term = blk.term
+                if isinstance(term, (Return, Leave, Raise)):
+                    tst = getattr(term, 'state', None)
+                    if tst is not None:
+                        if tst.callee is not None:
+                            return None
+                        if need_dom and not _dominates(idom, _b_m, blk):
+                            return None
+                        if any(pi == _idx for pi, _ in tst.pending) or any(li == _idx for li, _ in tst.live):
+                            return None
+                        _state_terms.append(blk)
+                    return ()
+                if isinstance(term, (Jump, Branch)) and getattr(term, 'state', None) is None:
+                    return term.successors()
+                return None
+
+            stopped = False
+            for j in range(i_m + 1, len(b_m.ops)):
+                rc = _scan_op(b_m.ops[j], b_m, False)
+                if rc < 0:
+                    ok = False
+                    break
+                if rc > 0:
+                    stopped = True
+                    break
+
+            work: list[Block] = []
+            if ok and not stopped:
+                succs0 = _scan_term(b_m, False)
+                if succs0 is None:
+                    ok = False
+                else:
+                    work.extend(succs0)
+
+            visited: set[Block] = set()
+            while ok and work:
+                nb = work.pop()
+                if nb is b_m:
+                    ok = False
+                    break
+                if nb in visited:
+                    continue
+                visited.add(nb)
+                nb_stopped = False
+                for op in nb.ops:
+                    rc = _scan_op(op, nb, True)
+                    if rc < 0:
+                        ok = False
+                        break
+                    if rc > 0:
+                        nb_stopped = True
+                        break
+                if not ok or nb_stopped:
+                    continue
+                succs = _scan_term(nb, True)
+                if succs is None:
+                    ok = False
+                    break
+                work.extend(succs)
+
+            if ok:
+                ar = graph.arena
+                for op in state_ops:
+                    st = op.state
+                    if st is not None:
+                        op.state = ar.alloc(
+                            FrameState,
+                            st.instr,
+                            st.stack,
+                            tuple(sorted((*st.pending, (idx, raw)), key=lambda p: p[0])),
+                            tuple(sorted((*st.live, (idx, live)), key=lambda p: p[0])) if live is not None else st.live,
+                            st.drops,
+                            st.callee,
+                        )
+                for blk in state_terms:
+                    tst = getattr(blk.term, 'state')
+                    setattr(
+                        blk.term,
+                        'state',
+                        ar.alloc(
+                            FrameState,
+                            tst.instr,
+                            tst.stack,
+                            tuple(sorted((*tst.pending, (idx, raw)), key=lambda p: p[0])),
+                            tuple(sorted((*tst.live, (idx, live)), key=lambda p: p[0])) if live is not None else tst.live,
+                            tst.drops,
+                            tst.callee,
+                        ),
+                    )
+                del b_m.ops[i_m]
+                changed = True
+
+            i_m -= 1
+
+    return changed
+
+
 class HoistInvariants(Pass):
     @property
     def name(self) -> str:
@@ -2728,6 +2919,8 @@ class HoistInvariants(Pass):
         if _cache_loop_scalar_fields(graph):
             changed = True
         if _attach_array_locks(graph):
+            changed = True
+        if _elide_dead_materialize_locals(graph):
             changed = True
         return changed
 

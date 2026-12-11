@@ -614,7 +614,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             if t == RCON:
                 c = e.fn.con[ref_val(r)]
                 if c.type == CBITS and type(c.bits) is int:
-                    return (c.bits << 3) | 2
+                    return (RCON, c.bits)
                 return None
             if t == RSLOT:
                 return (self._slot(r, e) << 3) | 1

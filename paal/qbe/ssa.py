@@ -173,49 +173,53 @@ def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
         p = p.link
 
 
-def _count_use_blk(b: Blk, tmp: list[Tmp]) -> None:
-    if b.phi is not None:
-        _count_use_phi(b, tmp)
-
-    bid = b.id
-    ins = b.ins
+def _count_use_ins_all(start: Blk | None, tmp: list[Tmp]) -> bool:
     widths = _WIDTHS_FLAT
     nop = NOP
     kw = KW
-    for idx in range(len(ins)):
-        i = ins[idx]
-        i.iid = idx
-        to = i.to
-        if ref_type(to) != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
-            check(False)
-            return
-        td = ref_val(to)
-        if td != 0:
-            tm = tmp[td]
-            icls = i.cls
-            tm.width = widths[i.op + (nop if icls == kw else 0)]
-            tm.def_ = i
-            tm.bid = bid
-            tm.ndef += 1
-            tm.cls = icls
+    has_phi = False
+    b = start
+    while b is not None:
+        if b.phi is not None:
+            has_phi = True
+        bid = b.id
+        ins = b.ins
+        for idx in range(len(ins)):
+            i = ins[idx]
+            i.iid = idx
+            a = i.to
+            if ref_type(a) != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
+                check(False)
+                return has_phi
+            t = ref_val(a)
+            if t != 0:
+                tm = tmp[t]
+                icls = i.cls
+                tm.width = widths[i.op + (nop if icls == kw else 0)]
+                tm.def_ = i
+                tm.bid = bid
+                tm.ndef += 1
+                tm.cls = icls
 
-        a0 = i.arg0
-        if ref_type(a0) == RTMP:
-            t0 = ref_val(a0)
-            if t0 >= TMP0:
-                tmp[t0].nuse += 1
+            a = i.arg0
+            if ref_type(a) == RTMP:
+                t = ref_val(a)
+                if t >= TMP0:
+                    tmp[t].nuse += 1
 
-        a1 = i.arg1
-        if ref_type(a1) == RTMP:
-            t1 = ref_val(a1)
-            if t1 >= TMP0:
-                tmp[t1].nuse += 1
+            a = i.arg1
+            if ref_type(a) == RTMP:
+                t = ref_val(a)
+                if t >= TMP0:
+                    tmp[t].nuse += 1
 
-    a = b.jmp.arg
-    if ref_type(a) == RTMP:
-        tj = ref_val(a)
-        if tj >= TMP0:
-            tmp[tj].nuse += 1
+        a = b.jmp.arg
+        if ref_type(a) == RTMP:
+            t = ref_val(a)
+            if t >= TMP0:
+                tmp[t].nuse += 1
+        b = b.link
+    return has_phi
 
 
 def _scatter_use_phi(
@@ -240,52 +244,52 @@ def _scatter_use_phi(
         p = p.link
 
 
-def _scatter_use_blk(
-        b: Blk,
+def _scatter_use_ins_all(
+        start: Blk | None,
         tmp: list[Tmp],
         use_tag: array.array[int],
         use_obj: list[Ins | Phi | None],
 ) -> None:
-    if b.phi is not None:
-        _scatter_use_phi(b, tmp, use_tag, use_obj)
+    b = start
+    while b is not None:
+        bid = b.id
+        ins = b.ins
+        tag_ins = UINS_TAG | bid
+        for idx in range(len(ins)):
+            i = ins[idx]
+            a = i.arg0
+            if ref_type(a) == RTMP:
+                t = ref_val(a)
+                if t >= TMP0:
+                    tm = tmp[t]
+                    c = tm.nuse
+                    tm.nuse = c + 1
+                    pos = tm.use_off + c
+                    use_tag[pos] = tag_ins
+                    use_obj[pos] = i
 
-    bid = b.id
-    ins = b.ins
-    tag_ins = UINS_TAG | bid
-    for idx in range(len(ins)):
-        i = ins[idx]
-        a0 = i.arg0
-        if ref_type(a0) == RTMP:
-            t0 = ref_val(a0)
-            if t0 >= TMP0:
-                tm0 = tmp[t0]
-                c0 = tm0.nuse
-                tm0.nuse = c0 + 1
-                pos0 = tm0.use_off + c0
-                use_tag[pos0] = tag_ins
-                use_obj[pos0] = i
+            a = i.arg1
+            if ref_type(a) == RTMP:
+                t = ref_val(a)
+                if t >= TMP0:
+                    tm = tmp[t]
+                    c = tm.nuse
+                    tm.nuse = c + 1
+                    pos = tm.use_off + c
+                    use_tag[pos] = tag_ins
+                    use_obj[pos] = i
 
-        a1 = i.arg1
-        if ref_type(a1) == RTMP:
-            t1 = ref_val(a1)
-            if t1 >= TMP0:
-                tm1 = tmp[t1]
-                c1 = tm1.nuse
-                tm1.nuse = c1 + 1
-                pos1 = tm1.use_off + c1
-                use_tag[pos1] = tag_ins
-                use_obj[pos1] = i
-
-    a = b.jmp.arg
-    if ref_type(a) == RTMP:
-        tj = ref_val(a)
-        if tj >= TMP0:
-            tmj = tmp[tj]
-            cj = tmj.nuse
-            tmj.nuse = cj + 1
-            posj = tmj.use_off + cj
-            use_tag[posj] = UJMP_TAG | bid
-            use_obj[posj] = None
+        a = b.jmp.arg
+        if ref_type(a) == RTMP:
+            t = ref_val(a)
+            if t >= TMP0:
+                tm = tmp[t]
+                c = tm.nuse
+                tm.nuse = c + 1
+                pos = tm.use_off + c
+                use_tag[pos] = UJMP_TAG | bid
+                use_obj[pos] = None
+        b = b.link
 
 
 def fill_use(fn: Fn) -> None:
@@ -304,10 +308,14 @@ def fill_use(fn: Fn) -> None:
         tm.phi = 0
         tm.width = WFULL
 
-    b = fn.start
-    while b is not None:
-        _count_use_blk(b, tmp)
-        b = b.link
+    start = fn.start
+    has_phi = _count_use_ins_all(start, tmp)
+    if has_phi:
+        b = start
+        while b is not None:
+            if b.phi is not None:
+                _count_use_phi(b, tmp)
+            b = b.link
 
     off = 0
     for t in range(TMP0, ntmp):
@@ -328,10 +336,13 @@ def fill_use(fn: Fn) -> None:
     fn.use_len = off
 
     if off:
-        b = fn.start
-        while b is not None:
-            _scatter_use_blk(b, tmp, use_tag, use_obj)
-            b = b.link
+        if has_phi:
+            b = start
+            while b is not None:
+                if b.phi is not None:
+                    _scatter_use_phi(b, tmp, use_tag, use_obj)
+                b = b.link
+        _scatter_use_ins_all(start, tmp, use_tag, use_obj)
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:

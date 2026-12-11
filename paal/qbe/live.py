@@ -252,9 +252,7 @@ class _SparseLive:
         elif jty == RTMP and ref_val(ja) != 0:
             v = ref_val(ja)
             if v >= TMP0:
-                iv = v - TMP0
-                us.add(iv)
-                gs.add(iv)
+                us.add(v - TMP0)
             else:
                 ur |= 1 << v
                 gr |= 1 << v
@@ -293,7 +291,6 @@ class _SparseLive:
                     if ks is None:
                         ks = kill_s[bid] = SparseBitIntSet()
                     ks.add(iv)
-                    gs.add(iv)
                 else:
                     ur &= ~(1 << v)
                     kr |= 1 << v
@@ -303,9 +300,7 @@ class _SparseLive:
             if ty == RTMP:
                 v = ref_val(a0)
                 if v >= TMP0:
-                    iv = v - TMP0
-                    us.add(iv)
-                    gs.add(iv)
+                    us.add(v - TMP0)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
@@ -315,9 +310,7 @@ class _SparseLive:
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
                     if v >= TMP0:
-                        iv = v - TMP0
-                        us.add(iv)
-                        gs.add(iv)
+                        us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -325,9 +318,7 @@ class _SparseLive:
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
                     if v >= TMP0:
-                        iv = v - TMP0
-                        us.add(iv)
-                        gs.add(iv)
+                        us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -336,9 +327,7 @@ class _SparseLive:
             if ty == RTMP:
                 v = ref_val(a1)
                 if v >= TMP0:
-                    iv = v - TMP0
-                    us.add(iv)
-                    gs.add(iv)
+                    us.add(v - TMP0)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
@@ -348,9 +337,7 @@ class _SparseLive:
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
                     if v >= TMP0:
-                        iv = v - TMP0
-                        us.add(iv)
-                        gs.add(iv)
+                        us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -358,13 +345,15 @@ class _SparseLive:
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
                     if v >= TMP0:
-                        iv = v - TMP0
-                        us.add(iv)
-                        gs.add(iv)
+                        us.add(v - TMP0)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
 
+        if us:
+            gs.union_update(us)
+        if ks is not None:
+            gs.union_update(ks)
         self.use_r[bid] = ur
         self.kill_r[bid] = kr
         gen_r[bid] |= gr
@@ -870,10 +859,7 @@ class _DenseLive:
             v = ref_val(ja)
             if v >= TMP0:
                 iv = v - TMP0
-                wi = iv >> 5
-                bit = 1 << (iv & 31)
-                use_w[base + wi] |= bit
-                gen_w[base + wi] |= bit
+                use_w[base + (iv >> 5)] |= 1 << (iv & 31)
             else:
                 ur |= 1 << v
                 gr |= 1 << v
@@ -909,11 +895,10 @@ class _DenseLive:
             if v != 0:  # not req(i.to, R)
                 if v >= TMP0:
                     iv = v - TMP0
-                    wi = iv >> 5
+                    wi = base + (iv >> 5)
                     bit = 1 << (iv & 31)
-                    use_w[base + wi] &= _U32_MASK ^ bit
-                    kill_w[base + wi] |= bit
-                    gen_w[base + wi] |= bit
+                    use_w[wi] &= _U32_MASK ^ bit
+                    kill_w[wi] |= bit
                 else:
                     ur &= ~(1 << v)
                     kr |= 1 << v
@@ -924,10 +909,7 @@ class _DenseLive:
                 v = ref_val(a0)
                 if v >= TMP0:
                     iv = v - TMP0
-                    wi = iv >> 5
-                    bit = 1 << (iv & 31)
-                    use_w[base + wi] |= bit
-                    gen_w[base + wi] |= bit
+                    use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
@@ -938,10 +920,7 @@ class _DenseLive:
                     v = ref_val(r2)
                     if v >= TMP0:
                         iv = v - TMP0
-                        wi = iv >> 5
-                        bit = 1 << (iv & 31)
-                        use_w[base + wi] |= bit
-                        gen_w[base + wi] |= bit
+                        use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -950,10 +929,7 @@ class _DenseLive:
                     v = ref_val(r2)
                     if v >= TMP0:
                         iv = v - TMP0
-                        wi = iv >> 5
-                        bit = 1 << (iv & 31)
-                        use_w[base + wi] |= bit
-                        gen_w[base + wi] |= bit
+                        use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -963,10 +939,7 @@ class _DenseLive:
                 v = ref_val(a1)
                 if v >= TMP0:
                     iv = v - TMP0
-                    wi = iv >> 5
-                    bit = 1 << (iv & 31)
-                    use_w[base + wi] |= bit
-                    gen_w[base + wi] |= bit
+                    use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                 elif v != 0:
                     ur |= 1 << v
                     gr |= 1 << v
@@ -977,10 +950,7 @@ class _DenseLive:
                     v = ref_val(r2)
                     if v >= TMP0:
                         iv = v - TMP0
-                        wi = iv >> 5
-                        bit = 1 << (iv & 31)
-                        use_w[base + wi] |= bit
-                        gen_w[base + wi] |= bit
+                        use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
@@ -989,14 +959,14 @@ class _DenseLive:
                     v = ref_val(r2)
                     if v >= TMP0:
                         iv = v - TMP0
-                        wi = iv >> 5
-                        bit = 1 << (iv & 31)
-                        use_w[base + wi] |= bit
-                        gen_w[base + wi] |= bit
+                        use_w[base + (iv >> 5)] |= 1 << (iv & 31)
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
 
+        for k in range(nw):
+            bk = base + k
+            gen_w[bk] |= use_w[bk] | kill_w[bk]
         self.use_r[bid] = ur
         self.kill_r[bid] = kr
         gen_r[bid] |= gr

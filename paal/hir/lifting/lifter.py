@@ -5003,8 +5003,17 @@ class Lifter(Lifting):
             join.stack_phis.append(phi)
             st.stack.append(Entry(phi, owned=phi.rep is Rep.REF))
 
-        numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
-        for index in range(len(first.locals)):
+        # Classify locals before assigning the `_MAX_NUMBER_LOCALS` budget so loops prioritize locals actually
+        # modified inside the loop over dead/invariant pending locals from earlier in the function (which are
+        # materialized once on the loop entry edge via `_feed` when the budget is exceeded).
+        n_locals = len(first.locals)
+        local_infos: list[tuple[list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool]] = []
+        pred_cands: list[int] = []
+        inv_pending: list[int] = []
+        merge_pending: list[int] = []
+        stack_borrowed = {e.local for a in join.arrivals for e in a.state.stack if e.local is not None}
+
+        for index in range(n_locals):
             vals = [a.state.locals[index] for a in join.arrivals]
             bound = all(isinstance(v, Value) for v in vals)
             reps = {v.rep for v in vals if isinstance(v, Value)}
@@ -5035,13 +5044,67 @@ class Lifter(Lifting):
             ):
                 predicted = None
 
-            local: Local
             lives = [a.state.live.get(index) for a in join.arrivals]
             flagged = any(f is not None for f in lives)
-            if all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored:
-                local = vals[0]  # (where a loop comes back: nothing in the loop stores to it)
-                if lives[0] is not None:
-                    st.live[index] = lives[0]
+            same = all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored
+            local_infos.append((vals, bound, rep, droppable, stored, predicted, lives, flagged, same))
+            if same:
+                if is_pending(vals[0]):
+                    inv_pending.append(index)
+            elif predicted is not None and (bound or droppable):
+                pred_cands.append(index)
+            elif rep in NUMBERS and not stored:
+                merge_pending.append(index)
+
+        spill_inv: set[int] = set()
+        if (
+                looping
+                and self._inline is None
+                and len(pred_cands) + len(inv_pending) + len(merge_pending) > _MAX_NUMBER_LOCALS
+        ):
+            # Find which locals are actually read anywhere in the loop body so dead setup locals spill first.
+            loop_reads: set[int] = set()
+            for lbl in self._loop_members.get(block.label, ()):
+                for ins in self._by_label[lbl].instrs:
+                    nm = ins.opinfo.name
+                    if nm in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR'):
+                        loop_reads.add(ins.oparg)
+                    elif nm in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
+                        loop_reads.add(ins.oparg >> 4)
+                        loop_reads.add(ins.oparg & 0xF)
+                    elif nm == 'STORE_FAST_LOAD_FAST':
+                        loop_reads.add(ins.oparg & 0xF)
+
+            # Reserve budget for: (1) stack-borrowed invariant pending locals, (2) loop-stored numbers,
+            # (3) invariant pending locals read inside the loop, (4) remaining invariant pending locals.
+            pinned_inv = [i for i in inv_pending if i in stack_borrowed]
+            free_inv_used = [i for i in inv_pending if i not in stack_borrowed and i in loop_reads]
+            free_inv_dead = [i for i in inv_pending if i not in stack_borrowed and i not in loop_reads]
+            budget = _MAX_NUMBER_LOCALS - len(pinned_inv)
+            budget = max(0, budget - min(budget, len(pred_cands)))
+            keep_inv: set[int] = set(pinned_inv)
+            for i in free_inv_used:
+                if budget > 0:
+                    keep_inv.add(i)
+                    budget -= 1
+            for i in free_inv_dead:
+                if budget > 0:
+                    keep_inv.add(i)
+                    budget -= 1
+            spill_inv = {i for i in inv_pending if i not in keep_inv}
+
+        numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
+        for index in range(n_locals):
+            vals, bound, rep, droppable, stored, predicted, lives, flagged, same = local_infos[index]
+            local: Local
+            if same:
+                if index in spill_inv:
+                    # Materialized once on entry edge by `_feed` so loop-modified locals keep unboxed slots.
+                    local = None
+                else:
+                    local = vals[0]  # (where a loop comes back: nothing in the loop stores to it)
+                    if lives[0] is not None:
+                        st.live[index] = lives[0]
 
             elif not looping and self._rereads and all(
                     isinstance(v, LoadLocal) and v.index == index for v in vals):
