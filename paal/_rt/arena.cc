@@ -16,6 +16,7 @@
 #include <mutex>
 #include <sys/mman.h>
 #include <thread>
+#include <vector>
 
 
 uintptr_t g_paal_arena_cage_base = 0;
@@ -1407,4 +1408,153 @@ paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored))
         _Py_qsbr_quiescent_state(qsbr);
     }
     return PyLong_FromUnsignedLongLong(released);
+}
+
+
+PyObject *
+paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
+{
+    (void)module;
+    if (!PyList_CheckExact(arg)) {
+        if (!PyList_Check(arg)) {
+            PyErr_SetString(PyExc_TypeError, "arena_clear_list expected a list");
+            return nullptr;
+        }
+        if (PyList_SetSlice(arg, 0, PyList_GET_SIZE(arg), nullptr) < 0) {
+            return nullptr;
+        }
+        Py_RETURN_NONE;
+    }
+
+#if !defined(Py_REF_DEBUG) && !defined(Py_TRACE_REFS) && defined(Py_GIL_DISABLED)
+    PyListObject *lst = reinterpret_cast<PyListObject *>(arg);
+    if (
+        PyRefTracer_GetTracer(nullptr) == nullptr &&
+        _Py_IsOwnedByCurrentThread(arg) &&
+        !_PyObject_GC_IS_SHARED(arg)
+    ) [[likely]] {
+        PyObject *stack_buf[256];
+        PyObject **items = stack_buf;
+        std::vector<PyObject *> heap_buf;
+        Py_ssize_t n = 0;
+
+        Py_BEGIN_CRITICAL_SECTION(lst);
+        if (_Py_IsOwnedByCurrentThread(arg) && !_PyObject_GC_IS_SHARED(arg)) [[likely]] {
+            n = Py_SIZE(lst);
+            if (n > 0) {
+                PyObject **src = lst->ob_item;
+                if (src != nullptr) {
+                    if (n > 256) {
+                        heap_buf.resize(static_cast<size_t>(n));
+                        items = heap_buf.data();
+                    }
+                    std::memcpy(items, src, static_cast<size_t>(n) * sizeof(PyObject *));
+                    Py_SET_SIZE(lst, 0);
+                } else {
+                    n = 0;
+                }
+            }
+        } else {
+            n = -1;
+        }
+        Py_END_CRITICAL_SECTION();
+
+        if (n < 0) {
+            if (PyList_SetSlice(arg, 0, PyList_GET_SIZE(arg), nullptr) < 0) {
+                return nullptr;
+            }
+            Py_RETURN_NONE;
+        }
+        if (n == 0) {
+            Py_RETURN_NONE;
+        }
+
+        uintptr_t cur_tid = _Py_ThreadId();
+        _PyThreadStateImpl *tstate = reinterpret_cast<_PyThreadStateImpl *>(_PyThreadState_GET());
+        destructor pod_dealloc = paal_struct_pod_dealloc_fn();
+        destructor nogc_dealloc = paal_struct_nogc_dealloc_fn();
+
+        PaalArenaSlab *run_slab = nullptr;
+        PyTypeObject *run_tp = nullptr;
+        uint32_t run_count = 0;
+
+        auto flush_run = [&]() {
+            if (run_count == 0) {
+                return;
+            }
+            if (
+                __atomic_load_n(&run_slab->owner_tid, __ATOMIC_RELAXED) == cur_tid &&
+                run_slab->local_live > run_count + 1
+            ) [[likely]] {
+                run_slab->local_live -= run_count;
+            } else {
+                for (uint32_t j = 0; j < run_count; ++j) {
+                    paal_arena_obj_dealloc_finish(run_slab);
+                }
+            }
+            if ((run_tp->tp_flags & Py_TPFLAGS_HEAPTYPE) != 0) [[likely]] {
+                Py_ssize_t uid = reinterpret_cast<PyHeapTypeObject *>(run_tp)->unique_id;
+                size_t idx = static_cast<size_t>(uid - 1);
+                if (idx < static_cast<size_t>(tstate->refcounts.size)) [[likely]] {
+                    tstate->refcounts.values[idx] -= static_cast<Py_ssize_t>(run_count);
+                } else {
+                    for (uint32_t j = 0; j < run_count; ++j) {
+                        Py_DECREF(run_tp);
+                    }
+                }
+            }
+            run_count = 0;
+        };
+
+        for (Py_ssize_t i = n - 1; i >= 0; --i) {
+            PyObject *obj = items[i];
+            if (obj == nullptr) {
+                continue;
+            }
+            if (
+                _Py_atomic_load_uintptr_relaxed(&obj->ob_tid) == cur_tid &&
+                _Py_atomic_load_uint32_relaxed(&obj->ob_ref_local) == 1 &&
+                __atomic_load_n(&obj->ob_ref_shared, __ATOMIC_ACQUIRE) == 0 &&
+                paal_arena_in_cage(obj)
+            ) [[likely]] {
+                PyTypeObject *tp = Py_TYPE(obj);
+                destructor d = tp->tp_dealloc;
+                if (
+                    (d == pod_dealloc || d == nogc_dealloc) &&
+                    tp->tp_finalize == nullptr &&
+                    tp->tp_weaklistoffset == 0
+                ) [[likely]] {
+                    _Py_atomic_store_uint32_relaxed(&obj->ob_ref_local, 0);
+                    if (d == nogc_dealloc) {
+                        if (run_count > 0) {
+                            flush_run();
+                        }
+                        paal_struct_clear_nogc_slots(obj, tp);
+                    }
+                    PaalArenaSlab *slab = slab_from_ptr(obj);
+                    if (slab == run_slab && tp == run_tp) [[likely]] {
+                        ++run_count;
+                    } else {
+                        flush_run();
+                        run_slab = slab;
+                        run_tp = tp;
+                        run_count = 1;
+                    }
+                    continue;
+                }
+            }
+            if (run_count > 0) {
+                flush_run();
+            }
+            Py_DECREF(obj);
+        }
+        flush_run();
+        Py_RETURN_NONE;
+    }
+#endif
+
+    if (PyList_SetSlice(arg, 0, PyList_GET_SIZE(arg), nullptr) < 0) {
+        return nullptr;
+    }
+    Py_RETURN_NONE;
 }

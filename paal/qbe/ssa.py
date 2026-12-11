@@ -4,10 +4,10 @@ Use-list filling and SSA construction — the translation of qbe's ``ssa.c``.
 ``fill_use`` also stamps each instruction's per-block index into ``Ins.iid``, this port's stand-in for C pointer
 order between instructions of one block (used by ssacheck, mem.coalesce, and gcm).
 """
+import array
 import sys
 
 from ..utils import dataclasses as dc
-from ..utils.arena import Arena
 from . import dump
 from .cfg import dom
 from .cfg import dom_spans
@@ -31,9 +31,14 @@ from .types import RTMP
 from .types import TMP
 from .types import TMP0
 from .types import UINS
+from .types import UINS_TAG
 from .types import UJMP
+from .types import UJMP_TAG
 from .types import UNDEF
 from .types import UPHI
+from .types import UPHI_TAG
+from .types import USE_BID_MASK
+from .types import USE_TY_SHIFT
 from .types import WFULL
 from .types import WSB
 from .types import WSW
@@ -46,7 +51,6 @@ from .types import Phi
 from .types import R
 from .types import Ref
 from .types import Tmp
-from .types import Use
 from .types import ref_type
 from .types import ref_val
 from .types import req
@@ -62,37 +66,61 @@ from .util import phicls
 
 
 def add_use(
+        fn: Fn,
         tmp: Tmp,
         ty: int,
         b: Blk,
         *,
         ins: Ins | None = None,
         phi: Phi | None = None,
-        arena: Arena | None = None,
 ) -> None:
-    if tmp.use is None:
+    off = tmp.use_off
+    if off < 0:
         return
-    n = tmp.nuse
-    tmp.nuse += 1
-    u = arena.alloc(Use, ty, b.id) if arena is not None else Use(ty, b.id)
     if ty == UPHI:
-        u.u_phi = nn(phi)
-
+        obj: Ins | Phi | None = nn(phi)
     elif ty == UINS:
-        u.u_ins = nn(ins)
-
+        obj = nn(ins)
     elif ty == UJMP:
-        pass
-
+        obj = None
     else:
         die('unreachable')
+        return
 
-    if n < len(tmp.use):
-        tmp.use[n] = u
-    else:
-        if n != len(tmp.use):
-            check(False)
-        tmp.use.append(u)
+    n = tmp.nuse
+    cap = tmp.use_cap
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    tag = (ty << USE_TY_SHIFT) | b.id
+    if n < cap:
+        idx = off + n
+        use_tag[idx] = tag
+        use_obj[idx] = obj
+        tmp.nuse = n + 1
+        return
+
+    if n != cap:
+        check(False)
+    new_off = fn.use_len
+    new_cap = n * 2 if n >= 2 else 4
+    need = new_off + new_cap
+    cur = len(use_tag)
+    if need > cur:
+        grow = cur * 2 + 16
+        if grow < need:
+            grow = need
+        pad = grow - cur
+        use_tag.frombytes(bytes(pad * 4))
+        use_obj.extend([None] * pad)
+    for k in range(n):
+        use_tag[new_off + k] = use_tag[off + k]
+        use_obj[new_off + k] = use_obj[off + k]
+    use_tag[new_off + n] = tag
+    use_obj[new_off + n] = obj
+    tmp.use_off = new_off
+    tmp.use_cap = new_cap
+    tmp.nuse = n + 1
+    fn.use_len = need
 
 
 def _op_width(op: int) -> int:
@@ -115,15 +143,7 @@ _WIDTHS_KW = tuple(WFULL if w in (WSW, WUW) else w for w in _WIDTHS)
 _WIDTHS_FLAT = _WIDTHS + _WIDTHS_KW
 
 
-def _push_use(tm: Tmp, arena: Arena, ty: int, bid: int, ins: Ins | None, phi: Phi | None) -> None:
-    ut = tm.use
-    if ut is None:
-        tm.use = [arena.alloc(Use, ty, bid, ins, phi)]
-    else:
-        ut.append(arena.alloc(Use, ty, bid, ins, phi))
-
-
-def _fill_use_phi(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
+def _count_use_phi(b: Blk, tmp: list[Tmp]) -> None:
     bid = b.id
     p = b.phi
     while p is not None:
@@ -144,18 +164,7 @@ def _fill_use_phi(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
             if ref_type(pa) == RTMP and t != 0:  # rtype(pa) == RTMP
                 tm_a = tmp[t]
                 if t >= TMP0:
-                    c = tm_a.nuse
-                    tm_a.nuse = c + 1
-                    ut = tm_a.use
-                    if ut is not None and c < len(ut):
-                        uo = ut[c]
-                        uo.type = UPHI
-                        uo.bid = bid
-                        uo.u_ins = None
-                        uo.u_phi = p
-                    else:
-                        _push_use(tm_a, arena, UPHI, bid, None, p)
-
+                    tm_a.nuse += 1
                 if tm_a.phi:
                     t = phicls(t, tmp)
                 if t != tp:
@@ -164,21 +173,12 @@ def _fill_use_phi(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
         p = p.link
 
 
-def _fill_use_blk(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
+def _count_use_blk(b: Blk, tmp: list[Tmp]) -> None:
     if b.phi is not None:
-        _fill_use_phi(b, tmp, arena)
+        _count_use_phi(b, tmp)
 
     bid = b.id
     ins = b.ins
-    to = 0
-    a0 = 0
-    a1 = 0
-    td = 0
-    icls = 0
-    t0 = 0
-    c0 = 0
-    t1 = 0
-    c1 = 0
     widths = _WIDTHS_FLAT
     nop = NOP
     kw = KW
@@ -203,18 +203,67 @@ def _fill_use_blk(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
         if ref_type(a0) == RTMP:
             t0 = ref_val(a0)
             if t0 >= TMP0:
+                tmp[t0].nuse += 1
+
+        a1 = i.arg1
+        if ref_type(a1) == RTMP:
+            t1 = ref_val(a1)
+            if t1 >= TMP0:
+                tmp[t1].nuse += 1
+
+    a = b.jmp.arg
+    if ref_type(a) == RTMP:
+        tj = ref_val(a)
+        if tj >= TMP0:
+            tmp[tj].nuse += 1
+
+
+def _scatter_use_phi(
+        b: Blk,
+        tmp: list[Tmp],
+        use_tag: array.array[int],
+        use_obj: list[Ins | Phi | None],
+) -> None:
+    tag = UPHI_TAG | b.id
+    p = b.phi
+    while p is not None:
+        for pa in p.arg:
+            if ref_type(pa) == RTMP:
+                t = ref_val(pa)
+                if t >= TMP0:
+                    tm_a = tmp[t]
+                    c = tm_a.nuse
+                    tm_a.nuse = c + 1
+                    pos = tm_a.use_off + c
+                    use_tag[pos] = tag
+                    use_obj[pos] = p
+        p = p.link
+
+
+def _scatter_use_blk(
+        b: Blk,
+        tmp: list[Tmp],
+        use_tag: array.array[int],
+        use_obj: list[Ins | Phi | None],
+) -> None:
+    if b.phi is not None:
+        _scatter_use_phi(b, tmp, use_tag, use_obj)
+
+    bid = b.id
+    ins = b.ins
+    tag_ins = UINS_TAG | bid
+    for idx in range(len(ins)):
+        i = ins[idx]
+        a0 = i.arg0
+        if ref_type(a0) == RTMP:
+            t0 = ref_val(a0)
+            if t0 >= TMP0:
                 tm0 = tmp[t0]
                 c0 = tm0.nuse
                 tm0.nuse = c0 + 1
-                ut0 = tm0.use
-                if ut0 is not None and c0 < len(ut0):
-                    uo0 = ut0[c0]
-                    uo0.type = UINS
-                    uo0.bid = bid
-                    uo0.u_ins = i
-                    uo0.u_phi = None
-                else:
-                    _push_use(tm0, arena, UINS, bid, i, None)
+                pos0 = tm0.use_off + c0
+                use_tag[pos0] = tag_ins
+                use_obj[pos0] = i
 
         a1 = i.arg1
         if ref_type(a1) == RTMP:
@@ -223,15 +272,9 @@ def _fill_use_blk(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
                 tm1 = tmp[t1]
                 c1 = tm1.nuse
                 tm1.nuse = c1 + 1
-                ut1 = tm1.use
-                if ut1 is not None and c1 < len(ut1):
-                    uo1 = ut1[c1]
-                    uo1.type = UINS
-                    uo1.bid = bid
-                    uo1.u_ins = i
-                    uo1.u_phi = None
-                else:
-                    _push_use(tm1, arena, UINS, bid, i, None)
+                pos1 = tm1.use_off + c1
+                use_tag[pos1] = tag_ins
+                use_obj[pos1] = i
 
     a = b.jmp.arg
     if ref_type(a) == RTMP:
@@ -240,27 +283,17 @@ def _fill_use_blk(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
             tmj = tmp[tj]
             cj = tmj.nuse
             tmj.nuse = cj + 1
-            utj = tmj.use
-            if utj is not None and cj < len(utj):
-                uoj = utj[cj]
-                uoj.type = UJMP
-                uoj.bid = bid
-                uoj.u_ins = None
-                uoj.u_phi = None
-            else:
-                _push_use(tmj, arena, UJMP, bid, None, None)
+            posj = tmj.use_off + cj
+            use_tag[posj] = UJMP_TAG | bid
+            use_obj[posj] = None
 
 
 def fill_use(fn: Fn) -> None:
-    """Fill usage, width, phi, and class information; must not change .visit fields."""
+    """Fill usage, width, phi, and class information into flat CSR arrays; must not change .visit fields."""
 
     tmp = fn.tmp
     ntmp = len(tmp)
-    arena = fn.arena
 
-    # Reuse existing `tm.use` lists and `Use` objects in-place across the 5-7 `fill_use` calls per compile to avoid
-    # churning thousands of ephemeral lists and `Use` dataclasses per pass. Dead temporaries keep `tm.use = None`,
-    # and any excess tail slots are trimmed at the end so `len(tm.use) == tm.nuse` remains invariant.
     for t in range(TMP0, ntmp):
         tm = tmp[t]
         tm.def_ = None
@@ -273,16 +306,32 @@ def fill_use(fn: Fn) -> None:
 
     b = fn.start
     while b is not None:
-        _fill_use_blk(b, tmp, arena)
+        _count_use_blk(b, tmp)
         b = b.link
 
+    off = 0
     for t in range(TMP0, ntmp):
         tm = tmp[t]
-        ut = tm.use
-        if ut is not None:
-            c = tm.nuse
-            while len(ut) > c:
-                ut.pop()
+        c = tm.nuse
+        tm.use_off = off
+        tm.use_cap = c
+        tm.nuse = 0
+        off += c
+
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    cur = len(use_tag)
+    if off > cur:
+        pad = off - cur
+        use_tag.frombytes(bytes(pad * 4))
+        use_obj.extend([None] * pad)
+    fn.use_len = off
+
+    if off:
+        b = fn.start
+        while b is not None:
+            _scatter_use_blk(b, tmp, use_tag, use_obj)
+            b = b.link
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
@@ -313,6 +362,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
     ssa_input = ctx.options['ssa_input']
     tmp = fn.tmp
     rpo = fn.rpo
+    use_tag = fn.use_tag
 
     # qbe walks every instruction of the function for each temporary that gets this far - and each temporary without a
     # definition does, of which a function can have thousands. The walk zeroes every block's visit count and acts on
@@ -329,17 +379,15 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             continue
 
         if tm.ndef == 1:
-            if tm.nuse == 0:
+            nuse = tm.nuse
+            if nuse == 0:
                 continue
             defb = tm.bid
-            use = tm.use
-            if use is None:
-                use = nn(use)
-            if len(use) != tm.nuse:
-                use = [use[n] for n in range(tm.nuse)]
+            uoff = tm.use_off
+            uend = uoff + nuse
 
-            for us in use:
-                if us.bid != defb:
+            for uidx in range(uoff, uend):
+                if (use_tag[uidx] & USE_BID_MASK) != defb:
                     break
             else:
                 continue
@@ -352,8 +400,10 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             # frontier). Upstream only recognizes the same-block and start-block cases and otherwise rescans the whole
             # function for this temp, which makes SSA construction quadratic on input that is already SSA.
             if ssa_input:
-                for us in use:
-                    if us.type == UPHI or not dom(rpo[defb], rpo[us.bid]):
+                def_blk = rpo[defb]
+                for uidx in range(uoff, uend):
+                    tag = use_tag[uidx]
+                    if (tag >> USE_TY_SHIFT) == UPHI or not dom(def_blk, rpo[tag & USE_BID_MASK]):
                         break
                 else:
                     continue
@@ -555,15 +605,19 @@ def _phicheck(p: Phi, b: Blk, t: Ref) -> bool:
 def _usecheck(ctx: Context, fn: Fn, t: Tmp, b: Blk, r: Ref, i: Ins | None) -> None:
     """ssacheck's check of each use of one definition: of r (the temporary t), in b, by the instruction i or a phi."""
 
-    for un in range(t.nuse):
-        u = nn(t.use)[un]
-        bu = fn.rpo[u.bid]
-        if u.type == UPHI:
-            if _phicheck(nn(u.u_phi), b, r):
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    uoff = t.use_off
+    for uidx in range(uoff, uoff + t.nuse):
+        tag = use_tag[uidx]
+        ty = tag >> USE_TY_SHIFT
+        bu = fn.rpo[tag & USE_BID_MASK]
+        if ty == UPHI:
+            if _phicheck(nn(use_obj[uidx]), b, r):  # type: ignore[arg-type]
                 _ssa_err(ctx, t, bu)
 
         elif bu is b:
-            if i is not None and u.type == UINS and nn(u.u_ins).iid <= i.iid:
+            if i is not None and ty == UINS and nn(use_obj[uidx]).iid <= i.iid:  # type: ignore[union-attr]
                 _ssa_err(ctx, t, bu)
 
         elif not sdom(b, bu):
@@ -575,12 +629,14 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
 
     tmp = fn.tmp
     rpo = fn.rpo
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
     for t in tmp[TMP0:]:
         if t.ndef > 1:
             err(ctx, f'ssa temporary %{t.name} defined more than once')
 
         if t.nuse > 0 and t.ndef == 0:
-            bu = rpo[nn(t.use)[0].bid]
+            bu = rpo[use_tag[t.use_off] & USE_BID_MASK]
             _ssa_err(ctx, t, bu)
 
     # Whether the defining block dominates the block of a use is asked of sdom() in qbe, once per use: a walk up the
@@ -606,25 +662,30 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
             if ref_type(r) != RTMP or ref_val(r) == 0:  # rtype(i.to) != RTMP
                 continue
             t = tmp[ref_val(r)]
-            use = t.use
-            if not numbered or use is None or len(use) != t.nuse:
+            nuse = t.nuse
+            if nuse == 0:
+                continue
+            uoff = t.use_off
+            if not numbered or uoff < 0:
                 _usecheck(ctx, fn, t, b, r, i)
                 continue
 
             iid = i.iid
-            for u in use:
-                fu = first[u.bid]
-                ty = u.type
+            for uidx in range(uoff, uoff + nuse):
+                tag = use_tag[uidx]
+                ubid = tag & USE_BID_MASK
+                fu = first[ubid]
+                ty = tag >> USE_TY_SHIFT
                 if ty == UPHI:
-                    if _phicheck(u.u_phi or nn(u.u_phi), b, r):
-                        _ssa_err(ctx, t, rpo[u.bid])
+                    if _phicheck(nn(use_obj[uidx]), b, r):  # type: ignore[arg-type]
+                        _ssa_err(ctx, t, rpo[ubid])
 
                 elif fu == lo:  # in b
-                    if ty == UINS and (u.u_ins or nn(u.u_ins)).iid <= iid:
-                        _ssa_err(ctx, t, rpo[u.bid])
+                    if ty == UINS and nn(use_obj[uidx]).iid <= iid:  # type: ignore[union-attr]
+                        _ssa_err(ctx, t, rpo[ubid])
 
                 elif not lo < fu <= hi:
-                    _ssa_err(ctx, t, rpo[u.bid])
+                    _ssa_err(ctx, t, rpo[ubid])
         b = b.link
 
 

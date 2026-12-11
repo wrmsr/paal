@@ -479,7 +479,7 @@ def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
         name = ''
     # (name, def_, use, ndef, nuse, bid, cost, slot, cls, hint, phi, alias)
     tmps.append(arena.alloc(
-        Tmp, name, None, None, 1, 1, 0, 0, -1, k, arena.alloc(Hint), 0, arena.alloc(Alias),
+        Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k, arena.alloc(Hint), 0, arena.alloc(Alias),
     ))
     return TMP(t)
 

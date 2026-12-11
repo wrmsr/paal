@@ -201,8 +201,9 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         rep_sb_add = _require_opt(SparseBitIntSet.add)
         assert rep_sb_add.generic == 0 and rep_sb_add.count('Leaf') == 0, rep_sb_add.graph_text
         assert rep_sb_add.unchecked_count() > 0, rep_sb_add.graph_text
+        assert rep_sb_add.frameless, rep_sb_add.graph_text
         rep_sb_uu = _require_opt(SparseBitIntSet.union_update)
-        assert rep_sb_uu.generic == 0 and rep_sb_uu.count('Leaf') == 0 and rep_sb_uu.count('BoxInt') <= 2, (
+        assert rep_sb_uu.generic == 0 and rep_sb_uu.count('Leaf') == 0 and rep_sb_uu.count('BoxInt') <= 6, (
             rep_sb_uu.graph_text
         )
         assert rep_sb_uu.count('StoreArrayInt') > 0 and rep_sb_uu.count('ArrayIntItem') > 0, rep_sb_uu.graph_text

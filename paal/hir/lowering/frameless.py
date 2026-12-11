@@ -51,10 +51,14 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
+from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import UNBOXED_RET_OBJ
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayPopInt
+from ..ir.ops import ArrayUnlock
 from ..ir.ops import BoxBool
+from ..ir.ops import BoxInt
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import Call
 from ..ir.ops import CallBound
@@ -73,6 +77,8 @@ from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictPop
 from ..ir.ops import Generic
+from ..ir.ops import GuardNonNull
+from ..ir.ops import GuardType
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
 from ..ir.ops import IsInstance
@@ -83,6 +89,7 @@ from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
 from ..ir.ops import ListReversePrefix
 from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
 from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import MakeContainer
@@ -105,6 +112,7 @@ from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import SwapLocal
+from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
@@ -116,6 +124,9 @@ from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefNew
+from ..ir.ops import is_s59_int
+from ..ir.ops import pack_unboxed_sig
+from ..ir.ops import unpack_unboxed_sig
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -136,11 +147,23 @@ if ta.TYPE_CHECKING:
 FRAMELESS_DEOPT: int = 2
 FRAMELESS_RESUME: int = 4
 FRAMELESS_THROW_LEAF: int = -2
+_DISCARD_RESULT: int = 1 << 29
+_PUSH_NULL: int = 1 << 30
 
 FRAMELESS_MAX_ARGS: int = 7
 FRAMELESS_MAX_LOCALS: int = 48
 FRAMELESS_MAX_BLOCKS: int = 128
-FRAMELESS_MAX_MACHINE_BYTES: int = 131072
+FRAMELESS_MAX_MACHINE_BYTES: int = 65536
+
+# Return-value sentinels when `ret_kind == UNBOXED_RET_INT`.
+# Valid HIR `Rep.INT` values lie strictly in [-2**59, 2**59 - 1], disjoint from [-2**63, -2**63 + 7].
+# Callers distinguish normal s59 int64_t returns with a single signed `csgtl(res, UNBOXED_INT_OK_MIN)` check.
+UNBOXED_INT_ERR: int = -(1 << 63)
+UNBOXED_INT_DEOPT: int = -(1 << 63) + 2
+UNBOXED_INT_RESUME: int = -(1 << 63) + 4
+UNBOXED_INT_OK_MIN: int = -(1 << 63) + 7
+
+UNBOXED_MAX_MACHINE_BYTES: int = 16384
 
 _CO_OPTIMIZED = 0x0001
 _CO_NEWLOCALS = 0x0002
@@ -271,9 +294,17 @@ def _cold_bail_blocks(raw_order: list[Block]) -> tuple[set[Block], set[Block]]:
         return dead_ends, set()
     idom = dominators(raw_order)
     entry = raw_order[0]
+    backedges: list[tuple[Block, Block]] = []
+    for u in raw_order:
+        if u.term is not None:
+            for v in u.term.successors():
+                if v in idom and dominates(idom, v, u):
+                    backedges.append((u, v))
     cold_branches: set[Block] = set()
     for b in raw_order:
-        if b is entry or b in dead_ends or b.loop:
+        if b is entry or b in dead_ends:
+            continue
+        if b.loop and any(dominates(idom, hdr, b) and dominates(idom, b, latch) for latch, hdr in backedges):
             continue
         if not all(dominates(idom, b, rb) for rb in ret_blocks):
             cold_branches.add(b)
@@ -359,6 +390,7 @@ def _op_never_leaves(op: Op) -> bool:
     """True for ops whose frameless lowering never leaves or consults `op.state`."""
 
     return (
+        isinstance(op, ArrayUnlock) or
         (isinstance(op, StoreField) and op.fresh) or
         (isinstance(op, (LoadMember, StoreMember)) and op.state is None) or
         (isinstance(op, (IntBinary, IntAbs)) and not op.checked)
@@ -586,7 +618,7 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
                 )
                 if not leaf_abort_only and not throw_only:
                     for cf in st.callee.chain():
-                        if cf.ctor_inst is not None or cf.push_null or cf.discard_result:
+                        if cf.ctor_inst is not None:
                             return False, ()
 
     if waits:
@@ -604,6 +636,153 @@ def frameless_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, .
     """Callee `state_addr`s solely blocking `can_frameless(graph, code)`, or `()` if eligible or otherwise blocked."""
 
     return _check_frameless(graph, code)[1]
+
+
+def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
+    """
+    Analyze a frameless-eligible `graph`/`code` and compute its typed unboxed-int calling convention signature
+    (`pack_unboxed_sig(arg_int_mask, ret_kind, nparams)`), or `0` when neither any argument nor the return value
+    benefits from raw s59 `int64_t` passing.
+    """
+
+    nparams = code.co_argcount + code.co_kwonlyargcount
+    if not (0 <= nparams <= FRAMELESS_MAX_ARGS):
+        return 0
+    self_code_addr = id(code)
+    self_state_addr = _rt.code_state_addr(code)
+    order, bailed_at = frameless_active_plan(graph, self_code_addr, self_state_addr)
+
+    direct_written: set[int] = set()
+    param_loads: dict[Value, int] = {}
+    for blk in order:
+        bail_op = bailed_at.get(blk)
+        for op in blk.ops:
+            if op is bail_op:
+                break
+            if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
+                direct_written.add(op.index)
+            elif isinstance(op, CopyFreeVars):
+                for idx in range(op.base, op.base + op.count):
+                    direct_written.add(idx)
+            elif isinstance(op, LoadLocal) and 0 <= op.index < nparams:
+                param_loads[op] = op.index
+
+    disqualified: set[int] = set(direct_written)
+    seen_unbox: set[int] = set()
+
+    def _check_state(st: FrameState) -> None:
+        for v in st.drops:
+            if (pidx := param_loads.get(v)) is not None:
+                disqualified.add(pidx)
+        for entry in st.stack:
+            if entry.owned and not entry.dup and (pidx := param_loads.get(entry.value)) is not None:
+                disqualified.add(pidx)
+
+    n_returns = 0
+    all_ret_int = True
+    for blk in order:
+        for phi in blk.phis:
+            for inc in phi.incoming:
+                if (pidx := param_loads.get(inc)) is not None:
+                    disqualified.add(pidx)
+
+        bail_op = bailed_at.get(blk)
+        bailed = False
+        for op in blk.ops:
+            if op is bail_op:
+                if op.state is not None:
+                    _check_state(op.state)
+                bailed = True
+                break
+
+            for a in op.args:
+                if (pidx := param_loads.get(a)) is not None:
+                    if isinstance(op, UnboxInt):
+                        seen_unbox.add(pidx)
+                    elif (isinstance(op, GuardType) and op.cls is int) or isinstance(op, GuardNonNull):
+                        pass
+                    else:
+                        disqualified.add(pidx)
+
+            if op.state is not None and not _op_never_leaves(op):
+                _check_state(op.state)
+
+        if not bailed and blk.term is not None:
+            term = blk.term
+            for a in term.operands():
+                if (pidx := param_loads.get(a)) is not None:
+                    disqualified.add(pidx)
+
+            if isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
+                _check_state(term.state)
+
+            if isinstance(term, Return):
+                n_returns += 1
+                v = term.value
+                if not (
+                        v.rep is Rep.INT or
+                        (isinstance(v, Const) and is_s59_int(v.obj)) or
+                        isinstance(v, BoxInt) or
+                        (isinstance(v, MaterializeLocal) and len(v.args) == 1 and v.args[0].rep is Rep.INT)
+                ):
+                    all_ret_int = False
+
+    arg_int_mask = 0
+    for i in range(nparams):
+        if i in seen_unbox and i not in disqualified:
+            arg_int_mask |= 1 << i
+
+    ret_kind = UNBOXED_RET_INT if (n_returns > 0 and all_ret_int) else UNBOXED_RET_OBJ
+    return pack_unboxed_sig(arg_int_mask, ret_kind, nparams)
+
+
+def _is_int_like_call_arg(a: Value) -> bool:
+    return (
+        a.rep is Rep.INT or
+        isinstance(a, BoxInt) or
+        (isinstance(a, Const) and is_s59_int(a.obj)) or
+        (isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT)
+    )
+
+
+def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...]:
+    """
+    Callee `state_addr`s called via frameless-eligible `CallKnown`/`CallBound` with int-like args or an `UnboxInt`
+    result consumer whose unboxed-int readiness is still unsettled (`_rt.state_unboxed_sig == 0`), so the engine can
+    retier this caller once those callees publish a `fast_unboxed_target`.
+    """
+
+    if graph.observed:
+        return ()
+    self_state_addr = _rt.code_state_addr(code)
+    seen: set[int] = set()
+    out: list[int] = []
+    for blk in graph.reachable():
+        unboxed_results = {op.args[0] for op in blk.ops if isinstance(op, UnboxInt)}
+        for op in blk.ops:
+            if isinstance(op, CallKnown):
+                call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
+                if (
+                        not op.unboxed_sig and op.exact and not op.is_generator and op.self_known and
+                        not op.observed and not op.await_coro and 0 <= len(call_args) <= FRAMELESS_MAX_ARGS and
+                        op.state_addr and op.state_addr != self_state_addr and op.state_addr not in seen and
+                        (op in unboxed_results or any(_is_int_like_call_arg(a) for a in call_args)) and
+                        _rt.state_unboxed_sig(op.state_addr) == 0
+                ):
+                    seen.add(op.state_addr)
+                    out.append(op.state_addr)
+            elif isinstance(op, CallBound):
+                call_args = list(op.args[1:])
+                if (
+                        not op.unboxed_sig and not op.ctor and not op.observed and
+                        0 <= len(call_args) <= FRAMELESS_MAX_ARGS and
+                        op.state_addr and op.state_addr != self_state_addr and op.state_addr not in seen and
+                        (op in unboxed_results or any(_is_int_like_call_arg(a) for a in call_args)) and
+                        _rt.state_unboxed_sig(op.state_addr) == 0
+                ):
+                    seen.add(op.state_addr)
+                    out.append(op.state_addr)
+    return tuple(out)
 
 
 def frameless_reachable(graph: Graph) -> list[Block]:
@@ -739,7 +918,13 @@ def frameless_params(argcount: int) -> list[tuple[Ty, str]]:
 class FramelessHelper:
     """Per-lowerer helper managing frameless register-passing entry prologue, locals, epilogue, and cold deopts."""
 
-    def __init__(self, lowerer: Lowerer, *, coro_start: Block | None = None) -> None:
+    def __init__(
+            self,
+            lowerer: Lowerer,
+            *,
+            coro_start: Block | None = None,
+            unboxed_sig: int = 0,
+    ) -> None:
         super().__init__()
 
         self._lo = lowerer
@@ -750,6 +935,17 @@ class FramelessHelper:
         self.argcount: int = code.co_argcount + code.co_kwonlyargcount
         self.self_code_addr: int = id(code)
         self.self_state_addr: int = _rt.code_state_addr(code)
+        self.unboxed_sig: int = unboxed_sig
+        if unboxed_sig:
+            ub_mask, ub_ret, _ = unpack_unboxed_sig(unboxed_sig)
+            self.unboxed_arg_mask: int = ub_mask
+            self.unboxed_arg_set: frozenset[int] = frozenset(i for i in range(self.argcount) if (ub_mask >> i) & 1)
+            self.unboxed_ret_int: bool = ub_ret == UNBOXED_RET_INT
+        else:
+            self.unboxed_arg_mask = 0
+            self.unboxed_arg_set = frozenset()
+            self.unboxed_ret_int = False
+        self.skip_return_mats: set[Op] = set()
         if coro_start is not None:
             self.active_order: list[Block] = reachable_from(coro_start)
             self.bailed_at: dict[Block, Op] = {}
@@ -769,6 +965,9 @@ class FramelessHelper:
         self._next_off: dict[int, int] = {
             a.offset: b_ins.offset for a, b_ins in itertools.pairwise(instrs)
         }
+
+    def is_unboxed_load(self, v: Value) -> bool:
+        return isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set
 
     def next_offset_of(self, offset: int) -> int:
         return self._next_off.get(offset, -1)
@@ -838,6 +1037,16 @@ class FramelessHelper:
             self.local_slots[idx] = b.alloc8(8)
         for sidx in sorted(stack_depths):
             self.stack_slots[sidx] = b.alloc8(8)
+        if self.unboxed_ret_int:
+            for blk in order:
+                if blk not in self.bailed_at and isinstance(blk.term, Return) and blk.ops:
+                    last_op = blk.ops[-1]
+                    if last_op is blk.term.value and (
+                            isinstance(last_op, BoxInt) or
+                            (isinstance(last_op, MaterializeLocal) and len(last_op.args) == 1 and
+                             last_op.args[0].rep is Rep.INT)
+                    ):
+                        self.skip_return_mats.add(last_op)
 
     def _prologue_deopt(self) -> str:
         if self._deopt_prologue_lbl is None:
@@ -897,7 +1106,7 @@ class FramelessHelper:
         b.store(b.sub(depth, 1, ty=Ty.W), depth_at, ty=Ty.W)
         for idx in self.written_locals:
             slot = self.local_slots[idx]
-            if idx < self.argcount:
+            if idx < self.argcount and idx not in self.unboxed_arg_set:
                 b.store(b.sr_borrow(self.arg_params[idx]), slot, ty=Ty.L)
             else:
                 b.store(b.sr_null(), slot, ty=Ty.L)
@@ -906,7 +1115,7 @@ class FramelessHelper:
         if self._deopt_prologue_lbl is not None:
             b = self._lo.b
             b.block(self._deopt_prologue_lbl, cold=True)
-            b.ret(MirConst(FRAMELESS_DEOPT))
+            b.ret(MirConst(UNBOXED_INT_DEOPT if self.unboxed_ret_int else FRAMELESS_DEOPT))
 
     def load_local(self, index: int) -> MirValue:
         if (slot := self.local_slots.get(index)) is not None:
@@ -1057,6 +1266,11 @@ class FramelessHelper:
             temps.append(ref)
             return ref
 
+        if isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set:
+            ref = lo.box_int_sr(self.arg_params[v.index])
+            temps.append(ref)
+            return ref
+
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             ref = b.sr_steal(lo.box(lo.val(v), v.rep))
             temps.append(ref)
@@ -1127,11 +1341,24 @@ class FramelessHelper:
         b = lo.b
         buf = self.deopt_buf
         temps: list[MirValue] = []
+        # For unboxed int params that have a `local_slots[idx]` (solely due to `state.pending` writes), lazily seed
+        # `local_slots[idx]` with the boxed initial arg before `lo.flush(state)` whenever `idx` is not unconditionally
+        # overwritten by `state.pending` (closed by `emit_epilogue_cleanup` after `paal_hir_frameless_push_deopt`).
+        if self.unboxed_arg_set:
+            pending_set = {i for i, _ in state.pending}
+            live_set = {i for i, _ in state.live}
+            for idx in self.written_locals:
+                if idx in self.unboxed_arg_set and (idx not in pending_set or idx in live_set):
+                    b.store(lo.box_int_sr(self.arg_params[idx]), self.local_slots[idx], ty=Ty.L)
         # Flush pending numeric locals into self.local_slots first so deopt_buf[idx] has exact values.
         objects = lo.flush(state)
         for idx in range(lo.nlp):
             if idx in objects:
                 b.store(objects[idx], b.add(buf, 8 * idx), ty=Ty.L)
+            elif idx in self.unboxed_arg_set and idx not in self.local_slots:
+                ref = lo.box_int_sr(self.arg_params[idx])
+                temps.append(ref)
+                b.store(ref, b.add(buf, 8 * idx), ty=Ty.L)
             else:
                 b.store(self.load_local(idx), b.add(buf, 8 * idx), ty=Ty.L)
 
@@ -1179,6 +1406,7 @@ class FramelessHelper:
 
         lo = self._lo
         b = lo.b
+        lo.emit_unlock_all_array_locks()
         if self.coro_sync:
             # Pure sync-await coroutine entry: zero heap/global mutations occurred, so close live owned values
             # on the virtual stack + drops + written locals, restore recursion depth, and return FRAMELESS_DEOPT
@@ -1254,12 +1482,19 @@ class FramelessHelper:
                     cf_leaf = is_leaf and rev_i == 0
                     if rev_i == 0:
                         cf_off = offset if offset is not None else cf.instr.resume_offset
-                        cf_next = next_offset
+                        cf_next = (
+                            (next_offset | (_PUSH_NULL if cf.push_null else 0))
+                            if next_offset >= 0 else next_offset
+                        )
                         cf_drop = drop_sr
                         cf_pop = pop_stack
                     else:
                         cf_off = cf.instr.offset
-                        cf_next = cf.next_offset
+                        cf_next = (
+                            cf.next_offset |
+                            (_PUSH_NULL if cf.push_null else 0) |
+                            (_DISCARD_RESULT if cf.discard_result else 0)
+                        ) if cf.next_offset >= 0 else -1
                         cf_drop = b.sr_null()
                         cf_pop = 0
 
@@ -1272,11 +1507,18 @@ class FramelessHelper:
                         pop_stack=cf_pop,
                     )
 
+                self_next = self.next_offset_of(state.instr.offset)
+                if self_next >= 0:
+                    sname = state.instr.opinfo.name
+                    if sname in ('STORE_ATTR', 'STORE_SUBSCR'):
+                        self_next |= _DISCARD_RESULT
+                    elif sname == 'LOAD_ATTR' and bool(state.instr.oparg & 1):
+                        self_next |= _PUSH_NULL
                 self._pack_and_push_self(
                     state,
                     state.instr.offset,
                     is_leaf=False,
-                    next_offset=self.next_offset_of(state.instr.offset),
+                    next_offset=self_next,
                     pending_drop=b.sr_null(),
                     pop_stack=outermost.window,
                 )
@@ -1344,6 +1586,7 @@ class FramelessHelper:
             elif (
                     entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
                     id(v) not in drop_ids and
+                    not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
                     not isinstance(
                         v,
                         (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord, VirtualRangeIter),
@@ -1356,4 +1599,4 @@ class FramelessHelper:
         for d in extra_drops:
             b.sr_xclose(d)
         self.emit_epilogue_cleanup()
-        b.ret(MirConst(FRAMELESS_RESUME))
+        b.ret(MirConst(UNBOXED_INT_RESUME if self.unboxed_ret_int else FRAMELESS_RESUME))

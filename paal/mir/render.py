@@ -278,7 +278,7 @@ def _qbe_tmpref(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) 
     if r is not None:
         return r
     idx = len(tmps)
-    tmps.append(arena.alloc(Tmp, name, None, None, 1, 1, 0, 0, -1, KX, arena.alloc(Hint), 0, arena.alloc(Alias)))
+    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX, arena.alloc(Hint), 0, arena.alloc(Alias)))
     r = TMP(idx)
     tmph[name] = r
     return r
@@ -357,7 +357,7 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     fpr_end = fpr0 + ctx.T.nfpr
     for i in range(TMP0):
         tmps.append(arena.alloc(
-            Tmp, '', None, None, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL,
+            Tmp, '', None, -1, 0, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL,
             arena.alloc(Hint), 0, arena.alloc(Alias),
         ))
 

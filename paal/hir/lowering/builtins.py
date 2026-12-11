@@ -51,6 +51,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import ArrayPopInt
+from ..ir.ops import ArrayUnlock
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolToInt
@@ -140,6 +141,7 @@ from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.reps import Rep
+from ..ir.states import FrameState
 from ..ir.values import Phi
 from .rules import Emitter
 from .rules import lowers
@@ -2098,20 +2100,56 @@ def _emit_array_uncontended(
     b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), ok_lbl, fail_lbl)
 
 
-def _emit_array_st_and_tc(
+def _emit_array_slow_guard(e: Emitter, state: FrameState) -> None:
+    """If any loop-scoped array lock is currently held, leave/resume cleanly instead of calling blocking C helpers."""
+
+    if e.array_lock_count <= 0:
+        return
+    b = e.b
+    go_leave, go_call = e.cont(cold=True), e.cont(cold=True)
+    b.jnz_nonnull(e.emit_has_any_array_lock(), go_leave, go_call)
+    b.block(go_leave, cold=True)
+    e.emit_leave_or_resume(state)
+    b.block(go_call, cold=True)
+
+
+def _emit_array_buf_guard(
         e: Emitter,
         arr: MirValue,
-        want_tc: str,
+        lock_slot: int,
         ok_lbl: str,
         fail_lbl: str,
-) -> None:
+) -> bool:
+    """
+    Guard `arr` for `ArrayBuf`. Returns True if a loop-scoped `lock_slot` is active (caller must call
+    `e.emit_unlock_array_slot(lock_slot)` on `fail_lbl` in case typecode/NULL checks fail after locking).
+    """
+
     b = e.b
-    chk_tc = e.cont()
-    _emit_array_uncontended(e, arr, chk_tc, fail_lbl)
-    b.block(chk_tc)
-    descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
-    tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
-    b.jnz(b.cmp('ceqw', tc, ord(want_tc), ty=Ty.W), ok_lbl, fail_lbl)
+    use_lock = lock_slot >= 0 and lock_slot < e.array_lock_count
+    if not use_lock:
+        _emit_array_uncontended(e, arr, ok_lbl, fail_lbl)
+        return False
+
+    try_lock, got_lock = e.cont(), e.cont()
+    _emit_array_uncontended(e, arr, ok_lbl, try_lock)
+    b.block(try_lock)
+    for j in range(e.array_lock_count):
+        nxt_chk = e.cont()
+        b.jnz(b.cmp('ceql', b.load(e.array_lock_slot(j), ty=Ty.L), arr, ty=Ty.W), ok_lbl, nxt_chk)
+        b.block(nxt_chk)
+    maddr = b.add(arr, _LL['ob_mutex_offset'])
+    b.jnz(b.casb(maddr, 0, 1), got_lock, fail_lbl)
+    b.block(got_lock)
+    b.store(arr, e.array_lock_slot(lock_slot), ty=Ty.L)
+    b.jmp(ok_lbl)
+    return True
+
+
+@lowers(ArrayUnlock)
+def _array_unlock(e: Emitter, op: ArrayUnlock) -> MirValue | None:
+    e.emit_unlock_array_slot(op.slot)
+    return None
 
 
 @lowers(ArrayBuf)
@@ -2125,10 +2163,10 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
         # 2-bit low tag on returned buffer pointer (`ob_item` is >= 8-byte aligned when non-NULL; NULL yields 0):
         # 0 = 'i' (int32), 1 = 'q'/'l' (int64), 2 = 'I' (uint32), 3 = 'B' (uint8).
         chk_tc, chk_q, chk_l, chk_i, chk_u8 = e.cont(), e.cont(), e.cont(), e.cont(), e.cont()
-        ok_u32, tag_u32, ok_q, tag_q, ok_i, ok_u8, tag_u8, fail_lbl, done = (
-            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        ok_u32, tag_u32, ok_q, tag_q, ok_i, tag_i, ok_u8, tag_u8, fail_lbl, done = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
         )
-        _emit_array_uncontended(e, arr, chk_tc, fail_lbl)
+        use_lock = _emit_array_buf_guard(e, arr, op.lock_slot, chk_tc, fail_lbl)
         b.block(chk_tc)
         descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
         tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
@@ -2147,6 +2185,8 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
 
         b.block(ok_i)
         buf_i = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+        b.jnz_nonnull(buf_i, tag_i, fail_lbl)
+        b.block(tag_i)
         b.jmp(done)
 
         b.block(ok_q)
@@ -2171,28 +2211,40 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
         b.jmp(done)
 
         b.block(fail_lbl, cold=True)
+        if use_lock:
+            e.emit_unlock_array_slot(op.lock_slot)
         zero = b.copy(0)
+        fail_end = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
         out = b.tmp()
         b.emit(MirPhi(
             out,
             Ty.L,
-            ((ok_i, buf_i), (tag_q, buf_q), (tag_u32, buf_u32), (tag_u8, buf_u8), (fail_lbl, zero)),
+            ((tag_i, buf_i), (tag_q, buf_q), (tag_u32, buf_u32), (tag_u8, buf_u8), (fail_end, zero)),
         ))
         return out
 
-    ok_lbl, fail_lbl, done = e.cont(), e.cont(cold=True), e.cont()
-    _emit_array_st_and_tc(e, arr, op.typecode, ok_lbl, fail_lbl)
+    chk_tc, ok_lbl, tag_ok, fail_lbl, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+    use_lock = _emit_array_buf_guard(e, arr, op.lock_slot, chk_tc, fail_lbl)
+    b.block(chk_tc)
+    descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+    tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+    b.jnz(b.cmp('ceqw', tc, ord(op.typecode), ty=Ty.W), ok_lbl, fail_lbl)
     b.block(ok_lbl)
     buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
+    b.jnz_nonnull(buf, tag_ok, fail_lbl)
+    b.block(tag_ok)
     b.jmp(done)
     b.block(fail_lbl, cold=True)
+    if use_lock:
+        e.emit_unlock_array_slot(op.lock_slot)
     zero = b.copy(0)
+    fail_end = check.not_none(b.cur_block).label
     b.jmp(done)
     b.block(done)
     out = b.tmp()
-    b.emit(MirPhi(out, Ty.L, ((ok_lbl, buf), (fail_lbl, zero))))
+    b.emit(MirPhi(out, Ty.L, ((tag_ok, buf), (fail_end, zero))))
     return out
 
 
@@ -2234,6 +2286,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2249,8 +2302,12 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         return out
 
     if _ARR.valid:
-        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        _emit_array_st_and_tc(e, arr, 'd', chk_b, slow)
+        chk_tc, chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_uncontended(e, arr, chk_tc, slow)
+        b.block(chk_tc)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('d'), ty=Ty.W), chk_b, slow)
         b.block(chk_b)
         n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
         b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
@@ -2259,6 +2316,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2273,6 +2331,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         b.emit(MirPhi(out, Ty.D, ((fast, fval), (slow_blk, sval))))
         return out
 
+    _emit_array_slow_guard(e, state)
     ok = check.not_none(b.call(
         e.helper('paal_array_get_double'),
         [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2299,6 +2358,7 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
@@ -2310,8 +2370,12 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         return None
 
     if _ARR.valid:
-        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        _emit_array_st_and_tc(e, arr, 'd', chk_b, slow)
+        chk_tc, chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_uncontended(e, arr, chk_tc, slow)
+        b.block(chk_tc)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('d'), ty=Ty.W), chk_b, slow)
         b.block(chk_b)
         n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
         b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
@@ -2320,6 +2384,7 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
@@ -2330,6 +2395,7 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.block(done)
         return None
 
+    _emit_array_slow_guard(e, state)
     ok = check.not_none(b.call(
         e.helper('paal_array_set_double'),
         [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
@@ -2386,6 +2452,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
+            _emit_array_slow_guard(e, state)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2410,6 +2477,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         ival = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2474,6 +2542,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
+            _emit_array_slow_guard(e, state)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2492,8 +2561,12 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             ))
             return out
 
-        chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        _emit_array_st_and_tc(e, arr, 'i', chk_b, slow)
+        chk_tc, chk_b, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_uncontended(e, arr, chk_tc, slow)
+        b.block(chk_tc)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), chk_b, slow)
         b.block(chk_b)
         n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
         b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), fast, slow)
@@ -2502,6 +2575,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         ival = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2516,6 +2590,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         b.emit(MirPhi(out, Ty.L, ((fast, ival), (slow_blk, sval))))
         return out
 
+    _emit_array_slow_guard(e, state)
     ok = check.not_none(b.call(
         e.helper('paal_array_get_int'),
         [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2586,6 +2661,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
+            _emit_array_slow_guard(e, state)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2604,6 +2680,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2620,7 +2697,8 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
                 e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
             )
             chk_ru32, fast_u32, fast_q, chk_ru8, fast_u8, chk_ri, fast_i, slow, done = (
-                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+                e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+                e.cont(cold=True), e.cont(),
             )
             _emit_array_uncontended(e, arr, chk_b, slow)
             b.block(chk_b)
@@ -2669,6 +2747,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
+            _emit_array_slow_guard(e, state)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2679,8 +2758,14 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
             b.block(done)
             return None
 
-        chk_b, chk_r, fast, slow, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        _emit_array_st_and_tc(e, arr, 'i', chk_b, slow)
+        chk_tc, chk_b, chk_r, fast, slow, done = (
+            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(),
+        )
+        _emit_array_uncontended(e, arr, chk_tc, slow)
+        b.block(chk_tc)
+        descr = b.load(b.add(arr, _ARR.ob_descr_offset), ty=Ty.L)
+        tc = b.load(b.add(descr, _ARR.descr_typecode_offset), ty=Ty.W, op='loadub')
+        b.jnz(b.cmp('ceqw', tc, ord('i'), ty=Ty.W), chk_b, slow)
         b.block(chk_b)
         n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
         b.jnz(b.cmp('cultl', idx, n, ty=Ty.W), chk_r, slow)
@@ -2691,6 +2776,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
         b.jmp(done)
         b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2701,6 +2787,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         b.block(done)
         return None
 
+    _emit_array_slow_guard(e, state)
     ok = check.not_none(b.call(
         e.helper('paal_array_set_int'),
         [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2902,6 +2989,8 @@ _MIR_INT_CMPS: dict[str, str] = {
 
 @lowers(GuardNonNull)
 def _guard_non_null(e: Emitter, op: GuardNonNull) -> MirValue | None:
+    if e.frameless is not None and e.frameless.is_unboxed_load(op.args[0]):
+        return None
     b = e.b
     e.must(b.cmp('cnel', e.val(op.args[0]), _OBJ.stackref_null, ty=Ty.W), check.not_none(op.state))
     return None

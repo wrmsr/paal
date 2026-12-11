@@ -298,6 +298,399 @@ def _fs_meet(states: list[_FrameState]) -> _FrameState:
     return met
 
 
+def _sink_single_frame(  # noqa: C901
+        fn: Function,
+        frame0: Value,
+        cands: list[Inst],
+        before: int,
+        sp_off: int,
+        ip_off: int,
+) -> int:
+    """Fast scalar, integer-indexed path for `sink_frame_stores` when `fn` has a single frame (99.9% of compiles)."""
+
+    raw_sp: set[Temp] = set()
+    raw_ip: set[Temp] = set()
+    within: set[Value] = {frame0}
+    grew = True
+    while grew:
+        grew = False
+        for inst in cands:
+            if isinstance(inst, Add):
+                dst = inst.dst
+                if dst not in within and inst.lhs in within and isinstance(inst.rhs, Const):
+                    within.add(dst)
+                    if inst.lhs == frame0:
+                        rv = inst.rhs.value
+                        if rv == sp_off:
+                            raw_sp.add(dst)
+                        elif rv == ip_off:
+                            raw_ip.add(dst)
+                    grew = True
+            elif isinstance(inst, Copy):
+                dst = inst.dst
+                if dst not in within and inst.src in within:
+                    within.add(dst)
+                    grew = True
+            elif isinstance(inst, Phi):
+                dst = inst.dst
+                if dst not in within:
+                    for _, pv in inst.incoming:
+                        if pv in within:
+                            within.add(dst)
+                            grew = True
+                            break
+
+    blocks = fn.blocks
+    nb = len(blocks)
+    label_to_id: dict[str, int] = {blocks[i].label: i for i in range(nb)}
+    preds: list[list[int]] = [[] for _ in range(nb)]
+    succs_by_id: list[tuple[int, ...]] = [()] * nb
+    for bi in range(nb):
+        term = blocks[bi].term
+        if isinstance(term, Jmp):
+            ti = label_to_id.get(term.target)
+            if ti is not None:
+                succs_by_id[bi] = (ti,)
+                preds[ti].append(bi)
+        elif isinstance(term, Jnz):
+            t1 = term.if_true
+            t2 = term.if_false
+            i1 = label_to_id.get(t1)
+            if t1 == t2:
+                if i1 is not None:
+                    succs_by_id[bi] = (i1,)
+                    preds[i1].append(bi)
+            else:
+                i2 = label_to_id.get(t2)
+                if i1 is not None and i2 is not None:
+                    succs_by_id[bi] = (i1, i2)
+                    preds[i1].append(bi)
+                    preds[i2].append(bi)
+                elif i1 is not None:
+                    succs_by_id[bi] = (i1,)
+                    preds[i1].append(bi)
+                elif i2 is not None:
+                    succs_by_id[bi] = (i2,)
+                    preds[i2].append(bi)
+
+    # Reverse postorder from entry block 0
+    order: list[int] = []
+    seen = bytearray(nb)
+    seen[0] = 1
+    stk_b: list[int] = [0]
+    stk_i: list[int] = [0]
+    while stk_b:
+        bi = stk_b[-1]
+        si = stk_i[-1]
+        sc = succs_by_id[bi]
+        if si < len(sc):
+            succ = sc[si]
+            stk_i[-1] = si + 1
+            if not seen[succ]:
+                seen[succ] = 1
+                stk_b.append(succ)
+                stk_i.append(0)
+        else:
+            order.append(bi)
+            stk_b.pop()
+            stk_i.pop()
+    order.reverse()
+
+    en_sp_a: list[tuple[Value, ...] | None] = [None] * nb
+    en_sp_h = bytearray(nb)
+    en_ip_a: list[tuple[Value, ...] | None] = [None] * nb
+    en_ip_h = bytearray(nb)
+    ex_sp_a: list[tuple[Value, ...] | None] = [None] * nb
+    ex_sp_h = bytearray(nb)
+    ex_ip_a: list[tuple[Value, ...] | None] = [None] * nb
+    ex_ip_h = bytearray(nb)
+    has_exit = bytearray(nb)
+
+    changed = True
+    while changed:
+        changed = False
+        for bi in order:
+            if bi == 0:
+                sp_a: tuple[Value, ...] | None = None
+                sp_h = 0
+                ip_a: tuple[Value, ...] | None = None
+                ip_h = 0
+            else:
+                ps = preds[bi]
+                first_k = True
+                sp_a = None
+                sp_h = 0
+                ip_a = None
+                ip_h = 0
+                for p in ps:
+                    if not has_exit[p]:
+                        continue
+                    if first_k:
+                        sp_a = ex_sp_a[p]
+                        sp_h = ex_sp_h[p]
+                        ip_a = ex_ip_a[p]
+                        ip_h = ex_ip_h[p]
+                        first_k = False
+                    else:
+                        if sp_a is not None:
+                            if ex_sp_a[p] != sp_a:
+                                sp_a = None
+                                sp_h = 0
+                            elif ex_sp_h[p]:
+                                sp_h = 1
+                        if ip_a is not None:
+                            if ex_ip_a[p] != ip_a:
+                                ip_a = None
+                                ip_h = 0
+                            elif ex_ip_h[p]:
+                                ip_h = 1
+
+            if (
+                    not has_exit[bi]
+                    or en_sp_h[bi] != sp_h
+                    or en_ip_h[bi] != ip_h
+                    or en_sp_a[bi] != sp_a
+                    or en_ip_a[bi] != ip_a
+            ):
+                en_sp_a[bi] = sp_a
+                en_sp_h[bi] = sp_h
+                en_ip_a[bi] = ip_a
+                en_ip_h[bi] = ip_h
+
+                blk = blocks[bi]
+                for inst in blk.insts:
+                    if isinstance(inst, SetStackTop):
+                        args = inst.args
+                        if sp_h != 0 or sp_a != args:
+                            sp_a = args
+                            sp_h = 1
+                    elif isinstance(inst, SetInstrPtr):
+                        args = inst.args
+                        if ip_h != 0 or ip_a != args:
+                            ip_a = args
+                            ip_h = 1
+                    elif isinstance(inst, Call):
+                        if sp_a is not None or ip_a is not None:
+                            handed = inst.fn in within
+                            if not handed:
+                                for a in inst.args:
+                                    if a.val in within:
+                                        handed = True
+                                        break
+                            if handed:
+                                sp_a = None
+                                sp_h = 0
+                                ip_a = None
+                                ip_h = 0
+                            else:
+                                sp_h = 0
+                                ip_h = 0
+                    elif isinstance(inst, Store):
+                        if (sp_a is not None or ip_a is not None) and isinstance(inst.addr, Temp):
+                            if inst.addr in raw_sp:
+                                sp_a = None
+                                sp_h = 0
+                            elif inst.addr in raw_ip:
+                                ip_a = None
+                                ip_h = 0
+                    elif isinstance(inst, Load):
+                        if (sp_h or ip_h) and isinstance(inst.addr, Temp):
+                            if sp_h and inst.addr in raw_sp:
+                                sp_h = 0
+                            elif ip_h and inst.addr in raw_ip:
+                                ip_h = 0
+                    elif isinstance(inst, Macro):
+                        if inst.observes_frame:
+                            sp_a = None
+                            sp_h = 0
+                            ip_a = None
+                            ip_h = 0
+
+                term = blk.term
+                if term is None or isinstance(term, Ret):
+                    sp_a = None
+                    sp_h = 0
+                    ip_a = None
+                    ip_h = 0
+
+                if (
+                        not has_exit[bi]
+                        or ex_sp_h[bi] != sp_h
+                        or ex_ip_h[bi] != ip_h
+                        or ex_sp_a[bi] != sp_a
+                        or ex_ip_a[bi] != ip_a
+                ):
+                    has_exit[bi] = 1
+                    ex_sp_a[bi] = sp_a
+                    ex_sp_h[bi] = sp_h
+                    ex_ip_a[bi] = ip_a
+                    ex_ip_h[bi] = ip_h
+                    changed = True
+
+    ar = fn.arena
+    edge_by_target: dict[str, list[Block]] = {}
+    renamed: dict[tuple[str, str], str] = {}
+    n_edge = 0
+    for bi in order:
+        blk = blocks[bi]
+        sp_a = en_sp_a[bi]
+        sp_h = en_sp_h[bi]
+        ip_a = en_ip_a[bi]
+        ip_h = en_ip_h[bi]
+        out: list[Inst] = []
+        for inst in blk.insts:
+            if isinstance(inst, SetStackTop):
+                args = inst.args
+                if sp_h != 0 or sp_a != args:
+                    sp_a = args
+                    sp_h = 1
+                continue
+            if isinstance(inst, SetInstrPtr):
+                args = inst.args
+                if ip_h != 0 or ip_a != args:
+                    ip_a = args
+                    ip_h = 1
+                continue
+            if isinstance(inst, Call):
+                if sp_a is not None or ip_a is not None:
+                    if sp_h:
+                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                    if ip_h:
+                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                    handed = inst.fn in within
+                    if not handed:
+                        for a in inst.args:
+                            if a.val in within:
+                                handed = True
+                                break
+                    if handed:
+                        sp_a = None
+                        sp_h = 0
+                        ip_a = None
+                        ip_h = 0
+                    else:
+                        sp_h = 0
+                        ip_h = 0
+            elif isinstance(inst, Store):
+                if (sp_a is not None or ip_a is not None) and isinstance(inst.addr, Temp):
+                    if inst.addr in raw_sp:
+                        sp_a = None
+                        sp_h = 0
+                    elif inst.addr in raw_ip:
+                        ip_a = None
+                        ip_h = 0
+            elif isinstance(inst, Load):
+                if (sp_h or ip_h) and isinstance(inst.addr, Temp):
+                    if sp_h and inst.addr in raw_sp:
+                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                        sp_h = 0
+                    elif ip_h and inst.addr in raw_ip:
+                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                        ip_h = 0
+            elif isinstance(inst, Macro):
+                if inst.observes_frame:
+                    if sp_h:
+                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                    if ip_h:
+                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                    sp_a = None
+                    sp_h = 0
+                    ip_a = None
+                    ip_h = 0
+            out.append(inst)
+
+        term = blk.term
+        if term is None or isinstance(term, Ret):
+            if sp_h:
+                out.append(ar.alloc(SetStackTop, None, sp_a))
+            if ip_h:
+                out.append(ar.alloc(SetInstrPtr, None, ip_a))
+            sp_h = 0
+            ip_h = 0
+
+        sc = succs_by_id[bi]
+        if sc and (sp_h or ip_h):
+            ns = len(sc)
+            if ns == 1:
+                si0 = sc[0]
+                if sp_h and (not en_sp_h[si0] or en_sp_a[si0] != sp_a):
+                    out.append(ar.alloc(SetStackTop, None, sp_a))
+                if ip_h and (not en_ip_h[si0] or en_ip_a[si0] != ip_a):
+                    out.append(ar.alloc(SetInstrPtr, None, ip_a))
+            else:
+                # Jnz with 2 distinct reachable targets
+                si0 = sc[0]
+                si1 = sc[1]
+                m0 = (1 if (sp_h and (not en_sp_h[si0] or en_sp_a[si0] != sp_a)) else 0) | (
+                    2 if (ip_h and (not en_ip_h[si0] or en_ip_a[si0] != ip_a)) else 0
+                )
+                m1 = (1 if (sp_h and (not en_sp_h[si1] or en_sp_a[si1] != sp_a)) else 0) | (
+                    2 if (ip_h and (not en_ip_h[si1] or en_ip_a[si1] != ip_a)) else 0
+                )
+                if m0 and m0 == m1:
+                    if m0 & 1:
+                        out.append(ar.alloc(SetStackTop, None, sp_a))
+                    if m0 & 2:
+                        out.append(ar.alloc(SetInstrPtr, None, ip_a))
+                else:
+                    label = blk.label
+                    if not isinstance(term, Jnz):
+                        raise TypeError(term)
+                    for si, m in ((si0, m0), (si1, m1)):
+                        if not m:
+                            continue
+                        ow: list[Inst] = []
+                        if m & 1:
+                            ow.append(ar.alloc(SetStackTop, None, sp_a))
+                        if m & 2:
+                            ow.append(ar.alloc(SetInstrPtr, None, ip_a))
+                        s_blk = blocks[si]
+                        s_lbl = s_blk.label
+                        n_edge += 1
+                        via = ar.alloc(
+                            Block, f'{label}.fs{n_edge}', ow, ar.alloc(Jmp, s_lbl), cold=s_blk.cold or blk.cold,
+                        )
+                        eb_list = edge_by_target.get(s_lbl)
+                        if eb_list is None:
+                            edge_by_target[s_lbl] = [via]
+                        else:
+                            eb_list.append(via)
+                        renamed[(label, s_lbl)] = via.label
+                        term = blk.term = ar.alloc(
+                            Jnz,
+                            term.cond,
+                            via.label if term.if_true == s_lbl else term.if_true,
+                            via.label if term.if_false == s_lbl else term.if_false,
+                        )
+        blk.insts = out
+
+    if edge_by_target:
+        placed: list[Block] = []
+        for blk in blocks:
+            vias = edge_by_target.get(blk.label)
+            if vias is not None:
+                placed.extend(vias)
+            placed.append(blk)
+        fn.blocks[:] = placed
+        for (pred, succ), via_label in renamed.items():
+            blk = blocks[label_to_id[succ]]
+            new_insts: list[Inst] = []
+            for i in blk.insts:
+                if isinstance(i, Phi):
+                    new_inc = [(via_label if src == pred else src, v) for src, v in i.incoming]
+                    new_insts.append(ar.alloc(Phi, i.dst, i.ty, tuple(new_inc)))
+                else:
+                    new_insts.append(i)
+            blk.insts = new_insts
+
+    after = 0
+    for b in fn.blocks:
+        for i in b.insts:
+            if isinstance(i, (SetStackTop, SetInstrPtr)):
+                after += 1
+    return before - after
+
+
 def sink_frame_stores(fn: Function) -> int:
     """
     Hold each frame->stackpointer / frame->instr_ptr store back until something can look at the frame, across blocks
@@ -345,6 +738,8 @@ def sink_frame_stores(fn: Function) -> int:
                 cands.append(inst)
     if not frames:
         return 0
+    if len(frames) == 1:
+        return _sink_single_frame(fn, next(iter(frames)), cands, before, sp_off, ip_off)
     # ... and every temp that is a frame or an address in one: frame + k, and copies and phis of those
     within: dict[Value, Value] = {f: f for f in frames}
     grew = True

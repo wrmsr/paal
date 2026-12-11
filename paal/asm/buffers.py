@@ -146,16 +146,25 @@ class CodeBuffer:
         self._pieces.append(_BindPiece(label))
         self._run = None
 
+    def ensure_run_data(self) -> bytearray:
+        run = self._run
+        if run is None:
+            run = self._run = _BytesPiece()
+            self._pieces.append(run)
+        return run.data
+
     def put(self, data: bytes, relocations: ta.Sequence[Relocation] = ()) -> None:
-        for r in relocations:
-            check.arg(0 <= r.offset <= len(data), lambda: f'relocation offset {r.offset} outside data')
+        if relocations:
+            n = len(data)
+            for r in relocations:
+                check.arg(0 <= r.offset <= n, lambda: f'relocation offset {r.offset} outside data')
         if (run := self._run) is None:
             run = self._run = _BytesPiece()
             self._pieces.append(run)
         if relocations:
             start = len(run.data)
             run.relocations.extend([(start, r) for r in relocations])
-        run.data += bytes(data)
+        run.data += data if type(data) is bytes else bytes(data)
 
     def put_patch(self, length: int, encoder: PatchEncoder) -> None:
         check.arg(length > 0)

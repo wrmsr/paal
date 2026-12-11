@@ -126,6 +126,7 @@ paal_fast_list_clear_all()
         _Py_atomic_store_ptr_release(&cur->fast_gen_entry, nullptr);
         _Py_atomic_store_ptr_release(&cur->fast_direct_entry, nullptr);
         _Py_atomic_store_ptr_release(&cur->fast_frameless_entry, nullptr);
+        _Py_atomic_store_ptr_release(&cur->fast_unboxed_target, nullptr);
         cur->fast_prev = nullptr;
         cur->fast_next = nullptr;
         cur->fast_linked = 0;
@@ -159,6 +160,10 @@ paal_rt_free_code_state(void *ptr)
         Py_XDECREF(code_state->retired_metadata[i]);
     }
     PyMem_RawFree(code_state->retired_metadata);
+    for (Py_ssize_t i = 0; i < code_state->retired_unboxed_targets_len; i++) {
+        PyMem_RawFree(code_state->retired_unboxed_targets[i]);
+    }
+    PyMem_RawFree(code_state->retired_unboxed_targets);
     PyMem_RawFree(code_state);
 }
 
@@ -189,15 +194,18 @@ paal_cs_refresh_fast(PaalCodeState *cs)
     void *entry = _Py_atomic_load_ptr_acquire(&cs->entry);
     void *direct = _Py_atomic_load_ptr_acquire(&cs->direct);
     void *frameless = _Py_atomic_load_ptr_acquire(&cs->frameless);
+    void *unboxed = _Py_atomic_load_ptr_acquire(&cs->unboxed_target);
     uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
     bool ok = (live != 0 && gen == live && status == PAAL_CODE_READY && entry != nullptr && tier_up_at == 0);
     void *fg = ok ? entry : nullptr;
     void *fd = (ok && direct != nullptr) ? entry : nullptr;
     void *ff = (ok && frameless != nullptr) ? frameless : nullptr;
+    void *fu = (ok && unboxed != nullptr) ? unboxed : nullptr;
     _Py_atomic_store_ptr_release(&cs->fast_gen_entry, fg);
     _Py_atomic_store_ptr_release(&cs->fast_direct_entry, fd);
     _Py_atomic_store_ptr_release(&cs->fast_frameless_entry, ff);
-    if (fg != nullptr || fd != nullptr || ff != nullptr) {
+    _Py_atomic_store_ptr_release(&cs->fast_unboxed_target, fu);
+    if (fg != nullptr || fd != nullptr || ff != nullptr || fu != nullptr) {
         paal_fast_list_link(cs);
     }
     else {
@@ -219,11 +227,13 @@ paal_cs_detach_for_recompile_locked(PaalCodeState *cs, bool for_storm)
     _Py_atomic_store_ptr_release(&cs->saved_entry, cur_entry);
     cs->saved_direct = _Py_atomic_load_ptr_acquire(&cs->direct);
     cs->saved_frameless = _Py_atomic_load_ptr_acquire(&cs->frameless);
+    cs->saved_unboxed_target = static_cast<PaalUnboxedTarget *>(_Py_atomic_load_ptr_acquire(&cs->unboxed_target));
     cs->detached_for_storm = for_storm ? 1 : 0;
     _Py_atomic_store_uint64_relaxed(&cs->detached_calls, 0);
     _Py_atomic_store_ptr_release(&cs->entry, nullptr);
     _Py_atomic_store_ptr_release(&cs->direct, nullptr);
     _Py_atomic_store_ptr_release(&cs->frameless, nullptr);
+    _Py_atomic_store_ptr_release(&cs->unboxed_target, nullptr);
     paal_cs_refresh_fast(cs);
 }
 
@@ -237,14 +247,17 @@ paal_cs_restore_detached_locked(PaalCodeState *cs)
     }
     void *saved_dir = cs->saved_direct;
     void *saved_fl = cs->saved_frameless;
+    PaalUnboxedTarget *saved_ub = cs->saved_unboxed_target;
     _Py_atomic_store_ptr_release(&cs->saved_entry, nullptr);
     cs->saved_direct = nullptr;
     cs->saved_frameless = nullptr;
+    cs->saved_unboxed_target = nullptr;
     cs->detached_for_storm = 0;
     _Py_atomic_store_uint64_relaxed(&cs->detached_calls, 0);
     if (paal_cs_status(cs) == PAAL_CODE_READY && _Py_atomic_load_ptr_acquire(&cs->entry) == nullptr) {
         _Py_atomic_store_ptr_release(&cs->direct, saved_dir);
         _Py_atomic_store_ptr_release(&cs->frameless, saved_fl);
+        _Py_atomic_store_ptr_release(&cs->unboxed_target, saved_ub);
         _Py_atomic_store_ptr_release(&cs->entry, saved);
         paal_cs_refresh_fast(cs);
     }
@@ -275,6 +288,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                 _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
                 code_state->saved_direct = nullptr;
                 code_state->saved_frameless = nullptr;
+                code_state->saved_unboxed_target = nullptr;
                 _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
                 _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
                 _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
@@ -285,6 +299,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                 code_state->detached_for_storm = 0;
                 _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
                 _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+                _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
                 _Py_atomic_store_int_release(&code_state->status, PAAL_CODE_COUNTING);
             }
             else if (status == PAAL_CODE_QUEUED) {
@@ -332,9 +347,11 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->entry = nullptr;
     code_state->direct = nullptr;
     code_state->frameless = nullptr;
+    code_state->unboxed_target = nullptr;
     code_state->fast_direct_entry = nullptr;
     code_state->fast_gen_entry = nullptr;
     code_state->fast_frameless_entry = nullptr;
+    code_state->fast_unboxed_target = nullptr;
     code_state->fast_prev = nullptr;
     code_state->fast_next = nullptr;
     code_state->fast_linked = 0;
@@ -354,6 +371,9 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->retired_metadata = nullptr;
     code_state->retired_metadata_len = 0;
     code_state->retired_metadata_cap = 0;
+    code_state->retired_unboxed_targets = nullptr;
+    code_state->retired_unboxed_targets_len = 0;
+    code_state->retired_unboxed_targets_cap = 0;
     for (int i = 0; i < PAAL_DEOPT_SITES; i++) {
         code_state->deopt_site_off[i] = UINT32_MAX;
         code_state->deopt_site_n[i] = 0;
@@ -361,6 +381,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->saved_entry = nullptr;
     code_state->saved_direct = nullptr;
     code_state->saved_frameless = nullptr;
+    code_state->saved_unboxed_target = nullptr;
     code_state->active_dep_valid = nullptr;
     code_state->deopts_at_attach = 0;
     code_state->detached_calls = 0;

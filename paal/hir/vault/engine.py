@@ -309,6 +309,12 @@ class CachingHirEngine(HirEngine):
                                 c for r in self._fl_waiting.pop(_rt.code_state_addr(code), ())
                                 if (c := r()) is not None
                             ]
+                    if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
+                        _rt.set_unboxed_entry(code, loaded.mem.addr + ub_off, ub_sig)
+                        with self._waiting_lock:
+                            for r in self._ub_waiting.pop(_rt.code_state_addr(code), ()):
+                                if (c := r()) is not None and c not in fl_woken:
+                                    fl_woken.append(c)
                 if runtime is not None:
                     runtime.engine_compiled(code, md, optimizing=True)
                 return fl_woken
@@ -676,6 +682,8 @@ class CachingHirEngine(HirEngine):
                     )
                 if (fl_off := md.get('frameless_offset')) is not None:
                     _rt.set_frameless_entry(code, loaded_mem.addr + fl_off)
+                if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
+                    _rt.set_unboxed_entry(code, loaded_mem.addr + ub_off, ub_sig)
 
             # Wake any callers waiting on this callee (exact same logic as HirEngine._compile).
             wake_self = False
@@ -749,6 +757,11 @@ class CachingHirEngine(HirEngine):
                             if fl_ref is None:
                                 fl_ref = weakref.ref(code)
                             wrefs.append(fl_ref)
+                if md.get('unboxed_offset') is not None and md.get('unboxed_sig'):
+                    self_sa = _rt.code_state_addr(code)
+                    for ref in self._ub_waiting.pop(self_sa, ()):
+                        if (caller := ref()) is not None and caller not in to_wake:
+                            to_wake.append(caller)
             return wake_self, to_wake
 
         wake_self, to_wake = runtime.run_clean(_finish_reloc_on_clean)

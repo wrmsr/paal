@@ -39,12 +39,14 @@ from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
 from ..ir.ops import MEMBER_STORE_LEAVES
 from ..ir.ops import AbcToken
+from ..ir.ops import UNBOXED_RET_INT
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayPopInt
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolNot
 from ..ir.ops import BoxBool
+from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -108,9 +110,12 @@ from ..ir.ops import TypeOf
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
+from ..ir.ops import is_s59_int
+from ..ir.ops import unpack_unboxed_sig
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.values import Value
@@ -431,6 +436,8 @@ _LL_BUILTIN_TYPES: dict[str, type | None] = {
 _PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
     (array.array, 1): 'paal_type_call1',
     (array.array, 2): 'paal_type_call2',
+    (bytes, 1): 'paal_type_call1',
+    (bytearray, 1): 'paal_type_call1',
     (range, 1): 'paal_type_call1',
     (range, 2): 'paal_type_call2',
     (range, 3): 'paal_type_call3',
@@ -659,8 +666,18 @@ def _pure_c_info(
         ):
             if n == 1:
                 return (False, array.array, ())
-            if n == 2 and arg_types[1] in (array.array, bytes, bytearray):
-                return (False, array.array, ())
+            if n == 2 and (g := _chk([(1, (array.array, bytes, bytearray))])) is not None:
+                return (False, array.array, g)
+        return None
+
+    if obj is bytes:
+        if n == 1 and (g := _chk([(0, (int, bytes, bytearray))])) is not None:
+            return (False, bytes, g)
+        return None
+
+    if obj is bytearray:
+        if n == 1 and (g := _chk([(0, (int, bytes, bytearray))])) is not None:
+            return (False, bytearray, g)
         return None
 
     if obj is range:
@@ -2516,7 +2533,7 @@ class CallRules:
         if (
                 pure_target is None and not many and isinstance(callee, Const) and
                 isinstance(receiver, Null) and
-                (callee.obj is array.array or (callee.obj is range and lf.inline is None))
+                (callee.obj in (array.array, bytes, bytearray) or (callee.obj is range and lf.inline is None))
         ):
             pure_target = CTarget(0, _OBJ.meth_fastcall | _OBJ.meth_keywords, id(callee.obj), 0)
         if (
@@ -2885,6 +2902,67 @@ class CallRules:
                     lf.await_done = True
                     return True
 
+            if (
+                    isinstance(op, CallKnown) and
+                    not op.is_generator and
+                    op.exact and
+                    op.self_known and
+                    not op.observed and
+                    lf.inline is None and
+                    lf.speculates and
+                    lf.direct_entries and
+                    then is not None
+            ):
+                ub_call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
+                if 0 <= len(ub_call_args) <= 7:
+                    ub_sig = _rt.state_unboxed_sig(op.state_addr)
+                    if ub_sig > 0:
+                        ub_mask, ub_ret, ub_nparams = unpack_unboxed_sig(ub_sig)
+                        if ub_ret == UNBOXED_RET_INT and ub_nparams == len(ub_call_args):
+                            ub_ok = True
+                            for arg_i, a in enumerate(ub_call_args):
+                                if (ub_mask >> arg_i) & 1:
+                                    if not (
+                                            a.rep is Rep.INT or
+                                            isinstance(a, BoxInt) or
+                                            (isinstance(a, Const) and is_s59_int(a.obj)) or
+                                            (isinstance(a, MaterializeLocal) and len(a.args) == 1 and
+                                             a.args[0].rep is Rep.INT) or
+                                            (a.rep is Rep.REF and not isinstance(
+                                                a,
+                                                (Null, VirtualTuple, VirtualEmptyDict,
+                                                 VirtualBoundMethod, VirtualRecord),
+                                            ))
+                                    ):
+                                        ub_ok = False
+                                        break
+                            if ub_ok and op.state is not None:
+                                ub_state = op.state
+                                new_ub_args: list[Value] = []
+                                for arg_i, a in enumerate(ub_call_args):
+                                    if (ub_mask >> arg_i) & 1:
+                                        if (
+                                                a.rep is Rep.INT or
+                                                isinstance(a, BoxInt) or
+                                                (isinstance(a, Const) and is_s59_int(a.obj)) or
+                                                (isinstance(a, MaterializeLocal) and len(a.args) == 1 and
+                                                 a.args[0].rep is Rep.INT)
+                                        ):
+                                            new_ub_args.append(a)
+                                        else:
+                                            new_ub_args.append(lf.emit(
+                                                self._l.arena.alloc(UnboxInt, args=[a], state=ub_state),
+                                            ))
+                                    else:
+                                        new_ub_args.append(a)
+                                op.args = (
+                                    [op.args[0], *new_ub_args]
+                                    if op.has_self else [op.args[0], op.args[1], *new_ub_args]
+                                )
+                                op.unboxed_sig = ub_sig
+                                op.rep = Rep.INT
+                                op.type = int
+
         elif c is not None and (
                 not isinstance(callee, Const) or
                 type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
@@ -2905,7 +2983,7 @@ class CallRules:
 
         result = lf.emit(op)
         del st.stack[len(st.stack) - n_in:]
-        st.stack.append(Entry(result, owned=True))
+        st.stack.append(Entry(result, owned=result.rep is Rep.REF))
         if lf.inline is not None or isinstance(op, (CallC, CallBuiltin, CallRecord)):
             # (the window was lent, or duplicated into a lazily materialized callee frame: release the stack's own)
             lf.release(instr, [e.value for e in window if e.owned and e.value.rep is Rep.REF])

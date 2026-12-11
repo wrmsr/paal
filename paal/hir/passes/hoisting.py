@@ -47,6 +47,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import ArrayPopInt
+from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -73,6 +74,7 @@ from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
 from ..ir.ops import Chr
 from ..ir.ops import Close
+from ..ir.ops import Compare
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
@@ -466,6 +468,111 @@ _PURE_HEADER_PREFIX = frozenset({
 })
 
 
+_PURE_HEADER_OPS = (
+    BoolOf,
+    Const,
+    ConstBool,
+    ConstFloat,
+    ConstInt,
+    FloatBinary,
+    FloatCompare,
+    IntBinary,
+    IntCompare,
+    IntToFloat,
+    IsNone,
+    IsSame,
+    TypeOf,
+)
+
+_PURE_SUCC_SCAN_OPS = (
+    *_PURE_HEADER_OPS,
+    LoadLocal,
+)
+
+
+def _synth_pure_header_state(graph: Graph, header: Block, first_instr: ta.Any) -> FrameState | None:
+    """
+    Synthesize the entry `FrameState` at `first_instr` for a purely unboxed loop header (e.g. `while i < n:` where
+    `header` contains only pure `IntCompare`/`Branch` ops with `state is None`). Requires `first_instr.stack_depth == 0`
+    and recovers `(pending, live)` from an exclusive successor before any local mutation.
+    """
+
+    if first_instr.stack_depth != 0 or first_instr.opinfo.name == 'RESUME':
+        return None
+    if not isinstance(header.term, (Branch, Jump)) or getattr(header.term, 'state', None) is not None:
+        return None
+    if not all(isinstance(op, _PURE_HEADER_OPS) and op.state is None for op in header.ops):
+        return None
+
+    header_ops = set(header.ops)
+    cand: FrameState | None = None
+    seen_ops: set[Op] = set(header_ops)
+    succs = header.successors()
+    for succ in succs:
+        if len(succ.preds) != 1 or succ.phis:
+            continue
+        cur: Block | None = succ
+        visited: set[Block] = {header}
+        local_ops: set[Op] = set()
+        found: FrameState | None = None
+        while cur is not None and cur not in visited:
+            visited.add(cur)
+            aborted = False
+            for op in cur.ops:
+                if op.state is not None:
+                    found = op.state
+                    break
+                if not isinstance(op, _PURE_SUCC_SCAN_OPS):
+                    aborted = True
+                    break
+                local_ops.add(op)
+            if found is not None or aborted:
+                break
+            tstate = getattr(cur.term, 'state', None)
+            if tstate is not None:
+                found = tstate
+                break
+            if isinstance(cur.term, Jump) and len(cur.term.target.preds) == 1 and not cur.term.target.phis:
+                cur = cur.term.target
+                continue
+            break
+
+        if found is not None and found.callee is None and not found.drops:
+            cand = found
+            seen_ops = header_ops | local_ops
+            break
+
+    if cand is None:
+        return None
+    if any(v in seen_ops for _, v in cand.pending) or any(v in seen_ops for _, v in cand.live):
+        return None
+
+    # Cross-check sibling exclusive successors so no pending local materialized only on an exit arm can be missed.
+    pend_idxs = {idx for idx, _ in cand.pending}
+    for other in succs:
+        if len(other.preds) != 1 or other.phis:
+            continue
+        mutated: set[int] = set()
+        for op in other.ops:
+            if isinstance(op, MaterializeLocal):
+                if op.index not in mutated and op.index not in pend_idxs:
+                    return None
+                mutated.add(op.index)
+                continue
+            if isinstance(op, (StoreLocal, SwapLocal)):
+                mutated.add(op.index)
+                continue
+            if op.state is not None:
+                if not mutated and op.state.callee is None:
+                    if {idx for idx, _ in op.state.pending} != pend_idxs:
+                        return None
+                break
+            if not isinstance(op, _PURE_SUCC_SCAN_OPS):
+                break
+
+    return graph.arena.alloc(FrameState, first_instr, (), cand.pending, cand.live, (), None)
+
+
 def _entry_state(graph: Graph, header: Block) -> FrameState | None:
     """The frame on arriving at the header's first state-bearing instruction (preceded only by pure loads)."""
 
@@ -481,7 +588,9 @@ def _entry_state(graph: Graph, header: Block) -> FrameState | None:
 
     if state is None:
         state = getattr(header.term, 'state', None)
-    if state is None or state.drops or state.callee is not None:
+    if state is None:
+        return _synth_pure_header_state(graph, header, block.instrs[0])
+    if state.drops or state.callee is not None:
         return None
     target = state.instr.offset
     for instr in block.instrs:
@@ -2419,6 +2528,182 @@ def _bound_locals_at(
     return bound
 
 
+_MAX_ARRAY_LOCK_SLOTS = 8
+_ARRAY_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
+    ByteArrayExtend,
+    Compare,
+    Contains,
+    CallC,
+    ListExtend,
+    *_ARRAY_MUT_OPS,
+)
+_SAFE_LOCKED_ARRAY_USERS: tuple[type[Op], ...] = (
+    ArrayIntItem,
+    StoreArrayInt,
+    ArrayDoubleItem,
+    StoreArrayDouble,
+    Length,
+    GuardType,
+    GuardNonNull,
+    IsSame,
+    IsNone,
+    ArrayBuf,
+    ArrayLen,
+)
+
+
+def _attach_array_locks(graph: Graph) -> bool:
+    """
+    Assign loop-scoped inline `ob_mutex` lock slots to hoisted `ArrayBuf` ops in strictly non-clobbering loops
+    (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`). On single-threaded runs
+    (`paal_st_head == interp->threads.head`), `ArrayBuf` takes the zero-lock path and leaves `lock_slot == 0`; when
+    multi-threaded (or while `paal-jit` workers are active), `ArrayBuf` acquires `arr->ob_mutex` once in the loop
+    preheader via non-blocking `casb` instead of falling back to out-of-line `paal_array_get_int`/`set_int` per item.
+    """
+
+    if graph.observed or not _ARR.valid:
+        return False
+
+    order = graph.reachable()
+    if not any(isinstance(op, ArrayBuf) and op.lock_slot < 0 for b in order for op in b.ops):
+        return False
+
+    idom = dominators(order)
+    index = {b: i for i, b in enumerate(order)}
+    loops = _natural_loops(order, idom)
+    if not loops:
+        return False
+
+    next_slot = max(
+        (op.lock_slot for b in order for op in b.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
+        default=-1,
+    ) + 1
+    if next_slot >= _MAX_ARRAY_LOCK_SLOTS:
+        return False
+
+    # Collect all operand uses per Value (block, op_or_None_for_phi_or_term) once.
+    uses_by_val: dict[Value, list[tuple[Block, Op | None]]] = {}
+    for b in order:
+        for phi in b.phis:
+            for inc in phi.incoming:
+                uses_by_val.setdefault(inc, []).append((b, None))
+        for op in b.ops:
+            for a in op.args:
+                uses_by_val.setdefault(a, []).append((b, op))
+        if b.term is not None:
+            for a in b.term.operands():
+                uses_by_val.setdefault(a, []).append((b, None))
+
+    changed = False
+    for header, body in sorted(loops.items(), key=lambda kv: -len(kv[1])):
+        if next_slot >= _MAX_ARRAY_LOCK_SLOTS:
+            break
+        outside = [p for p in header.preds if p in index and p not in body]
+        if len(outside) != 1:
+            continue
+        pre = outside[0]
+        if not isinstance(pre.term, Jump) or not all(_dominates(idom, header, b) for b in body):
+            continue
+        nc_ok, back_edges = _is_non_clobbering_loop(body)
+        if not nc_ok:
+            continue
+        if any(isinstance(op, _ARRAY_LOCK_UNSAFE_OPS) for b in body for op in b.ops):
+            continue
+        # Do not hold a loop-scoped array lock across a loop that also has non-hoisted array accesses: on
+        # multi-threaded runs (or while paal-jit workers are active), a non-hoisted array item op misses the
+        # uncontended fast path and its `_emit_array_slow_guard` deopts whenever any array lock slot is held.
+        if any(
+            (isinstance(op, (ArrayIntItem, ArrayDoubleItem)) and len(op.args) < 4)
+            or (isinstance(op, (StoreArrayInt, StoreArrayDouble)) and len(op.args) < 5)
+            or isinstance(op, ArrayBuf)
+            for b in body
+            for op in b.ops
+        ):
+            continue
+
+        locked: list[tuple[Value, int]] = []
+        for op in pre.ops:
+            if not (isinstance(op, ArrayBuf) and op.lock_slot < 0):
+                continue
+            if next_slot >= _MAX_ARRAY_LOCK_SLOTS:
+                break
+            arr = op.args[0]
+            # Every use of `abuf` (and its paired `ArrayLen` in `pre`) outside `pre` must stay inside `body`.
+            abuf_ok = True
+            for ub, uop in uses_by_val.get(op, ()):
+                if ub is pre and isinstance(uop, ArrayLen):
+                    for lb, _ in uses_by_val.get(uop, ()):
+                        if lb is not pre and lb not in body:
+                            abuf_ok = False
+                            break
+                    if not abuf_ok:
+                        break
+                elif ub not in body:
+                    abuf_ok = False
+                    break
+            if not abuf_ok:
+                continue
+
+            # Every use of `arr` inside `body` must be a safe non-locking array op (never escaping or calling C).
+            arr_ok = True
+            for ub, uop in uses_by_val.get(arr, ()):
+                if ub in body and not isinstance(uop, _SAFE_LOCKED_ARRAY_USERS):
+                    arr_ok = False
+                    break
+            if not arr_ok:
+                continue
+
+            slot = next_slot
+            next_slot += 1
+            op.lock_slot = slot
+            locked.append((arr, slot))
+
+        if not locked:
+            continue
+
+        for be in back_edges:
+            be.deopt_on_pending = True
+
+        exit_targets: list[Block] = []
+        seen_exits: set[Block] = set()
+        for b in sorted(body, key=lambda blk: index[blk]):
+            for s in b.successors():
+                if s not in body and s in index and s not in seen_exits:
+                    seen_exits.add(s)
+                    exit_targets.append(s)
+            for bop in b.ops:
+                if isinstance(bop, (LoadField, DeleteField, DictItem)) and bop.landing is not None:
+                    le = bop.landing.entry
+                    if le not in body and le in index and le not in seen_exits:
+                        seen_exits.add(le)
+                        exit_targets.append(le)
+
+        for tgt in exit_targets:
+            unlocks = [
+                ta.cast(Op, graph.add(graph.arena.alloc(ArrayUnlock, slot=slot)))
+                for _, slot in reversed(locked)
+            ]
+            tgt.ops[0:0] = unlocks
+
+        locked_arrs = {arr for arr, _ in locked}
+        for b in sorted(body, key=lambda blk: index[blk]):
+            if isinstance(b.term, Return):
+                ins_at = len(b.ops)
+                for idx_op, bop in enumerate(b.ops):
+                    if isinstance(bop, (Close, Release)) and any(a in locked_arrs for a in bop.args):
+                        ins_at = idx_op
+                        break
+                unlocks = [
+                    ta.cast(Op, graph.add(graph.arena.alloc(ArrayUnlock, slot=slot)))
+                    for _, slot in reversed(locked)
+                ]
+                b.ops[ins_at:ins_at] = unlocks
+
+        changed = True
+
+    return changed
+
+
 class HoistInvariants(Pass):
     @property
     def name(self) -> str:
@@ -2441,6 +2726,8 @@ class HoistInvariants(Pass):
                 break
 
         if _cache_loop_scalar_fields(graph):
+            changed = True
+        if _attach_array_locks(graph):
             changed = True
         return changed
 

@@ -42,13 +42,15 @@ from .types import RTMP
 from .types import UINS
 from .types import UJMP
 from .types import UPHI
+from .types import USE_BID_MASK
+from .types import USE_TY_SHIFT
 from .types import Blk
 from .types import Con
 from .types import Fn
 from .types import Ins
+from .types import Phi
 from .types import R
 from .types import Ref
-from .types import Use
 from .types import kbase
 from .types import kwide
 from .types import ref_type
@@ -147,9 +149,10 @@ class _Gvn:
         if first is None or tmp.nuse < 32:
             return range(tmp.nuse)
         index = self._use_indices.get(t)
+        uoff = tmp.use_off
+        use_tag = fn.use_tag
         if index is None or tmp.nuse < index.nuse or tmp.nuse >= 2 * index.nuse:
-            uses = nn(tmp.use)
-            ordered = sorted((first[uses[n].bid], n) for n in range(tmp.nuse))
+            ordered = sorted((first[use_tag[uoff + n] & USE_BID_MASK], n) for n in range(tmp.nuse))
             index = self._use_indices[t] = _UseIndex(
                 tmp.nuse, [p for p, _ in ordered], [n for _, n in ordered])
 
@@ -161,9 +164,8 @@ class _Gvn:
             return range(tmp.nuse)
         out = sorted(index.indices[lo:hi])
         if index.nuse < tmp.nuse:
-            uses = nn(tmp.use)
             start, end = first[b.id], self._last[b.id]
-            out.extend(n for n in range(index.nuse, tmp.nuse) if start <= first[uses[n].bid] <= end)
+            out.extend(n for n in range(index.nuse, tmp.nuse) if start <= first[use_tag[uoff + n] & USE_BID_MASK] <= end)
 
         return out
 
@@ -208,43 +210,50 @@ class _Gvn:
 
         return False, 0
 
-    def _replaceuse(self, fn: Fn, u: Use, r1: Ref, r2: Ref) -> None:
+    def _replaceuse(self, fn: Fn, utag: int, uobj: Ins | Phi | None, r1: Ref, r2: Ref) -> None:
         t2 = None
         if ref_type(r2) == RTMP and ref_val(r2) != 0:
             t2 = fn.tmp[ref_val(r2)]
-        b = fn.rpo[u.bid]
-        if u.type == UPHI:
-            p = nn(u.u_phi)
+        b = fn.rpo[utag & USE_BID_MASK]
+        utype = utag >> USE_TY_SHIFT
+        if utype == UPHI:
+            p = ta.cast(Phi, nn(uobj))
             for n in range(p.narg):
                 if req(p.arg[n], r1):
                     p.arg[n] = r2
 
             if t2 is not None:
-                add_use(t2, UPHI, b, phi=p)
+                add_use(fn, t2, UPHI, b, phi=p)
 
-        elif u.type == UINS:
-            i = nn(u.u_ins)
+        elif utype == UINS:
+            i = ta.cast(Ins, nn(uobj))
             if i.arg0 == r1:
                 i.arg0 = r2
             if i.arg1 == r1:
                 i.arg1 = r2
             if t2 is not None:
-                add_use(t2, UINS, b, ins=i)
+                add_use(fn, t2, UINS, b, ins=i)
 
-        elif u.type == UJMP:
+        elif utype == UJMP:
             if req(b.jmp.arg, r1):
                 b.jmp.arg = r2
             if t2 is not None:
-                add_use(t2, UJMP, b)
+                add_use(fn, t2, UJMP, b)
 
         else:
             die('unreachable')
 
     def _replaceuses(self, fn: Fn, r1: Ref, r2: Ref) -> None:
         check(rtype(r1) == RTMP)
+        if r1 == r2:
+            return
         t1 = fn.tmp[ref_val(r1)]
+        uoff = t1.use_off
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
         for un in range(t1.nuse):
-            self._replaceuse(fn, nn(t1.use)[un], r1, r2)
+            uidx = uoff + un
+            self._replaceuse(fn, use_tag[uidx], use_obj[uidx], r1, r2)
         t1.nuse = 0
         self._use_indices.pop(ref_val(r1), None)
 
@@ -312,7 +321,7 @@ class _Gvn:
         i1.op = op
         i1.arg0 = i2.arg0
         i1.arg1 = new_con(c, fn)
-        add_use(fn.tmp[ref_val(i1.arg0)], UINS, b, ins=i1)
+        add_use(fn, fn.tmp[ref_val(i1.arg0)], UINS, b, ins=i1)
 
     def _killins(self, fn: Fn, i: Ins, r: Ref) -> None:
         self._replaceuses(fn, i.to, r)
@@ -375,9 +384,9 @@ class _Gvn:
         if i1 is not None:
             self._killins(fn, i, i1.to)
 
-    def _usecls(self, u: Use, r: Ref, cls: int) -> int:
-        if u.type == UINS:
-            i = nn(u.u_ins)
+    def _usecls(self, utype: int, uobj: Ins | Phi | None, r: Ref, cls: int) -> int:
+        if utype == UINS:
+            i = ta.cast(Ins, nn(uobj))
             k = KX  # widest use
             if req(i.arg0, r):
                 k = argcls(i, 0)
@@ -385,13 +394,13 @@ class _Gvn:
                 k = argcls(i, 1)
             return cls if k == KX else k
 
-        if u.type == UPHI:
-            p = nn(u.u_phi)
+        if utype == UPHI:
+            p = ta.cast(Phi, nn(uobj))
             if req(p.to, R):
                 return cls  # eliminated
             return p.cls
 
-        if u.type == UJMP:
+        if utype == UJMP:
             return KW
         return die('unreachable')
 
@@ -399,19 +408,24 @@ class _Gvn:
         if s0.npred != 1 or rtype(r) != RTMP:
             return
         t = fn.tmp[ref_val(r)]
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
+        uoff = t.use_off
         if t.nuse == 1:
-            u = nn(t.use)[0]
-            if u.type == UJMP and fn.rpo[u.bid] is bif:
+            utag0 = use_tag[uoff]
+            if (utag0 >> USE_TY_SHIFT) == UJMP and fn.rpo[utag0 & USE_BID_MASK] is bif:
                 if cls == KW:
                     check(bif.jmp.type == J.jnz)
                 return  # _branchdom excludes the branch itself
 
         for un in self._dominated_uses(fn, ref_val(r), s0):
-            u = nn(t.use)[un]
-            b = fn.rpo[u.bid]
+            uidx = uoff + un
+            utag = use_tag[uidx]
+            uobj = use_obj[uidx]
+            b = fn.rpo[utag & USE_BID_MASK]
             # we may compare an l temp with a w comparison; so check that the use does not involve high bits
-            if self._usecls(u, r, cls) == cls and self._branchdom(fn, bif, s0, snon0, b):
-                self._replaceuse(fn, u, r, CON_Z)
+            if self._usecls(utag >> USE_TY_SHIFT, uobj, r, cls) == cls and self._branchdom(fn, bif, s0, snon0, b):
+                self._replaceuse(fn, utag, uobj, r, CON_Z)
 
     def _dedupjmp(self, fn: Fn, b: Blk) -> None:
         if b.jmp.type != J.jnz:

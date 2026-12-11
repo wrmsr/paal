@@ -58,6 +58,7 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Yield
+from ..ir.ops import ArrayBuf
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
@@ -173,6 +174,7 @@ from .sitewords import SiteWords
 _EMPTY_DEPS: DepSet = DepSet()
 
 _OBJ = object_layout()
+_OB_MUTEX_OFF = _rt.get_ll_layout()['ob_mutex_offset']
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
@@ -320,6 +322,7 @@ class Lowerer(Emitter):
             arch: str | None = None,
             frameless: bool = False,
             coro_start: Block | None = None,
+            unboxed_sig: int = 0,
             fast: bool = False,
             miss_store: ProfileStore | None = None,
             callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None,
@@ -362,7 +365,10 @@ class Lowerer(Emitter):
         self._header = header
         self._frame = self._b.frame
         self._tstate = self._b.tstate
-        self._fl: FramelessHelper | None = FramelessHelper(self, coro_start=coro_start) if frameless else None
+        self._fl: FramelessHelper | None = (
+            FramelessHelper(self, coro_start=coro_start, unboxed_sig=unboxed_sig) if frameless else None
+        )
+        self._next_off: dict[int, int] | None = None
         coro_order = reachable_from(coro_start) if coro_start is not None else None
         self._coro_rset: set[Block] | None = set(coro_order) if coro_order is not None else None
         self._coro_phi_owner: dict[Phi, Block] = (
@@ -374,6 +380,8 @@ class Lowerer(Emitter):
         self._entry_ivers: Temp | None = None
         # a word where the runtime leaves what a SEND came back with (lower(), where the graph has one)
         self._send_home: Temp | None = None
+        self._array_lock_buf: Temp | None = None
+        self._array_lock_count: int = 0
 
         # the pair of globals and builtins dicts the code is compiled for, by address, where there is one
         # (docs/55): checked against the frame's at entry
@@ -746,6 +754,17 @@ class Lowerer(Emitter):
     def has_helper(self, name: str) -> bool:
         return name in self._h
 
+    def can_resolve_helper(self, name: str) -> bool:
+        if name in self._h:
+            return True
+        if type(self._h) is dict:
+            return False
+        try:
+            _ = self._h[name]
+            return True
+        except (KeyError, AttributeError):
+            return False
+
     def fn(self, addr: int) -> Temp:
         return self._b.copy(addr)
 
@@ -831,6 +850,9 @@ class Lowerer(Emitter):
     def box(self, raw: MirValue, rep: Rep) -> MirValue:
         return self._box(raw, rep)
 
+    def box_int_sr(self, raw: MirValue) -> MirValue:
+        return self._box_int_sr(raw)
+
     def materialize_virtual(
             self,
             v: VirtualTuple | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
@@ -881,6 +903,56 @@ class Lowerer(Emitter):
     def has_held_from(self, depth: int) -> bool:
         return any(s >= self._nlp + depth for s in self._held)
 
+    def emit_leave_after_call(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            n_in: int,
+            res_obj: MirValue,
+    ) -> None:
+        b = self._b
+        base = len(state.stack) - n_in
+        if self._next_off is None:
+            ins = self._graph.decoded.instrs
+            self._next_off = {ins[i].offset: ins[i + 1].offset for i in range(len(ins) - 1)}
+        next_off = self._next_off[instr.offset]
+        self.emit_unlock_all_array_locks()
+        self.materialize_viter_slots(state, limit=base)
+        seen: set[int] = set()
+        for _, v in state.pending:
+            if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen:
+                seen.add(id(v))
+                for k, a in enumerate(v.args[1:]):
+                    if v.owned_mask & (1 << k):
+                        b.sr_xclose(self._val(a))
+        for entry in state.stack[:base]:
+            v = entry.value
+            if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen:
+                seen.add(id(v))
+                for k, a in enumerate(v.args[1:]):
+                    if v.owned_mask & (1 << k):
+                        b.sr_xclose(self._val(a))
+        for entry in state.stack[base:]:
+            v = entry.value
+            if isinstance(v, VirtualBoundMethod):
+                b.sr_xclose(self._val(v.args[0]))
+                if v.obj_owned:
+                    b.sr_xclose(self._val(v.args[1]))
+            elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
+                for k, a in enumerate(v.args[1:]):
+                    if v.owned_mask & (1 << k):
+                        b.sr_xclose(self._val(a))
+            elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
+                    v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord),
+            ):
+                b.sr_xclose(self._val(v))
+        for v in state.drops:
+            b.sr_xclose(self._val(v))
+        b.store(b.sr_steal(res_obj), self.stack_slot(base), ty=Ty.L)
+        self._set_sp(base + 1)
+        b.set_instr_ptr(next_off)
+        b.ret(DEOPT_SENTINEL)
+
     @property
     def direct_entries(self) -> bool:
         return self._direct_entries
@@ -908,6 +980,68 @@ class Lowerer(Emitter):
     @property
     def scratch(self) -> Temp:
         return check.not_none(self._scratch)
+
+    @property
+    def array_lock_count(self) -> int:
+        return self._array_lock_count
+
+    def array_lock_slot(self, slot: int) -> MirValue:
+        buf = check.not_none(self._array_lock_buf)
+        return buf if slot == 0 else self._b.add(buf, 8 * slot)
+
+    def emit_unlock_array_slot(self, slot: int) -> None:
+        if slot < 0 or slot >= self._array_lock_count:
+            return
+        b = self._b
+        ls = self.array_lock_slot(slot)
+        p = b.load(ls, ty=Ty.L)
+        do_u, done_u = self._cont(cold=True), self._cont()
+        b.jnz_nonnull(p, do_u, done_u)
+        b.block(do_u, cold=True)
+        b.store(0, ls, ty=Ty.L)
+        maddr = b.add(p, _OB_MUTEX_OFF)
+        slow_u = self._cont(cold=True)
+        b.jnz(b.casb(maddr, 1, 0), done_u, slow_u)
+        b.block(slow_u, cold=True)
+        b.call(self.helper('PyMutex_Unlock'), [(Ty.L, maddr)], ty=None)
+        b.jmp(done_u)
+        b.block(done_u)
+
+    def emit_unlock_all_array_locks(self, *, hot: bool = False) -> None:
+        n = self._array_lock_count
+        if n <= 0:
+            return
+        b = self._b
+        if self.can_resolve_helper('ll_unlock_array_slots'):
+            buf = check.not_none(self._array_lock_buf)
+            if hot:
+                do_u, done_u = self._cont(cold=True), self._cont()
+                b.jnz_nonnull(self.emit_has_any_array_lock(), do_u, done_u)
+                b.block(do_u, cold=True)
+                b.call(self.helper('ll_unlock_array_slots'), [(Ty.L, buf), (Ty.L, MirConst(n))], ty=None)
+                b.jmp(done_u)
+                b.block(done_u)
+            else:
+                b.call(self.helper('ll_unlock_array_slots'), [(Ty.L, buf), (Ty.L, MirConst(n))], ty=None)
+            return
+
+        for slot in range(n - 1, -1, -1):
+            self.emit_unlock_array_slot(slot)
+
+    def emit_has_any_array_lock(self) -> MirValue:
+        b = self._b
+        if self._array_lock_count <= 0:
+            return MirConst(0)
+        acc: MirValue = b.load(self.array_lock_slot(0), ty=Ty.L)
+        for slot in range(1, self._array_lock_count):
+            acc = b.or_(acc, b.load(self.array_lock_slot(slot), ty=Ty.L))
+        return acc
+
+    def emit_leave_or_resume(self, state: FrameState) -> None:
+        if self._fl is not None:
+            self._fl.emit_resume_exit(state)
+        else:
+            self._b.jmp(self._leave(state))
 
     def call_out(self, instr: DecodedInstr, state: FrameState, *, take: int = 0, pop: int = 0) -> None:
         if state.callee is None:
@@ -1267,6 +1401,7 @@ class Lowerer(Emitter):
         h = pad.handler
         b.heading('hir (handler)', here=False)
         b.block(pad.label, cold=True)
+        self.emit_unlock_all_array_locks()
         if pad.traceback:
             self._traceback_here()
         exc = check.not_none(b.call(
@@ -1987,6 +2122,7 @@ class Lowerer(Emitter):
 
         self._b.heading('hir (leave)', here=False)
         self._b.block(body_label, cold=True)
+        self.emit_unlock_all_array_locks()
         # the objects first: each may be a call, made while the frame still shows what it showed
         self._virt_cache = {}
         try:
@@ -2393,11 +2529,20 @@ class Lowerer(Emitter):
 
             self.leaves += 1
 
+        if self._fl is not None and op in self._fl.skip_return_mats:
+            return
+
         if (rule := RULES.get(type(op))) is not None:
             out = rule(self, op)
 
         elif isinstance(op, LoadLocal):
-            out = self._fl.load_local(op.index) if self._fl is not None else b.load(self._slot(op.index), ty=Ty.L)
+            if self._fl is not None:
+                if self._fl.is_unboxed_load(op):
+                    out = self._fl.arg_params[op.index]
+                else:
+                    out = self._fl.load_local(op.index)
+            else:
+                out = b.load(self._slot(op.index), ty=Ty.L)
 
         elif isinstance(op, LoadStack):
             out = b.load(self._slot(self._nlp + op.depth), ty=Ty.L)
@@ -2437,7 +2582,10 @@ class Lowerer(Emitter):
             self._release(op, leave=forced)
 
         elif isinstance(op, UnboxInt):
-            out = self._unbox_int(op)
+            if self._fl is not None and self._fl.is_unboxed_load(op.args[0]):
+                out = self._fl.arg_params[op.args[0].index]
+            else:
+                out = self._unbox_int(op)
 
         elif isinstance(op, MaterializeLocal):
             out = self._materialize(
@@ -2568,6 +2716,9 @@ class Lowerer(Emitter):
             out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
 
         elif isinstance(op, GuardType):
+            if self._fl is not None and op.cls is int and self._fl.is_unboxed_load(op.args[0]):
+                return
+
             if (
                     isinstance(op.args[0], Const) and
                     type(op.args[0].obj) is op.cls and
@@ -2962,6 +3113,7 @@ class Lowerer(Emitter):
             breaker = b.load(b.add(self._tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
             b.jnz(b.cmp('cnel', breaker, check.not_none(self._entry_ivers), ty=Ty.W), left, back)
             b.block(left, cold=True)
+            self.emit_unlock_all_array_locks()
             self.materialize_viter_slots(state)
             top_depth = len(state.stack) - 1
             top_slot = self._slot(self._nlp + top_depth)
@@ -3231,6 +3383,7 @@ class Lowerer(Emitter):
             b.set_instr_ptr(op.at.offset)
             b.sr_xclose(ref)
             if leave:
+                self.emit_unlock_all_array_locks()
                 for other in op.args[1:]:
                     b.sr_xclose(self._val(other))
                 b.set_instr_ptr(state.instr.resume_offset)
@@ -3268,6 +3421,7 @@ class Lowerer(Emitter):
             frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, left, cont)
             b.block(left, cold=True)
+            self.emit_unlock_all_array_locks()
             self.materialize_viter_slots(state)
             for other in op.args[1:]:
                 b.sr_xclose(self._val(other))
@@ -3286,6 +3440,7 @@ class Lowerer(Emitter):
 
             self.sides += 1
             b.block(slow, cold=True)
+            self.emit_unlock_all_array_locks()
             objects = self._flush(state)
             for depth, entry in enumerate(state.stack):
                 slot = self._nlp + depth
@@ -3348,6 +3503,7 @@ class Lowerer(Emitter):
             b.jnz_nonnull(frame_obj, left, back)
 
         b.block(left, cold=True)
+        self.emit_unlock_all_array_locks()
         self.materialize_viter_slots(state)
         self._close_owned_vrs(state)
         for other in op.args[1:]:
@@ -3384,7 +3540,25 @@ class Lowerer(Emitter):
     def _return(self, term: Return) -> None:
         b = self._b
         v = term.value
+        self.emit_unlock_all_array_locks(hot=True)
         self._set_sp(0)  # (the frame is torn down as deep as it says it is)
+        if self._fl is not None and self._fl.unboxed_ret_int:
+            if v.rep is Rep.INT:
+                ub_ret: MirValue = self._val(v)
+            elif isinstance(v, Const) and type(v.obj) is int:
+                ub_ret = MirConst(v.obj)
+            elif isinstance(v, BoxInt):
+                ub_ret = self._val(v.args[0])
+                if v not in self._fl.skip_return_mats and term.owned:
+                    b.sr_xclose(self._val(v))
+            elif isinstance(v, MaterializeLocal):
+                ub_ret = self._val(v.args[0])
+            else:
+                raise TypeError(f'unexpected unboxed_ret_int return value: {v!r}')
+            self._fl.emit_epilogue_cleanup()
+            b.ret(ub_ret)
+            return
+
         if v.rep is Rep.INT:
             raw = self._val(v)
             if isinstance(raw, MirConst) and _SMALL_INT_LO <= raw.value < _SMALL_INT_HI:
@@ -3665,6 +3839,14 @@ class Lowerer(Emitter):
         if any(isinstance(blk.term, Send) for blk in order):
             self._send_home = b.alloc8(8)
 
+        max_alock = max(
+            (op.lock_slot for blk in order for op in blk.ops if isinstance(op, ArrayBuf) and op.lock_slot >= 0),
+            default=-1,
+        )
+        if max_alock >= 0 and self.can_resolve_helper('PyMutex_Unlock'):
+            self._array_lock_count = max_alock + 1
+            self._array_lock_buf = b.alloc8(8 * self._array_lock_count)
+
         for block in order:
             for phi in block.phis:
                 self._homes[phi] = b.alloc8(8)
@@ -3807,6 +3989,9 @@ class Lowerer(Emitter):
 
                 b.block(deps_ok)
 
+        for slot in range(self._array_lock_count):
+            b.store(0, self.array_lock_slot(slot), ty=Ty.L)
+
         entry_blk = (
             self._fl.coro_start
             if self._fl is not None and self._fl.coro_start is not None
@@ -3882,9 +4067,11 @@ class Lowerer(Emitter):
         else:
             b.heading('hir (error exit)', here=False)
             b.block(ERROR_LABEL, cold=True)
+            self.emit_unlock_all_array_locks()
             self._traceback_here()
             b.jmp(ERROR_RAW_LABEL)
             b.block(ERROR_RAW_LABEL, cold=True)
+            self.emit_unlock_all_array_locks()
             b.ret(0)
 
         return b.fn
@@ -3914,3 +4101,5 @@ class Lowerer(Emitter):
         self._vrange_rem.clear()
         self._vrange_step.clear()
         self._subtype_tables.clear()
+        self._array_lock_buf = None
+        self._array_lock_count = 0

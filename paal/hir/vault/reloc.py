@@ -164,8 +164,13 @@ from ..lowering.entries import has_direct_entry
 from ..lowering.entries import layout as entry_layout
 from ..lowering.entries import stubs as entry_stubs
 from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
+from ..lowering.frameless import UNBOXED_INT_DEOPT
+from ..lowering.frameless import UNBOXED_INT_OK_MIN
+from ..lowering.frameless import UNBOXED_INT_RESUME
+from ..lowering.frameless import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
 from ..lowering.frameless import can_frameless_coro
+from ..lowering.frameless import compute_unboxed_sig
 from ..lowering.mirlowering import Lowerer
 from ..profiling.kinds.operand_types import OperandTypes
 from ..profiling.kinds.receivers import Receivers
@@ -437,6 +442,9 @@ def _known_process_independent_imms() -> frozenset[int]:
         1 << 63,
         *(1 << 63 | k for k in range(1, 16)),
         -(1 << 63),
+        UNBOXED_INT_DEOPT,
+        UNBOXED_INT_RESUME,
+        UNBOXED_INT_OK_MIN,
         limit,
         limit - 1,
         2 * limit - 1,
@@ -3048,6 +3056,144 @@ def compile_relocatable(
                         fl_mir.dispose()
                     fl_ir.dispose()
 
+        # Optional tertiary typed unboxed-int frameless entry (mirrors `paal/hir/runtime/compiling.py`).
+        unboxed_part: FramelessPart | None = None
+        unboxed_sig: int = 0
+        if (
+                frameless_part is not None and
+                fl_coro_start is None and
+                len(text_bytes) <= UNBOXED_MAX_MACHINE_BYTES
+        ):
+            cand_ub_sig = compute_unboxed_sig(graph, code)
+            if cand_ub_sig != 0:
+                ub_analysis = _Analysis(
+                    sym=analysis.sym,
+                    addr_map=dict(base_addr_map),
+                    validations=analysis.validations,
+                    records=analysis.records,
+                    record_by_op=analysis.record_by_op,
+                    op_version_slots=analysis.op_version_slots,
+                    op_extra_imms=analysis.op_extra_imms,
+                    pin_refs=analysis.pin_refs,
+                    watch_dicts_refs=analysis.watch_dicts_refs,
+                    obj_by_id=analysis.obj_by_id,
+                )
+                ub_lowerer = RelocatingLowerer(
+                    graph,
+                    code,
+                    helpers=helpers,
+                    name=sym_name(code, made.tier.kind) + '_ub',
+                    notes=None,
+                    header=None,
+                    site_plans=made.site_plans,
+                    force_leave=None,
+                    force_side=None,
+                    direct_entries=direct_entries,
+                    use_deps=use_deps and made.use_deps and target is None,
+                    arch=arch,
+                    frameless=True,
+                    unboxed_sig=cand_ub_sig,
+                    analysis=ub_analysis,
+                )
+                try:
+                    ub_ir: MirFunction | None = ub_lowerer.lower()
+                    ub_sw = tuple(ub_lowerer.site_word_specs)
+                    ub_st = tuple(ub_lowerer.subtype_table_specs)
+                    ub_bc = tuple(ub_lowerer._body_cell_specs)  # noqa: SLF001
+                    ub_dg = tuple(ub_lowerer._watched_globals_specs)  # noqa: SLF001
+                    ub_dt = tuple(ub_lowerer._watched_types_specs)  # noqa: SLF001
+                    ub_df = tuple(ub_lowerer._watched_funcs_specs)  # noqa: SLF001
+                    if ub_lowerer.deps.has_deps:
+                        ub_lowerer.deps.release()
+                    ub_lowerer.body_cells = None
+                except (UnsupportedError, UncacheableError):
+                    ub_ir = None
+                    ub_sw = ()
+                    ub_st = ()
+                    ub_bc = ()
+                    ub_dg = ()
+                    ub_dt = ()
+                    ub_df = ()
+                finally:
+                    ub_lowerer.dispose()
+
+                if ub_ir is not None:
+                    ub_mir: MirFunction | None = None
+                    ub_rw: MirFunction | None = None
+                    try:
+                        ub_imm = ub_ir.meta.get('immortal')
+                        if ub_imm:
+                            drop_ub_imm: set[int] = set()
+                            for imm_addr in list(ub_imm):
+                                imm_obj = analysis.obj_by_id.get(imm_addr)
+                                if imm_obj is None:
+                                    continue
+                                imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
+                                if (
+                                        isinstance(imm_ref, PrimitiveRef) and
+                                        not (
+                                            imm_ref.kind == 'int' and
+                                            -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
+                                        )
+                                ):
+                                    drop_ub_imm.add(imm_addr)
+                                    continue
+                                chk = ImmortalCheck(imm_ref)
+                                if chk not in analysis.validations:
+                                    analysis.validations.append(chk)
+                            if drop_ub_imm:
+                                ub_ir.meta['immortal'] = set(ub_imm) - drop_ub_imm
+
+                        ub_mir = legalize(
+                            ub_ir, helpers, inline_refcounts=inline_refcounts_for(ub_ir, made.tier.speculates),
+                        )
+                        for hname, haddr in helpers.items():
+                            if haddr:
+                                ub_analysis.addr_map.setdefault(haddr, HelperSlot(hname))
+
+                        ll_comp3 = sys.modules.get('paal.llpy.compiler')
+                        if ll_comp3 is not None:
+                            for cname, caddr in list(getattr(ll_comp3, '_RESOLVED_C_SYMS', {}).items()):
+                                ub_analysis.addr_map.setdefault(caddr, HelperSlot(cname))
+                            for bits, fobj in list(getattr(ll_comp3, '_PINNED_FLOATS', {}).items()):
+                                ub_analysis.addr_map.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
+                            for text, cbuf in list(getattr(ll_comp3, '_PINNED_CSTRS', {}).items()):
+                                cstr_addr = (
+                                    id(cbuf) + _LL['bytes_sval_offset']
+                                    if isinstance(cbuf, bytes)
+                                    else ctypes.addressof(cbuf)
+                                )
+                                ub_analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
+
+                        ub_rw, ub_slots = _rewrite_mir_with_patch_table(
+                            ub_mir, ub_analysis.addr_map, ub_analysis.op_extra_imms,
+                        )
+                        ub_text, ub_pt_off, ub_relocs = _assemble_relocatable(
+                            ub_rw, len(ub_slots), arch, worker=reloc_worker,
+                        )
+                        unboxed_part = FramelessPart(
+                            text_bytes=ub_text,
+                            pt_offset=ub_pt_off,
+                            patch_slots=ub_slots,
+                            arm64_relocs=ub_relocs,
+                            site_words=ub_sw,
+                            body_cells=ub_bc,
+                            dep_globals=ub_dg,
+                            dep_types=ub_dt,
+                            dep_funcs=ub_df,
+                            subtype_tables=ub_st,
+                        )
+                        unboxed_sig = cand_ub_sig
+                    except (UncacheableError, QbeDieError):
+                        unboxed_part = None
+                        unboxed_sig = 0
+                    finally:
+                        if ub_rw is not None and ub_rw is not ub_mir:
+                            ub_rw.dispose()
+                        if ub_mir is not None:
+                            ub_mir.dispose()
+                        ub_ir.dispose()
+
         # Compute exact HirEngine metadata fields (mirrors `paal/hir/runtime/compiling.py:compile_code`).
         frame_guards: set[int] = set()
         site_leaves: set[int] = set()
@@ -3165,6 +3311,8 @@ def compile_relocatable(
             watch_dicts_refs=analysis.watch_dicts_refs,
             frameless=frameless_part,
             subtype_tables=subtype_table_specs,
+            unboxed=unboxed_part,
+            unboxed_sig=unboxed_sig,
         )
     finally:
         # Break Graph cycles cleanly across every allocated block and phi so non-GC IR frees immediately.

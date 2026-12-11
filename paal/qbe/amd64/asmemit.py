@@ -27,10 +27,11 @@ from ...asm.errors import UnsupportedFeatureError
 from ...asm.labels import Label
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ..asmemit import AsmOut
 from ..asmemit import Encoded
 from ..asmemit import InsMemo
-from ..asmemit import con_key
 from ..asmemit import ins_memo
 from ..asmemit import remember
 from ..asmemit import symbol_name
@@ -191,6 +192,24 @@ def _compile(s: str) -> tuple[_Line, ...]:
 _GP_REGISTERS = {r: tuple(_REGISTERS[n] for n in names) for r, names in _RNAME.items()}
 _FP_REGISTERS = tuple(_REGISTERS[f'xmm{r}'] for r in range(XMM15 - XMM0 + 1))
 
+_TEMPLATES: dict[str, tuple[_Line, ...]] = {}
+
+
+def _warm_template(s: str) -> None:
+    if s not in _TEMPLATES:
+        _TEMPLATES.setdefault(s, _compile(s))
+
+
+def _get_template(s: str) -> tuple[_Line, ...]:
+    lines = _TEMPLATES.get(s)
+    if lines is not None:
+        return lines
+    built = _compile(s)
+    if is_scratch_thread():
+        defer_clean_warm(_warm_template, s)
+        return built
+    return _TEMPLATES.setdefault(s, built)
+
 
 def _reg(r: int, sz: int) -> Amd64Register:
     # (emit.py's _regtoa, to the register itself)
@@ -208,7 +227,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._asm = ta.cast(Amd64Assembler, out.assembler)
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
-        self._templates: dict[str, tuple[_Line, ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: list[Encoded] | None = None
@@ -219,7 +237,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             l = self._labels[bid] = Label()
         return l
 
-    def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
+    def _emit_ops(self, mnemonic: str, operands: tuple[ta.Any, ...]) -> None:
         lock = False
         if mnemonic.startswith('lock '):
             lock = True
@@ -239,6 +257,9 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         self._put(*enc)
         if (rec := self._rec) is not None:
             rec.append(enc)
+
+    def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
+        self._emit_ops(mnemonic, operands)
 
     #
 
@@ -352,14 +373,30 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             self._emitcopy(i.to, i.arg0, i.cls, e)
             s = s[1:]
 
-        lines = self._templates.get(s)
+        lines = _TEMPLATES.get(s)
         if lines is None:
-            lines = self._templates[s] = _compile(s)
+            lines = _get_template(s)
 
         for line in lines:
             mn = line.mnemonic
             mnemonic = mn if isinstance(mn, str) else mn[0] + _CLSTOA[i.cls] + mn[1]
-            self._emit(mnemonic, *[self._operand(sp, i, e) for sp in line.specs])
+            specs = line.specs
+            ns = len(specs)
+            if ns == 2:
+                ops: tuple[ta.Any, ...] = (self._operand(specs[0], i, e), self._operand(specs[1], i, e))
+            elif ns == 1:
+                ops = (self._operand(specs[0], i, e),)
+            elif ns == 0:
+                ops = ()
+            elif ns == 3:
+                ops = (
+                    self._operand(specs[0], i, e),
+                    self._operand(specs[1], i, e),
+                    self._operand(specs[2], i, e),
+                )
+            else:
+                ops = tuple(self._operand(sp, i, e) for sp in specs)
+            self._emit_ops(mnemonic, ops)
 
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
         if i.op == O.nop:
@@ -575,18 +612,28 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         try:
             t = ref_type(r)
             if t == RCON:
-                return con_key(e.fn.con[ref_val(r)])
+                c = e.fn.con[ref_val(r)]
+                if c.type == CBITS and type(c.bits) is int:
+                    return (c.bits << 3) | 2
+                return None
             if t == RSLOT:
-                return (RSLOT, self._slot(r, e))
+                return (self._slot(r, e) << 3) | 1
 
             if t == RMEM:
                 m = self._slotless(e.fn.mem[ref_val(r)], e)
-                where = (RMEM, ref_type(m.base), ref_val(m.base), ref_type(m.index), ref_val(m.index), m.scale)
-                if m.offset.type == CUNDEF:
-                    return where
-                if (off := con_key(m.offset)) is None:
+                mo = m.offset
+                if mo.type == CUNDEF:
+                    disp = 0
+                elif mo.type == CBITS and type(mo.bits) is int:
+                    disp = mo.bits
+                else:
                     return None
-                return (where, off)
+                mb = m.base
+                mi = m.index
+                sc = m.scale
+                if mb < 64 and mi < 64 and 0 <= sc <= 8:
+                    return (((disp << 16) | (sc << 12) | (mi << 6) | mb) << 3) | 3
+                return (RMEM, ref_type(mb), ref_val(mb), ref_type(mi), ref_val(mi), sc, disp)
 
             return (t, ref_val(r))
         except Exception:  # noqa: BLE001
@@ -632,7 +679,6 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
         # they do not decide, the float negation's reference to its mask constant, relocates, and so is not kept.
         memo: InsMemo = ins_memo(self._ctx, ('amd64', bool(self._ctx.options.get('textonly')), e.fp))
         buf = asm.buffer
-        hits: list[bytes] = []  # a block's instructions out of the memo, on their way to the assembler in one piece
 
         lbl = False
         b: Blk | None = fn.start
@@ -640,6 +686,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
             if (lbl or b.npred > 1) and any(pb.id >= b.id for pb in b.pred):
                 asm.align(16)  # (the text's `.p2align 4` ahead of a loop header's label)
             buf.bind(self._label(b))
+            run_data: bytearray | None = None
             for i in b.ins:
                 to = i.to
                 a0 = i.arg0
@@ -647,18 +694,16 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 if ((to | a0 | a1) >> 6) == 0:
                     key: ta.Hashable = (i.op << 21) | ((i.cls & 7) << 18) | (to << 12) | (a0 << 6) | a1
                 else:
-                    kt = ref_val(to) if ref_type(to) == RTMP else self._ref_key(to, e)
-                    k0 = ref_val(a0) if ref_type(a0) == RTMP else self._ref_key(a0, e)
-                    k1 = ref_val(a1) if ref_type(a1) == RTMP else self._ref_key(a1, e)
-                    key = (i.op, i.cls, kt, k0, k1)
+                    kt = to << 3 if ref_type(to) == RTMP else self._ref_key(to, e)
+                    k0 = a0 << 3 if ref_type(a0) == RTMP else self._ref_key(a0, e)
+                    k1 = a1 << 3 if ref_type(a1) == RTMP else self._ref_key(a1, e)
+                    key = ((i.op << 4) | (i.cls & 0xF), kt, k0, k1)
                 data = memo.get(key)
                 if data is not None:
-                    hits.append(data)
+                    if run_data is None:
+                        run_data = buf.ensure_run_data()
+                    run_data.extend(data)
                     continue
-
-                if hits:
-                    self._put(b''.join(hits))
-                    hits.clear()
 
                 rec: list[Encoded] = []
                 self._rec = rec
@@ -666,10 +711,7 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 if self._rec is not None:
                     remember(memo, key, rec)
                 self._rec = None
-
-            if hits:
-                self._put(b''.join(hits))
-                hits.clear()
+                run_data = None
 
             lbl = True
             jt = b.jmp.type

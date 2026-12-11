@@ -262,6 +262,7 @@ def _unless_observed(e: Emitter, step: Step, depth: int, first: DecodedInstr) ->
         b.jmp(none)
 
     b.block(taken, cold=True)
+    e.emit_unlock_all_array_locks()
     if step.state is not None:
         e.materialize_viter_slots(step.state)
     e.set_sp(depth)
@@ -1123,6 +1124,7 @@ def _back_edge(e: Emitter, op: BackEdge) -> MirValue | None:
         b.sr_close(form)
     b.jmp(cont)
     b.block(hand_over, cold=True)
+    e.emit_unlock_all_array_locks()
 
     # the frame is in order as it stands - the interpreter's, at this instruction (what was made for the stack's
     # numbers goes with it)

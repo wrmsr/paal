@@ -320,11 +320,11 @@ def test_sparse_bitset_bulk_and_hybrid_ops_fuzz() -> None:
 
     # Copy-on-write sentinel must stay empty across all operations on small (<= 63) sets.
     s0 = SparseBitIntSet([0, 31, 32, 63])
-    assert s0._keys is _EMPTY_U32 and s0._words is _EMPTY_U32  # noqa: SLF001
+    assert s0._buf is _EMPTY_U32  # noqa: SLF001
     s0c = s0.copy()
-    assert s0c._keys is _EMPTY_U32 and s0c.equal(s0)  # noqa: SLF001
+    assert s0c._buf is _EMPTY_U32 and s0c.equal(s0)  # noqa: SLF001
     s0.add(200)
-    assert len(_EMPTY_U32) == 0 and s0c._keys is _EMPTY_U32  # noqa: SLF001
+    assert len(_EMPTY_U32) == 0 and s0c._buf is _EMPTY_U32  # noqa: SLF001
     assert s0.word32(0) == (1 | (1 << 31))
     assert s0.word32(1) == (1 | (1 << 31))
     assert s0.word32(200 >> 5) == (1 << (200 & 31))

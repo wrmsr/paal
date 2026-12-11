@@ -37,6 +37,8 @@ from .types import TMP0
 from .types import UINS
 from .types import UJMP
 from .types import UNDEF
+from .types import USE_BID_MASK
+from .types import USE_TY_SHIFT
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -72,13 +74,16 @@ def promote(ctx: Context, fn: Fn) -> bool:
         k = -1
         s = -1
         ok = True
-        for un in range(t.nuse):
-            u = nn(t.use)[un]
-            if u.type != UINS:
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
+        uoff = t.use_off
+        nuse = t.nuse
+        for uidx in range(uoff, uoff + nuse):
+            if (use_tag[uidx] >> USE_TY_SHIFT) != UINS:
                 ok = False
                 break
 
-            l = nn(u.u_ins)
+            l = ta.cast(Ins, nn(use_obj[uidx]))
             if is_load(l.op) and (s == -1 or s == loadsz(l)):
                 s = loadsz(l)
                 continue
@@ -103,9 +108,8 @@ def promote(ctx: Context, fn: Fn) -> bool:
         changed = True
         nopify(i)
         t.ndef -= 1
-        for un in range(t.nuse):
-            u = nn(t.use)[un]
-            l = nn(u.u_ins)
+        for uidx in range(uoff, uoff + nuse):
+            l = ta.cast(Ins, nn(use_obj[uidx]))
             if is_store(l.op):
                 l.cls = k
                 l.op = O.copy
@@ -414,17 +418,22 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             continue
 
         nopify(i)
-        for un in range(t.nuse):
-            u = nn(t.use)[un]
-            if u.type == UJMP:
-                b = fn.rpo[u.bid]
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
+        uoff = t.use_off
+        for uidx in range(uoff, uoff + t.nuse):
+            tag = use_tag[uidx]
+            utype = tag >> USE_TY_SHIFT
+            ubid = tag & USE_BID_MASK
+            if utype == UJMP:
+                b = fn.rpo[ubid]
                 check(is_ret(b.jmp.type))
                 b.jmp.type = J.ret0
                 b.jmp.arg = R
                 continue
 
-            check(u.type == UINS)
-            i = nn(u.u_ins)
+            check(utype == UINS)
+            i = ta.cast(Ins, nn(use_obj[uidx]))
             if not req(i.to, R):
                 check(rtype(i.to) == RTMP)
                 stk.append(ref_val(i.to))
@@ -435,7 +444,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
 
             else:
                 if i.op == O.blit0:
-                    nopify(fn.rpo[u.bid].ins[i.iid + 1])
+                    nopify(fn.rpo[ubid].ins[i.iid + 1])
                 nopify(i)
 
     # fuse slots by decreasing size
@@ -489,15 +498,19 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             nopify(nn(ts.def_))
             ts.def_ = t.def_
 
-        for un in range(t.nuse):
-            u = nn(t.use)[un]
-            if u.type == UJMP:
-                b = fn.rpo[u.bid]
+        use_tag = fn.use_tag
+        use_obj = fn.use_obj
+        uoff = t.use_off
+        for uidx in range(uoff, uoff + t.nuse):
+            tag = use_tag[uidx]
+            utype = tag >> USE_TY_SHIFT
+            if utype == UJMP:
+                b = fn.rpo[tag & USE_BID_MASK]
                 b.jmp.arg = TMP(nn(s.s).t)
                 continue
 
-            check(u.type == UINS)
-            ui = nn(u.u_ins)
+            check(utype == UINS)
+            ui = ta.cast(Ins, nn(use_obj[uidx]))
             old_t = TMP(s.t)
             new_t = TMP(nn(s.s).t)
             if req(ui.arg0, old_t):

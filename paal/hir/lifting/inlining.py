@@ -1033,18 +1033,75 @@ class Inliner:
         func_const = self._lf.emit_at(self._lf.arena.alloc(Const, obj=func, type=fixed_type(func)))
         then = self._lf.after(instr)
         win_entries = st.stack[len(st.stack) - window:]
+        call_state = self._lf.frame_state(instr, next_instr=then)
+        bound_args: list[Value] = [check.not_none(v) for v in bound_vals]
+        ub_sig = 0
+        if (
+                ctor_cls is None and
+                self._lf.inline is None and
+                self._lf.speculates and
+                self._lf.direct_entries and
+                not self._lf.observed and
+                then is not None and
+                0 <= total_params <= 7
+        ):
+            cand_ub = _rt.state_unboxed_sig(state_addr)
+            if cand_ub > 0:
+                ub_mask, ub_ret, ub_nparams = _ops.unpack_unboxed_sig(cand_ub)
+                if ub_ret == _ops.UNBOXED_RET_INT and ub_nparams == total_params:
+                    ub_ok = True
+                    for arg_i, a in enumerate(bound_args):
+                        if (ub_mask >> arg_i) & 1:
+                            if not (
+                                    a.rep is Rep.INT or
+                                    isinstance(a, _ops.BoxInt) or
+                                    (isinstance(a, Const) and _ops.is_s59_int(a.obj)) or
+                                    (isinstance(a, _ops.MaterializeLocal) and len(a.args) == 1 and
+                                     a.args[0].rep is Rep.INT) or
+                                    (a.rep is Rep.REF and not isinstance(
+                                        a,
+                                        (Null, VirtualTuple, VirtualEmptyDict,
+                                         VirtualBoundMethod, _ops.VirtualRecord),
+                                    ))
+                            ):
+                                ub_ok = False
+                                break
+                    if ub_ok:
+                        new_bargs: list[Value] = []
+                        for arg_i, a in enumerate(bound_args):
+                            if (ub_mask >> arg_i) & 1:
+                                if (
+                                        a.rep is Rep.INT or
+                                        isinstance(a, _ops.BoxInt) or
+                                        (isinstance(a, Const) and _ops.is_s59_int(a.obj)) or
+                                        (isinstance(a, _ops.MaterializeLocal) and len(a.args) == 1 and
+                                         a.args[0].rep is Rep.INT)
+                                ):
+                                    new_bargs.append(a)
+                                else:
+                                    new_bargs.append(self._lf.emit_at(
+                                        self._lf.arena.alloc(UnboxInt, args=[a], state=call_state),
+                                    ))
+                            else:
+                                new_bargs.append(a)
+                        bound_args = new_bargs
+                        ub_sig = cand_ub
+
         result = self._lf.emit_at(self._lf.arena.alloc(
             CallBound,
-            args=[func_const, *(check.not_none(v) for v in bound_vals)],
+            args=[func_const, *bound_args],
             instr=instr,
-            state=self._lf.frame_state(instr, next_instr=then),
+            state=call_state,
             observed=self._lf.observed,
             window_size=window,
             state_addr=state_addr,
             ctor=ctor_cls is not None,
+            unboxed_sig=ub_sig,
+            rep=Rep.INT if ub_sig else Rep.REF,
+            type=int if ub_sig else None,
         ))
         del st.stack[len(st.stack) - window:]
-        st.stack.append(Entry(result, owned=True))
+        st.stack.append(Entry(result, owned=not ub_sig))
         self._lf.release_at(instr, [
             e.value for e in win_entries
             if e.owned and e.value.rep is Rep.REF and not isinstance(e.value, (VirtualTuple, VirtualEmptyDict))

@@ -52,6 +52,15 @@ typedef struct {
 } PaalCodeQueue;
 
 
+// Immutable (entry, sig) publication record for typed unboxed-int frameless entries. Allocated once per attach and
+// retained in `PaalCodeState::retired_unboxed_targets` until the code object dies, so lock-free JIT callers reading
+// `fast_unboxed_target` with acquire semantics always observe a consistent (entry, sig) pair with zero UAF/TSan risk.
+typedef struct PaalUnboxedTarget {
+    void *entry;
+    uint64_t sig;
+} PaalUnboxedTarget;
+
+
 // Per-code runtime state hung off co_extra (docs/38): `status` and `entry` are accessed with acquire/release atomics;
 // `counter`, `native_calls`, `tier_up_at`, `generation`, `deopts` with relaxed atomics. Multi-field updates hold the
 // runtime lock.
@@ -67,9 +76,11 @@ typedef struct PaalCodeState {
     void *entry;
     void *direct;               // code's direct entry (docs/80), or nullptr
     void *frameless;            // code's frameless register-passing entry, or nullptr
+    PaalUnboxedTarget *unboxed_target;      // code's typed unboxed-int frameless target, or nullptr
     void *fast_direct_entry;    // == entry iff READY && direct != nullptr && tier_up_at == 0 && live session, else nullptr
     void *fast_gen_entry;       // == entry iff READY && tier_up_at == 0 && live session, else nullptr
     void *fast_frameless_entry; // == frameless iff READY && frameless != nullptr && tier_up_at == 0 && live session (sync-await for coros)
+    PaalUnboxedTarget *fast_unboxed_target; // == unboxed_target iff READY && unboxed_target != nullptr && tier_up_at == 0 && live session
     struct PaalCodeState *fast_prev;
     struct PaalCodeState *fast_next;
     int fast_linked;
@@ -88,11 +99,15 @@ typedef struct PaalCodeState {
     PyObject **retired_metadata;
     Py_ssize_t retired_metadata_len;
     Py_ssize_t retired_metadata_cap;
+    PaalUnboxedTarget **retired_unboxed_targets;
+    Py_ssize_t retired_unboxed_targets_len;
+    Py_ssize_t retired_unboxed_targets_cap;
     uint32_t deopt_site_off[PAAL_DEOPT_SITES];
     uint32_t deopt_site_n[PAAL_DEOPT_SITES];
     void *saved_entry;          // detached entry preserved across storm/dep recompile until attach or noop restore
     void *saved_direct;
     void *saved_frameless;
+    PaalUnboxedTarget *saved_unboxed_target;
     uint64_t *active_dep_valid; // &PaalDepBlock::valid for the active compile (kept alive by metadata/retired_metadata)
     uint64_t deopts_at_attach;  // deopts snapshot when active entry was attached (for delta storm & queue priority)
     uint64_t detached_calls;    // calls observed while temporarily detached awaiting recompile (for queue priority)

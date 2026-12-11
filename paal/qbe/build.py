@@ -256,7 +256,7 @@ class Builder:
         a = self._curf.arena
         # (new_tmp with no prefix, and the name: name, def_, use, ndef, nuse, bid, cost, slot, cls, hint, phi, alias)
         tmps.append(a.alloc(
-            Tmp, name, None, None, 1, 1, 0, 0, -1, KX, a.alloc(Hint), 0, a.alloc(Alias),
+            Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX, a.alloc(Hint), 0, a.alloc(Alias),
         ))
         self._tmph[name] = r = TMP(len(tmps) - 1)
         return r

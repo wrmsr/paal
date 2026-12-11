@@ -5,10 +5,12 @@ Runs cleanly on both regular and TSan-instrumented builds, exercising concurrent
 deopt storms, shared dict/list/set/bytearray/lru_cache operations, inline/slot/managed attributes, global/type/func
 watchers, generators, hookless vectorcall, rote, isinstance/ABC caches, and atomic code-bytes reading.
 """
+import array
 import bisect
 import collections.abc
 import dataclasses
 import functools
+import gc
 import threading
 import time
 import typing as ta
@@ -451,3 +453,84 @@ def test_tsan_concurrent_isinstance_and_records() -> None:
                 check_ops(items[(i + tid) % len(items)], i)
 
         _run_threads(4, worker)
+
+
+def test_tsan_concurrent_array_locks_and_inline_ops() -> None:
+    def or_pair(dst: array.array, src: array.array, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            v = dst[i] | src[i]
+            dst[i] = v
+            acc += v
+        return acc
+
+    def find_in_pair(a: array.array, b: array.array, n: int, target: int) -> int:
+        for i in range(n):
+            if a[i] == target:
+                return b[i]
+        return -1
+
+    def single_rw(a: array.array, idx: int, val: int) -> int:
+        old = a[idx]
+        a[idx] = val
+        return old
+
+    def oob_in_locked_loop(a: array.array, n: int) -> int:
+        s = 0
+        for i in range(n):
+            s += a[i]
+        return s
+
+    a_shared = array.array('I', range(1, 33))
+    b_shared = array.array('I', range(100, 132))
+    iters = 100 if _TSAN else 400
+    with jit_session(threshold=10, engine='hir', direct_entries=True):
+        _warm_stubs()
+        for _ in range(15):
+            or_pair(array.array('I', [1, 2, 3, 4]), array.array('I', [4, 5, 6, 7]), 4)
+            find_in_pair(a_shared, b_shared, 32, 17)
+            single_rw(array.array('I', [1, 2, 3, 4]), 2, 9)
+            oob_in_locked_loop(a_shared, 16)
+        _drive_tier2(or_pair, lambda _: or_pair(array.array('I', [1, 2, 3, 4]), array.array('I', [4, 5, 6, 7]), 4))
+        _drive_tier2(find_in_pair, lambda i: find_in_pair(a_shared, b_shared, 32, (i % 32) + 1))
+        _drive_tier2(single_rw, lambda i: single_rw(array.array('I', [1, 2, 3, 4]), i % 4, i))
+        _drive_tier2(oob_in_locked_loop, lambda _: oob_in_locked_loop(a_shared, 16))
+
+        # Aliased arrays (`dst is src`) and OOB exception exit inside locked loops must never deadlock or leak locks.
+        alias_arr = array.array('I', [1, 2, 4, 8])
+        assert or_pair(alias_arr, alias_arr, 4) == 15
+        with pytest.raises(IndexError):
+            oob_in_locked_loop(alias_arr, 10)
+        assert oob_in_locked_loop(alias_arr, 4) == 15
+        assert find_in_pair(alias_arr, alias_arr, 4, 4) == 4
+
+        # Note: CPython 3.15t `Modules/arraymodule.c` has no internal locking on `array_item`/`array_buffer_getbuf`,
+        # so under TSan we test multi-threaded `st_head == 0` execution with `ob_ref_local >= 2` per-thread mutable
+        # arrays + shared read-only arrays (exercising every inline `ob_mutex` `casb` lock/unlock & aliasing path).
+        long_a = array.array('I', range(2048))
+        long_b = array.array('I', range(2048))
+        _pin_long = (long_a, long_b)
+
+        def worker(tid: int) -> None:
+            local_dst = array.array('I', range(1, 33))
+            local_rw = array.array('I', range(1, 33))
+            # Extra container refs keep `ob_ref_local >= 2` so `_emit_array_uncontended` takes the `casb` lock path.
+            _pin = (local_dst, local_rw)
+            for i in range(iters):
+                or_pair(local_dst, a_shared, 16)
+                or_pair(local_dst, local_dst, 16)
+                assert find_in_pair(a_shared, b_shared, 32, ((i + tid) % 32) + 1) >= 100
+                if i % 8 == 0:
+                    # Exercise BackEdge periodic check (`paal_check_periodic_no_python` -> `hand_over`) while locked.
+                    assert find_in_pair(long_a, long_b, 2048, 2047) == 2047
+                if tid == 0 and i % 16 == 0:
+                    gc.collect(0)
+                single_rw(local_rw, (i + tid) % 16, i & 0xFFFF)
+                try:
+                    oob_in_locked_loop(a_shared, 40 if (i % 10 == 0) else 16)
+                except IndexError:
+                    pass
+            assert len(_pin) == 2
+
+        _run_threads(4, worker)
+        assert len(_pin_long) == 2

@@ -1856,7 +1856,9 @@ def paal_fast_len(obj: ptr) -> i64:
 # cpy: Modules/arraymodule.c:array_item, Modules/arraymodule.c:d_getitem
 @mir_fn
 def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
-    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+        if unlikely(not mutex_trylock(arr)):
+            cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
         if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
             nf: i64 = load_i64(arr, ARR_SIZE_OFF)
@@ -1892,7 +1894,9 @@ def paal_array_get_double(arr: ptr, idx: i64, out: ptr) -> i32:
 # cpy: Modules/arraymodule.c:array_ass_item, Modules/arraymodule.c:d_setitem
 @mir_fn
 def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
-    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+        if unlikely(not mutex_trylock(arr)):
+            cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
         if load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF) == CH_d:
             nf: i64 = load_i64(arr, ARR_SIZE_OFF)
@@ -1935,7 +1939,9 @@ def paal_array_set_double(arr: ptr, idx: i64, val: f64) -> i32:
 # cpy: Modules/arraymodule.c:array_item
 @mir_fn
 def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
-    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+        if unlikely(not mutex_trylock(arr)):
+            cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
         nf: i64 = load_i64(arr, ARR_SIZE_OFF)
         if idx < 0:
@@ -2033,7 +2039,9 @@ def paal_array_get_int(arr: ptr, idx: i64, out: ptr) -> i32:
 # cpy: Modules/arraymodule.c:array_ass_item
 @mir_fn
 def paal_array_set_int(arr: ptr, idx: i64, val: i64) -> i32:
-    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR) and likely(mutex_trylock(arr)):
+    if ARR_VALID == 1 and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+        if unlikely(not mutex_trylock(arr)):
+            cpy.PyMutex_Lock(arr + OB_MUTEX_OFF)
         ok_f: i32 = 0
         nf: i64 = load_i64(arr, ARR_SIZE_OFF)
         if idx < 0:
@@ -2502,6 +2510,20 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     return lo
 
 
+# cpy: Python/lock.c:_PyMutex_UnlockSlow
+@mir_fn
+def ll_unlock_array_slots(slots: ptr, n: i64) -> None:
+    """Release any non-NULL `array.array` pointers stored in `slots[0..n-1]` (reverse order)."""
+
+    i: i64 = n - 1
+    while i >= 0:
+        arr: ptr = load_ptr(slots, i << 3)
+        if arr != NULL:
+            store_ptr(slots, i << 3, NULL)
+            mutex_unlock(arr)
+        i -= 1
+
+
 # cpy: Objects/call.c:PyObject_CallOneArg
 @mir_fn
 def paal_type_call1(cls: ptr, a0: ptr) -> ptr:
@@ -2581,6 +2603,7 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_array_append_int', ll_array_append_int)
     reg.register('ll_array_pop_int', ll_array_pop_int)
     reg.register('ll_array_viter_next_int', ll_array_viter_next_int)
+    reg.register('ll_unlock_array_slots', ll_unlock_array_slots)
     reg.register('paal_type_call1', paal_type_call1)
     reg.register('paal_type_call2', paal_type_call2)
     reg.register('paal_type_call3', paal_type_call3)

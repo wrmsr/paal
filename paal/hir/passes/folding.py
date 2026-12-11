@@ -1769,8 +1769,10 @@ class FoldConstants(Pass):
 
                 kept = [
                     op for op in b.ops
-                    if not ((isinstance(op, _DEAD_PURE) or (isinstance(op, IntToFloat) and not op.exact))
-                            and op not in used) and
+                    if not ((
+                        (isinstance(op, _DEAD_PURE) and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
+                        (isinstance(op, IntToFloat) and not op.exact)
+                    ) and op not in used) and
                     op not in dead_boxes and
                     not (isinstance(op, Close) and op.args[0] in dead_boxes)
                 ]

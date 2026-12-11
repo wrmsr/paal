@@ -28,10 +28,11 @@ from ...asm.errors import UnsupportedFeatureError
 from ...asm.labels import Label
 from ...asm.relocations import SymbolRef
 from ...asm.relocations import SymbolRefModifier
+from ...clean import defer_clean_warm
+from ...clean import is_scratch_thread
 from ..asmemit import AsmOut
 from ..asmemit import Encoded
 from ..asmemit import InsMemo
-from ..asmemit import con_key
 from ..asmemit import ins_memo
 from ..asmemit import remember
 from ..asmemit import symbol_name
@@ -183,6 +184,25 @@ def _compile(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
     return tuple(out)
 
 
+_TEMPLATES: dict[str, tuple[tuple[str, tuple[_Spec, ...]], ...]] = {}
+
+
+def _warm_template(s: str) -> None:
+    if s not in _TEMPLATES:
+        _TEMPLATES.setdefault(s, _compile(s))
+
+
+def _get_template(s: str) -> tuple[tuple[str, tuple[_Spec, ...]], ...]:
+    lines = _TEMPLATES.get(s)
+    if lines is not None:
+        return lines
+    built = _compile(s)
+    if is_scratch_thread():
+        defer_clean_warm(_warm_template, s)
+        return built
+    return _TEMPLATES.setdefault(s, built)
+
+
 class _Arm64AsmEmitfn(_Arm64Emitfn):
     def __init__(self, ctx: Context, out: AsmOut) -> None:
         super().__init__(ctx)
@@ -192,7 +212,6 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         self._put = self._asm.buffer.put
         self._labels: dict[int, Label] = {}
         self._lit_labels: dict[int, Label] = {}
-        self._templates: dict[str, tuple[tuple[str, tuple[_Spec, ...]], ...]] = {}
 
         # what `_emit` has assembled for the Ins being emitted, while that is being kept for the memo
         self._rec: list[Encoded] | None = None
@@ -208,11 +227,14 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             l = self._lit_labels[pid] = Label()
         return l
 
-    def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
+    def _emit_ops(self, mnemonic: str, operands: tuple[ta.Any, ...]) -> None:
         enc = encode_arm64(mnemonic, operands)
         self._put(*enc)
         if (rec := self._rec) is not None:
             rec.append(enc)
+
+    def _emit(self, mnemonic: str, *operands: ta.Any) -> None:
+        self._emit_ops(mnemonic, operands)
 
     #
 
@@ -284,11 +306,31 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         return sp.arg
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:
-        lines = self._templates.get(s)
+        lines = _TEMPLATES.get(s)
         if lines is None:
-            lines = self._templates[s] = _compile(s)
+            lines = _get_template(s)
         for mnemonic, specs in lines:
-            self._emit(mnemonic, *[self._operand(sp, i, e) for sp in specs])
+            ns = len(specs)
+            if ns == 3:
+                ops: tuple[ta.Any, ...] = (
+                    self._operand(specs[0], i, e),
+                    self._operand(specs[1], i, e),
+                    self._operand(specs[2], i, e),
+                )
+            elif ns == 2:
+                ops = (self._operand(specs[0], i, e), self._operand(specs[1], i, e))
+            elif ns == 1:
+                ops = (self._operand(specs[0], i, e),)
+            elif ns == 4:
+                ops = (
+                    self._operand(specs[0], i, e),
+                    self._operand(specs[1], i, e),
+                    self._operand(specs[2], i, e),
+                    self._operand(specs[3], i, e),
+                )
+            else:
+                ops = tuple(self._operand(sp, i, e) for sp in specs)
+            self._emit_ops(mnemonic, ops)
 
     def _loadaddr_asm(self, c: Con, rn: Arm64Register) -> None:
         emit = self._emit
@@ -505,11 +547,17 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         try:
             t = ref_type(r)
             if t == RCON:
-                return con_key(e.fn.con[ref_val(r)])
+                c = e.fn.con[ref_val(r)]
+                if c.type == CBITS and type(c.bits) is int:
+                    return (c.bits << 3) | 2
+                return None
             if t == RSLOT:
-                return (RSLOT, self._slot(r, e))
+                return (self._slot(r, e) << 3) | 1
             if t == RMEM:
-                return (RMEM, *mem_operand(e.fn.mem[ref_val(r)]))
+                base, off = mem_operand(e.fn.mem[ref_val(r)])
+                if 0 <= base < 64:
+                    return (((off << 6) | base) << 3) | 3
+                return (RMEM, base, off)
             return (t, ref_val(r))
         except Exception:  # noqa: BLE001
             return None
@@ -556,22 +604,19 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
         # (the memo's flavor), are all `_emitins` reads to write its instructions.
         memo: InsMemo = ins_memo(self._ctx, ('arm64', self._ctx.T.apple, e.use_pool))
         buf = asm.buffer
-        hits: list[bytes] = []  # a block's instructions out of the memo, on their way to the assembler in one piece
 
         b: Blk | None = e.fn.start
         while b is not None:
             # (every block gets its label - binding one costs no code - where the text writes only those jumped to)
             buf.bind(self._label(b))
+            run_data: bytearray | None = None
             paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):
-                    if hits:
-                        self._put(b''.join(hits))
-                        hits.clear()
-
                     r1 = Arm64Registers.XZR if item.r1 == XZR_REG else _reg(item.r1, item.cls)
                     r2 = Arm64Registers.XZR if item.r2 == XZR_REG else _reg(item.r2, item.cls)
                     emit('stp' if item.is_store else 'ldp', r1, r2, Arm64MemOffset(_reg(item.base, KL), item.off))
+                    run_data = None
                     continue
 
                 i = item
@@ -581,18 +626,16 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if ((to | a0 | a1) >> 6) == 0:
                     key: ta.Hashable = (i.op << 21) | ((i.cls & 7) << 18) | (to << 12) | (a0 << 6) | a1
                 else:
-                    kt = ref_val(to) if ref_type(to) == RTMP else self._ref_key(to, e)
-                    k0 = ref_val(a0) if ref_type(a0) == RTMP else self._ref_key(a0, e)
-                    k1 = ref_val(a1) if ref_type(a1) == RTMP else self._ref_key(a1, e)
-                    key = (i.op, i.cls, kt, k0, k1)
+                    kt = to << 3 if ref_type(to) == RTMP else self._ref_key(to, e)
+                    k0 = a0 << 3 if ref_type(a0) == RTMP else self._ref_key(a0, e)
+                    k1 = a1 << 3 if ref_type(a1) == RTMP else self._ref_key(a1, e)
+                    key = ((i.op << 4) | (i.cls & 0xF), kt, k0, k1)
                 data = memo.get(key)
                 if data is not None:
-                    hits.append(data)
+                    if run_data is None:
+                        run_data = buf.ensure_run_data()
+                    run_data.extend(data)
                     continue
-
-                if hits:
-                    self._put(b''.join(hits))
-                    hits.clear()
 
                 rec: list[Encoded] = []
                 self._rec = rec
@@ -600,10 +643,7 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
                 if self._rec is not None:
                     remember(memo, key, rec)
                 self._rec = None
-
-            if hits:
-                self._put(b''.join(hits))
-                hits.clear()
+                run_data = None
 
             jt = b.jmp.type
             if jt == J.hlt:

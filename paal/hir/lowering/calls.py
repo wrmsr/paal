@@ -25,6 +25,7 @@ from ...mir.nodes import Ty
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ..ir.ops import BoxBool
+from ..ir.ops import BoxInt
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
@@ -41,6 +42,7 @@ from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
 from ..ir.ops import IsSubclassKnown
+from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ResolveMethod
 from ..ir.ops import TypeOf
@@ -61,6 +63,11 @@ from .entries import layout as entry_layout
 from .frameless import FRAMELESS_DEOPT
 from .frameless import FRAMELESS_MAX_ARGS
 from .frameless import FRAMELESS_RESUME
+from .frameless import UNBOXED_INT_DEOPT
+from .frameless import UNBOXED_INT_OK_MIN
+from .frameless import UNBOXED_RET_OBJ
+from .frameless import is_s59_int
+from .frameless import unpack_unboxed_sig
 from .rules import Emitter
 from .rules import lowers
 
@@ -538,6 +545,49 @@ def _close_active_inputs(e: Emitter, state: FrameState, n_in: int) -> None:
             b.sr_xclose(e.val(v))
 
 
+def _try_raw_int_arg(e: Emitter, a: Value) -> MirValue | None:
+    """Extract a raw s59 `int64_t` MIR value for `a` without emitting any instructions, or `None`."""
+
+    if a.rep is Rep.INT:
+        return e.val(a)
+    if isinstance(a, Const) and is_s59_int(a.obj):
+        return MirConst(a.obj)
+    if isinstance(a, BoxInt):
+        return e.val(a.args[0])
+    if isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
+        return e.val(a.args[0])
+    if e.frameless is not None and e.frameless.is_unboxed_load(a):
+        return e.frameless.arg_params[a.index]
+    return None
+
+
+def _pick_unboxed_obj_sig(
+        e: Emitter,
+        state_addr: int,
+        is_self: bool,
+        call_args: list,
+) -> int:
+    """
+    When calling a `Rep.REF`-returning callee whose `fast_unboxed_target` has `ret_kind == UNBOXED_RET_OBJ` and
+    `arg_int_mask != 0`, return its `sig` if every masked arg already has a raw s59 `int64_t` available, else `0`.
+    """
+
+    cand_sig = (
+        e.frameless.unboxed_sig
+        if (is_self and e.frameless is not None)
+        else _rt.state_unboxed_sig(state_addr)
+    )
+    if cand_sig <= 0:
+        return 0
+    arg_int_mask, ret_kind, nparams = unpack_unboxed_sig(cand_sig)
+    if ret_kind != UNBOXED_RET_OBJ or arg_int_mask == 0 or nparams != len(call_args):
+        return 0
+    for i, a in enumerate(call_args):
+        if ((arg_int_mask >> i) & 1) and _try_raw_int_arg(e, a) is None:
+            return 0
+    return cand_sig
+
+
 def _emit_frameless_prefix(
         e: Emitter,
         op: Call,
@@ -552,11 +602,14 @@ def _emit_frameless_prefix(
         steals_inputs: bool,
         done: str,
         await_coro: bool = False,
+        unboxed_sig: int = 0,
+        unboxed_ret_int: bool = False,
 ) -> str:
     """
-    Emit the fast register-passing frameless call path before `e.call_out`.
-    On normal return (`res > FRAMELESS_RESUME`), stores `res` into `e.meet` and jumps to `done` with zero
-    caller stack flush, zero `paal_hir_push_callee`, and zero `_PyInterpreterFrame`.
+    Emit the fast register-passing frameless (or typed unboxed-int frameless) call path before `e.call_out`.
+    On normal return (`res > FRAMELESS_RESUME`, or `res >s UNBOXED_INT_OK_MIN` when `unboxed_ret_int`), stores `res`
+    into `e.meet` and jumps to `done` with zero caller stack flush, zero `paal_hir_push_callee`, and zero
+    `_PyInterpreterFrame`.
     Returns the cold `fallback` label for callers to emit the normal framed call path (or frameless deopt).
     """
 
@@ -564,10 +617,23 @@ def _emit_frameless_prefix(
     lay = entry_layout()
     fallback = e.cont(cold=True)
 
-    fast_fn = b.load(b.add(b.copy(state_addr), lay.code_state_fast_frameless_offset), ty=Ty.L, op='ldarl')
-    has_fast = e.cont()
-    b.jnz_nonnull(fast_fn, has_fast, fallback)
-    b.block(has_fast)
+    arg_int_mask = 0
+    if unboxed_sig:
+        arg_int_mask, _, _ = unpack_unboxed_sig(unboxed_sig)
+        ub_tgt = b.load(b.add(b.copy(state_addr), lay.code_state_fast_unboxed_offset), ty=Ty.L, op='ldarl')
+        has_ub = e.cont()
+        b.jnz_nonnull(ub_tgt, has_ub, fallback)
+        b.block(has_ub)
+        sig_val = b.load(b.add(ub_tgt, lay.unboxed_target_sig_offset), ty=Ty.L)
+        sig_ok = e.cont()
+        b.jnz(b.cmp('ceql', sig_val, unboxed_sig, ty=Ty.W), sig_ok, fallback)
+        b.block(sig_ok)
+        fast_fn = b.load(b.add(ub_tgt, lay.unboxed_target_entry_offset), ty=Ty.L)
+    else:
+        fast_fn = b.load(b.add(b.copy(state_addr), lay.code_state_fast_frameless_offset), ty=Ty.L, op='ldarl')
+        has_fast = e.cont()
+        b.jnz_nonnull(fast_fn, has_fast, fallback)
+        b.block(has_fast)
 
     brk = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     brk_ok = e.cont()
@@ -604,14 +670,26 @@ def _emit_frameless_prefix(
 
     cargs: list[tuple[Ty, MirValue]] = [(Ty.L, e.tstate), (Ty.L, func_val), (Ty.L, e.tid)]
     boxed_temps: list[MirValue] = []
-    for a in call_args:
-        if isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+    for arg_i, a in enumerate(call_args):
+        if (arg_int_mask >> arg_i) & 1:
+            cargs.append((Ty.L, check.not_none(_try_raw_int_arg(e, a))))
+
+        elif isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             sr_tmp = e.materialize_virtual(a)
             boxed_temps.append(sr_tmp)
             cargs.append((Ty.L, b.sr_as_obj_borrow(sr_tmp)))
 
-        elif a.rep is Rep.INT or a.rep is Rep.FLOAT:
-            sr_tmp = b.sr_steal(e.box(e.val(a), a.rep))
+        elif a.rep is Rep.INT:
+            raw_v = e.val(a)
+            if isinstance(raw_v, MirConst) and -_OBJ.small_int_neg_count <= raw_v.value < _OBJ.small_int_pos_count:
+                cargs.append((Ty.L, MirConst(_OBJ.small_int_addr(raw_v.value))))
+            else:
+                sr_tmp = b.sr_steal(e.box(raw_v, Rep.INT))
+                boxed_temps.append(sr_tmp)
+                cargs.append((Ty.L, b.sr_as_obj_borrow(sr_tmp)))
+
+        elif a.rep is Rep.FLOAT:
+            sr_tmp = b.sr_steal(e.box(e.val(a), Rep.FLOAT))
             boxed_temps.append(sr_tmp)
             cargs.append((Ty.L, b.sr_as_obj_borrow(sr_tmp)))
 
@@ -633,7 +711,10 @@ def _emit_frameless_prefix(
         b.sr_close(t)
 
     fl_ok, fl_slow = e.cont(), e.cont(cold=True)
-    b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fallback if await_coro else fl_slow)
+    if unboxed_ret_int:
+        b.jnz(b.cmp('csgtl', res, MirConst(UNBOXED_INT_OK_MIN), ty=Ty.W), fl_ok, fl_slow)
+    else:
+        b.jnz(b.cmp('cugtl', res, FRAMELESS_RESUME, ty=Ty.W), fl_ok, fallback if await_coro else fl_slow)
 
     b.block(fl_ok)
     if steals_inputs:
@@ -644,7 +725,8 @@ def _emit_frameless_prefix(
     if not await_coro:
         b.block(fl_slow, cold=True)
         fl_resume = e.cont(cold=True)
-        b.jnz(b.cmp('ceql', res, FRAMELESS_DEOPT, ty=Ty.W), fallback, fl_resume)
+        deopt_val: MirValue = MirConst(UNBOXED_INT_DEOPT) if unboxed_ret_int else MirConst(FRAMELESS_DEOPT)
+        b.jnz(b.cmp('ceql', res, deopt_val, ty=Ty.W), fallback, fl_resume)
         b.block(fl_resume, cold=True)
 
         if e.frameless is not None:
@@ -675,11 +757,14 @@ def _emit_frameless_prefix(
                 _close_active_inputs(e, state, n_in)
             b.jmp(e.raised(op.instr, state, taken=n_in))
             b.block(res2_ok, cold=True)
-            if steals_inputs:
-                _close_active_inputs(e, state, n_in)
-            e.end_call_out_side(op, b.sr_steal(res2), made)
-            b.store(res2, e.meet, ty=Ty.L)
-            b.jmp(done)
+            if unboxed_ret_int:
+                e.emit_leave_after_call(op.instr, state, n_in, res2)
+            else:
+                if steals_inputs:
+                    _close_active_inputs(e, state, n_in)
+                e.end_call_out_side(op, b.sr_steal(res2), made)
+                b.store(res2, e.meet, ty=Ty.L)
+                b.jmp(done)
 
     return fallback
 
@@ -722,6 +807,36 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         b.block(done)
         return b.sr_steal(b.load(e.meet, ty=Ty.L))
 
+    if op.unboxed_sig and op.rep is Rep.INT:
+        call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
+        if e.frameless is None and e.has_held_from(len(state.stack) - n_in):
+            depth = len(state.stack) - n_in
+            e.set_sp(depth)
+            e.forget_from(depth)
+        done = e.cont()
+        fallback = _emit_frameless_prefix(
+            e,
+            op,
+            state,
+            n_in,
+            callee,
+            call_args,
+            state_addr=op.state_addr,
+            code_addr=None if e.is_watched(op) else op.code_addr,
+            is_function=op.is_function,
+            steals_inputs=True,
+            done=done,
+            unboxed_sig=op.unboxed_sig,
+            unboxed_ret_int=True,
+        )
+        b.block(fallback, cold=True)
+        if e.frameless is not None:
+            e.frameless.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        else:
+            b.jmp(e.leave(state))
+        b.block(done)
+        return b.load(e.meet, ty=Ty.L)
+
     can_try_fl = (
         e.direct_entries and
         op.exact and
@@ -734,6 +849,7 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
     )
     if can_try_fl:
         call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
+        ub_sig = _pick_unboxed_obj_sig(e, op.state_addr, op.code_addr == id(e.code), call_args)
         done = e.cont()
         fallback = _emit_frameless_prefix(
             e,
@@ -747,6 +863,7 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
             is_function=op.is_function,
             steals_inputs=state.callee is None,
             done=done,
+            unboxed_sig=ub_sig,
         )
         b.block(fallback, cold=True)
 
@@ -955,6 +1072,36 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
     base = state.active_depth() - n_in
     nparams = len(op.args) - 1
 
+    if op.unboxed_sig and op.rep is Rep.INT:
+        call_args = list(op.args[1:])
+        if e.frameless is None and e.has_held_from(len(state.stack) - n_in):
+            depth = len(state.stack) - n_in
+            e.set_sp(depth)
+            e.forget_from(depth)
+        done = e.cont()
+        fallback = _emit_frameless_prefix(
+            e,
+            op,
+            state,
+            n_in,
+            e.obj(op.args[0]),
+            call_args,
+            state_addr=op.state_addr,
+            code_addr=None,
+            is_function=True,
+            steals_inputs=False,
+            done=done,
+            unboxed_sig=op.unboxed_sig,
+            unboxed_ret_int=True,
+        )
+        b.block(fallback, cold=True)
+        if e.frameless is not None:
+            e.frameless.emit_resume_exit(state, offset=op.instr.offset, is_leaf=True)
+        else:
+            b.jmp(e.leave(state))
+        b.block(done)
+        return b.load(e.meet, ty=Ty.L)
+
     can_try_fl = (
         e.direct_entries and
         not op.ctor and
@@ -968,6 +1115,8 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
         )
     )
     if can_try_fl:
+        call_args = list(op.args[1:])
+        ub_sig = _pick_unboxed_obj_sig(e, op.state_addr, op.state_addr == _rt.code_state_addr(e.code), call_args)
         done = e.cont()
         fallback = _emit_frameless_prefix(
             e,
@@ -975,12 +1124,13 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
             state,
             n_in,
             e.obj(op.args[0]),
-            list(op.args[1:]),
+            call_args,
             state_addr=op.state_addr,
             code_addr=None,
             is_function=True,
             steals_inputs=False,
             done=done,
+            unboxed_sig=ub_sig,
         )
         b.block(fallback, cold=True)
 

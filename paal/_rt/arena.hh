@@ -72,6 +72,22 @@ size_t paal_arena_cage_size();
 // Called by `paal_struct_dealloc_{pod,nogc,slow}` when `paal_arena_in_cage(self)` is true.
 void paal_arena_obj_dealloc_finish(void *p);
 
+static inline void
+paal_arena_obj_dealloc_fast(void *p)
+{
+    PaalArenaSlab *slab = reinterpret_cast<PaalArenaSlab *>(
+        reinterpret_cast<uintptr_t>(p) & PAAL_ARENA_SLAB_MASK);
+    uintptr_t cur_tid = _Py_ThreadId();
+    if (__atomic_load_n(&slab->owner_tid, __ATOMIC_RELAXED) == cur_tid) [[likely]] {
+        uint32_t nl = slab->local_live;
+        if (nl > 2) [[likely]] {
+            slab->local_live = nl - 1;
+            return;
+        }
+    }
+    paal_arena_obj_dealloc_finish(p);
+}
+
 // Slow-path raw allocator called by C++ `Arena.alloc` and HIR `@mir_inline` `AllocArenaInstance` when
 // `cursor + aligned_size > limit`, cross-thread, ref-tracer active, closed, or `basicsize > PAAL_ARENA_MAX_OBJ_SIZE`.
 // Returns an initialized `PyObject *` (new ref, body zeroed, type incref'd) or nullptr with Python exception set.
@@ -81,5 +97,6 @@ extern PyType_Spec paal_arena_spec;
 
 PyObject *paal_rt_arena_cage_stats(PyObject *module, PyObject *Py_UNUSED(ignored));
 PyObject *paal_rt_arena_reclaim(PyObject *module, PyObject *Py_UNUSED(ignored));
+PyObject *paal_rt_arena_clear_list(PyObject *module, PyObject *arg);
 
 #pragma GCC visibility pop

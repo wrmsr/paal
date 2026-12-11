@@ -511,6 +511,7 @@ class CalleeResumer:
     def emit_pure_callee_raised(self, instr: DecodedInstr, state: FrameState) -> None:
         lo = self._lo
         b = lo.b
+        lo.emit_unlock_all_array_locks()
         exc = check.not_none(b.call(lo.helper('PyErr_GetRaisedException'), [], ty=Ty.L))
         self.begin_call_out(state, aside=True, saved_exc=exc)
         ac = check.not_none(lo.active_callee)
@@ -541,6 +542,7 @@ class CalleeResumer:
             lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True), lo.cont(cold=True))
         b.jnz_nonnull(went, checked, raised_lbl)
         b.block(raised_lbl, cold=True)
+        lo.emit_unlock_all_array_locks()
         res_exc = self._finish_pushed(state, ac.ck_frame, ac.chain, MirConst(0))
         self._emit_resumed_exit(state, outermost, res_exc, ac.made, ac.callee_temps, dropped=True)
         b.block(checked, cold=True)
@@ -572,6 +574,7 @@ class CalleeResumer:
             b.sr_close(tmp)
         b.jmp(cont)
         b.block(hand_over, cold=True)
+        lo.emit_unlock_all_array_locks()
         res_cold = self._finish_pushed(
             state, ac.ck_frame, ac.chain, MirConst(_NO_RESULT), leaf_offset=instr.resume_offset)
         self._emit_resumed_exit(state, outermost, res_cold, ac.made, ac.callee_temps, dropped=True)
@@ -603,6 +606,7 @@ class CalleeResumer:
         base = len(state.stack) - window
         b.heading('hir (way out)', here=False)
         b.block(label, cold=True)
+        lo.emit_unlock_all_array_locks()
         lo.begin_virt_cache()
         try:
             objects = lo.flush(state)

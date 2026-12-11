@@ -29,6 +29,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import ArrayPopInt
+from ..ir.ops import ArrayUnlock
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
@@ -286,6 +287,7 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BytesItem,
     ArrayBuf,
     ArrayLen,
+    ArrayUnlock,
     ArrayDoubleItem,
     StoreArrayDouble,
     ArrayIntItem,

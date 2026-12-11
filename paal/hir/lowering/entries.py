@@ -90,6 +90,9 @@ class Layout(ta.NamedTuple):
     code_state_fast_direct_offset: int
     code_state_fast_gen_offset: int
     code_state_fast_frameless_offset: int
+    code_state_fast_unboxed_offset: int
+    unboxed_target_entry_offset: int
+    unboxed_target_sig_offset: int
     code_state_generation_offset: int
     code_state_exact_args_offset: int
     code_state_direct_args_offset: int

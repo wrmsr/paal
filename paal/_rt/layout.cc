@@ -1005,6 +1005,9 @@ paal_rt_get_entry_layout(PyObject *module, PyObject *Py_UNUSED(args))
     PAAL_LAYOUT("code_state_fast_direct_offset", offsetof(PaalCodeState, fast_direct_entry));
     PAAL_LAYOUT("code_state_fast_gen_offset", offsetof(PaalCodeState, fast_gen_entry));
     PAAL_LAYOUT("code_state_fast_frameless_offset", offsetof(PaalCodeState, fast_frameless_entry));
+    PAAL_LAYOUT("code_state_fast_unboxed_offset", offsetof(PaalCodeState, fast_unboxed_target));
+    PAAL_LAYOUT("unboxed_target_entry_offset", offsetof(PaalUnboxedTarget, entry));
+    PAAL_LAYOUT("unboxed_target_sig_offset", offsetof(PaalUnboxedTarget, sig));
     PAAL_LAYOUT("code_state_generation_offset", offsetof(PaalCodeState, generation));
     PAAL_LAYOUT("code_state_exact_args_offset", offsetof(PaalCodeState, exact_args));
     PAAL_LAYOUT("code_state_direct_args_offset", offsetof(PaalCodeState, direct_args));

@@ -601,6 +601,88 @@ paal_rt_state_frameless_status(PyObject *Py_UNUSED(module), PyObject *arg)
 }
 
 
+static PyObject *
+paal_rt_set_unboxed_entry(PyObject *module, PyObject *args)
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    PyObject *code_obj = nullptr;
+    unsigned long long addr = 0;
+    unsigned long long sig = 0;
+    if (!PyArg_ParseTuple(args, "O!KK:set_unboxed_entry", &PyCode_Type, &code_obj, &addr, &sig)) {
+        return nullptr;
+    }
+    paal::RuntimeLockGuard guard;
+    PaalCodeState *code_state = paal_rt_find_code_state(state, reinterpret_cast<PyCodeObject *>(code_obj));
+    if (code_state == nullptr || !state->installed || paal_cs_status(code_state) != PAAL_CODE_READY) {
+        Py_RETURN_FALSE;
+    }
+    PaalUnboxedTarget *tgt = nullptr;
+    if (addr != 0 && sig != 0) {
+        if (code_state->retired_unboxed_targets_len == code_state->retired_unboxed_targets_cap) {
+            Py_ssize_t new_cap =
+                code_state->retired_unboxed_targets_cap ? code_state->retired_unboxed_targets_cap * 2 : 4;
+            PaalUnboxedTarget **grown = static_cast<PaalUnboxedTarget **>(PyMem_RawRealloc(
+                code_state->retired_unboxed_targets,
+                static_cast<size_t>(new_cap) * sizeof(PaalUnboxedTarget *)
+            ));
+            if (grown == nullptr) {
+                return PyErr_NoMemory();
+            }
+            code_state->retired_unboxed_targets = grown;
+            code_state->retired_unboxed_targets_cap = new_cap;
+        }
+        tgt = static_cast<PaalUnboxedTarget *>(PyMem_RawMalloc(sizeof(*tgt)));
+        if (tgt == nullptr) {
+            return PyErr_NoMemory();
+        }
+        tgt->entry = reinterpret_cast<void *>(static_cast<uintptr_t>(addr));
+        tgt->sig = static_cast<uint64_t>(sig);
+        code_state->retired_unboxed_targets[code_state->retired_unboxed_targets_len++] = tgt;
+    }
+    if (_Py_atomic_load_ptr_acquire(&code_state->entry) == nullptr &&
+            _Py_atomic_load_ptr_acquire(&code_state->saved_entry) != nullptr) {
+        code_state->saved_unboxed_target = tgt;
+    }
+    else {
+        _Py_atomic_store_ptr_release(&code_state->unboxed_target, tgt);
+        paal_cs_refresh_fast(code_state);
+    }
+    Py_RETURN_TRUE;
+}
+
+
+// Quick lock-free probe of a pinned PaalCodeState's typed unboxed-int frameless readiness:
+// >0: live signature `sig` of `fast_unboxed_target`
+// -1: already compiled at optimizing tier (READY, tier_up_at == 0) without an unboxed entry
+//  0: not yet settled (counting, queued, or first-tier)
+static PyObject *
+paal_rt_state_unboxed_sig(PyObject *Py_UNUSED(module), PyObject *arg)
+{
+    unsigned long long addr = PyLong_AsUnsignedLongLong(arg);
+    if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+        return nullptr;
+    }
+    if (addr == 0) {
+        return PyLong_FromLong(0);
+    }
+    PaalCodeState *cs = reinterpret_cast<PaalCodeState *>(static_cast<uintptr_t>(addr));
+    PaalUnboxedTarget *ub =
+        static_cast<PaalUnboxedTarget *>(_Py_atomic_load_ptr_acquire(&cs->fast_unboxed_target));
+    if (ub != nullptr) {
+        return PyLong_FromUnsignedLongLong(static_cast<unsigned long long>(ub->sig));
+    }
+    int status = _Py_atomic_load_int_acquire(&cs->status);
+    uint64_t tier_up_at = _Py_atomic_load_uint64_relaxed(&cs->tier_up_at);
+    if (status == PAAL_CODE_READY && tier_up_at == 0 && _Py_atomic_load_ptr_acquire(&cs->entry) != nullptr) {
+        return PyLong_FromLong(-1);
+    }
+    return PyLong_FromLong(0);
+}
+
+
 // What a direct entry (docs/80) is made from, of one code object: its frame's size, how many locals, how many
 // arguments, where its bytecode is and where the words are that the entry reads each time - all fixed for the code's
 // life - and the generation of the session that asks. `deferred`: a reference to the code needs no count.
@@ -665,6 +747,7 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
     _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
     code_state->saved_direct = nullptr;
     code_state->saved_frameless = nullptr;
+    code_state->saved_unboxed_target = nullptr;
     _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
@@ -976,6 +1059,7 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
     _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
     code_state->saved_direct = nullptr;
     code_state->saved_frameless = nullptr;
+    code_state->saved_unboxed_target = nullptr;
     _Py_atomic_store_ptr_release(&code_state->active_dep_valid, nullptr);
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
@@ -1098,6 +1182,7 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
     _Py_atomic_store_ptr_release(&code_state->saved_entry, nullptr);
     code_state->saved_direct = nullptr;
     code_state->saved_frameless = nullptr;
+    code_state->saved_unboxed_target = nullptr;
     code_state->detached_for_storm = 0;
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     uint64_t cur_deopts = _Py_atomic_load_uint64_relaxed(&code_state->deopts);
@@ -1115,6 +1200,7 @@ paal_rt_attach_code(PyObject *module, PyObject *args)
         reinterpret_cast<uint64_t *>(static_cast<uintptr_t>(dep_valid_addr)));
     _Py_atomic_store_ptr_release(&code_state->direct, nullptr);
     _Py_atomic_store_ptr_release(&code_state->frameless, nullptr);
+    _Py_atomic_store_ptr_release(&code_state->unboxed_target, nullptr);
     // publish: entry before status (release), so a lock-free reader that sees READY sees this entry or a newer one
     _Py_atomic_store_ptr_release(&code_state->entry, entry);
     paal_cs_set_status(code_state, PAAL_CODE_READY);
@@ -1763,6 +1849,16 @@ static PyMethodDef paal_rt_methods[] = {
         METH_O,
         PyDoc_STR("Probe a pinned code state's frameless status: 1=ready, -1=opt-without-frameless, 0=unsettled.")},
     {
+        "set_unboxed_entry",
+        paal_rt_set_unboxed_entry,
+        METH_VARARGS,
+        PyDoc_STR("Give a READY code its typed unboxed-int frameless entry & signature (0 takes it away).")},
+    {
+        "state_unboxed_sig",
+        paal_rt_state_unboxed_sig,
+        METH_O,
+        PyDoc_STR("Probe a pinned code state's typed unboxed-int frameless signature: >0=sig, -1=opt-without, 0=unsettled.")},
+    {
         "direct_entry_facts",
         paal_rt_direct_entry_facts,
         METH_O,
@@ -2067,6 +2163,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_arena_reclaim,
         METH_NOARGS,
         PyDoc_STR("Poll QSBR quarantine and release unused TLS arena slabs back to the OS via madvise.")
+    },
+    {
+        "arena_clear_list",
+        paal_rt_arena_clear_list,
+        METH_O,
+        PyDoc_STR("Clear a list, batching slab and type decrefs for sole-ref arena-caged POD/no_gc structs.")
     },
 
     // Helpers & low-level testing (helpers.cc / rt.cc)

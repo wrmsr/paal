@@ -155,6 +155,12 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @abc.abstractmethod
+    def can_resolve_helper(self, name: str) -> bool:
+        """Whether `name` is available directly or via `SymbolTable` / `__missing__`."""
+
+        raise NotImplementedError
+
     @property
     @abc.abstractmethod
     def direct_entries(self) -> bool:
@@ -216,6 +222,43 @@ class Emitter(Abstract):
     @abc.abstractmethod
     def scratch(self) -> Temp:
         """Words of the function's own, as many as the instruction's class asks (SCRATCH), for it to work in."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def array_lock_count(self) -> int:
+        """Number of per-function loop-scoped `array.array` `ob_mutex` lock slots allocated for this compile."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def array_lock_slot(self, slot: int) -> MirValue:
+        """Stack slot address holding the locked `array.array` pointer (or 0 when unlocked) for `slot`."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_unlock_array_slot(self, slot: int) -> None:
+        """Release `ob_mutex` and clear `array_lock_slot(slot)` if currently non-zero."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_unlock_all_array_locks(self, *, hot: bool = False) -> None:
+        """Release every currently non-zero loop-scoped `array.array` `ob_mutex` slot."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_has_any_array_lock(self) -> MirValue:
+        """Return a `Ty.L` value that is non-zero iff any loop-scoped `array.array` lock slot is currently held."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_leave_or_resume(self, state: FrameState) -> None:
+        """Jump to the normal leave block or emit a frameless resume exit for `state` (releasing all array locks)."""
 
         raise NotImplementedError
 
@@ -354,6 +397,25 @@ class Emitter(Abstract):
 
         return False
 
+    def forget_from(self, depth: int) -> None:
+        """Drop frame-slot residency tracking for operand-stack slots at or above `depth`."""
+
+        raise NotImplementedError
+
+    def emit_leave_after_call(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            n_in: int,
+            res_obj: MirValue,
+    ) -> None:
+        """
+        Cold interpreter hand-off right after `paal_hir_frameless_finish` returned `res_obj` on a
+        `call_out_side(..., pop=n_in)` frame: pushes `res_obj`, advances `instr_ptr`, and returns `DEOPT_SENTINEL`.
+        """
+
+        raise NotImplementedError
+
     @property
     @abc.abstractmethod
     def held(self) -> dict[int, ta.Any]:
@@ -364,6 +426,12 @@ class Emitter(Abstract):
     @abc.abstractmethod
     def box(self, raw: MirValue, rep: ta.Any) -> MirValue:
         """Box a machine int or float into a newly owned PyObject*."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def box_int_sr(self, raw: MirValue) -> MirValue:
+        """Box a machine int into an owned PyStackRef (fast-pathing small ints and the int freelist)."""
 
         raise NotImplementedError
 

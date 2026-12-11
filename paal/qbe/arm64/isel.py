@@ -50,6 +50,7 @@ from ..types import STHR
 from ..types import TMP
 from ..types import TMP0
 from ..types import UINS
+from ..types import USE_TY_SHIFT
 from ..types import Addr
 from ..types import Blk
 from ..types import Con
@@ -845,14 +846,19 @@ class _Arm64Isel:
                 if is_local and (off < 0 or off % 4 != 0 or tb.slot + off // 4 >= fn.slot):
                     continue
                 t = tmp[ref_val(to)]
-                uses = t.use
-                if t.ndef != 1 or not uses:
+                nuse = t.nuse
+                uoff = t.use_off
+                if t.ndef != 1 or nuse == 0 or uoff < 0:
                     continue
 
-                for u in uses:
-                    ui = u.u_ins
-                    if u.type != UINS or ui is None:
+                use_tag = fn.use_tag
+                use_obj = fn.use_obj
+                uend = uoff + nuse
+                for uidx in range(uoff, uend):
+                    ui = use_obj[uidx]
+                    if (use_tag[uidx] >> USE_TY_SHIFT) != UINS or ui is None:
                         break
+                    ui = ta.cast(Ins, ui)
 
                     if is_load(ui.op):
                         sz = loadsz(ui)
@@ -875,16 +881,16 @@ class _Arm64Isel:
                 else:
                     if is_local:
                         slot_ref = SLOT(tb.slot + off // 4)
-                        for u in uses:
-                            ui = nn(u.u_ins)
+                        for uidx in range(uoff, uend):
+                            ui = ta.cast(Ins, nn(use_obj[uidx]))
                             if is_load(ui.op):
                                 ui.arg0 = slot_ref
                             else:
                                 ui.arg1 = slot_ref
                     else:
                         ar = fn.arena
-                        for u in uses:
-                            ui = nn(u.u_ins)
+                        for uidx in range(uoff, uend):
+                            ui = ta.cast(Ins, nn(use_obj[uidx]))
                             mem.append(ar.alloc(Addr, ar.alloc(Con, CBITS, bits=off), base, R, 1))
                             mref = MEM(len(mem) - 1)
                             if is_load(ui.op):

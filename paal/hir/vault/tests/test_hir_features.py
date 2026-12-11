@@ -178,13 +178,14 @@ def test_cross_process_full_hir_matrix(mode: str) -> None:
         # offset 2 on every call identically in stock `HirEngine`).
         expected_deopt_funcs = {'fn_own_dict_and_delete', 'fn_spliced_exception', 'fn_globals_and_module'}
         cached_funcs = [name for name, info in reload['funcs'].items() if info['from_cache']]
-        # In `call_stats` mode, `early_storm` (24 deopts at >=75% rate) triggers in-process recompile on the
-        # 3 intentional-deopt fixtures during the 35-call reload loop after they hit the disk cache (`hits >= 15`).
+        # In `call_stats` and `preload` modes, all 3 intentional-deopt fixtures execute from call #1 of the 45-call
+        # reload loop and cross `PAAL_DEOPT_STORM // 2 == 32` deopts after loading from disk cache (`hits`/`loaded >= 15`),
+        # triggering an in-process storm recompile on all 3 while all 14 non-deopt workloads stay `from_cache=True`.
         non_deopt_workloads = {f.__name__ for f in _fixtures.ALL_WORKLOAD_FUNCS} - expected_deopt_funcs
         assert non_deopt_workloads.issubset(set(cached_funcs)), (
             f'missing={non_deopt_workloads - set(cached_funcs)}, funcs={reload["funcs"]}'
         )
-        assert len(cached_funcs) >= (14 if mode == 'call_stats' else 15), (
+        assert len(cached_funcs) >= (14 if mode in ('call_stats', 'preload') else 15), (
             f'cached_funcs={cached_funcs}, funcs={reload["funcs"]}'
         )
         if mode == 'call_stats':

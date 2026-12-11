@@ -4,6 +4,7 @@ from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
 from ...utils import dataclasses as dc
 from ...utils.arena import Arena
+from ...utils.arena import arena_clear_list
 from .ops import Op
 from .states import FrameState
 from .values import Phi
@@ -409,23 +410,23 @@ class Graph:
             block.preds.clear()
             for phi in block.phis:
                 phi.incoming.clear()
-            block.phis.clear()
-            block.ops.clear()
+            arena_clear_list(block.phis)
+            arena_clear_list(block.ops)
             block.term = None
         for block in self.blocks:
             block.preds.clear()
             for phi in block.phis:
                 phi.incoming.clear()
-            block.phis.clear()
-            block.ops.clear()
+            arena_clear_list(block.phis)
+            arena_clear_list(block.ops)
             block.term = None
         for phi in self._all_phis:
             phi.incoming.clear()
-        self._all_blocks.clear()
-        self._all_phis.clear()
         self.blocks.clear()
-        self.pins.clear()
         self.entry = None  # type: ignore[assignment]
+        arena_clear_list(self._all_blocks)
+        arena_clear_list(self._all_phis)
+        self.pins.clear()
         if close_arena:
             self.arena.close()
 

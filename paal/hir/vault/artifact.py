@@ -341,6 +341,8 @@ class CachedArtifact:
     watch_dicts_refs: tuple[ObjRef, ObjRef] | None = None
     frameless: FramelessPart | None = None
     subtype_tables: tuple[SubtypeTableSpec, ...] = ()
+    unboxed: FramelessPart | None = None
+    unboxed_sig: int = 0
 
 
 ##

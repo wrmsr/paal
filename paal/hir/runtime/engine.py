@@ -119,6 +119,7 @@ def _native_keepalive(md: ta.Mapping[str, ta.Any]) -> tuple[ta.Any, ...]:
         md.get('deps'),
         sp_keep,
         md.get('frameless_keepalive'),
+        md.get('unboxed_keepalive'),
         md.get('records_into'),
         md.get('profile'),
         md.get('miss_store'),
@@ -191,6 +192,7 @@ class HirEngine:
         self._waiting_lock = threading.Lock()
         self._waiting: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
         self._fl_waiting: dict[int, list[weakref.ref[types.CodeType]]] = {}
+        self._ub_waiting: dict[int, list[weakref.ref[types.CodeType]]] = {}
         # callees whose body was spliced into callers -> callers to wake if that callee later learns big_int_sites
         self._splicers: CodeMap[list[weakref.ref[types.CodeType]]] = CodeMap()
 
@@ -759,9 +761,14 @@ class HirEngine:
 
         elif not prev.get('held_back') or retiers >= MAX_RETIERS:
             fl_waits = prev.get('fl_wait_states')
-            if (
-                    fl_waits and prev.get('frameless_offset') is None and retiers < MAX_RETIERS and
-                    all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
+            ub_waits = prev.get('ub_wait_states')
+            if retiers < MAX_RETIERS and (
+                    (
+                        fl_waits and prev.get('frameless_offset') is None and
+                        all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
+                    ) or (
+                        ub_waits and any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                    )
             ):
                 retiers += 1
                 return Plan(
@@ -1230,6 +1237,8 @@ class HirEngine:
                     _rt.set_direct_entry(code, stubs(SymbolTable(_rt.get_helper_addrs()), get_native_target()).known)
                 if (fl_off := md.get('frameless_offset')) is not None:
                     _rt.set_frameless_entry(code, compiled_mem.addr + fl_off)
+                if (ub_off := md.get('unboxed_offset')) is not None and (ub_sig := md.get('unboxed_sig')):
+                    _rt.set_unboxed_entry(code, compiled_mem.addr + ub_off, ub_sig)
 
             wake_self = False
             to_wake: list[types.CodeType] = []
@@ -1316,6 +1325,32 @@ class HirEngine:
                                 if code_ref is None:
                                     code_ref = weakref.ref(code)
                                 wrefs.append(code_ref)
+
+                    if md.get('unboxed_offset') is not None and md.get('unboxed_sig'):
+                        self_sa = _rt.code_state_addr(code)
+                        for ref in self._ub_waiting.pop(self_sa, ()):
+                            if (caller := ref()) is not None and caller not in to_wake:
+                                to_wake.append(caller)
+                    if (ub_waits := md.get('ub_wait_states')) and plan.retiers < MAX_RETIERS:
+                        if any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits):
+                            wake_self = True
+                        else:
+                            for sa in ub_waits:
+                                if _rt.state_unboxed_sig(sa) != 0:
+                                    continue
+                                urefs = self._ub_waiting.get(sa)
+                                if urefs is None:
+                                    urefs = []
+                                    self._ub_waiting[sa] = urefs
+                                else:
+                                    alive_u = [r for r in urefs if r() is not None]
+                                    if len(alive_u) != len(urefs):
+                                        urefs[:] = alive_u
+                                    if any(r() is code for r in urefs):
+                                        continue
+                                if code_ref is None:
+                                    code_ref = weakref.ref(code)
+                                urefs.append(code_ref)
 
             return wake_self, to_wake
 

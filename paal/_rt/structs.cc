@@ -336,7 +336,7 @@ paal_struct_dealloc_pod(PyObject *self)
             }
         }
         if (paal_arena_in_cage(self)) {
-            paal_arena_obj_dealloc_finish(self);
+            paal_arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);
         }
@@ -344,7 +344,7 @@ paal_struct_dealloc_pod(PyObject *self)
         return;
     }
     if (paal_arena_in_cage(self)) {
-        paal_arena_obj_dealloc_finish(self);
+        paal_arena_obj_dealloc_fast(self);
     } else {
         tp->tp_free(self);
     }
@@ -380,7 +380,7 @@ paal_struct_dealloc_nogc(PyObject *self)
             paal_struct_clear_slots_slow(self, tp);
         }
         if (paal_arena_in_cage(self)) {
-            paal_arena_obj_dealloc_finish(self);
+            paal_arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);
         }
@@ -538,6 +538,41 @@ uintptr_t
 paal_struct_dealloc_pod_addr()
 {
     return reinterpret_cast<uintptr_t>(paal_struct_dealloc_pod);
+}
+
+
+destructor
+paal_struct_pod_dealloc_fn()
+{
+    return paal_struct_dealloc_pod;
+}
+
+
+destructor
+paal_struct_nogc_dealloc_fn()
+{
+    return paal_struct_dealloc_nogc;
+}
+
+
+void
+paal_struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
+{
+    auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+    if (meta != nullptr) [[likely]] {
+        char *pbase = reinterpret_cast<char *>(self);
+        const uint16_t *offs = meta->obj_offsets;
+        for (uint16_t i = 0, n = meta->n_obj; i < n; ++i) {
+            PyObject **slot = reinterpret_cast<PyObject **>(pbase + offs[i]);
+            PyObject *val = *slot;
+            if (val != nullptr) {
+                *slot = nullptr;
+                Py_DECREF(val);
+            }
+        }
+    } else {
+        paal_struct_clear_slots_slow(self, tp);
+    }
 }
 
 

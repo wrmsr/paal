@@ -33,6 +33,7 @@ from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
 from ..ir.ops import ArrayPopInt
+from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolOf
@@ -271,6 +272,7 @@ _BORROWING_OPS = (
     BytesItem,
     ArrayBuf,
     ArrayLen,
+    ArrayUnlock,
     ArrayDoubleItem,
     StoreArrayDouble,
     ArrayIntItem,

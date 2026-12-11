@@ -16,6 +16,7 @@ Classes explicitly opt in with `@dc.arena(True)` (which requires `@dc.no_gc(True
 """
 from .._rt import Arena
 from .._rt import arena_cage_stats
+from .._rt import arena_clear_list
 from .._rt import arena_reclaim
 from .._rt import is_arena_struct_type
 
@@ -23,6 +24,7 @@ from .._rt import is_arena_struct_type
 __all__ = (
     'Arena',
     'arena_cage_stats',
+    'arena_clear_list',
     'arena_reclaim',
     'is_arena_struct_type',
 )

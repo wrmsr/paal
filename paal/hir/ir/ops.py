@@ -21,6 +21,32 @@ from .values import Value
 ##
 
 
+# Typed unboxed-int frameless calling convention signature packing (`fast_unboxed_target`).
+# Signature bits (always in 1..0x3FFF when non-zero; 0 = none):
+#   bits  0..6  : arg_int_mask (bit i = 1 iff param i is passed as raw s59 int64_t instead of PyObject*)
+#   bits  8..9  : ret_kind     (0 = PyObject* with FRAMELESS_DEOPT/RESUME, 1 = raw s59 int64_t)
+#   bits 10..13 : nparams      (exact co_argcount + co_kwonlyargcount, 0..7)
+UNBOXED_RET_OBJ: int = 0
+UNBOXED_RET_INT: int = 1
+
+_S59_MIN: int = -(1 << 59)
+_S59_MAX: int = (1 << 59) - 1
+
+
+def is_s59_int(obj: object) -> bool:
+    return type(obj) is int and _S59_MIN <= obj <= _S59_MAX
+
+
+def pack_unboxed_sig(arg_int_mask: int, ret_kind: int, nparams: int) -> int:
+    if arg_int_mask == 0 and ret_kind == UNBOXED_RET_OBJ:
+        return 0
+    return (arg_int_mask & 0x7F) | ((ret_kind & 0x3) << 8) | ((nparams & 0xF) << 10)
+
+
+def unpack_unboxed_sig(sig: int) -> tuple[int, int, int]:
+    return sig & 0x7F, (sig >> 8) & 0x3, (sig >> 10) & 0xF
+
+
 # How the printer names an object of the program's that the graph refers to. A graph is printed at every compile, on
 # a compile thread: nothing here may run the program's code - no `repr` (a `__repr__`), no `getattr` (a
 # `__getattr__`, a property), no `isinstance` (a `__class__` property). An object's exact type is asked with
@@ -1769,17 +1795,36 @@ class TupleSplice(Op):
 @dc.arena(True)
 class ArrayBuf(Op):
     """
-    Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded and matching
-    `typecode` (`'d'` or `'i'`), else `0`. Pure within a non-clobbering loop that cannot resize the array.
+    Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded (or locked via
+    `lock_slot >= 0`) and matching `typecode` (`'d'` or `'i'`), else `0`. Pure within a non-clobbering loop that
+    cannot resize the array.
     """
 
     typecode: str
+    lock_slot: int = -1
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
+        if self.lock_slot >= 0:
+            return f'{self.typecode!r} lock={self.lock_slot}'
         return repr(self.typecode)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.no_gc(True)
+@dc.arena(True)
+class ArrayUnlock(Op):
+    """Release optional `ob_mutex` lock recorded in `lock_slot` by a preheader `ArrayBuf`."""
+
+    slot: int
+    rep: Rep | None = None
+
+    ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return str(self.slot)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -2367,12 +2412,14 @@ class CallKnown(Call):
     self_known: bool = False
     is_generator: bool = False
     await_coro: bool = False
+    unboxed_sig: int = 0
 
     MEETS = True
 
     def attrs(self) -> str:
         tag = ' await_coro' if self.await_coro else ''
-        return f'{super().attrs()} {"exact" if self.exact else "defaults"}{tag}'
+        ub = f' ub={self.unboxed_sig:#x}' if self.unboxed_sig else ''
+        return f'{super().attrs()} {"exact" if self.exact else "defaults"}{tag}{ub}'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -2389,6 +2436,7 @@ class CallBound(Call):
     window_size: int
     state_addr: int
     ctor: bool = False
+    unboxed_sig: int = 0
 
     SCRATCH = 18
     MEETS = True
@@ -2398,7 +2446,8 @@ class CallBound(Call):
         return self.window_size
 
     def attrs(self) -> str:
-        return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '')
+        ub = f' ub={self.unboxed_sig:#x}' if self.unboxed_sig else ''
+        return f'{len(self.args) - 1} @{self.instr.offset}' + (' ctor' if self.ctor else '') + ub
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

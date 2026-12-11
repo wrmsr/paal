@@ -21,8 +21,10 @@ from .ops import MEMBER_KINDS
 from .ops import MEMBER_LOAD_LEAVES
 from .ops import MEMBER_STORE_LEAVES
 from .ops import AllocInstance
+from .ops import ArrayBuf
 from .ops import ArrayDoubleItem
 from .ops import ArrayIntItem
+from .ops import ArrayUnlock
 from .ops import BoolNot
 from .ops import BoolOf
 from .ops import BoxBool
@@ -386,6 +388,13 @@ def verify(graph: Graph) -> None:
                     raise VerifyError(f'{what} defines a value ({op.rep})')
                 if op.kind in MEMBER_STORE_LEAVES and op.checked and op.state is None:
                     raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
+
+            if isinstance(op, ArrayBuf) and op.lock_slot < -1:
+                raise VerifyError(f'{what} has invalid lock_slot {op.lock_slot}')
+
+            if isinstance(op, ArrayUnlock):
+                if op.slot < 0 or op.args or op.rep is not None:
+                    raise VerifyError(f'{what} has invalid ArrayUnlock (slot={op.slot}, args={op.args}, rep={op.rep})')
 
             if isinstance(op, (ArrayDoubleItem, ArrayIntItem)):
                 want_a = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)

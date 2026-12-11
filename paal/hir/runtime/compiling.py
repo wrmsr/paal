@@ -73,9 +73,12 @@ from ..lowering.entries import FOR_ITER_STUB
 from ..lowering.entries import SEND_STUB
 from ..lowering.entries import stubs
 from ..lowering.frameless import FRAMELESS_MAX_MACHINE_BYTES
+from ..lowering.frameless import UNBOXED_MAX_MACHINE_BYTES
 from ..lowering.frameless import can_frameless
 from ..lowering.frameless import can_frameless_coro
+from ..lowering.frameless import compute_unboxed_sig
 from ..lowering.frameless import frameless_waiting_states
+from ..lowering.frameless import unboxed_waiting_states
 from ..lowering.mirlowering import Lowerer
 from ..lowering.sitewords import SiteWords
 from ..passes.base import Pass
@@ -150,6 +153,12 @@ class Generated:
     deferred_tuples: tuple[tuple[ta.Any, tuple[ta.Any, ...]], ...] = ()
     # callee state addresses solely blocking `can_frameless` (so engine can retier once they gain frameless)
     fl_wait_states: tuple[int, ...] = ()
+    # optional typed unboxed-int frameless entry bytes + signature + keepalives
+    unboxed_machine: bytes | None = None
+    unboxed_sig: int = 0
+    unboxed_keepalive: ta.Any = ()
+    # callee state addresses whose unboxed-int readiness was unsettled at compile time
+    ub_wait_states: tuple[int, ...] = ()
 
 
 def plan_calls(
@@ -534,6 +543,20 @@ def generate(
         fl_keep: ta.Any = ()
         coro_start = None
         fl_wait_states: tuple[int, ...] = ()
+        ub_machine: bytes | None = None
+        ub_sig: int = 0
+        ub_keep: ta.Any = ()
+        ub_wait_states: tuple[int, ...] = ()
+
+        if (
+                direct_entries and
+                tier.speculates and
+                force is None and
+                target is None and
+                len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
+                (made.recording is None or not made.recording.only)
+        ):
+            ub_wait_states = unboxed_waiting_states(graph, code)
 
         if (
                 direct_entries and
@@ -593,6 +616,58 @@ def generate(
                         if fl_deferred_tuples:
                             lowerer.deferred_tuples.extend(fl_deferred_tuples)
 
+                if (
+                        fl_eligible and
+                        coro_start is None and
+                        fl_machine is not None and
+                        len(normal_machine) <= UNBOXED_MAX_MACHINE_BYTES
+                ):
+                    cand_ub_sig = compute_unboxed_sig(graph, code)
+                    if cand_ub_sig != 0:
+                        ub_lowerer = Lowerer(
+                            graph,
+                            code,
+                            helpers=helpers,
+                            name=sym_name(code, tier.kind) + '_ub',
+                            notes=bytecode_notes(code) if comments else None,
+                            header=None,
+                            site_plans=site_plans,
+                            direct_entries=direct_entries,
+                            use_deps=made.use_deps,
+                            arch=tgt.arch,
+                            frameless=True,
+                            unboxed_sig=cand_ub_sig,
+                            miss_store=made.miss_store,
+                            callee_stores=made.callee_stores,
+                            check_abort=abort_cb,
+                        )
+                        try:
+                            ub_ir = ub_lowerer.lower()
+                        except UnsupportedError:
+                            ub_ir = None
+                        finally:
+                            ub_cells = ub_lowerer.body_cells
+                            ub_words = ub_lowerer.words.detach()
+                            ub_deps = ub_lowerer.deps if ub_lowerer.deps.has_deps else None
+                            ub_deferred_tuples = list(ub_lowerer.deferred_tuples)
+                            ub_lowerer.dispose()
+
+                        if ub_ir is not None:
+                            ub_mir = legalize(ub_ir, helpers, inline_refcounts=inline_rc)
+                            try:
+                                ub_machine = assemble(ub_mir, tgt.arch, check_abort=abort_cb)
+                            except QbeDieError:
+                                ub_machine = None
+                            finally:
+                                ub_mir.dispose()
+                                ub_ir.dispose()
+                            if ub_machine is not None:
+                                ub_sig = cand_ub_sig
+                                ub_parts = [x for x in (ub_cells, ub_words, ub_deps) if x is not None]
+                                ub_keep = tuple(ub_parts) if len(ub_parts) > 1 else (ub_parts[0] if ub_parts else ())
+                                if ub_deferred_tuples:
+                                    lowerer.deferred_tuples.extend(ub_deferred_tuples)
+
         return Generated(
             normal_machine, graph, format_graph(graph) if with_text else '',
             len(ops) - generic, generic,
@@ -600,7 +675,8 @@ def generate(
             lowerer.deps if lowerer.deps.has_deps else None,
             fl_machine, fl_keep,
             tuple(lowerer.deferred_tuples) if lowerer.deferred_tuples else (),
-            fl_wait_states)
+            fl_wait_states,
+            ub_machine, ub_sig, ub_keep, ub_wait_states)
     except BaseException:
         _dispose_graph(graph)
         raise
@@ -812,14 +888,20 @@ def compile_code(
             frame_guards.add(block.term.exhausted_at.offset)
 
     fl_off: int | None = None
+    ub_off: int | None = None
+    total_sz = len(gen.machine)
     if gen.frameless_machine is not None:
-        fl_off = -(-len(gen.machine) // 16) * 16
-        mem = _rt.CodeMemory(fl_off + len(gen.frameless_machine))
-        mem.write(0, gen.machine)
+        fl_off = -(-total_sz // 16) * 16
+        total_sz = fl_off + len(gen.frameless_machine)
+    if gen.unboxed_machine is not None:
+        ub_off = -(-total_sz // 16) * 16
+        total_sz = ub_off + len(gen.unboxed_machine)
+    mem = _rt.CodeMemory(total_sz)
+    mem.write(0, gen.machine)
+    if fl_off is not None and gen.frameless_machine is not None:
         mem.write(fl_off, gen.frameless_machine)
-    else:
-        mem = _rt.CodeMemory(len(gen.machine))
-        mem.write(0, gen.machine)
+    if ub_off is not None and gen.unboxed_machine is not None:
+        mem.write(ub_off, gen.unboxed_machine)
 
     mem.make_executable()
     code_bytes = len(gen.machine)
@@ -831,6 +913,8 @@ def compile_code(
     site_words = gen.site_words.detach()
     deps = gen.deps
     fl_keep = gen.frameless_keepalive
+    ub_sig = gen.unboxed_sig
+    ub_keep = gen.unboxed_keepalive
     held_back = gen.graph.held_back
     has_loop = any(b.loop for b in gen.graph.blocks)
     observed = gen.graph.observed
@@ -895,6 +979,7 @@ def compile_code(
 
     deferred_tuples = gen.deferred_tuples
     fl_wait_states = gen.fl_wait_states
+    ub_wait_states = gen.ub_wait_states
     pins: tuple[ta.Any, ...] = tuple(gen.graph.pins) if gen.graph.pins else ()
     if deferred_tuples and not is_scratch_thread():
         pins_list = list(pins)
@@ -983,6 +1068,11 @@ def compile_code(
     md['frameless_keepalive'] = fl_keep
     if fl_wait_states:
         md['fl_wait_states'] = fl_wait_states
+    md['unboxed_offset'] = ub_off
+    md['unboxed_sig'] = ub_sig
+    md['unboxed_keepalive'] = ub_keep
+    if ub_wait_states:
+        md['ub_wait_states'] = ub_wait_states
     if metadata:
         md.update(metadata)
     return CompiledCode(mem, md)

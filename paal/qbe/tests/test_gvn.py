@@ -8,9 +8,9 @@ from ..ssa import add_use
 from ..types import CON_Z
 from ..types import TMP
 from ..types import UJMP
+from ..types import USE_BID_MASK
 from ..types import Fn
 from ..types import Tmp
-from ..types import Use
 from ..util import Context
 
 
@@ -25,24 +25,28 @@ def test_dominated_uses_match_the_ordered_walk():
         fn.rpo.append(b)
     fn.start = fn.rpo[0]
     fn.nblk = len(fn.rpo)
-    tmp = Tmp(use=[Use(UJMP, rng.randrange(fn.nblk)) for _ in range(80)], nuse=80)
+    tmp = Tmp(use_off=0, use_cap=0, nuse=0)
     fn.tmp.extend((Tmp(), tmp))
+    for _ in range(80):
+        add_use(fn, tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
     gvn = _Gvn(Context())
     spans = dom_spans(fn)
     assert spans is not None
     gvn._first, gvn._last = spans
     for added in (0, 1, 1, 100):
         for _ in range(added):
-            add_use(tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
+            add_use(fn, tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
         for b in fn.rpo:
-            want = [n for n, u in enumerate((tmp.use or [])[:tmp.nuse]) if cfg.dom(b, fn.rpo[u.bid])]
+            uoff = tmp.use_off
+            want = [n for n in range(tmp.nuse) if cfg.dom(b, fn.rpo[fn.use_tag[uoff + n] & USE_BID_MASK])]
             assert list(gvn._dominated_uses(fn, 1, b)) == want
     # Eliminating a temporary resets nuse; add_use may then overwrite its old use-list prefix.
     gvn._replaceuses(fn, TMP(1), CON_Z)
     for _ in range(80):
-        add_use(tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
+        add_use(fn, tmp, UJMP, fn.rpo[rng.randrange(fn.nblk)])
     for b in fn.rpo:
-        want = [n for n, u in enumerate((tmp.use or [])[:tmp.nuse]) if cfg.dom(b, fn.rpo[u.bid])]
+        uoff = tmp.use_off
+        want = [n for n in range(tmp.nuse) if cfg.dom(b, fn.rpo[fn.use_tag[uoff + n] & USE_BID_MASK])]
         assert list(gvn._dominated_uses(fn, 1, b)) == want
     cfg.free_fn(fn)
 

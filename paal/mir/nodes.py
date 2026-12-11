@@ -11,6 +11,7 @@ import typing as ta
 
 from ..utils import dataclasses as dc
 from ..utils.arena import Arena
+from ..utils.arena import arena_clear_list
 from ..utils.enum import Enum
 
 
@@ -445,9 +446,9 @@ class Function:
 
     def dispose(self, *, close_arena: bool = True) -> None:
         for b in self.blocks:
-            b.insts.clear()
+            arena_clear_list(b.insts)
             b.term = None
-        self.blocks.clear()
+        arena_clear_list(self.blocks)
         self.params.clear()
         self.meta.clear()
         if close_arena:

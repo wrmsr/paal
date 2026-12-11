@@ -403,6 +403,9 @@ def materialize_artifact(
     fl_deps: DepSet | None = None
     fl_body_cells: GlobalCacheCells | None = None
     fl_site_words: SiteWords | None = None
+    ub_deps: DepSet | None = None
+    ub_body_cells: GlobalCacheCells | None = None
+    ub_site_words: SiteWords | None = None
     record_tuple_cells: list[GlobalCacheCells] = []
     extra_pins: list[object] = []
 
@@ -496,6 +499,43 @@ def materialize_artifact(
         else:
             total_size = normal_total
 
+        # 6c. Optional tertiary typed unboxed-int frameless entry (`fast_unboxed_target`).
+        ub_part = artifact.unboxed
+        ub_pt_buf: bytearray | None = None
+        ub_off: int | None = None
+        ub_keep: tuple[object, ...] = ()
+        if ub_part is not None and artifact.unboxed_sig:
+            ub_site_words, ub_sw_addrs, ub_st_addrs, ub_body_cells, ub_deps = _alloc_runtime_parts(
+                site_word_specs=ub_part.site_words,
+                subtype_table_specs=ub_part.subtype_tables,
+                body_cell_specs=ub_part.body_cells,
+                dep_globals=ub_part.dep_globals,
+                dep_types=ub_part.dep_types,
+                dep_funcs=ub_part.dep_funcs,
+                ctx=ctx,
+                helpers=helpers,
+                extra_pins=extra_pins,
+            )
+            ub_pt_buf = bytearray(8 * len(ub_part.patch_slots))
+            for idx, slot in enumerate(ub_part.patch_slots):
+                val = _resolve_patch_slot(
+                    slot,
+                    ctx=ctx,
+                    helpers=helpers,
+                    site_word_addrs=ub_sw_addrs,
+                    subtype_table_addrs=ub_st_addrs,
+                    body_cells=ub_body_cells,
+                    deps=ub_deps,
+                    live_records=live_records,
+                    extra_pins=extra_pins,
+                )
+                struct.pack_into('<Q', ub_pt_buf, 8 * idx, val & 0xFFFF_FFFF_FFFF_FFFF)
+
+            ub_off = -(-total_size // 16) * 16
+            ub_total = ub_part.pt_offset + len(ub_pt_buf)
+            total_size = ub_off + ub_total
+            ub_keep = (ub_body_cells, ub_site_words, ub_deps)
+
         # 7. Resolve explicit pins (ensuring every object referenced by address stays alive with the code!).
         pins_list: list[object] = []
         for pref in artifact.pin_refs:
@@ -528,6 +568,20 @@ def materialize_artifact(
             if len(fl_text) != fl_part.pt_offset:
                 raise LoadError(f'frameless text_data size mismatch: {len(fl_text)} != {fl_part.pt_offset}')
             mem.write(fl_off, fl_text + bytes(fl_pt_buf))
+        if ub_part is not None and ub_off is not None and ub_pt_buf is not None:
+            if tgt.arch == 'arm64' and ub_part.arm64_relocs:
+                ub_text = patch_arm64_raw(
+                    ub_part.text_bytes,
+                    base_addr=mem.addr + ub_off,
+                    pt_offset=ub_part.pt_offset,
+                    arm64_relocs=ub_part.arm64_relocs,
+                )
+            else:
+                ub_text = ub_part.text_bytes
+
+            if len(ub_text) != ub_part.pt_offset:
+                raise LoadError(f'unboxed text_data size mismatch: {len(ub_text)} != {ub_part.pt_offset}')
+            mem.write(ub_off, ub_text + bytes(ub_pt_buf))
 
         mem.make_executable()
 
@@ -536,6 +590,8 @@ def materialize_artifact(
             raise LoadError('DepSet invalidated concurrently during load')
         if fl_deps is not None and not fl_deps.is_valid():
             raise LoadError('frameless DepSet invalidated concurrently during load')
+        if ub_deps is not None and not ub_deps.is_valid():
+            raise LoadError('unboxed DepSet invalidated concurrently during load')
 
         # 9. Assemble `HirEngine`-compatible metadata dictionary!
         hm = artifact.hir_meta
@@ -587,6 +643,9 @@ def materialize_artifact(
             'pins': tuple(pins_list),
             'frameless_offset': fl_off,
             'frameless_keepalive': fl_keep,
+            'unboxed_offset': ub_off,
+            'unboxed_sig': artifact.unboxed_sig if ub_off is not None else 0,
+            'unboxed_keepalive': ub_keep,
             'from_disk_cache': True,
         }
         return LoadedCode(mem=mem, metadata=md, artifact=artifact)
@@ -595,8 +654,11 @@ def materialize_artifact(
             deps.release()
         if fl_deps is not None:
             fl_deps.release()
+        if ub_deps is not None:
+            ub_deps.release()
         body_cells = None
         fl_body_cells = None
+        ub_body_cells = None
         record_tuple_cells.clear()
         if isinstance(e, LoadError):
             raise

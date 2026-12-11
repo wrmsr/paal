@@ -26,6 +26,8 @@ from .types import RTMP
 from .types import UINS
 from .types import UJMP
 from .types import UPHI
+from .types import USE_BID_MASK
+from .types import USE_TY_SHIFT
 from .types import Blk
 from .types import Fn
 from .types import Ins
@@ -215,18 +217,21 @@ class _Gcm:
         if nuse:
             rpo = fn.rpo
             nblk = fn.nblk
-            use = nn(t.use)
-            for un in range(nuse):
-                u = use[un]
-                if u.bid >= nblk:
+            use_tag = fn.use_tag
+            use_obj = fn.use_obj
+            uoff = t.use_off
+            for uidx in range(uoff, uoff + nuse):
+                tag = use_tag[uidx]
+                ubid = tag & USE_BID_MASK
+                if ubid >= nblk:
                     check(False)
-                b = rpo[u.bid]
-                ut = u.type
+                b = rpo[ubid]
+                ut = tag >> USE_TY_SHIFT
                 if ut == UINS:
-                    uselatebid = self._lateins(fn, b, nn(u.u_ins), r)
+                    uselatebid = self._lateins(fn, b, ta.cast(Ins, nn(use_obj[uidx])), r)
 
                 elif ut == UPHI:
-                    uselatebid = self._latephi(fn, nn(u.u_phi), r)
+                    uselatebid = self._latephi(fn, ta.cast(Phi, nn(use_obj[uidx])), r)
 
                 elif ut == UJMP:
                     uselatebid = self._latejmp(b, r)

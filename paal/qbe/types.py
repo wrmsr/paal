@@ -7,11 +7,13 @@ integer constants (classes, ref kinds, comparison codes, ...), and the mutable r
 ``ops`` to avoid an import cycle; instruction/jump-type fields here are typed as plain ``int`` (``O``/``J`` are
 ``IntEnum`` subclasses of ``int``).
 """
+import array
 import struct
 import typing as ta
 
 from ..utils import dataclasses as dc
 from ..utils.arena import Arena
+from ..utils.arena import arena_clear_list
 from ..utils.collections import SparseBitIntSet
 from .bits import MASK32
 from .bits import MASK64
@@ -117,6 +119,17 @@ UXXX = 0
 UPHI = 1
 UINS = 2
 UJMP = 3
+
+# Packed flat-CSR use tag layout in `Fn.use_tag` (`array('i')`): `(utype << 28) | bid`
+USE_TY_SHIFT = 28
+USE_BID_MASK = 0x0FFFFFFF
+UPHI_TAG = UPHI << USE_TY_SHIFT
+UINS_TAG = UINS << USE_TY_SHIFT
+UJMP_TAG = UJMP << USE_TY_SHIFT
+
+
+def _new_i32_array() -> array.array[int]:
+    return array.array('i')
 
 
 ##
@@ -678,7 +691,8 @@ class Hint:
 class Tmp:
     name: str = ''
     def_: Ins | None = None
-    use: list[Use] | None = None  # None mirrors a NULL use vector (uses not tracked)
+    use_off: int = dc.field(default=-1) | dc.unboxed_as('i32')  # -1 mirrors NULL use vector (uses not tracked)
+    use_cap: int = dc.field(default=0) | dc.unboxed_as('i32')
     ndef: int = dc.field(default=0) | dc.unboxed_as('i32')
     nuse: int = dc.field(default=0) | dc.unboxed_as('i32')
     bid: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -761,11 +775,21 @@ class Fn:
     # detached/bailed phis.
     blks: list[Blk] = dc.field(default_factory=list, repr=False, compare=False)
     phis: list[Phi] = dc.field(default_factory=list, repr=False, compare=False)
+    # Flat CSR use storage populated by `ssa.fill_use` and appended by `ssa.add_use`:
+    # `use_tag[i] = (utype << 28) | bid`, `use_obj[i] = Ins | Phi | None`.
+    use_tag: array.array[int] = dc.field(default_factory=_new_i32_array, repr=False, compare=False)
+    use_obj: list[Ins | Phi | None] = dc.field(default_factory=list, repr=False, compare=False)
+    use_len: int = dc.field(default=0, repr=False, compare=False)
     arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
     def dispose(self, *, close_arena: bool = True) -> None:
         """Break Blk <-> Phi <-> Alias cycles across the entire function so non-GC IR frees by refcounting."""
 
+        self.use_obj.clear()
+        self.use_len = 0
+        for t in self.tmp:
+            t.def_ = None
+            t.alias.slot = None
         for b in self.blks:
             p = b.phi
             if p is not None:
@@ -783,20 +807,19 @@ class Fn:
             b.dlink = None
             b.pred.clear()
             b.fron.clear()
+            arena_clear_list(b.ins)
         for p in self.phis:
             p.blk.clear()
             p.link = None
-        for t in self.tmp:
-            t.alias.slot = None
-        self.blks.clear()
-        self.phis.clear()
-        self.tmp.clear()
-        self.con.clear()
-        self.con_index.clear()
-        self.con_bits.clear()
-        self.mem.clear()
         self.rpo.clear()
         self.start = None
+        arena_clear_list(self.blks)
+        arena_clear_list(self.phis)
+        arena_clear_list(self.tmp)
+        arena_clear_list(self.con)
+        self.con_index.clear()
+        self.con_bits.clear()
+        arena_clear_list(self.mem)
         self.nblk = 0
         if close_arena:
             self.arena.close()

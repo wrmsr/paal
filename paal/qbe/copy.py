@@ -24,6 +24,7 @@ from .types import KW
 from .types import RTMP
 from .types import UINS
 from .types import UPHI
+from .types import USE_TY_SHIFT
 from .types import WSB
 from .types import WSH
 from .types import WSW
@@ -85,10 +86,13 @@ def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int, list[Phi]], boo
 def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     check(rtype(r) == RTMP)
     t = fn.tmp[ref_val(r)]
-    for un in range(t.nuse):
-        u = nn(t.use)[un]
-        if u.type == UPHI:
-            p = nn(u.u_phi)
+    use_tag = fn.use_tag
+    use_obj = fn.use_obj
+    uoff = t.use_off
+    for uidx in range(uoff, uoff + t.nuse):
+        utype = use_tag[uidx] >> USE_TY_SHIFT
+        if utype == UPHI:
+            p = ta.cast(Phi, nn(use_obj[uidx]))
 
             # during gvn, phi nodes may be replaced by other temps; in this case, the replaced phi uses are added to the
             # replacement temp uses and Phi.to is set to R
@@ -99,8 +103,8 @@ def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
             if _uwl(fn, p.to, w, seen):
                 continue
 
-        elif u.type == UINS:
-            i = nn(u.u_ins)
+        elif utype == UINS:
+            i = ta.cast(Ins, nn(use_obj[uidx]))
             if i.op == O.copy and _uwl(fn, i.to, w, seen):
                 continue
 
