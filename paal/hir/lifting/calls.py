@@ -429,6 +429,11 @@ _LL_BUILTIN_TYPES: dict[str, type | None] = {
 }
 
 _PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
+    (array.array, 1): 'paal_type_call1',
+    (array.array, 2): 'paal_type_call2',
+    (range, 1): 'paal_type_call1',
+    (range, 2): 'paal_type_call2',
+    (range, 3): 'paal_type_call3',
     (str.strip, 0): 'paal_str_strip0',
     (str.lstrip, 0): 'paal_str_lstrip0',
     (str.rstrip, 0): 'paal_str_rstrip0',
@@ -515,6 +520,10 @@ def _ll_kw_builtin_kind(obj: object, has_self: bool, nargs: int, kwnames: object
 
     return None
 
+
+_ARRAY_PURE_TYPECODES: frozenset[str] = frozenset({
+    'b', 'B', 'h', 'H', 'i', 'I', 'l', 'L', 'q', 'Q', 'f', 'd',
+})
 
 _PURE_C_ENCODINGS: frozenset[str] = frozenset({
     'utf-8',
@@ -642,6 +651,22 @@ def _pure_c_info(
             else:
                 return None
         return tuple(guards)
+
+    if obj is array.array:
+        if (
+                n >= 1 and arg_vals and isinstance(arg_vals[0], Const) and
+                type(arg_vals[0].obj) is str and arg_vals[0].obj in _ARRAY_PURE_TYPECODES
+        ):
+            if n == 1:
+                return (False, array.array, ())
+            if n == 2 and arg_types[1] in (array.array, bytes, bytearray):
+                return (False, array.array, ())
+        return None
+
+    if obj is range:
+        if 1 <= n <= 3 and (g := _chk([(i, (int,)) for i in range(n)])) is not None:
+            return (False, range, g)
+        return None
 
     if obj is builtins.id:
         return (False, int, ()) if n == 1 else None
@@ -2484,11 +2509,18 @@ class CallRules:
         callee, receiver = lf.settle(n_in), lf.settle(n_in - 1)
         target = None if many else self._c_target(callee, receiver, nargs)
 
-        # Pure non-callback C calls (e.g. list.pop, StringIO.write, str.startswith, encode_basestring_ascii,
-        # Pattern.match, Match.end, abc.get_cache_token): zero frame sync, zero callee-frame push on hot path,
-        # zero callout budget consumed; cold error path still pushes the exact callee frame for tracebacks/handlers.
+        # Pure non-callback C calls (e.g. array.array, list.pop, StringIO.write, str.startswith,
+        # encode_basestring_ascii, Pattern.match, Match.end, abc.get_cache_token): zero frame sync, zero callee-frame
+        # push on hot path, zero callout budget consumed; cold error path still pushes the exact callee frame.
+        pure_target = target
         if (
-                target is not None and not lf.observed and isinstance(callee, Const) and
+                pure_target is None and not many and isinstance(callee, Const) and
+                isinstance(receiver, Null) and
+                (callee.obj is array.array or (callee.obj is range and lf.inline is None))
+        ):
+            pure_target = CTarget(0, _OBJ.meth_fastcall | _OBJ.meth_keywords, id(callee.obj), 0)
+        if (
+                pure_target is not None and not lf.observed and isinstance(callee, Const) and
                 (lf.inline is None or lf.inline.resumed is not None)
         ):
             arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
@@ -2505,11 +2537,13 @@ class CallRules:
                     st.stack[idx] = lf.as_object(st.stack[idx])
                 window = st.stack[base_idx:]
                 then = lf.after(instr)
-                ll_helper = _PURE_C_LL_HELPERS.get((callee.obj, nargs)) if target.self_addr is None else None
+                if target is None:
+                    lf.pin(callee.obj)
+                ll_helper = _PURE_C_LL_HELPERS.get((callee.obj, nargs))
                 result = lf.emit(self._l.arena.alloc(
                     CallC,
-                    method=target.self_addr is None,
-                    target=target,
+                    method=pure_target.self_addr is None,
+                    target=pure_target,
                     pure=True,
                     mutates=mutates,
                     ll_helper=ll_helper,

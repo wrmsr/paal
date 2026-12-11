@@ -64,6 +64,7 @@ from .types import bits_to_f64
 from .types import f32_to_bits
 from .types import f64_to_bits
 from .types import kwide
+from .types import ref_val
 from .types import req
 from .types import rtype
 from .types import symeq
@@ -461,15 +462,15 @@ def foldref(ctx: Context, fn: Fn, i: Ins) -> Ref:
         return R
 
     if optab[i.op].canfold:
-        if rtype(i.arg[0]) != RCON:
+        if rtype(i.arg0) != RCON:
             return R
-        cl = fn.con[i.arg[0].val]
-        rr = i.arg[1]
+        cl = fn.con[ref_val(i.arg0)]
+        rr = i.arg1
         if req(rr, R):
             rr = CON_Z
         if rtype(rr) != RCON:
             return R
-        cr = fn.con[rr.val]
+        cr = fn.con[ref_val(rr)]
         return _opfold(ctx, i.op, i.cls, cl, cr, fn)
 
     return R

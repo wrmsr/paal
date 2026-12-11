@@ -138,7 +138,7 @@ def test_a_64_bit_constant_stored_to_a_slot():
     fn.slot = 4
 
     def ins():
-        return Ins(O.copy, KL, SLOT(2), [CON(2), R])
+        return Ins(O.copy, KL, SLOT(2), CON(2), R)
 
     f = io.StringIO()
     e = _E(f, fn)

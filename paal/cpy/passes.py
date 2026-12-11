@@ -173,6 +173,131 @@ _FieldState = tuple[bool, tuple[Value, ...]]  # (held back and still to be store
 _FrameState = dict[_FrameField, _FieldState]
 
 
+def _fs_succs(blk: Block) -> tuple[str, ...]:
+    term = blk.term
+    if isinstance(term, Jmp):
+        return (term.target,)
+    if isinstance(term, Jnz):
+        t1 = term.if_true
+        t2 = term.if_false
+        return (t1,) if t1 == t2 else (t1, t2)
+    return ()
+
+
+def _fs_step(
+        inst: Inst,
+        state: _FrameState,
+        out: list[Inst] | None,
+        within: dict[Value, Value],
+        raw: dict[Temp, _FrameField],
+) -> None:
+    if isinstance(inst, (SetStackTop, SetInstrPtr)):
+        args = inst.args
+        key = (type(inst), args[0])
+        if state.get(key) != (False, args):
+            state[key] = (True, args)
+        return  # (never emitted here: made at an observer, or dropped)
+    if isinstance(inst, Call):
+        if state:
+            if out is not None:
+                for key, (held, args) in state.items():
+                    if held:
+                        out.append(key[0](None, args))
+            handed0: Value | None = None
+            handed_set: set[Value] | None = None
+            for a in inst.args:
+                fr = within.get(a.val)
+                if fr is not None:
+                    if handed0 is None or handed0 == fr:
+                        handed0 = fr
+                    else:
+                        if handed_set is None:
+                            handed_set = {handed0}
+                        handed_set.add(fr)
+            fr_fn = within.get(inst.fn)
+            if fr_fn is not None:
+                if handed0 is None or handed0 == fr_fn:
+                    handed0 = fr_fn
+                else:
+                    if handed_set is None:
+                        handed_set = {handed0}
+                    handed_set.add(fr_fn)
+            if handed0 is None:
+                for key, (held, args) in state.items():
+                    if held:
+                        state[key] = (False, args)
+            elif handed_set is None:
+                for key in list(state):
+                    if key[1] == handed0:
+                        del state[key]
+                    else:
+                        st_v = state[key]
+                        if st_v[0]:
+                            state[key] = (False, st_v[1])
+            else:
+                for key in list(state):
+                    if key[1] in handed_set:
+                        del state[key]
+                    else:
+                        st_v = state[key]
+                        if st_v[0]:
+                            state[key] = (False, st_v[1])
+    elif isinstance(inst, Store):
+        if state and isinstance(inst.addr, Temp) and inst.addr in raw:
+            state.pop(raw[inst.addr], None)
+    elif isinstance(inst, Load):
+        if state and isinstance(inst.addr, Temp):
+            key_r = raw.get(inst.addr)
+            if key_r is not None:
+                st_r = state.get(key_r)
+                if st_r is not None and st_r[0]:
+                    if out is not None:
+                        out.append(key_r[0](None, st_r[1]))
+                    state[key_r] = (False, st_r[1])
+    elif isinstance(inst, Macro):
+        if inst.observes_frame:  # (a runtime op not yet expanded: it may do anything a call may)
+            if state:
+                if out is not None:
+                    for key, (held, args) in state.items():
+                        if held:
+                            out.append(key[0](None, args))
+                state.clear()
+    if out is not None:
+        out.append(inst)
+
+
+def _fs_leave(blk: Block, state: _FrameState, out: list[Inst] | None) -> None:
+    term = blk.term
+    if term is None or isinstance(term, Ret):
+        if out is not None and state:
+            for key, (held, args) in state.items():
+                if held:
+                    out.append(key[0](None, args))
+        state.clear()
+
+
+def _fs_meet(states: list[_FrameState]) -> _FrameState:
+    first = states[0]
+    n = len(states)
+    if n == 1:
+        return dict(first)
+    met: _FrameState = {}
+    for key, (held, args) in first.items():
+        h = held
+        ok = True
+        for i in range(1, n):
+            o = states[i]
+            ov = o.get(key)
+            if ov is None or ov[1] != args:
+                ok = False
+                break
+            if ov[0]:
+                h = True
+        if ok:
+            met[key] = (h, args)
+    return met
+
+
 def sink_frame_stores(fn: Function) -> int:
     """
     Hold each frame->stackpointer / frame->instr_ptr store back until something can look at the frame, across blocks
@@ -204,14 +329,20 @@ def sink_frame_stores(fn: Function) -> int:
     """
 
     lay = object_layout()
-    field_of_offset = {lay.frame_stackpointer_offset: SetStackTop, lay.frame_instr_ptr_offset: SetInstrPtr}
+    sp_off = lay.frame_stackpointer_offset
+    ip_off = lay.frame_instr_ptr_offset
     # the address temps of plain accesses to the two fields: t = frame + offset
     raw: dict[Temp, _FrameField] = {}
     frames: set[Value] = set()
+    cands: list[Inst] = []
+    before = 0
     for blk in fn.blocks:
         for inst in blk.insts:
             if isinstance(inst, (SetStackTop, SetInstrPtr)):
                 frames.add(inst.args[0])
+                before += 1
+            elif isinstance(inst, (Add, Copy, Phi)):
+                cands.append(inst)
     if not frames:
         return 0
     # ... and every temp that is a frame or an address in one: frame + k, and copies and phis of those
@@ -219,109 +350,67 @@ def sink_frame_stores(fn: Function) -> int:
     grew = True
     while grew:
         grew = False
-        for blk in fn.blocks:
-            for inst in blk.insts:
-                if isinstance(inst, Add):
-                    dst = inst.dst
-                    if dst not in within and inst.lhs in within and isinstance(inst.rhs, Const):
-                        within[dst] = within[inst.lhs]
-                        if inst.lhs in frames and inst.rhs.value in field_of_offset:
-                            raw[dst] = (field_of_offset[inst.rhs.value], inst.lhs)
-                        grew = True
-                elif isinstance(inst, Copy):
-                    dst = inst.dst
-                    if dst not in within and inst.src in within:
-                        within[dst] = within[inst.src]
-                        grew = True
-                elif isinstance(inst, Phi):
-                    dst = inst.dst
-                    if dst not in within:
-                        for _, pv in inst.incoming:
-                            if pv in within:
-                                within[dst] = within[pv]
-                                grew = True
-                                break
-
-    def step(inst: Inst, state: _FrameState, out: list[Inst] | None) -> None:
-        # one instruction's effect on the state; with `out`, also the rewritten instruction stream
-        if isinstance(inst, Macro):
-            if isinstance(inst, (SetStackTop, SetInstrPtr)):
-                key = (type(inst), inst.args[0])
-                if state.get(key) != (False, inst.args):
-                    state[key] = (True, inst.args)
-                return  # (never emitted here: made at an observer, or dropped)
-            if inst.observes_frame:  # (a runtime op not yet expanded: it may do anything a call may)
-                if state:
-                    if out is not None:
-                        for key, (held, args) in state.items():
-                            if held:
-                                out.append(key[0](None, args))
-                    state.clear()
-        elif isinstance(inst, Call):
-            if state:
-                if out is not None:
-                    for key, (held, args) in state.items():
-                        if held:
-                            out.append(key[0](None, args))
-                handed: set[Value] = set()
-                for a in inst.args:
-                    if a.val in within:
-                        handed.add(within[a.val])
-                if inst.fn in within:
-                    handed.add(within[inst.fn])
-                for key in list(state):
-                    if key[1] in handed:
-                        del state[key]
-                    else:
-                        state[key] = (False, state[key][1])
-        elif isinstance(inst, Store):
-            if state and isinstance(inst.addr, Temp) and inst.addr in raw:
-                state.pop(raw[inst.addr], None)
-        elif isinstance(inst, Load):
-            if state and isinstance(inst.addr, Temp) and inst.addr in raw:
-                key = raw[inst.addr]
-                if key in state and state[key][0]:
-                    if out is not None:
-                        out.append(key[0](None, state[key][1]))
-                    state[key] = (False, state[key][1])
-        if out is not None:
-            out.append(inst)
-
-    def leave(blk: Block, state: _FrameState, out: list[Inst] | None) -> None:
-        if isinstance(blk.term, Ret) or blk.term is None:
-            if out is not None:
-                out.extend(key[0](None, args) for key, (held, args) in state.items() if held)
-            state.clear()
-
-    def meet(states: list[_FrameState]) -> _FrameState:
-        first, rest = states[0], states[1:]
-        met: _FrameState = {}
-        for key, (held, args) in first.items():
-            if all(key in o and o[key][1] == args for o in rest):
-                met[key] = (held or any(o[key][0] for o in rest), args)
-        return met
+        for inst in cands:
+            if isinstance(inst, Add):
+                dst = inst.dst
+                if dst not in within and inst.lhs in within and isinstance(inst.rhs, Const):
+                    within[dst] = within[inst.lhs]
+                    if inst.lhs in frames:
+                        rv = inst.rhs.value
+                        if rv == sp_off:
+                            raw[dst] = (SetStackTop, inst.lhs)
+                        elif rv == ip_off:
+                            raw[dst] = (SetInstrPtr, inst.lhs)
+                    grew = True
+            elif isinstance(inst, Copy):
+                dst = inst.dst
+                if dst not in within and inst.src in within:
+                    within[dst] = within[inst.src]
+                    grew = True
+            elif isinstance(inst, Phi):
+                dst = inst.dst
+                if dst not in within:
+                    for _, pv in inst.incoming:
+                        if pv in within:
+                            within[dst] = within[pv]
+                            grew = True
+                            break
 
     by_label = {b.label: b for b in fn.blocks}
     preds: dict[str, list[str]] = {b.label: [] for b in fn.blocks}
+    succs_by_label: dict[str, tuple[str, ...]] = {}
     for b in fn.blocks:
-        for succ in dict.fromkeys(_successors(b)):
-            if succ in preds:
-                preds[succ].append(b.label)
+        sc = _fs_succs(b)
+        succs_by_label[b.label] = sc
+        for succ in sc:
+            ps = preds.get(succ)
+            if ps is not None:
+                ps.append(b.label)
     entry = fn.blocks[0].label
     # reverse postorder from the entry (what is not reached keeps its eager stores, minus nothing)
     order: list[str] = []
     seen = {entry}
-    stack: list[tuple[str, ta.Iterator[str]]] = [(entry, iter(_successors(by_label[entry])))]
-    while stack:
-        label, rest = stack[-1]
-        for succ in rest:
+    stk_lbl: list[str] = [entry]
+    stk_idx: list[int] = [0]
+    while stk_lbl:
+        label = stk_lbl[-1]
+        si = stk_idx[-1]
+        sc = succs_by_label[label]
+        advanced = False
+        while si < len(sc):
+            succ = sc[si]
+            si += 1
             if succ in by_label and succ not in seen:
+                stk_idx[-1] = si
                 seen.add(succ)
-                stack.append((succ, iter(_successors(by_label[succ]))))
+                stk_lbl.append(succ)
+                stk_idx.append(0)
+                advanced = True
                 break
-        else:
+        if not advanced:
             order.append(label)
-            stack.pop()
+            stk_lbl.pop()
+            stk_idx.pop()
     order.reverse()
 
     exits: dict[str, _FrameState] = {}
@@ -330,20 +419,26 @@ def sink_frame_stores(fn: Function) -> int:
     while changed:
         changed = False
         for label in order:
-            known = [exits[p] for p in preds[label] if p in exits]
-            state: _FrameState = {} if label == entry or not known else meet(known)
+            if label == entry:
+                state: _FrameState = {}
+            else:
+                known: list[_FrameState] = []
+                for p in preds[label]:
+                    ep = exits.get(p)
+                    if ep is not None:
+                        known.append(ep)
+                state = _fs_meet(known) if known else {}
             if enters.get(label) != state or label not in exits:
                 enters[label] = dict(state)
                 blk = by_label[label]
                 for inst in blk.insts:
-                    step(inst, state, None)
-                leave(blk, state, None)
+                    _fs_step(inst, state, None, within, raw)
+                _fs_leave(blk, state, None)
                 if exits.get(label) != state:
                     exits[label] = state
                     changed = True
 
-    before = sum(isinstance(i, (SetStackTop, SetInstrPtr)) for b in fn.blocks for i in b.insts)
-    edge_blocks: list[tuple[str, Block]] = []  # (after which block, the new block)
+    edge_by_target: dict[str, list[Block]] = {}  # target label -> new edge blocks placed before it
     renamed: dict[tuple[str, str], str] = {}   # (pred, succ) -> the block now between them
     n = 0
     for label in order:
@@ -351,57 +446,85 @@ def sink_frame_stores(fn: Function) -> int:
         state = dict(enters[label])
         out: list[Inst] = []
         for inst in blk.insts:
-            step(inst, state, out)
-        leave(blk, state, out)
+            _fs_step(inst, state, out, within, raw)
+        _fs_leave(blk, state, out)
         term = blk.term
-        succs = [s for s in dict.fromkeys(_successors(blk)) if s in enters]
+        succs = [s for s in succs_by_label[label] if s in enters]
         # what each edge must make: held back here, and not held back (as the same value) where the edge goes
-        owed = {
-            s: [key[0](None, args) for key, (held, args) in state.items()
-                if held and enters[s].get(key) != (True, args)]
-            for s in succs
-        }
-        if succs and all(owed[s] for s in succs) and all(owed[s] == owed[succs[0]] for s in succs):
-            out.extend(owed[succs[0]])
-        else:
+        if succs and state:
+            owed: list[list[Inst]] = []
             for s in succs:
-                if not owed[s]:
-                    continue
-                if len(succs) == 1:
-                    out.extend(owed[s])
-                    continue
-                n += 1
-                ar = fn.arena
-                via = ar.alloc(
-                    Block, f'{label}.fs{n}', list(owed[s]), ar.alloc(Jmp, s), cold=by_label[s].cold or blk.cold,
-                )
-                edge_blocks.append((s, via))
-                renamed[(label, s)] = via.label
-                if not isinstance(term, Jnz):
-                    raise TypeError(term)
-                term = blk.term = ar.alloc(
-                    Jnz,
-                    term.cond,
-                    via.label if term.if_true == s else term.if_true,
-                    via.label if term.if_false == s else term.if_false,
-                )
+                es = enters[s]
+                ow: list[Inst] = []
+                for key, (held, args) in state.items():
+                    if held and es.get(key) != (True, args):
+                        ow.append(key[0](None, args))
+                owed.append(ow)
+            all_nonempty = True
+            all_same = True
+            ow0 = owed[0]
+            for ow in owed:
+                if not ow:
+                    all_nonempty = False
+                if ow != ow0:
+                    all_same = False
+            if all_nonempty and all_same:
+                out.extend(ow0)
+            else:
+                ns = len(succs)
+                for si in range(ns):
+                    ow = owed[si]
+                    if not ow:
+                        continue
+                    if ns == 1:
+                        out.extend(ow)
+                        continue
+                    s = succs[si]
+                    n += 1
+                    ar = fn.arena
+                    via = ar.alloc(
+                        Block, f'{label}.fs{n}', list(ow), ar.alloc(Jmp, s), cold=by_label[s].cold or blk.cold,
+                    )
+                    eb_list = edge_by_target.get(s)
+                    if eb_list is None:
+                        edge_by_target[s] = [via]
+                    else:
+                        eb_list.append(via)
+                    renamed[(label, s)] = via.label
+                    if not isinstance(term, Jnz):
+                        raise TypeError(term)
+                    term = blk.term = ar.alloc(
+                        Jnz,
+                        term.cond,
+                        via.label if term.if_true == s else term.if_true,
+                        via.label if term.if_false == s else term.if_false,
+                    )
         blk.insts = out
-    if edge_blocks:
+    if edge_by_target:
         ar = fn.arena
         # an edge's block sits just before its target (layout only), and the target's phis name it as their source
         placed: list[Block] = []
         for blk in fn.blocks:
-            placed.extend(via for target, via in edge_blocks if target == blk.label)
+            vias = edge_by_target.get(blk.label)
+            if vias is not None:
+                placed.extend(vias)
             placed.append(blk)
         fn.blocks[:] = placed
         for (pred, succ), via_label in renamed.items():
             blk = by_label[succ]
-            blk.insts = [
-                ar.alloc(Phi, i.dst, i.ty, tuple((via_label if src == pred else src, v) for src, v in i.incoming))
-                if isinstance(i, Phi) else i
-                for i in blk.insts
-            ]
-    after = sum(isinstance(i, (SetStackTop, SetInstrPtr)) for b in fn.blocks for i in b.insts)
+            new_insts: list[Inst] = []
+            for i in blk.insts:
+                if isinstance(i, Phi):
+                    new_inc = [(via_label if src == pred else src, v) for src, v in i.incoming]
+                    new_insts.append(ar.alloc(Phi, i.dst, i.ty, tuple(new_inc)))
+                else:
+                    new_insts.append(i)
+            blk.insts = new_insts
+    after = 0
+    for b in fn.blocks:
+        for i in b.insts:
+            if isinstance(i, (SetStackTop, SetInstrPtr)):
+                after += 1
     return before - after
 
 
@@ -412,7 +535,12 @@ def expand_frame_stores(fn: Function) -> None:
     ar = fn.arena
     n = 0
     for blk in fn.blocks:
-        if not any(isinstance(i, (SetStackTop, SetInstrPtr)) for i in blk.insts):
+        has_fs = False
+        for i in blk.insts:
+            if isinstance(i, (SetStackTop, SetInstrPtr)):
+                has_fs = True
+                break
+        if not has_fs:
             continue
         out: list[Inst] = []
         for inst in blk.insts:

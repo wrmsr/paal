@@ -19,6 +19,8 @@ from .types import Fn
 from .types import Ins
 from .types import R
 from .types import kbase
+from .types import ref_type
+from .types import ref_val
 from .util import Context
 from .util import add_bins
 from .util import add_ins
@@ -45,10 +47,10 @@ def place_compares(fn: Fn) -> int:
     b = fn.start
     while b is not None:
         r = b.jmp.arg
-        if b.jmp.type != J.jnz or r.type != RTMP or r.val < TMP0:
+        if b.jmp.type != J.jnz or ref_type(r) != RTMP or ref_val(r) < TMP0:
             b = b.link
             continue
-        t = fn.tmp[r.val]
+        t = fn.tmp[ref_val(r)]
         i = t.def_
         if t.nuse != 1 or t.ndef != 1 or t.bid != b.id or i is None:
             b = b.link
@@ -57,7 +59,7 @@ def place_compares(fn: Fn) -> int:
         if not ok or kind not in (KW, KL) or i.iid == len(b.ins) - 1:
             b = b.link
             continue
-        if any(a.type != RCON and (a.type != RTMP or a.val < TMP0) for a in i.arg):
+        if any(ref_type(a) != RCON and (ref_type(a) != RTMP or ref_val(a) < TMP0) for a in (i.arg0, i.arg1)):
             b = b.link
             continue
         p = i.iid
@@ -122,12 +124,12 @@ class _Ifconvert:
             add_bins(ins, elseb, ar)
         check(joinb.npred == 2)
         if joinb.phi is not None:
-            sel = ar.alloc(Ins, O.sel0, KW, R, [ifb.jmp.arg, R])
+            sel = ar.alloc(Ins, O.sel0, KW, R, ifb.jmp.arg, R)
             add_ins(ins, sel, ar)
 
         p = joinb.phi
         while p is not None:
-            sel = ar.alloc(Ins, O.sel1, p.cls, p.to, [phiarg(p, thenb), phiarg(p, elseb)])
+            sel = ar.alloc(Ins, O.sel1, p.cls, p.to, phiarg(p, thenb), phiarg(p, elseb))
             add_ins(ins, sel, ar)
             p = p.link
 

@@ -72,7 +72,13 @@ is_single_threaded(PyThreadState *ts)
         return false;
     }
     PyInterpreterState *interp = ts->interp;
-    return interp != nullptr && interp->threads.head == ts && ts->next == nullptr;
+    if (interp == nullptr) {
+        return false;
+    }
+    PyMutex_Lock(&interp->runtime->interpreters.mutex);
+    bool st = (interp->threads.head == ts && ts->next == nullptr);
+    PyMutex_Unlock(&interp->runtime->interpreters.mutex);
+    return st;
 }
 
 
@@ -127,16 +133,23 @@ qsbr_goal_reached_poll(struct _qsbr_thread_state *qsbr, uint64_t goal)
 
 
 static inline uint64_t
-qsbr_advance_goal(PyThreadState *ts)
+qsbr_advance_goal_raw(PyThreadState *ts)
 {
-    if (is_single_threaded(ts)) {
-        return 0;
-    }
     struct _qsbr_thread_state *qsbr = current_qsbr(ts);
     if (qsbr == nullptr || qsbr->shared == nullptr) {
         return 0;
     }
     return _Py_atomic_add_uint64(&qsbr->shared->wr_seq, QSBR_INCR) + QSBR_INCR;
+}
+
+
+static inline uint64_t
+qsbr_advance_goal(PyThreadState *ts)
+{
+    if (is_single_threaded(ts)) {
+        return 0;
+    }
+    return qsbr_advance_goal_raw(ts);
 }
 
 
@@ -452,7 +465,8 @@ drain_global_quarantine_for_slab(bool want_slab, bool force_poll)
         for (PaalArenaSlab *s = g_global_quarantine_head; s != nullptr; s = s->next) {
             if (s->qsbr_goal == UINT64_MAX) {
                 if (!has_stamped) {
-                    stamped_goal = qsbr_advance_goal(ts);
+                    // Use raw QSBR advance here so we never nest interpreters.mutex under g_cage_mutex.
+                    stamped_goal = qsbr_advance_goal_raw(ts);
                     has_stamped = true;
                 }
                 s->qsbr_goal = stamped_goal;

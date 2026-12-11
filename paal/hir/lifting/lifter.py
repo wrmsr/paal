@@ -44,6 +44,8 @@ from ...bytecode.consumers import consuming_call_across
 from ...bytecode.decoding import Block as DecodedBlock
 from ...bytecode.decoding import DecodedCode
 from ...bytecode.decoding import DecodedInstr
+from ...bytecode.decoding import UnsupportedError
+from ...bytecode.decoding import decode
 from ...clean import is_scratch_thread
 from ...cpy.layout import object_layout
 from ...opinfo.intrinsics import BuildContainer
@@ -1441,6 +1443,46 @@ class Lifter(Lifting):
         post.reverse()
         return post
 
+    @staticmethod
+    def _code_returns_int(code: types.CodeType) -> bool:
+        """True for tiny pure functions whose every RETURN_VALUE is immediately fed by an int op or int literal."""
+
+        if len(code_bytes(code)) > 96:
+            return False
+        try:
+            dec = decode(code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+        instrs = sorted(dec.instrs, key=lambda i: i.offset)
+        found_ret = False
+        for idx, ins in enumerate(instrs):
+            if ins.opinfo.name != 'RETURN_VALUE':
+                continue
+            found_ret = True
+            if idx == 0:
+                return False
+            p = instrs[idx - 1]
+            pn = p.opinfo.name
+            if pn == 'LOAD_SMALL_INT':
+                continue
+            if pn == 'LOAD_CONST':
+                c = code.co_consts[p.oparg]
+                if type(c) is int and -_COMPACT_LIMIT < c < _COMPACT_LIMIT:
+                    continue
+                return False
+            if pn == 'BINARY_OP':
+                if _INT_ONLY_OPS.get(p.oparg) in ('and', 'or', 'xor', 'lshift', 'rshift', 'floordiv', 'mod'):
+                    continue
+                if _ARITH.get(p.oparg) in ('add', 'sub') and idx >= 2:
+                    pp = instrs[idx - 2]
+                    if pp.opinfo.name == 'LOAD_SMALL_INT':
+                        continue
+                    if pp.opinfo.name == 'LOAD_CONST' and type(code.co_consts[pp.oparg]) is int:
+                        continue
+                return False
+            return False
+        return found_ret
+
     def _number_fed(self, store: DecodedInstr) -> Rep | None:
         """What kind of machine number the instruction laid out before a store leaves, going by the profile."""
 
@@ -1474,6 +1516,28 @@ class Lifter(Lifting):
                 return Rep.INT
             if seen_u == (float,):
                 return Rep.FLOAT
+            return None
+
+        if pname == 'LOAD_ATTR' and not (prev.oparg & 1):
+            recv = self._profile.read(Receivers, prev.offset)
+            if recv is not None and recv.one is not None:
+                pm = _rt.plan_member_attr(recv.one, sys.intern(self._code.co_names[prev.oparg >> 1]))
+                if pm is not None:
+                    mkind = pm[2]
+                    if mkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
+                        return Rep.INT
+                    if mkind in ('f32', 'f64'):
+                        return Rep.FLOAT
+            return None
+
+        if pname == 'CALL':
+            bplan = self._calls._plans.builtin.get(prev.offset)  # noqa: SLF001
+            if bplan is not None and bplan.kind == 'len':
+                return Rep.INT
+            cal = self._profile.read(Callees, prev.offset)
+            if cal is not None and cal.kind == 'function' and cal.code is not None:
+                if self._code_returns_int(cal.code):
+                    return Rep.INT
             return None
 
         if pname != 'BINARY_OP':
@@ -1591,7 +1655,7 @@ class Lifter(Lifting):
                         fed = self._number_fed(instr)
                         at_i = self._at[instr.offset]
                         prev_name = self._ordered[at_i - 1].opinfo.name if at_i > 0 else ''
-                        is_arith = fed is not None and prev_name in ('BINARY_OP', 'UNARY_NEGATIVE')
+                        is_arith = fed is not None and prev_name in ('BINARY_OP', 'UNARY_NEGATIVE', 'LOAD_ATTR', 'CALL')
                         def_non_num = fed is None and prev_name in _non_num_prev
                         if fed is None and not def_non_num:
                             seen_unknown.add(idx)
@@ -2560,9 +2624,21 @@ class Lifter(Lifting):
                         bad_const_shift = not (0 <= right.value.value < 59)
 
                 if not is_big_input and not bad_const_shift:
+                    lv = self._int_of(left, state)
+                    rv = self._int_of(right, state)
+                    no_leave = (
+                        self._inline is not None and (
+                            int_only in ('and', 'or', 'xor') or
+                            (int_only == 'rshift' and isinstance(rv, ConstInt) and 0 <= rv.value < 59)
+                        )
+                    )
                     result = self._emit(self._arena.alloc(
                         IntBinary,
-                        op=int_only, args=[self._int_of(left, state), self._int_of(right, state)], state=state))
+                        op=int_only,
+                        args=[lv, rv],
+                        checked=not no_leave,
+                        state=None if no_leave else state,
+                    ))
                     del st.stack[-2:]
                     self._release_number(left)
                     self._release_number(right)
@@ -5279,6 +5355,96 @@ class Lifter(Lifting):
             return False
         return all(i.opinfo.name in _COLD_CONST_RET_PRE for i in blk.instrs[:-1])
 
+    def _is_always_raising_call_block(self, blk: DecodedBlock) -> bool:
+        """
+        True for tiny zero-sample cold blocks (e.g. `check(False)` / `die(...)` / `err(...)`) whose only call is to
+        a known global function proven by its decoded bytecode to raise unconditionally (or on constant falsy arg 0).
+        Safe as a pure cold-branch-pruning heuristic because pruning emits `Leave` to run the exact bytecode.
+        """
+
+        if self._dicts is None or not blk.instrs or len(blk.instrs) > 8:
+            return False
+        first = blk.instrs[0]
+        if first.opinfo.name != 'LOAD_GLOBAL':
+            return False
+        gname = self._code.co_names[first.oparg >> 1]
+        globals_, builtins_ = self._dicts
+        if type(globals_) is not dict or type(builtins_) is not dict:
+            return False
+        fn = globals_.get(gname)
+        if fn is None and gname not in globals_:
+            fn = builtins_.get(gname)
+        if type(fn) is not types.FunctionType:
+            return False
+        code = fn.__code__
+        if len(code_bytes(code)) > 160:
+            return False
+        try:
+            dec = decode(code, refuse_instrumented=True)
+        except UnsupportedError:
+            return False
+        if any(i.handler is not None for i in dec.instrs):
+            return False
+        if not any(b.instrs and b.instrs[-1].opinfo.control in ('raise', 'reraise') for b in dec.blocks):
+            return False
+
+        # Case 1: unconditional raiser (zero `return` blocks anywhere in callee, e.g. `die(...)`, `err(...)`).
+        if not any(b.instrs and b.instrs[-1].opinfo.control == 'return' for b in dec.blocks):
+            return True
+
+        # Case 2: assertion helper (`if not cond: raise ...`) invoked with a constant falsy arg 0.
+        if len(blk.instrs) < 3:
+            return False
+        a0 = blk.instrs[1]
+        falsy_arg0 = False
+        if a0.opinfo.name == 'LOAD_CONST':
+            c = self._code.co_consts[a0.oparg]
+            falsy_arg0 = c is False or c is None or (type(c) is int and c == 0)
+        elif a0.opinfo.name == 'LOAD_SMALL_INT':
+            falsy_arg0 = a0.oparg == 0
+        elif a0.opinfo.name == 'LOAD_COMMON_CONSTANT':
+            c = _COMMON_CONSTANTS[a0.oparg]
+            falsy_arg0 = c is False or c is None
+        if not falsy_arg0:
+            return False
+
+        by_lbl = {b.label: b for b in dec.blocks}
+        eb = by_lbl.get(dec.entry_label)
+        if eb is None or len(eb.successors) != 2:
+            return False
+        e_ins = [i for i in eb.instrs if i.opinfo.name != 'RESUME']
+        if not (
+                len(e_ins) in (2, 3) and
+                e_ins[0].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and e_ins[0].oparg == 0 and
+                e_ins[-1].opinfo.name == 'POP_JUMP_IF_TRUE' and
+                (len(e_ins) == 2 or e_ins[1].opinfo.name == 'TO_BOOL')
+        ):
+            return False
+
+        # Verify every reachable block on the falsy (`fall`) arm ends in `raise`/`reraise` (never `return`).
+        fall_lbl = eb.successors[1]
+        seen: set[str] = set()
+        work = [fall_lbl]
+        saw_raise = False
+        while work:
+            lbl = work.pop()
+            if lbl in seen:
+                continue
+            seen.add(lbl)
+            b = by_lbl.get(lbl)
+            if b is None or not b.instrs:
+                return False
+            ctrl = b.instrs[-1].opinfo.control
+            if ctrl == 'return':
+                return False
+            if ctrl in ('raise', 'reraise'):
+                saw_raise = True
+                continue
+            if not b.successors:
+                return False
+            work.extend(b.successors)
+        return saw_raise
+
     def _cold_arm_worth_pruning(
             self,
             cold_lbl: str,
@@ -5302,6 +5468,9 @@ class Lifter(Lifting):
             nxt = by_label.get(blk.successors[0])
             if nxt is not None:
                 blk = nxt
+
+        if not in_inline and self._is_always_raising_call_block(blk):
+            return True
 
         if not in_inline and len(self._code.co_code) > 512:
             # In large non-frameless functions, pruning a mid-function non-terminating cold branch risks kicking
@@ -5721,7 +5890,7 @@ class Lifter(Lifting):
         costs time and nothing else: the lowering asks the iterator itself.)
         """
 
-        if len(self._state.stack) >= 2:
+        if self._state is not None and len(self._state.stack) >= 2:
             top_v = self._state.stack[-2].value
             if isinstance(top_v, CallKnown) and top_v.is_generator:
                 return 'generator'

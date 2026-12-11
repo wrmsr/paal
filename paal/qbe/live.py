@@ -7,10 +7,11 @@ rglob/retregs/argregs sets are folded in.
 """
 import array
 import sys
+import typing as ta
 
+from ..utils import dataclasses as dc
 from ..utils.collections import BitIntSet
 from ..utils.collections import SparseBitIntSet
-from .bits import MASK64
 from .check import check
 from .check import nn
 from .ops import O
@@ -18,11 +19,16 @@ from .types import RCALL
 from .types import RMEM
 from .types import RTMP
 from .types import TMP0
+from .types import Addr
 from .types import Blk
 from .types import BSet
 from .types import Fn
 from .types import Phi
+from .types import Ref
+from .types import Tmp
 from .types import kbase
+from .types import ref_type
+from .types import ref_val
 from .types import rtype
 from .util import Context
 from .util import dumpts
@@ -50,15 +56,15 @@ def liveon(v: BSet, b: Blk, s: Blk) -> None:
     p = s.phi
     while p is not None:
         if rtype(p.to) == RTMP:
-            v.clr(p.to.val)
+            v.clr(ref_val(p.to))
         p = p.link
 
     p = s.phi
     while p is not None:
         for a in range(p.narg):
             if p.blk[a] is b and rtype(p.arg[a]) == RTMP:
-                v.set(p.arg[a].val)
-                b.gen.set(p.arg[a].val)
+                v.set(ref_val(p.arg[a]))
+                b.gen.set(ref_val(p.arg[a]))
 
         p = p.link
 
@@ -150,88 +156,101 @@ def _count_words_f(out_w: array.array, f_w: array.array, base: int, nw: int) -> 
     return tot, nf
 
 
-def _fill_live_sparse(ctx: Context, f: Fn) -> None:
-    """Sparse `SparseBitIntSet` liveness solver for large functions (`nw > _DENSE_MAX_NW`): O(live), zero-copy."""
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _SparseLive:
+    tmp: list[Tmp]
+    mem: list[Addr]
+    retregs: ta.Callable[[Ref, list[int] | None], int]
+    argregs: ta.Callable[[Ref, list[int] | None], int]
+    use_r: list[int]
+    kill_r: list[int]
+    gen_r: list[int]
+    in_r: list[int]
+    out_r: list[int]
+    use_s: list[SparseBitIntSet]
+    kill_s: list[SparseBitIntSet | None]
+    gen_s: list[SparseBitIntSet]
+    out_s: list[SparseBitIntSet]
+    has_phi: bytearray
+    phidef_r: list[int]
+    phidef_s: list[SparseBitIntSet | None]
+    phiarg_r: dict[int, int]
+    phiarg_s: dict[int, SparseBitIntSet]
+    stamp: array.array
+    seen1: array.array
+    seen2: array.array
+    f_set: BitIntSet
+    over_state: bytearray
+    over_stamp: array.array
+    m2: list[int]
+    nlv: list[int]
+    rglob: int = dc.field() | dc.unboxed_as(False)
+    freg: int = dc.field() | dc.unboxed_as(False)
+    nblk: int = dc.field() | dc.unboxed_as('i32')
+    nrglob: int = dc.field() | dc.unboxed_as('i32')
+    nrsave0: int = dc.field() | dc.unboxed_as('i32')
+    nrsave1: int = dc.field() | dc.unboxed_as('i32')
+    has_f: bool = False
 
-    t_ = ctx.T
-    tmp = f.tmp
-    ntmp = f.ntmp
-    mem = f.mem
-    rglob = t_.rglob
-    retregs = nn(t_.retregs)
-    argregs = nn(t_.argregs)
-    nrsave = t_.nrsave
-    call = O.call
-    nblk = f.nblk
-    rpo = f.rpo
-
-    use_r = [0] * nblk
-    kill_r = [0] * nblk
-    gen_r = [0] * nblk
-    in_r = [0] * nblk
-    out_r = [rglob] * nblk
-
-    # All sparse bitsets store virtual temp indices shifted by `-TMP0`, matching `BSet.s` directly.
-    use_s: list[SparseBitIntSet] = [SparseBitIntSet() for _ in range(nblk)]
-    kill_s: list[SparseBitIntSet] = [SparseBitIntSet() for _ in range(nblk)]
-    gen_s: list[SparseBitIntSet] = [SparseBitIntSet() for _ in range(nblk)]
-    out_s: list[SparseBitIntSet] = [SparseBitIntSet() for _ in range(nblk)]
-
-    has_phi = [False] * nblk
-    phidef_r = [0] * nblk
-    phidef_s: list[SparseBitIntSet | None] = [None] * nblk
-    phiarg_r: dict[tuple[int, int], int] = {}
-    phiarg_s: dict[tuple[int, int], SparseBitIntSet] = {}
-
-    for n in range(nblk):
-        b = rpo[n]
+    def scan_blk(self, b: Blk) -> None:
         bid = b.id
+        mem = self.mem
+        nblk = self.nblk
+        gen_s = self.gen_s
+        gen_r = self.gen_r
         if b.phi is not None:
-            has_phi[bid] = True
+            self.has_phi[bid] = 1
             pdr = 0
             pds = SparseBitIntSet()
+            phiarg_r = self.phiarg_r
+            phiarg_s = self.phiarg_s
             ph: Phi | None = b.phi
             while ph is not None:
-                if rtype(ph.to) == RTMP:
-                    tv = ph.to.val
-                    if tv >= TMP0:
-                        pds.add(tv - TMP0)
-                    else:
-                        pdr |= 1 << tv
+                if ref_type(ph.to) == RTMP:
+                    tv = ref_val(ph.to)
+                    if tv != 0:
+                        if tv >= TMP0:
+                            pds.add(tv - TMP0)
+                        else:
+                            pdr |= 1 << tv
 
                 for a in range(ph.narg):
                     pa = ph.arg[a]
-                    if rtype(pa) == RTMP:
-                        pbid = ph.blk[a].id
-                        ekey = (pbid, bid)
-                        pv = pa.val
-                        if pv >= TMP0:
-                            iv = pv - TMP0
-                            es = phiarg_s.get(ekey)
-                            if es is None:
-                                es = phiarg_s[ekey] = SparseBitIntSet()
-                            es.add(iv)
-                            gen_s[pbid].add(iv)
-                        else:
-                            phiarg_r[ekey] = phiarg_r.get(ekey, 0) | (1 << pv)
-                            gen_r[pbid] |= 1 << pv
+                    if ref_type(pa) == RTMP:
+                        pv = ref_val(pa)
+                        if pv != 0:
+                            pbid = ph.blk[a].id
+                            ekey = pbid * nblk + bid
+                            if pv >= TMP0:
+                                iv = pv - TMP0
+                                es = phiarg_s.get(ekey)
+                                if es is None:
+                                    es = phiarg_s[ekey] = SparseBitIntSet()
+                                es.add(iv)
+                                gen_s[pbid].add(iv)
+                            else:
+                                phiarg_r[ekey] = phiarg_r.get(ekey, 0) | (1 << pv)
+                                gen_r[pbid] |= 1 << pv
 
                 ph = ph.link
 
-            phidef_r[bid] = pdr
-            phidef_s[bid] = pds or None
+            self.phidef_r[bid] = pdr
+            self.phidef_s[bid] = pds or None
 
         ur = 0
         kr = 0
         gr = 0
-        us = use_s[bid]
-        ks = kill_s[bid]
+        us = self.use_s[bid]
+        ks: SparseBitIntSet | None = None
         gs = gen_s[bid]
         ja = b.jmp.arg
-        if ja.type == RCALL:
-            ur |= retregs(ja, None)
-        elif ja.type == RTMP and ja.val != 0:
-            v = ja.val
+        jty = ref_type(ja)
+        if jty == RCALL:
+            ur |= self.retregs(ja, None)
+        elif jty == RTMP and ref_val(ja) != 0:
+            v = ref_val(ja)
             if v >= TMP0:
                 iv = v - TMP0
                 us.add(iv)
@@ -240,26 +259,39 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
                 ur |= 1 << v
                 gr |= 1 << v
 
+        call = O.call
+        retregs = self.retregs
+        argregs = self.argregs
+        kill_s = self.kill_s
         ins = b.ins
+        a0 = 0
+        a1 = 0
+        to = 0
+        ty = 0
+        v = 0
+        iv = 0
+        r2 = 0
         for idx in range(len(ins) - 1, -1, -1):
             i = ins[idx]
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            if i.op == call and a1.type == RCALL:
+            a0 = i.arg0
+            a1 = i.arg1
+            if i.op == call and ref_type(a1) == RCALL:
                 m = retregs(a1, None)
                 ur &= ~m
                 kr |= m
                 ur |= argregs(a1, None)
 
             to = i.to
-            if to.type != RTMP:
+            if ref_type(to) != RTMP:
                 check(False)
-            v = to.val
+                return
+            v = ref_val(to)
             if v != 0:
                 if v >= TMP0:
                     iv = v - TMP0
                     us.discard(iv)
+                    if ks is None:
+                        ks = kill_s[bid] = SparseBitIntSet()
                     ks.add(iv)
                     gs.add(iv)
                 else:
@@ -267,10 +299,21 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
                     kr |= 1 << v
                     gr |= 1 << v
 
-            for r in (a0, a1):
-                ty = r.type
-                if ty == RTMP:
-                    v = r.val
+            ty = ref_type(a0)
+            if ty == RTMP:
+                v = ref_val(a0)
+                if v >= TMP0:
+                    iv = v - TMP0
+                    us.add(iv)
+                    gs.add(iv)
+                elif v != 0:
+                    ur |= 1 << v
+                    gr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a0)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
                     if v >= TMP0:
                         iv = v - TMP0
                         us.add(iv)
@@ -278,112 +321,373 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
                     elif v != 0:
                         ur |= 1 << v
                         gr |= 1 << v
-                elif ty == RMEM:
-                    ma = mem[r.val]
-                    for r2 in (ma.base, ma.index):
-                        if r2.type == RTMP:
-                            v = r2.val
-                            if v >= TMP0:
-                                iv = v - TMP0
-                                us.add(iv)
-                                gs.add(iv)
-                            elif v != 0:
-                                ur |= 1 << v
-                                gr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        us.add(iv)
+                        gs.add(iv)
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
 
-        use_r[bid] = ur
-        kill_r[bid] = kr
+            ty = ref_type(a1)
+            if ty == RTMP:
+                v = ref_val(a1)
+                if v >= TMP0:
+                    iv = v - TMP0
+                    us.add(iv)
+                    gs.add(iv)
+                elif v != 0:
+                    ur |= 1 << v
+                    gr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a1)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        us.add(iv)
+                        gs.add(iv)
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        us.add(iv)
+                        gs.add(iv)
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+
+        self.use_r[bid] = ur
+        self.kill_r[bid] = kr
         gen_r[bid] |= gr
 
-    # Monotonic fixpoint: `in_s` starts at `use_s` and grows only by `out_s - kill_s`; `out_s` grows only by union.
-    in_s = use_s
-    stamp = [0] * nblk
-    seen1 = [-1] * nblk
-    seen2 = [-1] * nblk
-    chg = True
-    while chg:
-        chg = False
-        for n in range(nblk - 1, -1, -1):
-            b = rpo[n]
-            bid = b.id
-            s1 = b.s1
-            s2 = b.s2
-            first = seen1[bid] == -1
-            if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
-                    (s2 is None or seen2[bid] == stamp[s2.id]):
-                continue
+    def fixpoint_blk(self, b: Blk) -> bool:
+        bid = b.id
+        s1 = b.s1
+        s2 = b.s2
+        seen1 = self.seen1
+        seen2 = self.seen2
+        stamp = self.stamp
+        first = seen1[bid] == -1
+        if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
+                (s2 is None or seen2[bid] == stamp[s2.id]):
+            return False
 
-            outr = out_r[bid]
-            outs = out_s[bid]
-            out_chg = False
-            if s1 is not None:
-                sid = s1.id
-                seen1[bid] = stamp[sid]
-                s_in = in_s[sid]
-                if not has_phi[sid]:
-                    outr |= in_r[sid]
-                    if s_in and outs.union_update_changed(s_in):
-                        out_chg = True
-                else:
-                    outr |= in_r[sid] & ~phidef_r[sid]
-                    ekey = (bid, sid)
-                    par = phiarg_r.get(ekey)
-                    if par is not None:
-                        outr |= par
-                    if s_in:
-                        pd = phidef_s[sid]
-                        if pd is None:
-                            if outs.union_update_changed(s_in):
-                                out_chg = True
-                        elif outs.ior_sub_changed(s_in, pd):
-                            out_chg = True
-                    pa_s = phiarg_s.get(ekey)
-                    if pa_s and outs.union_update_changed(pa_s):
-                        out_chg = True
+        in_r = self.in_r
+        in_s = self.use_s
+        out_r = self.out_r
+        outr = out_r[bid]
+        outs = self.out_s[bid]
+        has_phi = self.has_phi
+        phidef_r = self.phidef_r
+        phidef_s = self.phidef_s
+        phiarg_r = self.phiarg_r
+        phiarg_s = self.phiarg_s
+        nblk = self.nblk
+        out_chg = False
+
+        if s1 is not None:
+            sid = s1.id
+            seen1[bid] = stamp[sid]
+            s_in = in_s[sid]
+            if not has_phi[sid]:
+                outr |= in_r[sid]
+                if s_in and outs.union_update_changed(s_in):
+                    out_chg = True
             else:
-                seen1[bid] = 0
-
-            if s2 is not None:
-                sid = s2.id
-                seen2[bid] = stamp[sid]
-                s_in = in_s[sid]
-                if not has_phi[sid]:
-                    outr |= in_r[sid]
-                    if s_in and outs.union_update_changed(s_in):
-                        out_chg = True
-                else:
-                    outr |= in_r[sid] & ~phidef_r[sid]
-                    ekey = (bid, sid)
-                    par = phiarg_r.get(ekey)
-                    if par is not None:
-                        outr |= par
-                    if s_in:
-                        pd = phidef_s[sid]
-                        if pd is None:
-                            if outs.union_update_changed(s_in):
-                                out_chg = True
-                        elif outs.ior_sub_changed(s_in, pd):
+                outr |= in_r[sid] & ~phidef_r[sid]
+                ekey = bid * nblk + sid
+                par = phiarg_r.get(ekey)
+                if par is not None:
+                    outr |= par
+                if s_in:
+                    pd = phidef_s[sid]
+                    if pd is None:
+                        if outs.union_update_changed(s_in):
                             out_chg = True
-                    pa_s = phiarg_s.get(ekey)
-                    if pa_s and outs.union_update_changed(pa_s):
+                    elif outs.ior_sub_changed(s_in, pd):
                         out_chg = True
+                pa_s = phiarg_s.get(ekey)
+                if pa_s and outs.union_update_changed(pa_s):
+                    out_chg = True
+        else:
+            seen1[bid] = 0
 
-            if first or outr != out_r[bid] or out_chg:
-                out_r[bid] = outr
-                nr = use_r[bid] | (outr & ~kill_r[bid])
-                in_chg = first or nr != in_r[bid]
-                if outs:
-                    ins_b = in_s[bid]
-                    ks = kill_s[bid]
-                    if not ks:
-                        if ins_b.union_update_changed(outs):
-                            in_chg = True
-                    elif ins_b.ior_sub_changed(outs, ks):
+        if s2 is not None:
+            sid = s2.id
+            seen2[bid] = stamp[sid]
+            s_in = in_s[sid]
+            if not has_phi[sid]:
+                outr |= in_r[sid]
+                if s_in and outs.union_update_changed(s_in):
+                    out_chg = True
+            else:
+                outr |= in_r[sid] & ~phidef_r[sid]
+                ekey = bid * nblk + sid
+                par = phiarg_r.get(ekey)
+                if par is not None:
+                    outr |= par
+                if s_in:
+                    pd = phidef_s[sid]
+                    if pd is None:
+                        if outs.union_update_changed(s_in):
+                            out_chg = True
+                    elif outs.ior_sub_changed(s_in, pd):
+                        out_chg = True
+                pa_s = phiarg_s.get(ekey)
+                if pa_s and outs.union_update_changed(pa_s):
+                    out_chg = True
+
+        if first or outr != out_r[bid] or out_chg:
+            out_r[bid] = outr
+            nr = self.use_r[bid] | (outr & ~self.kill_r[bid])
+            in_chg = first or nr != in_r[bid]
+            if outs:
+                ins_b = in_s[bid]
+                ks = self.kill_s[bid]
+                if ks is None:
+                    if ins_b.union_update_changed(outs):
                         in_chg = True
-                if in_chg:
-                    in_r[bid] = nr
-                    stamp[bid] += 1
-                    chg = True
+                elif ins_b.ior_sub_changed(outs, ks):
+                    in_chg = True
+            if in_chg:
+                in_r[bid] = nr
+                stamp[bid] += 1
+                return True
+        return False
+
+    def nlive_blk(self, b: Blk, cur_st: int) -> None:
+        bid = b.id
+        tmp = self.tmp
+        mem = self.mem
+        over_state = self.over_state
+        over_stamp = self.over_stamp
+        lr = self.out_r[bid]
+        outs = self.out_s[bid]
+        tot_s = len(outs)
+        n1 = (lr & self.freg).bit_count()
+        if self.has_f and outs:
+            n1 += outs.inter_count_bitset(self.f_set)
+
+        c0 = lr.bit_count() + tot_s - n1
+        c1 = n1
+        ja = b.jmp.arg
+        jty = ref_type(ja)
+        if jty == RCALL:
+            check(lr.bit_count() + tot_s == self.nrglob and lr == self.rglob)
+            nlv = self.nlv
+            nlv[0] = c0
+            nlv[1] = c1
+            lr |= self.retregs(ja, nlv)
+            c0 = nlv[0]
+            c1 = nlv[1]
+        elif jty == RTMP and ref_val(ja) != 0:
+            v = ref_val(ja)
+            if v >= TMP0:
+                if not outs.has(v - TMP0):
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    over_stamp[v] = cur_st
+                    over_state[v] = 1
+            elif not (lr >> v) & 1:
+                if kbase(tmp[v].cls):
+                    c1 += 1
+                else:
+                    c0 += 1
+                lr |= 1 << v
+
+        nl0 = c0
+        nl1 = c1
+        call = O.call
+        retregs = self.retregs
+        argregs = self.argregs
+        m2 = self.m2
+        nrsave0 = self.nrsave0
+        nrsave1 = self.nrsave1
+        ins = b.ins
+        a0 = 0
+        a1 = 0
+        ty = 0
+        v = 0
+        r2 = 0
+        live = False
+        for idx in range(len(ins) - 1, -1, -1):
+            i = ins[idx]
+            a0 = i.arg0
+            a1 = i.arg1
+            if i.op == call and ref_type(a1) == RCALL:
+                lr &= ~retregs(a1, m2)
+                c0 += nrsave0 - m2[0]
+                c1 += nrsave1 - m2[1]
+                if c0 > nl0:
+                    nl0 = c0
+                if c1 > nl1:
+                    nl1 = c1
+                lr |= argregs(a1, m2)
+                c0 += m2[0] - nrsave0
+                c1 += m2[1] - nrsave1
+
+            v = ref_val(i.to)
+            if v != 0:
+                if v >= TMP0:
+                    live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                    if live:
+                        if kbase(tmp[v].cls):
+                            c1 -= 1
+                        else:
+                            c0 -= 1
+                    over_stamp[v] = cur_st
+                    over_state[v] = 0
+                else:
+                    if (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 -= 1
+                        else:
+                            c0 -= 1
+                    lr &= ~(1 << v)
+
+            ty = ref_type(a0)
+            if ty == RTMP:
+                v = ref_val(a0)
+                if v >= TMP0:
+                    live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                    if not live:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        over_stamp[v] = cur_st
+                        over_state[v] = 1
+                elif v != 0 and not (lr >> v) & 1:
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    lr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a0)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+
+            ty = ref_type(a1)
+            if ty == RTMP:
+                v = ref_val(a1)
+                if v >= TMP0:
+                    live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                    if not live:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        over_stamp[v] = cur_st
+                        over_state[v] = 1
+                elif v != 0 and not (lr >> v) & 1:
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    lr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a1)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        live = (over_state[v] != 0) if over_stamp[v] == cur_st else outs.has(v - TMP0)
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+
+            if c0 > nl0:
+                nl0 = c0
+            if c1 > nl1:
+                nl1 = c1
+
+        b.nlive[0] = nl0
+        b.nlive[1] = nl1
+
+
+def _fill_live_sparse(ctx: Context, f: Fn) -> None:
+    """Sparse `SparseBitIntSet` liveness solver for large functions (`nw > _DENSE_MAX_NW`): O(live), zero-copy."""
+
+    t_ = ctx.T
+    tmp = f.tmp
+    ntmp = f.ntmp
+    rglob = t_.rglob
+    nblk = f.nblk
+    rpo = f.rpo
 
     freg = 0
     for t in range(TMP0):
@@ -398,113 +702,642 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
             f_set.add(t - TMP0)
             has_f = True
 
-    m2 = [0, 0]
+    in_r = [0] * nblk
+    out_r = [rglob] * nblk
+    gen_r = [0] * nblk
+    st = _SparseLive(
+        tmp=tmp,
+        mem=f.mem,
+        retregs=nn(t_.retregs),
+        argregs=nn(t_.argregs),
+        use_r=[0] * nblk,
+        kill_r=[0] * nblk,
+        gen_r=gen_r,
+        in_r=in_r,
+        out_r=out_r,
+        # Reuse the already-initialized `Blk.{in_,out,gen}.s` sets directly (zero extra `SparseBitIntSet` allocs for
+        # in/out/gen), and allocate `kill_s[bid]` lazily only for blocks that define at least one virtual temporary.
+        use_s=[rpo[n].in_.s for n in range(nblk)],
+        kill_s=[None] * nblk,
+        gen_s=[rpo[n].gen.s for n in range(nblk)],
+        out_s=[rpo[n].out.s for n in range(nblk)],
+        has_phi=bytearray(nblk),
+        phidef_r=[0] * nblk,
+        phidef_s=[None] * nblk,
+        phiarg_r={},
+        phiarg_s={},
+        stamp=array.array('i', bytes(nblk * 4)),
+        seen1=array.array('i', [-1]) * nblk,
+        seen2=array.array('i', [-1]) * nblk,
+        f_set=f_set,
+        over_state=bytearray(ntmp),
+        over_stamp=array.array('i', bytes(ntmp * 4)),
+        m2=[0, 0],
+        nlv=[0, 0],
+        rglob=rglob,
+        freg=freg,
+        nblk=nblk,
+        nrglob=t_.nrglob,
+        nrsave0=t_.nrsave[0],
+        nrsave1=t_.nrsave[1],
+        has_f=has_f,
+    )
+
     for n in range(nblk):
-        b = rpo[n]
-        bid = b.id
-        lr = out_r[bid]
-        outs = out_s[bid]
-        tot_s = len(outs)
-        n1 = (lr & freg).bit_count()
-        if has_f and outs:
-            n1 += outs.inter_count_bitset(f_set)
+        st.scan_blk(rpo[n])
 
-        nlv = [lr.bit_count() + tot_s - n1, n1]
-        over: dict[int, bool] = {}
-        ja = b.jmp.arg
-        if ja.type == RCALL:
-            check(lr.bit_count() + tot_s == t_.nrglob and lr == rglob)
-            lr |= retregs(ja, nlv)
-        elif ja.type == RTMP and ja.val != 0:
-            v = ja.val
-            if v >= TMP0:
-                if not outs.has(v - TMP0):
-                    nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                    over[v] = True
-            elif not (lr >> v) & 1:
-                nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                lr |= 1 << v
+    # Monotonic fixpoint: `in_s` starts at `use_s` and grows only by `out_s - kill_s`; `out_s` grows only by union.
+    chg = True
+    while chg:
+        chg = False
+        for n in range(nblk - 1, -1, -1):
+            if st.fixpoint_blk(rpo[n]):
+                chg = True
 
-        nl0, nl1 = nlv
-        ins = b.ins
-        for idx in range(len(ins) - 1, -1, -1):
-            i = ins[idx]
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            if i.op == call and a1.type == RCALL:
-                lr &= MASK64 ^ retregs(a1, m2)
-                nlv[0] += nrsave[0] - m2[0]
-                nlv[1] += nrsave[1] - m2[1]
-                if nlv[0] > nl0:
-                    nl0 = nlv[0]
-                if nlv[1] > nl1:
-                    nl1 = nlv[1]
-                lr |= argregs(a1, m2)
-                nlv[0] += m2[0] - nrsave[0]
-                nlv[1] += m2[1] - nrsave[1]
-
-            v = i.to.val
-            if v != 0:
-                if v >= TMP0:
-                    live = over.get(v)
-                    if live is None:
-                        live = outs.has(v - TMP0)
-                    if live:
-                        nlv[1 if kbase(tmp[v].cls) else 0] -= 1
-                    over[v] = False
-                else:
-                    if (lr >> v) & 1:
-                        nlv[1 if kbase(tmp[v].cls) else 0] -= 1
-                    lr &= ~(1 << v)
-
-            for r in (a0, a1):
-                ty = r.type
-                if ty == RTMP:
-                    v = r.val
-                    if v >= TMP0:
-                        live = over.get(v)
-                        if live is None:
-                            live = outs.has(v - TMP0)
-                        if not live:
-                            nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                            over[v] = True
-                    elif v != 0 and not (lr >> v) & 1:
-                        nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                        lr |= 1 << v
-                elif ty == RMEM:
-                    ma = mem[r.val]
-                    for r2 in (ma.base, ma.index):
-                        if r2.type == RTMP:
-                            v = r2.val
-                            if v >= TMP0:
-                                live = over.get(v)
-                                if live is None:
-                                    live = outs.has(v - TMP0)
-                                if not live:
-                                    nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                                    over[v] = True
-                            elif v != 0 and not (lr >> v) & 1:
-                                nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                                lr |= 1 << v
-
-            if nlv[0] > nl0:
-                nl0 = nlv[0]
-            if nlv[1] > nl1:
-                nl1 = nlv[1]
-
-        b.nlive[0] = nl0
-        b.nlive[1] = nl1
+    for n in range(nblk):
+        st.nlive_blk(rpo[n], n + 1)
 
     for n in range(nblk):
         b = rpo[n]
         bid = b.id
         b.in_.r = in_r[bid]
-        b.in_.s = in_s[bid]
         b.out.r = out_r[bid]
-        b.out.s = out_s[bid]
         b.gen.r = gen_r[bid]
-        b.gen.s = gen_s[bid]
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed('auto')
+class _DenseLive:
+    tmp: list[Tmp]
+    mem: list[Addr]
+    retregs: ta.Callable[[Ref, list[int] | None], int]
+    argregs: ta.Callable[[Ref, list[int] | None], int]
+    use_r: list[int]
+    kill_r: list[int]
+    gen_r: list[int]
+    in_r: list[int]
+    out_r: list[int]
+    use_w: array.array
+    kill_w: array.array
+    gen_w: array.array
+    in_w: array.array
+    out_w: array.array
+    zero_blk: bytes
+    has_phi: bytearray
+    phidef_r: list[int]
+    phidef_w: list[array.array | None]
+    phiarg_r: dict[int, int]
+    phiarg_w: dict[int, array.array]
+    stamp: array.array
+    seen1: array.array
+    seen2: array.array
+    f_w: array.array
+    over_state: bytearray
+    over_stamp: array.array
+    m2: list[int]
+    nlv: list[int]
+    rglob: int = dc.field() | dc.unboxed_as(False)
+    freg: int = dc.field() | dc.unboxed_as(False)
+    nblk: int = dc.field() | dc.unboxed_as('i32')
+    nw: int = dc.field() | dc.unboxed_as('i32')
+    nrglob: int = dc.field() | dc.unboxed_as('i32')
+    nrsave0: int = dc.field() | dc.unboxed_as('i32')
+    nrsave1: int = dc.field() | dc.unboxed_as('i32')
+    has_f: bool = False
+
+    def scan_blk(self, b: Blk) -> None:
+        bid = b.id
+        nw = self.nw
+        base = bid * nw
+        mem = self.mem
+        nblk = self.nblk
+        use_w = self.use_w
+        kill_w = self.kill_w
+        gen_w = self.gen_w
+        gen_r = self.gen_r
+        if b.phi is not None:
+            self.has_phi[bid] = 1
+            pdr = 0
+            zero_blk = self.zero_blk
+            pdw = array.array('I', zero_blk) if nw > 0 else None
+            phiarg_r = self.phiarg_r
+            phiarg_w = self.phiarg_w
+            ph: Phi | None = b.phi
+            while ph is not None:
+                if ref_type(ph.to) == RTMP:
+                    tv = ref_val(ph.to)
+                    if tv != 0:
+                        if tv >= TMP0:
+                            iv = tv - TMP0
+                            nn(pdw)[iv >> 5] |= 1 << (iv & 31)
+                        else:
+                            pdr |= 1 << tv
+
+                for a in range(ph.narg):
+                    pa = ph.arg[a]
+                    if ref_type(pa) == RTMP:
+                        pv = ref_val(pa)
+                        if pv != 0:
+                            pbid = ph.blk[a].id
+                            ekey = pbid * nblk + bid
+                            if pv >= TMP0:
+                                iv = pv - TMP0
+                                wi = iv >> 5
+                                bit = 1 << (iv & 31)
+                                ew = phiarg_w.get(ekey)
+                                if ew is None:
+                                    ew = phiarg_w[ekey] = array.array('I', zero_blk)
+                                ew[wi] |= bit
+                                gen_w[pbid * nw + wi] |= bit
+                            else:
+                                phiarg_r[ekey] = phiarg_r.get(ekey, 0) | (1 << pv)
+                                gen_r[pbid] |= 1 << pv
+
+                ph = ph.link
+
+            self.phidef_r[bid] = pdr
+            self.phidef_w[bid] = pdw
+
+        ur = 0
+        kr = 0
+        gr = 0
+        ja = b.jmp.arg
+        jty = ref_type(ja)
+        if jty == RCALL:
+            ur |= self.retregs(ja, None)
+        elif jty == RTMP and ref_val(ja) != 0:
+            v = ref_val(ja)
+            if v >= TMP0:
+                iv = v - TMP0
+                wi = iv >> 5
+                bit = 1 << (iv & 31)
+                use_w[base + wi] |= bit
+                gen_w[base + wi] |= bit
+            else:
+                ur |= 1 << v
+                gr |= 1 << v
+
+        call = O.call
+        retregs = self.retregs
+        argregs = self.argregs
+        ins = b.ins
+        a0 = 0
+        a1 = 0
+        to = 0
+        ty = 0
+        v = 0
+        iv = 0
+        wi = 0
+        bit = 0
+        r2 = 0
+        for idx in range(len(ins) - 1, -1, -1):
+            i = ins[idx]
+            a0 = i.arg0
+            a1 = i.arg1
+            if i.op == call and ref_type(a1) == RCALL:
+                m = retregs(a1, None)
+                ur &= ~m
+                kr |= m
+                ur |= argregs(a1, None)
+
+            to = i.to
+            if ref_type(to) != RTMP:
+                check(False)
+                return
+            v = ref_val(to)
+            if v != 0:  # not req(i.to, R)
+                if v >= TMP0:
+                    iv = v - TMP0
+                    wi = iv >> 5
+                    bit = 1 << (iv & 31)
+                    use_w[base + wi] &= _U32_MASK ^ bit
+                    kill_w[base + wi] |= bit
+                    gen_w[base + wi] |= bit
+                else:
+                    ur &= ~(1 << v)
+                    kr |= 1 << v
+                    gr |= 1 << v
+
+            ty = ref_type(a0)
+            if ty == RTMP:
+                v = ref_val(a0)
+                if v >= TMP0:
+                    iv = v - TMP0
+                    wi = iv >> 5
+                    bit = 1 << (iv & 31)
+                    use_w[base + wi] |= bit
+                    gen_w[base + wi] |= bit
+                elif v != 0:
+                    ur |= 1 << v
+                    gr |= 1 << v
+            elif ty == RMEM:  # (rtype differs from ref_type only for the null ref, an RTMP)
+                ma = mem[ref_val(a0)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        wi = iv >> 5
+                        bit = 1 << (iv & 31)
+                        use_w[base + wi] |= bit
+                        gen_w[base + wi] |= bit
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        wi = iv >> 5
+                        bit = 1 << (iv & 31)
+                        use_w[base + wi] |= bit
+                        gen_w[base + wi] |= bit
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+
+            ty = ref_type(a1)
+            if ty == RTMP:
+                v = ref_val(a1)
+                if v >= TMP0:
+                    iv = v - TMP0
+                    wi = iv >> 5
+                    bit = 1 << (iv & 31)
+                    use_w[base + wi] |= bit
+                    gen_w[base + wi] |= bit
+                elif v != 0:
+                    ur |= 1 << v
+                    gr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a1)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        wi = iv >> 5
+                        bit = 1 << (iv & 31)
+                        use_w[base + wi] |= bit
+                        gen_w[base + wi] |= bit
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        iv = v - TMP0
+                        wi = iv >> 5
+                        bit = 1 << (iv & 31)
+                        use_w[base + wi] |= bit
+                        gen_w[base + wi] |= bit
+                    elif v != 0:
+                        ur |= 1 << v
+                        gr |= 1 << v
+
+        self.use_r[bid] = ur
+        self.kill_r[bid] = kr
+        gen_r[bid] |= gr
+
+    def fixpoint_blk(self, b: Blk) -> bool:
+        bid = b.id
+        s1 = b.s1
+        s2 = b.s2
+        seen1 = self.seen1
+        seen2 = self.seen2
+        stamp = self.stamp
+        first = seen1[bid] == -1
+        if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
+                (s2 is None or seen2[bid] == stamp[s2.id]):
+            return False
+
+        nw = self.nw
+        base = bid * nw
+        in_r = self.in_r
+        out_r = self.out_r
+        in_w = self.in_w
+        out_w = self.out_w
+        has_phi = self.has_phi
+        phidef_r = self.phidef_r
+        phidef_w = self.phidef_w
+        phiarg_r = self.phiarg_r
+        phiarg_w = self.phiarg_w
+        nblk = self.nblk
+        outr = out_r[bid]
+        out_chg = False
+
+        if s1 is not None:
+            sid = s1.id
+            seen1[bid] = stamp[sid]
+            sbase = sid * nw
+            if not has_phi[sid]:
+                outr |= in_r[sid]
+                if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
+                    out_chg = True
+            else:
+                outr |= in_r[sid] & ~phidef_r[sid]
+                ekey = bid * nblk + sid
+                par = phiarg_r.get(ekey)
+                if par is not None:
+                    outr |= par
+                if nw > 0:
+                    pd1 = nn(phidef_w[sid])
+                    pa1 = phiarg_w.get(ekey)
+                    if pa1 is None:
+                        if _or_phi_words(out_w, base, in_w, sbase, pd1, nw):
+                            out_chg = True
+                    elif _or_phi_arg_words(out_w, base, in_w, sbase, pd1, pa1, nw):
+                        out_chg = True
+        else:
+            seen1[bid] = 0
+
+        if s2 is not None:
+            sid = s2.id
+            seen2[bid] = stamp[sid]
+            sbase = sid * nw
+            if not has_phi[sid]:
+                outr |= in_r[sid]
+                if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
+                    out_chg = True
+            else:
+                outr |= in_r[sid] & ~phidef_r[sid]
+                ekey = bid * nblk + sid
+                par = phiarg_r.get(ekey)
+                if par is not None:
+                    outr |= par
+                if nw > 0:
+                    pd2 = nn(phidef_w[sid])
+                    pa2 = phiarg_w.get(ekey)
+                    if pa2 is None:
+                        if _or_phi_words(out_w, base, in_w, sbase, pd2, nw):
+                            out_chg = True
+                    elif _or_phi_arg_words(out_w, base, in_w, sbase, pd2, pa2, nw):
+                        out_chg = True
+
+        if first or outr != out_r[bid] or out_chg:
+            out_r[bid] = outr
+            nr = self.use_r[bid] | (outr & ~self.kill_r[bid])
+            in_chg = first or nr != in_r[bid]
+            if nw > 0 and _update_in_words(in_w, out_w, self.use_w, self.kill_w, base, nw):
+                in_chg = True
+            if in_chg:
+                in_r[bid] = nr
+                stamp[bid] += 1
+                return True
+        return False
+
+    def nlive_blk(self, b: Blk, cur_st: int) -> None:
+        bid = b.id
+        nw = self.nw
+        base = bid * nw
+        tmp = self.tmp
+        mem = self.mem
+        out_w = self.out_w
+        over_state = self.over_state
+        over_stamp = self.over_stamp
+        lr = self.out_r[bid]
+        n1 = (lr & self.freg).bit_count()
+        tot_s = 0
+        if nw > 0:
+            if self.has_f:
+                tot_s, nf = _count_words_f(out_w, self.f_w, base, nw)
+                n1 += nf
+            else:
+                tot_s = _count_words(out_w, base, nw)
+
+        c0 = lr.bit_count() + tot_s - n1
+        c1 = n1
+        ja = b.jmp.arg
+        jty = ref_type(ja)
+        if jty == RCALL:
+            check(lr.bit_count() + tot_s == self.nrglob and lr == self.rglob)
+            nlv = self.nlv
+            nlv[0] = c0
+            nlv[1] = c1
+            lr |= self.retregs(ja, nlv)
+            c0 = nlv[0]
+            c1 = nlv[1]
+        elif jty == RTMP and ref_val(ja) != 0:
+            v = ref_val(ja)
+            if v >= TMP0:
+                iv = v - TMP0
+                if not ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1):
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    over_stamp[v] = cur_st
+                    over_state[v] = 1
+            elif not (lr >> v) & 1:
+                if kbase(tmp[v].cls):
+                    c1 += 1
+                else:
+                    c0 += 1
+                lr |= 1 << v
+
+        nl0 = c0
+        nl1 = c1
+        call = O.call
+        retregs = self.retregs
+        argregs = self.argregs
+        m2 = self.m2
+        nrsave0 = self.nrsave0
+        nrsave1 = self.nrsave1
+        ins = b.ins
+        a0 = 0
+        a1 = 0
+        ty = 0
+        v = 0
+        r2 = 0
+        live = False
+        for idx in range(len(ins) - 1, -1, -1):
+            i = ins[idx]
+            a0 = i.arg0
+            a1 = i.arg1
+            if i.op == call and ref_type(a1) == RCALL:
+                lr &= ~retregs(a1, m2)
+                # caller-save registers are used by the callee, in that sense, right in the middle of the call, they
+                # are live:
+                c0 += nrsave0 - m2[0]
+                c1 += nrsave1 - m2[1]
+                if c0 > nl0:
+                    nl0 = c0
+                if c1 > nl1:
+                    nl1 = c1
+                lr |= argregs(a1, m2)
+                c0 += m2[0] - nrsave0
+                c1 += m2[1] - nrsave1
+
+            v = ref_val(i.to)
+            if v != 0:  # not req(i.to, R)
+                if v >= TMP0:
+                    if over_stamp[v] == cur_st:
+                        live = over_state[v] != 0
+                    else:
+                        iv = v - TMP0
+                        live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                    if live:
+                        if kbase(tmp[v].cls):
+                            c1 -= 1
+                        else:
+                            c0 -= 1
+                    over_stamp[v] = cur_st
+                    over_state[v] = 0
+                else:
+                    if (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 -= 1
+                        else:
+                            c0 -= 1
+                    lr &= ~(1 << v)
+
+            ty = ref_type(a0)
+            if ty == RTMP:
+                v = ref_val(a0)
+                if v >= TMP0:
+                    if over_stamp[v] == cur_st:
+                        live = over_state[v] != 0
+                    else:
+                        iv = v - TMP0
+                        live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                    if not live:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        over_stamp[v] = cur_st
+                        over_state[v] = 1
+                elif v != 0 and not (lr >> v) & 1:
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    lr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a0)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        if over_stamp[v] == cur_st:
+                            live = over_state[v] != 0
+                        else:
+                            iv = v - TMP0
+                            live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        if over_stamp[v] == cur_st:
+                            live = over_state[v] != 0
+                        else:
+                            iv = v - TMP0
+                            live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+
+            ty = ref_type(a1)
+            if ty == RTMP:
+                v = ref_val(a1)
+                if v >= TMP0:
+                    if over_stamp[v] == cur_st:
+                        live = over_state[v] != 0
+                    else:
+                        iv = v - TMP0
+                        live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                    if not live:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        over_stamp[v] = cur_st
+                        over_state[v] = 1
+                elif v != 0 and not (lr >> v) & 1:
+                    if kbase(tmp[v].cls):
+                        c1 += 1
+                    else:
+                        c0 += 1
+                    lr |= 1 << v
+            elif ty == RMEM:
+                ma = mem[ref_val(a1)]
+                r2 = ma.base
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        if over_stamp[v] == cur_st:
+                            live = over_state[v] != 0
+                        else:
+                            iv = v - TMP0
+                            live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+                r2 = ma.index
+                if ref_type(r2) == RTMP:
+                    v = ref_val(r2)
+                    if v >= TMP0:
+                        if over_stamp[v] == cur_st:
+                            live = over_state[v] != 0
+                        else:
+                            iv = v - TMP0
+                            live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
+                        if not live:
+                            if kbase(tmp[v].cls):
+                                c1 += 1
+                            else:
+                                c0 += 1
+                            over_stamp[v] = cur_st
+                            over_state[v] = 1
+                    elif v != 0 and not (lr >> v) & 1:
+                        if kbase(tmp[v].cls):
+                            c1 += 1
+                        else:
+                            c0 += 1
+                        lr |= 1 << v
+
+            if c0 > nl0:
+                nl0 = c0
+            if c1 > nl1:
+                nl1 = c1
+
+        b.nlive[0] = nl0
+        b.nlive[1] = nl1
 
 
 def fill_live(ctx: Context, f: Fn) -> None:
@@ -523,12 +1356,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
     t_ = ctx.T
     tmp = f.tmp
     ntmp = f.ntmp
-    mem = f.mem
     rglob = t_.rglob
-    retregs = nn(t_.retregs)
-    argregs = nn(t_.argregs)
-    nrsave = t_.nrsave
-    call = O.call
     nblk = f.nblk
     rpo = f.rpo
 
@@ -560,237 +1388,15 @@ def fill_live(ctx: Context, f: Fn) -> None:
         return
 
     # per block (by id): register bitmasks (`_r`) and flat 32-bit/word temporary bitsets (`_w`)
-    use_r = [0] * nblk
-    kill_r = [0] * nblk
-    gen_r = [0] * nblk
-    in_r = [0] * nblk
-    out_r = [rglob] * nblk
-
     zero_blk = bytes(nw * _U32_ITEMSIZE) if nw > 0 else b''
     zero_all = bytes(total * _U32_ITEMSIZE) if total > 0 else b''
-    use_w = array.array('I', zero_all)
-    kill_w = array.array('I', zero_all)
-    gen_w = array.array('I', zero_all)
+    in_r = [0] * nblk
+    out_r = [rglob] * nblk
+    gen_r = [0] * nblk
     in_w = array.array('I', zero_all)
     out_w = array.array('I', zero_all)
+    gen_w = array.array('I', zero_all)
 
-    # the phis of a block: what they define, and per predecessor what they read on that edge (liveon(), as bitsets)
-    has_phi = [False] * nblk
-    phidef_r = [0] * nblk
-    phidef_w: list[array.array | None] = [None] * nblk
-    phiarg_r: dict[tuple[int, int], int] = {}
-    phiarg_w: dict[tuple[int, int], array.array] = {}
-
-    for n in range(nblk):
-        b = rpo[n]
-        bid = b.id
-        base = bid * nw
-        if b.phi is not None:
-            has_phi[bid] = True
-            pdr = 0
-            pdw = array.array('I', zero_blk) if nw > 0 else None
-            ph: Phi | None = b.phi
-            while ph is not None:
-                if rtype(ph.to) == RTMP:
-                    tv = ph.to.val
-                    if tv >= TMP0:
-                        iv = tv - TMP0
-                        wi = iv >> 5
-                        nn(pdw)[wi] |= 1 << (iv & 31)
-                    else:
-                        pdr |= 1 << tv
-
-                for a in range(ph.narg):
-                    pa = ph.arg[a]
-                    if rtype(pa) == RTMP:
-                        pb = ph.blk[a]
-                        pbid = pb.id
-                        ekey = (pbid, bid)
-                        pv = pa.val
-                        if pv >= TMP0:
-                            iv = pv - TMP0
-                            wi = iv >> 5
-                            bit = 1 << (iv & 31)
-                            ew = phiarg_w.get(ekey)
-                            if ew is None:
-                                ew = phiarg_w[ekey] = array.array('I', zero_blk)
-                            ew[wi] |= bit
-                            gen_w[pbid * nw + wi] |= bit
-                        else:
-                            phiarg_r[ekey] = phiarg_r.get(ekey, 0) | (1 << pv)
-                            gen_r[pbid] |= 1 << pv
-
-                ph = ph.link
-
-            phidef_r[bid] = pdr
-            phidef_w[bid] = pdw
-
-        ur = 0
-        kr = 0
-        gr = 0
-        ja = b.jmp.arg
-        if ja.type == RCALL:
-            ur |= retregs(ja, None)
-
-        elif ja.type == RTMP and ja.val != 0:
-            v = ja.val
-            if v >= TMP0:
-                iv = v - TMP0
-                wi = iv >> 5
-                bit = 1 << (iv & 31)
-                use_w[base + wi] |= bit
-                gen_w[base + wi] |= bit
-            else:
-                ur |= 1 << v
-                gr |= 1 << v
-
-        ins = b.ins
-        for idx in range(len(ins) - 1, -1, -1):
-            i = ins[idx]
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            if i.op == call and a1.type == RCALL:
-                m = retregs(a1, None)
-                ur &= ~m
-                kr |= m
-                ur |= argregs(a1, None)
-
-            to = i.to
-            if to.type != RTMP:
-                check(False)
-            v = to.val
-            if v != 0:  # not req(i.to, R)
-                if v >= TMP0:
-                    iv = v - TMP0
-                    wi = iv >> 5
-                    bit = 1 << (iv & 31)
-                    use_w[base + wi] &= _U32_MASK ^ bit
-                    kill_w[base + wi] |= bit
-                    gen_w[base + wi] |= bit
-                else:
-                    ur &= ~(1 << v)
-                    kr |= 1 << v
-                    gr |= 1 << v
-
-            for r in (a0, a1):
-                ty = r.type
-                if ty == RTMP:
-                    v = r.val
-                    if v >= TMP0:
-                        iv = v - TMP0
-                        wi = iv >> 5
-                        bit = 1 << (iv & 31)
-                        use_w[base + wi] |= bit
-                        gen_w[base + wi] |= bit
-
-                    elif v != 0:
-                        ur |= 1 << v
-                        gr |= 1 << v
-
-                elif ty == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
-                    ma = mem[r.val]
-                    for r2 in (ma.base, ma.index):
-                        if r2.type == RTMP:
-                            v = r2.val
-                            if v >= TMP0:
-                                iv = v - TMP0
-                                wi = iv >> 5
-                                bit = 1 << (iv & 31)
-                                use_w[base + wi] |= bit
-                                gen_w[base + wi] |= bit
-
-                            elif v != 0:
-                                ur |= 1 << v
-                                gr |= 1 << v
-
-        use_r[bid] = ur
-        kill_r[bid] = kr
-        gen_r[bid] |= gr
-
-    # the fixpoint. `stamp` counts the changes made to a block's `in`; a block is done again when a successor's has
-    # moved on from what it last saw (-1: never done).
-    stamp = [0] * nblk
-    seen1 = [-1] * nblk
-    seen2 = [-1] * nblk
-    chg = True
-    while chg:
-        chg = False
-        for n in range(nblk - 1, -1, -1):
-            b = rpo[n]
-            bid = b.id
-            s1 = b.s1
-            s2 = b.s2
-            first = seen1[bid] == -1
-            if not first and (s1 is None or seen1[bid] == stamp[s1.id]) and \
-                    (s2 is None or seen2[bid] == stamp[s2.id]):
-                continue
-
-            base = bid * nw
-            outr = out_r[bid]
-            out_chg = False
-            if s1 is not None:
-                sid = s1.id
-                seen1[bid] = stamp[sid]
-                sbase = sid * nw
-                if not has_phi[sid]:
-                    outr |= in_r[sid]
-                    if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
-                        out_chg = True
-                else:
-                    outr |= in_r[sid] & ~phidef_r[sid]
-                    ekey = (bid, sid)
-                    par = phiarg_r.get(ekey)
-                    if par is not None:
-                        outr |= par
-                    if nw > 0:
-                        pd1 = nn(phidef_w[sid])
-                        pa1 = phiarg_w.get(ekey)
-                        if pa1 is None:
-                            if _or_phi_words(out_w, base, in_w, sbase, pd1, nw):
-                                out_chg = True
-                        elif _or_phi_arg_words(out_w, base, in_w, sbase, pd1, pa1, nw):
-                            out_chg = True
-            else:
-                seen1[bid] = 0
-
-            if s2 is not None:
-                sid = s2.id
-                seen2[bid] = stamp[sid]
-                sbase = sid * nw
-                if not has_phi[sid]:
-                    outr |= in_r[sid]
-                    if nw > 0 and _or_words(out_w, base, in_w, sbase, nw):
-                        out_chg = True
-                else:
-                    outr |= in_r[sid] & ~phidef_r[sid]
-                    ekey = (bid, sid)
-                    par = phiarg_r.get(ekey)
-                    if par is not None:
-                        outr |= par
-                    if nw > 0:
-                        pd2 = nn(phidef_w[sid])
-                        pa2 = phiarg_w.get(ekey)
-                        if pa2 is None:
-                            if _or_phi_words(out_w, base, in_w, sbase, pd2, nw):
-                                out_chg = True
-                        elif _or_phi_arg_words(out_w, base, in_w, sbase, pd2, pa2, nw):
-                            out_chg = True
-
-            if first or outr != out_r[bid] or out_chg:
-                out_r[bid] = outr
-                nr = use_r[bid] | (outr & ~kill_r[bid])
-                in_chg = first or nr != in_r[bid]
-                if nw > 0 and _update_in_words(in_w, out_w, use_w, kill_w, base, nw):
-                    in_chg = True
-
-                if in_chg:
-                    in_r[bid] = nr
-                    stamp[bid] += 1
-                    chg = True
-
-    # the most that are live at once in each block, per class: qbe's walk, with the final `out`. What is live is
-    # `out` and, over it, what the walk has said so far of the temporaries the block mentions (`over`).
     freg = 0
     for t in range(TMP0):
         if kbase(tmp[t].cls) != 0:
@@ -804,121 +1410,61 @@ def fill_live(ctx: Context, f: Fn) -> None:
             f_w[iv >> 5] |= 1 << (iv & 31)
             has_f = True
 
-    m2 = [0, 0]
+    st = _DenseLive(
+        tmp=tmp,
+        mem=f.mem,
+        retregs=nn(t_.retregs),
+        argregs=nn(t_.argregs),
+        use_r=[0] * nblk,
+        kill_r=[0] * nblk,
+        gen_r=gen_r,
+        in_r=in_r,
+        out_r=out_r,
+        use_w=array.array('I', zero_all),
+        kill_w=array.array('I', zero_all),
+        gen_w=gen_w,
+        in_w=in_w,
+        out_w=out_w,
+        zero_blk=zero_blk,
+        has_phi=bytearray(nblk),
+        phidef_r=[0] * nblk,
+        phidef_w=[None] * nblk,
+        phiarg_r={},
+        phiarg_w={},
+        stamp=array.array('i', bytes(nblk * 4)),
+        seen1=array.array('i', [-1]) * nblk,
+        seen2=array.array('i', [-1]) * nblk,
+        f_w=f_w,
+        over_state=bytearray(ntmp),
+        over_stamp=array.array('i', bytes(ntmp * 4)),
+        m2=[0, 0],
+        nlv=[0, 0],
+        rglob=rglob,
+        freg=freg,
+        nblk=nblk,
+        nw=nw,
+        nrglob=t_.nrglob,
+        nrsave0=t_.nrsave[0],
+        nrsave1=t_.nrsave[1],
+        has_f=has_f,
+    )
+
     for n in range(nblk):
-        b = rpo[n]
-        bid = b.id
-        base = bid * nw
-        lr = out_r[bid]
-        n1 = (lr & freg).bit_count()
-        tot_s = 0
-        if nw > 0:
-            if has_f:
-                tot_s, nf = _count_words_f(out_w, f_w, base, nw)
-                n1 += nf
-            else:
-                tot_s = _count_words(out_w, base, nw)
+        st.scan_blk(rpo[n])
 
-        nlv = [lr.bit_count() + tot_s - n1, n1]
-        over: dict[int, bool] = {}
-        ja = b.jmp.arg
-        if ja.type == RCALL:
-            check(lr.bit_count() + tot_s == t_.nrglob and lr == rglob)
-            lr |= retregs(ja, nlv)
+    # the fixpoint. `stamp` counts the changes made to a block's `in`; a block is done again when a successor's has
+    # moved on from what it last saw (-1: never done).
+    chg = True
+    while chg:
+        chg = False
+        for n in range(nblk - 1, -1, -1):
+            if st.fixpoint_blk(rpo[n]):
+                chg = True
 
-        elif ja.type == RTMP and ja.val != 0:
-            v = ja.val
-            if v >= TMP0:
-                iv = v - TMP0
-                if not ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1):
-                    nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                    over[v] = True
-
-            elif not (lr >> v) & 1:
-                nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                lr |= 1 << v
-
-        nl0, nl1 = nlv
-        ins = b.ins
-        for idx in range(len(ins) - 1, -1, -1):
-            i = ins[idx]
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            if i.op == call and a1.type == RCALL:
-                lr &= MASK64 ^ retregs(a1, m2)
-
-                # caller-save registers are used by the callee, in that sense, right in the middle of the call, they
-                # are live:
-                nlv[0] += nrsave[0] - m2[0]
-                nlv[1] += nrsave[1] - m2[1]
-                if nlv[0] > nl0:
-                    nl0 = nlv[0]
-                if nlv[1] > nl1:
-                    nl1 = nlv[1]
-                lr |= argregs(a1, m2)
-                nlv[0] += m2[0] - nrsave[0]
-                nlv[1] += m2[1] - nrsave[1]
-
-            v = i.to.val
-            if v != 0:  # not req(i.to, R)
-                if v >= TMP0:
-                    live = over.get(v)
-                    if live is None:
-                        iv = v - TMP0
-                        live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
-                    if live:
-                        nlv[1 if kbase(tmp[v].cls) else 0] -= 1
-                    over[v] = False
-                else:
-                    if (lr >> v) & 1:
-                        nlv[1 if kbase(tmp[v].cls) else 0] -= 1
-                    lr &= ~(1 << v)
-
-            for r in (a0, a1):
-                ty = r.type
-                if ty == RTMP:
-                    v = r.val
-                    if v >= TMP0:
-                        live = over.get(v)
-                        if live is None:
-                            iv = v - TMP0
-                            live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
-
-                        if not live:
-                            nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                            over[v] = True
-
-                    elif v != 0 and not (lr >> v) & 1:
-                        nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                        lr |= 1 << v
-
-                elif ty == RMEM:
-                    ma = mem[r.val]
-                    for r2 in (ma.base, ma.index):
-                        if r2.type == RTMP:
-                            v = r2.val
-                            if v >= TMP0:
-                                live = over.get(v)
-                                if live is None:
-                                    iv = v - TMP0
-                                    live = ((out_w[base + (iv >> 5)] >> (iv & 31)) & 1) != 0
-
-                                if not live:
-                                    nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                                    over[v] = True
-
-                            elif v != 0 and not (lr >> v) & 1:
-                                nlv[1 if kbase(tmp[v].cls) else 0] += 1
-                                lr |= 1 << v
-
-            if nlv[0] > nl0:
-                nl0 = nlv[0]
-            if nlv[1] > nl1:
-                nl1 = nlv[1]
-
-        b.nlive[0] = nl0
-        b.nlive[1] = nl1
+    # the most that are live at once in each block, per class: qbe's walk, with the final `out`. What is live is
+    # `out` and, over it, what the walk has said so far of the temporaries the block mentions (`over`).
+    for n in range(nblk):
+        st.nlive_blk(rpo[n], n + 1)
 
     # Materialize the converged bitsets into `b.in_`, `b.out`, `b.gen` once per block (direct 32-bit word copy).
     for n in range(nblk):

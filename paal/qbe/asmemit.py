@@ -125,7 +125,7 @@ def _decode_string(lit: str) -> bytes:
 
 INS_MEMO_MAX = 1 << 15
 
-InsMemo: ta.TypeAlias = dict[tuple[ta.Any, ...], bytes]
+InsMemo: ta.TypeAlias = dict[ta.Hashable, bytes]
 
 
 class _ins_memos(ContextKey[dict[ta.Hashable, InsMemo]]):  # noqa: N801
@@ -165,10 +165,10 @@ def con_key(c: Con) -> ta.Hashable:
     return None
 
 
-def remember(memo: InsMemo, key: tuple[ta.Any, ...], encoded: ta.Sequence[Encoded]) -> None:
+def remember(memo: InsMemo, key: ta.Hashable, encoded: ta.Sequence[Encoded]) -> None:
     """Keep what an Ins assembled to - unless its key has a None in it (a ref not to be keyed on), or it relocates."""
 
-    if None in key:
+    if type(key) is tuple and None in key:
         return
 
     for _, relocations in encoded:

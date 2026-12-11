@@ -43,6 +43,8 @@ from .types import Ins
 from .types import R
 from .types import Ref
 from .types import kbase
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rsval
 from .types import rtype
@@ -64,7 +66,7 @@ def promote(ctx: Context, fn: Fn) -> bool:
             continue
         # specific to NAlign == 3
         check(rtype(i.to) == RTMP)
-        t = fn.tmp[i.to.val]
+        t = fn.tmp[ref_val(i.to)]
         if t.ndef != 1:
             continue
         k = -1
@@ -83,8 +85,8 @@ def promote(ctx: Context, fn: Fn) -> bool:
 
             if (
                     is_store(l.op) and
-                    req(i.to, l.arg[1]) and
-                    not req(i.to, l.arg[0]) and
+                    req(i.to, l.arg1) and
+                    not req(i.to, l.arg0) and
                     (s == -1 or s == storesz(l)) and
                     (k == -1 or k == optab[l.op].argcls[0][0])
             ):
@@ -107,13 +109,13 @@ def promote(ctx: Context, fn: Fn) -> bool:
             if is_store(l.op):
                 l.cls = k
                 l.op = O.copy
-                l.to = l.arg[1]
-                l.arg[1] = R
+                l.to = l.arg1
+                l.arg1 = R
                 t.nuse -= 1
                 t.ndef += 1
             else:
                 if k == -1:
-                    err(ctx, f'slot %{fn.tmp[l.arg[0].val].name} is read but never stored to')
+                    err(ctx, f'slot %{fn.tmp[ref_val(l.arg0)].name} is read but never stored to')
 
                 # try to turn loads into copies so we can eliminate them later
                 if l.op in (O.loadsw, O.loaduw) and k == KL:
@@ -139,14 +141,18 @@ def promote(ctx: Context, fn: Fn) -> bool:
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class _Range:
-    a: int = 0
-    b: int = 0
+    a: int = dc.field(default=0) | dc.unboxed_as('i32')
+    b: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
 @dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class _Store:
-    ip: int = 0
+    ip: int = dc.field(default=0) | dc.unboxed_as('i32')
     i: Ins | None = None
     i1: Ins | None = None  # the companion blit1, when i is a blit0 (C reaches it via i+1)
 
@@ -190,8 +196,8 @@ def _slot(r: Ref, fn: Fn, sl: list[_Slot]) -> tuple[_Slot, int] | None:
     """qbe slot(): looks up the tracked slot and offset for ref r, or None."""
 
     # (alias.getalias of r, without the Alias it fills: only its type, base and offset are read)
-    if r.type == RTMP and r.val != 0:
-        a = fn.tmp[r.val].alias
+    if ref_type(r) == RTMP and ref_val(r) != 0:
+        a = fn.tmp[ref_val(r)].alias
         ty = a.type
         if ty & 1:  # astack
             ty = nn(a.slot).type
@@ -203,7 +209,7 @@ def _slot(r: Ref, fn: Fn, sl: list[_Slot]) -> tuple[_Slot, int] | None:
             return None
         return sl[t.visit], a.offset
 
-    if r.type != RCON:
+    if ref_type(r) != RCON:
         die('unreachable')
     return None  # (a constant's address or a symbol's: not a slot)
 
@@ -293,6 +299,9 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             )
             sl.append(s)
 
+    if not sl and not ctx.debug['M']:
+        return False
+
     # one-pass liveness analysis
     b_walk = fn.start
     while b_walk is not None:
@@ -327,30 +336,29 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             kind = _MEMKIND[i.op]
             if kind == _MXXX:
                 continue
-            arg = i.arg
             if kind == _MARGC:
                 ip -= 1
-                _load(arg[1], MASK64, ip, fn, sl)
+                _load(i.arg1, MASK64, ip, fn, sl)
 
             elif kind == _MLOAD:
                 x = (1 << loadsz(i)) - 1
                 ip -= 1
-                _load(arg[0], x, ip, fn, sl)
+                _load(i.arg0, x, ip, fn, sl)
 
             elif kind == _MSTORE:
                 x = (1 << STORESZ[i.op]) - 1
-                _store(arg[1], x, ip, i, None, fn, sl)
+                _store(i.arg1, x, ip, i, None, fn, sl)
                 ip -= 1
 
             else:
                 i1 = bins[idx + 1]
                 check(i1.op == O.blit1)
-                check(rtype(i1.arg[0]) == RINT)
-                sz = abs(rsval(i1.arg[0]))
+                check(rtype(i1.arg0) == RINT)
+                sz = abs(rsval(i1.arg0))
                 x = MASK64 if sz >= 64 else (1 << sz) - 1
-                _store(arg[1], x, ip, i, i1, fn, sl)
+                _store(i.arg1, x, ip, i, i1, fn, sl)
                 ip -= 1
-                _load(arg[0], x, ip, fn, sl)
+                _load(i.arg0, x, ip, fn, sl)
                 bl.append((i, i1))
 
         for s in sl:
@@ -402,7 +410,7 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
         i = nn(t.def_)
         if is_load(i.op):
             i.op = O.copy
-            i.arg[0] = UNDEF
+            i.arg0 = UNDEF
             continue
 
         nopify(i)
@@ -419,11 +427,11 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
             i = nn(u.u_ins)
             if not req(i.to, R):
                 check(rtype(i.to) == RTMP)
-                stk.append(i.to.val)
+                stk.append(ref_val(i.to))
 
             elif is_arg(i.op):
                 check(i.op == O.argc)
-                i.arg[1] = CON_Z  # crash
+                i.arg1 = CON_Z  # crash
 
             else:
                 if i.op == O.blit0:
@@ -489,24 +497,27 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
                 continue
 
             check(u.type == UINS)
-            arg = nn(u.u_ins).arg
-            for n2 in range(2):
-                if req(arg[n2], TMP(s.t)):
-                    arg[n2] = TMP(nn(s.s).t)
+            ui = nn(u.u_ins)
+            old_t = TMP(s.t)
+            new_t = TMP(nn(s.s).t)
+            if req(ui.arg0, old_t):
+                ui.arg0 = new_t
+            if req(ui.arg1, old_t):
+                ui.arg1 = new_t
 
     # fix newly overlapping blits
     for i, i1 in bl:
         if i.op == O.blit0:
-            so0 = _slot(i.arg[0], fn, sl)
-            so1 = _slot(i.arg[1], fn, sl)
+            so0 = _slot(i.arg0, fn, sl)
+            so1 = _slot(i.arg1, fn, sl)
             if so0 is not None and so1 is not None:
                 s, off0 = so0
                 s0, off1 = so1
                 if s.s is s0.s:
                     if off0 < off1:
-                        sz = rsval(i1.arg[0])
+                        sz = rsval(i1.arg0)
                         check(sz >= 0)
-                        i1.arg[0] = INT(-sz)
+                        i1.arg0 = INT(-sz)
                         changed = True
 
                     elif off0 == off1:

@@ -1366,3 +1366,93 @@ def test_arena_alloc_cached_cross_process() -> None:
         assert rl_mut['res'] == tr['res'], (rl_mut, tr)
         assert rl_mut['from_cache'] is False, rl_mut
         assert rl_mut['slabs_in_use'] == 0, rl_mut
+
+
+def test_pure_type_callc_array_and_range_cached_cross_process() -> None:
+    """
+    Cross-process vault round-trip for pure `CallC` (`paal_type_call1/2/3`) on `array.array('I')`,
+    `array.array('I', src)`, and escaped `range(...)` objects (verifying relocation, frameless entry, and 0 deopts).
+    """
+
+    mod_src = textwrap.dedent("""\
+        import array
+
+        def callc_kernel(src: array.array, n: int) -> tuple[int, int]:
+            a0 = array.array('I')
+            a1 = array.array('I', b'\\x00' * 16)
+            a1[0] = src[0] + n
+            a2 = array.array('I', a1)
+            r = range(1, n + 1, 2)
+            return len(a0) + a1[0] + a2[0], r.start + r.stop + r.step
+    """)
+
+    runner = textwrap.dedent("""\
+        import array, json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir = sys.argv[2]
+        phase = sys.argv[3]
+
+        import callc_mod
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_callc')
+        paal.install(threshold=2, engine='hir_cache_callc', direct_entries=True)
+        try:
+            src = array.array('I', [7, 11, 13])
+            rounds = 24 if phase == 'train' else 8
+            res = (0, 0)
+            for _ in range(rounds):
+                res = callc_mod.callc_kernel(src, 20)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = callc_mod.callc_kernel(src, 20)
+            md = paal.get_compiled_metadata(callc_mod.callc_kernel.__code__) or {}
+            st = _rt.get_code_state(callc_mod.callc_kernel.__code__)
+            stats_snap = eng.stats.snapshot()
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+        print('JSON_RESULT:' + json.dumps({
+            'res': list(res),
+            'tier': md.get('tier'),
+            'from_cache': bool(md.get('from_disk_cache')),
+            'has_frameless': md.get('frameless_offset') is not None,
+            'deopts': st.get('deopts', 0),
+            'stats': stats_snap,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/callc_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['res'] == [54, 24], tr
+        assert tr['stats']['saved'] >= 1, tr
+        assert tr['has_frameless'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == [54, 24], rl
+        assert rl['from_cache'] is True, rl
+        assert rl['has_frameless'] is True, rl
+        assert rl['deopts'] == 0, rl

@@ -48,6 +48,8 @@ from .types import Phi
 from .types import R
 from .types import Ref
 from .types import kwide
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rsval
 from .types import rtype
@@ -167,7 +169,7 @@ class _LoadOpt:
             num=self._inum,
             bid=nn(l.blk).id,
             off=l.off,
-            ins=Ins(op, cls, R, [a0, a1]),
+            ins=Ins(op, cls, R, a0, a1),
         )
         self._inum += 1
         self._ilog.append(ist)
@@ -176,10 +178,10 @@ class _LoadOpt:
         return to
 
     def _cast(self, r: Ref, cls: int, l: _Loc) -> Ref:
-        if r.type == RCON:
+        if ref_type(r) == RCON:
             return r
         check(rtype(r) == RTMP)
-        cls0 = self._curf.tmp[r.val].cls
+        cls0 = self._curf.tmp[ref_val(r)].cls
         if cls0 == cls or (cls == KW and cls0 == KL):
             return r
 
@@ -213,7 +215,7 @@ class _LoadOpt:
 
         # sl.ref might not be live here, but its alias base ref will be (see _killbase() below)
         if rtype(r) == RTMP:
-            a = self._curf.tmp[r.val].alias
+            a = self._curf.tmp[ref_val(r)].alias
             if a.type in (ALOC, AESC, AUNK):
                 r = TMP(a.base)
                 if a.offset:
@@ -235,7 +237,7 @@ class _LoadOpt:
     def _rebase(self, sl: _Slice) -> None:
         if rtype(sl.ref) != RTMP:
             return
-        a = self._curf.tmp[sl.ref.val].alias
+        a = self._curf.tmp[ref_val(sl.ref)].alias
         if -0x8000 <= a.offset <= 0x7FFF and a.type in (ALOC, AESC, AUNK):
             sl.ref = TMP(a.base)
             sl.off = a.offset
@@ -248,7 +250,7 @@ class _LoadOpt:
 
         if rtype(sl.ref) != RTMP:
             return -1
-        a = self._curf.tmp[sl.ref.val].alias
+        a = self._curf.tmp[ref_val(sl.ref)].alias
         if a.type in (ALOC, AESC, AUNK):
             return a.base
         if a.type in (ACON, ASYM):
@@ -299,7 +301,7 @@ class _LoadOpt:
             if kb == _NOT_YET:
                 kb = self._killbase(sl)
             to = ins.to
-            if to.val == kb and to.type == RTMP:
+            if ref_val(to) == kb and ref_type(to) == RTMP:
                 return self._bail(sl, msk, il, oldl, oldt)
             kind = _MEMKIND[op]
             if kind == _MXXX:
@@ -318,28 +320,28 @@ class _LoadOpt:
                 sz = _LOADSZ[op]
                 if sz < 0:
                     sz = 8 if ins.cls & 1 else 4
-                r1 = ins.arg[0]
+                r1 = ins.arg0
                 r = to
 
             elif kind == _MSTORE:
                 sz = STORESZ[op]
-                r1 = ins.arg[1]
-                r = ins.arg[0]
+                r1 = ins.arg1
+                r = ins.arg0
 
             else:
-                check(rtype(ins.arg[0]) == RINT)
-                sz = abs(rsval(ins.arg[0]))
+                check(rtype(ins.arg0) == RINT)
+                sz = abs(rsval(ins.arg0))
                 check(i > 0)
                 i -= 1
                 ins = bins[i]
                 check(ins.op == O.blit0)
-                r1 = ins.arg[1]
+                r1 = ins.arg1
 
             res, off = alias(sl.ref, sl.off, sl.sz, r1, sz, curf)
             if res == MUST_ALIAS:
                 sl1 = _Slice(sl.ref, sl.off, sl.sz, sl.cls)
                 if ins.op == O.blit0:
-                    sl1.ref = ins.arg[0]
+                    sl1.ref = ins.arg0
                     if off >= 0:
                         check(off < sz)
                         sl1.off = off
@@ -424,7 +426,7 @@ class _LoadOpt:
             if kb == _NOT_YET:
                 kb = self._killbase(sl)
 
-            if p.to.val == kb and p.to.type == RTMP:
+            if ref_val(p.to) == kb and ref_type(p.to) == RTMP:
                 # scanning predecessors in that case would be unsafe
                 return self._bail(sl, msk, il, oldl, oldt)
 
@@ -488,11 +490,11 @@ class _LoadOpt:
                     continue
                 if sz < 0:
                     sz = 8 if i.cls & 1 else 4
-                sl = _Slice(i.arg[0], 0, sz, i.cls)
+                sl = _Slice(i.arg0, 0, sz, i.cls)
                 l = _Loc(LROOT, n, b)
                 self._rebase(sl)
-                i.arg[1] = r = self._def(sl, _mask(sz), b, n, l)
-                if r.type != RTMP or r.val != 0:
+                i.arg1 = r = self._def(sl, _mask(sz), b, n, l)
+                if ref_type(r) != RTMP or ref_val(r) != 0:
                     found.append(i)
             b = b.link
 
@@ -509,8 +511,8 @@ class _LoadOpt:
                 check(i.op in (O.loadsw, O.loaduw, O.load))
                 i.op = O.copy
 
-            i.arg[0] = i.arg[1]
-            i.arg[1] = R
+            i.arg0 = i.arg1
+            i.arg1 = R
 
         # like C's qsort: phis of one block compare equal and keep insertion order (stable sort)
         ilog.sort(key=lambda ist: (ist.bid, 0, 0, 0) if ist.isphi else (ist.bid, 1, ist.off, ist.num))

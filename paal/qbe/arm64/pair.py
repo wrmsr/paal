@@ -27,6 +27,8 @@ from ..types import Ins
 from ..types import Ref
 from ..types import is_reg
 from ..types import kwide
+from ..types import ref_type
+from ..types import ref_val
 from ..types import req
 from ..types import rsval
 from ..types import rtype
@@ -82,7 +84,7 @@ class _Access(ta.NamedTuple):
 
 
 def _is_spill_slot(ref: Ref, fn: Fn) -> bool:
-    return ref.type == RSLOT and fn.first_spill_slot >= 0 and rsval(ref) >= fn.first_spill_slot
+    return ref_type(ref) == RSLOT and fn.first_spill_slot >= 0 and rsval(ref) >= fn.first_spill_slot
 
 
 def _resolve_addr(
@@ -93,28 +95,28 @@ def _resolve_addr(
     rt = rtype(ref)
     if rt == RSLOT:
         return FP, slot_fn(ref), True, _is_spill_slot(ref, fn)
-    if rt == RTMP and is_reg(ref) and R0 <= ref.val <= SP:
-        return ref.val, 0, False, False
+    if rt == RTMP and is_reg(ref) and R0 <= ref_val(ref) <= SP:
+        return ref_val(ref), 0, False, False
 
     if rt == RMEM:
-        m = fn.mem[ref.val]
-        if is_reg(m.base) and R0 <= m.base.val <= SP and m.offset.type == CBITS:
-            return m.base.val, m.offset.bits, False, False
+        m = fn.mem[ref_val(ref)]
+        if is_reg(m.base) and R0 <= ref_val(m.base) <= SP and m.offset.type == CBITS:
+            return ref_val(m.base), m.offset.bits, False, False
 
     return None
 
 
 def _is_zero_con(ref: Ref, fn: Fn) -> bool:
-    if ref.type != RCON:
+    if ref_type(ref) != RCON:
         return False
-    c = fn.con[ref.val]
+    c = fn.con[ref_val(ref)]
     return c.type == CBITS and type(c.bits) is int and c.bits == 0
 
 
 def _is_data_reg(ref: Ref, cls: int) -> bool:
     if not is_reg(ref):
         return False
-    rv = ref.val
+    rv = ref_val(ref)
     if cls == KL:
         return R0 <= rv <= LR and rv != IP1
     return V0 <= rv <= V30
@@ -128,45 +130,45 @@ def _classify(
     op = i.op
     cls = i.cls
     if op == O.load and cls in (KL, KD) and _is_data_reg(i.to, cls):
-        addr = _resolve_addr(i.arg[0], fn, slot_fn)
+        addr = _resolve_addr(i.arg0, fn, slot_fn)
         if addr is None:
             return None
         base, off, is_slot, is_spill = addr
         if base != IP1 and (off & 7) == 0 and -512 <= off <= 512:
-            return _Access(False, cls, i.to.val, base, off, is_slot, is_spill)
+            return _Access(False, cls, ref_val(i.to), base, off, is_slot, is_spill)
         return None
 
-    if op == O.copy and cls in (KL, KD) and not req(i.to, i.arg[0]):
-        if _is_data_reg(i.to, cls) and i.arg[0].type == RSLOT:
-            off = slot_fn(i.arg[0])
+    if op == O.copy and cls in (KL, KD) and not req(i.to, i.arg0):
+        if _is_data_reg(i.to, cls) and ref_type(i.arg0) == RSLOT:
+            off = slot_fn(i.arg0)
             if (off & 7) == 0 and -512 <= off <= 512:
-                return _Access(False, cls, i.to.val, FP, off, True, _is_spill_slot(i.arg[0], fn))
+                return _Access(False, cls, ref_val(i.to), FP, off, True, _is_spill_slot(i.arg0, fn))
             return None
 
-        if i.to.type == RSLOT:
+        if ref_type(i.to) == RSLOT:
             off = slot_fn(i.to)
             if (off & 7) != 0 or not -512 <= off <= 512:
                 return None
             is_spill = _is_spill_slot(i.to, fn)
-            if _is_data_reg(i.arg[0], cls):
-                return _Access(True, cls, i.arg[0].val, FP, off, True, is_spill)
-            if cls == KL and _is_zero_con(i.arg[0], fn):
+            if _is_data_reg(i.arg0, cls):
+                return _Access(True, cls, ref_val(i.arg0), FP, off, True, is_spill)
+            if cls == KL and _is_zero_con(i.arg0, fn):
                 return _Access(True, KL, XZR_REG, FP, off, True, is_spill)
 
         return None
 
     if op in (O.storel, O.stored):
         scls = KL if op == O.storel else KD
-        if _is_data_reg(i.arg[0], scls):
-            reg = i.arg[0].val
+        if _is_data_reg(i.arg0, scls):
+            reg = ref_val(i.arg0)
 
-        elif scls == KL and _is_zero_con(i.arg[0], fn):
+        elif scls == KL and _is_zero_con(i.arg0, fn):
             reg = XZR_REG
 
         else:
             return None
 
-        addr = _resolve_addr(i.arg[1], fn, slot_fn)
+        addr = _resolve_addr(i.arg1, fn, slot_fn)
         if addr is None:
             return None
         base, off, is_slot, is_spill = addr
@@ -185,14 +187,14 @@ def _mem_span(
 
     op = i.op
     if is_load(op):
-        addr = _resolve_addr(i.arg[0], fn, slot_fn)
+        addr = _resolve_addr(i.arg0, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr
             return False, base, off, loadsz(i), is_slot, is_spill
         return None
 
     if is_store(op):
-        addr = _resolve_addr(i.arg[1], fn, slot_fn)
+        addr = _resolve_addr(i.arg1, fn, slot_fn)
         if addr is not None:
             base, off, is_slot, is_spill = addr
             return True, base, off, storesz(i), is_slot, is_spill
@@ -200,10 +202,10 @@ def _mem_span(
 
     if op == O.copy:
         sz = 8 if kwide(i.cls) else 4
-        if i.to.type == RSLOT and i.arg[0].type != RSLOT and i.arg[0].type != RMEM:
+        if ref_type(i.to) == RSLOT and ref_type(i.arg0) != RSLOT and ref_type(i.arg0) != RMEM:
             return True, FP, slot_fn(i.to), sz, True, _is_spill_slot(i.to, fn)
-        if i.arg[0].type == RSLOT and is_reg(i.to):
-            return False, FP, slot_fn(i.arg[0]), sz, True, _is_spill_slot(i.arg[0], fn)
+        if ref_type(i.arg0) == RSLOT and is_reg(i.to):
+            return False, FP, slot_fn(i.arg0), sz, True, _is_spill_slot(i.arg0, fn)
 
     return None
 
@@ -233,16 +235,23 @@ def _is_pure_reg_op(i: Ins, fn: Fn) -> bool:
     op = i.op
     if op in _PURE_STOP_OPS or is_load(op) or is_store(op):
         return False
-    if i.to.type in (RSLOT, RMEM):
+    if ref_type(i.to) in (RSLOT, RMEM):
         return False
     if op == O.addr:
         return True
 
-    for a in i.arg:
-        if a.type in (RSLOT, RMEM):
-            return False
-        if a.type == RCON and fn.con[a.val].type != CBITS:
-            return False
+    a = i.arg0
+    at = ref_type(a)
+    if at in (RSLOT, RMEM):
+        return False
+    if at == RCON and fn.con[ref_val(a)].type != CBITS:
+        return False
+    a = i.arg1
+    at = ref_type(a)
+    if at in (RSLOT, RMEM):
+        return False
+    if at == RCON and fn.con[ref_val(a)].type != CBITS:
+        return False
 
     return True
 
@@ -253,24 +262,34 @@ def _ins_rw(i: Ins, fn: Fn) -> tuple[set[int], set[int]]:
     reads: set[int] = set()
     writes: set[int] = set()
     if is_reg(i.to):
-        writes.add(i.to.val)
+        writes.add(ref_val(i.to))
 
-    elif i.to.type == RSLOT:
+    elif ref_type(i.to) == RSLOT:
         reads.add(FP)
 
-    for a in i.arg:
-        if is_reg(a):
-            reads.add(a.val)
+    a = i.arg0
+    if is_reg(a):
+        reads.add(ref_val(a))
+    elif ref_type(a) == RSLOT:
+        reads.add(FP)
+    elif ref_type(a) == RMEM:
+        m = fn.mem[ref_val(a)]
+        if is_reg(m.base):
+            reads.add(ref_val(m.base))
+        if is_reg(m.index):
+            reads.add(ref_val(m.index))
 
-        elif a.type == RSLOT:
-            reads.add(FP)
-
-        elif a.type == RMEM:
-            m = fn.mem[a.val]
-            if is_reg(m.base):
-                reads.add(m.base.val)
-            if is_reg(m.index):
-                reads.add(m.index.val)
+    a = i.arg1
+    if is_reg(a):
+        reads.add(ref_val(a))
+    elif ref_type(a) == RSLOT:
+        reads.add(FP)
+    elif ref_type(a) == RMEM:
+        m = fn.mem[ref_val(a)]
+        if is_reg(m.base):
+            reads.add(ref_val(m.base))
+        if is_reg(m.index):
+            reads.add(ref_val(m.index))
 
     if i.op in (O.rem, O.urem):
         writes.add(IP1)

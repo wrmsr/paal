@@ -2502,6 +2502,37 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     return lo
 
 
+# cpy: Objects/call.c:PyObject_CallOneArg
+@mir_fn
+def paal_type_call1(cls: ptr, a0: ptr) -> ptr:
+    """Invoke a 1-arg pure immutable C type constructor (e.g. `array.array(tc)`, `range(stop)`)."""
+
+    return cpy.PyObject_CallOneArg(cls, a0)
+
+
+# cpy: Objects/call.c:PyObject_Vectorcall
+@mir_fn
+def paal_type_call2(cls: ptr, a0: ptr, a1: ptr) -> ptr:
+    """Invoke a 2-arg pure immutable C type constructor (e.g. `array.array(tc, init)`, `range(start, stop)`)."""
+
+    args: ptr = stack_alloc(16)
+    store_ptr(args, 0, a0)
+    store_ptr(args, 8, a1)
+    return cpy.PyObject_Vectorcall(cls, args, u64(2), NULL)
+
+
+# cpy: Objects/call.c:PyObject_Vectorcall
+@mir_fn
+def paal_type_call3(cls: ptr, a0: ptr, a1: ptr, a2: ptr) -> ptr:
+    """Invoke a 3-arg pure immutable C type constructor (e.g. `range(start, stop, step)`)."""
+
+    args: ptr = stack_alloc(24)
+    store_ptr(args, 0, a0)
+    store_ptr(args, 8, a1)
+    store_ptr(args, 16, a2)
+    return cpy.PyObject_Vectorcall(cls, args, u64(3), NULL)
+
+
 ##
 # Registration
 
@@ -2550,3 +2581,6 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_array_append_int', ll_array_append_int)
     reg.register('ll_array_pop_int', ll_array_pop_int)
     reg.register('ll_array_viter_next_int', ll_array_viter_next_int)
+    reg.register('paal_type_call1', paal_type_call1)
+    reg.register('paal_type_call2', paal_type_call2)
+    reg.register('paal_type_call3', paal_type_call3)

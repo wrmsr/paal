@@ -38,6 +38,7 @@ from .types import R
 from .types import Ref
 from .types import kbase
 from .types import kwide
+from .types import ref_val
 from .types import req
 from .types import rtype
 from .util import ISCMP
@@ -83,7 +84,7 @@ def _visit(fn: Fn, r: Ref, w: int, f: ta.Callable[[Fn, Ref, int, list[Phi]], boo
 
 def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     check(rtype(r) == RTMP)
-    t = fn.tmp[r.val]
+    t = fn.tmp[ref_val(r)]
     for un in range(t.nuse):
         u = nn(t.use)[un]
         if u.type == UPHI:
@@ -110,16 +111,16 @@ def _uwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
                     continue
 
             if i.op == O.and_:
-                if req(r, i.arg[0]):
-                    rc = i.arg[1]
+                if req(r, i.arg0):
+                    rc = i.arg1
                 else:
-                    check(req(r, i.arg[1]))
-                    rc = i.arg[0]
+                    check(req(r, i.arg1))
+                    rc = i.arg0
 
                 if (v := is_con_bits(fn, rc)) is not None and bitwidth(v) <= w:
                     continue
 
-            if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg[0]) and not req(r, i.arg[1]):
+            if i.op in (O.storeb, O.storeh, O.storew) and req(r, i.arg0) and not req(r, i.arg1):
                 sw = 8 if i.op == O.storeb else 16 if i.op == O.storeh else 32
                 if sw <= w:
                     continue
@@ -142,7 +143,7 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
         return False
     if rtype(r) != RTMP:
         return False
-    t = fn.tmp[r.val]
+    t = fn.tmp[ref_val(r)]
     if t.cls not in (KW, KL):
         return False
     bits = 64 if t.cls == KL else 32
@@ -167,10 +168,10 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
 
     i = t.def_
     if i.op == O.copy:
-        return _dwl(fn, i.arg[0], w, seen)
+        return _dwl(fn, i.arg0, w, seen)
 
     if i.op in (O.shr, O.sar):
-        if (v := is_con_bits(fn, i.arg[1])) is not None and 0 < v < bits:
+        if (v := is_con_bits(fn, i.arg1)) is not None and 0 < v < bits:
             if i.op == O.shr and w + v >= bits:
                 return True
 
@@ -180,7 +181,7 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
                 else:
                     w = min(bits, w + v)
 
-        return _dwl(fn, i.arg[0], w, seen)
+        return _dwl(fn, i.arg0, w, seen)
 
     if ISCMP[i.op][0]:
         return w >= 1
@@ -191,15 +192,15 @@ def _dwl(fn: Fn, r: Ref, w: int, seen: list[Phi]) -> bool:
     if i.op == O.loaduw:
         return w >= 32
     if i.op == O.and_:
-        return _dwl(fn, i.arg[0], w, seen) or _dwl(fn, i.arg[1], w, seen)
+        return _dwl(fn, i.arg0, w, seen) or _dwl(fn, i.arg1, w, seen)
     if i.op in (O.or_, O.xor):
-        return _dwl(fn, i.arg[0], w, seen) and _dwl(fn, i.arg[1], w, seen)
+        return _dwl(fn, i.arg0, w, seen) and _dwl(fn, i.arg1, w, seen)
 
     if (e := _EXT_OF[i.op]) is not None:
         if e.zext and e.usew <= w:
             return True
         w = min(w, e.nopw)
-        return _dwl(fn, i.arg[0], w, seen)
+        return _dwl(fn, i.arg0, w, seen)
 
     return False
 
@@ -251,16 +252,16 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
 
     ar = fn.arena
     ins = (
-        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, [x.arg[0], x.arg[1]], x.iid) for j in range(npar)]
-        + [ar.alloc(Ins, O.nop, 0, R, [R, R]) for _ in range(npar)]
-        + [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, [x.arg[0], x.arg[1]], x.iid) for j in range(npar, b.nins)]
+        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar)]
+        + [ar.alloc(Ins, O.nop, 0, R, R, R) for _ in range(npar)]
+        + [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar, b.nins)]
     )
     b.ins = ins
 
     for j, op in narrow:
         i = b.ins[j]
         r = new_tmp(ctx, 'vw', i.cls, fn)
-        b.ins[j + npar] = ar.alloc(Ins, op, i.cls, i.to, [r, R])
+        b.ins[j + npar] = ar.alloc(Ins, op, i.cls, i.to, r, R)
         i.to = r
 
     return True
@@ -283,7 +284,7 @@ def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
     # on the input: a word is no long): `%l =l cnew %w, 0` naming the word flag %w as the long gives the long's uses a
     # word temp - whose spill slot is four bytes, read as eight by a long instruction that takes the slot as its memory
     # operand. (Upstream qbe's copy.c has this; the reference build is patched alike - qbe/patches.)
-    return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[r.val].cls)
+    return rtype(r) == RTMP and bool(kwide(cls)) and not kwide(fn.tmp[ref_val(r)].cls)
 
 
 # the ops copyref has a rule for (but copy, which it takes first): every other op's result is no copy of anything
@@ -308,12 +309,12 @@ def copyref(
 
     op = i.op
     if op == _OCOPY:
-        return i.arg[0]
+        return i.arg0
     if not _COPYREF[op]:
         return R
     o = optab[op]
-    a0, a1 = i.arg
-    same = a0.val == a1.val and a0.type == a1.type
+    a0, a1 = i.arg0, i.arg1
+    same = a0 == a1
 
     # op identity value
     if (
@@ -356,7 +357,7 @@ def copyref(
         return a0
 
     if (e := _EXT_OF[op]) is not None and rtype(a0) == RTMP:
-        t = fn.tmp[i.arg[0].val]
+        t = fn.tmp[ref_val(i.arg0)]
         check(kbase(t.cls) == 0)
 
         # do not break typing by returning a narrower temp
@@ -365,15 +366,15 @@ def copyref(
 
         w = WSB + (i.op - O.extsb)
         if bit(w) & _EXTCPY[t.width]:
-            return i.arg[0]
+            return i.arg0
 
         # avoid eliding extensions of params inserted in the start block; their point is to make further extensions
         # redundant
         if (t.def_ is None or not is_par(t.def_.op)) and usewidthle(fn, i.to, e.usew):
-            return i.arg[0]
+            return i.arg0
 
-        if defwidthle(fn, i.arg[0], e.nopw):
-            return i.arg[0]
+        if defwidthle(fn, i.arg0, e.nopw):
+            return i.arg0
 
     return R
 

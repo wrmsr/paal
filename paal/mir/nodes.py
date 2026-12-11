@@ -42,6 +42,7 @@ class Value:
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
 @dc.arena(True)
+@dc.class_extra_options(cache_hash=True)
 class Temp(Value):
     """An SSA temporary, rendered ``%name``."""
 
@@ -51,6 +52,7 @@ class Temp(Value):
 @dc.dataclass(frozen=True, slots=True)
 @dc.no_gc(True)
 @dc.arena(True)
+@dc.class_extra_options(cache_hash=True)
 class Const(Value):
     """An integer constant (including full 64-bit addresses baked in at compile time)."""
 

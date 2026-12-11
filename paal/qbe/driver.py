@@ -36,6 +36,7 @@ from .types import DEND
 from .types import KL
 from .types import Dat
 from .types import Fn
+from .types import ref_val
 from .util import Context
 
 
@@ -120,12 +121,16 @@ class Driver:
         if check_abort is not None:
             check_abort()
 
+        need_alias = True
         if not fast:
             alias.fill_alias(fn)
             if load.load_opt(ctx, fn):
                 ssa.fill_use(fn)
+            else:
+                need_alias = False
 
-        alias.fill_alias(fn)
+        if need_alias:
+            alias.fill_alias(fn)
         if mem.coalesce(ctx, fn):
             ssa.fill_use(fn)
         cfg.fill_dom(fn)
@@ -156,7 +161,7 @@ class Driver:
                 ssa.ssacheck(ctx, fn)
 
         cfg.free_dead(fn)
-        parameters = {i.to.val for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
+        parameters = {ref_val(i.to) for i in nn(fn.start).ins if i.op == O.par and i.cls == KL}
         nn(t_.abi1)(ctx, fn)
         simpl.simpl(ctx, fn)
         cfg.fill_cfg(fn)

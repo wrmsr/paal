@@ -368,7 +368,7 @@ def test_m10_shapes_and_dispatch_splicing() -> None:
         drive(ns['add_ten'], [(5,), (6,)])
         drive(ns['run_cb'], [(r1, 5), (r1, 6)])
         g_cb = graph_of(ns['run_cb'])
-        assert ' in add_ten@' in g_cb, g_cb
+        assert 'GuardFunction add_ten' in g_cb and 'Call ' not in g_cb and 'CallKnown' not in g_cb, g_cb
         assert ns['run_cb'](r1, 7) == 17
         r2 = runner_cls(ns['add_twenty'])
         assert ns['run_cb'](r2, 7) == 27
@@ -378,7 +378,7 @@ def test_m10_shapes_and_dispatch_splicing() -> None:
         drive(ns['_bound_impl'], [(cb1, 3), (cb2, 4)])
         drive(ns['call_cached_bound'], [(cb1, 3), (cb2, 4)])
         g_bound = graph_of(ns['call_cached_bound'])
-        assert ' in _bound_impl@' in g_bound, g_bound
+        assert 'GuardFunction _bound_impl' in g_bound and 'Call ' not in g_bound and 'CallKnown' not in g_bound, g_bound
         assert ns['call_cached_bound'](cb1, 5) == 110
         assert ns['call_cached_bound'](cb2, 5) == 210
         cb_alt = cached_bound_cls(10, lambda self, x: self.bias - x)

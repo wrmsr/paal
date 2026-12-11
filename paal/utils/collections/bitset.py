@@ -15,7 +15,20 @@ import typing as ta
 
 
 _EMPTY_U32 = array.array('I')
+_ZERO4 = bytes(16)
+_ZERO8 = bytes(32)
+_ZERO16 = bytes(64)
 _U32_MASK = 0xFFFFFFFF
+
+
+def _alloc_u32(cap: int) -> array.array[int]:
+    if cap <= 4:
+        return array.array('I', _ZERO4)
+    if cap <= 8:
+        return array.array('I', _ZERO8)
+    if cap <= 16:
+        return array.array('I', _ZERO16)
+    return array.array('I', bytes(cap << 2))
 
 
 def _grow_words(words: array.array, need_len: int) -> None:
@@ -313,9 +326,98 @@ class BitIntSet:
         return f'BitIntSet({self.to_list()!r})'
 
 
-def _bisect_u32(keys: array.array, key: int) -> int:
+def _sparse_grow_insert(s: SparseBitIntSet, pos: int, w: int, val: int) -> None:
+    keys = s._keys
+    words = s._words
+    n = s._n
+    ncap = n << 1
+    nk = _alloc_u32(ncap)
+    nw = _alloc_u32(ncap)
+    for i in range(pos):
+        nk[i] = keys[i]
+        nw[i] = words[i]
+    nk[pos] = w
+    nw[pos] = val
+    for i in range(pos, n):
+        nk[i + 1] = keys[i]
+        nw[i + 1] = words[i]
+    s._keys = nk
+    s._words = nw
+    s._n = n + 1
+
+
+def _sparse_union_grow_tail(
+        s: SparseBitIntSet,
+        bk: array.array[int],
+        bw: array.array[int],
+        ib: int,
+        nb: int,
+) -> None:
+    ak = s._keys
+    aw = s._words
+    na = s._n
+    rem = nb - ib
+    out_k = _alloc_u32(na + rem)
+    out_w = _alloc_u32(na + rem)
+    for i in range(na):
+        out_k[i] = ak[i]
+        out_w[i] = aw[i]
+    o = na
+    while ib < nb:
+        out_k[o] = bk[ib]
+        out_w[o] = bw[ib]
+        o += 1
+        ib += 1
+    s._keys = out_k
+    s._words = out_w
+    s._n = o
+
+
+def _sparse_ior_sub_grow_tail(
+        s: SparseBitIntSet,
+        bk: array.array[int],
+        bw: array.array[int],
+        nb: int,
+        ck: array.array[int],
+        cw: array.array[int],
+        nc: int,
+        ib: int,
+        ic: int,
+        kb: int,
+        vb: int,
+) -> None:
+    ak = s._keys
+    aw = s._words
+    na = s._n
+    rem = nb - ib
+    nk = _alloc_u32(na + rem)
+    nw = _alloc_u32(na + rem)
+    for i in range(na):
+        nk[i] = ak[i]
+        nw[i] = aw[i]
+    nk[na] = kb
+    nw[na] = vb
+    o = na + 1
+    ib += 1
+    while ib < nb:
+        kb2 = bk[ib]
+        vb2 = bw[ib] & _U32_MASK
+        while ic < nc and ck[ic] < kb2:
+            ic += 1
+        if ic < nc and ck[ic] == kb2:
+            vb2 &= _U32_MASK ^ (cw[ic] & _U32_MASK)
+        if vb2 != 0:
+            nk[o] = kb2
+            nw[o] = vb2
+            o += 1
+        ib += 1
+    s._keys = nk
+    s._words = nw
+    s._n = o
+
+
+def _bisect_u32(keys: array.array, key: int, hi: int) -> int:
     lo = 0
-    hi = len(keys)
     while lo < hi:
         mid = (lo + hi) >> 1
         if keys[mid] < key:
@@ -330,12 +432,14 @@ class SparseBitIntSet:
     Sparse bitset over non-negative integers:
     - Bits `0..31` live in `_r0` and bits `32..63` live in `_r1` (zero array touches, always in `[0, 0xFFFFFFFF]`).
     - Higher words (`w = x >> 5 >= 2`) live in sorted parallel `array('I')` arrays `_keys` and `_words` (only
-      non-zero words stored).
+      non-zero words stored; `_n` tracks the logical chunk count `<= len(_keys)` so growth, clear, and bulk merges
+      avoid repeated `append`/`pop` resizes).
     """
 
     __slots__ = (
         '_r0',
         '_r1',
+        '_n',
         '_keys',
         '_words',
     )
@@ -344,6 +448,7 @@ class SparseBitIntSet:
     def __init__(self, iterable: ta.Iterable[int] | None = None) -> None:
         self._r0: int = 0
         self._r1: int = 0
+        self._n: int = 0
         # Copy-on-write empty sentinel: never mutated in place; avoids 2 `array('I')` allocations for sets <= 63.
         self._keys: array.array[int] = _EMPTY_U32
         self._words: array.array[int] = _EMPTY_U32
@@ -354,47 +459,47 @@ class SparseBitIntSet:
     def clear(self) -> None:
         self._r0 = 0
         self._r1 = 0
-        if len(self._keys) != 0:
-            del self._keys[:]
-            del self._words[:]
+        self._n = 0
 
     def copy(self) -> SparseBitIntSet:
         out = SparseBitIntSet()
         out._r0 = self._r0
         out._r1 = self._r1
-        if len(self._keys) != 0:
-            out._keys = array.array('I', self._keys)
-            out._words = array.array('I', self._words)
+        n = self._n
+        if n != 0:
+            sk = self._keys
+            sw = self._words
+            if len(sk) >= n and len(sw) >= n:
+                dk = _alloc_u32(n)
+                dw = _alloc_u32(n)
+                for i in range(n):
+                    dk[i] = sk[i]
+                    dw[i] = sw[i]
+                out._keys = dk
+                out._words = dw
+                out._n = n
         return out
 
     def copy_from(self, other: SparseBitIntSet) -> None:
         self._r0 = other._r0
         self._r1 = other._r1
-        sk = other._keys
-        ns = len(sk)
-        dk = self._keys
-        nd = len(dk)
+        ns = other._n
         if ns == 0:
-            if nd != 0:
-                del dk[:]
-                del self._words[:]
+            self._n = 0
             return
+        sk = other._keys
         sw = other._words
-        if dk is _EMPTY_U32:
-            self._keys = array.array('I', sk)
-            self._words = array.array('I', sw)
-            return
+        dk = self._keys
         dw = self._words
-        if nd > ns:
-            del dk[ns:]
-            del dw[ns:]
-            nd = ns
-        for i in range(nd):
+        if len(dk) < ns:
+            dk = _alloc_u32(ns)
+            dw = _alloc_u32(ns)
+            self._keys = dk
+            self._words = dw
+        for i in range(ns):
             dk[i] = sk[i]
             dw[i] = sw[i]
-        for i in range(nd, ns):
-            dk.append(sk[i])
-            dw.append(sw[i])
+        self._n = ns
 
     def add(self, x: int) -> None:
         if x < 0:
@@ -410,42 +515,49 @@ class SparseBitIntSet:
             raise OverflowError('SparseBitIntSet element too large', x)
         bit = 1 << (x & 31)
         keys = self._keys
-        if keys is _EMPTY_U32:
-            keys = array.array('I')
-            words = array.array('I')
-            keys.append(w)
-            words.append(bit)
-            self._keys = keys
-            self._words = words
-            return
         words = self._words
-        n = len(keys)
-        if n > 0:
-            last = n - 1
-            kl = keys[last]
-            if w == kl:
-                words[last] = (words[last] & _U32_MASK) | bit
+        n = self._n
+        if n == 0:
+            if keys is _EMPTY_U32:
+                keys = array.array('I', _ZERO4)
+                words = array.array('I', _ZERO4)
+                self._keys = keys
+                self._words = words
+            keys[0] = w
+            words[0] = bit
+            self._n = 1
+            return
+        last = n - 1
+        kl = keys[last]
+        if w == kl:
+            words[last] = (words[last] & _U32_MASK) | bit
+            return
+        if w > kl:
+            if n < len(keys):
+                keys[n] = w
+                words[n] = bit
+                self._n = n + 1
                 return
-            if w > kl:
-                keys.append(w)
-                words.append(bit)
-                return
-            if w == keys[0]:
-                words[0] = (words[0] & _U32_MASK) | bit
-                return
-        pos = _bisect_u32(keys, w)
+            _sparse_grow_insert(self, n, w, bit)
+            return
+        if w == keys[0]:
+            words[0] = (words[0] & _U32_MASK) | bit
+            return
+        pos = _bisect_u32(keys, w, n)
         if pos < n and keys[pos] == w:
             words[pos] = (words[pos] & _U32_MASK) | bit
             return
-        keys.append(0)
-        words.append(0)
-        i = n
-        while i > pos:
-            keys[i] = keys[i - 1]
-            words[i] = words[i - 1]
-            i -= 1
-        keys[pos] = w
-        words[pos] = bit
+        if n < len(keys):
+            i = n
+            while i > pos:
+                keys[i] = keys[i - 1]
+                words[i] = words[i - 1]
+                i -= 1
+            keys[pos] = w
+            words[pos] = bit
+            self._n = n + 1
+            return
+        _sparse_grow_insert(self, pos, w, bit)
 
     def discard(self, x: int) -> None:
         if x < 0:
@@ -459,11 +571,11 @@ class SparseBitIntSet:
         w = x >> 5
         if w > _U32_MASK:
             return
-        keys = self._keys
-        n = len(keys)
+        n = self._n
         if n == 0:
             return
-        pos = _bisect_u32(keys, w)
+        keys = self._keys
+        pos = _bisect_u32(keys, w, n)
         if pos >= n or keys[pos] != w:
             return
         words = self._words
@@ -475,8 +587,7 @@ class SparseBitIntSet:
         for i in range(pos, last):
             keys[i] = keys[i + 1]
             words[i] = words[i + 1]
-        keys.pop()
-        words.pop()
+        self._n = last
 
     def remove(self, x: int) -> None:
         if not self.has(x):
@@ -493,11 +604,11 @@ class SparseBitIntSet:
         w = x >> 5
         if w > _U32_MASK:
             return False
-        keys = self._keys
-        n = len(keys)
+        n = self._n
         if n == 0:
             return False
-        pos = _bisect_u32(keys, w)
+        keys = self._keys
+        pos = _bisect_u32(keys, w, n)
         if pos >= n or keys[pos] != w:
             return False
         return ((self._words[pos] >> (x & 31)) & 1) != 0
@@ -509,30 +620,38 @@ class SparseBitIntSet:
 
     def __len__(self) -> int:
         tot = (self._r0 & _U32_MASK).bit_count() + (self._r1 & _U32_MASK).bit_count()
-        words = self._words
-        n = len(words)
-        for i in range(n):
-            tot += (words[i] & _U32_MASK).bit_count()
+        n = self._n
+        if n != 0:
+            words = self._words
+            for i in range(n):
+                tot += (words[i] & _U32_MASK).bit_count()
         return tot
 
     def __bool__(self) -> bool:
-        return self._r0 != 0 or self._r1 != 0 or len(self._keys) != 0
+        return self._r0 != 0 or self._r1 != 0 or self._n != 0
 
     def union_update(self, other: SparseBitIntSet) -> None:
         self._r0 = (self._r0 & _U32_MASK) | (other._r0 & _U32_MASK)
         self._r1 = (self._r1 & _U32_MASK) | (other._r1 & _U32_MASK)
-        bk = other._keys
-        nb = len(bk)
+        nb = other._n
         if nb == 0:
             return
-        ak = self._keys
+        bk = other._keys
         bw = other._words
-        na = len(ak)
-        if na == 0:
-            self._keys = array.array('I', bk)
-            self._words = array.array('I', bw)
-            return
+        na = self._n
+        ak = self._keys
         aw = self._words
+        if na == 0:
+            if len(ak) < nb:
+                ak = _alloc_u32(nb)
+                aw = _alloc_u32(nb)
+                self._keys = ak
+                self._words = aw
+            for i in range(nb):
+                ak[i] = bk[i]
+                aw[i] = bw[i]
+            self._n = nb
+            return
         ia = 0
         ib = 0
         while ia < na and ib < nb:
@@ -549,42 +668,54 @@ class SparseBitIntSet:
         if ib == nb:
             return
         if ia == na:
-            while ib < nb:
-                ak.append(bk[ib])
-                aw.append(bw[ib])
-                ib += 1
+            rem = nb - ib
+            if na + rem <= len(ak):
+                o = na
+                while ib < nb:
+                    ak[o] = bk[ib]
+                    aw[o] = bw[ib]
+                    o += 1
+                    ib += 1
+                self._n = o
+                return
+            _sparse_union_grow_tail(self, bk, bw, ib, nb)
             return
-        out_k: array.array[int] = array.array('I')
-        out_w: array.array[int] = array.array('I')
+        out_k = _alloc_u32(na + nb)
+        out_w = _alloc_u32(na + nb)
         for i in range(ia):
-            out_k.append(ak[i])
-            out_w.append(aw[i])
+            out_k[i] = ak[i]
+            out_w[i] = aw[i]
+        o = ia
         while ia < na and ib < nb:
             ka2 = ak[ia]
             kb2 = bk[ib]
             if ka2 == kb2:
-                out_k.append(ka2)
-                out_w.append((aw[ia] & _U32_MASK) | (bw[ib] & _U32_MASK))
+                out_k[o] = ka2
+                out_w[o] = (aw[ia] & _U32_MASK) | (bw[ib] & _U32_MASK)
                 ia += 1
                 ib += 1
             elif ka2 < kb2:
-                out_k.append(ka2)
-                out_w.append(aw[ia])
+                out_k[o] = ka2
+                out_w[o] = aw[ia]
                 ia += 1
             else:
-                out_k.append(kb2)
-                out_w.append(bw[ib])
+                out_k[o] = kb2
+                out_w[o] = bw[ib]
                 ib += 1
+            o += 1
         while ia < na:
-            out_k.append(ak[ia])
-            out_w.append(aw[ia])
+            out_k[o] = ak[ia]
+            out_w[o] = aw[ia]
+            o += 1
             ia += 1
         while ib < nb:
-            out_k.append(bk[ib])
-            out_w.append(bw[ib])
+            out_k[o] = bk[ib]
+            out_w[o] = bw[ib]
+            o += 1
             ib += 1
         self._keys = out_k
         self._words = out_w
+        self._n = o
 
     def union_update_changed(self, other: SparseBitIntSet) -> bool:
         """In-place `self |= other`, returning True iff at least one new bit was set."""
@@ -599,18 +730,25 @@ class SparseBitIntSet:
         if nr1 != old1:
             self._r1 = nr1
             chg = True
-        bk = other._keys
-        nb = len(bk)
+        nb = other._n
         if nb == 0:
             return chg
-        ak = self._keys
+        bk = other._keys
         bw = other._words
-        na = len(ak)
-        if na == 0:
-            self._keys = array.array('I', bk)
-            self._words = array.array('I', bw)
-            return True
+        na = self._n
+        ak = self._keys
         aw = self._words
+        if na == 0:
+            if len(ak) < nb:
+                ak = _alloc_u32(nb)
+                aw = _alloc_u32(nb)
+                self._keys = ak
+                self._words = aw
+            for i in range(nb):
+                ak[i] = bk[i]
+                aw[i] = bw[i]
+            self._n = nb
+            return True
         ia = 0
         ib = 0
         while ia < na and ib < nb:
@@ -631,58 +769,69 @@ class SparseBitIntSet:
         if ib == nb:
             return chg
         if ia == na:
-            while ib < nb:
-                ak.append(bk[ib])
-                aw.append(bw[ib])
-                ib += 1
+            rem = nb - ib
+            if na + rem <= len(ak):
+                o = na
+                while ib < nb:
+                    ak[o] = bk[ib]
+                    aw[o] = bw[ib]
+                    o += 1
+                    ib += 1
+                self._n = o
+                return True
+            _sparse_union_grow_tail(self, bk, bw, ib, nb)
             return True
-        out_k: array.array[int] = array.array('I')
-        out_w: array.array[int] = array.array('I')
+        out_k = _alloc_u32(na + nb)
+        out_w = _alloc_u32(na + nb)
         for i in range(ia):
-            out_k.append(ak[i])
-            out_w.append(aw[i])
+            out_k[i] = ak[i]
+            out_w[i] = aw[i]
+        o = ia
         while ia < na and ib < nb:
             ka2 = ak[ia]
             kb2 = bk[ib]
             if ka2 == kb2:
-                out_k.append(ka2)
-                out_w.append((aw[ia] & _U32_MASK) | (bw[ib] & _U32_MASK))
+                out_k[o] = ka2
+                out_w[o] = (aw[ia] & _U32_MASK) | (bw[ib] & _U32_MASK)
                 ia += 1
                 ib += 1
             elif ka2 < kb2:
-                out_k.append(ka2)
-                out_w.append(aw[ia])
+                out_k[o] = ka2
+                out_w[o] = aw[ia]
                 ia += 1
             else:
-                out_k.append(kb2)
-                out_w.append(bw[ib])
+                out_k[o] = kb2
+                out_w[o] = bw[ib]
                 ib += 1
+            o += 1
         while ia < na:
-            out_k.append(ak[ia])
-            out_w.append(aw[ia])
+            out_k[o] = ak[ia]
+            out_w[o] = aw[ia]
+            o += 1
             ia += 1
         while ib < nb:
-            out_k.append(bk[ib])
-            out_w.append(bw[ib])
+            out_k[o] = bk[ib]
+            out_w[o] = bw[ib]
+            o += 1
             ib += 1
         self._keys = out_k
         self._words = out_w
+        self._n = o
         return True
 
     def inter_update(self, other: SparseBitIntSet) -> None:
         self._r0 = (self._r0 & _U32_MASK) & (other._r0 & _U32_MASK)
         self._r1 = (self._r1 & _U32_MASK) & (other._r1 & _U32_MASK)
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return
-        bk = other._keys
-        nb = len(bk)
-        aw = self._words
+        nb = other._n
         if nb == 0:
-            del ak[:]
-            del aw[:]
+            self._n = 0
             return
+        ak = self._keys
+        aw = self._words
+        bk = other._keys
         bw = other._words
         ia = 0
         ib = 0
@@ -702,19 +851,17 @@ class SparseBitIntSet:
                 ia += 1
             else:
                 ib += 1
-        if out < na:
-            del ak[out:]
-            del aw[out:]
+        self._n = out
 
     def diff_update(self, other: SparseBitIntSet) -> None:
         self._r0 = (self._r0 & _U32_MASK) & (_U32_MASK ^ (other._r0 & _U32_MASK))
         self._r1 = (self._r1 & _U32_MASK) & (_U32_MASK ^ (other._r1 & _U32_MASK))
-        ak = self._keys
-        bk = other._keys
-        na = len(ak)
-        nb = len(bk)
+        na = self._n
+        nb = other._n
         if na == 0 or nb == 0:
             return
+        ak = self._keys
+        bk = other._keys
         aw = self._words
         bw = other._words
         ia = 0
@@ -743,19 +890,17 @@ class SparseBitIntSet:
             aw[out] = aw[ia]
             out += 1
             ia += 1
-        if out < na:
-            del ak[out:]
-            del aw[out:]
+        self._n = out
 
     def _ior_sub_empty(
             self,
             bk: array.array[int],
             bw: array.array[int],
+            nb: int,
             ck: array.array[int],
             cw: array.array[int],
+            nc: int,
     ) -> bool:
-        nb = len(bk)
-        nc = len(ck)
         ib = 0
         ic = 0
         while ib < nb:
@@ -770,8 +915,15 @@ class SparseBitIntSet:
             ib += 1
         if ib == nb:
             return False
-        dk: array.array[int] = array.array('I')
-        dw: array.array[int] = array.array('I')
+        rem = nb - ib
+        dk = self._keys
+        dw = self._words
+        if len(dk) < rem:
+            dk = _alloc_u32(rem)
+            dw = _alloc_u32(rem)
+            self._keys = dk
+            self._words = dw
+        o = 0
         while ib < nb:
             kb2 = bk[ib]
             vb2 = bw[ib] & _U32_MASK
@@ -780,37 +932,38 @@ class SparseBitIntSet:
             if ic < nc and ck[ic] == kb2:
                 vb2 &= _U32_MASK ^ (cw[ic] & _U32_MASK)
             if vb2 != 0:
-                dk.append(kb2)
-                dw.append(vb2)
+                dk[o] = kb2
+                dw[o] = vb2
+                o += 1
             ib += 1
-        self._keys = dk
-        self._words = dw
+        self._n = o
         return True
 
     def _ior_sub_merge(
             self,
             ak: array.array[int],
             aw: array.array[int],
+            na: int,
             bk: array.array[int],
             bw: array.array[int],
+            nb: int,
             ck: array.array[int],
             cw: array.array[int],
+            nc: int,
             ia: int,
             ib: int,
             ic: int,
             kb: int,
             vb: int,
     ) -> None:
-        na = len(ak)
-        nb = len(bk)
-        nc = len(ck)
-        out_k: array.array[int] = array.array('I')
-        out_w: array.array[int] = array.array('I')
+        out_k = _alloc_u32(na + nb)
+        out_w = _alloc_u32(na + nb)
         for i in range(ia):
-            out_k.append(ak[i])
-            out_w.append(aw[i])
-        out_k.append(kb)
-        out_w.append(vb)
+            out_k[i] = ak[i]
+            out_w[i] = aw[i]
+        out_k[ia] = kb
+        out_w[ia] = vb
+        o = ia + 1
         ib += 1
         while ia < na and ib < nb:
             kb2 = bk[ib]
@@ -824,21 +977,23 @@ class SparseBitIntSet:
                 continue
             ka2 = ak[ia]
             if ka2 == kb2:
-                out_k.append(ka2)
-                out_w.append((aw[ia] & _U32_MASK) | vb2)
+                out_k[o] = ka2
+                out_w[o] = (aw[ia] & _U32_MASK) | vb2
                 ia += 1
                 ib += 1
             elif ka2 < kb2:
-                out_k.append(ka2)
-                out_w.append(aw[ia])
+                out_k[o] = ka2
+                out_w[o] = aw[ia]
                 ia += 1
             else:
-                out_k.append(kb2)
-                out_w.append(vb2)
+                out_k[o] = kb2
+                out_w[o] = vb2
                 ib += 1
+            o += 1
         while ia < na:
-            out_k.append(ak[ia])
-            out_w.append(aw[ia])
+            out_k[o] = ak[ia]
+            out_w[o] = aw[ia]
+            o += 1
             ia += 1
         while ib < nb:
             kb3 = bk[ib]
@@ -848,11 +1003,13 @@ class SparseBitIntSet:
             if ic < nc and ck[ic] == kb3:
                 vb3 &= _U32_MASK ^ (cw[ic] & _U32_MASK)
             if vb3 != 0:
-                out_k.append(kb3)
-                out_w.append(vb3)
+                out_k[o] = kb3
+                out_w[o] = vb3
+                o += 1
             ib += 1
         self._keys = out_k
         self._words = out_w
+        self._n = o
 
     def ior_sub_changed(self, add_src: SparseBitIntSet, sub_src: SparseBitIntSet) -> bool:
         """Single-pass in-place `self |= (add_src - sub_src)`, returning True iff any new bit was set."""
@@ -867,18 +1024,18 @@ class SparseBitIntSet:
         if nr1 != old1:
             self._r1 = nr1
             chg = True
-        bk = add_src._keys
-        nb = len(bk)
+        nb = add_src._n
         if nb == 0:
             return chg
+        bk = add_src._keys
         bw = add_src._words
         ck = sub_src._keys
         cw = sub_src._words
-        nc = len(ck)
+        nc = sub_src._n
         ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
-            if self._ior_sub_empty(bk, bw, ck, cw):
+            if self._ior_sub_empty(bk, bw, nb, ck, cw, nc):
                 return True
             return chg
 
@@ -915,8 +1072,13 @@ class SparseBitIntSet:
         if not need_insert:
             return chg
         if ia == na:
-            ak.append(kb)
-            aw.append(vb)
+            rem = nb - ib
+            if na + rem > len(ak):
+                _sparse_ior_sub_grow_tail(self, bk, bw, nb, ck, cw, nc, ib, ic, kb, vb)
+                return True
+            ak[na] = kb
+            aw[na] = vb
+            o = na + 1
             ib += 1
             while ib < nb:
                 kb2 = bk[ib]
@@ -926,11 +1088,13 @@ class SparseBitIntSet:
                 if ic < nc and ck[ic] == kb2:
                     vb2 &= _U32_MASK ^ (cw[ic] & _U32_MASK)
                 if vb2 != 0:
-                    ak.append(kb2)
-                    aw.append(vb2)
+                    ak[o] = kb2
+                    aw[o] = vb2
+                    o += 1
                 ib += 1
+            self._n = o
             return True
-        self._ior_sub_merge(ak, aw, bk, bw, ck, cw, ia, ib, ic, kb, vb)
+        self._ior_sub_merge(ak, aw, na, bk, bw, nb, ck, cw, nc, ia, ib, ic, kb, vb)
         return True
 
     def ior_sub(self, add_src: SparseBitIntSet, sub_src: SparseBitIntSet) -> None:
@@ -945,11 +1109,11 @@ class SparseBitIntSet:
             return self._r0 & _U32_MASK
         if w == 1:
             return self._r1 & _U32_MASK
-        keys = self._keys
-        n = len(keys)
+        n = self._n
         if n == 0:
             return 0
-        pos = _bisect_u32(keys, w)
+        keys = self._keys
+        pos = _bisect_u32(keys, w, n)
         if pos < n and keys[pos] == w:
             return self._words[pos] & _U32_MASK
         return 0
@@ -969,11 +1133,11 @@ class SparseBitIntSet:
         if w > _U32_MASK:
             raise OverflowError('SparseBitIntSet word index too large', w)
         keys = self._keys
-        n = len(keys)
+        n = self._n
         if v == 0:
             if n == 0:
                 return
-            pos = _bisect_u32(keys, w)
+            pos = _bisect_u32(keys, w, n)
             if pos >= n or keys[pos] != w:
                 return
             words = self._words
@@ -981,70 +1145,69 @@ class SparseBitIntSet:
             for i in range(pos, last):
                 keys[i] = keys[i + 1]
                 words[i] = words[i + 1]
-            keys.pop()
-            words.pop()
+            self._n = last
             return
-        if keys is _EMPTY_U32:
-            keys = array.array('I')
-            words = array.array('I')
-            keys.append(w)
-            words.append(v)
-            self._keys = keys
-            self._words = words
+        if n == 0:
+            words = self._words
+            if keys is _EMPTY_U32:
+                keys = array.array('I', _ZERO4)
+                words = array.array('I', _ZERO4)
+                self._keys = keys
+                self._words = words
+            keys[0] = w
+            words[0] = v
+            self._n = 1
             return
         words = self._words
-        pos = _bisect_u32(keys, w)
+        pos = _bisect_u32(keys, w, n)
         if pos < n and keys[pos] == w:
             words[pos] = v
             return
-        keys.append(0)
-        words.append(0)
-        i = n
-        while i > pos:
-            keys[i] = keys[i - 1]
-            words[i] = words[i - 1]
-            i -= 1
-        keys[pos] = w
-        words[pos] = v
+        if n < len(keys):
+            i = n
+            while i > pos:
+                keys[i] = keys[i - 1]
+                words[i] = words[i - 1]
+                i -= 1
+            keys[pos] = w
+            words[pos] = v
+            self._n = n + 1
+            return
+        _sparse_grow_insert(self, pos, w, v)
 
     def load_u32_slice(self, src: array.array, base: int, nw: int) -> None:
         """Replace contents directly from `nw` dense 32-bit words starting at `src[base]`."""
 
         self._r0 = (src[base] & _U32_MASK) if nw > 0 else 0
         self._r1 = (src[base + 1] & _U32_MASK) if nw > 1 else 0
-        ak = self._keys
         if nw <= 2:
-            if len(ak) != 0:
-                del ak[:]
-                del self._words[:]
+            self._n = 0
             return
-        if ak is _EMPTY_U32:
-            k0 = 2
-            while k0 < nw:
-                if (src[base + k0] & _U32_MASK) != 0:
-                    break
-                k0 += 1
-            if k0 == nw:
-                return
-            dk: array.array[int] = array.array('I')
-            dw: array.array[int] = array.array('I')
+        cnt = 0
+        k0 = nw
+        for k in range(2, nw):
+            if (src[base + k] & _U32_MASK) != 0:
+                if cnt == 0:
+                    k0 = k
+                cnt += 1
+        if cnt == 0:
+            self._n = 0
+            return
+        dk = self._keys
+        dw = self._words
+        if len(dk) < cnt:
+            dk = _alloc_u32(cnt)
+            dw = _alloc_u32(cnt)
             self._keys = dk
             self._words = dw
-            for k in range(k0, nw):
-                w = src[base + k] & _U32_MASK
-                if w != 0:
-                    dk.append(k)
-                    dw.append(w)
-            return
-        dw = self._words
-        if len(ak) != 0:
-            del ak[:]
-            del dw[:]
-        for k in range(2, nw):
+        o = 0
+        for k in range(k0, nw):
             w = src[base + k] & _U32_MASK
             if w != 0:
-                ak.append(k)
-                dw.append(w)
+                dk[o] = k
+                dw[o] = w
+                o += 1
+        self._n = o
 
     def issubset(self, other: SparseBitIntSet) -> bool:
         """True iff every element of `self` is in `other` (zero allocation)."""
@@ -1053,14 +1216,14 @@ class SparseBitIntSet:
             return False
         if ((self._r1 & _U32_MASK) & (_U32_MASK ^ (other._r1 & _U32_MASK))) != 0:
             return False
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return True
-        bk = other._keys
-        nb = len(bk)
+        nb = other._n
         if na > nb:
             return False
+        ak = self._keys
+        bk = other._keys
         aw = self._words
         bw = other._words
         ia = 0
@@ -1090,10 +1253,10 @@ class SparseBitIntSet:
         if r1 != 0:
             if no <= 1 or (r1 & (_U32_MASK ^ (ow[1] & _U32_MASK))) != 0:
                 return False
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return True
+        ak = self._keys
         aw = self._words
         for i in range(na):
             k = ak[i]
@@ -1114,10 +1277,10 @@ class SparseBitIntSet:
             return False
         if no > 1 and (self._r1 & ow[1]) != 0:
             return False
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return True
+        ak = self._keys
         aw = self._words
         for i in range(na):
             k = ak[i]
@@ -1137,10 +1300,10 @@ class SparseBitIntSet:
         tot = ((self._r0 & _U32_MASK) & (ow[0] & _U32_MASK)).bit_count()
         if no > 1:
             tot += ((self._r1 & _U32_MASK) & (ow[1] & _U32_MASK)).bit_count()
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return tot
+        ak = self._keys
         aw = self._words
         for i in range(na):
             k = ak[i]
@@ -1162,10 +1325,10 @@ class SparseBitIntSet:
         out._r0 = (self._r0 & _U32_MASK) & (ow[0] & _U32_MASK)
         if no > 1:
             out._r1 = (self._r1 & _U32_MASK) & (ow[1] & _U32_MASK)
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return out
+        ak = self._keys
         aw = self._words
         i0 = 0
         while i0 < na:
@@ -1177,18 +1340,21 @@ class SparseBitIntSet:
             i0 += 1
         if i0 == na:
             return out
-        ok: array.array[int] = array.array('I')
-        ow_out: array.array[int] = array.array('I')
+        ok = _alloc_u32(na - i0)
+        ow_out = _alloc_u32(na - i0)
+        o = 0
         for i in range(i0, na):
             k = ak[i]
             if k >= no:
                 break
             v = (aw[i] & _U32_MASK) & (ow[k] & _U32_MASK)
             if v != 0:
-                ok.append(k)
-                ow_out.append(v)
+                ok[o] = k
+                ow_out[o] = v
+                o += 1
         out._keys = ok
         out._words = ow_out
+        out._n = o
         return out
 
     def inter_update_bitset(self, other: BitIntSet) -> None:
@@ -1201,10 +1367,10 @@ class SparseBitIntSet:
             return
         self._r0 = (self._r0 & _U32_MASK) & (ow[0] & _U32_MASK)
         self._r1 = ((self._r1 & _U32_MASK) & (ow[1] & _U32_MASK)) if no > 1 else 0
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return
+        ak = self._keys
         aw = self._words
         out = 0
         for i in range(na):
@@ -1216,9 +1382,7 @@ class SparseBitIntSet:
                 ak[out] = k
                 aw[out] = v
                 out += 1
-        if out < na:
-            del ak[out:]
-            del aw[out:]
+        self._n = out
 
     def diff_update_bitset(self, other: BitIntSet) -> None:
         """In-place `self -= other` against dense `BitIntSet` `other`."""
@@ -1230,10 +1394,10 @@ class SparseBitIntSet:
         self._r0 = (self._r0 & _U32_MASK) & (_U32_MASK ^ (ow[0] & _U32_MASK))
         if no > 1:
             self._r1 = (self._r1 & _U32_MASK) & (_U32_MASK ^ (ow[1] & _U32_MASK))
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return
+        ak = self._keys
         aw = self._words
         out = 0
         for i in range(na):
@@ -1248,9 +1412,7 @@ class SparseBitIntSet:
                     ak[out] = k
                     aw[out] = v
                     out += 1
-        if out < na:
-            del ak[out:]
-            del aw[out:]
+        self._n = out
 
     def diff_to_list(self, other: SparseBitIntSet, offset: int = 0) -> list[int]:
         """Return sorted `[x + offset for x in self - other]` in a single pass."""
@@ -1268,14 +1430,14 @@ class SparseBitIntSet:
                 lsb = w1 & -w1
                 out.append(base1 + (lsb.bit_length() - 1))
                 w1 &= w1 - 1
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return out
+        ak = self._keys
         aw = self._words
         bk = other._keys
         bw = other._words
-        nb = len(bk)
+        nb = other._n
         ib = 0
         for ia in range(na):
             ka = ak[ia]
@@ -1317,14 +1479,14 @@ class SparseBitIntSet:
                 lsb = w1 & -w1
                 out.append(base1 + (lsb.bit_length() - 1))
                 w1 &= w1 - 1
-        ak = self._keys
-        na = len(ak)
+        na = self._n
         if na == 0:
             return out
+        ak = self._keys
         aw = self._words
         bk = other_sparse._keys
         bw = other_sparse._words
-        nb = len(bk)
+        nb = other_sparse._n
         ib = 0
         for ia in range(na):
             ka = ak[ia]
@@ -1350,7 +1512,7 @@ class SparseBitIntSet:
         """
 
         ak = self._keys
-        na = len(ak)
+        na = self._n
         r0 = self._r0 & _U32_MASK
         r1 = self._r1 & _U32_MASK
         if na > 0:
@@ -1402,12 +1564,12 @@ class SparseBitIntSet:
     def isdisjoint(self, other: SparseBitIntSet) -> bool:
         if (self._r0 & other._r0) != 0 or (self._r1 & other._r1) != 0:
             return False
-        ak = self._keys
-        bk = other._keys
-        na = len(ak)
-        nb = len(bk)
+        na = self._n
+        nb = other._n
         if na == 0 or nb == 0:
             return True
+        ak = self._keys
+        bk = other._keys
         aw = self._words
         bw = other._words
         ia = 0
@@ -1429,11 +1591,13 @@ class SparseBitIntSet:
     def equal(self, other: SparseBitIntSet) -> bool:
         if self._r0 != other._r0 or self._r1 != other._r1:
             return False
+        na = self._n
+        if na != other._n:
+            return False
+        if na == 0:
+            return True
         ak = self._keys
         bk = other._keys
-        na = len(ak)
-        if na != len(bk):
-            return False
         aw = self._words
         bw = other._words
         for i in range(na):
@@ -1469,11 +1633,12 @@ class SparseBitIntSet:
             lsb = w1 & -w1
             self._r1 = w1 ^ lsb
             return 32 | (lsb.bit_length() - 1)
-        keys = self._keys
-        if len(keys) == 0:
+        n = self._n
+        if n == 0:
             raise KeyError('pop from an empty SparseBitIntSet')
+        keys = self._keys
         words = self._words
-        last = len(keys) - 1
+        last = n - 1
         k = keys[last]
         w = words[last] & _U32_MASK
         lsb = w & -w
@@ -1481,8 +1646,7 @@ class SparseBitIntSet:
         if rem != 0:
             words[last] = rem
         else:
-            keys.pop()
-            words.pop()
+            self._n = last
         return (k << 5) | (lsb.bit_length() - 1)
 
     def extend_list(self, out: list[int], start: int = 0, offset: int = 0) -> None:
@@ -1504,10 +1668,10 @@ class SparseBitIntSet:
                     lsb = w1 & -w1
                     out.append(base1 + (lsb.bit_length() - 1))
                     w1 &= w1 - 1
-        keys = self._keys
-        n = len(keys)
+        n = self._n
         if n == 0:
             return
+        keys = self._keys
         words = self._words
         if start <= 64:
             i0 = 0
@@ -1515,7 +1679,7 @@ class SparseBitIntSet:
             mask0 = _U32_MASK
         else:
             start_w = start >> 5
-            i0 = _bisect_u32(keys, start_w)
+            i0 = _bisect_u32(keys, start_w, n)
             mask0 = (_U32_MASK << (start & 31)) & _U32_MASK
         for i in range(i0, n):
             k = keys[i]
@@ -1546,9 +1710,9 @@ class SparseBitIntSet:
             lsb = w1 & -w1
             yield 32 | (lsb.bit_length() - 1)
             w1 &= w1 - 1
+        n = self._n
         keys = self._keys
         words = self._words
-        n = len(keys)
         for i in range(n):
             base = keys[i] << 5
             w = words[i] & _U32_MASK
@@ -1574,10 +1738,10 @@ class SparseBitIntSet:
                 lsb = w1 & -w1
                 yield 32 | (lsb.bit_length() - 1)
                 w1 &= w1 - 1
-        keys = self._keys
-        n = len(keys)
+        n = self._n
         if n == 0:
             return
+        keys = self._keys
         words = self._words
         if start <= 64:
             i0 = 0
@@ -1585,7 +1749,7 @@ class SparseBitIntSet:
             mask0 = _U32_MASK
         else:
             start_w = start >> 5
-            i0 = _bisect_u32(keys, start_w)
+            i0 = _bisect_u32(keys, start_w, n)
             mask0 = (_U32_MASK << (start & 31)) & _U32_MASK
         for i in range(i0, n):
             k = keys[i]

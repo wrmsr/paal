@@ -2517,6 +2517,15 @@ class HoistInvariants(Pass):
                     if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal))
                 }
                 bound_at_pre = _bound_locals_at(graph, idom, pre, deleted_locals, non_null)
+                # Reuse any `LoadLocal` already live at the end of `pre` (not clobbered by a subsequent store or
+                # non-pure call in `pre`) so hoisted `LoadLocal`s don't duplicate preheader params and break CSE.
+                for pop in pre.ops:
+                    if isinstance(pop, LoadLocal) and pop.index not in written_locals and pop.index in bound_at_pre:
+                        made[(LoadLocal, pop.index)] = pop
+                    elif isinstance(pop, (StoreLocal, SwapLocal, MaterializeLocal)):
+                        made.pop((LoadLocal, pop.index), None)
+                    elif not is_non_clobbering(pop):
+                        made.clear()
                 ll_repl: dict[Value, Value] = {}
                 for b in sorted(body, key=lambda b: index[b]):
                     kept_ll: list[Op] = []

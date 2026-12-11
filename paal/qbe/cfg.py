@@ -15,6 +15,7 @@ from .check import nn
 from .ops import J
 from .ops import O
 from .types import Blk
+from .types import BSet
 from .types import Fn
 from .types import Ins
 from .types import Jmp
@@ -35,7 +36,13 @@ from .util import phiargn
 def new_blk(fn: Fn | None = None) -> Blk:
     if fn is not None:
         a = fn.arena
-        b = a.alloc(Blk, jmp=a.alloc(Jmp))
+        b = a.alloc(
+            Blk,
+            jmp=a.alloc(Jmp),
+            in_=a.alloc(BSet),
+            out=a.alloc(BSet),
+            gen=a.alloc(BSet),
+        )
         fn.blks.append(b)
         return b
     return Blk()
@@ -141,7 +148,7 @@ def iter_blks(f: Fn) -> ta.Iterator[Blk]:
 def fill_preds(f: Fn) -> None:
     b = f.start
     while b is not None:
-        b.pred = []
+        b.pred.clear()
         b = b.link
 
     b = f.start
@@ -166,8 +173,9 @@ def _porec(b: Blk | None, f: Fn) -> None:
         return
     b.id = 0  # marker
     nblk = f.nblk
-    # (a block, its second successor still to walk - None once it has been)
-    stack: list[tuple[Blk, Blk | None]] = []
+    # Parallel stacks: (block, its second successor still to walk - None once it has been) — zero 2-tuple allocs.
+    sb_stk: list[Blk] = []
+    s2_stk: list[Blk | None] = []
     while True:
         s1 = b.s1
         s2 = b.s2
@@ -175,25 +183,28 @@ def _porec(b: Blk | None, f: Fn) -> None:
             s1, s2 = s2, s1
 
         if s1 is not None and s1.id == -1:
-            stack.append((b, s2))
+            sb_stk.append(b)
+            s2_stk.append(s2)
             s1.id = 0
             b = s1
             continue
 
         while True:
             if s2 is not None and s2.id == -1:
-                stack.append((b, None))
+                sb_stk.append(b)
+                s2_stk.append(None)
                 s2.id = 0
                 b = s2
                 break
 
             b.id = nblk
             nblk += 1
-            if not stack:
+            if not sb_stk:
                 f.nblk = nblk
                 return
 
-            b, s2 = stack.pop()
+            b = sb_stk.pop()
+            s2 = s2_stk.pop()
 
 
 def fill_rpo(f: Fn) -> None:
@@ -658,7 +669,7 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
             bb = b.pred[0]
             p = b.phi
             while p is not None:
-                cpy = arena.alloc(Ins, O.copy, p.cls, p.to, [phiarg(p, bb), R])
+                cpy = arena.alloc(Ins, O.copy, p.cls, p.to, phiarg(p, bb), R)
                 add_ins(bb.ins, cpy, arena)
                 p = p.link
 

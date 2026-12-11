@@ -75,6 +75,8 @@ from ..types import Ref
 from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
+from ..types import ref_type
+from ..types import ref_val
 from ..types import req
 from ..types import rsval
 from ..types import rtype
@@ -285,7 +287,7 @@ def mem_operand(m: Addr) -> tuple[int, int]:
     """
 
     check(is_reg(m.base) and req(m.index, R) and m.offset.type == CBITS)
-    return m.base.val, m.offset.bits
+    return ref_val(m.base), m.offset.bits
 
 
 def _rname(r: int, k: int) -> str:
@@ -388,22 +390,25 @@ class _Arm64Emitfn:
                     e.f.write(_rname(_V31, k))
 
             elif c in ('=', '0'):
-                r = i.to if c == '=' else i.arg[0]
-                if c == '0' and r.type == RCON and e.fn.con[r.val].type == CBITS and e.fn.con[r.val].bits == 0:
+                r = i.to if c == '=' else i.arg0
+                if (
+                        c == '0' and ref_type(r) == RCON
+                        and e.fn.con[ref_val(r)].type == CBITS and e.fn.con[ref_val(r)].bits == 0
+                ):
                     e.f.write('xzr' if k == KL else 'wzr')
                 else:
                     check(is_reg(r) or req(r, TMP(_V31)))
-                    e.f.write(_rname(r.val, k))
+                    e.f.write(_rname(ref_val(r), k))
 
             elif c == '1':
-                r = i.arg[1]
+                r = i.arg1
                 rt = rtype(r)
                 if rt == RTMP:
                     check(is_reg(r))
-                    e.f.write(_rname(r.val, k))
+                    e.f.write(_rname(ref_val(r), k))
 
                 elif rt == RCON:
-                    pc2 = e.fn.con[r.val]
+                    pc2 = e.fn.con[ref_val(r)]
                     n = pc2.bits
                     check(pc2.type == CBITS)
                     if is_xsel(i.op):
@@ -435,17 +440,17 @@ class _Arm64Emitfn:
                 c = s[pc]
                 pc += 1
                 check(c in ('0', '1', '='))
-                r = i.to if c == '=' else i.arg[int(c)]
+                r = i.to if c == '=' else (i.arg0 if c == '0' else i.arg1)
                 rt = rtype(r)
                 if rt == RTMP:
                     check(is_reg(r))
-                    e.f.write(f'[{_rname(r.val, KL)}]')
+                    e.f.write(f'[{_rname(ref_val(r), KL)}]')
 
                 elif rt == RSLOT:
                     e.f.write(f'[x29, {self._slot(r, e)}]')
 
                 elif rt == RMEM:
-                    base, off = mem_operand(e.fn.mem[r.val])
+                    base, off = mem_operand(e.fn.mem[ref_val(r)])
                     e.f.write(f'[{_rname(base, KL)}, #{off}]')
 
                 else:
@@ -583,15 +588,18 @@ class _Arm64Emitfn:
                     e.f.write(f'\t{mnem}\t{rn}, #{imm16}\n')
 
     def _fixarg(self, i: Ins, n: int, sz: int, t: int, e: _E) -> bool:
-        r = i.arg[n]
+        r = i.arg0 if n == 0 else i.arg1
         if rtype(r) == RSLOT:
             s = self._slot(r, e)
             if s > sz * 4095 or (s % sz) != 0:
                 if t < 0:
                     return True
-                i2 = Ins(O.addr, KL, TMP(t), [r, R])
+                i2 = Ins(O.addr, KL, TMP(t), r, R)
                 self._emitins(i2, e)
-                i.arg[n] = TMP(t)
+                if n == 0:
+                    i.arg0 = TMP(t)
+                else:
+                    i.arg1 = TMP(t)
 
         return False
 
@@ -601,48 +609,48 @@ class _Arm64Emitfn:
 
         if (
                 i.op == O.xor
-                and i.arg[1].type == RCON
-                and e.fn.con[i.arg[1].val].type == CBITS
-                and (e.fn.con[i.arg[1].val].bits & (MASK64 if i.cls == KL else MASK32))
+                and ref_type(i.arg1) == RCON
+                and e.fn.con[ref_val(i.arg1)].type == CBITS
+                and (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32))
                 == (MASK64 if i.cls == KL else MASK32)
         ):
             self._emitf('mvn %=, %0', i, e)
             return
 
         if i.op == O.copy:
-            if req(i.to, i.arg[0]):
+            if req(i.to, i.arg0):
                 return
 
             if rtype(i.to) == RSLOT:
                 r = i.to
                 if (
                         kbase(i.cls) == 0
-                        and rtype(i.arg[0]) == RCON
-                        and e.fn.con[i.arg[0].val].type == CBITS
-                        and e.fn.con[i.arg[0].val].bits == 0
+                        and rtype(i.arg0) == RCON
+                        and e.fn.con[ref_val(i.arg0)].type == CBITS
+                        and e.fn.con[ref_val(i.arg0)].bits == 0
                 ):
                     i.op = O.storew + i.cls
                     i.cls = KW
-                    i.arg = [CON_Z, r]
+                    i.arg0, i.arg1 = CON_Z, r
                     self._emitins(i, e)
                     return
 
-                if not is_reg(i.arg[0]):
+                if not is_reg(i.arg0):
                     i.to = TMP(IP1)
                     self._emitins(i, e)
-                    i.arg[0] = i.to
+                    i.arg0 = i.to
 
                 i.op = O.storew + i.cls
                 i.cls = KW
-                i.arg[1] = r
+                i.arg1 = r
                 self._emitins(i, e)
                 return
 
             check(is_reg(i.to))
-            rt = rtype(i.arg[0])
+            rt = rtype(i.arg0)
             if rt == RCON:
-                c = e.fn.con[i.arg[0].val]
-                self._loadcon(c, i.to.val, i.cls, e)
+                c = e.fn.con[ref_val(i.arg0)]
+                self._loadcon(c, ref_val(i.to), i.cls, e)
                 return
 
             if rt == RSLOT:
@@ -650,14 +658,14 @@ class _Arm64Emitfn:
                 self._emitins_table(i, e)
                 return
 
-            check(i.to.val != IP1)
+            check(ref_val(i.to) != IP1)
             self._emitins_table(i, e)
             return
 
         if i.op == O.addr:
-            check(rtype(i.arg[0]) == RSLOT)
-            rn = _rname(i.to.val, KL)
-            s = self._slot(i.arg[0], e)
+            check(rtype(i.arg0) == RSLOT)
+            rn = _rname(ref_val(i.to), KL)
+            s = self._slot(i.arg0, e)
             if s <= 4095:
                 e.f.write(f'\tadd\t{rn}, x29, #{s}\n')
 
@@ -669,8 +677,8 @@ class _Arm64Emitfn:
 
             return
 
-        if i.op == O.call and rtype(i.arg[0]) == RCON:
-            c = e.fn.con[i.arg[0].val]
+        if i.op == O.call and rtype(i.arg0) == RCON:
+            c = e.fn.con[ref_val(i.arg0)]
             if c.type != CADDR or (c.sym.type & STHR) or c.bits:
                 die('invalid call argument')
             l = str_(self._ctx, c.sym.id)
@@ -685,25 +693,25 @@ class _Arm64Emitfn:
             return
 
         if i.op == O.dbgloc:
-            emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
+            emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), e.f)
             return
 
         if i.op == O.retaddr:
             check(is_reg(i.to))
-            e.f.write(f'\tldr\t{_rname(i.to.val, KL)}, [x29, #8]\n')
+            e.f.write(f'\tldr\t{_rname(ref_val(i.to), KL)}, [x29, #8]\n')
             return
 
         if i.op in (O.casb, O.xcasb):
-            check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg[0]))
-            addr = _rname(i.arg[0].val, KL)
+            check((req(i.to, R) or is_reg(i.to)) and is_reg(i.arg0))
+            addr = _rname(ref_val(i.arg0), KL)
             cid = self._ctx[self._cas0]
             self._ctx[self._cas0] = cid + 1
             loc = self._ctx.T.asloc
             la = f'{loc}cas{cid}a'
             lb = f'{loc}cas{cid}b'
-            cset = f'\tcset\t{_rname(i.to.val, KW)}, eq\n' if not req(i.to, R) else ''
+            cset = f'\tcset\t{_rname(ref_val(i.to), KW)}, eq\n' if not req(i.to, R) else ''
             if i.op == O.casb:
-                exp = e.fn.con[i.arg[1].val].bits
+                exp = e.fn.con[ref_val(i.arg1)].bits
                 e.f.write(
                     f'{la}:\n'
                     f'\tldaxrb\tw17, [{addr}]\n'
@@ -715,8 +723,8 @@ class _Arm64Emitfn:
                     f'{cset}',
                 )
             else:
-                check(is_reg(i.arg[1]))
-                des_s = _rname(i.arg[1].val, KW)
+                check(is_reg(i.arg1))
+                des_s = _rname(ref_val(i.arg1), KW)
                 e.f.write(
                     f'{la}:\n'
                     f'\tldaxrb\tw17, [{addr}]\n'
@@ -738,9 +746,9 @@ class _Arm64Emitfn:
         if is_store(i.op):
             t = -1 if self._ctx.T.apple else R18
             if self._fixarg(i, 1, storesz(i), t, e):
-                if req(i.arg[0], TMP(IP1)):
+                if req(i.arg0, TMP(IP1)):
                     e.f.write(f'\tfmov\t{"ds"[i.cls == KW]}31, {"xw"[i.cls == KW]}17\n')
-                    i.arg[0] = TMP(_V31)
+                    i.arg0 = TMP(_V31)
                     i.op = O.stores + (i.cls - KW)
 
                 self._fixarg(i, 1, storesz(i), IP1, e)
@@ -750,12 +758,12 @@ class _Arm64Emitfn:
     def _emitins_table(self, i: Ins, e: _E) -> None:
         # most instructions are just pulled out of the table _OMAP
         unscaled = False
-        if is_load(i.op) and i.arg[0].type == RMEM:
-            _, off = mem_operand(e.fn.mem[i.arg[0].val])
+        if is_load(i.op) and ref_type(i.arg0) == RMEM:
+            _, off = mem_operand(e.fn.mem[ref_val(i.arg0)])
             unscaled = off < 0 or (off % loadsz(i)) != 0
 
-        elif is_store(i.op) and i.arg[1].type == RMEM:
-            _, off = mem_operand(e.fn.mem[i.arg[1].val])
+        elif is_store(i.op) and ref_type(i.arg1) == RMEM:
+            _, off = mem_operand(e.fn.mem[ref_val(i.arg1)])
             unscaled = off < 0 or (off % storesz(i)) != 0
 
         if unscaled:
@@ -817,11 +825,11 @@ class _Arm64Emitfn:
             return False
         b = fn.start
         while b is not None:
-            if b.jmp.arg.type == RSLOT:
+            if ref_type(b.jmp.arg) == RSLOT:
                 return False
 
             for i in b.ins:
-                if i.to.type == RSLOT or i.arg[0].type == RSLOT or i.arg[1].type == RSLOT:
+                if ref_type(i.to) == RSLOT or ref_type(i.arg0) == RSLOT or ref_type(i.arg1) == RSLOT:
                     return False
 
             b = b.link
@@ -943,7 +951,7 @@ class _Arm64Emitfn:
                     rk = KD if a >= V0 else KL
                     e.f.write(f'\tstp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
                 else:
-                    i = Ins(O.stored if a >= V0 else O.storel, 0, R, [TMP(a), SLOT(b_arg)])
+                    i = Ins(O.stored if a >= V0 else O.storel, 0, R, TMP(a), SLOT(b_arg))
                     self._emitins(i, e)
 
         lbl = False
@@ -977,7 +985,7 @@ class _Arm64Emitfn:
                             rk = KD if a >= V0 else KL
                             e.f.write(f'\tldp\t{_rname(a, rk)}, {_rname(b_arg, rk)}, [x29, #{off}]\n')
                         else:
-                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), [SLOT(b_arg), R])
+                            i = Ins(O.load, KD if a >= V0 else KL, TMP(a), SLOT(b_arg), R)
                             self._emitins(i, e)
 
                     if e.fn.dynalloc:
@@ -1085,11 +1093,11 @@ class _Arm64Emitfn:
 
         r = b.jmp.arg
         if rtype(r) == RSLOT:
-            self._emitins(Ins(O.load, k, TMP(IP1), [r, R]), e)
+            self._emitins(Ins(O.load, k, TMP(IP1), r, R), e)
             return IP1
 
         check(is_reg(r))
-        return r.val
+        return ref_val(r)
 
     def _bid(self, b: Blk | None) -> int:
         check(b is not None)

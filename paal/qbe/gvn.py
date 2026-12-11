@@ -51,6 +51,8 @@ from .types import Ref
 from .types import Use
 from .types import kbase
 from .types import kwide
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rtype
 from .util import Context
@@ -67,13 +69,13 @@ from .util import nopify
 def cmpeqz(fn: Fn, r: Ref) -> tuple[bool, Ref, int, int]:
     """qbe cmpeqz(): (found, arg, cls, eqval) for a cmp eq/ne-0 def of r."""
 
-    if r.type != RTMP or r.val == 0:
+    if ref_type(r) != RTMP or ref_val(r) == 0:
         return False, R, 0, 0
-    i = fn.tmp[r.val].def_
+    i = fn.tmp[ref_val(r)].def_
     if i is not None:
         o = optab[i.op]
-        if o.cmpeqwl and req(i.arg[1], CON_Z):
-            return True, i.arg[0], o.argcls[0][i.cls], o.eqval
+        if o.cmpeqwl and req(i.arg1, CON_Z):
+            return True, i.arg0, o.argcls[0][i.cls], o.eqval
 
     return False, R, 0, 0
 
@@ -107,12 +109,12 @@ class _Gvn:
         # addressing hash table; what it finds there - the one instruction equal to the one asked about - is what a
         # dict finds, as an instruction's key does not change once it is in: uses are only rewritten in instructions
         # yet to be visited.
-        self._gvntbl: dict[tuple[int, int, int, int, int, int], Ins] = {}
+        self._gvntbl: dict[tuple[int, int, int, int], Ins] = {}
 
         # The blocks already visited that end in a jnz, by the ref the jnz tests and by the ref whose comparison with
         # zero it tests (cmpeqz): what zeroval asks of a block's dominators. A visited block's jump, and the comparison
         # behind it, do not change again.
-        self._jnzs: dict[tuple[int, int], list[Blk]] = {}
+        self._jnzs: dict[int, list[Blk]] = {}
 
     def _dominates(self, a: Blk, b: Blk) -> bool:
         first = self._first
@@ -166,8 +168,7 @@ class _Gvn:
         return out
 
     def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
-        a0, a1 = i.arg
-        key = (i.op, i.cls, a0.type, a0.val, a1.type, a1.val)
+        key = (i.op, i.cls, i.arg0, i.arg1)
         ii = self._gvntbl.get(key)
         if ii is None and insert:
             self._gvntbl[key] = i
@@ -180,7 +181,7 @@ class _Gvn:
         nearest first - they were visited in rpo, a dominator before what it dominates.
         """
 
-        ds = self._jnzs.get((r.type, r.val))
+        ds = self._jnzs.get(r)
         if ds is None:
             return False, 0
         first = self._first
@@ -209,8 +210,8 @@ class _Gvn:
 
     def _replaceuse(self, fn: Fn, u: Use, r1: Ref, r2: Ref) -> None:
         t2 = None
-        if r2.type == RTMP and r2.val != 0:
-            t2 = fn.tmp[r2.val]
+        if ref_type(r2) == RTMP and ref_val(r2) != 0:
+            t2 = fn.tmp[ref_val(r2)]
         b = fn.rpo[u.bid]
         if u.type == UPHI:
             p = nn(u.u_phi)
@@ -223,11 +224,10 @@ class _Gvn:
 
         elif u.type == UINS:
             i = nn(u.u_ins)
-            arg = i.arg
-            if arg[0].val == r1.val and arg[0].type == r1.type:
-                arg[0] = r2
-            if arg[1].val == r1.val and arg[1].type == r1.type:
-                arg[1] = r2
+            if i.arg0 == r1:
+                i.arg0 = r2
+            if i.arg1 == r1:
+                i.arg1 = r2
             if t2 is not None:
                 add_use(t2, UINS, b, ins=i)
 
@@ -242,11 +242,11 @@ class _Gvn:
 
     def _replaceuses(self, fn: Fn, r1: Ref, r2: Ref) -> None:
         check(rtype(r1) == RTMP)
-        t1 = fn.tmp[r1.val]
+        t1 = fn.tmp[ref_val(r1)]
         for un in range(t1.nuse):
             self._replaceuse(fn, nn(t1.use)[un], r1, r2)
         t1.nuse = 0
-        self._use_indices.pop(r1.val, None)
+        self._use_indices.pop(ref_val(r1), None)
 
     def _dedupphi(self, fn: Fn, b: Blk) -> None:
         prev = None
@@ -277,20 +277,20 @@ class _Gvn:
         if (
                 not optab[op].assoc
                 or kbase(i1.cls) != 0
-                or rtype(i1.arg[0]) != RTMP
-                or rtype(i1.arg[1]) != RCON
+                or rtype(i1.arg0) != RTMP
+                or rtype(i1.arg1) != RCON
         ):
             return
 
-        t2 = fn.tmp[i1.arg[0].val]
+        t2 = fn.tmp[ref_val(i1.arg0)]
         if t2.def_ is None:
             return
         i2 = t2.def_
 
-        if op != (O.add if i2.op == O.sub else i2.op) or rtype(i2.arg[1]) != RCON:
+        if op != (O.add if i2.op == O.sub else i2.op) or rtype(i2.arg1) != RCON:
             return
-        c1 = fn.con[i1.arg[1].val].copy()
-        c2 = fn.con[i2.arg[1].val].copy()
+        c1 = fn.con[ref_val(i1.arg1)].copy()
+        c2 = fn.con[ref_val(i2.arg1)].copy()
 
         check(kbase(i2.cls) == 0)
         check(kwide(i2.cls) >= kwide(i1.cls))
@@ -310,9 +310,9 @@ class _Gvn:
                 op = O.sub
 
         i1.op = op
-        i1.arg[0] = i2.arg[0]
-        i1.arg[1] = new_con(c, fn)
-        add_use(fn.tmp[i1.arg[0].val], UINS, b, ins=i1)
+        i1.arg0 = i2.arg0
+        i1.arg1 = new_con(c, fn)
+        add_use(fn.tmp[ref_val(i1.arg0)], UINS, b, ins=i1)
 
     def _killins(self, fn: Fn, i: Ins, r: Ref) -> None:
         self._replaceuses(fn, i.to, r)
@@ -322,26 +322,26 @@ class _Gvn:
         op = i.op
         cls = i.cls
         o = optab[op]
-        a0, a1 = i.arg
+        a0, a1 = i.arg0, i.arg1
 
         # (qbe's normins:) truncate constant bits to 32 bits for s/w uses
-        if a0.type == RCON and not o.argcls[0][cls] & 1:
-            c = fn.con[a0.val]
+        if ref_type(a0) == RCON and not o.argcls[0][cls] & 1:
+            c = fn.con[ref_val(a0)]
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
-                i.arg[0] = a0 = get_con(c.bits & 0xFFFFFFFF, fn)
+                i.arg0 = a0 = get_con(c.bits & 0xFFFFFFFF, fn)
 
-        if a1.type == RCON and not o.argcls[1][cls] & 1:
-            c = fn.con[a1.val]
+        if ref_type(a1) == RCON and not o.argcls[1][cls] & 1:
+            c = fn.con[ref_val(a1)]
             if c.type == CBITS and (c.bits & 0xFFFFFFFF) != c.bits:
-                i.arg[1] = a1 = get_con(c.bits & 0xFFFFFFFF, fn)
+                i.arg1 = a1 = get_con(c.bits & 0xFFFFFFFF, fn)
 
         # order arg[0] <= arg[1] for commutative ops, preferring RTmp in arg[0]
         if o.commutes:
             # (rtype of each: the kind, and -1 for no ref)
-            t0 = a0.type if a0.type != RTMP or a0.val != 0 else -1
-            t1 = a1.type if a1.type != RTMP or a1.val != 0 else -1
-            if (t0 - t1 if t0 != t1 else a0.val - a1.val) > 0:
-                i.arg = [a1, a0]
+            t0 = rtype(a0)
+            t1 = rtype(a1)
+            if (t0 - t1 if t0 != t1 else ref_val(a0) - ref_val(a1)) > 0:
+                i.arg0, i.arg1 = a1, a0
                 a0, a1 = a1, a0
 
         pin = PIN[op]
@@ -350,19 +350,22 @@ class _Gvn:
         int_div = pin == 2 and cls >> 1 == 0
 
         # (when sel instructions are inserted before gvn, we may want to optimize them here: for now a sel is pinned)
-        if i.to.type == RTMP and i.to.val == 0:
+        if ref_type(i.to) == RTMP and ref_val(i.to) == 0:
             check(False)
-        if not int_div and _ASSOC[op] and cls >> 1 == 0 and a1.type == RCON and a0.type == RTMP and a0.val != 0:
+        if (
+                not int_div and _ASSOC[op] and cls >> 1 == 0
+                and ref_type(a1) == RCON and ref_type(a0) == RTMP and ref_val(a0) != 0
+        ):
             self._assoccon(fn, b, i)
 
         r = copy.copyref(fn, b, i, self.con01, self.zeroval)
-        if r.type != RTMP or r.val != 0:
+        if ref_type(r) != RTMP or ref_val(r) != 0:
             self._killins(fn, i, r)
             return
 
-        if i.arg[0].type == RCON:  # (what foldref folds)
+        if ref_type(i.arg0) == RCON:  # (what foldref folds)
             r = foldref(self._ctx, fn, i)
-            if r.type != RTMP or r.val != 0:
+            if ref_type(r) != RTMP or ref_val(r) != 0:
                 self._killins(fn, i, r)
                 return
 
@@ -376,9 +379,9 @@ class _Gvn:
         if u.type == UINS:
             i = nn(u.u_ins)
             k = KX  # widest use
-            if req(i.arg[0], r):
+            if req(i.arg0, r):
                 k = argcls(i, 0)
-            if req(i.arg[1], r) and (k == KX or not kwide(k)):
+            if req(i.arg1, r) and (k == KX or not kwide(k)):
                 k = argcls(i, 1)
             return cls if k == KX else k
 
@@ -395,7 +398,7 @@ class _Gvn:
     def _propjnz0(self, fn: Fn, bif: Blk, s0: Blk, snon0: Blk, r: Ref, cls: int) -> None:
         if s0.npred != 1 or rtype(r) != RTMP:
             return
-        t = fn.tmp[r.val]
+        t = fn.tmp[ref_val(r)]
         if t.nuse == 1:
             u = nn(t.use)[0]
             if u.type == UJMP and fn.rpo[u.bid] is bif:
@@ -403,7 +406,7 @@ class _Gvn:
                     check(bif.jmp.type == J.jnz)
                 return  # _branchdom excludes the branch itself
 
-        for un in self._dominated_uses(fn, r.val, s0):
+        for un in self._dominated_uses(fn, ref_val(r), s0):
             u = nn(t.use)[un]
             b = fn.rpo[u.bid]
             # we may compare an l temp with a w comparison; so check that the use does not involve high bits
@@ -459,9 +462,9 @@ class _Gvn:
             )
 
         r = b.jmp.arg
-        self._jnzs.setdefault((r.type, r.val), []).append(b)
+        self._jnzs.setdefault(r, []).append(b)
         if found and not req(arg, r):
-            self._jnzs.setdefault((arg.type, arg.val), []).append(b)
+            self._jnzs.setdefault(arg, []).append(b)
 
     def _rebuildcfg(self, fn: Fn) -> None:
         nblk = fn.nblk
@@ -516,12 +519,11 @@ class _Gvn:
         self._branch_ranges = []
         self._have_dom_info = False
         self._use_indices = {}
-        dedupins = self._dedupins
         for n in range(fn.nblk):
             b = fn.rpo[n]
             self._dedupphi(fn, b)
             for i in b.ins:
-                dedupins(fn, b, i)
+                self._dedupins(fn, b, i)
             self._dedupjmp(fn, b)
 
         # The queries above use the existing dominator tree, even as edges are folded. Rebuilding renumbers blocks.

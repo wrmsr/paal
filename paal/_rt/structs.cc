@@ -7,7 +7,8 @@
 
 #include "arena.hh"
 
-#include "internal/pycore_object.h"  // _Py_DECREF_TYPE
+#include "internal/pycore_object.h"      // _Py_DECREF_TYPE
+#include "internal/pycore_typeobject.h"  // _PyType_LookupRef
 
 #include <climits>
 #include <cstddef>
@@ -25,9 +26,13 @@ static constexpr uint8_t kMetaNoGc = 1u << 0;
 static constexpr uint8_t kMetaPod = 1u << 1;
 static constexpr uint8_t kMetaArena = 1u << 2;
 
+static PyMutex g_structs_init_mutex = {0};
+static PyObject *g_compute_hash_name = nullptr;
+
 struct PaalStructMeta {
     uint32_t magic;
     uint16_t n_obj;
+    uint16_t cached_hash_offset;  // 0 if no C cached-hash slot
     uint8_t flags;
     uint8_t _pad;
     uint16_t obj_offsets[1];
@@ -150,6 +155,118 @@ get_struct_meta(PyTypeObject *tp)
     auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
     return (meta != nullptr && meta->magic == kPaalStructMetaMagic) ? meta : nullptr;
 }
+
+static inline uint16_t
+get_cached_hash_offset(PyTypeObject *tp)
+{
+    const PaalStructMeta *meta = get_struct_meta(tp);
+    if (meta != nullptr) [[likely]] {
+        return meta->cached_hash_offset;
+    }
+    for (PyTypeObject *cur = tp->tp_base; cur != nullptr && cur != &PyBaseObject_Type; cur = cur->tp_base) {
+        meta = get_struct_meta(cur);
+        if (meta != nullptr && meta->cached_hash_offset != 0) {
+            return meta->cached_hash_offset;
+        }
+    }
+    return 0;
+}
+
+static Py_hash_t
+paal_struct_cached_hash(PyObject *self)
+{
+    static_assert(sizeof(Py_hash_t) == sizeof(int64_t));
+    PyTypeObject *tp = Py_TYPE(self);
+    uint16_t off = get_cached_hash_offset(tp);
+    if (off == 0) [[unlikely]] {
+        PyErr_Format(PyExc_TypeError, "unhashable type: '%s'", tp->tp_name);
+        return -1;
+    }
+    int64_t *slot = reinterpret_cast<int64_t *>(reinterpret_cast<char *>(self) + off);
+    int64_t raw = _Py_atomic_load_int64_relaxed(slot);
+    if (raw != 0) [[likely]] {
+        return static_cast<Py_hash_t>(~raw);
+    }
+    PyObject *name = static_cast<PyObject *>(_Py_atomic_load_ptr_acquire(&g_compute_hash_name));
+    if (name == nullptr) [[unlikely]] {
+        if (paal_structs_init() < 0) {
+            return -1;
+        }
+        name = static_cast<PyObject *>(_Py_atomic_load_ptr_acquire(&g_compute_hash_name));
+    }
+    PyObject *fn = _PyType_LookupRef(tp, name);
+    if (fn == nullptr) [[unlikely]] {
+        PyErr_Format(PyExc_TypeError, "unhashable type: '%s'", tp->tp_name);
+        return -1;
+    }
+    PyObject *res = PyObject_CallOneArg(fn, self);
+    Py_DECREF(fn);
+    if (res == nullptr) {
+        return -1;
+    }
+    Py_hash_t h;
+    if (PyLong_Check(res)) {
+        h = PyLong_AsSsize_t(res);
+        if (h == -1 && PyErr_Occurred()) {
+            if (PyErr_ExceptionMatches(PyExc_OverflowError)) {
+                PyErr_Clear();
+                h = PyObject_Hash(res);
+            } else {
+                Py_DECREF(res);
+                return -1;
+            }
+        } else if (h == -1) {
+            h = -2;
+        }
+    } else {
+        Py_DECREF(res);
+        PyErr_SetString(PyExc_TypeError, "__hash__ method should return an integer");
+        return -1;
+    }
+    Py_DECREF(res);
+    if (h == -1) {
+        return -1;
+    }
+    _Py_atomic_store_int64_relaxed(slot, ~static_cast<int64_t>(h));
+    return h;
+}
+
+static PyObject *
+paal_struct_cached_hash_get(PyObject *self, void *closure)
+{
+    (void)closure;
+    uint16_t off = get_cached_hash_offset(Py_TYPE(self));
+    if (off == 0) {
+        PyErr_Format(
+            PyExc_AttributeError,
+            "'%s' object has no attribute '__dataclass_cached_hash__'",
+            Py_TYPE(self)->tp_name
+        );
+        return nullptr;
+    }
+    int64_t *slot = reinterpret_cast<int64_t *>(reinterpret_cast<char *>(self) + off);
+    int64_t raw = _Py_atomic_load_int64_relaxed(slot);
+    if (raw == 0) {
+        PyErr_Format(
+            PyExc_AttributeError,
+            "'%s' object has no attribute '__dataclass_cached_hash__'",
+            Py_TYPE(self)->tp_name
+        );
+        return nullptr;
+    }
+    return PyLong_FromSsize_t(static_cast<Py_ssize_t>(~raw));
+}
+
+static PyGetSetDef paal_struct_cached_hash_getset[] = {
+    {
+        "__dataclass_cached_hash__",
+        paal_struct_cached_hash_get,
+        nullptr,
+        nullptr,
+        nullptr,
+    },
+    {nullptr, nullptr, nullptr, nullptr, nullptr},
+};
 
 static void
 paal_struct_clear_slots_slow(PyObject *self, PyTypeObject *base)
@@ -479,6 +596,26 @@ paal_rt_is_arena_struct_type(PyObject *module, PyObject *arg)
 }
 
 
+int
+paal_structs_init()
+{
+    if (_Py_atomic_load_ptr_acquire(&g_compute_hash_name) != nullptr) {
+        return 0;
+    }
+    PyMutex_Lock(&g_structs_init_mutex);
+    if (_Py_atomic_load_ptr_relaxed(&g_compute_hash_name) == nullptr) {
+        PyObject *s = PyUnicode_InternFromString("__paal_compute_hash__");
+        if (s == nullptr) {
+            PyMutex_Unlock(&g_structs_init_mutex);
+            return -1;
+        }
+        _Py_atomic_store_ptr_release(&g_compute_hash_name, s);
+    }
+    PyMutex_Unlock(&g_structs_init_mutex);
+    return 0;
+}
+
+
 PyObject *
 paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
 {
@@ -490,6 +627,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("no_gc"),
         const_cast<char *>("weakref"),
         const_cast<char *>("arena"),
+        const_cast<char *>("cache_hash"),
         nullptr,
     };
     const char *name = nullptr;
@@ -499,10 +637,11 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     int no_gc = 0;
     int weakref = 0;
     int arena = 0;
+    int cache_hash = 0;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "sOOO|ppp:make_struct_type",
+        "sOOO|pppp:make_struct_type",
         kwlist,
         &name,
         &bases_obj,
@@ -510,7 +649,8 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         &members_obj,
         &no_gc,
         &weakref,
-        &arena
+        &arena,
+        &cache_hash
     )) {
         return nullptr;
     }
@@ -580,7 +720,9 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     defs.reserve(static_cast<size_t>(n_members) + 2);
     std::vector<Py_ssize_t> all_obj_offsets;
 
+    uint16_t base_cached_hash_offset = 0;
     if (solid_base != nullptr) {
+        base_cached_hash_offset = get_cached_hash_offset(solid_base);
         const PaalStructMeta *bmeta = get_struct_meta(solid_base);
         if (bmeta != nullptr) {
             all_obj_offsets.reserve(bmeta->n_obj + static_cast<size_t>(n_members));
@@ -644,6 +786,18 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     }
     Py_DECREF(members_seq);
 
+    uint16_t cached_hash_offset = base_cached_hash_offset;
+    if (cache_hash && cached_hash_offset == 0) {
+        off = align_up(off, static_cast<Py_ssize_t>(alignof(int64_t)));
+        if (off + static_cast<Py_ssize_t>(sizeof(int64_t)) > UINT16_MAX) {
+            Py_XDECREF(names_tuple);
+            PyErr_SetString(PyExc_OverflowError, "cached_hash struct basicsize exceeds UINT16_MAX");
+            return nullptr;
+        }
+        cached_hash_offset = static_cast<uint16_t>(off);
+        off += static_cast<Py_ssize_t>(sizeof(int64_t));
+    }
+
     bool has_weakref = base_has_weakref || (weakref != 0);
     if (weakref && !base_has_weakref) {
         off = align_up(off, static_cast<Py_ssize_t>(alignof(PyObject *)));
@@ -660,6 +814,11 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     defs.push_back(PyMemberDef{nullptr, 0, 0, 0, nullptr});
 
     bool can_fast_meta = all_obj_offsets.size() <= UINT16_MAX && off <= UINT16_MAX;
+    if ((cache_hash || cached_hash_offset != 0) && !can_fast_meta) {
+        Py_XDECREF(names_tuple);
+        PyErr_SetString(PyExc_OverflowError, "cached_hash struct basicsize exceeds UINT16_MAX");
+        return nullptr;
+    }
     PaalStructMeta *smeta = nullptr;
     PyObject *meta_cap = nullptr;
     if (can_fast_meta) {
@@ -672,6 +831,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         }
         smeta->magic = kPaalStructMetaMagic;
         smeta->n_obj = static_cast<uint16_t>(n_obj);
+        smeta->cached_hash_offset = cached_hash_offset;
         uint8_t mflags = 0;
         if (no_gc) {
             mflags |= kMetaNoGc;
@@ -704,7 +864,7 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
         ? paal_struct_dealloc_gc
         : (is_pod ? paal_struct_dealloc_pod : paal_struct_dealloc_nogc);
 
-    PyType_Slot slots[8];
+    PyType_Slot slots[10];
     int s = 0;
     slots[s++] = {Py_tp_dealloc, reinterpret_cast<void *>(dealloc_fn)};
     slots[s++] = {Py_tp_free, reinterpret_cast<void *>(no_gc ? PyObject_Free : PyObject_GC_Del)};
@@ -717,6 +877,12 @@ paal_rt_make_struct_type(PyObject *module, PyObject *args, PyObject *kwargs)
     }
     if (defs.size() > 1) {
         slots[s++] = {Py_tp_members, defs.data()};
+    }
+    if (cache_hash) {
+        slots[s++] = {Py_tp_hash, reinterpret_cast<void *>(paal_struct_cached_hash)};
+        if (base_cached_hash_offset == 0) {
+            slots[s++] = {Py_tp_getset, paal_struct_cached_hash_getset};
+        }
     }
     slots[s++] = {0, nullptr};
 

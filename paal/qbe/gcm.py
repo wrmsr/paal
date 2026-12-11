@@ -34,6 +34,8 @@ from .types import R
 from .types import Ref
 from .types import Tmp
 from .types import kbase
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rtype
 from .util import GROUPED
@@ -91,10 +93,10 @@ class _Gcm:
         self._ctx = ctx
 
     def _schedearly(self, fn: Fn, r: Ref) -> int:
-        if r.type != RTMP or r.val == 0:
+        if ref_type(r) != RTMP or ref_val(r) == 0:
             return 0
 
-        t = fn.tmp[r.val]
+        t = fn.tmp[ref_val(r)]
         if t.gcmbid != NOBID:
             return t.gcmbid
 
@@ -112,9 +114,9 @@ class _Gcm:
         return t.gcmbid
 
     def _earlyins(self, fn: Fn, b: Blk, i: Ins) -> int:
-        b0 = self._schedearly(fn, i.arg[0])
+        b0 = self._schedearly(fn, i.arg0)
         check(b0 != NOBID)
-        b1 = self._schedearly(fn, i.arg[1])
+        b1 = self._schedearly(fn, i.arg1)
         check(b1 != NOBID)
         if fn.rpo[b0].depth < fn.rpo[b1].depth:
             check(dom(fn.rpo[b0], fn.rpo[b1]))
@@ -136,10 +138,10 @@ class _Gcm:
             pin = PIN[i.op]
             if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
                 # (_schedearly has nothing to do for most: no temporary, or one it has placed)
-                r, r1 = i.arg
-                if r.type == RTMP and r.val != 0 and tmp[r.val].gcmbid == NOBID:
+                r, r1 = i.arg0, i.arg1
+                if ref_type(r) == RTMP and ref_val(r) != 0 and tmp[ref_val(r)].gcmbid == NOBID:
                     early(fn, r)
-                if r1.type == RTMP and r1.val != 0 and tmp[r1.val].gcmbid == NOBID:
+                if ref_type(r1) == RTMP and ref_val(r1) != 0 and tmp[ref_val(r1)].gcmbid == NOBID:
                     early(fn, r1)
 
         early(fn, b.jmp.arg)
@@ -194,10 +196,10 @@ class _Gcm:
     def _schedlate(self, fn: Fn, r: Ref) -> int:
         """Return lca bid of ref uses."""
 
-        if r.type != RTMP or r.val == 0:
+        if ref_type(r) != RTMP or ref_val(r) == 0:
             return NOBID
 
-        t = fn.tmp[r.val]
+        t = fn.tmp[ref_val(r)]
         if t.visit:
             return t.gcmbid
 
@@ -253,8 +255,8 @@ class _Gcm:
 
         if not 0 <= i.iid < len(b.ins):
             check(False)
-        r0, r1 = i.arg
-        if (r0.val != r.val or r0.type != r.type) and (r1.val != r.val or r1.type != r.type):
+        r0, r1 = i.arg0, i.arg1
+        if r0 != r and r1 != r:
             check(False)
 
         latebid = self._schedlate(fn, i.to)
@@ -316,7 +318,7 @@ class _Gcm:
 
         for i in vins:
             check(rtype(i.to) == RTMP)
-            t = fn.tmp[i.to.val]
+            t = fn.tmp[ref_val(i.to)]
             b = fn.rpo[t.gcmbid]
             if i.op != _ONOP:
                 b.ins.append(i)
@@ -336,7 +338,7 @@ class _Gcm:
             if pinned(i) and not _canelim(i):
                 continue
             check(rtype(i.to) == RTMP)
-            check(t is fn.tmp[i.to.val])
+            check(t is fn.tmp[ref_val(i.to)])
             if t.gcmbid != NOBID:
                 add_ins(vins, i, fn.arena)
             nopify(i)
@@ -360,15 +362,15 @@ class _Gcm:
             if done[n]:
                 return n + 1
             bid = b.id
-            r, r1 = i.arg
-            if r.type == RTMP and r.val != 0:
-                t = tmp[r.val]
+            r, r1 = i.arg0, i.arg1
+            if ref_type(r) == RTMP and ref_val(r) != 0:
+                t = tmp[ref_val(r)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
                     self._schedins(tmp, b, done, d.iid, vins)
 
-            if r1.type == RTMP and r1.val != 0:
-                t = tmp[r1.val]
+            if ref_type(r1) == RTMP and ref_val(r1) != 0:
+                t = tmp[ref_val(r1)]
                 d = t.def_
                 if t.bid == bid and d is not None and not done[d.iid]:
                     self._schedins(tmp, b, done, d.iid, vins)
@@ -384,12 +386,19 @@ class _Gcm:
             if done[idx]:
                 continue
 
-            for r in ins[idx].arg:
-                if r.type == RTMP and r.val != 0:
-                    t = tmp[r.val]
-                    d = t.def_
-                    if t.bid == bid and d is not None and not done[d.iid]:
-                        self._schedins(tmp, b, done, d.iid, vins)
+            ii = ins[idx]
+            r = ii.arg0
+            if ref_type(r) == RTMP and ref_val(r) != 0:
+                t = tmp[ref_val(r)]
+                d = t.def_
+                if t.bid == bid and d is not None and not done[d.iid]:
+                    self._schedins(tmp, b, done, d.iid, vins)
+            r = ii.arg1
+            if ref_type(r) == RTMP and ref_val(r) != 0:
+                t = tmp[ref_val(r)]
+                d = t.def_
+                if t.bid == bid and d is not None and not done[d.iid]:
+                    self._schedins(tmp, b, done, d.iid, vins)
 
         for idx in range(i0, i1):
             if done[idx]:
@@ -428,12 +437,12 @@ class _Gcm:
         return _CHEAP[i.op]
 
     def _sinkref(self, fn: Fn, b: Blk, r0: Ref, sunk: dict[int, Ref], is_addr: bool = False) -> Ref:
-        if r0.type != RTMP or r0.val == 0:
+        if ref_type(r0) != RTMP or ref_val(r0) == 0:
             return r0
-        prev = sunk.get(r0.val)
+        prev = sunk.get(ref_val(r0))
         if prev is not None:
             return prev
-        t = fn.tmp[r0.val]
+        t = fn.tmp[ref_val(r0)]
         if t.def_ is None or t.bid == b.id or pinned(t.def_) or not self._cheap(t.def_):
             return r0
         if b.loop > fn.rpo[t.bid].loop and not (is_addr and t.def_.op in (O.add, O.sub, O.shl)):
@@ -443,9 +452,9 @@ class _Gcm:
         i = t.def_.copy()
         r = new_tmp(self._ctx, 'snk', t.cls, fn)
         i.to = r
-        fn.tmp[r.val].gcmbid = b.id
+        fn.tmp[ref_val(r)].gcmbid = b.id
         emiti(self._ctx, i)
-        sunk[r0.val] = r
+        sunk[ref_val(r0)] = r
         return r
 
     def _sink(self, fn: Fn) -> bool:
@@ -457,8 +466,10 @@ class _Gcm:
             sunk: dict[int, Ref] = {}
             for i in b.ins:
                 m = _ADDRARG[i.op]
-                if m >= 0:
-                    i.arg[m] = sinkref(fn, b, i.arg[m], sunk, True)
+                if m == 0:
+                    i.arg0 = sinkref(fn, b, i.arg0, sunk, True)
+                elif m == 1:
+                    i.arg1 = sinkref(fn, b, i.arg1, sunk, True)
 
             b.jmp.arg = sinkref(fn, b, b.jmp.arg, sunk, False)
             b = b.link
@@ -478,10 +489,13 @@ class _Gcm:
                 if i.op == _ONOP or pinned(i):
                     continue
                 to = i.to
-                if to.type == RTMP and to.val != 0 and nuse[to.val] == 0:
-                    for a in i.arg:
-                        if a.type == RTMP and a.val != 0:
-                            nuse[a.val] -= 1
+                if ref_type(to) == RTMP and ref_val(to) != 0 and nuse[ref_val(to)] == 0:
+                    a0 = i.arg0
+                    if ref_type(a0) == RTMP and ref_val(a0) != 0:
+                        nuse[ref_val(a0)] -= 1
+                    a1 = i.arg1
+                    if ref_type(a1) == RTMP and ref_val(a1) != 0:
+                        nuse[ref_val(a1)] -= 1
 
                     nopify(i)
                     changed = True

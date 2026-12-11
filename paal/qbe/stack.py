@@ -2,15 +2,19 @@
 import array
 import itertools
 
+from ..utils import dataclasses as dc
 from .ops import O
 from .ops import is_store
 from .types import RMEM
 from .types import RSLOT
 from .types import SLOT
+from .types import Addr
 from .types import Blk
 from .types import Fn
 from .types import Ref
 from .types import kwide
+from .types import ref_type
+from .types import ref_val
 from .types import rsval
 
 
@@ -24,7 +28,6 @@ _EVEN58 = _WMASK // 3  # 010101... across 58 bits: bit 0, 2, ..., 56
 
 def _flow_step_1(
         in_w: array.array,
-        out_w: array.array,
         use_w: array.array,
         kill_w: array.array,
         base: int,
@@ -34,7 +37,6 @@ def _flow_step_1(
     chg = False
     for k in range(nw):
         o = in_w[s1base + k]
-        out_w[base + k] = o
         lv = use_w[base + k] | (o & ~kill_w[base + k])
         if lv != in_w[base + k]:
             in_w[base + k] = lv
@@ -44,7 +46,6 @@ def _flow_step_1(
 
 def _flow_step_2(
         in_w: array.array,
-        out_w: array.array,
         use_w: array.array,
         kill_w: array.array,
         base: int,
@@ -55,7 +56,6 @@ def _flow_step_2(
     chg = False
     for k in range(nw):
         o = in_w[s1base + k] | in_w[s2base + k]
-        out_w[base + k] = o
         lv = use_w[base + k] | (o & ~kill_w[base + k])
         if lv != in_w[base + k]:
             in_w[base + k] = lv
@@ -65,14 +65,12 @@ def _flow_step_2(
 
 def _flow_step_0(
         in_w: array.array,
-        out_w: array.array,
         use_w: array.array,
         base: int,
         nw: int,
 ) -> bool:
     chg = False
     for k in range(nw):
-        out_w[base + k] = 0
         lv = use_w[base + k]
         if lv != in_w[base + k]:
             in_w[base + k] = lv
@@ -92,59 +90,84 @@ def _copy_slice(dst: array.array, src: array.array, base: int, nw: int) -> None:
         dst[k] = src[base + k]
 
 
-def _reuse_slots_wide(
-        fn: Fn,
-        first_slot: int,
-        prefer_high: bool,
-        slots: list[int],
-        indices: dict[int, int],
-        widths: list[int],
-        blocks: list[Blk],
-) -> bool:
-    """Dense 58-bit/word `array('q')` path for functions with `nslot > 58` (zero multi-digit PyLong bitwise ops)."""
+def _or_copy_slice2(dst: array.array, src: array.array, b1: int, b2: int, nw: int) -> None:
+    for k in range(nw):
+        dst[k] = src[b1 + k] | src[b2 + k]
 
-    nslot = len(slots)
-    nblk = fn.nblk
-    nw = (nslot + _WBITS - 1) // _WBITS
-    zero_all = bytes(nblk * nw * 8)
-    zero_row = bytes(nw * 8)
-    use_w = array.array('q', zero_all)
-    kill_w = array.array('q', zero_all)
-    used_arr = bytearray(nslot)
-    hot_weight = [0] * nslot
-    cold_weight = [0] * nslot
-    mem = fn.mem
 
-    # Per-block compact slot-op records: flat list of ints, 6 ints per touching instruction:
-    # (r0, r1, k0, k1, w0, w1) with -1 for unused slots (at most to, a0, a1 -> <= 2 reads/kills/writes).
-    blk_ops: list[list[int]] = [[] for _ in range(nblk)]
-    blk_jmp = [-1] * nblk
+def _zero_slice(dst: array.array, nw: int) -> None:
+    for k in range(nw):
+        dst[k] = 0
 
-    def check_mem_addr(m_idx: int) -> bool:
-        m = mem[m_idx]
-        mb = m.base
-        if mb.type == RMEM or (mb.type == RSLOT and rsval(mb) >= first_slot):
-            return False
-        mi = m.index
-        if mi.type == RMEM or (mi.type == RSLOT and rsval(mi) >= first_slot):
-            return False
-        return True
 
-    for b in blocks:
-        if b.phi is not None:
-            return False
+def _check_mem_addr(mem: list[Addr], m_idx: int, first_slot: int) -> bool:
+    m = mem[m_idx]
+    mb = m.base
+    mbt = ref_type(mb)
+    if mbt == RMEM or (mbt == RSLOT and rsval(mb) >= first_slot):
+        return False
+    mi = m.index
+    mit = ref_type(mi)
+    if mit == RMEM or (mit == RSLOT and rsval(mi) >= first_slot):
+        return False
+    return True
+
+
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
+class _WideState:
+    """
+    Scratch state for `_reuse_slots_wide`, splitting per-block and per-slot hot loops into compact frameless methods
+    so even the first large function promotes every inner loop to Tier 2 within its first ~26 blocks/slots.
+    """
+
+    first_slot: int = dc.field(default=0) | dc.unboxed_as('i32')
+    fn_slot: int = dc.field(default=0) | dc.unboxed_as('i32')
+    nw: int = dc.field(default=0) | dc.unboxed_as('i32')
+    ew: int = dc.field(default=0) | dc.unboxed_as('i32')
+    tail_mask1: int = dc.field(default=0) | dc.unboxed_as('i64')
+    tail_mask2: int = dc.field(default=0) | dc.unboxed_as('i64')
+    mem: list[Addr] = dc.field(default_factory=list)
+    idx_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
+    widths_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
+    used_arr: bytearray = dc.field(default_factory=bytearray)
+    use_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    kill_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    interf_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    live_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    slot_wi: array.array = dc.field(default_factory=lambda: array.array('i'))
+    slot_bit: array.array = dc.field(default_factory=lambda: array.array('q'))
+    all_ops: array.array = dc.field(default_factory=lambda: array.array('i'))
+    blk_jmp: array.array = dc.field(default_factory=lambda: array.array('i'))
+    colored_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    placed_pos: array.array = dc.field(default_factory=lambda: array.array('i'))
+    busy_w: array.array = dc.field(default_factory=lambda: array.array('q'))
+    pos_wi: array.array = dc.field(default_factory=lambda: array.array('i'))
+    pos_bit1: array.array = dc.field(default_factory=lambda: array.array('q'))
+    pos_bit2: array.array = dc.field(default_factory=lambda: array.array('q'))
+    loc_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
+
+    def scan_blk(self, b: Blk, w_arr: array.array, w_blk: int) -> bool:
         bid = b.id
-        base = bid * nw
-        is_cold = b.name.endswith('.cold')
-        w_blk = b.loop if b.loop > 1 else 1
-        w_arr = cold_weight if is_cold else hot_weight
-        ops_list = blk_ops[bid]
+        first_slot = self.first_slot
+        fn_slot = self.fn_slot
+        base = bid * self.nw
+        mem = self.mem
+        idx_arr = self.idx_arr
+        widths_arr = self.widths_arr
+        used_arr = self.used_arr
+        use_w = self.use_w
+        kill_w = self.kill_w
+        slot_wi = self.slot_wi
+        slot_bit = self.slot_bit
+        all_ops = self.all_ops
+
         for i in b.ins:
             to = i.to
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            to_t, a0_t, a1_t = to.type, a0.type, a1.type
+            a0 = i.arg0
+            a1 = i.arg1
+            to_t, a0_t, a1_t = ref_type(to), ref_type(a0), ref_type(a1)
             if (
                     to_t != RSLOT and to_t != RMEM and
                     a0_t != RSLOT and a0_t != RMEM and
@@ -158,60 +181,79 @@ def _reuse_slots_wide(
             r0 = r1 = k0 = k1 = w0 = w1 = -1
 
             if to_t == RMEM:
-                if not check_mem_addr(to.val):
+                if not _check_mem_addr(mem, ref_val(to), first_slot):
                     return False
             elif to_t == RSLOT:
                 s = rsval(to)
                 if s >= first_slot:
-                    n = indices.get(s, -1)
-                    if n == -1 or width > widths[n]:
+                    n = idx_arr[s - first_slot] if s < fn_slot else -1
+                    if n == -1 or width > widths_arr[n]:
                         return False
                     used_arr[n] = 1
                     w0 = n
-                    if width == widths[n]:
+                    if width == widths_arr[n]:
                         k0 = n
                     else:
                         r0 = n
 
-            for aidx, r in ((0, a0), (1, a1)):
-                rt = r.type
-                if rt == RMEM:
-                    if not check_mem_addr(r.val):
+            if a0_t == RMEM:
+                if not _check_mem_addr(mem, ref_val(a0), first_slot):
+                    return False
+            elif a0_t == RSLOT:
+                s = rsval(a0)
+                if s >= first_slot:
+                    if op == O.addr:
                         return False
-                elif rt == RSLOT:
-                    s = rsval(r)
-                    if s >= first_slot:
-                        if op == O.addr:
-                            return False
-                        n = indices.get(s, -1)
-                        if n == -1 or width > widths[n]:
-                            return False
-                        used_arr[n] = 1
-                        is_wr = (st and aidx == 1) or op == O.swap
-                        if is_wr:
-                            if w0 == -1 or w0 == n:
-                                w0 = n
+                    n = idx_arr[s - first_slot] if s < fn_slot else -1
+                    if n == -1 or width > widths_arr[n]:
+                        return False
+                    used_arr[n] = 1
+                    if op == O.swap:
+                        if w0 == -1 or w0 == n:
+                            w0 = n
+                        else:
+                            w1 = n
+                        if width == widths_arr[n]:
+                            if k0 == -1 or k0 == n:
+                                k0 = n
                             else:
-                                w1 = n
-                            if width == widths[n]:
-                                if k0 == -1 or k0 == n:
-                                    k0 = n
-                                else:
-                                    k1 = n
+                                k1 = n
+                        if r0 == -1 or r0 == n:
+                            r0 = n
+                        elif r1 == -1 or r1 == n:
+                            r1 = n
+                        else:
+                            return False
+                    else:
+                        if r0 == -1 or r0 == n:
+                            r0 = n
+                        elif r1 == -1 or r1 == n:
+                            r1 = n
+                        else:
+                            return False
+
+            if a1_t == RMEM:
+                if not _check_mem_addr(mem, ref_val(a1), first_slot):
+                    return False
+            elif a1_t == RSLOT:
+                s = rsval(a1)
+                if s >= first_slot:
+                    if op == O.addr:
+                        return False
+                    n = idx_arr[s - first_slot] if s < fn_slot else -1
+                    if n == -1 or width > widths_arr[n]:
+                        return False
+                    used_arr[n] = 1
+                    if st or op == O.swap:
+                        if w0 == -1 or w0 == n:
+                            w0 = n
+                        else:
+                            w1 = n
+                        if width == widths_arr[n]:
+                            if k0 == -1 or k0 == n:
+                                k0 = n
                             else:
-                                if r0 == -1 or r0 == n:
-                                    r0 = n
-                                elif r1 == -1 or r1 == n:
-                                    r1 = n
-                                else:
-                                    return False
-                            if op == O.swap:
-                                if r0 == -1 or r0 == n:
-                                    r0 = n
-                                elif r1 == -1 or r1 == n:
-                                    r1 = n
-                                else:
-                                    return False
+                                k1 = n
                         else:
                             if r0 == -1 or r0 == n:
                                 r0 = n
@@ -219,58 +261,314 @@ def _reuse_slots_wide(
                                 r1 = n
                             else:
                                 return False
+                        if op == O.swap:
+                            if r0 == -1 or r0 == n:
+                                r0 = n
+                            elif r1 == -1 or r1 == n:
+                                r1 = n
+                            else:
+                                return False
+                    else:
+                        if r0 == -1 or r0 == n:
+                            r0 = n
+                        elif r1 == -1 or r1 == n:
+                            r1 = n
+                        else:
+                            return False
 
             if r0 != -1 or w0 != -1:
-                ops_list.extend((r0, r1, k0, k1, w0, w1))
-                # Distinct touched slots get +w_blk once per instruction.
+                all_ops.append(r0)
+                all_ops.append(r1)
+                all_ops.append(k0)
+                all_ops.append(k1)
+                all_ops.append(w0)
+                all_ops.append(w1)
                 t0 = r0 if r0 != -1 else w0
                 w_arr[t0] += w_blk
                 t1 = -1
-                for cand in (r1, w0, w1):
-                    if cand != -1 and cand != t0 and cand != t1:
-                        w_arr[cand] += w_blk
-                        if t1 == -1:
-                            t1 = cand
-                        else:
-                            t0 = cand  # at most 3 distinct slots possible
+                if r1 != -1 and r1 != t0:
+                    w_arr[r1] += w_blk
+                    t1 = r1
+                if w0 != -1 and w0 != t0 and w0 != t1:
+                    w_arr[w0] += w_blk
+                    if t1 == -1:
+                        t1 = w0
+                    else:
+                        t0 = w0
+                if w1 != -1 and w1 != t0 and w1 != t1:
+                    w_arr[w1] += w_blk
 
                 if r0 != -1:
-                    wi = r0 // _WBITS
-                    bit = 1 << (r0 - wi * _WBITS)
+                    wi = slot_wi[r0]
+                    bit = slot_bit[r0]
                     if not (kill_w[base + wi] & bit):
                         use_w[base + wi] |= bit
                 if r1 != -1:
-                    wi = r1 // _WBITS
-                    bit = 1 << (r1 - wi * _WBITS)
+                    wi = slot_wi[r1]
+                    bit = slot_bit[r1]
                     if not (kill_w[base + wi] & bit):
                         use_w[base + wi] |= bit
                 if k0 != -1:
-                    wi = k0 // _WBITS
-                    kill_w[base + wi] |= 1 << (k0 - wi * _WBITS)
+                    kill_w[base + slot_wi[k0]] |= slot_bit[k0]
                 if k1 != -1:
-                    wi = k1 // _WBITS
-                    kill_w[base + wi] |= 1 << (k1 - wi * _WBITS)
+                    kill_w[base + slot_wi[k1]] |= slot_bit[k1]
 
         ja = b.jmp.arg
-        if ja.type == RMEM:
-            if not check_mem_addr(ja.val):
+        if ref_type(ja) == RMEM:
+            if not _check_mem_addr(mem, ref_val(ja), first_slot):
                 return False
-        elif ja.type == RSLOT:
+        elif ref_type(ja) == RSLOT:
             s = rsval(ja)
             if s >= first_slot:
-                n = indices.get(s, -1)
-                if n == -1 or 1 > widths[n]:
+                n = idx_arr[s - first_slot] if s < fn_slot else -1
+                if n == -1 or 1 > widths_arr[n]:
                     return False
                 used_arr[n] = 1
-                blk_jmp[bid] = n
+                self.blk_jmp[bid] = n
                 w_arr[n] += w_blk
-                wi = n // _WBITS
-                bit = 1 << (n - wi * _WBITS)
+                wi = slot_wi[n]
+                bit = slot_bit[n]
                 if not (kill_w[base + wi] & bit):
                     use_w[base + wi] |= bit
+        return True
+
+    def interf_blk(self, ostart: int, oend: int) -> None:
+        all_ops = self.all_ops
+        live_w = self.live_w
+        interf_w = self.interf_w
+        slot_wi = self.slot_wi
+        slot_bit = self.slot_bit
+        nw = self.nw
+        oi = oend
+        while oi > ostart:
+            oi -= 6
+            r0 = all_ops[oi]
+            r1 = all_ops[oi + 1]
+            k0 = all_ops[oi + 2]
+            k1 = all_ops[oi + 3]
+            w0 = all_ops[oi + 4]
+            w1 = all_ops[oi + 5]
+            if w0 != -1:
+                w0_wi = slot_wi[w0]
+                w0_bit = slot_bit[w0]
+                live_w[w0_wi] |= w0_bit
+                if w1 != -1:
+                    w1_wi = slot_wi[w1]
+                    w1_bit = slot_bit[w1]
+                    live_w[w1_wi] |= w1_bit
+                if r0 != -1:
+                    live_w[slot_wi[r0]] |= slot_bit[r0]
+                if r1 != -1:
+                    live_w[slot_wi[r1]] |= slot_bit[r1]
+
+                wb0 = w0 * nw
+                _or_interf_row(interf_w, wb0, live_w, nw)
+                interf_w[wb0 + w0_wi] &= ~w0_bit
+                if w1 != -1:
+                    wb1 = w1 * nw
+                    _or_interf_row(interf_w, wb1, live_w, nw)
+                    interf_w[wb1 + w1_wi] &= ~w1_bit
+
+            if k0 != -1:
+                live_w[slot_wi[k0]] &= ~slot_bit[k0]
+            if k1 != -1:
+                live_w[slot_wi[k1]] &= ~slot_bit[k1]
+            if r0 != -1:
+                live_w[slot_wi[r0]] |= slot_bit[r0]
+            if r1 != -1:
+                live_w[slot_wi[r1]] |= slot_bit[r1]
+
+    def symmetrize_row(self, n: int) -> None:
+        nw = self.nw
+        interf_w = self.interf_w
+        nb = n * nw
+        ni = self.slot_wi[n]
+        nbit = self.slot_bit[n]
+        for k in range(nw):
+            m = interf_w[nb + k]
+            if m != 0:
+                off = k * _WBITS
+                while m != 0:
+                    bit = m & -m
+                    other = off + bit.bit_length() - 1
+                    interf_w[other * nw + ni] |= nbit
+                    m &= m - 1
+
+    def color_slot(self, n: int) -> int:
+        nw = self.nw
+        ew = self.ew
+        busy_w = self.busy_w
+        interf_w = self.interf_w
+        colored_w = self.colored_w
+        placed_pos = self.placed_pos
+        widths_arr = self.widths_arr
+        pos_wi = self.pos_wi
+        pos_bit1 = self.pos_bit1
+        pos_bit2 = self.pos_bit2
+        for ek in range(ew):
+            busy_w[ek] = 0
+        nb = n * nw
+        for k in range(nw):
+            m = interf_w[nb + k] & colored_w[k]
+            if m != 0:
+                off = k * _WBITS
+                while m != 0:
+                    bit = m & -m
+                    other = off + bit.bit_length() - 1
+                    p = placed_pos[other]
+                    busy_w[pos_wi[p]] |= pos_bit2[p] if widths_arr[other] == 2 else pos_bit1[p]
+                    m &= m - 1
+
+        width = widths_arr[n]
+        pos = -1
+        tail_mask1 = self.tail_mask1
+        tail_mask2 = self.tail_mask2
+        for ek in range(ew):
+            bw = busy_w[ek]
+            if width == 2:
+                lim = tail_mask2 if ek == ew - 1 else _EVEN58
+                free = (~bw) & (~(bw >> 1)) & lim
+            else:
+                lim = tail_mask1 if ek == ew - 1 else _WMASK
+                free = (~bw) & lim
+            if free != 0:
+                pos = ek * _WBITS + (free & -free).bit_length() - 1
+                break
+        if pos < 0:
+            return -1
+        placed_pos[n] = pos
+        colored_w[self.slot_wi[n]] |= self.slot_bit[n]
+        return pos
+
+    def rewrite_blk(self, b: Blk) -> None:
+        first_slot = self.first_slot
+        fn_slot = self.fn_slot
+        loc_arr = self.loc_arr
+        for i in b.ins:
+            to = i.to
+            if ref_type(to) == RSLOT:
+                s = rsval(to)
+                if first_slot <= s < fn_slot:
+                    ns = loc_arr[s - first_slot]
+                    if ns != -1:
+                        i.to = SLOT(ns)
+            a0 = i.arg0
+            if ref_type(a0) == RSLOT:
+                s = rsval(a0)
+                if first_slot <= s < fn_slot:
+                    ns = loc_arr[s - first_slot]
+                    if ns != -1:
+                        i.arg0 = SLOT(ns)
+            a1 = i.arg1
+            if ref_type(a1) == RSLOT:
+                s = rsval(a1)
+                if first_slot <= s < fn_slot:
+                    ns = loc_arr[s - first_slot]
+                    if ns != -1:
+                        i.arg1 = SLOT(ns)
+
+        ja = b.jmp.arg
+        if ref_type(ja) == RSLOT:
+            s = rsval(ja)
+            if first_slot <= s < fn_slot:
+                ns = loc_arr[s - first_slot]
+                if ns != -1:
+                    b.jmp.arg = SLOT(ns)
+
+
+def _reuse_slots_wide(
+        fn: Fn,
+        first_slot: int,
+        prefer_high: bool,
+        slots: list[int],
+        indices: dict[int, int],
+        widths: list[int],
+        blocks: list[Blk],
+) -> bool:
+    """Dense 58-bit/word `array('q')` path for functions with `nslot > 58` (zero multi-digit PyLong bitwise ops)."""
+
+    nslot = len(slots)
+    nblk = fn.nblk
+    fn_slot = fn.slot
+    nw = (nslot + _WBITS - 1) // _WBITS
+    zero_all = bytes(nblk * nw * 8)
+    zero_row = bytes(nw * 8)
+    use_w = array.array('q', zero_all)
+    kill_w = array.array('q', zero_all)
+    used_arr = bytearray(nslot)
+    hot_weight = array.array('q', bytes(nslot * 8))
+    cold_weight = array.array('q', bytes(nslot * 8))
+    widths_arr = array.array('i', bytes(nslot * 4))
+    idx_span = fn_slot - first_slot
+    idx_arr = array.array('i', [-1]) * idx_span
+    slot_wi = array.array('i', bytes(nslot * 4))
+    slot_bit = array.array('q', bytes(nslot * 8))
+    for n in range(nslot):
+        widths_arr[n] = widths[n]
+        idx_arr[slots[n] - first_slot] = n
+        slot_wi[n] = n // _WBITS
+        slot_bit[n] = 1 << (n % _WBITS)
+
+    extent = (fn_slot - first_slot + 1) & -2
+    ew = (extent + _WBITS - 1) // _WBITS
+    tail_bits = extent - (ew - 1) * _WBITS
+    tail_mask1 = (1 << tail_bits) - 1 if tail_bits < _WBITS else _WMASK
+    tail_mask2 = tail_mask1 // 3
+
+    all_ops = array.array('i')
+    blk_ops_start = array.array('i', bytes(nblk * 4))
+    blk_ops_end = array.array('i', bytes(nblk * 4))
+    blk_jmp = array.array('i', [-1]) * nblk
+    interf_w = array.array('q', bytes(nslot * nw * 8))
+    live_w = array.array('q', zero_row)
+    colored_w = array.array('q', zero_row)
+    placed_pos = array.array('i', [-1]) * nslot
+    busy_w = array.array('q', bytes(ew * 8))
+    pos_wi = array.array('i', bytes(extent * 4))
+    pos_bit1 = array.array('q', bytes(extent * 8))
+    pos_bit2 = array.array('q', bytes(extent * 8))
+    loc_arr = array.array('i', [-1]) * idx_span
+
+    ws = _WideState(
+        first_slot=first_slot,
+        fn_slot=fn_slot,
+        nw=nw,
+        ew=ew,
+        tail_mask1=tail_mask1,
+        tail_mask2=tail_mask2,
+        mem=fn.mem,
+        idx_arr=idx_arr,
+        widths_arr=widths_arr,
+        used_arr=used_arr,
+        use_w=use_w,
+        kill_w=kill_w,
+        interf_w=interf_w,
+        live_w=live_w,
+        slot_wi=slot_wi,
+        slot_bit=slot_bit,
+        all_ops=all_ops,
+        blk_jmp=blk_jmp,
+        colored_w=colored_w,
+        placed_pos=placed_pos,
+        busy_w=busy_w,
+        pos_wi=pos_wi,
+        pos_bit1=pos_bit1,
+        pos_bit2=pos_bit2,
+        loc_arr=loc_arr,
+    )
+
+    for b in blocks:
+        if b.phi is not None:
+            return False
+        bid = b.id
+        w_blk = b.loop if b.loop > 1 else 1
+        w_arr = cold_weight if b.name.endswith('.cold') else hot_weight
+        blk_ops_start[bid] = len(all_ops)
+        if not ws.scan_blk(b, w_arr, w_blk):
+            return False
+        blk_ops_end[bid] = len(all_ops)
 
     in_w = array.array('q', zero_all)
-    out_w = array.array('q', zero_all)
     rpo = fn.rpo
     while True:
         changed = False
@@ -282,75 +580,36 @@ def _reuse_slots_wide(
             s2 = b.s2
             if s1 is not None:
                 if s2 is not None:
-                    if _flow_step_2(in_w, out_w, use_w, kill_w, base, s1.id * nw, s2.id * nw, nw):
+                    if _flow_step_2(in_w, use_w, kill_w, base, s1.id * nw, s2.id * nw, nw):
                         changed = True
-                elif _flow_step_1(in_w, out_w, use_w, kill_w, base, s1.id * nw, nw):
+                elif _flow_step_1(in_w, use_w, kill_w, base, s1.id * nw, nw):
                     changed = True
             elif s2 is not None:
-                if _flow_step_1(in_w, out_w, use_w, kill_w, base, s2.id * nw, nw):
+                if _flow_step_1(in_w, use_w, kill_w, base, s2.id * nw, nw):
                     changed = True
-            elif _flow_step_0(in_w, out_w, use_w, base, nw):
+            elif _flow_step_0(in_w, use_w, base, nw):
                 changed = True
 
         if not changed:
             break
 
-    interf_w = array.array('q', bytes(nslot * nw * 8))
-    live_w = array.array('q', zero_row)
     for b in blocks:
         bid = b.id
-        _copy_slice(live_w, out_w, bid * nw, nw)
+        s1 = b.s1
+        s2 = b.s2
+        if s1 is not None:
+            if s2 is not None:
+                _or_copy_slice2(live_w, in_w, s1.id * nw, s2.id * nw, nw)
+            else:
+                _copy_slice(live_w, in_w, s1.id * nw, nw)
+        elif s2 is not None:
+            _copy_slice(live_w, in_w, s2.id * nw, nw)
+        else:
+            _zero_slice(live_w, nw)
         jn = blk_jmp[bid]
         if jn != -1:
-            wi = jn // _WBITS
-            live_w[wi] |= 1 << (jn - wi * _WBITS)
-
-        ops_list = blk_ops[bid]
-        oi = len(ops_list)
-        while oi > 0:
-            oi -= 6
-            r0 = ops_list[oi]
-            r1 = ops_list[oi + 1]
-            k0 = ops_list[oi + 2]
-            k1 = ops_list[oi + 3]
-            w0 = ops_list[oi + 4]
-            w1 = ops_list[oi + 5]
-            if w0 != -1:
-                # live_w temporarily includes w0, w1, r0, r1 for interference; restore kills afterward.
-                w0_wi = w0 // _WBITS
-                w0_bit = 1 << (w0 - w0_wi * _WBITS)
-                live_w[w0_wi] |= w0_bit
-                if w1 != -1:
-                    w1_wi = w1 // _WBITS
-                    w1_bit = 1 << (w1 - w1_wi * _WBITS)
-                    live_w[w1_wi] |= w1_bit
-                if r0 != -1:
-                    r0_wi = r0 // _WBITS
-                    live_w[r0_wi] |= 1 << (r0 - r0_wi * _WBITS)
-                if r1 != -1:
-                    r1_wi = r1 // _WBITS
-                    live_w[r1_wi] |= 1 << (r1 - r1_wi * _WBITS)
-
-                wb0 = w0 * nw
-                _or_interf_row(interf_w, wb0, live_w, nw)
-                interf_w[wb0 + w0_wi] &= ~w0_bit
-                if w1 != -1:
-                    wb1 = w1 * nw
-                    _or_interf_row(interf_w, wb1, live_w, nw)
-                    interf_w[wb1 + w1_wi] &= ~w1_bit
-
-            if k0 != -1:
-                ki = k0 // _WBITS
-                live_w[ki] &= ~(1 << (k0 - ki * _WBITS))
-            if k1 != -1:
-                ki = k1 // _WBITS
-                live_w[ki] &= ~(1 << (k1 - ki * _WBITS))
-            if r0 != -1:
-                ri_ = r0 // _WBITS
-                live_w[ri_] |= 1 << (r0 - ri_ * _WBITS)
-            if r1 != -1:
-                ri_ = r1 // _WBITS
-                live_w[ri_] |= 1 << (r1 - ri_ * _WBITS)
+            live_w[slot_wi[jn]] |= slot_bit[jn]
+        ws.interf_blk(blk_ops_start[bid], blk_ops_end[bid])
 
     if fn.start is not None:
         _copy_slice(live_w, in_w, fn.start.id * nw, nw)
@@ -366,115 +625,53 @@ def _reuse_slots_wide(
                     interf_w[nb + k] &= ~bit
                     m &= m - 1
 
-    # Symmetrize interference graph.
     for n in range(nslot):
-        nb = n * nw
-        ni = n // _WBITS
-        nbit = 1 << (n - ni * _WBITS)
-        for k in range(nw):
-            m = interf_w[nb + k]
-            if m != 0:
-                off = k * _WBITS
-                while m != 0:
-                    bit = m & -m
-                    other = off + bit.bit_length() - 1
-                    interf_w[other * nw + ni] |= nbit
-                    m &= m - 1
+        ws.symmetrize_row(n)
 
-    extent = (fn.slot - first_slot + 1) & -2
-    ew = (extent + _WBITS - 1) // _WBITS
-    tail_bits = extent - (ew - 1) * _WBITS
-    tail_mask1 = (1 << tail_bits) - 1 if tail_bits < _WBITS else _WMASK
-    tail_mask2 = tail_mask1 // 3
+    for p in range(extent):
+        pos_wi[p] = p // _WBITS
+        pb = p % _WBITS
+        pos_bit1[p] = 1 << pb
+        if pb < _WBITS - 1:
+            pos_bit2[p] = 3 << pb
 
     active_slots = [n for n in range(nslot) if used_arr[n]]
     active_slots.sort(key=lambda n: (-hot_weight[n], -cold_weight[n], n))
 
-    placed_pos = [-1] * nslot
-    colored_w = array.array('q', zero_row)
-    busy_w = array.array('q', bytes(ew * 8))
     size = 0
     for n in active_slots:
-        for ek in range(ew):
-            busy_w[ek] = 0
-        nb = n * nw
-        for k in range(nw):
-            m = interf_w[nb + k] & colored_w[k]
-            if m != 0:
-                off = k * _WBITS
-                while m != 0:
-                    bit = m & -m
-                    other = off + bit.bit_length() - 1
-                    p = placed_pos[other]
-                    pw = widths[other]
-                    pwi = p // _WBITS
-                    busy_w[pwi] |= ((1 << pw) - 1) << (p - pwi * _WBITS)
-                    m &= m - 1
-
-        width = widths[n]
-        pos = -1
-        for ek in range(ew):
-            bw = busy_w[ek]
-            if width == 2:
-                lim = tail_mask2 if ek == ew - 1 else _EVEN58
-                free = (~bw) & (~(bw >> 1)) & lim
-            else:
-                lim = tail_mask1 if ek == ew - 1 else _WMASK
-                free = (~bw) & lim
-            if free != 0:
-                pos = ek * _WBITS + (free & -free).bit_length() - 1
-                break
-
+        pos = ws.color_slot(n)
         if pos < 0:
             return False
-        placed_pos[n] = pos
-        ni = n // _WBITS
-        colored_w[ni] |= 1 << (n - ni * _WBITS)
-        if pos + width > size:
-            size = pos + width
+        end_pos = pos + widths_arr[n]
+        if end_pos > size:
+            size = end_pos
 
     size = (size + 3) & -4
-    if first_slot + size > fn.slot:
+    if first_slot + size > fn_slot:
         return False
 
-    locations: dict[int, int] = {}
+    changed_any = first_slot + size != fn_slot
     for n in active_slots:
         pos = placed_pos[n]
         if prefer_high:
-            pos = size - pos - widths[n]
-        locations[slots[n]] = first_slot + pos
+            pos = size - pos - widths_arr[n]
+        new_s = first_slot + pos
+        old_s = slots[n]
+        loc_arr[old_s - first_slot] = new_s
+        if new_s != old_s:
+            changed_any = True
 
-    if first_slot + size == fn.slot and all(locations[s] == s for s in locations):
+    if not changed_any:
         return False
 
     for b in blocks:
-        for i in b.ins:
-            to = i.to
-            if to.type == RSLOT:
-                ns = locations.get(rsval(to))
-                if ns is not None:
-                    i.to = SLOT(ns)
-            arg = i.arg
-            a0 = arg[0]
-            if a0.type == RSLOT:
-                ns = locations.get(rsval(a0))
-                if ns is not None:
-                    arg[0] = SLOT(ns)
-            a1 = arg[1]
-            if a1.type == RSLOT:
-                ns = locations.get(rsval(a1))
-                if ns is not None:
-                    arg[1] = SLOT(ns)
-
-        ja = b.jmp.arg
-        if ja.type == RSLOT:
-            ns = locations.get(rsval(ja))
-            if ns is not None:
-                b.jmp.arg = SLOT(ns)
+        ws.rewrite_blk(b)
 
     for t in fn.tmp:
-        if t.slot >= first_slot:
-            t.slot = locations.get(t.slot, -1)
+        s = t.slot
+        if first_slot <= s < fn_slot:
+            t.slot = loc_arr[s - first_slot]
 
     fn.slot = first_slot + size
     return True
@@ -515,7 +712,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         blocks.append(b_cur)
         b_cur = b_cur.link
 
-    if nslot > _WBITS:
+    if nslot > _WBITS or (fn.slot - first_slot + 1) > _WBITS:
         return _reuse_slots_wide(fn, first_slot, prefer_high, slots, indices, widths, blocks)
 
     nblk = fn.nblk
@@ -528,16 +725,16 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
 
     def slot_index(r: Ref) -> int:
         nonlocal unsupported
-        if r.type == RMEM:
-            m = fn.mem[r.val]
+        if ref_type(r) == RMEM:
+            m = fn.mem[ref_val(r)]
 
             # Taking a spill location's address would defeat memory liveness. The spiller normally emits only
             # direct SLOT operands; leave unfamiliar nested addressing to the original layout.
             for a in (m.base, m.index):
-                if a.type == RMEM or (a.type == RSLOT and rsval(a) >= first_slot):
+                if ref_type(a) == RMEM or (ref_type(a) == RSLOT and rsval(a) >= first_slot):
                     unsupported = True
 
-        elif r.type == RSLOT:
+        elif ref_type(r) == RSLOT:
             s = rsval(r)
             if s >= first_slot:
                 n = indices.get(s, -1)
@@ -574,10 +771,9 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
         ops_list = blk_ins_ops[bid]
         for i in b.ins:
             to = i.to
-            arg = i.arg
-            a0 = arg[0]
-            a1 = arg[1]
-            to_t, a0_t, a1_t = to.type, a0.type, a1.type
+            a0 = i.arg0
+            a1 = i.arg1
+            to_t, a0_t, a1_t = ref_type(to), ref_type(a0), ref_type(a1)
             if (
                     to_t != RSLOT and to_t != RMEM and
                     a0_t != RSLOT and a0_t != RMEM and
@@ -588,7 +784,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             width = 2 if i.op in (O.storel, O.stored) else 1 if is_store(i.op) else 1 + kwide(i.cls)
             reads, kills, all_wr = access(to, width, True) if to_t in (RSLOT, RMEM) else (0, 0, 0)
             for aidx, r in ((0, a0), (1, a1)):
-                rt = r.type
+                rt = ref_type(r)
                 if rt != RSLOT and rt != RMEM:
                     continue
                 if i.op == O.addr and rt == RSLOT and rsval(r) >= first_slot:
@@ -614,7 +810,7 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
             k |= kills
 
         ja = b.jmp.arg
-        jreads = access(ja, 1)[0] if (ja.type == RSLOT or ja.type == RMEM) else 0
+        jreads = access(ja, 1)[0] if (ref_type(ja) == RSLOT or ref_type(ja) == RMEM) else 0
         if jreads:
             blk_jmp_reads[bid] = jreads
             w_arr[jreads.bit_length() - 1] += w_blk
@@ -730,24 +926,23 @@ def reuse_slots(fn: Fn, first_slot: int, *, prefer_high: bool = False) -> bool:
     for b in blocks:
         for i in b.ins:
             to = i.to
-            if to.type == RSLOT:
+            if ref_type(to) == RSLOT:
                 ns = locations.get(rsval(to))
                 if ns is not None:
                     i.to = SLOT(ns)
-            arg = i.arg
-            a0 = arg[0]
-            if a0.type == RSLOT:
+            a0 = i.arg0
+            if ref_type(a0) == RSLOT:
                 ns = locations.get(rsval(a0))
                 if ns is not None:
-                    arg[0] = SLOT(ns)
-            a1 = arg[1]
-            if a1.type == RSLOT:
+                    i.arg0 = SLOT(ns)
+            a1 = i.arg1
+            if ref_type(a1) == RSLOT:
                 ns = locations.get(rsval(a1))
                 if ns is not None:
-                    arg[1] = SLOT(ns)
+                    i.arg1 = SLOT(ns)
 
         ja = b.jmp.arg
-        if ja.type == RSLOT:
+        if ref_type(ja) == RSLOT:
             ns = locations.get(rsval(ja))
             if ns is not None:
                 b.jmp.arg = SLOT(ns)

@@ -2135,6 +2135,9 @@ paal_rt_exec(PyObject *module)
     state->next_active = nullptr;
 
     paal_arena_init();
+    if (paal_structs_init() < 0) {
+        return -1;
+    }
 
     state->code_memory_type = reinterpret_cast<PyTypeObject *>(PyType_FromModuleAndSpec(
         module,

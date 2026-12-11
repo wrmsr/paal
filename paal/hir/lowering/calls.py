@@ -3,6 +3,7 @@ The rules of calls that are instructions of the graph: a builtin whose answer th
 calls that are calls - made with the frame in order and the window in its slots, as the runtime's helpers and the
 interpreter find them.
 """
+import array
 import ctypes
 import functools
 
@@ -77,6 +78,7 @@ _GUARD_TYPE_ADDRS: dict[type, int] = {
     str: _OBJ.unicode_type_addr,
     bytes: _OBJ.bytes_type_addr,
     bytearray: _OBJ.bytearray_type_addr,
+    array.array: id(array.array),
     list: _OBJ.list_type_addr,
     tuple: _OBJ.tuple_type_addr,
     type(None): _OBJ.none_type_addr,

@@ -64,6 +64,7 @@ from ..types import Ref
 from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
+from ..types import ref_val
 from ..types import req
 from ..types import rsval
 from ..types import rtype
@@ -311,28 +312,28 @@ class _Amd64Emitfn:
 
     def _getarg(self, c: str, i: Ins) -> Ref:
         if c == '0':
-            return i.arg[0]
+            return i.arg0
         if c == '1':
-            return i.arg[1]
+            return i.arg1
         if c == '=':
             return i.to
         return die(f'invalid arg letter {c}')
 
     def _emitcopy(self, r1: Ref, r2: Ref, k: int, e: _E) -> None:
-        icp = Ins(O.copy, k, r1, [r2, R])
+        icp = Ins(O.copy, k, r1, r2, R)
         self._emitins(icp, e)
 
     def _emitf(self, s: str, i: Ins, e: _E) -> None:  # noqa: C901
         clstoa = ('l', 'q', 'ss', 'sd')
-        if s[0] == '+' and req(i.arg[1], i.to):
-            i.arg = [i.arg[1], i.arg[0]]
+        if s[0] == '+' and req(i.arg1, i.to):
+            i.arg0, i.arg1 = i.arg1, i.arg0
 
         if s[0] in ('+', '-'):
             check(
-                not req(i.arg[1], i.to) or req(i.arg[0], i.to),
+                not req(i.arg1, i.to) or req(i.arg0, i.to),
                 'cannot convert to 2-address',
             )
-            self._emitcopy(i.to, i.arg[0], i.cls, e)
+            self._emitcopy(i.to, i.arg0, i.cls, e)
             s = s[1:]
 
         e.f.write('\t')
@@ -389,14 +390,14 @@ class _Amd64Emitfn:
                     e.f.write(f'{self._slot(ref, e)}(%{self._regtoa(e.fp, _SLONG)})')
 
                 elif rt == RCON:
-                    off = e.fn.con[ref.val]
+                    off = e.fn.con[ref_val(ref)]
                     self._emitcon(off, e)
                     if off.type == CADDR and off.sym.type != STHR:
                         e.f.write('(%rip)')
 
                 elif rt == RTMP:
                     check(is_reg(ref))
-                    e.f.write(f'(%{self._regtoa(ref.val, _SLONG)})')
+                    e.f.write(f'(%{self._regtoa(ref_val(ref), _SLONG)})')
 
                 else:
                     die('unreachable')
@@ -413,7 +414,7 @@ class _Amd64Emitfn:
             rt = rtype(ref)
             if rt == RTMP:
                 check(is_reg(ref))
-                e.f.write(f'%{self._regtoa(ref.val, sz)}')
+                e.f.write(f'%{self._regtoa(ref_val(ref), sz)}')
 
             elif rt == RSLOT:
                 e.f.write(f'{self._slot(ref, e)}(%{self._regtoa(e.fp, _SLONG)})')
@@ -423,13 +424,13 @@ class _Amd64Emitfn:
 
             elif rt == RCON:
                 e.f.write('$')
-                self._emitcon(e.fn.con[ref.val], e)
+                self._emitcon(e.fn.con[ref_val(ref)], e)
 
             else:
                 die('unreachable')
 
     def _emit_mem(self, ref: Ref, e: _E) -> None:
-        m = e.fn.mem[ref.val]
+        m = e.fn.mem[ref_val(ref)]
         if rtype(m.base) == RSLOT:
             off = Con(type=CBITS, bits=self._slot(m.base, e))
             add_con(m.offset, off, 1)
@@ -439,13 +440,13 @@ class _Amd64Emitfn:
             self._emitcon(m.offset, e)
         e.f.write('(')
         if not req(m.base, R):
-            e.f.write(f'%{self._regtoa(m.base.val, _SLONG)}')
+            e.f.write(f'%{self._regtoa(ref_val(m.base), _SLONG)}')
 
         elif m.offset.type == CADDR:
             e.f.write('%rip')
 
         if not req(m.index, R):
-            e.f.write(f', %{self._regtoa(m.index.val, _SLONG)}, {m.scale}')
+            e.f.write(f', %{self._regtoa(ref_val(m.index), _SLONG)}, {m.scale}')
         e.f.write(')')
 
     def _emitins(self, i: Ins, e: _E) -> None:  # noqa: C901
@@ -455,10 +456,10 @@ class _Amd64Emitfn:
 
         if i.op == O.mul:
             # here, we try to use the 3-addresss form of multiplication when possible
-            if rtype(i.arg[1]) == RCON:
-                i.arg = [i.arg[1], i.arg[0]]
+            if rtype(i.arg1) == RCON:
+                i.arg0, i.arg1 = i.arg1, i.arg0
 
-            if kbase(i.cls) == 0 and rtype(i.arg[0]) == RCON and rtype(i.arg[1]) == RTMP:
+            if kbase(i.cls) == 0 and rtype(i.arg0) == RCON and rtype(i.arg1) == RTMP:
                 # only available for ints
                 self._emitf('imul%k %0, %1, %=', i, e)
                 return
@@ -468,17 +469,17 @@ class _Amd64Emitfn:
 
         if i.op == O.sub:
             # we have to use the negation trick to handle some 3-address subtractions
-            if req(i.to, i.arg[1]) and not req(i.arg[0], i.to):
+            if req(i.to, i.arg1) and not req(i.arg0, i.to):
                 if kbase(i.cls) == 1 and self._ctx.options['textonly']:
                     # (the textonly extension) subtract from xmm15 holding the subtrahend, as div does
-                    i.arg[1] = TMP(XMM15)
+                    i.arg1 = TMP(XMM15)
                     self._emitf('mov%k %=, %1', i, e)
                     self._emitf('mov%k %0, %=', i, e)
-                    i.arg[0] = i.to
+                    i.arg0 = i.to
                     self._emit_table(i, e)
                     return
 
-                ineg = Ins(O.neg, i.cls, i.to, [i.to, R])
+                ineg = Ins(O.neg, i.cls, i.to, i.to, R)
                 self._emitins(ineg, e)
                 self._emitf('add%k %0, %=', i, e)
                 return
@@ -487,7 +488,7 @@ class _Amd64Emitfn:
             return
 
         if i.op == O.neg:
-            if not req(i.to, i.arg[0]):
+            if not req(i.to, i.arg0):
                 self._emitf('mov%k %0, %=', i, e)
 
             if kbase(i.cls) == 0:
@@ -496,18 +497,18 @@ class _Amd64Emitfn:
                 e.f.write(
                     f'\txorp{"xxsd"[i.cls]} '
                     f'{self._ctx.T.asloc}fp{stashbits(self._ctx, _NEGMASK[i.cls], 16)}(%rip), '
-                    f'%{self._regtoa(i.to.val, _SLONG)}\n',
+                    f'%{self._regtoa(ref_val(i.to), _SLONG)}\n',
                 )
 
             return
 
         if i.op == O.div:
             # use xmm15 to adjust the instruction when the conversion to 2-address in emitf() would fail
-            if req(i.to, i.arg[1]):
-                i.arg[1] = TMP(XMM15)
+            if req(i.to, i.arg1):
+                i.arg1 = TMP(XMM15)
                 self._emitf('mov%k %=, %1', i, e)
                 self._emitf('mov%k %0, %=', i, e)
-                i.arg[0] = i.to
+                i.arg0 = i.to
 
             self._emit_table(i, e)
             return
@@ -516,13 +517,13 @@ class _Amd64Emitfn:
             # copies are used for many things; see my note to understand how to load big constants:
             # https://c9x.me/notes/2015-09-19.html
             check(rtype(i.to) != RMEM)
-            if req(i.to, R) or req(i.arg[0], R):
+            if req(i.to, R) or req(i.arg0, R):
                 return
-            if req(i.to, i.arg[0]):
+            if req(i.to, i.arg0):
                 return
-            t0 = rtype(i.arg[0])
+            t0 = rtype(i.arg0)
             if kbase(i.cls) == 1 and t0 == RCON:
-                check(e.fn.con[i.arg[0].val].type == CBITS and e.fn.con[i.arg[0].val].bits == 0)
+                check(e.fn.con[ref_val(i.arg0)].type == CBITS and e.fn.con[ref_val(i.arg0)].bits == 0)
                 if is_reg(i.to):
                     self._emitf('xorps %=, %=' if i.cls == KS else 'xorpd %=, %=', i, e)
                 else:
@@ -530,8 +531,8 @@ class _Amd64Emitfn:
 
                 return
 
-            if i.cls == KL and t0 == RCON and e.fn.con[i.arg[0].val].type == CBITS:
-                val = e.fn.con[i.arg[0].val].bits
+            if i.cls == KL and t0 == RCON and e.fn.con[ref_val(i.arg0)].type == CBITS:
+                val = e.fn.con[ref_val(i.arg0)].bits
                 if is_reg(i.to) and 0 <= val <= 0xFFFFFFFF:
                     self._emitf('movl %W0, %W=', i, e)
                     return
@@ -541,13 +542,13 @@ class _Amd64Emitfn:
                     self._emitf('movl %0>>32, 4+%=', i, e)
                     return
 
-            if is_reg(i.to) and t0 == RCON and e.fn.con[i.arg[0].val].type == CADDR:
+            if is_reg(i.to) and t0 == RCON and e.fn.con[ref_val(i.arg0)].type == CADDR:
                 self._emitf('lea%k %M0, %=', i, e)
                 return
 
             if rtype(i.to) == RSLOT and t0 in (RSLOT, RMEM):
                 i.cls = KD if kwide(i.cls) else KS
-                i.arg[1] = TMP(XMM15)
+                i.arg1 = TMP(XMM15)
                 self._emitf('mov%k %0, %1', i, e)
                 self._emitf('mov%k %1, %=', i, e)
                 return
@@ -557,16 +558,16 @@ class _Amd64Emitfn:
             return
 
         if i.op == O.addr:
-            if rtype(i.arg[0]) != RCON:
+            if rtype(i.arg0) != RCON:
                 self._emit_table(i, e)
                 return
 
-            con = e.fn.con[i.arg[0].val]
+            con = e.fn.con[ref_val(i.arg0)]
             check(is_reg(i.to) and con.type == CADDR)
             sym = str_(self._ctx, con.sym.id)
             if self._ctx.T.apple and (con.sym.type & STHR):
                 p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\tmovq {p}{sym}@tlvp(%rip), %{self._regtoa(i.to.val, _SLONG)}\n')
+                e.f.write(f'\tmovq {p}{sym}@tlvp(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
                 return
 
             if self._ctx.T.windows and con.sym.type != SGLO:
@@ -579,7 +580,7 @@ class _Amd64Emitfn:
                 e.f.write(f'\tleaq {p}{sym}@tpoff')
                 if con.bits:
                     e.f.write(f'{con.bits:+}')
-                e.f.write(f'(%{self._regtoa(i.to.val, _SLONG)}), %{self._regtoa(i.to.val, _SLONG)}\n')
+                e.f.write(f'(%{self._regtoa(ref_val(i.to), _SLONG)}), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
                 return
 
             if con.sym.type == SEXTTHR:
@@ -587,14 +588,14 @@ class _Amd64Emitfn:
                 check(not con.bits)
                 self._emitf('movq %%fs:0, %L=', i, e)
                 p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\taddq {p}{sym}@gottpoff(%rip), %{self._regtoa(i.to.val, _SLONG)}\n')
+                e.f.write(f'\taddq {p}{sym}@gottpoff(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
                 return
 
             if con.sym.type == SEXT:
                 # load address from the GOT
                 check(not con.bits)
                 p = '' if sym.startswith('"') else self._ctx.T.assym
-                e.f.write(f'\tmovq {p}{sym}@gotpcrel(%rip), %{self._regtoa(i.to.val, _SLONG)}\n')
+                e.f.write(f'\tmovq {p}{sym}@gotpcrel(%rip), %{self._regtoa(ref_val(i.to), _SLONG)}\n')
                 return
 
             self._emit_table(i, e)
@@ -602,9 +603,9 @@ class _Amd64Emitfn:
 
         if i.op == O.call:
             # calls simply have a weird syntax in AT&T assembly...
-            rt = rtype(i.arg[0])
+            rt = rtype(i.arg0)
             if rt == RCON:
-                con = e.fn.con[i.arg[0].val]
+                con = e.fn.con[ref_val(i.arg0)]
                 e.f.write('\tcallq ')
                 self._emitcon(con, e)
                 if con.type == CADDR and (con.sym.type & SEXT) and not self._ctx.T.apple:
@@ -637,48 +638,48 @@ class _Amd64Emitfn:
                 return
 
             # for floats, there is no swap instruction so we use xmm15 as a temporary
-            self._emitcopy(TMP(XMM15), i.arg[0], i.cls, e)
-            self._emitcopy(i.arg[0], i.arg[1], i.cls, e)
-            self._emitcopy(i.arg[1], TMP(XMM15), i.cls, e)
+            self._emitcopy(TMP(XMM15), i.arg0, i.cls, e)
+            self._emitcopy(i.arg0, i.arg1, i.cls, e)
+            self._emitcopy(i.arg1, TMP(XMM15), i.cls, e)
             return
 
         if i.op == O.dbgloc:
-            emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, e.f)
+            emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), e.f)
             return
 
         if i.op == O.retaddr:
             check(e.fp == RBP and is_reg(i.to))
-            e.f.write(f'\tmovq 8(%rbp), %{_RNAME[i.to.val][_SLONG]}\n')
+            e.f.write(f'\tmovq 8(%rbp), %{_RNAME[ref_val(i.to)][_SLONG]}\n')
             return
 
         if is_xsel(i.op):
-            if req(i.to, i.arg[1]):
+            if req(i.to, i.arg1):
                 self._emitf(_CMOV[i.op - OXSEL][0], i, e)
             else:
-                if not req(i.to, i.arg[0]):
+                if not req(i.to, i.arg0):
                     self._emitf('mov %0, %=', i, e)
                 self._emitf(_CMOV[i.op - OXSEL][1], i, e)
 
             return
 
-        if i.op == O.xtest and rtype(i.arg[0]) == RCON:
-            c = e.fn.con[i.arg[0].val]
+        if i.op == O.xtest and rtype(i.arg0) == RCON:
+            c = e.fn.con[ref_val(i.arg0)]
             if c.type == CBITS:
                 if 0 <= c.bits <= 127:
-                    if is_reg(i.arg[1]):
+                    if is_reg(i.arg1):
                         self._emitf('testb %0, %B1', i, e)
                         return
 
-                    if rtype(i.arg[1]) in (RSLOT, RMEM):
+                    if rtype(i.arg1) in (RSLOT, RMEM):
                         self._emitf('testb %0, %M1', i, e)
                         return
 
                 elif c.bits == 0xFF:
-                    if is_reg(i.arg[1]):
+                    if is_reg(i.arg1):
                         self._emitf('cmpb $0, %B1', i, e)
                         return
 
-                    if rtype(i.arg[1]) in (RSLOT, RMEM):
+                    if rtype(i.arg1) in (RSLOT, RMEM):
                         self._emitf('cmpb $0, %M1', i, e)
                         return
 
@@ -740,7 +741,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
 
         for r in AMD64_SYSV_RCLOB:
             if fn.reg & bit(r):
-                itmp = Ins(0, 0, R, [TMP(r), R])
+                itmp = Ins(0, 0, R, TMP(r), R)
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
@@ -767,7 +768,7 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
 
                 for r in reversed(AMD64_SYSV_RCLOB):
                     if fn.reg & bit(r):
-                        itmp = Ins(0, 0, R, [TMP(r), R])
+                        itmp = Ins(0, 0, R, TMP(r), R)
                         self._emitf('popq %L0', itmp, e)
 
                 if e.fp == RBP:
@@ -864,7 +865,7 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
 
         for r in AMD64_WINABI_RCLOB:
             if fn.reg & bit(r):
-                itmp = Ins(0, 0, R, [TMP(r), R])
+                itmp = Ins(0, 0, R, TMP(r), R)
                 self._emitf('pushq %L0', itmp, e)
                 e.nclob += 1
 
@@ -888,7 +889,7 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
 
                 for r in reversed(AMD64_WINABI_RCLOB):
                     if fn.reg & bit(r):
-                        itmp = Ins(0, 0, R, [TMP(r), R])
+                        itmp = Ins(0, 0, R, TMP(r), R)
                         self._emitf('popq %L0', itmp, e)
 
                 if e.fp == RBP:

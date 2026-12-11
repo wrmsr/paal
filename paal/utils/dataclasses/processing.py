@@ -79,10 +79,13 @@ from .fields_ import _build_field_names
 from .fields_ import make_field
 from .misc import replace
 from .slots import _add_slots
+from .slots import _get_inherited_slots
 from .structs import ClassStructOptions
+from .structs import _StructPlan
 from .structs import _make_struct_class
 from .structs import _plan_struct
 from .structs import get_class_struct_options
+from .structs import unboxed_as
 
 
 T = ta.TypeVar('T')
@@ -243,6 +246,7 @@ _OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
 _RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 
 _CACHED_HASH_ATTR = '__dataclass_cached_hash__'
+_COMPUTE_HASH_ATTR = '__paal_compute_hash__'
 
 
 class _ClassProcessingContext:
@@ -271,6 +275,25 @@ class _ClassProcessingContext:
     @cached_nullary
     def class_struct_options(self) -> ClassStructOptions:
         return get_class_struct_options(self._cls)
+
+    @cached_nullary
+    def struct_plan(self) -> _StructPlan | None:
+        if not self._params.slots:
+            return None
+        cso = self.class_struct_options()
+        return _plan_struct(
+            self._cls,
+            self.instance_fields(),
+            no_gc=cso.no_gc or False,
+            unboxed=cso.unboxed,
+        )
+
+    @cached_nullary
+    def use_struct_cache_hash(self) -> bool:
+        return (
+            self.struct_plan() is not None and
+            _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
+        )
 
     ##
     # Fields
@@ -386,6 +409,7 @@ class _AspectProcessor:
     class _ProcessResult:
         funcs: ta.Sequence[_Func] | None = None
         extra_slots: ta.Sequence[dc.Field] | None = None
+        use_struct_cache_hash: bool = False
 
     def process(self) -> _ProcessResult | None:
         raise NotImplementedError
@@ -788,13 +812,13 @@ class _OrderProcessor(_AspectProcessor):
 
 
 class _HashProcessor(_AspectProcessor):
-    def _build_src(self) -> _FuncSrc:
+    def _build_src(self, *, use_struct_cache: bool = False) -> _FuncSrc:
         flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
 
         if not flds:
             body = ['        return hash(())']
 
-        elif self._ctx.class_extra_options().cache_hash:
+        elif self._ctx.class_extra_options().cache_hash and not use_struct_cache:
             body = [
                 f'        try:',
                 f'            return self.{_CACHED_HASH_ATTR}',
@@ -857,9 +881,23 @@ class _HashProcessor(_AspectProcessor):
         elif hash_action is not _hash_add:
             raise ValueError(hash_action)
 
+        use_cache = bool(ctx.class_extra_options().cache_hash)
+        if use_cache and ctx.use_struct_cache_hash():
+            funcs.append(_Func(
+                _COMPUTE_HASH_ATTR,
+                lambda: self._build_src(use_struct_cache=True),
+                unconditional_add=True,
+            ))
+
+            return _AspectProcessor._ProcessResult(
+                funcs=funcs,
+                use_struct_cache_hash=True,
+            )
+
         funcs.append(_Func(
             '__hash__',
             self._build_src,
+            locals={_OBJECT_SETATTR_LOCAL: object.__setattr__} if use_cache else None,
             unconditional_add=True,
         ))
 
@@ -867,7 +905,7 @@ class _HashProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
-            extra_slots=[make_field(_CACHED_HASH_ATTR, int)] if ctx.class_extra_options().cache_hash else None,
+            extra_slots=[unboxed_as(False)(make_field(_CACHED_HASH_ATTR, int))] if use_cache else None,
         )
 
 
@@ -946,6 +984,8 @@ class _ClassProcessor:
 
         cso = ctx.class_struct_options()
 
+        use_struct_cache_hash = any(apr.use_struct_cache_hash for apr in aprs)
+
         slot_fields = list(ctx.instance_fields())
         for apr in aprs:
             slot_fields.extend(apr.extra_slots or ())
@@ -966,6 +1006,7 @@ class _ClassProcessor:
                 weakref_slot=params.weakref_slot,
                 no_gc=cso.no_gc or False,
                 arena=cso.arena or False,
+                cache_hash=use_struct_cache_hash,
             )
 
         else:

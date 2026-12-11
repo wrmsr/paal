@@ -74,6 +74,8 @@ from .types import Tmp
 from .types import Typ
 from .types import f32_to_bits
 from .types import f64_to_bits
+from .types import ref_type
+from .types import ref_val
 from .types import rsval
 from .types import rtype
 from .util import Context
@@ -364,7 +366,7 @@ class Builder:
         insb = self._insb
         if len(insb) >= NINS:
             self.err('too many instructions')
-        insb.append(self._curf.arena.alloc(Ins, op, k, r, [arg0, arg1]))
+        insb.append(self._curf.arena.alloc(Ins, op, k, r, arg0, arg1))
         self._ps = PINS
 
     def _params(self, params: ta.Iterable[il.FuncParam]) -> None:
@@ -379,18 +381,18 @@ class Builder:
                 if hasenv:
                     self.err('only one environment allowed')
                 hasenv = True
-                i = arena.alloc(Ins, O.pare, KL, self._tmpref(p.name), [R, R])
+                i = arena.alloc(Ins, O.pare, KL, self._tmpref(p.name), R, R)
             else:
                 k, ty = self._cls(p.cls)
                 r = self._tmpref(p.name)
                 if k == KC:
-                    i = arena.alloc(Ins, O.parc, KL, r, [TYPE(ty), R])
+                    i = arena.alloc(Ins, O.parc, KL, r, TYPE(ty), R)
 
                 elif k >= KSB:
-                    i = arena.alloc(Ins, O.parsb + (k - KSB), KW, r, [R, R])
+                    i = arena.alloc(Ins, O.parsb + (k - KSB), KW, r, R, R)
 
                 else:
-                    i = arena.alloc(Ins, O.par, k, r, [R, R])
+                    i = arena.alloc(Ins, O.par, k, r, R, R)
 
             insb.append(i)
 
@@ -407,25 +409,25 @@ class Builder:
                 if vararg:
                     self.err("only one '...' allowed")
                 vararg = True
-                i = arena.alloc(Ins, O.argv, 0, R, [R, R])
+                i = arena.alloc(Ins, O.argv, 0, R, R, R)
 
             elif isinstance(a, il.EnvArg):
                 if hasenv:
                     self.err('only one environment allowed')
                 hasenv = True
-                i = arena.alloc(Ins, O.arge, KL, R, [self._ref(a.value), R])
+                i = arena.alloc(Ins, O.arge, KL, R, self._ref(a.value), R)
 
             else:
                 k, ty = self._cls(a.cls)
                 r = self._ref(a.value)
                 if k == KC:
-                    i = arena.alloc(Ins, O.argc, KL, R, [TYPE(ty), r])
+                    i = arena.alloc(Ins, O.argc, KL, R, TYPE(ty), r)
 
                 elif k >= KSB:
-                    i = arena.alloc(Ins, O.argsb + (k - KSB), KW, R, [r, R])
+                    i = arena.alloc(Ins, O.argsb + (k - KSB), KW, R, r, R)
 
                 else:
-                    i = arena.alloc(Ins, O.arg, k, R, [r, R])
+                    i = arena.alloc(Ins, O.arg, k, R, r, R)
 
             insb.append(i)
 
@@ -497,14 +499,16 @@ class Builder:
             self.err('cannot use vastart in non-variadic function')
         if k >= KSB:
             self.err('size class must be w, l, s, or d')
-        n = len(rec.args)
+        ra = rec.args
+        n = len(ra)
         if n > NPRED:
             self.err('too many arguments')
-        args = [self._ref(a) for a in rec.args]
+        a0 = self._ref(ra[0]) if n > 0 else R
+        a1 = self._ref(ra[1]) if n > 1 else R
         insb = self._insb
         if len(insb) >= NINS:
             self.err('too many instructions')
-        insb.append(self._curf.arena.alloc(Ins, op, k, r, [args[0] if n > 0 else R, args[1] if n > 1 else R]))
+        insb.append(self._curf.arena.alloc(Ins, op, k, r, a0, a1))
         self._ps = PINS
 
     def _call(self, rec: il.Call) -> None:
@@ -537,23 +541,23 @@ class Builder:
         if len(insb) >= NINS - 1:
             self.err('too many instructions')
         arena = self._curf.arena
-        insb.append(arena.alloc(Ins, O.blit0, 0, R, [src, dst]))
+        insb.append(arena.alloc(Ins, O.blit0, 0, R, src, dst))
         if rtype(size) != RCON:
             self.err('blit size must be constant')
-        c = self._curf.con[size.val]
+        c = self._curf.con[ref_val(size)]
         rr = INT(c.bits)
         if c.type != CBITS or rsval(rr) < 0 or rsval(rr) != c.bits:
             self.err('invalid blit size')
-        insb.append(arena.alloc(Ins, O.blit1, 0, R, [rr, R]))
+        insb.append(arena.alloc(Ins, O.blit1, 0, R, rr, R))
         self._ps = PINS
 
     def _dbgloc(self, rec: il.DbgLoc) -> None:
         self._expect_body()
         a0 = INT(rec.line)
-        if a0.val != rec.line:
+        if ref_val(a0) != rec.line:
             self.err('line number too big')
         a1 = INT(rec.col)
-        if a1.val != rec.col:
+        if ref_val(a1) != rec.col:
             self.err('column number too big')
         self._ins_tail(O.dbgloc, KW, R, a0, a1)
 
@@ -684,13 +688,13 @@ class Builder:
         while b is not None:
             p = b.phi
             while p is not None:
-                tmp[p.to.val].cls = p.cls
+                tmp[ref_val(p.to)].cls = p.cls
                 p = p.link
 
             for i in b.ins:
                 to = i.to
-                if to.type == RTMP and to.val != 0:
-                    t = tmp[to.val]
+                if ref_type(to) == RTMP and ref_val(to) != 0:
+                    t = tmp[ref_val(to)]
                     k1 = t.cls
                     k = i.cls
                     if k1 == KX:
@@ -702,7 +706,7 @@ class Builder:
             b = b.link
 
     def usecheck(self, r: Ref, k: int, fn: Fn) -> bool:
-        return rtype(r) != RTMP or fn.tmp[r.val].cls == k or (fn.tmp[r.val].cls == KL and k == KW)
+        return rtype(r) != RTMP or fn.tmp[ref_val(r)].cls == k or (fn.tmp[ref_val(r)].cls == KL and k == KW)
 
     def typecheck(self, fn: Fn) -> None:
         cfg.fill_preds(fn)
@@ -712,14 +716,14 @@ class Builder:
         for b in cfg.iter_blks(fn):
             p = b.phi
             while p is not None:
-                tmp[p.to.val].cls = p.cls
+                tmp[ref_val(p.to)].cls = p.cls
                 p = p.link
 
             for i in b.ins:
                 to = i.to
-                if to.type == RTMP and to.val != 0:
+                if ref_type(to) == RTMP and ref_val(to) != 0:
                     # (util.clsmerge of the temporary's class and the instruction's)
-                    t = tmp[to.val]
+                    t = tmp[ref_val(to)]
                     k1 = t.cls
                     k = i.cls
                     if k1 == KX:
@@ -738,13 +742,13 @@ class Builder:
             p = b.phi
             while p is not None:
                 ppb.zero()
-                t = fn.tmp[p.to.val]
+                t = fn.tmp[ref_val(p.to)]
                 for n in range(p.narg):
                     k = t.cls
                     if ppb.has(p.blk[n].id):
                         self.err(f'multiple entries for @{p.blk[n].name} in phi %{t.name}')
                     if not self.usecheck(p.arg[n], k, fn):
-                        self.err(f'invalid type for operand %{fn.tmp[p.arg[n].val].name} in phi %{t.name}')
+                        self.err(f'invalid type for operand %{fn.tmp[ref_val(p.arg[n])].name} in phi %{t.name}')
                     ppb.set(p.blk[n].id)
 
                 if not pb.equal(ppb):
@@ -756,19 +760,19 @@ class Builder:
                 cls = i.cls
                 for n in range(2):
                     k = acls[n][cls]
-                    rr = i.arg[n]
+                    rr = i.arg0 if n == 0 else i.arg1
 
                     # (the usual operands pass every check below: a temporary of the class wanted, a constant, none
                     # where none is wanted)
-                    if rr.type == RTMP:
-                        if rr.val == 0:
+                    if ref_type(rr) == RTMP:
+                        if ref_val(rr) == 0:
                             if k == KX:
                                 continue
 
-                        elif k >= 0 and ((tk := tmp[rr.val].cls) == k or (tk == KL and k == KW)):
+                        elif k >= 0 and ((tk := tmp[ref_val(rr)].cls) == k or (tk == KL and k == KW)):
                             continue
 
-                    elif rr.type == RCON and k >= 0:
+                    elif ref_type(rr) == RCON and k >= 0:
                         continue
 
                     if k == -2:  # Ke
@@ -781,7 +785,7 @@ class Builder:
                         self.err(f'missing {"second" if n == 1 else "first"} operand in {optab[i.op].name}')
 
                     if not self.usecheck(rr, k, fn):
-                        name = fn.tmp[rr.val].name
+                        name = fn.tmp[ref_val(rr)].name
                         self.err(
                             f'invalid type for {"second" if n == 1 else "first"} operand %{name} in {optab[i.op].name}',
                         )
@@ -804,7 +808,7 @@ class Builder:
             if b.jmp.type == J.jnz and not self.usecheck(rr, KW, fn):
                 bad = True
             if bad:
-                self.err(f'invalid type for jump argument %{fn.tmp[rr.val].name} in block @{b.name}')
+                self.err(f'invalid type for jump argument %{fn.tmp[ref_val(rr)].name} in block @{b.name}')
             if b.s1 is not None and b.s1.jmp.type == J.xxx:
                 self.err(f'block @{b.s1.name} is used undefined')
             if b.s2 is not None and b.s2.jmp.type == J.xxx:

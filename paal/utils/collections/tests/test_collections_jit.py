@@ -159,7 +159,8 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         assert bitset_kernighan_sum(bs_k) == sum([0, 5, 31, 32, 63, 64, 127])
 
         # 2. SparseBitIntSet
-        # Drive SparseBitIntSet.add across all branches (<32, <64, empty, tail, head, middle existing, shift) first.
+        sb_add_full = SparseBitIntSet([130, 200, 500, 600])
+        # Drive SparseBitIntSet.add across all branches (<32, <64, empty, tail, head, middle, shift, grow) first.
         drive(
             SparseBitIntSet.add,
             [
@@ -171,6 +172,8 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
                 lambda: (sb_add_base.copy(), 501),
                 lambda: (sb_add_base.copy(), 700),
                 lambda: (sb_add_base.copy(), 300),
+                lambda: (sb_add_full.copy(), 900),
+                lambda: (sb_add_full.copy(), 300),
             ],
         )
         sb_b = SparseBitIntSet([1, 35, 130, 500])
@@ -186,6 +189,7 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
                 lambda: (SparseBitIntSet([0, 40, 200, 130, 201]), sb_b),
             ],
         )
+        drive(SparseBitIntSet.__len__, [(sb_b,), (SparseBitIntSet([1, 40]),)])
         drive(sparse_bitset_kernel, [lambda: (SparseBitIntSet([0, 40, 200]), sb_b)])
         rep_sb = _require_opt(sparse_bitset_kernel)
         assert rep_sb.generic == 0 and rep_sb.count('Leaf') == 0 and rep_sb.count('BoxInt') == 0, rep_sb.graph_text
@@ -201,7 +205,7 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         assert rep_sb_uu.generic == 0 and rep_sb_uu.count('Leaf') == 0 and rep_sb_uu.count('BoxInt') <= 2, (
             rep_sb_uu.graph_text
         )
-        assert rep_sb_uu.count('ArrayAppendInt') > 0 and rep_sb_uu.count('ArrayIntItem') > 0, rep_sb_uu.graph_text
+        assert rep_sb_uu.count('StoreArrayInt') > 0 and rep_sb_uu.count('ArrayIntItem') > 0, rep_sb_uu.graph_text
         d_sb = _rt.get_code_state(sparse_bitset_kernel.__code__)['deopts']
         for _ in range(50):
             assert sparse_bitset_kernel(SparseBitIntSet([0, 40, 200]), sb_b) == 9 + 100

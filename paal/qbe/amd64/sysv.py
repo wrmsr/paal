@@ -47,6 +47,7 @@ from ..types import R
 from ..types import Ref
 from ..types import Typ
 from ..types import kbase
+from ..types import ref_val
 from ..types import req
 from ..types import rtype
 from ..util import Context
@@ -162,8 +163,8 @@ AMD64_SYSV_RCLOB = (
 def amd64_sysv_retregs(r: Ref, p: list[int] | None) -> int:
     check(rtype(r) == RCALL)
     b = 0
-    ni = r.val & 3
-    nf = (r.val >> 2) & 3
+    ni = ref_val(r) & 3
+    nf = (ref_val(r) >> 2) & 3
     if ni >= 1:
         b |= 1 << RAX
     if ni >= 2:
@@ -183,9 +184,9 @@ def amd64_sysv_retregs(r: Ref, p: list[int] | None) -> int:
 def amd64_sysv_argregs(r: Ref, p: list[int] | None) -> int:
     check(rtype(r) == RCALL)
     b = 0
-    ni = (r.val >> 4) & 15
-    nf = (r.val >> 8) & 15
-    ra = (r.val >> 12) & 1
+    ni = (ref_val(r) >> 4) & 15
+    nf = (ref_val(r) >> 8) & 15
+    ra = (ref_val(r) >> 12) & 1
     for j in range(ni):
         b |= 1 << AMD64_SYSV_RSAVE[j]
     for j in range(nf):
@@ -354,7 +355,7 @@ class _Amd64SysvAbi:
                 a.cls[0] = i.cls
 
             elif o == O.argc:
-                n = i.arg[0].val
+                n = ref_val(i.arg0)
                 self._typclass(a, self._ctx.typ[n])
                 if a.inmem:
                     continue
@@ -380,7 +381,7 @@ class _Amd64SysvAbi:
                 if op == O.par:
                     env = i.to
                 else:
-                    env = i.arg[0]
+                    env = i.arg0
 
             elif o == O.argv:
                 varc = 1
@@ -417,9 +418,9 @@ class _Amd64SysvAbi:
         ac = [_AClass() for _ in range(i1 - i0)]
         aret = _AClass()
 
-        if not req(ic.arg[1], R):
-            check(rtype(ic.arg[1]) == RTYPE)
-            self._typclass(aret, self._ctx.typ[ic.arg[1].val])
+        if not req(ic.arg1, R):
+            check(rtype(ic.arg1) == RTYPE)
+            self._typclass(aret, self._ctx.typ[ref_val(ic.arg1)])
             ca, env = self._argsclass(ins, i0, i1, ac, O.arg, aret)
         else:
             ca, env = self._argsclass(ins, i0, i1, ac, O.arg, None)
@@ -439,7 +440,7 @@ class _Amd64SysvAbi:
             emit(self._ctx, O.salloc, KL, R, r, R)
 
         ra: Ins | None = None
-        if not req(ic.arg[1], R):
+        if not req(ic.arg1, R):
             if aret.inmem:
                 # get the return location from eax it saves one callee-save reg
                 r1 = new_tmp(self._ctx, 'abi', KL, fn)
@@ -465,7 +466,7 @@ class _Amd64SysvAbi:
             # allocate return pad
             # specific to NAlign == 3
             al = aret.align - 2 if aret.align >= 2 else 0
-            ra = Ins(O.alloc4 + al, KL, r1, [get_con(aret.size, fn), R])
+            ra = Ins(O.alloc4 + al, KL, r1, get_con(aret.size, fn), R)
             rap.append(ra)
         else:
             if kbase(ic.cls) == 0:
@@ -475,7 +476,7 @@ class _Amd64SysvAbi:
                 emit(self._ctx, O.copy, ic.cls, ic.to, TMP(XMM0), R)
                 ca += 1 << 2
 
-        emit(self._ctx, O.call, ic.cls, R, ic.arg[0], CALL(ca))
+        emit(self._ctx, O.call, ic.cls, R, ic.arg0, CALL(ca))
 
         if not req(R, env):
             emit(self._ctx, O.copy, KL, TMP(RAX), env, R)
@@ -498,11 +499,11 @@ class _Amd64SysvAbi:
                     r2 = self._rarg(a.cls[1], cnt)
                     r = new_tmp(self._ctx, 'abi', KL, fn)
                     emit(self._ctx, O.load, a.cls[1], r2, r, R)
-                    emit(self._ctx, O.add, KL, r, i.arg[1], get_con(8, fn))
+                    emit(self._ctx, O.add, KL, r, i.arg1, get_con(8, fn))
 
-                emit(self._ctx, O.load, a.cls[0], r1, i.arg[1], R)
+                emit(self._ctx, O.load, a.cls[0], r1, i.arg1, R)
             else:
-                emit(self._ctx, O.copy, i.cls, r1, i.arg[0], R)
+                emit(self._ctx, O.copy, i.cls, r1, i.arg0, R)
 
         if not stk:
             return
@@ -519,9 +520,9 @@ class _Amd64SysvAbi:
                 if a.align == 4:
                     off += off & 15
                 emit(self._ctx, O.blit1, 0, R, INT(nn(a.type).size), R)
-                emit(self._ctx, O.blit0, 0, R, i.arg[1], r1)
+                emit(self._ctx, O.blit0, 0, R, i.arg1, r1)
             else:
-                emit(self._ctx, O.storel, 0, R, i.arg[0], r1)
+                emit(self._ctx, O.storel, 0, R, i.arg0, r1)
 
             emit(self._ctx, O.add, KL, r1, r, get_con(off, fn))
             off += a.size
@@ -580,7 +581,7 @@ class _Amd64SysvAbi:
                     err(self._ctx, 'sysv abi requires alignments of 16 or less')
                 if a.align == 4:
                     s = (s + 3) & -4
-                fn.tmp[i.to.val].slot = -s
+                fn.tmp[ref_val(i.to)].slot = -s
                 s += a.size // 4
                 continue
 
@@ -633,7 +634,7 @@ class _Amd64SysvAbi:
         c4 = get_con(4, fn)
         c8 = get_con(8, fn)
         c16 = get_con(16, fn)
-        ap = i.arg[0]
+        ap = i.arg0
         isint = kbase(i.cls) == 0
 
         # @b [...]
@@ -791,7 +792,7 @@ class _Amd64SysvAbi:
                     idx = i0
 
                 elif kind == AVASTART:
-                    self._selvastart(fn, fa, i.arg[0])
+                    self._selvastart(fn, fa, i.arg0)
 
                 elif kind == AVAARG:
                     self._selvaarg(fn, b, i)

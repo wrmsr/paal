@@ -743,7 +743,7 @@ def test_textonly_literal_pool(tmp_path: ta.Any) -> None:
     # Over the 900 KB conservative size guard: pool must stay disabled so ldr Xt, label cannot overflow +-1 MiB.
     big_fn = Fn(name='huge_fn', leaf=True)
     big_blk = Blk(id=0, name='start')
-    big_blk.ins = [Ins(O.nop)] * 60_000 + [Ins(O.copy, KL, TMP(R0), [CON(2), R])]
+    big_blk.ins = [Ins(O.nop)] * 60_000 + [Ins(O.copy, KL, TMP(R0), CON(2), R)]
     big_blk.jmp.type = J.ret0
     big_fn.start = big_blk
     big_fn.nblk = 1
@@ -904,13 +904,13 @@ export function $st_oor(l %p, l %a, l %b) {
     fn = Fn(name='g')
     fn.mem = [Addr(Con(CBITS, bits=0), TMP(R0), R, 1), Addr(Con(CBITS, bits=8), TMP(R0), R, 1)]
     ins_same_rt = [
-        Ins(O.load, KL, TMP(R1), [MEM(0), R]),
-        Ins(O.load, KL, TMP(R1), [MEM(1), R]),
+        Ins(O.load, KL, TMP(R1), MEM(0), R),
+        Ins(O.load, KL, TMP(R1), MEM(1), R),
     ]
     assert pair_block(ins_same_rt, fn, lambda _: 0) is None
     ins_clobber_base = [
-        Ins(O.load, KL, TMP(R0), [MEM(0), R]),
-        Ins(O.load, KL, TMP(R1), [MEM(1), R]),
+        Ins(O.load, KL, TMP(R0), MEM(0), R),
+        Ins(O.load, KL, TMP(R1), MEM(1), R),
     ]
     assert pair_block(ins_clobber_base, fn, lambda _: 0) is None
 

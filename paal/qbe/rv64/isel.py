@@ -38,6 +38,7 @@ from ..types import CIUGE
 from ..types import CIUGT
 from ..types import CIULE
 from ..types import CIULT
+from ..types import CON
 from ..types import KL
 from ..types import KW
 from ..types import NCMPI
@@ -54,6 +55,7 @@ from ..types import Sym
 from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
+from ..types import ref_val
 from ..types import rtype
 from ..util import Context
 from ..util import argcls
@@ -95,7 +97,7 @@ class _Rv64Isel:
         r0 = r
         op = i.op if i is not None else O.copy
         if rtype(r0) == RCON:
-            c = fn.con[r0.val]
+            c = fn.con[ref_val(r0)]
             if c.type == CADDR and _memarg(n, op):
                 return r0
             if kbase(k) == 0 and c.type == CBITS and _immarg(n, op) and -2048 <= c.bits < 2048:
@@ -111,7 +113,7 @@ class _Rv64Isel:
                 buf = f'"{self._ctx.T.asloc}fp{nb}"'
                 cc.sym = Sym(cc.sym.type, intern(self._ctx, buf))
                 fn.con.append(cc)
-                emit(self._ctx, O.load, k, r1, Ref(RCON, fn.ncon - 1), R)
+                emit(self._ctx, O.load, k, r1, CON(fn.ncon - 1), R)
                 return r1
 
             emit(self._ctx, O.copy, k, r1, r0, R)
@@ -120,7 +122,7 @@ class _Rv64Isel:
         if rtype(r0) == RTMP:
             if is_reg(r0):
                 return r0
-            s = fn.tmp[r0.val].slot
+            s = fn.tmp[ref_val(r0)].slot
             if s != -1:
                 # aggregate passed by value on stack, or fast local address, replace with slot if we can
                 if _memarg(n, op):
@@ -129,13 +131,13 @@ class _Rv64Isel:
                 emit(self._ctx, O.addr, k, r1, SLOT(s), R)
                 return r1
 
-            if k == KW and fn.tmp[r0.val].cls == KL:
+            if k == KW and fn.tmp[ref_val(r0)].cls == KL:
                 # TODO: this sign extension isn't needed for 32-bit arithmetic instructions
                 r1 = new_tmp(self._ctx, 'isel', k, fn)
                 emit(self._ctx, O.extsw, KL, r1, r0, R)
                 return r1
 
-            check(k == fn.tmp[r0.val].cls)
+            check(k == fn.tmp[ref_val(r0)].cls)
             return r0
 
         return r0
@@ -149,10 +151,10 @@ class _Rv64Isel:
         if op in (CIEQ, CINE):
             r = new_tmp(self._ctx, 'isel', k, fn)
             emit(self._ctx, O.reqz if op == CIEQ else O.rnez, i.cls, i.to, r, R)
-            emit(self._ctx, O.xor, k, r, i.arg[0], i.arg[1])
+            emit(self._ctx, O.xor, k, r, i.arg0, i.arg1)
             icmp = self._ctx.insb[self._ctx.curi]
-            icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
-            icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
+            icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
+            icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
             return
 
         if op == CISGE:
@@ -189,14 +191,14 @@ class _Rv64Isel:
             r1 = new_tmp(self._ctx, 'isel', i.cls, fn)
             emit(self._ctx, O.and_, i.cls, i.to, r0, r1)
             op2 = O.ceqd if kwide(k) else O.ceqs
-            emit(self._ctx, op2, i.cls, r0, i.arg[0], i.arg[0])
+            emit(self._ctx, op2, i.cls, r0, i.arg0, i.arg0)
             icmp = self._ctx.insb[self._ctx.curi]
-            icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
-            icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
-            emit(self._ctx, op2, i.cls, r1, i.arg[1], i.arg[1])
+            icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
+            icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
+            emit(self._ctx, op2, i.cls, r1, i.arg1, i.arg1)
             icmp = self._ctx.insb[self._ctx.curi]
-            icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
-            icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
+            icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
+            icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
             return
 
         elif op == NCMPI + CFNE:
@@ -209,20 +211,20 @@ class _Rv64Isel:
         if op < NCMPI:
             i.op = O.csltl if sign else O.cultl
         if swap:
-            i.arg = [i.arg[1], i.arg[0]]
+            i.arg0, i.arg1 = i.arg1, i.arg0
         if neg:
             i.to = self._negate(i.to, fn)
         emiti(self._ctx, i)
         icmp = self._ctx.insb[self._ctx.curi]
-        icmp.arg[0] = self._fixarg(icmp.arg[0], k, icmp, 0, fn)
-        icmp.arg[1] = self._fixarg(icmp.arg[1], k, icmp, 1, fn)
+        icmp.arg0 = self._fixarg(icmp.arg0, k, icmp, 0, fn)
+        icmp.arg1 = self._fixarg(icmp.arg1, k, icmp, 1, fn)
 
     def _sel(self, i: Ins, fn: Fn) -> None:
         if OALLOC <= i.op <= OALLOC1:
             i0pos = self._ctx.curi - 1
-            salloc(self._ctx, i.to, i.arg[0], fn)
+            salloc(self._ctx, i.to, i.arg0, fn)
             i0 = self._ctx.insb[i0pos]
-            i0.arg[0] = self._fixarg(i0.arg[0], KL, i0, 0, fn)
+            i0.arg0 = self._fixarg(i0.arg0, KL, i0, 0, fn)
             return
 
         ok, ck, cc = is_cmp(i.op)
@@ -233,8 +235,8 @@ class _Rv64Isel:
         if i.op != O.nop:
             emiti(self._ctx, i)
             i0 = self._ctx.insb[self._ctx.curi]  # _fixarg() can change curi
-            i0.arg[0] = self._fixarg(i0.arg[0], argcls(i, 0), i0, 0, fn)
-            i0.arg[1] = self._fixarg(i0.arg[1], argcls(i, 1), i0, 1, fn)
+            i0.arg0 = self._fixarg(i0.arg0, argcls(i, 0), i0, 0, fn)
+            i0.arg1 = self._fixarg(i0.arg1, argcls(i, 1), i0, 1, fn)
 
     def _seljmp(self, b: Blk, fn: Fn) -> None:
         # TODO: replace cmp+jnz with beq/bne/blt[u]/bge[u]
@@ -250,16 +252,16 @@ class _Rv64Isel:
         while al <= O.alloc16:
             for i in b.ins:
                 if i.op == al:
-                    if rtype(i.arg[0]) != RCON:
+                    if rtype(i.arg0) != RCON:
                         break
-                    sz = fn.con[i.arg[0].val].bits
+                    sz = fn.con[ref_val(i.arg0)].bits
                     if sz < 0 or sz >= (1 << 31) - 1 - 15:
                         err(self._ctx, f'invalid alloc size {sz}')
                     sz = (sz + n - 1) & -n
                     sz //= 4
                     if sz > (1 << 31) - 1 - fn.slot:
                         die('alloc too large')
-                    fn.tmp[i.to.val].slot = fn.slot
+                    fn.tmp[ref_val(i.to)].slot = fn.slot
                     fn.slot += sz
                     nopify(i)
 

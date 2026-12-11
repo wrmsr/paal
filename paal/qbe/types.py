@@ -190,107 +190,79 @@ DZ = 6
 
 
 ##
-# Ref — the universal operand: a 3-bit kind + 29-bit payload.
+# Ref — the universal operand: a 3-bit kind + 29-bit payload packed into a u32 int.
+#
+# Layout: `(type << 29) | (val & 0x1FFFFFFF)`.
+# Because `RTMP == 0`, `R == 0`, `TMP(t) == t`, and `0 < r < TMP0` iff `r` is a physical register.
 
 
-@dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
-class Ref:
-    type: int = dc.field(default=0) | dc.unboxed_as('i32')
-    val: int = dc.field(default=0) | dc.unboxed_as('i32')
+Ref: ta.TypeAlias = int
 
 
-# Sentinels and constructors (qbe macros). SLOT/INT mask val into 29 bits (signed via rsval); the others always
-# receive small non-negative indices, so masking is unnecessary there.
-R = Ref(RTMP, 0)  # "no ref"
-UNDEF = Ref(RCON, 0)  # uninitialized data
-CON_Z = Ref(RCON, 1)  # the constant 0
+def make_ref(ty: int, val: int) -> Ref:
+    return (ty << 29) | (val & 0x1FFFFFFF)
 
 
-# A Ref is immutable. Fixed tables share the common operands without a process-wide cache that grows with the
-# inputs or needs shared mutations between compiling threads. Larger operands get fresh, equal Refs, freed with
-# their function.
-_NTMP_REFS = 1 << 11
-_NCON_REFS = 1 << 9
-_NSLOT_REFS = 1 << 8
-_NTYPE_REFS = 1 << 5
-_NCALL_REFS = 1 << 7
-_NMEM_REFS = 1 << 8
-_NINT_REFS = 1 << 7
+def ref_type(r: Ref) -> int:
+    return r >> 29
 
-_TMP_REFS = tuple(Ref(RTMP, i) for i in range(_NTMP_REFS))
-_CON_REFS = tuple(Ref(RCON, i) for i in range(_NCON_REFS))
-_SLOT_REFS = tuple(Ref(RSLOT, i) for i in range(_NSLOT_REFS))
-_TYPE_REFS = tuple(Ref(RTYPE, i) for i in range(_NTYPE_REFS))
-_CALL_REFS = tuple(Ref(RCALL, i) for i in range(_NCALL_REFS))
-_MEM_REFS = tuple(Ref(RMEM, i) for i in range(_NMEM_REFS))
-_INT_REFS = tuple(Ref(RINT, i) for i in range(_NINT_REFS))
+
+def ref_val(r: Ref) -> int:
+    return r & 0x1FFFFFFF
+
+
+# Sentinels and constructors (qbe macros).
+R: Ref = 0  # make_ref(RTMP, 0) — "no ref"
+UNDEF: Ref = 0x20000000  # make_ref(RCON, 0) — uninitialized data
+CON_Z: Ref = 0x20000001  # make_ref(RCON, 1) — the constant 0
 
 
 def TMP(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NTMP_REFS:
-        return _TMP_REFS[x]
-    return Ref(RTMP, x)
+    return x & 0x1FFFFFFF
 
 
 def CON(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NCON_REFS:
-        return _CON_REFS[x]
-    return Ref(RCON, x)
-
-
-def SLOT(x: int) -> Ref:  # noqa: N802
-    x &= 0x1FFFFFFF
-    if 0 <= x < _NSLOT_REFS:
-        return _SLOT_REFS[x]
-    return Ref(RSLOT, x)
-
-
-def TYPE(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NTYPE_REFS:
-        return _TYPE_REFS[x]
-    return Ref(RTYPE, x)
-
-
-def CALL(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NCALL_REFS:
-        return _CALL_REFS[x]
-    return Ref(RCALL, x)
-
-
-def MEM(x: int) -> Ref:  # noqa: N802
-    if 0 <= x < _NMEM_REFS:
-        return _MEM_REFS[x]
-    return Ref(RMEM, x)
+    return 0x20000000 | (x & 0x1FFFFFFF)
 
 
 def INT(x: int) -> Ref:  # noqa: N802
-    x &= 0x1FFFFFFF
-    if 0 <= x < _NINT_REFS:
-        return _INT_REFS[x]
-    return Ref(RINT, x)
+    return 0x40000000 | (x & 0x1FFFFFFF)
+
+
+def TYPE(x: int) -> Ref:  # noqa: N802
+    return 0x60000000 | (x & 0x1FFFFFFF)
+
+
+def SLOT(x: int) -> Ref:  # noqa: N802
+    return 0x80000000 | (x & 0x1FFFFFFF)
+
+
+def CALL(x: int) -> Ref:  # noqa: N802
+    return 0xA0000000 | (x & 0x1FFFFFFF)
+
+
+def MEM(x: int) -> Ref:  # noqa: N802
+    return 0xC0000000 | (x & 0x1FFFFFFF)
 
 
 def req(a: Ref, b: Ref) -> bool:
-    return a.type == b.type and a.val == b.val
+    return a == b
 
 
 def rtype(r: Ref) -> int:
-    if r.type == RTMP and r.val == 0:  # req(r, R), inlined: the most called function of a compile
+    if r == 0:  # req(r, R): the most called function of a compile
         return -1
-    return r.type
+    return r >> 29
 
 
 def rsval(r: Ref) -> int:
     """Sign-extend the 29-bit val (used for RSlot/RInt)."""
 
-    return (r.val ^ 0x10000000) - 0x10000000
+    return ((r & 0x1FFFFFFF) ^ 0x10000000) - 0x10000000
 
 
 def is_reg(r: Ref) -> bool:
-    return rtype(r) == RTMP and r.val < TMP0
+    return 0 < r < 64  # RTMP == 0, R == 0, TMP0 == 64
 
 
 ##
@@ -374,21 +346,18 @@ class _Words:
         return (self[i] for i in range(self._s.nt))
 
 
+@dc.dataclass(slots=True, eq=False)
+@dc.no_gc(True)
+@dc.arena(True)
+@dc.unboxed(True)
 class BSet:
-    __slots__ = (
-        'cap',
-        'r',
-        's',
-    )
+    cap: int = dc.field(default=0) | dc.unboxed_as('i32')  # the capacity in bits, a whole number of words
+    r: int = dc.field(default=0) | dc.unboxed_as(False)  # the members under NBIT, as bits (up to bit 63 on arm64)
+    s: SparseBitIntSet = dc.field(default_factory=SparseBitIntSet)  # members >= NBIT, stored shifted by -NBIT
 
-    def __init__(self, n: int = 0) -> None:
-        super().__init__()
-
-        self.r = 0  # the members under NBIT, as bits
-        self.s: SparseBitIntSet = SparseBitIntSet()  # members >= NBIT, stored shifted by -NBIT
-        self.cap = 0  # the capacity in bits, a whole number of words
-        if n:
-            self.init(n)
+    def __post_init__(self) -> None:
+        if self.cap:
+            self.cap = ((self.cap + NBIT - 1) // NBIT) * NBIT
 
     @property
     def nt(self) -> int:
@@ -512,15 +481,16 @@ class Op:
 class Ins:
     op: int = dc.field(default=0) | dc.unboxed_as('i32')
     cls: int = dc.field(default=0) | dc.unboxed_as('i32')
-    to: Ref = R
-    arg: list[Ref] = dc.field(default_factory=lambda: [R, R])
+    to: Ref = dc.field(default=R) | dc.unboxed_as('u32')
+    arg0: Ref = dc.field(default=R) | dc.unboxed_as('u32')
+    arg1: Ref = dc.field(default=R) | dc.unboxed_as('u32')
 
     # not in C: the per-block index stamped by fill_use, standing in for C pointer order between two Ins of one
     # block (ssacheck use-after-def, coalesce def order, gcm grouping)
     iid: int = dc.field(default=0) | dc.unboxed_as('i32')
 
     def copy(self) -> Ins:
-        return Ins(self.op, self.cls, self.to, [self.arg[0], self.arg[1]], self.iid)
+        return Ins(self.op, self.cls, self.to, self.arg0, self.arg1, self.iid)
 
     def set_from(self, o: Ins) -> None:
         """C struct assignment `*i = *o` — but iid stays, since it tracks this object's position."""
@@ -528,7 +498,8 @@ class Ins:
         self.op = o.op
         self.cls = o.cls
         self.to = o.to
-        self.arg = [o.arg[0], o.arg[1]]
+        self.arg0 = o.arg0
+        self.arg1 = o.arg1
 
 
 ##
@@ -540,7 +511,7 @@ class Ins:
 @dc.arena(True)
 @dc.unboxed(True)
 class Phi:
-    to: Ref = R
+    to: Ref = dc.field(default=R) | dc.unboxed_as('u32')
     cls: int = dc.field(default=0) | dc.unboxed_as('i32')
     visit: int = dc.field(default=0) | dc.unboxed_as('i32')
     arg: list[Ref] = dc.field(default_factory=list)
@@ -562,7 +533,7 @@ class Phi:
 @dc.unboxed(True)
 class Jmp:
     type: int = dc.field(default=0) | dc.unboxed_as('i32')
-    arg: Ref = R
+    arg: Ref = dc.field(default=R) | dc.unboxed_as('u32')
     bit: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
@@ -586,6 +557,7 @@ class Use:
 
 
 @dc.dataclass(frozen=True, slots=True)
+@dc.class_extra_options(cache_hash=True)
 @dc.no_gc(True)
 @dc.arena(True)
 @dc.unboxed(True)
@@ -631,8 +603,8 @@ class Num:
     n: int = dc.field(default=0) | dc.unboxed_as('i32')
     nl: int = dc.field(default=0) | dc.unboxed_as('i32')
     nr: int = dc.field(default=0) | dc.unboxed_as('i32')
-    l: Ref = R
-    r: Ref = R
+    l: Ref = dc.field(default=R) | dc.unboxed_as('u32')
+    r: Ref = dc.field(default=R) | dc.unboxed_as('u32')
 
 
 class NumTable:
@@ -731,8 +703,8 @@ class Tmp:
 @dc.unboxed(True)
 class Addr:
     offset: Con = dc.field(default_factory=Con)
-    base: Ref = R
-    index: Ref = R
+    base: Ref = dc.field(default=R) | dc.unboxed_as('u32')
+    index: Ref = dc.field(default=R) | dc.unboxed_as('u32')
     scale: int = dc.field(default=0) | dc.unboxed_as('i32')
 
 
@@ -796,13 +768,13 @@ class Fn:
 
         for b in self.blks:
             p = b.phi
-            while p is not None:
-                nxt = p.link
-                p.blk.clear()
-                p.arg.clear()
-                p.link = None
-                p = nxt
-            b.phi = None
+            if p is not None:
+                while p is not None:
+                    nxt = p.link
+                    p.blk.clear()
+                    p.link = None
+                    p = nxt
+                b.phi = None
             b.s1 = None
             b.s2 = None
             b.link = None
@@ -811,17 +783,11 @@ class Fn:
             b.dlink = None
             b.pred.clear()
             b.fron.clear()
-            b.ins.clear()
         for p in self.phis:
             p.blk.clear()
-            p.arg.clear()
             p.link = None
         for t in self.tmp:
             t.alias.slot = None
-            if t.use is not None:
-                t.use.clear()
-                t.use = None
-            t.def_ = None
         self.blks.clear()
         self.phis.clear()
         self.tmp.clear()

@@ -36,6 +36,7 @@ from ..types import Ref
 from ..types import is_reg
 from ..types import kbase
 from ..types import kwide
+from ..types import ref_val
 from ..types import req
 from ..types import rsval
 from ..types import rtype
@@ -235,19 +236,19 @@ class _Rv64Emitfn:
                     f.write(clschr[i.cls])
 
             elif c in ('=', '0'):
-                r = i.to if c == '=' else i.arg[0]
+                r = i.to if c == '=' else i.arg0
                 check(is_reg(r))
-                f.write(_RNAME[r.val])
+                f.write(_RNAME[ref_val(r)])
 
             elif c == '1':
-                r = i.arg[1]
+                r = i.arg1
                 rt = rtype(r)
                 if rt == RTMP:
                     check(is_reg(r))
-                    f.write(_RNAME[r.val])
+                    f.write(_RNAME[ref_val(r)])
 
                 elif rt == RCON:
-                    pcn = fn.con[r.val]
+                    pcn = fn.con[ref_val(r)]
                     check(pcn.type == CBITS)
                     check(-2048 <= pcn.bits < 2048)
                     f.write(str(pcn.bits))
@@ -259,13 +260,13 @@ class _Rv64Emitfn:
                 c = s[pc]
                 pc += 1
                 check(c in ('0', '1'))
-                r = i.arg[int(c)]
+                r = i.arg0 if c == '0' else i.arg1
                 rt = rtype(r)
                 if rt == RTMP:
-                    f.write(f'0({_RNAME[r.val]})')
+                    f.write(f'0({_RNAME[ref_val(r)]})')
 
                 elif rt == RCON:
-                    pcn = fn.con[r.val]
+                    pcn = fn.con[ref_val(r)]
                     check(pcn.type == CADDR)
                     self._emitaddr(pcn, f)
                     if is_store(i.op) or (is_load(i.op) and kbase(i.cls) == 1):
@@ -319,31 +320,37 @@ class _Rv64Emitfn:
             die('invalid constant')
 
     def _fixmem(self, i: Ins, n: int, fn: Fn, f: ta.TextIO) -> None:
-        r = i.arg[n]
+        r = i.arg0 if n == 0 else i.arg1
         if rtype(r) == RCON:
-            c = fn.con[r.val]
+            c = fn.con[ref_val(r)]
             if c.type == CADDR and c.sym.type != SGLO:
                 self._loadcon(c, T6, KL, f)
-                i.arg[n] = TMP(T6)
+                if n == 0:
+                    i.arg0 = TMP(T6)
+                else:
+                    i.arg1 = TMP(T6)
 
         if rtype(r) == RSLOT:
             s = self._slot(r, fn)
             if s < -2048 or s > 2047:
                 f.write(f'\tli t6, {s}\n')
                 f.write('\tadd t6, fp, t6\n')
-                i.arg[n] = TMP(T6)
+                if n == 0:
+                    i.arg0 = TMP(T6)
+                else:
+                    i.arg1 = TMP(T6)
 
     def _emitins(self, i: Ins, fn: Fn, f: ta.TextIO) -> None:
         if i.op == O.copy:
-            if req(i.to, i.arg[0]):
+            if req(i.to, i.arg0):
                 return
 
             if rtype(i.to) == RSLOT:
-                rt0 = rtype(i.arg[0])
+                rt0 = rtype(i.arg0)
                 if rt0 in (RSLOT, RCON):
                     die('unimplemented')
-                check(is_reg(i.arg[0]))
-                i.arg[1] = i.to
+                check(is_reg(i.arg0))
+                i.arg1 = i.to
                 i.to = R
                 if i.cls == KW:
                     i.op = O.storew
@@ -362,9 +369,9 @@ class _Rv64Emitfn:
                 return
 
             check(is_reg(i.to))
-            rt0 = rtype(i.arg[0])
+            rt0 = rtype(i.arg0)
             if rt0 == RCON:
-                self._loadcon(fn.con[i.arg[0].val], i.to.val, i.cls, f)
+                self._loadcon(fn.con[ref_val(i.arg0)], ref_val(i.to), i.cls, f)
                 return
 
             if rt0 == RSLOT:
@@ -373,7 +380,7 @@ class _Rv64Emitfn:
                 self._emitins_table(i, fn, f)
                 return
 
-            check(is_reg(i.arg[0]))
+            check(is_reg(i.arg0))
             self._emitins_table(i, fn, f)
             return
 
@@ -381,9 +388,9 @@ class _Rv64Emitfn:
             return
 
         if i.op == O.addr:
-            check(rtype(i.arg[0]) == RSLOT)
-            rn = _RNAME[i.to.val]
-            s = self._slot(i.arg[0], fn)
+            check(rtype(i.arg0) == RSLOT)
+            rn = _RNAME[ref_val(i.to)]
+            s = self._slot(i.arg0, fn)
             if -s < 2048:
                 f.write(f'\tadd {rn}, fp, {s}\n')
             else:
@@ -392,9 +399,9 @@ class _Rv64Emitfn:
             return
 
         if i.op == O.call:
-            rt = rtype(i.arg[0])
+            rt = rtype(i.arg0)
             if rt == RCON:
-                con = fn.con[i.arg[0].val]
+                con = fn.con[ref_val(i.arg0)]
                 if con.type != CADDR or (con.sym.type & STHR) or con.bits:
                     die('invalid call argument')
                 f.write(f'\tcall {str_(self._ctx, con.sym.id)}\n')
@@ -414,7 +421,7 @@ class _Rv64Emitfn:
             return
 
         if i.op == O.dbgloc:
-            emitdbgloc(self._ctx, i.arg[0].val, i.arg[1].val, f)
+            emitdbgloc(self._ctx, ref_val(i.arg0), ref_val(i.arg1), f)
             return
 
         if is_load(i.op):
@@ -536,14 +543,14 @@ class _Rv64Emitfn:
                     neg = 1
 
                 if rtype(b.jmp.arg) == RSLOT:
-                    ii = Ins(0, 0, R, [b.jmp.arg, R])
+                    ii = Ins(0, 0, R, b.jmp.arg, R)
                     self._emitf('lw t6, %M0', ii, fn, f)
                     b.jmp.arg = TMP(T6)
 
                 check(is_reg(b.jmp.arg))
                 f.write(
                     f'\tb{"ne" if neg else "eq"}z '
-                    f'{_RNAME[b.jmp.arg.val]}, .L{self._ctx[self._id0] + self._bid(b.s2)}\n',
+                    f'{_RNAME[ref_val(b.jmp.arg)]}, .L{self._ctx[self._id0] + self._bid(b.s2)}\n',
                 )
                 if b.s1 is not b.link:
                     f.write(f'\tj .L{self._ctx[self._id0] + self._bid(b.s1)}\n')

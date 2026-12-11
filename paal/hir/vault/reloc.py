@@ -1398,13 +1398,19 @@ def _analyze_graph(
                     if extracted is None or extracted[0] != op.target.meth or extracted[1] != op.target.flags:
                         raise UncacheableError('call_c_target_extract_mismatch')
                     add_val(CTargetCheck(cal_ref, op.target.flags, is_method, op.target.cls_addr != 0))
-                    addr_map.setdefault(op.target.meth, CTargetSlot(cal_ref, is_method, 'meth'))
+                    if op.target.meth:
+                        addr_map.setdefault(op.target.meth, CTargetSlot(cal_ref, is_method, 'meth'))
                     if op.target.self_addr:
                         addr_map.setdefault(op.target.self_addr, CTargetSlot(cal_ref, is_method, 'self'))
                     if op.target.cls_addr:
                         addr_map.setdefault(op.target.cls_addr, CTargetSlot(cal_ref, is_method, 'cls'))
                     if op.bound_ml:
                         addr_map.setdefault(op.bound_ml, CTargetSlot(cal_ref, True, 'ml'))
+                    for _, g_types in op.arg_guards:
+                        for g_cls in g_types:
+                            if id(g_cls) not in addr_map:
+                                g_ref = register_obj(g_cls)
+                                add_pin(g_ref)
 
             elif isinstance(op, (CallRecord, VirtualRecord)):
                 ctor = op.ctor

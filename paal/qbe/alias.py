@@ -37,6 +37,8 @@ from .types import Fn
 from .types import Ins
 from .types import Ref
 from .types import astack
+from .types import ref_type
+from .types import ref_val
 from .types import rsval
 from .types import rtype
 from .types import symeq
@@ -46,15 +48,15 @@ from .types import symeq
 
 
 def getalias(a: Alias, r: Ref, fn: Fn) -> None:
-    t = r.type
-    if t == RTMP and r.val != 0:
-        a.set_from(fn.tmp[r.val].alias)
+    t = ref_type(r)
+    if t == RTMP and ref_val(r) != 0:
+        a.set_from(fn.tmp[ref_val(r)].alias)
         if a.type & 1:  # astack
             a.type = nn(a.slot).type
         check(a.type != ABOT)
 
     elif t == RCON:
-        c = fn.con[r.val]
+        c = fn.con[ref_val(r)]
         if c.type == CADDR:
             a.type = ASYM
             a.sym = c.sym
@@ -72,10 +74,10 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
     """qbe alias(): returns (NO_ALIAS/MAY_ALIAS/MUST_ALIAS, delta)."""
 
     # (getalias of p and of q, without the two Alias it fills: only a type, a base, an offset and a symbol are read)
-    t = p.type
+    t = ref_type(p)
     symp = symq = None
-    if t == RTMP and p.val != 0:
-        a = fn.tmp[p.val].alias
+    if t == RTMP and ref_val(p) != 0:
+        a = fn.tmp[ref_val(p)].alias
         tp = a.type
         if tp & 1:  # astack
             tp = nn(a.slot).type
@@ -86,7 +88,7 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
             symp = a.sym
 
     elif t == RCON:
-        c = fn.con[p.val]
+        c = fn.con[ref_val(p)]
         if c.type == CADDR:
             tp = ASYM
             symp = c.sym
@@ -99,9 +101,9 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
     else:
         die('unreachable')
 
-    t = q.type
-    if t == RTMP and q.val != 0:
-        a = fn.tmp[q.val].alias
+    t = ref_type(q)
+    if t == RTMP and ref_val(q) != 0:
+        a = fn.tmp[ref_val(q)].alias
         tq = a.type
         if tq & 1:  # astack
             tq = nn(a.slot).type
@@ -112,7 +114,7 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
             symq = a.sym
 
     elif t == RCON:
-        c = fn.con[q.val]
+        c = fn.con[ref_val(q)]
         if c.type == CADDR:
             tq = ASYM
             symq = c.sym
@@ -163,21 +165,21 @@ def alias(p: Ref, op: int, sp: int, q: Ref, sq: int, fn: Fn) -> tuple[int, int]:
 def escapes(r: Ref, fn: Fn) -> bool:
     if rtype(r) != RTMP:
         return True
-    a = fn.tmp[r.val].alias
+    a = fn.tmp[ref_val(r)].alias
     return not astack(a.type) or nn(a.slot).type == AESC
 
 
 def _esc(r: Ref, fn: Fn) -> None:
     check(rtype(r) <= RTYPE)
     if rtype(r) == RTMP:
-        a = fn.tmp[r.val].alias
+        a = fn.tmp[ref_val(r)].alias
         if astack(a.type):
             nn(a.slot).type = AESC
 
 
 def _store(r: Ref, sz: int, fn: Fn) -> None:
     if rtype(r) == RTMP:
-        a = fn.tmp[r.val].alias
+        a = fn.tmp[ref_val(r)].alias
         if a.slot is not None:
             check(astack(a.type))
             off = a.offset
@@ -196,8 +198,8 @@ def _noresult(i: Ins, fn: Fn) -> None:
         nn(None)
     a0 = Alias()
     a1 = Alias()
-    getalias(a0, i.arg[0], fn)
-    getalias(a1, i.arg[1], fn)
+    getalias(a0, i.arg0, fn)
+    getalias(a1, i.arg1, fn)
     if ACON in (a0.type, a1.type):
         nn(None)
 
@@ -229,13 +231,13 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
         p = b.phi
         while p is not None:
             to = p.to
-            if to.type != RTMP or to.val == 0:
+            if ref_type(to) != RTMP or ref_val(to) == 0:
                 check(False)
-            pa = tmp[to.val].alias
+            pa = tmp[ref_val(to)].alias
             if pa.type != ABOT:
                 check(False)
             pa.type = AUNK
-            pa.base = to.val
+            pa.base = ref_val(to)
             pa.offset = 0
             pa.slot = None
             p = p.link
@@ -247,11 +249,12 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
             i = ins[idx]
             op = i.op
             to = i.to
-            arg = i.arg
-            if to.type != RTMP or to.val != 0:
-                if to.type != RTMP:
+            a0 = i.arg0
+            a1 = i.arg1
+            if ref_type(to) != RTMP or ref_val(to) != 0:
+                if ref_type(to) != RTMP:
                     check(False)
-                a = tmp[to.val].alias
+                a = tmp[ref_val(to)].alias
                 if a.type != ABOT:
                     check(False)
 
@@ -259,9 +262,8 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                     a.type = ALOC
                     a.slot = a
                     a.loc_sz = -1
-                    r = arg[0]
-                    if r.type == RCON:
-                        c = con[r.val]
+                    if ref_type(a0) == RCON:
+                        c = con[ref_val(a0)]
                         x = c.bits
                         if c.type == CBITS and 0 <= x <= NBIT:
                             a.loc_sz = x
@@ -269,18 +271,17 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                     a.type = AUNK
                     a.slot = None
 
-                a.base = to.val
+                a.base = ref_val(to)
                 a.offset = 0
                 if op == _OCOPY:
-                    getalias(a, arg[0], fn)
+                    getalias(a, a0, fn)
 
                 elif op == _OADD:
                     # getalias of each operand, then `a = the other one, offset by this one` if one is a constant -
                     # without the two Alias qbe fills on the way: (type, offset, and the Alias or Con it is read from)
-                    r = arg[0]
                     s0 = c0 = None
-                    if r.type == RTMP and r.val != 0:
-                        s0 = tmp[r.val].alias
+                    if ref_type(a0) == RTMP and ref_val(a0) != 0:
+                        s0 = tmp[ref_val(a0)].alias
                         t0 = s0.type
                         if t0 & 1:  # astack
                             t0 = nn(s0.slot).type
@@ -288,18 +289,17 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             check(False)
                         off0 = s0.offset
 
-                    elif r.type == RCON:
-                        c0 = con[r.val]
+                    elif ref_type(a0) == RCON:
+                        c0 = con[ref_val(a0)]
                         t0 = ASYM if c0.type == CADDR else ACON
                         off0 = c0.bits
 
                     else:
                         die('unreachable')
 
-                    r = arg[1]
                     s1 = c1 = None
-                    if r.type == RTMP and r.val != 0:
-                        s1 = tmp[r.val].alias
+                    if ref_type(a1) == RTMP and ref_val(a1) != 0:
+                        s1 = tmp[ref_val(a1)].alias
                         t1 = s1.type
                         if t1 & 1:  # astack
                             t1 = nn(s1.slot).type
@@ -307,8 +307,8 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
                             check(False)
                         off1 = s1.offset
 
-                    elif r.type == RCON:
-                        c1 = con[r.val]
+                    elif ref_type(a1) == RCON:
+                        c1 = con[ref_val(a1)]
                         t1 = ASYM if c1.type == CADDR else ACON
                         off1 = c1.bits
 
@@ -358,35 +358,33 @@ def fill_alias(fn: Fn) -> None:  # noqa: C901
             if esc:
                 # (_esc of each, in place: most instructions get here)
                 if _ESC0[op]:
-                    r = arg[0]
-                    if r.type == RTMP:
-                        ra = tmp[r.val].alias
-                        if ra.type & 1 and r.val != 0:  # astack
+                    if ref_type(a0) == RTMP:
+                        ra = tmp[ref_val(a0)].alias
+                        if ra.type & 1 and ref_val(a0) != 0:  # astack
                             nn(ra.slot).type = AESC
 
-                    elif r.type > RTYPE:
+                    elif ref_type(a0) > RTYPE:
                         check(False)
 
                 if _ESC1[op]:
-                    r = arg[1]
-                    if r.type == RTMP:
-                        ra = tmp[r.val].alias
-                        if ra.type & 1 and r.val != 0:  # astack
+                    if ref_type(a1) == RTMP:
+                        ra = tmp[ref_val(a1)].alias
+                        if ra.type & 1 and ref_val(a1) != 0:  # astack
                             nn(ra.slot).type = AESC
 
-                    elif r.type > RTYPE:
+                    elif ref_type(a1) > RTYPE:
                         check(False)
 
             if op == _OBLIT0:
                 idx += 1
                 i1 = ins[idx]
                 check(i1.op == O.blit1)
-                check(rtype(i1.arg[0]) == RINT)
-                sz = abs(rsval(i1.arg[0]))
-                _store(arg[1], sz, fn)
+                check(rtype(i1.arg0) == RINT)
+                sz = abs(rsval(i1.arg0))
+                _store(a1, sz, fn)
 
             elif STORESZ[op]:
-                _store(arg[1], STORESZ[op], fn)
+                _store(a1, STORESZ[op], fn)
 
             idx += 1
 

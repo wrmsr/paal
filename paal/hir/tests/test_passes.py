@@ -1045,10 +1045,10 @@ def whichmodule_like(flag, items):
     with hir_session(direct_entries=True):
         drive(sl_f, [lambda: (5, fake_logger_ir(False), 'hi')])
         g_sl = graph_of(sl_f)
-        # All 4 logger.debug() calls hoisted to 1 DictItem + 2 BoolOf in preheader, 0 CheckBreaker in loop.
+        # All 4 logger.debug() calls hoisted to 1 DictItem + 2 BoolOf in preheader, 0 CheckBreaker anywhere.
         assert g_sl.count('DictItem') == 1, g_sl
         assert g_sl.count('BoolOf') == 2, g_sl
-        assert g_sl.count('CheckBreaker') == 1, g_sl  # only `range(n)` before the loop, 0 inside the loop
+        assert g_sl.count('CheckBreaker') == 0, g_sl
 
         # Dynamically flipping enabled & disabled must still produce exact results.
         lg_on = fake_logger_ir(True)

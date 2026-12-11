@@ -32,6 +32,7 @@ from .types import R
 from .types import Ref
 from .types import bits_to_f32
 from .types import bits_to_f64
+from .types import ref_val
 from .types import req
 from .types import rsval
 from .types import rtype
@@ -69,29 +70,29 @@ def print_con(ctx: Context, c: Con, f: ta.TextIO) -> None:
 def print_ref(ctx: Context, r: Ref, fn: Fn, f: ta.TextIO) -> None:
     t = rtype(r)
     if t == RTMP:
-        if r.val < TMP0:
-            f.write(f'R{r.val}')
+        if ref_val(r) < TMP0:
+            f.write(f'R{ref_val(r)}')
         else:
-            f.write(f'%{fn.tmp[r.val].name}')
+            f.write(f'%{fn.tmp[ref_val(r)].name}')
 
     elif t == RCON:
         if req(r, UNDEF):
             f.write('UNDEF')
         else:
-            print_con(ctx, fn.con[r.val], f)
+            print_con(ctx, fn.con[ref_val(r)], f)
 
     elif t == RSLOT:
         f.write(f'S{rsval(r)}')
 
     elif t == RCALL:
-        f.write(f'{r.val:04x}')
+        f.write(f'{ref_val(r):04x}')
 
     elif t == RTYPE:
-        f.write(f':{ctx.typ[r.val].name}')
+        f.write(f':{ctx.typ[ref_val(r)].name}')
 
     elif t == RMEM:
         first = True
-        m = fn.mem[r.val]
+        m = fn.mem[ref_val(r)]
         f.write('[')
         if m.offset.type != CUNDEF:
             print_con(ctx, m.offset, f)
@@ -166,13 +167,13 @@ def print_fn(ctx: Context, fn: Fn, f: ta.TextIO) -> None:
             if req(i.to, R) and i.op in _CLS_SUFFIX_OPS:
                 f.write(_KTOC[i.cls])
 
-            if not req(i.arg[0], R):
+            if not req(i.arg0, R):
                 f.write(' ')
-                print_ref(ctx, i.arg[0], fn, f)
+                print_ref(ctx, i.arg0, fn, f)
 
-            if not req(i.arg[1], R):
+            if not req(i.arg1, R):
                 f.write(', ')
-                print_ref(ctx, i.arg[1], fn, f)
+                print_ref(ctx, i.arg1, fn, f)
 
             f.write('\n')
 

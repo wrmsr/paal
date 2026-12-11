@@ -9,6 +9,7 @@ from .. import parse
 from .. import ssa
 from ..amd64.targ import t_amd64_sysv
 from ..types import TMP
+from ..types import ref_val
 from ..util import Context
 from ..util import set_target
 
@@ -50,7 +51,7 @@ function w $f(l %base, {ty} %x, {ty} %y) {{
 
 def test_the_branch_compare_moves_after_address_arithmetic(function):
     ctx, fn = function()
-    comparison = fn.tmp[fn.start.jmp.arg.val].def_
+    comparison = fn.tmp[ref_val(fn.start.jmp.arg)].def_
     assert ifopt.place_compares(fn) == 1
     assert fn.start.ins[-1] is comparison
     assert [i.iid for i in fn.start.ins] == list(range(len(fn.start.ins)))
@@ -75,8 +76,8 @@ def test_floating_comparisons_keep_their_position(function):
 
 def test_physical_register_operands_keep_their_position(function):
     _, fn = function()
-    comparison = fn.tmp[fn.start.jmp.arg.val].def_
-    comparison.arg[0] = TMP(1)
+    comparison = fn.tmp[ref_val(fn.start.jmp.arg)].def_
+    comparison.arg0 = TMP(1)
     before = list(fn.start.ins)
     assert ifopt.place_compares(fn) == 0
     assert fn.start.ins == before

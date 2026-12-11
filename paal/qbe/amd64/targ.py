@@ -42,8 +42,11 @@ def amd64_op() -> tuple[Amd64Op, ...]:
     return (Amd64Op(0, 0, 0), *(Amd64Op(x[0], x[1], x[2]) for _, _, _, x, _ in ALL_OPS))
 
 
+_AMD64_NMEM: tuple[int, ...] = (0, *(x[0] for _, _, _, x, _ in ALL_OPS))
+
+
 def _amd64_memargs(op: int) -> int:
-    return amd64_op()[op].nmem
+    return _AMD64_NMEM[op]
 
 
 def _amd64_common() -> dict:

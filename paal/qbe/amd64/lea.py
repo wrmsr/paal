@@ -31,6 +31,8 @@ from ..types import R
 from ..types import Ref
 from ..types import is_reg
 from ..types import kbase
+from ..types import ref_type
+from ..types import ref_val
 from .types import RSP
 
 
@@ -80,11 +82,11 @@ def lea_adds(fn: Fn) -> int:
                 read = True
 
             elif op == xcmp:
-                if kbase(i.cls) == 0 and is_reg(i.arg[1]) and i.arg[0].type == RCON:
-                    c = con[i.arg[0].val]
+                if kbase(i.cls) == 0 and is_reg(i.arg1) and ref_type(i.arg0) == RCON:
+                    c = con[ref_val(i.arg0)]
                     if c.type == CBITS and c.bits == 0:
                         i.op = O.xtest
-                        i.arg = [i.arg[1], i.arg[1]]
+                        i.arg0, i.arg1 = i.arg1, i.arg1
                         n += 1
 
                 read = False
@@ -93,10 +95,10 @@ def lea_adds(fn: Fn) -> int:
                 # `andq $imm, %reg` with 0 <= imm <= 0x7fffffff is bit- and flag-identical to `andl $imm, %reg32`
                 # (zero-extends upper 32 bits, drops REX.W on both `mov` and `and`).
                 if i.cls == KL and is_reg(i.to):
-                    a0, a1 = i.arg
-                    rc = a1 if a1.type == RCON else (a0 if a0.type == RCON else R)
-                    if rc.type == RCON:
-                        c = con[rc.val]
+                    a0, a1 = i.arg0, i.arg1
+                    rc = a1 if ref_type(a1) == RCON else (a0 if ref_type(a0) == RCON else R)
+                    if ref_type(rc) == RCON:
+                        c = con[ref_val(rc)]
                         if c.type == CBITS and 0 <= c.bits <= 0x7FFFFFFF:
                             i.cls = KW
                             n += 1
@@ -105,24 +107,30 @@ def lea_adds(fn: Fn) -> int:
 
             elif op == mul:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
-                    a0, a1 = i.arg
-                    if a0.type == RCON:
+                    a0, a1 = i.arg0, i.arg1
+                    if ref_type(a0) == RCON:
                         a0, a1 = a1, a0
-                    if a0.type == RTMP and is_reg(a0) and a0.val != RSP and a1.type == RCON:
-                        c = con[a1.val]
+                    if ref_type(a0) == RTMP and is_reg(a0) and ref_val(a0) != RSP and ref_type(a1) == RCON:
+                        c = con[ref_val(a1)]
                         if c.type == CBITS and c.bits in (3, 5, 9):
                             mem.append(arena.alloc(Addr, arena.alloc(Con), a0, a0, c.bits - 1))
                             i.op = O.addr
-                            i.arg = [MEM(len(mem) - 1), R]
+                            i.arg0, i.arg1 = MEM(len(mem) - 1), R
                             n += 1
 
                 read = False
 
             elif op == shl:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
-                    a0, a1 = i.arg
-                    if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a0.val != RSP and a1.type == RCON:
-                        c = con[a1.val]
+                    a0, a1 = i.arg0, i.arg1
+                    if (
+                            ref_type(a0) == RTMP
+                            and is_reg(a0)
+                            and ref_val(a0) != ref_val(i.to)
+                            and ref_val(a0) != RSP
+                            and ref_type(a1) == RCON
+                    ):
+                        c = con[ref_val(a1)]
                         if c.type == CBITS and c.bits in (1, 2, 3):
                             shl_addr = (
                                 arena.alloc(Addr, arena.alloc(Con), a0, a0, 1)
@@ -131,44 +139,44 @@ def lea_adds(fn: Fn) -> int:
                             )
                             mem.append(shl_addr)
                             i.op = O.addr
-                            i.arg = [MEM(len(mem) - 1), R]
+                            i.arg0, i.arg1 = MEM(len(mem) - 1), R
                             n += 1
 
                 read = False
 
             elif op == add:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
-                    a0, a1 = i.arg
-                    to = i.to.val
+                    a0, a1 = i.arg0, i.arg1
+                    to = ref_val(i.to)
                     addr = _sum(a0, a1, to, con, arena)
                     if addr is not None:
                         mem.append(addr)
                         i.op = O.addr
-                        i.arg = [MEM(len(mem) - 1), R]
+                        i.arg0, i.arg1 = MEM(len(mem) - 1), R
                         n += 1
 
                 read = False
 
             elif op == sub:
                 if not read and kbase(i.cls) == 0 and is_reg(i.to):
-                    a0, a1 = i.arg
-                    if a0.type == RTMP and is_reg(a0) and a0.val != i.to.val and a1.type == RCON:
-                        c = con[a1.val]
+                    a0, a1 = i.arg0, i.arg1
+                    if ref_type(a0) == RTMP and is_reg(a0) and ref_val(a0) != ref_val(i.to) and ref_type(a1) == RCON:
+                        c = con[ref_val(a1)]
                         if c.type == CBITS and -(1 << 31) < c.bits <= (1 << 31) - 1:
                             mem.append(arena.alloc(Addr, arena.alloc(Con, type=CBITS, bits=-c.bits), a0, R, 1))
                             i.op = O.addr
-                            i.arg = [MEM(len(mem) - 1), R]
+                            i.arg0, i.arg1 = MEM(len(mem) - 1), R
                             n += 1
 
                 read = False
 
             elif op == copy:
-                if not read and kbase(i.cls) == 0 and is_reg(i.to) and i.arg[0].type == RCON:
-                    c = con[i.arg[0].val]
+                if not read and kbase(i.cls) == 0 and is_reg(i.to) and ref_type(i.arg0) == RCON:
+                    c = con[ref_val(i.arg0)]
                     if c.type == CBITS and c.bits == 0:
                         i.op = O.xor
                         i.cls = KW
-                        i.arg = [i.to, i.to]
+                        i.arg0, i.arg1 = i.to, i.to
                         n += 1
                         read = False
 
@@ -182,17 +190,17 @@ def lea_adds(fn: Fn) -> int:
 
 def _sum(a0: Ref, a1: Ref, to: int, con: list[Con], arena: Arena) -> Addr | None:
     # base + displacement, or base + index: both operands' registers other than the result's
-    if a0.type == RCON:
+    if ref_type(a0) == RCON:
         a0, a1 = a1, a0
-    if not (a0.type == RTMP and is_reg(a0)) or a0.val == to:
+    if not (ref_type(a0) == RTMP and is_reg(a0)) or ref_val(a0) == to:
         return None
 
-    if a1.type == RCON:
-        c = con[a1.val]
+    if ref_type(a1) == RCON:
+        c = con[ref_val(a1)]
         if c.type != CBITS or not -(1 << 31) <= c.bits < (1 << 31):
             return None
         return arena.alloc(Addr, arena.alloc(Con, type=CBITS, bits=c.bits), a0, R, 1)
 
-    if a1.type == RTMP and is_reg(a1) and a1.val != to:
+    if ref_type(a1) == RTMP and is_reg(a1) and ref_val(a1) != to:
         return arena.alloc(Addr, arena.alloc(Con), a0, a1, 1)
     return None

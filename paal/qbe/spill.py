@@ -5,6 +5,7 @@ Walks blocks in reverse rpo keeping the set of temps that must be in registers, 
 ones to packed 4/8-byte stack slots when pressure exceeds the target's register counts, inserting reloads/stores.
 Replaces in/out liveness with "in registers at block borders" sets.
 """
+import array
 import sys
 
 from ..utils.collections import BitIntSet
@@ -34,6 +35,8 @@ from .types import Tmp
 from .types import is_reg
 from .types import kbase
 from .types import kwide
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rsval
 from .types import rtype
@@ -60,12 +63,12 @@ def _aggreg(hd: Blk, b: Blk) -> None:
 
 def _tmpuse(r: Ref, use: int, loop: int, fn: Fn) -> None:
     if rtype(r) == RMEM:
-        m = fn.mem[r.val]
+        m = fn.mem[ref_val(r)]
         _tmpuse(m.base, 1, loop, fn)
         _tmpuse(m.index, 1, loop, fn)
 
-    elif rtype(r) == RTMP and r.val >= TMP0:
-        t = fn.tmp[r.val]
+    elif rtype(r) == RTMP and ref_val(r) >= TMP0:
+        t = fn.tmp[ref_val(r)]
         t.nuse += use
         t.ndef += not use
         c = t.cost + loop
@@ -101,7 +104,7 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
     while b is not None:
         p = b.phi
         while p is not None:
-            t = tmp[p.to.val]
+            t = tmp[ref_val(p.to)]
             _tmpuse(p.to, 0, 0, fn)
             for a in range(p.narg):
                 pb = p.blk[a]
@@ -109,13 +112,13 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
                 c = t.cost + n
                 t.cost = 0x7FFFFFFF if c > 0x7FFFFFFF else c
                 pa = p.arg[a]
-                if pa.type == RTMP and pa.val >= TMP0:
-                    tu = tmp[pa.val]
+                if ref_type(pa) == RTMP and ref_val(pa) >= TMP0:
+                    tu = tmp[ref_val(pa)]
                     tu.nuse += 1
                     tc = tu.cost + n
                     tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-                elif pa.type == RMEM:
+                elif ref_type(pa) == RMEM:
                     _tmpuse(pa, 1, n, fn)
 
             p = p.link
@@ -123,53 +126,85 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
         n = 1 if b.name.endswith('.cold') else min(b.loop * 16, 0x10000000)
         for i in b.ins:
             to = i.to
-            if to.type == RTMP and to.val >= TMP0:
-                tu = tmp[to.val]
+            if ref_type(to) == RTMP and ref_val(to) >= TMP0:
+                tu = tmp[ref_val(to)]
                 tu.ndef += 1
                 tc = tu.cost + n
                 tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-            elif to.type == RMEM:
+            elif ref_type(to) == RMEM:
                 _tmpuse(to, 0, n, fn)
 
-            for r in i.arg:
-                rt = r.type
-                if rt == RTMP:
-                    if r.val >= TMP0:
-                        tu = tmp[r.val]
-                        tu.nuse += 1
-                        tc = tu.cost + n
-                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+            r = i.arg0
+            rt = ref_type(r)
+            if rt == RTMP:
+                rv = ref_val(r)
+                if rv >= TMP0:
+                    tu = tmp[rv]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-                elif rt == RMEM:
-                    m = mem[r.val]
-                    mb, mi = m.base, m.index
-                    if mb.type == RTMP and mb.val >= TMP0:
-                        tu = tmp[mb.val]
-                        tu.nuse += 1
-                        tc = tu.cost + n
-                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+            elif rt == RMEM:
+                m = mem[ref_val(r)]
+                mb, mi = m.base, m.index
+                if ref_type(mb) == RTMP and ref_val(mb) >= TMP0:
+                    tu = tmp[ref_val(mb)]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-                    elif mb.type == RMEM:
-                        _tmpuse(mb, 1, n, fn)
+                elif ref_type(mb) == RMEM:
+                    _tmpuse(mb, 1, n, fn)
 
-                    if mi.type == RTMP and mi.val >= TMP0:
-                        tu = tmp[mi.val]
-                        tu.nuse += 1
-                        tc = tu.cost + n
-                        tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+                if ref_type(mi) == RTMP and ref_val(mi) >= TMP0:
+                    tu = tmp[ref_val(mi)]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-                    elif mi.type == RMEM:
-                        _tmpuse(mi, 1, n, fn)
+                elif ref_type(mi) == RMEM:
+                    _tmpuse(mi, 1, n, fn)
+
+            r = i.arg1
+            rt = ref_type(r)
+            if rt == RTMP:
+                rv = ref_val(r)
+                if rv >= TMP0:
+                    tu = tmp[rv]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
+            elif rt == RMEM:
+                m = mem[ref_val(r)]
+                mb, mi = m.base, m.index
+                if ref_type(mb) == RTMP and ref_val(mb) >= TMP0:
+                    tu = tmp[ref_val(mb)]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
+                elif ref_type(mb) == RMEM:
+                    _tmpuse(mb, 1, n, fn)
+
+                if ref_type(mi) == RTMP and ref_val(mi) >= TMP0:
+                    tu = tmp[ref_val(mi)]
+                    tu.nuse += 1
+                    tc = tu.cost + n
+                    tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
+
+                elif ref_type(mi) == RMEM:
+                    _tmpuse(mi, 1, n, fn)
 
         ja = b.jmp.arg
-        if ja.type == RTMP and ja.val >= TMP0:
-            tu = tmp[ja.val]
+        if ref_type(ja) == RTMP and ref_val(ja) >= TMP0:
+            tu = tmp[ref_val(ja)]
             tu.nuse += 1
             tc = tu.cost + n
             tu.cost = 0x7FFFFFFF if tc > 0x7FFFFFFF else tc
 
-        elif ja.type == RMEM:
+        elif ref_type(ja) == RMEM:
             _tmpuse(ja, 1, n, fn)
 
         b = b.link
@@ -203,7 +238,16 @@ class _Spill:
         self._told: dict[int, BitIntSet] = {}  # _sethint: per register set, temporaries hinted with it (-TMP0)
         self._slotted: BitIntSet = BitIntSet()  # the temporaries that have a slot, shifted by -TMP0
         self._nt_virt: int = 0
-        self._next_use: dict[int, int] = {}  # nearest following use in this block, by original instruction index
+        self._next_use: dict[int, int] = {}  # fallback dict for unit tests invoking `_limit` directly
+        self._nu_pos: array.array = array.array('i')
+        self._nu_stamp: array.array = array.array('i')
+        self._nu_cur: int = 0
+        self._b2: BSet = BSet()
+        self._u_pm: BSet = BSet()
+        rsave_mask = 0
+        for rs in ctx.T.rsave:
+            rsave_mask |= 1 << rs
+        self._rsave_mask: int = rsave_mask
         self._call_position: int = -1  # only call-boundary limits use the local tie breaker
 
     def _slot(self, t: int) -> Ref:
@@ -252,17 +296,38 @@ class _Spill:
                     # call. Look only within 32 instructions of this block; no graph searches or extra live ranges.
                     # Physical registers must win even if a virtual's uint cost happens to saturate at UINT_MAX.
                     end = self._call_position + 33
-                    next_use = self._next_use
-                    if end < 1048576:
-                        tarr.sort(
-                            key=lambda t: (
-                                ((1 if t >= TMP0 else 0) << 52)
-                                | ((0xFFFFFFFF - tmp[t].cost) << 20)
-                                | min(next_use.get(t, end), end)
-                            ),
-                        )
+                    nu_cur = self._nu_cur
+                    if nu_cur > 0:
+                        nu_pos = self._nu_pos
+                        nu_stamp = self._nu_stamp
+                        if end < 1048576:
+                            tarr.sort(
+                                key=lambda t: (
+                                    ((1 if t >= TMP0 else 0) << 52)
+                                    | ((0xFFFFFFFF - tmp[t].cost) << 20)
+                                    | (nu_pos[t] if nu_stamp[t] == nu_cur and nu_pos[t] < end else end)
+                                ),
+                            )
+                        else:
+                            tarr.sort(
+                                key=lambda t: (
+                                    t >= TMP0,
+                                    -tmp[t].cost,
+                                    nu_pos[t] if nu_stamp[t] == nu_cur and nu_pos[t] < end else end,
+                                ),
+                            )
                     else:
-                        tarr.sort(key=lambda t: (t >= TMP0, -tmp[t].cost, min(next_use.get(t, end), end)))
+                        next_use = self._next_use
+                        if end < 1048576:
+                            tarr.sort(
+                                key=lambda t: (
+                                    ((1 if t >= TMP0 else 0) << 52)
+                                    | ((0xFFFFFFFF - tmp[t].cost) << 20)
+                                    | min(next_use.get(t, end), end)
+                                ),
+                            )
+                        else:
+                            tarr.sort(key=lambda t: (t >= TMP0, -tmp[t].cost, min(next_use.get(t, end), end)))
             else:
                 fst = f
                 tarr.sort(key=lambda t: ((0 if fst.has(t) else (1 << 32)) | (0xFFFFFFFF - tmp[t].cost)))
@@ -288,10 +353,14 @@ class _Spill:
                 self._limit(b1, t_.ngpr - k1, f)
             return
 
-        b2 = BSet(len(self._tmp))
+        b2 = self._b2
+        if b2.cap != b1.cap:
+            b2.init(len(self._tmp))
         b2.r = b1.r & self._freg
         if self._has_f:
             b2.s = b1.s.copy_inter_bitset(self._fset)
+        else:
+            b2.s.clear()
         b1.r &= self._gmask
         if b2.s:
             b1.s.diff_update(b2.s)
@@ -340,13 +409,15 @@ class _Spill:
 
     def _store(self, r: Ref, s: int) -> None:
         if s != -1:
-            emit(self._ctx, O.storew + self._tmp[r.val].cls, 0, R, r, SLOT(s))
+            emit(self._ctx, O.storew + self._tmp[ref_val(r)].cls, 0, R, r, SLOT(s))
 
     def _regcpy(self, i: Ins) -> bool:
-        return i.op == O.copy and is_reg(i.arg[0])
+        return i.op == O.copy and is_reg(i.arg0)
 
     def _dopm(self, b: Blk, idx: int, v: BSet) -> int:
-        u = BSet(len(self._tmp))
+        u = self._u_pm
+        if u.cap != v.cap:
+            u.init(len(self._tmp))
 
         # consecutive copies from registers need to be handled as one large instruction
         #
@@ -357,29 +428,25 @@ class _Spill:
         while True:
             i -= 1
             ins = b.ins[i]
-            t = ins.to.val
+            t = ref_val(ins.to)
             if not req(ins.to, R) and v.has(t):
                 v.clr(t)
                 self._store(ins.to, self._tmp[t].slot)
 
-            v.set(ins.arg[0].val)
+            v.set(ref_val(ins.arg0))
             if not (i != 0 and self._regcpy(b.ins[i - 1])):
                 break
 
         u.copy(v)
         t_ = self._ctx.T
         if i != 0 and b.ins[i - 1].op == O.call:
-            v.r &= MASK64 ^ nn(t_.retregs)(b.ins[i - 1].arg[1], None)
+            v.r &= ~nn(t_.retregs)(b.ins[i - 1].arg1, None)
             self._call_position = i - 1
-            try:
-                self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
-            finally:
-                self._call_position = -1
+            self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
+            self._call_position = -1
 
-            r = 0
-            for rs in t_.rsave:
-                r |= 1 << rs
-            v.r |= nn(t_.argregs)(b.ins[i - 1].arg[1], None)
+            r = self._rsave_mask
+            v.r |= nn(t_.argregs)(b.ins[i - 1].arg1, None)
         else:
             self._limit2(v, 0, 0, None)
             r = v.r
@@ -443,12 +510,23 @@ class _Spill:
         self._freg = freg
         self._fset = fset
         self._has_f = has_f
+        self._b2.init(ntmp)
+        self._u_pm.init(ntmp)
+        nu_pos = array.array('i', bytes(ntmp * 4))
+        nu_stamp = array.array('i', bytes(ntmp * 4))
+        self._nu_pos = nu_pos
+        self._nu_stamp = nu_stamp
+        nu_cur = 0
+        fast_lim = t_.ngpr if t_.ngpr < t_.nfpr else t_.nfpr
 
         for bn in range(fn.nblk - 1, -1, -1):
             b = fn.rpo[bn]
-            self._next_use = {}
-            if b.jmp.arg.type == RTMP and b.jmp.arg.val >= TMP0:
-                self._next_use[b.jmp.arg.val] = len(b.ins)
+            nu_cur += 1
+            self._nu_cur = nu_cur
+            if ref_type(b.jmp.arg) == RTMP and ref_val(b.jmp.arg) >= TMP0:
+                jv = ref_val(b.jmp.arg)
+                nu_pos[jv] = len(b.ins)
+                nu_stamp[jv] = nu_cur
             # invariant: all blocks with bigger rpo got their in,out updated.
 
             # 1. find temporaries in registers at the end of the block (put them in v)
@@ -516,7 +594,7 @@ class _Spill:
                     v.r |= nn(t_.retregs)(b.jmp.arg, None)
 
             if rtype(b.jmp.arg) == RTMP:
-                t = b.jmp.arg.val
+                t = ref_val(b.jmp.arg)
                 check(kbase(self._tmp[t].cls) == 0)
                 v.set(t)
                 self._limit2(v, 0, 0, None)
@@ -544,82 +622,142 @@ class _Spill:
             while idx != 0:
                 idx -= 1
                 i = ins[idx]
-                arg = i.arg
-                a0 = arg[0]
-                if i.op == copy and a0.type == RTMP and 0 < a0.val < TMP0:  # _regcpy(i)
+                a0 = i.arg0
+                a1 = i.arg1
+                if i.op == copy and ref_type(a0) == RTMP and 0 < ref_val(a0) < TMP0:  # _regcpy(i)
                     idx = self._dopm(b, idx, v)
                     continue
 
-                w.zero()
-                lvarg = [False, False]
+                dead_to = False
+                lvarg0 = False
+                lvarg1 = False
                 to = i.to
-                tv = to.val
-                if to.type != RTMP:  # check(rtype(i.to) == RTMP), of a result that is not R
+                tv = ref_val(to)
+                if ref_type(to) != RTMP:  # check(rtype(i.to) == RTMP), of a result that is not R
                     check(False)
 
-                keep_to = tv >= TMP0 and arg[1].type == RMEM
+                rt0 = ref_type(a0)
+                rt1 = ref_type(a1)
+                keep_to = tv >= TMP0 and rt1 == RMEM
                 if tv != 0:  # not req(i.to, R)
                     if keep_to:
                         # 2-addr ALU with RMEM in arg[1] may emit `mov arg[0], to` before reading arg[1];
                         # reserve a register for `to` alongside arg[1]'s base/index so rega keeps them disjoint.
                         v.set(tv)
-                        w.set(tv)
                     elif v.has(tv):
                         v.clr(tv)
                     else:
                         # make sure we have a reg for the result
                         check(tv >= TMP0, 'dead reg')
                         v.set(tv)
-                        w.set(tv)
+                        dead_to = True
 
-                j = memargs(i.op)
-                for n in range(2):
-                    if arg[n].type == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
-                        j -= 1
-
-                for n in range(2):
-                    a = arg[n]
-                    rt = a.type
-                    if rt == RMEM:
-                        m = mem[a.val]
-                        if m.base.type == RTMP and m.base.val != 0:
-                            v.set(m.base.val)
-                            w.set(m.base.val)
-                            if m.base.val >= TMP0:
-                                self._next_use[m.base.val] = idx
-
-                        if m.index.type == RTMP and m.index.val != 0:
-                            v.set(m.index.val)
-                            w.set(m.index.val)
-                            if m.index.val >= TMP0:
-                                self._next_use[m.index.val] = idx
-
-                    elif rt == RTMP and a.val != 0:
-                        t = a.val
-                        if t >= TMP0:
-                            self._next_use[t] = idx
-                        lvarg[n] = v.has(t)
+                if rt0 == RMEM:
+                    m = mem[ref_val(a0)]
+                    mb = m.base
+                    if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                        mbv = ref_val(mb)
+                        v.set(mbv)
+                        if mbv >= TMP0:
+                            nu_pos[mbv] = idx
+                            nu_stamp[mbv] = nu_cur
+                    mi = m.index
+                    if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                        miv = ref_val(mi)
+                        v.set(miv)
+                        if miv >= TMP0:
+                            nu_pos[miv] = idx
+                            nu_stamp[miv] = nu_cur
+                elif rt0 == RTMP and ref_val(a0) != 0:
+                    t = ref_val(a0)
+                    if t >= TMP0:
+                        nu_pos[t] = idx
+                        nu_stamp[t] = nu_cur
+                    lvarg0 = v.has(t)
+                    if not lvarg0:
                         v.set(t)
+
+                if rt1 == RMEM:
+                    m = mem[ref_val(a1)]
+                    mb = m.base
+                    if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                        mbv = ref_val(mb)
+                        v.set(mbv)
+                        if mbv >= TMP0:
+                            nu_pos[mbv] = idx
+                            nu_stamp[mbv] = nu_cur
+                    mi = m.index
+                    if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                        miv = ref_val(mi)
+                        v.set(miv)
+                        if miv >= TMP0:
+                            nu_pos[miv] = idx
+                            nu_stamp[miv] = nu_cur
+                elif rt1 == RTMP and ref_val(a1) != 0:
+                    t = ref_val(a1)
+                    if t >= TMP0:
+                        nu_pos[t] = idx
+                        nu_stamp[t] = nu_cur
+                    lvarg1 = v.has(t)
+                    if not lvarg1:
+                        v.set(t)
+
+                if keep_to or v.r.bit_count() + len(v.s) > fast_lim:
+                    # Slow path: register pressure may exceed target limit (or `keep_to` reserves `tv`).
+                    w.zero()
+                    if keep_to or dead_to:
+                        w.set(tv)
+                    j = memargs(i.op)
+                    if rt0 == RMEM:
+                        j -= 1
+                    if rt1 == RMEM:
+                        j -= 1
+                    if rt0 == RMEM:
+                        m = mem[ref_val(a0)]
+                        mb = m.base
+                        if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                            w.set(ref_val(mb))
+                        mi = m.index
+                        if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                            w.set(ref_val(mi))
+                    elif rt0 == RTMP and ref_val(a0) != 0:
                         if j <= 0:
-                            w.set(t)
+                            w.set(ref_val(a0))
+                        j -= 1
+                    if rt1 == RMEM:
+                        m = mem[ref_val(a1)]
+                        mb = m.base
+                        if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                            w.set(ref_val(mb))
+                        mi = m.index
+                        if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                            w.set(ref_val(mi))
+                    elif rt1 == RTMP and ref_val(a1) != 0:
+                        if j <= 0:
+                            w.set(ref_val(a1))
                         j -= 1
 
-                u.copy(v)
-                self._limit2(v, 0, 0, w)
-                if keep_to:
-                    v.clr(tv)
-                    u.clr(tv)
-                for n in range(2):
-                    a = arg[n]
-                    if a.type == RTMP and a.val != 0:
-                        t = a.val
+                    u.copy(v)
+                    self._limit2(v, 0, 0, w)
+                    if keep_to:
+                        v.clr(tv)
+                        u.clr(tv)
+                    if rt0 == RTMP and ref_val(a0) != 0:
+                        t = ref_val(a0)
                         if not v.has(t):
                             # do not reload if the argument is dead
-                            if not lvarg[n]:
+                            if not lvarg0:
                                 u.clr(t)
-                            arg[n] = self._slot(t)
+                            i.arg0 = self._slot(t)
+                    if rt1 == RTMP and ref_val(a1) != 0:
+                        t = ref_val(a1)
+                        if not v.has(t):
+                            # do not reload if the argument is dead
+                            if not lvarg1:
+                                u.clr(t)
+                            i.arg1 = self._slot(t)
 
-                self._reloads(u, v)
+                    self._reloads(u, v)
                 if tv != 0:
                     self._store(to, self._tmp[tv].slot)
                     if tv >= TMP0:
@@ -639,14 +777,14 @@ class _Spill:
             p = b.phi
             while p is not None:
                 check(rtype(p.to) == RTMP)
-                t = p.to.val
+                t = ref_val(p.to)
                 if v.has(t):
                     v.clr(t)
                     self._store(p.to, self._tmp[t].slot)
 
                 elif b.in_.has(t):
                     # only if the phi is live
-                    p.to = self._slot(p.to.val)
+                    p.to = self._slot(ref_val(p.to))
 
                 p = p.link
 
@@ -718,7 +856,7 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         cold = is_cold[b.id]
         p = b.phi
         while p is not None:
-            if p.to.type == RSLOT and (s := rsval(p.to)) >= first_slot:
+            if ref_type(p.to) == RSLOT and (s := rsval(p.to)) >= first_slot:
                 si = s - first_slot
                 if not cold:
                     blocked.add(si)
@@ -729,9 +867,9 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
             for u in range(p.narg):
                 src = p.arg[u]
                 pb = p.blk[u]
-                if src.type == RTMP and src.val >= TMP0:
-                    s = fn.tmp[src.val].slot
-                    if s >= first_slot and not pb.out.has(src.val):
+                if ref_type(src) == RTMP and ref_val(src) >= TMP0:
+                    s = fn.tmp[ref_val(src)].slot
+                    if s >= first_slot and not pb.out.has(ref_val(src)):
                         si = s - first_slot
                         if not is_cold[pb.id] and not cold:
                             blocked.add(si)
@@ -765,28 +903,51 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
             u_set.clear()
             d_set.clear()
         for ins in b.ins:
-            is_st = is_store(ins.op) or (ins.op == O.copy and ins.to.type == RSLOT)
-            for idx_a, r in enumerate(ins.arg):
-                if r.type == RSLOT and (s := rsval(r)) >= first_slot:
-                    if is_store(ins.op) and idx_a == 1:
-                        continue
-
+            op = ins.op
+            is_st_op = is_store(op)
+            is_st = is_st_op or (op == O.copy and ref_type(ins.to) == RSLOT)
+            r0 = ins.arg0
+            r0t = ref_type(r0)
+            if r0t == RSLOT:
+                s = rsval(r0)
+                if s >= first_slot:
                     si = s - first_slot
                     if not cold:
                         blocked.add(si)
-
                     elif not d_set.has(si):
                         u_set.add(si)
+            elif r0t == RMEM:
+                m = fn.mem[ref_val(r0)]
+                mb = m.base
+                if ref_type(mb) == RSLOT and (s := rsval(mb)) >= first_slot:
+                    blocked.add(s - first_slot)
+                mi = m.index
+                if ref_type(mi) == RSLOT and (s := rsval(mi)) >= first_slot:
+                    blocked.add(s - first_slot)
 
-                elif r.type == RMEM:
-                    m = fn.mem[r.val]
-                    for ma in (m.base, m.index):
-                        if ma.type == RSLOT and (s := rsval(ma)) >= first_slot:
-                            blocked.add(s - first_slot)
+            r1 = ins.arg1
+            r1t = ref_type(r1)
+            if r1t == RSLOT:
+                if not is_st_op:
+                    s = rsval(r1)
+                    if s >= first_slot:
+                        si = s - first_slot
+                        if not cold:
+                            blocked.add(si)
+                        elif not d_set.has(si):
+                            u_set.add(si)
+            elif r1t == RMEM:
+                m = fn.mem[ref_val(r1)]
+                mb = m.base
+                if ref_type(mb) == RSLOT and (s := rsval(mb)) >= first_slot:
+                    blocked.add(s - first_slot)
+                mi = m.index
+                if ref_type(mi) == RSLOT and (s := rsval(mi)) >= first_slot:
+                    blocked.add(s - first_slot)
 
             if is_st:
-                sr = ins.to if ins.op == O.copy else ins.arg[1]
-                if sr.type == RSLOT and (s := rsval(sr)) >= first_slot:
+                sr = ins.to if op == O.copy else r1
+                if ref_type(sr) == RSLOT and (s := rsval(sr)) >= first_slot:
                     if not cold:
                         hot_store_cnt[s] = hot_store_cnt.get(s, 0) + 1
                     else:
@@ -794,10 +955,10 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
                         d_set.add(si)
                         blocked.add(si)
 
-            if ins.op == O.addr and ins.arg[0].type == RSLOT and (s := rsval(ins.arg[0])) >= first_slot:
+            if op == O.addr and r0t == RSLOT and (s := rsval(r0)) >= first_slot:
                 blocked.add(s - first_slot)
 
-        if b.jmp.arg.type == RSLOT and (s := rsval(b.jmp.arg)) >= first_slot:
+        if ref_type(b.jmp.arg) == RSLOT and (s := rsval(b.jmp.arg)) >= first_slot:
             si = s - first_slot
             if not cold:
                 blocked.add(si)
@@ -884,9 +1045,9 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         b.ins = [
             ins for ins in b.ins
             if not (
-                (is_store(ins.op) and ins.arg[1].type == RSLOT and (sv := rsval(ins.arg[1])) >= first_slot and
+                (is_store(ins.op) and ref_type(ins.arg1) == RSLOT and (sv := rsval(ins.arg1)) >= first_slot and
                  sunk_slots.has(sv - first_slot))
-                or (ins.op == O.copy and ins.to.type == RSLOT and (sv2 := rsval(ins.to)) >= first_slot and
+                or (ins.op == O.copy and ref_type(ins.to) == RSLOT and (sv2 := rsval(ins.to)) >= first_slot and
                     sunk_slots.has(sv2 - first_slot))
             )
         ]

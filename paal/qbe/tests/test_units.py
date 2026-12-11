@@ -76,7 +76,7 @@ def test_refs():
     assert len({TMP(3), TMP(3), TMP(4)}) == 2
 
 
-@pytest.mark.parametrize(('name', 'kind', 'masked'), [
+@pytest.mark.parametrize(('name', 'kind', 'signed'), [
     ('TMP', types.RTMP, False),
     ('CON', types.RCON, False),
     ('SLOT', types.RSLOT, True),
@@ -85,14 +85,18 @@ def test_refs():
     ('MEM', types.RMEM, False),
     ('INT', types.RINT, True),
 ])
-def test_ref_values_across_table_boundaries(name, kind, masked):
+def test_ref_values_across_table_boundaries(name, kind, signed):
     make = getattr(types, name)
     for value in (-1, 0, 1, 63, 64, 255, 256, 511, 512, 1023, 1024, 4095, 4096, 8191, 8192,
                   16383, 16384, 43009, 100000, 1 << 29):
-        want = types.Ref(kind, value & 0x1FFFFFFF if masked else value)
+        want = types.make_ref(kind, value)
         got = make(value)
         assert got == want
         assert hash(got) == hash(want)
+        assert types.ref_type(got) == kind
+        assert types.ref_val(got) == (value & 0x1FFFFFFF)
+        if signed and -0x10000000 <= value < 0x10000000:
+            assert types.rsval(got) == value
 
 
 def test_symbol_values_are_shared_without_sharing_mutable_payloads():
@@ -134,13 +138,13 @@ def test_emission_instruction_ownership():
     from ..types import Ins
 
     ctx = util.Context()
-    source = Ins(O.copy, KL, TMP(64), [TMP(65), R], 7)
+    source = Ins(O.copy, KL, TMP(64), TMP(65), R, 7)
     util.emiti(ctx, source)
     copied = ctx.get_ins()[0]
-    assert copied is not source and copied.arg is not source.arg
+    assert copied is not source and copied.arg0 == source.arg0 and copied.arg1 == source.arg1
     assert copied.iid == 0
-    copied.arg[0] = TMP(66)
-    assert source.arg[0] == TMP(65)
+    copied.arg0 = TMP(66)
+    assert source.arg0 == TMP(65)
     ctx.curi = 0
     util.emiti(ctx, source, copy=False)
     assert ctx.get_ins()[0] is source and source.iid == 0
@@ -269,3 +273,70 @@ def test_a_wide_constant_is_not_folded_into_an_address():
     asm = qbe_to_asm(il, 'amd64')
     assert '139639960681568(%' not in asm and '0x7f0' not in asm, asm
     assert '139639960681568' in asm  # loaded into a register
+
+
+def test_ref_sugar_helpers_optimize_away_in_hir():
+    import types as _types
+
+    from ... import _rt
+    from ...hir.runtime.compiling import CompileReport
+    from ...hir.testing import drive
+    from ...hir.testing import hir_session
+    from ..types import CON
+    from ..types import RTMP
+    from ..types import SLOT
+    from ..types import TMP
+    from ..types import TMP0
+    from ..types import R
+    from ..types import is_reg
+    from ..types import make_ref
+    from ..types import ref_type
+    from ..types import ref_val
+    from ..types import req
+    from ..types import rsval
+    from ..types import rtype
+
+    def ref_kernel(n: int) -> int:
+        acc = 0
+        for i in range(n):
+            r = R if (i & 3) == 0 else make_ref(RTMP, i + 1)
+            if rtype(r) == RTMP and not req(r, R):
+                acc += ref_val(r)
+            t = TMP(i + TMP0)
+            if ref_type(t) == RTMP and not is_reg(t):
+                acc += ref_val(t)
+            reg = TMP((i & 15) + 1)
+            if is_reg(reg):
+                acc += ref_val(reg)
+            c = CON(i)
+            if not is_reg(c):
+                acc += ref_val(c)
+            s = SLOT(-((i & 31) + 1) if (i & 1) else (i & 31))
+            acc += rsval(s)
+        return acc
+
+    reports: dict[_types.CodeType, CompileReport] = {}
+
+    def on_compile(code: _types.CodeType, rep: CompileReport) -> None:
+        if rep.tier == 'optimizing':
+            reports[code] = rep
+
+    with hir_session(on_compile=on_compile):
+        drive(ref_kernel, [(50,)])
+        rep = reports.get(ref_kernel.__code__)
+        assert rep is not None, 'ref_kernel was not compiled to optimizing tier'
+        assert rep.kind == 'hir' and rep.code_bytes > 0, rep
+        assert rep.frameless, rep.graph_text
+        assert rep.generic == 0 and rep.count('Leaf') == 0, rep.graph_text
+        assert rep.count('Call') == 0 and rep.count('CallKnown') == 0, rep.graph_text
+        assert rep.count('BoxInt') <= 1 and rep.count('Resumed') == 0, rep.graph_text
+        d0 = _rt.get_code_state(ref_kernel.__code__)['deopts']
+        assert ref_kernel(100) == sum(
+            (0 if (i & 3) == 0 else (i + 1))
+            + (i + TMP0)
+            + ((i & 15) + 1)
+            + i
+            + (-((i & 31) + 1) if (i & 1) else (i & 31))
+            for i in range(100)
+        )
+        assert _rt.get_code_state(ref_kernel.__code__)['deopts'] == d0

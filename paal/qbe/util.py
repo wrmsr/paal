@@ -82,6 +82,8 @@ from .types import Ref
 from .types import Target
 from .types import Tmp
 from .types import Typ
+from .types import ref_type
+from .types import ref_val
 from .types import rtype
 
 
@@ -254,24 +256,21 @@ _ONOP = int(O.nop)
 
 def add_ins(vins: list[Ins], i: Ins, arena: Arena | None = None) -> None:
     if i.op != _ONOP:
-        arg = i.arg
         if arena is not None:
-            vins.append(arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+            vins.append(arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
         else:
-            vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+            vins.append(Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
 
 
 def add_bins(vins: list[Ins], b: Blk, arena: Arena | None = None) -> None:
     if arena is not None:
         for i in b.ins:
             if i.op != _ONOP:
-                arg = i.arg
-                vins.append(arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+                vins.append(arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
     else:
         for i in b.ins:
             if i.op != _ONOP:
-                arg = i.arg
-                vins.append(Ins(i.op, i.cls, i.to, [arg[0], arg[1]], i.iid))
+                vins.append(Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid))
 
 
 def _build_iscmp() -> tuple[tuple[bool, int, int], ...]:
@@ -363,7 +362,7 @@ def emit(ctx: Context, op: int, k: int, to: Ref, arg0: Ref, arg1: Ref) -> None:
     if -curi > len(ctx.insb):
         ctx.grow_insb(-curi)
     ctx.curi = curi
-    ctx.insb[curi] = ctx.arena.alloc(Ins, op, k, to, [arg0, arg1])
+    ctx.insb[curi] = ctx.arena.alloc(Ins, op, k, to, arg0, arg1)
 
 
 def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
@@ -374,8 +373,7 @@ def emiti(ctx: Context, i: Ins, *, copy: bool = True) -> None:
         ctx.grow_insb(-curi)
     ctx.curi = curi
     if copy:
-        arg = i.arg
-        ctx.insb[curi] = ctx.arena.alloc(Ins, i.op, i.cls, i.to, [arg[0], arg[1]])
+        ctx.insb[curi] = ctx.arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1)
     else:
         i.iid = 0  # the same positional marker as emiti's freshly constructed copy
         ctx.insb[curi] = i
@@ -387,14 +385,14 @@ def nopify(i: Ins) -> None:
     i.op = O.nop
     i.cls = 0
     i.to = R
-    i.arg = [R, R]
+    i.arg0, i.arg1 = R, R
 
 
 def idup(b: Blk, ins: ta.Iterable[Ins], arena: Arena | None = None) -> None:
     if arena is not None:
-        b.ins = [arena.alloc(Ins, i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
+        b.ins = [arena.alloc(Ins, i.op, i.cls, i.to, i.arg0, i.arg1, i.iid) for i in ins]
     else:
-        b.ins = [Ins(i.op, i.cls, i.to, [(arg := i.arg)[0], arg[1]], i.iid) for i in ins]
+        b.ins = [Ins(i.op, i.cls, i.to, i.arg0, i.arg1, i.iid) for i in ins]
 
 
 # (negation, swap) per comparison code; -1 negation for float codes (qbe cmptab).
@@ -487,8 +485,8 @@ def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
 
 
 def chuse(r: Ref, du: int, fn: Fn) -> None:
-    if r.type == RTMP and r.val != 0:
-        fn.tmp[r.val].nuse += du
+    if ref_type(r) == RTMP and ref_val(r) != 0:
+        fn.tmp[ref_val(r)].nuse += du
 
 
 def _index_cons(fn: Fn) -> None:
@@ -562,8 +560,8 @@ def add_con(c0: Con, c1: Con, m: int) -> bool:
 def is_con_bits(fn: Fn, r: Ref) -> int | None:
     """qbe isconbits(): the CBits payload of r, or None."""
 
-    if r.type == RCON:
-        c = fn.con[r.val]
+    if ref_type(r) == RCON:
+        c = fn.con[ref_val(r)]
         if c.type == CBITS:
             return c.bits
 
@@ -574,7 +572,7 @@ def salloc(ctx: Context, rt: Ref, rs: Ref, fn: Fn) -> None:
     # we need to make sure the stack remains aligned (rsp = 0) mod 16
     fn.dynalloc = True
     if rtype(rs) == RCON:
-        sz = fn.con[rs.val].bits
+        sz = fn.con[ref_val(rs)].bits
         if sz < 0 or sz >= 2**31 - 1 - 15:
             err(ctx, f'invalid alloc size {sz}')
         sz = (sz + 15) & -16
@@ -586,8 +584,8 @@ def salloc(ctx: Context, rt: Ref, rs: Ref, fn: Fn) -> None:
         emit(ctx, O.salloc, KL, rt, r0, R)
         emit(ctx, O.and_, KL, r0, r1, get_con(-16, fn))
         emit(ctx, O.add, KL, r1, rs, get_con(15, fn))
-        if fn.tmp[rs.val].slot != -1:
-            err(ctx, f'unlikely alloc argument %{fn.tmp[rs.val].name} for %{fn.tmp[rt.val].name}')
+        if fn.tmp[ref_val(rs)].slot != -1:
+            err(ctx, f'unlikely alloc argument %{fn.tmp[ref_val(rs)].name} for %{fn.tmp[ref_val(rt)].name}')
 
 
 def dumpts(bs: BSet, tmp: list[Tmp], f: ta.TextIO) -> None:
@@ -606,16 +604,16 @@ NUM_TMP: Num = (2, 0, 0, R, R)
 def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: list[Ref]) -> None:
     """The mgen-generated matcher bytecode interpreter (see amd64/isel.py)."""
 
-    if ref.type != RTMP or ref.val == 0:
+    if ref_type(ref) != RTMP or ref_val(ref) == 0:
         check(False)
     stk: list[Ref] = []
     pc = 0
     get = tn.get
     while (bc := code[pc]) != 0:
         if bc == 1 or bc == 2:  # pushsym, push
-            if len(stk) >= 20 or ref.type != RTMP or ref.val == 0:
+            if len(stk) >= 20 or ref_type(ref) != RTMP or ref_val(ref) == 0:
                 check(False)
-            _, nl, nr, l, r = get(ref.val, NUM_TMP)
+            _, nl, nr, l, r = get(ref_val(ref), NUM_TMP)
             if bc == 1 and nl > nr:
                 stk.append(l)
                 ref = r
@@ -643,9 +641,9 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
             pc += 1
 
         elif bc == 5:  # switch
-            if ref.type != RTMP or ref.val == 0:
+            if ref_type(ref) != RTMP or ref_val(ref) == 0:
                 check(False)
-            n = get(ref.val, NUM_TMP)[0]
+            n = get(ref_val(ref), NUM_TMP)[0]
             s = pc + 1
             i = code[s]
             s += 1

@@ -4,7 +4,6 @@ Use-list filling and SSA construction — the translation of qbe's ``ssa.c``.
 ``fill_use`` also stamps each instruction's per-block index into ``Ins.iid``, this port's stand-in for C pointer
 order between instructions of one block (used by ssacheck, mem.coalesce, and gcm).
 """
-import array
 import sys
 
 from ..utils import dataclasses as dc
@@ -48,6 +47,8 @@ from .types import R
 from .types import Ref
 from .types import Tmp
 from .types import Use
+from .types import ref_type
+from .types import ref_val
 from .types import req
 from .types import rtype
 from .util import Context
@@ -107,10 +108,147 @@ def _op_width(op: int) -> int:
     return w
 
 
-# Tmp.width by the op defining the temporary: for a result of any class but Kw, and for one of class Kw - where a word
-# is the full width
+# Tmp.width by the op defining the temporary: flat table indexed by `op` for non-Kw classes and `op + NOP` for Kw
+# (where a word is the full width), so `fill_use` uses a single branchless tuple subscript site.
 _WIDTHS = tuple(_op_width(op) for op in range(NOP))
 _WIDTHS_KW = tuple(WFULL if w in (WSW, WUW) else w for w in _WIDTHS)
+_WIDTHS_FLAT = _WIDTHS + _WIDTHS_KW
+
+
+def _push_use(tm: Tmp, arena: Arena, ty: int, bid: int, ins: Ins | None, phi: Phi | None) -> None:
+    ut = tm.use
+    if ut is None:
+        tm.use = [arena.alloc(Use, ty, bid, ins, phi)]
+    else:
+        ut.append(arena.alloc(Use, ty, bid, ins, phi))
+
+
+def _fill_use_phi(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
+    bid = b.id
+    p = b.phi
+    while p is not None:
+        to = p.to
+        if ref_type(to) != RTMP or ref_val(to) == 0:  # check(rtype(p.to) == RTMP)
+            check(False)
+            return
+        tp = ref_val(to)
+        tm = tmp[tp]
+        tm.bid = bid
+        tm.ndef += 1
+        tm.cls = p.cls
+        if tm.phi:
+            tp = phicls(tp, tmp)
+
+        for pa in p.arg:
+            t = ref_val(pa)
+            if ref_type(pa) == RTMP and t != 0:  # rtype(pa) == RTMP
+                tm_a = tmp[t]
+                if t >= TMP0:
+                    c = tm_a.nuse
+                    tm_a.nuse = c + 1
+                    ut = tm_a.use
+                    if ut is not None and c < len(ut):
+                        uo = ut[c]
+                        uo.type = UPHI
+                        uo.bid = bid
+                        uo.u_ins = None
+                        uo.u_phi = p
+                    else:
+                        _push_use(tm_a, arena, UPHI, bid, None, p)
+
+                if tm_a.phi:
+                    t = phicls(t, tmp)
+                if t != tp:
+                    tmp[t].phi = tp
+
+        p = p.link
+
+
+def _fill_use_blk(b: Blk, tmp: list[Tmp], arena: Arena) -> None:
+    if b.phi is not None:
+        _fill_use_phi(b, tmp, arena)
+
+    bid = b.id
+    ins = b.ins
+    to = 0
+    a0 = 0
+    a1 = 0
+    td = 0
+    icls = 0
+    t0 = 0
+    c0 = 0
+    t1 = 0
+    c1 = 0
+    widths = _WIDTHS_FLAT
+    nop = NOP
+    kw = KW
+    for idx in range(len(ins)):
+        i = ins[idx]
+        i.iid = idx
+        to = i.to
+        if ref_type(to) != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
+            check(False)
+            return
+        td = ref_val(to)
+        if td != 0:
+            tm = tmp[td]
+            icls = i.cls
+            tm.width = widths[i.op + (nop if icls == kw else 0)]
+            tm.def_ = i
+            tm.bid = bid
+            tm.ndef += 1
+            tm.cls = icls
+
+        a0 = i.arg0
+        if ref_type(a0) == RTMP:
+            t0 = ref_val(a0)
+            if t0 >= TMP0:
+                tm0 = tmp[t0]
+                c0 = tm0.nuse
+                tm0.nuse = c0 + 1
+                ut0 = tm0.use
+                if ut0 is not None and c0 < len(ut0):
+                    uo0 = ut0[c0]
+                    uo0.type = UINS
+                    uo0.bid = bid
+                    uo0.u_ins = i
+                    uo0.u_phi = None
+                else:
+                    _push_use(tm0, arena, UINS, bid, i, None)
+
+        a1 = i.arg1
+        if ref_type(a1) == RTMP:
+            t1 = ref_val(a1)
+            if t1 >= TMP0:
+                tm1 = tmp[t1]
+                c1 = tm1.nuse
+                tm1.nuse = c1 + 1
+                ut1 = tm1.use
+                if ut1 is not None and c1 < len(ut1):
+                    uo1 = ut1[c1]
+                    uo1.type = UINS
+                    uo1.bid = bid
+                    uo1.u_ins = i
+                    uo1.u_phi = None
+                else:
+                    _push_use(tm1, arena, UINS, bid, i, None)
+
+    a = b.jmp.arg
+    if ref_type(a) == RTMP:
+        tj = ref_val(a)
+        if tj >= TMP0:
+            tmj = tmp[tj]
+            cj = tmj.nuse
+            tmj.nuse = cj + 1
+            utj = tmj.use
+            if utj is not None and cj < len(utj):
+                uoj = utj[cj]
+                uoj.type = UJMP
+                uoj.bid = bid
+                uoj.u_ins = None
+                uoj.u_phi = None
+            else:
+                _push_use(tmj, arena, UJMP, bid, None, None)
 
 
 def fill_use(fn: Fn) -> None:
@@ -121,13 +259,8 @@ def fill_use(fn: Fn) -> None:
     arena = fn.arena
 
     # Reuse existing `tm.use` lists and `Use` objects in-place across the 5-7 `fill_use` calls per compile to avoid
-    # churning thousands of ephemeral lists and `Use` dataclasses per pass. Any excess tail slots are trimmed at the
-    # end so `len(tm.use) == tm.nuse` remains invariant.
-    empty: list[Use] = []
-    uses: list[list[Use]] = [empty] * ntmp
-    z = bytes(ntmp * 4)
-    lens = array.array('i', z)
-    counts = array.array('i', z)
+    # churning thousands of ephemeral lists and `Use` dataclasses per pass. Dead temporaries keep `tm.use = None`,
+    # and any excess tail slots are trimmed at the end so `len(tm.use) == tm.nuse` remains invariant.
     for t in range(TMP0, ntmp):
         tm = tmp[t]
         tm.def_ = None
@@ -137,135 +270,19 @@ def fill_use(fn: Fn) -> None:
         tm.cls = 0
         tm.phi = 0
         tm.width = WFULL
-        u = tm.use
-        if u is None:
-            u = []
-            tm.use = u
-        uses[t] = u
-        lens[t] = len(u)
 
     b = fn.start
     while b is not None:
-        bid = b.id
-        p = b.phi
-        while p is not None:
-            to = p.to
-            if to.type != RTMP or to.val == 0:  # check(rtype(p.to) == RTMP)
-                check(False)
-            tp = to.val
-            tm = tmp[tp]
-            tm.bid = bid
-            tm.ndef += 1
-            tm.cls = p.cls
-            if tm.phi:
-                tp = phicls(tp, tmp)
-
-            for pa in p.arg:
-                t = pa.val
-                if pa.type == RTMP and t != 0:  # rtype(pa) == RTMP
-                    if t >= TMP0:
-                        c = counts[t]
-                        counts[t] = c + 1
-                        ut = uses[t]
-                        if c < lens[t]:
-                            uo = ut[c]
-                            uo.type = UPHI
-                            uo.bid = bid
-                            uo.u_ins = None
-                            uo.u_phi = p
-                        else:
-                            ut.append(arena.alloc(Use, UPHI, bid, None, p))
-                    else:
-                        add_use(tmp[t], UPHI, b, phi=p, arena=arena)
-
-                    if tmp[t].phi:
-                        t = phicls(t, tmp)
-                    if t != tp:
-                        tmp[t].phi = tp
-
-            p = p.link
-
-        ins = b.ins
-        for idx in range(len(ins)):
-            i = ins[idx]
-            i.iid = idx
-            to = i.to
-            if to.type != RTMP:  # check(rtype(i.to) == RTMP), for any but the null ref
-                check(False)
-            t = to.val
-            if t != 0:
-                tm = tmp[t]
-                tm.width = (_WIDTHS_KW if i.cls == KW else _WIDTHS)[i.op]
-                tm.def_ = i
-                tm.bid = bid
-                tm.ndef += 1
-                tm.cls = i.cls
-
-            arg = i.arg
-            a0 = arg[0]
-            if a0.type == RTMP:
-                t = a0.val
-                if t >= TMP0:
-                    c = counts[t]
-                    counts[t] = c + 1
-                    ut = uses[t]
-                    if c < lens[t]:
-                        uo = ut[c]
-                        uo.type = UINS
-                        uo.bid = bid
-                        uo.u_ins = i
-                        uo.u_phi = None
-                    else:
-                        ut.append(arena.alloc(Use, UINS, bid, i))
-
-                elif t != 0:  # (0 is the null ref)
-                    add_use(tmp[t], UINS, b, ins=i, arena=arena)
-
-            a1 = arg[1]
-            if a1.type == RTMP:
-                t = a1.val
-                if t >= TMP0:
-                    c = counts[t]
-                    counts[t] = c + 1
-                    ut = uses[t]
-                    if c < lens[t]:
-                        uo = ut[c]
-                        uo.type = UINS
-                        uo.bid = bid
-                        uo.u_ins = i
-                        uo.u_phi = None
-                    else:
-                        ut.append(arena.alloc(Use, UINS, bid, i))
-
-                elif t != 0:
-                    add_use(tmp[t], UINS, b, ins=i, arena=arena)
-
-        a = b.jmp.arg
-        if a.type == RTMP:
-            t = a.val
-            if t >= TMP0:
-                c = counts[t]
-                counts[t] = c + 1
-                ut = uses[t]
-                if c < lens[t]:
-                    uo = ut[c]
-                    uo.type = UJMP
-                    uo.bid = bid
-                    uo.u_ins = None
-                    uo.u_phi = None
-                else:
-                    ut.append(arena.alloc(Use, UJMP, bid))
-
-            elif t != 0:
-                add_use(tmp[t], UJMP, b, arena=arena)
-
+        _fill_use_blk(b, tmp, arena)
         b = b.link
 
     for t in range(TMP0, ntmp):
-        c = counts[t]
-        tmp[t].nuse = c
-        if c < lens[t]:
-            del uses[t][c:]
+        tm = tmp[t]
+        ut = tm.use
+        if ut is not None:
+            c = tm.nuse
+            while len(ut) > c:
+                ut.pop()
 
 
 def _refindex(ctx: Context, t: int, fn: Fn) -> Ref:
@@ -280,10 +297,10 @@ def _defblks(fn: Fn) -> dict[int, list[Blk]]:
     while b is not None:
         for i in b.ins:
             to = i.to
-            if to.type == RTMP and to.val >= TMP0:
-                bs = defblks.get(to.val)
+            if ref_type(to) == RTMP and ref_val(to) >= TMP0:
+                bs = defblks.get(ref_val(to))
                 if bs is None:
-                    defblks[to.val] = [b]
+                    defblks[ref_val(to)] = [b]
 
                 elif bs[-1] is not b:
                     bs.append(b)
@@ -312,6 +329,8 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             continue
 
         if tm.ndef == 1:
+            if tm.nuse == 0:
+                continue
             defb = tm.bid
             use = tm.use
             if use is None:
@@ -358,16 +377,15 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             r: Ref | None = None
             for i in b.ins:
                 if r is not None:
-                    arg = i.arg
-                    a = arg[0]
-                    if a.type == RTMP and a.val == t:
-                        arg[0] = r
-                    a = arg[1]
-                    if a.type == RTMP and a.val == t:
-                        arg[1] = r
+                    a = i.arg0
+                    if ref_type(a) == RTMP and ref_val(a) == t:
+                        i.arg0 = r
+                    a = i.arg1
+                    if ref_type(a) == RTMP and ref_val(a) == t:
+                        i.arg1 = r
 
                 to = i.to
-                if to.type == RTMP and to.val == t:
+                if ref_type(to) == RTMP and ref_val(to) == t:
                     if not b.out.has(t):
                         r = _refindex(ctx, t, fn)
                         i.to = r
@@ -382,7 +400,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 
             if r is not None:
                 a = b.jmp.arg
-                if a.type == RTMP and a.val == t:
+                if ref_type(a) == RTMP and ref_val(a) == t:
                     b.jmp.arg = r
 
         defs = frozenset(u)
@@ -411,11 +429,11 @@ class _Name:
 
 
 def _rendef(ctx: Context, r: Ref, b: Blk, stk: list[_Name | None], fn: Fn) -> Ref:
-    t = r.val
+    t = ref_val(r)
     if req(r, R) or not fn.tmp[t].visit:
         return r
     r1 = _refindex(ctx, t, fn)
-    fn.tmp[r1.val].visit = t
+    fn.tmp[ref_val(r1)].visit = t
     stk[t] = fn.arena.alloc(_Name, r1, b, stk[t])
     return r1
 
@@ -439,14 +457,18 @@ def _renblk1(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
         p = p.link
 
     for i in b.ins:
-        for m in range(2):
-            t = i.arg[m].val
-            if rtype(i.arg[m]) == RTMP and fn.tmp[t].visit:
-                i.arg[m] = _getstk(t, b, stk)
+        a0 = i.arg0
+        t = ref_val(a0)
+        if rtype(a0) == RTMP and fn.tmp[t].visit:
+            i.arg0 = _getstk(t, b, stk)
+        a1 = i.arg1
+        t = ref_val(a1)
+        if rtype(a1) == RTMP and fn.tmp[t].visit:
+            i.arg1 = _getstk(t, b, stk)
 
         i.to = _rendef(ctx, i.to, b, stk, fn)
 
-    t = b.jmp.arg.val
+    t = ref_val(b.jmp.arg)
     if rtype(b.jmp.arg) == RTMP and fn.tmp[t].visit:
         b.jmp.arg = _getstk(t, b, stk)
     succ = [b.s1, None if b.s2 is b.s1 else b.s2]
@@ -455,7 +477,7 @@ def _renblk1(ctx: Context, b: Blk, stk: list[_Name | None], fn: Fn) -> None:
             break
         p = s.phi
         while p is not None:
-            t = p.to.val
+            t = ref_val(p.to)
             t = fn.tmp[t].visit
             if t:
                 p.arg.append(_getstk(t, b, stk))
@@ -505,7 +527,11 @@ def ssa(ctx: Context, fn: Fn) -> bool:
 
     # _renblk renames the temporaries _phiins left a visit mark on, and tests every reference in the function to find
     # them: with no mark on any temporary - the usual case for code that came in SSA form - it has nothing to do
-    renamed = any(t.visit for t in fn.tmp)
+    renamed = False
+    for t_vis in fn.tmp:
+        if t_vis.visit:
+            renamed = True
+            break
     if renamed:
         _renblk(ctx, nn(fn.start), stk, fn)
     ctx.debug['L'] = d
@@ -568,7 +594,7 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
         p = b.phi
         while p is not None:
             r = p.to
-            _usecheck(ctx, fn, tmp[r.val], b, r, None)
+            _usecheck(ctx, fn, tmp[ref_val(r)], b, r, None)
             p = p.link
 
         bid = b.id
@@ -577,9 +603,9 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
         hi = last[bid] if numbered else -1
         for i in b.ins:
             r = i.to
-            if r.type != RTMP or r.val == 0:  # rtype(i.to) != RTMP
+            if ref_type(r) != RTMP or ref_val(r) == 0:  # rtype(i.to) != RTMP
                 continue
-            t = tmp[r.val]
+            t = tmp[ref_val(r)]
             use = t.use
             if not numbered or use is None or len(use) != t.nuse:
                 _usecheck(ctx, fn, t, b, r, i)

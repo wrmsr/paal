@@ -5483,12 +5483,13 @@ class EscapeAnalysis(Pass):
         unboxing overhead.
         """
 
-        cands: list[tuple[Block, Call]] = [
+        cands: list[tuple[Block, Call | CallC]] = [
             (b, op)
             for b in order
             for op in b.ops
             if (
-                type(op) is Call and not op.kw and op.instr.oparg in (1, 2, 3) and
+                ((type(op) is Call and not op.kw) or (type(op) is CallC and op.pure)) and
+                op.instr.oparg in (1, 2, 3) and
                 len(op.args) == op.instr.oparg + 2 and
                 isinstance(op.args[0], Const) and op.args[0].obj is range and
                 isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
@@ -5699,7 +5700,12 @@ class EscapeAnalysis(Pass):
         return True
 
     @staticmethod
-    def _try_virtualize_range_iter(graph: Graph, order: list[Block], def_block: Block, call_op: Call) -> bool:
+    def _try_virtualize_range_iter(
+            graph: Graph,
+            order: list[Block],
+            def_block: Block,
+            call_op: Call | CallC,
+    ) -> bool:
         try:
             i_def = def_block.ops.index(call_op)
         except ValueError:
@@ -5723,9 +5729,31 @@ class EscapeAnalysis(Pass):
             ):
                 return False
 
-        # Match `Call(range, ...) -> [CheckBreaker] -> [GuardNoFrameObject] -> [GuardType(range)] -> GetIter(range)
-        # -> Close/Release(call_op)` consecutively inside `def_block`.
+        # Match `Call/CallC(range, ...) -> [Close/Release(owned args) for CallC] -> [CheckBreaker]
+        # -> [GuardNoFrameObject] -> [GuardType(range)] -> GetIter(range) -> [Null] -> Close/Release(call_op)`
+        # consecutively inside `def_block`.
         k = i_def + 1
+        if type(call_op) is CallC:
+            rem_closes: dict[Value, int] = {}
+            for ent in arg_ents:
+                if ent.owned and not (isinstance(ent.value, Const) and _is_immortal(ent.value.obj)):
+                    rem_closes[ent.value] = rem_closes.get(ent.value, 0) + 1
+            while k < len(def_block.ops) and rem_closes:
+                op_k = def_block.ops[k]
+                if (
+                        (isinstance(op_k, Close) or (isinstance(op_k, Release) and len(op_k.args) == 1)) and
+                        rem_closes.get(op_k.args[0], 0) > 0
+                ):
+                    v_k = op_k.args[0]
+                    if rem_closes[v_k] == 1:
+                        del rem_closes[v_k]
+                    else:
+                        rem_closes[v_k] -= 1
+                    k += 1
+                else:
+                    break
+            if rem_closes:
+                return False
         if k < len(def_block.ops) and isinstance(def_block.ops[k], CheckBreaker):
             k += 1
         if k < len(def_block.ops) and isinstance(def_block.ops[k], GuardNoFrameObject):

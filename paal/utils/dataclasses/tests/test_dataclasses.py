@@ -521,7 +521,8 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     t = mir.Temp('v0')
     c = mir.Const(42)
     add = mir.Add(t, mir.Ty.L, t, c)
-    assert not gc.is_tracked(qbe_types.Ref(qbe_types.RTMP, 5))
+    assert not gc.is_tracked(qbe_types.Ins(0, 0, qbe_types.make_ref(qbe_types.RTMP, 5), qbe_types.R, qbe_types.R))
+    assert not gc.is_tracked(qbe_types.BSet())
     assert not gc.is_tracked(qbe_types.Sym(qbe_types.SGLO, 1))
     assert not gc.is_tracked(t)
     assert not gc.is_tracked(c)
@@ -603,3 +604,223 @@ def test_cached_hash_new(slots):
     h = hash(foo)
     assert h == hash(Foo(1, 2))
     assert getattr(foo, _CACHED_HASH_ATTR) == h
+
+
+def test_cached_hash_structs_and_inheritance():
+    import copy
+    import gc
+    import threading
+
+    from paal import _rt
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.arena(True)
+    @dc.unboxed('auto')
+    @dc.class_extra_options(cache_hash=True)
+    class PodCached:
+        x: int
+        y: int
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.arena(True)
+    @dc.class_extra_options(cache_hash=True)
+    class ObjCached:
+        name: str
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.unboxed('auto')
+    @dc.class_extra_options(cache_hash=True)
+    class SubCached(PodCached):
+        z: int
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.unboxed('auto')
+    class SubUncached(PodCached):
+        z: int
+
+    @dc.dataclass(frozen=True, slots=True, eq=False)
+    @dc.no_gc(True)
+    @dc.unboxed('auto')
+    class SubInheritHash(PodCached):
+        z: int
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.class_extra_options(cache_hash=True)
+    class EmptyCached:
+        pass
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.class_extra_options(cache_hash=True)
+    class ExplicitEqCached:  # noqa: PLW1641
+        x: int
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, ExplicitEqCached) and self.x == other.x
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.unboxed('auto')
+    @dc.class_extra_options(cache_hash=True)
+    class StrOnlyAutoUnboxed:
+        s: str
+
+    @dc.dataclass(frozen=True, slots=True, init=False)
+    @dc.class_extra_options(cache_hash=True)
+    class InitFalseCached:
+        x: int
+
+        def __init__(self, x: int) -> None:
+            object.__setattr__(self, 'x', x)
+
+    assert _rt.is_pod_struct_type(PodCached)
+    assert _rt.is_arena_struct_type(PodCached)
+    assert not gc.is_tracked(PodCached(1, 2))
+
+    p = PodCached(10, 20)
+    assert not hasattr(p, _CACHED_HASH_ATTR)
+    h = hash(p)
+    assert h == hash((10, 20))
+    assert getattr(p, _CACHED_HASH_ATTR) == h
+    assert hash(p) == h
+    assert p.__hash__() == h
+
+    with _rt.Arena() as a:
+        pa = a.alloc(PodCached, 10, 20)
+        assert not hasattr(pa, _CACHED_HASH_ATTR)
+        assert hash(pa) == h
+        assert getattr(pa, _CACHED_HASH_ATTR) == h
+
+    o = ObjCached('abc')
+    assert not hasattr(o, _CACHED_HASH_ATTR)
+    assert hash(o) == hash(('abc',))
+    assert getattr(o, _CACHED_HASH_ATTR) == hash(('abc',))
+
+    ee = ExplicitEqCached(42)
+    assert not hasattr(ee, _CACHED_HASH_ATTR)
+    assert hash(ee) == hash((42,))
+    assert getattr(ee, _CACHED_HASH_ATTR) == hash((42,))
+
+    so = StrOnlyAutoUnboxed('hello')
+    assert not hasattr(so, _CACHED_HASH_ATTR)
+    assert hash(so) == hash(('hello',))
+    assert getattr(so, _CACHED_HASH_ATTR) == hash(('hello',))
+
+    ifc = InitFalseCached(7)
+    assert not hasattr(ifc, _CACHED_HASH_ATTR)
+    assert hash(ifc) == hash((7,))
+    assert getattr(ifc, _CACHED_HASH_ATTR) == hash((7,))
+
+    # Subclass reuses base's cached-hash slot rather than duplicating it.
+    assert SubCached.__basicsize__ == PodCached.__basicsize__ + 8
+    sc = SubCached(1, 2, 3)
+    assert not hasattr(sc, _CACHED_HASH_ATTR)
+    assert hash(sc) == hash((1, 2, 3))
+    assert getattr(sc, _CACHED_HASH_ATTR) == hash((1, 2, 3))
+
+    su = SubUncached(1, 2, 3)
+    assert not hasattr(su, _CACHED_HASH_ATTR)
+    assert hash(su) == hash((1, 2, 3))
+    assert not hasattr(su, _CACHED_HASH_ATTR)
+
+    si = SubInheritHash(1, 2, 3)
+    assert not hasattr(si, _CACHED_HASH_ATTR)
+    assert hash(si) == hash((1, 2))
+    assert getattr(si, _CACHED_HASH_ATTR) == hash((1, 2))
+
+    class PlainSub(PodCached):
+        pass
+
+    ps = PlainSub(5, 6)
+    assert not hasattr(ps, _CACHED_HASH_ATTR)
+    assert hash(ps) == hash((5, 6))
+    assert getattr(ps, _CACHED_HASH_ATTR) == hash((5, 6))
+
+    e = EmptyCached()
+    assert not hasattr(e, _CACHED_HASH_ATTR)
+    assert hash(e) == hash(())
+    assert getattr(e, _CACHED_HASH_ATTR) == hash(())
+
+    # copy / deepcopy / replace
+    p2 = copy.copy(p)
+    assert p2 == p and not hasattr(p2, _CACHED_HASH_ATTR) and hash(p2) == h
+    p3 = copy.deepcopy(p)
+    assert p3 == p and not hasattr(p3, _CACHED_HASH_ATTR) and hash(p3) == h
+    p4 = dc.replace(p, y=99)
+    assert not hasattr(p4, _CACHED_HASH_ATTR) and hash(p4) == hash((10, 99))
+
+    # Edge case: hash values of 0 and -1 (which Python normalizes to -2).
+    class HashZero:
+        def __hash__(self) -> int:
+            return 0
+
+    class HashNegOne:
+        def __hash__(self) -> int:
+            return -1
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.class_extra_options(cache_hash=True)
+    class EdgeHash:
+        v: object
+
+    # Override __paal_compute_hash__ to directly exercise 0 and -1 boundary values on the ~h bijection.
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.no_gc(True)
+    @dc.class_extra_options(cache_hash=True)
+    class DirectEdgeHash:
+        val: int
+
+    orig_compute = DirectEdgeHash.__paal_compute_hash__  # type: ignore[attr-defined]
+    DirectEdgeHash.__paal_compute_hash__ = lambda self: self.val  # type: ignore[attr-defined]
+    try:
+        z0 = DirectEdgeHash(0)
+        assert not hasattr(z0, _CACHED_HASH_ATTR)
+        assert hash(z0) == 0
+        assert getattr(z0, _CACHED_HASH_ATTR) == 0
+        assert hash(z0) == 0
+
+        zm1 = DirectEdgeHash(-1)
+        assert not hasattr(zm1, _CACHED_HASH_ATTR)
+        assert hash(zm1) == -2
+        assert getattr(zm1, _CACHED_HASH_ATTR) == -2
+        assert hash(zm1) == -2
+
+        zm2 = DirectEdgeHash(-2)
+        assert hash(zm2) == -2
+        assert getattr(zm2, _CACHED_HASH_ATTR) == -2
+
+        zhuge = DirectEdgeHash(1 << 100)
+        assert hash(zhuge) == hash(1 << 100)
+        assert getattr(zhuge, _CACHED_HASH_ATTR) == hash(1 << 100)
+    finally:
+        DirectEdgeHash.__paal_compute_hash__ = orig_compute  # type: ignore[attr-defined]
+
+    eh0 = EdgeHash(HashZero())
+    assert hash(eh0) == hash((HashZero(),))
+    eh1 = EdgeHash(HashNegOne())
+    assert hash(eh1) == hash((HashNegOne(),))
+
+    # Concurrent hashing under free-threading (atomic relaxed slot, no races).
+    shared = [PodCached(i, i * 3) for i in range(64)]
+    expected = [hash((i, i * 3)) for i in range(64)]
+    errs: list[BaseException] = []
+
+    def worker() -> None:
+        try:
+            for _ in range(50):
+                for obj, exp in zip(shared, expected):
+                    assert hash(obj) == exp
+        except BaseException as exc:  # noqa: BLE001
+            errs.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errs, errs

@@ -23,11 +23,13 @@ from ...bytecode.decoding import decode
 from ...cpy.layout import object_layout
 from ...utils import check
 from ...utils import dataclasses as dc
+from ..ir import ops as _ops
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import ForIter
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
+from ..ir.graphs import Raise
 from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolOf
@@ -128,6 +130,103 @@ _CO_COROUTINE = 0x80
 _CO_NOT_PLAIN = 0x20 | 0x80 | 0x100 | 0x200  # generators, coroutines of each kind
 _RETURN_GENERATOR = opcode.opmap['RETURN_GENERATOR']
 _POP_TOP = opcode.opmap['POP_TOP']
+
+# Pure read/guard/arithmetic ops whose cold exit inside a tiny zero-side-effect leaf splice can safely abort directly
+# to the caller's `CALL` / `LOAD_ATTR` / `BINARY_OP` (`callee=None`, preserving `state.drops`) rather than emitting a
+# `Resumed` block, `CheckBreaker`, `ran_python_at` type-fact barrier, and join-block merge.
+_PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
+    # Guards
+    _ops.GuardType,
+    _ops.GuardClassVersion,
+    _ops.GuardVersionSet,
+    _ops.GuardFunction,
+    _ops.GuardGlobal,
+    _ops.GuardUnshadowed,
+    _ops.GuardIs,
+    _ops.GuardNonNull,
+    _ops.GuardEmptyDict,
+    _ops.GuardFieldIs,
+    _ops.GuardNoDict,
+    _ops.GuardListOrTuple,
+    _ops.GuardTupleLen,
+    _ops.GuardCFunction,
+    _ops.GuardCell,
+    _ops.GuardNoFrameObject,
+    # Numbers, bitwise, bools, comparisons
+    _ops.UnboxInt,
+    _ops.UnboxFloat,
+    _ops.UnboxNumber,
+    _ops.UnboxIntIndex,
+    _ops.BoolOf,
+    _ops.BoolNot,
+    _ops.BoolToInt,
+    _ops.BoolBitop,
+    _ops.IntBinary,
+    _ops.IntUnary,
+    _ops.IntAbs,
+    _ops.IntCompare,
+    _ops.IntCompareObj,
+    _ops.IntBitop,
+    _ops.IntBitCount,
+    _ops.IntBitLength,
+    _ops.IntArithObj,
+    _ops.IntToFloat,
+    _ops.FloatBinary,
+    _ops.FloatCompare,
+    _ops.FloatNeg,
+    _ops.FloatAbs,
+    _ops.FloatToInt,
+    _ops.FloatSqrt,
+    _ops.FloatTrig,
+    _ops.BoxInt,
+    _ops.BoxFloat,
+    _ops.BoxBool,
+    _ops.Truth,
+    _ops.IsNone,
+    _ops.IsSame,
+    _ops.IsTrue,
+    _ops.IsTypeVersion,
+    _ops.IsInstance,
+    _ops.IsInstanceKnown,
+    _ops.IsSubclass,
+    _ops.IsSubclassKnown,
+    _ops.AbcToken,
+    _ops.Compare,
+    _ops.PolyEq,
+    # Pure reads (zero mutation, no dynamic __dict__ AttributeError fields)
+    _ops.LoadMember,
+    _ops.ReadGlobal,
+    _ops.LoadClass,
+    _ops.LoadTypeName,
+    _ops.LoadTupleItem,
+    _ops.TupleItem,
+    _ops.UnpackItem,
+    _ops.UnpackList,
+    _ops.ArrayLen,
+    _ops.ArrayBuf,
+    _ops.ArrayIntItem,
+    _ops.ArrayDoubleItem,
+    _ops.BytesItem,
+    _ops.ByteArrayItem,
+    _ops.StrOrdItem,
+    _ops.TypeOf,
+    _ops.WeakrefGet,
+    _ops.Ord,
+    _ops.Chr,
+    _ops.TupleEqual,
+    _ops.Tuple2Eq,
+    _ops.TupleCompare,
+    _ops.StrEqual,
+    _ops.BytesEqual,
+    # Constants / trivial
+    _ops.Const,
+    _ops.ConstInt,
+    _ops.ConstFloat,
+    _ops.ConstBool,
+    _ops.Null,
+    _ops.Dup,
+    _ops.Close,
+)
 _MAX_BOUND_PARAMS = 16
 
 _MAX_INLINE_DEPTH = 4
@@ -1011,7 +1110,7 @@ class Inliner:
             arg_vals: list[Value] = []
             for at in range(len(caller.stack) - nparams, len(caller.stack)):
                 entry = caller.stack[at]
-                if entry.local is not None:
+                if entry.local is not None and entry.value.rep not in NUMBERS:
                     caller.stack[at] = entry = self._lf.boxed(entry)
                 arg_vals.append(entry.value)
 
@@ -2705,7 +2804,7 @@ class Inliner:
                 n_stack_args = nparams - (1 if has_bound else 0)
                 for at in range(args_end - n_stack_args, args_end):
                     entry = caller.stack[at]
-                    if entry.local is not None:
+                    if entry.local is not None and entry.value.rep not in NUMBERS:
                         caller.stack[at] = entry = self._lf.boxed(entry)
                     arg_vals.append(entry.value)
 
@@ -3037,6 +3136,8 @@ class Inliner:
         self._lf.callee_managed_dict = outer_callee_md
         self._lf.graph.pins += [func, code, *callee_kept]
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
+        if resumed_at is not None:
+            self._try_drop_pure_leaf_resumed(resumed_at, raw_instrs, decoded, exits, ctx, ctor_inst)
         if resumed_at is not None and not self._resumes_at(resumed_at):
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
             start.term = self._lf.arena.alloc(Jump, target=check.not_none(start.term).successors()[0])
@@ -3216,6 +3317,53 @@ class Inliner:
             self._lf.await_done = True
         return True
 
+    def _try_drop_pure_leaf_resumed(
+            self,
+            resumed_at: Block,
+            raw_instrs: int,
+            decoded: DecodedCode,
+            exits: ta.Sequence[_Exit],
+            ctx: Inline,
+            ctor_inst: Value | None,
+    ) -> None:
+        """
+        For tiny pure leaf splices (zero side effects, zero exception handlers, zero call-outs, zero
+        `Leave`/`Raise`/`ForIter`/loops), convert any pure guard/read/arith `op.state` from a `CalleeFrame` resume
+        into a direct caller-side abort (`callee=None`, preserving `op.state.drops`). When all references to
+        `resumed_at` are stripped, the caller omits the entire `Resumed` block, `CheckBreaker`, `ran_python_at`
+        type-fact barrier, and join-block overhead.
+        """
+
+        if raw_instrs > 16 or ctor_inst is not None or ctx.quiet or ctx.counting:
+            return
+        if any(i.handler is not None for i in decoded.instrs):
+            return
+        if any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
+            return
+        to_strip: list[_ops.Op] = []
+        for b in self._lf.graph.blocks[resumed_at.number:]:
+            term = b.term
+            if isinstance(term, Raise):
+                return
+            if isinstance(term, (Leave, ForIter)):
+                tst = term.state
+                if tst is not None and tst.callee is not None and tst.callee.resumed is resumed_at:
+                    return
+            for op in b.ops:
+                if isinstance(op, BackEdge):
+                    return
+                st = op.state
+                if st is not None and st.callee is not None and st.callee.resumed is resumed_at:
+                    if not isinstance(op, _PURE_LEAF_ABORT_OPS):
+                        return
+                    if any(cf.done or cf.ctor_inst is not None for cf in st.callee.chain()):
+                        return
+                    to_strip.append(op)
+        ar = self._lf.arena
+        for op in to_strip:
+            st = check.not_none(op.state)
+            op.state = ar.alloc(FrameState, st.instr, st.stack, st.pending, st.live, st.drops, None)
+
     def _resumes_at(self, block: Block) -> bool:
         """Whether any frame state made so far says the interpreter may finish a callee and go on at `block`."""
 
@@ -3223,7 +3371,17 @@ class Inliner:
             return state is not None and state.callee is not None and state.callee.resumed is block
 
         for b in self._lf.graph.blocks[block.number:]:
-            if any(there(op.state) for op in b.ops) or (isinstance(b.term, (Leave, ForIter)) and there(b.term.state)):
+            if (
+                    any(
+                        there(op.state) and not (
+                            isinstance(op, IntBinary) and (
+                                op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked
+                            )
+                        )
+                        for op in b.ops
+                    ) or
+                    (isinstance(b.term, (Leave, ForIter)) and there(b.term.state))
+            ):
                 return True
 
         return False

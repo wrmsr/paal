@@ -303,6 +303,7 @@ def _make_struct_class(
         weakref_slot: bool,
         no_gc: bool = False,  # noqa
         arena: bool = False,  # noqa
+        cache_hash: bool = False,
 ) -> type:
     (
         cls_dict,
@@ -311,6 +312,9 @@ def _make_struct_class(
         cls,
         slot_fields,
     )
+
+    if cache_hash:
+        cls_dict.pop('__hash__', None)
 
     #
 
@@ -329,6 +333,7 @@ def _make_struct_class(
         no_gc=no_gc,
         weakref=add_weakref,
         arena=arena,
+        cache_hash=cache_hash,
     )
 
     if module is not None:

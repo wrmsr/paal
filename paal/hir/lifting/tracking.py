@@ -3,6 +3,7 @@ What the lifter keeps of the frame as it walks the bytecode: the operand stack a
 of those values, and - inside a body spliced in - what the body holds. The lifter's rules (attributes, calls) read
 and write these.
 """
+import array
 import re
 import types
 import typing as ta
@@ -220,6 +221,7 @@ IMMUTABLE_TYPES = frozenset({
     str,
     bytes,
     bytearray,
+    array.array,
     complex,
     type(None),
     list,

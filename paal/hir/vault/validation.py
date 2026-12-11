@@ -307,6 +307,10 @@ def extract_c_target(obj: object, *, is_method: bool) -> tuple[int, int, int | N
         self_addr = None
         cls_addr = id(ta.cast(ta.Any, obj).__objclass__)
 
+    elif not is_method and tp is type and (ta.cast(type, obj).__flags__ & (1 << 8)):
+        # Immutable C type invoked through a pure `ll_helper` (e.g. `array.array` -> `paal_array_new1`/`2`).
+        return (0, _OBJ.meth_fastcall | _OBJ.meth_keywords, id(obj), 0)
+
     else:
         return None
 

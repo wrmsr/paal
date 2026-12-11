@@ -1,4 +1,6 @@
 """Rebuild cheap addresses and integer constants after global scheduling, before selection (docs/67)."""
+import array
+
 from .bits import wrap64
 from .cfg import loopiter
 from .load import loadsz
@@ -21,6 +23,8 @@ from .types import Ins
 from .types import R
 from .types import Ref
 from .types import is_reg
+from .types import ref_type
+from .types import ref_val
 from .util import ISCMP
 from .util import Context
 from .util import get_con
@@ -40,60 +44,71 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
     Phi, terminator and memory operands retain their original definitions. Requires SSA; invalidates use lists.
     """
 
-    definitions: list[tuple[Ins, int]] = []
-    uses = [0] * fn.ntmp
-    defs = [0] * fn.ntmp
+    ntmp = fn.ntmp
+    def_ins: list[Ins] = []
+    def_loops = array.array('i')
+    z_ntmp = bytes(ntmp * 4)
+    uses = array.array('i', z_ntmp)
+    defs = array.array('i', z_ntmp)
     b = fn.start
     while b is not None:
         phi = b.phi
         while phi is not None:
-            defs[phi.to.val] += 1
+            defs[ref_val(phi.to)] += 1
             phi = phi.link
 
+        bloop = b.loop
         for i in b.ins:
-            if i.to.type == RTMP and i.to.val >= TMP0:
-                defs[i.to.val] += 1
-                if i.op in (O.add, O.sub, O.copy) and i.cls in (KW, KL):
-                    definitions.append((i, b.loop))
+            to = i.to
+            if ref_type(to) == RTMP and ref_val(to) >= TMP0:
+                defs[ref_val(to)] += 1
+                op = i.op
+                if (op == O.add or op == O.sub or op == O.copy) and (i.cls == KW or i.cls == KL):
+                    def_ins.append(i)
+                    def_loops.append(bloop)
 
-            for r in i.arg:
-                if r.type == RTMP and r.val >= TMP0:
-                    uses[r.val] += 1
+            a0 = i.arg0
+            if ref_type(a0) == RTMP and ref_val(a0) >= TMP0:
+                uses[ref_val(a0)] += 1
+            a1 = i.arg1
+            if ref_type(a1) == RTMP and ref_val(a1) >= TMP0:
+                uses[ref_val(a1)] += 1
         b = b.link
 
     candidates: dict[int, Ins] = {}
     def_loop: dict[int, int] = {}
-    for i, bloop in definitions:
-        t = i.to.val
+    for di_idx in range(len(def_ins)):
+        i = def_ins[di_idx]
+        t = ref_val(i.to)
         if defs[t] != 1 or uses[t] < 2:
             continue
 
         if (
                 i.op == O.copy and
-                i.arg[0].type == RCON and fn.con[i.arg[0].val].type == CBITS
+                ref_type(i.arg0) == RCON and fn.con[ref_val(i.arg0)].type == CBITS
         ):
             candidates[t] = i
-            def_loop[t] = bloop
+            def_loop[t] = def_loops[di_idx]
             continue
 
         if i.op not in (O.add, O.sub) or i.cls != KL:
             continue
-        base, offset = i.arg
-        if base.type != RTMP or base.val not in parameters or offset.type != RCON:
+        base, offset = i.arg0, i.arg1
+        if ref_type(base) != RTMP or ref_val(base) not in parameters or ref_type(offset) != RCON:
             continue
-        if defs[base.val] > 1:
+        if defs[ref_val(base)] > 1:
             continue
-        con = fn.con[offset.val]
+        con = fn.con[ref_val(offset)]
 
         # A single small-immediate add/sub on both amd64 and arm64; no symbol or wide-constant materialization.
         if con.type == CBITS and -4095 <= wrap64(con.bits) <= 4095:
             candidates[t] = i
-            def_loop[t] = bloop
+            def_loop[t] = def_loops[di_idx]
 
     if not candidates:
         return False
 
-    loop_with_call: set[int] = set()
+    loop_with_call = bytearray(fn.nblk)
     has_loop = False
     if fn.nblk > 0 and len(fn.rpo) >= fn.nblk:
         b = fn.start
@@ -103,97 +118,154 @@ def rematerialize(ctx: Context, fn: Fn, parameters: set[int]) -> bool:
                 break
             b = b.link
     if has_loop:
-        has_call = [any(i.op == O.call for i in b.ins) for b in fn.rpo[:fn.nblk]]
-        hdr_has_call: set[int] = set()
+        has_call = bytearray(fn.nblk)
+        rpo = fn.rpo
+        for n in range(fn.nblk):
+            for ci in rpo[n].ins:
+                if ci.op == O.call:
+                    has_call[n] = 1
+                    break
+        hdr_has_call = bytearray(fn.nblk)
+        any_hdr_call = False
 
         def _mark_hdr(hd: Blk, blk: Blk) -> None:
+            nonlocal any_hdr_call
             if has_call[blk.id]:
-                hdr_has_call.add(hd.id)
+                hdr_has_call[hd.id] = 1
+                any_hdr_call = True
 
         loopiter(fn, _mark_hdr)
-        if hdr_has_call:
+        if any_hdr_call:
             def _mark_blk(hd: Blk, blk: Blk) -> None:
-                if hd.id in hdr_has_call:
-                    loop_with_call.add(blk.id)
+                if hdr_has_call[hd.id]:
+                    loop_with_call[blk.id] = 1
 
             loopiter(fn, _mark_blk)
 
+    arena = fn.arena
     b = fn.start
     while b is not None:
-        in_call_free_loop = b.loop > 1 and b.id not in loop_with_call
+        in_call_free_loop = b.loop > 1 and not loop_with_call[b.id]
+        bloop = b.loop
+        ins = b.ins
+        nins = len(ins)
         out: list[Ins] = []
         local: dict[int, Ref] = {}
         p = 0
-        while p < len(b.ins):
-            group = [b.ins[p]]
+        while p < nins:
+            grp_start = p
+            g0 = ins[p]
             p += 1
-            if group[0].op == O.copy and is_reg(group[0].to):
+            if g0.op == O.copy and is_reg(g0.to):
                 # ABI argument copies are parallel: compute every new operand before the whole group, including
                 # an indirect call target. Inserting an add between copies would break the group's constraints.
-                while p < len(b.ins) and b.ins[p].op == O.copy and is_reg(b.ins[p].to):
-                    group.append(b.ins[p])
+                while p < nins and ins[p].op == O.copy and is_reg(ins[p].to):
                     p += 1
 
-                if p < len(b.ins) and b.ins[p].op == O.call:
-                    group.append(b.ins[p])
+                if p < nins and ins[p].op == O.call:
                     p += 1
 
-            elif group[0].op == O.sel0:
+            elif g0.op == O.sel0:
                 # sel0 and its following sel1 instructions form one contiguous select group for instruction selection.
-                while p < len(b.ins) and b.ins[p].op == O.sel1:
-                    group.append(b.ins[p])
+                while p < nins and ins[p].op == O.sel1:
                     p += 1
 
-            prefix: list[Ins] = []
-            for i in group:
-                for n, r in enumerate(i.arg):
-                    if r.type != RTMP or r.val not in candidates:
-                        continue
-                    if in_call_free_loop and b.loop > def_loop[r.val]:
-                        continue
-                    replacement = local.get(r.val)
-                    if replacement is None:
-                        d = candidates[r.val]
-                        replacement = new_tmp(ctx, 'remat', d.cls, fn)
-                        prefix.append(fn.arena.alloc(Ins, d.op, d.cls, replacement, list(d.arg)))
-                        local[r.val] = replacement
+            for idx in range(grp_start, p):
+                i = ins[idx]
+                r0 = i.arg0
+                if ref_type(r0) == RTMP:
+                    rv = ref_val(r0)
+                    if rv in candidates and not (in_call_free_loop and bloop > def_loop[rv]):
+                        replacement = local.get(rv)
+                        if replacement is None:
+                            d = candidates[rv]
+                            replacement = new_tmp(ctx, 'remat', d.cls, fn)
+                            out.append(arena.alloc(Ins, d.op, d.cls, replacement, d.arg0, d.arg1))
+                            local[rv] = replacement
+                        i.arg0 = replacement
+                r1 = i.arg1
+                if ref_type(r1) == RTMP:
+                    rv = ref_val(r1)
+                    if rv in candidates and not (in_call_free_loop and bloop > def_loop[rv]):
+                        replacement = local.get(rv)
+                        if replacement is None:
+                            d = candidates[rv]
+                            replacement = new_tmp(ctx, 'remat', d.cls, fn)
+                            out.append(arena.alloc(Ins, d.op, d.cls, replacement, d.arg0, d.arg1))
+                            local[rv] = replacement
+                        i.arg1 = replacement
 
-                    i.arg[n] = replacement
-
-            out.extend(prefix)
-            out.extend(group)
-            if group[-1].op == O.call:
+            for idx in range(grp_start, p):
+                out.append(ins[idx])
+            if ins[p - 1].op == O.call:
                 local.clear()
 
         b.ins = out
         b = b.link
 
-    remaining: set[int] = set()
-    work: list[Ref] = []
+    remaining = bytearray(fn.ntmp)
+    mem = fn.mem
     b = fn.start
     while b is not None:
         for i in b.ins:
-            work.extend(i.arg)
-        work.append(b.jmp.arg)
+            r0 = i.arg0
+            rt0 = ref_type(r0)
+            if rt0 == RTMP:
+                remaining[ref_val(r0)] = 1
+            elif rt0 == RMEM:
+                m = mem[ref_val(r0)]
+                if ref_type(m.base) == RTMP:
+                    remaining[ref_val(m.base)] = 1
+                if ref_type(m.index) == RTMP:
+                    remaining[ref_val(m.index)] = 1
+            r1 = i.arg1
+            rt1 = ref_type(r1)
+            if rt1 == RTMP:
+                remaining[ref_val(r1)] = 1
+            elif rt1 == RMEM:
+                m = mem[ref_val(r1)]
+                if ref_type(m.base) == RTMP:
+                    remaining[ref_val(m.base)] = 1
+                if ref_type(m.index) == RTMP:
+                    remaining[ref_val(m.index)] = 1
+
+        ja = b.jmp.arg
+        jat = ref_type(ja)
+        if jat == RTMP:
+            remaining[ref_val(ja)] = 1
+        elif jat == RMEM:
+            m = mem[ref_val(ja)]
+            if ref_type(m.base) == RTMP:
+                remaining[ref_val(m.base)] = 1
+            if ref_type(m.index) == RTMP:
+                remaining[ref_val(m.index)] = 1
+
         pphi = b.phi
         while pphi is not None:
-            work.extend(pphi.arg)
+            for pa in pphi.arg:
+                pat = ref_type(pa)
+                if pat == RTMP:
+                    remaining[ref_val(pa)] = 1
+                elif pat == RMEM:
+                    m = mem[ref_val(pa)]
+                    if ref_type(m.base) == RTMP:
+                        remaining[ref_val(m.base)] = 1
+                    if ref_type(m.index) == RTMP:
+                        remaining[ref_val(m.index)] = 1
             pphi = pphi.link
         b = b.link
 
-    while work:
-        r = work.pop()
-        if r.type == RTMP:
-            remaining.add(r.val)
-
-        elif r.type == RMEM:
-            m = fn.mem[r.val]
-            work.append(m.base)
-            work.append(m.index)
-
     b = fn.start
     while b is not None:
-        b.ins = [i for i in b.ins if i.to.val not in candidates or i.to.val in remaining]
+        ins_b = b.ins
+        has_dead = False
+        for i in ins_b:
+            tv = ref_val(i.to)
+            if tv in candidates and not remaining[tv]:
+                has_dead = True
+                break
+        if has_dead:
+            b.ins = [i for i in ins_b if (tv := ref_val(i.to)) not in candidates or remaining[tv]]
         b = b.link
     return True
 
@@ -203,9 +275,9 @@ _WIDE_MAX_DEPTH = 6
 
 
 def _is_wide_con(r: Ref, fn: Fn) -> int | None:
-    if r.type != RCON:
+    if ref_type(r) != RCON:
         return None
-    c = fn.con[r.val]
+    c = fn.con[ref_val(r)]
     if c.type != CBITS or type(c.bits) is not int:
         return None
     v = c.bits
@@ -221,7 +293,7 @@ def _mem_offset_ok(op: int, delta: int, is_arm64: bool) -> bool:
         return True
     if op in (O.ldarl, O.stlrl, O.stlrb):
         return False
-    sz = loadsz(Ins(op, KL, R, [R, R])) if is_load(op) else storesz(Ins(op, KL, R, [R, R]))
+    sz = loadsz(Ins(op, KL, R, R, R)) if is_load(op) else storesz(Ins(op, KL, R, R, R))
     return -256 <= delta <= 255 or (0 <= delta <= 4095 * sz and (delta % sz) == 0)
 
 
@@ -262,8 +334,11 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
         if ref is not None:
             return ref
         ref = new_tmp(ctx, 'c64', KL, fn)
-        _add_insert(entry[2], entry[3], Ins(O.copy, KL, ref, [entry[6], R]))
-        entry[5].arg[entry[4]] = ref
+        _add_insert(entry[2], entry[3], fn.arena.alloc(Ins, O.copy, KL, ref, entry[6], R))
+        if entry[4] == 0:
+            entry[5].arg0 = ref
+        else:
+            entry[5].arg1 = ref
         entry[1] = ref
         return ref
 
@@ -318,26 +393,26 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
             for idx in range(grp_start, p):
                 i = ins[idx]
                 op = i.op
-                if op == O.copy and i.cls == KL and i.to.type == RTMP and i.to.val >= TMP0:
-                    if (v := _is_wide_con(i.arg[0], fn)) is not None:
+                if op == O.copy and i.cls == KL and ref_type(i.to) == RTMP and ref_val(i.to) >= TMP0:
+                    if (v := _is_wide_con(i.arg0, fn)) is not None:
                         matched = None
                         for entry, _ in active:
                             if entry[0] == v:
                                 matched = entry
                                 break
                         if matched is not None:
-                            i.arg[0] = _materialize(matched)
+                            i.arg0 = _materialize(matched)
                             changed = True
                         else:
-                            active.append(([v, i.to, bid, grp_start, 0, i, i.arg[0]], 0))
+                            active.append(([v, i.to, bid, grp_start, 0, i, i.arg0], 0))
                             if len(active) > _WIDE_MAX_BASES:
                                 del active[0]
                     continue
 
                 acls = optab[op].argcls
                 for n in (0, 1):
-                    r = i.arg[n]
-                    if r.type != RCON:
+                    r = i.arg0 if n == 0 else i.arg1
+                    if ref_type(r) != RCON:
                         continue
                     v = _is_wide_con(r, fn)
                     if v is None:
@@ -357,7 +432,10 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
                             exact = entry
                             break
                     if exact is not None:
-                        i.arg[n] = _materialize(exact)
+                        if n == 0:
+                            i.arg0 = _materialize(exact)
+                        else:
+                            i.arg1 = _materialize(exact)
                         changed = True
                         continue
 
@@ -374,8 +452,15 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
                         if near is not None:
                             base_ref = _materialize(near)
                             addr_tmp = new_tmp(ctx, 'c64a', KL, fn)
-                            _add_insert(bid, grp_start, Ins(O.add, KL, addr_tmp, [base_ref, get_con(near_delta, fn)]))
-                            i.arg[n] = addr_tmp
+                            _add_insert(
+                                bid,
+                                grp_start,
+                                fn.arena.alloc(Ins, O.add, KL, addr_tmp, base_ref, get_con(near_delta, fn)),
+                            )
+                            if n == 0:
+                                i.arg0 = addr_tmp
+                            else:
+                                i.arg1 = addr_tmp
                             changed = True
                             continue
 
@@ -419,38 +504,49 @@ _SINK_OPS: frozenset[int] = frozenset((
 ))
 
 
-def _is_sinkable_cold_op(i: Ins, fn: Fn, defs: list[int]) -> bool:
+def _is_sinkable_cold_op(i: Ins, fn: Fn, defs: array.array) -> bool:
     """True if `i` is a cheap, pure, <=1-register SSA op safe to clone into `.cold` blocks."""
 
     op = i.op
     if op not in _SINK_OPS and not is_ext(op) and not ISCMP[op][0]:
         return False
-    if i.to.type != RTMP or i.to.val < TMP0 or defs[i.to.val] != 1:
+    if ref_type(i.to) != RTMP or ref_val(i.to) < TMP0 or defs[ref_val(i.to)] != 1:
         return False
     nreg = 0
-    for a in i.arg:
-        if a.type == RMEM:
+    a = i.arg0
+    at = ref_type(a)
+    if at == RMEM:
+        return False
+    if at == RTMP and ref_val(a) != 0:
+        av = ref_val(a)
+        if av < TMP0 or defs[av] != 1:
             return False
-        if a.type == RTMP and a.val != 0:
-            if a.val < TMP0 or defs[a.val] != 1:
-                return False
-            nreg += 1
+        nreg += 1
+    a = i.arg1
+    at = ref_type(a)
+    if at == RMEM:
+        return False
+    if at == RTMP and ref_val(a) != 0:
+        av = ref_val(a)
+        if av < TMP0 or defs[av] != 1:
+            return False
+        nreg += 1
     return nreg <= 1
 
 
-def _is_foldable_addr_op(i: Ins, fn: Fn, defs: list[int]) -> bool:
+def _is_foldable_addr_op(i: Ins, fn: Fn, defs: array.array) -> bool:
     """True if `i` is `base +/- small_imm` (KL) that folds into load/store addressing on amd64 and arm64."""
 
     if i.op not in (O.add, O.sub) or i.cls != KL:
         return False
-    if i.to.type != RTMP or i.to.val < TMP0 or defs[i.to.val] != 1:
+    if ref_type(i.to) != RTMP or ref_val(i.to) < TMP0 or defs[ref_val(i.to)] != 1:
         return False
-    a0, a1 = i.arg
-    if i.op == O.add and a0.type == RCON:
+    a0, a1 = i.arg0, i.arg1
+    if i.op == O.add and ref_type(a0) == RCON:
         a0, a1 = a1, a0
-    if a0.type != RTMP or a0.val < TMP0 or defs[a0.val] != 1 or a1.type != RCON:
+    if ref_type(a0) != RTMP or ref_val(a0) < TMP0 or defs[ref_val(a0)] != 1 or ref_type(a1) != RCON:
         return False
-    c = fn.con[a1.val]
+    c = fn.con[ref_val(a1)]
     return c.type == CBITS and type(c.bits) is int and -256 <= c.bits <= 4095
 
 
@@ -464,84 +560,88 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
          `[base + imm]` and delete the `add`/`sub` (and its spill) from the hot path.
     """
 
+    nblk = fn.nblk
+    rpo = fn.rpo
+    is_cold_arr = bytearray(nblk)
     has_cold = False
-    b_scan = fn.start
-    while b_scan is not None:
-        if b_scan.name.endswith('.cold'):
+    for bi in range(nblk):
+        if rpo[bi].name.endswith('.cold'):
+            is_cold_arr[bi] = 1
             has_cold = True
-            break
-        b_scan = b_scan.link
     if not has_cold:
         return False
 
+    arena = fn.arena
     any_changed = False
+    # Bit flags per temp: 1=phi_used, 2=cold_used, 4=hot_non_mem_used, 8=hot_mem_used, 16=to_delete.
     for _ in range(2):
         ntmp = fn.ntmp
-        defs = [0] * ntmp
-        hot_defs: dict[int, tuple[Blk, Ins]] = {}
-        phi_used: set[int] = set()
-        hot_non_mem_used: set[int] = set()
-        hot_mem_used: set[int] = set()
-        cold_used_blks: dict[int, set[int]] = {}
+        defs = array.array('i', bytes(ntmp * 4))
+        flags = bytearray(ntmp)
+        hot_def_v: list[int] = []
+        hot_def_i: list[Ins] = []
 
-        for b in fn.rpo[:fn.nblk]:
-            is_cold = b.name.endswith('.cold')
+        for bi in range(nblk):
+            b = rpo[bi]
+            is_cold = is_cold_arr[bi]
             phi = b.phi
             while phi is not None:
-                if phi.to.type == RTMP and phi.to.val >= TMP0:
-                    defs[phi.to.val] += 1
+                if ref_type(phi.to) == RTMP and ref_val(phi.to) >= TMP0:
+                    defs[ref_val(phi.to)] += 1
                 for a in phi.arg:
-                    if a.type == RTMP and a.val >= TMP0:
-                        phi_used.add(a.val)
+                    if ref_type(a) == RTMP and ref_val(a) >= TMP0:
+                        flags[ref_val(a)] |= 1
                 phi = phi.link
 
             for i in b.ins:
-                if i.to.type == RTMP and i.to.val >= TMP0:
-                    defs[i.to.val] += 1
+                to = i.to
+                if ref_type(to) == RTMP and ref_val(to) >= TMP0:
+                    tv = ref_val(to)
+                    defs[tv] += 1
                     if not is_cold:
-                        hot_defs[i.to.val] = (b, i)
+                        hot_def_v.append(tv)
+                        hot_def_i.append(i)
 
                 op = i.op
-                for n, a in enumerate(i.arg):
-                    if a.type != RTMP or a.val < TMP0:
-                        continue
-                    v = a.val
+                a0 = i.arg0
+                a0_is_tmp = ref_type(a0) == RTMP and ref_val(a0) >= TMP0
+                if a0_is_tmp:
+                    v0 = ref_val(a0)
                     if is_cold:
-                        s = cold_used_blks.get(v)
-                        if s is None:
-                            cold_used_blks[v] = {b.id}
-                        else:
-                            s.add(b.id)
+                        flags[v0] |= 2
+                    elif is_load(op):
+                        flags[v0] |= 8
                     else:
-                        is_mem = (is_load(op) and n == 0) or (
-                            is_store(op) and n == 1 and not (i.arg[0].type == RTMP and i.arg[0].val == v)
-                        )
-                        if is_mem:
-                            hot_mem_used.add(v)
-                        else:
-                            hot_non_mem_used.add(v)
+                        flags[v0] |= 4
+                a1 = i.arg1
+                if ref_type(a1) == RTMP and ref_val(a1) >= TMP0:
+                    v1 = ref_val(a1)
+                    if is_cold:
+                        flags[v1] |= 2
+                    elif is_store(op) and not (a0_is_tmp and ref_val(a0) == v1):
+                        flags[v1] |= 8
+                    else:
+                        flags[v1] |= 4
 
             ja = b.jmp.arg
-            if ja.type == RTMP and ja.val >= TMP0:
-                if is_cold:
-                    s = cold_used_blks.get(ja.val)
-                    if s is None:
-                        cold_used_blks[ja.val] = {b.id}
-                    else:
-                        s.add(b.id)
-                else:
-                    hot_non_mem_used.add(ja.val)
+            if ref_type(ja) == RTMP and ref_val(ja) >= TMP0:
+                flags[ref_val(ja)] |= 2 if is_cold else 4
 
         # Select candidates to clone into `.cold` blocks.
         to_clone: dict[int, Ins] = {}
-        to_delete: set[int] = set()
-        for v, (_, di) in hot_defs.items():
-            if v in phi_used or v not in cold_used_blks or v in hot_non_mem_used:
+        any_delete = False
+        for k_hd in range(len(hot_def_v)):
+            v = hot_def_v[k_hd]
+            fl = flags[v]
+            # Must have cold_used (2) and NOT phi_used (1) and NOT hot_non_mem_used (4).
+            if (fl & 7) != 2:
                 continue
-            if v not in hot_mem_used:
+            di = hot_def_i[k_hd]
+            if not (fl & 8):
                 if _is_sinkable_cold_op(di, fn, defs):
                     to_clone[v] = di
-                    to_delete.add(v)
+                    flags[v] |= 16
+                    any_delete = True
             elif _is_foldable_addr_op(di, fn, defs):
                 to_clone[v] = di
 
@@ -550,17 +650,18 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
 
         any_changed = True
         # Clone into each `.cold` block that uses a candidate, respecting parallel-copy and sel0/sel1 groups.
-        for b in fn.rpo[:fn.nblk]:
-            if not b.name.endswith('.cold'):
+        for bi in range(nblk):
+            if not is_cold_arr[bi]:
                 continue
+            b = rpo[bi]
             ins = b.ins
             nins = len(ins)
             # Quick check whether this cold block references any candidate.
-            touches = b.jmp.arg.type == RTMP and b.jmp.arg.val in to_clone
+            touches = ref_type(b.jmp.arg) == RTMP and ref_val(b.jmp.arg) in to_clone
             if not touches:
                 for i in ins:
-                    if (i.arg[0].type == RTMP and i.arg[0].val in to_clone) or (
-                            i.arg[1].type == RTMP and i.arg[1].val in to_clone
+                    if (ref_type(i.arg0) == RTMP and ref_val(i.arg0) in to_clone) or (
+                            ref_type(i.arg1) == RTMP and ref_val(i.arg1) in to_clone
                     ):
                         touches = True
                         break
@@ -571,51 +672,72 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
             out: list[Ins] = []
             p = 0
             while p < nins:
-                group = [ins[p]]
+                grp_start = p
+                g0 = ins[p]
                 p += 1
-                if group[0].op == O.copy and is_reg(group[0].to):
+                if g0.op == O.copy and is_reg(g0.to):
                     while p < nins and ins[p].op == O.copy and is_reg(ins[p].to):
-                        group.append(ins[p])
                         p += 1
                     if p < nins and ins[p].op == O.call:
-                        group.append(ins[p])
                         p += 1
-                elif group[0].op == O.sel0:
+                elif g0.op == O.sel0:
                     while p < nins and ins[p].op == O.sel1:
-                        group.append(ins[p])
                         p += 1
 
-                prefix: list[Ins] = []
-                for gi in group:
-                    for n, a in enumerate(gi.arg):
-                        if a.type == RTMP and a.val in to_clone:
-                            rep = local.get(a.val)
-                            if rep is None:
-                                d = to_clone[a.val]
-                                rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                                prefix.append(fn.arena.alloc(Ins, d.op, d.cls, rep, list(d.arg)))
-                                local[a.val] = rep
-                            gi.arg[n] = rep
-                out.extend(prefix)
-                out.extend(group)
+                for idx in range(grp_start, p):
+                    gi = ins[idx]
+                    a0 = gi.arg0
+                    if ref_type(a0) == RTMP and ref_val(a0) in to_clone:
+                        av = ref_val(a0)
+                        rep = local.get(av)
+                        if rep is None:
+                            d = to_clone[av]
+                            rep = new_tmp(ctx, 'csnk', d.cls, fn)
+                            out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
+                            local[av] = rep
+                        gi.arg0 = rep
+                    a1 = gi.arg1
+                    if ref_type(a1) == RTMP and ref_val(a1) in to_clone:
+                        av = ref_val(a1)
+                        rep = local.get(av)
+                        if rep is None:
+                            d = to_clone[av]
+                            rep = new_tmp(ctx, 'csnk', d.cls, fn)
+                            out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
+                            local[av] = rep
+                        gi.arg1 = rep
 
-            if b.jmp.arg.type == RTMP and b.jmp.arg.val in to_clone:
-                v = b.jmp.arg.val
+                for idx in range(grp_start, p):
+                    out.append(ins[idx])
+
+            if ref_type(b.jmp.arg) == RTMP and ref_val(b.jmp.arg) in to_clone:
+                v = ref_val(b.jmp.arg)
                 rep = local.get(v)
                 if rep is None:
                     d = to_clone[v]
                     rep = new_tmp(ctx, 'csnk', d.cls, fn)
-                    out.append(fn.arena.alloc(Ins, d.op, d.cls, rep, list(d.arg)))
+                    out.append(arena.alloc(Ins, d.op, d.cls, rep, d.arg0, d.arg1))
                     local[v] = rep
                 b.jmp.arg = rep
 
             b.ins = out
 
-        if to_delete:
-            for b in fn.rpo[:fn.nblk]:
-                if b.name.endswith('.cold'):
+        if any_delete:
+            for bi in range(nblk):
+                if is_cold_arr[bi]:
                     continue
-                if any(i.to.type == RTMP and i.to.val in to_delete for i in b.ins):
-                    b.ins = [i for i in b.ins if not (i.to.type == RTMP and i.to.val in to_delete)]
+                b = rpo[bi]
+                ins_b = b.ins
+                has_del = False
+                for i in ins_b:
+                    to = i.to
+                    if ref_type(to) == RTMP and (tv := ref_val(to)) < ntmp and (flags[tv] & 16):
+                        has_del = True
+                        break
+                if has_del:
+                    b.ins = [
+                        i for i in ins_b
+                        if not (ref_type(i.to) == RTMP and (tv := ref_val(i.to)) < ntmp and (flags[tv] & 16))
+                    ]
 
     return any_changed

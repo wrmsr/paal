@@ -19,6 +19,7 @@ from .types import Fn
 from .types import R
 from .types import Ref
 from .types import kbase
+from .types import ref_val
 from .types import rsval
 from .types import rtype
 from .util import Context
@@ -51,7 +52,7 @@ class _Simpl:
 
         self._ctx = ctx
 
-    def _blit(self, sd: list[Ref], sz: int, fn: Fn) -> None:
+    def _blit(self, s0: Ref, s1: Ref, sz: int, fn: Fn) -> None:
         fwd = sz >= 0
         sz = abs(sz)
         off = sz if fwd else 0
@@ -62,16 +63,16 @@ class _Simpl:
                     off -= size
                 r = new_tmp(self._ctx, 'blt', KL, fn)
                 if off == 0:
-                    emit(self._ctx, st, 0, R, r, sd[1])
-                    emit(self._ctx, ld, cls, r, sd[0], R)
+                    emit(self._ctx, st, 0, R, r, s1)
+                    emit(self._ctx, ld, cls, r, s0, R)
                 else:
                     ro = get_con(off, fn)
                     r1 = new_tmp(self._ctx, 'blt', KL, fn)
                     emit(self._ctx, st, 0, R, r, r1)
-                    emit(self._ctx, O.add, KL, r1, sd[1], ro)
+                    emit(self._ctx, O.add, KL, r1, s1, ro)
                     r1 = new_tmp(self._ctx, 'blt', KL, fn)
                     emit(self._ctx, ld, cls, r, r1, R)
-                    emit(self._ctx, O.add, KL, r1, sd[0], ro)
+                    emit(self._ctx, O.add, KL, r1, s0, ro)
 
                 if not fwd:
                     off += size
@@ -93,50 +94,51 @@ class _Simpl:
                     self._ctx.insb[self._ctx.curi + k] = b.ins[idx + 1 + k].copy()
                 new = True
 
-            self._blit(b.ins[idx - 1].arg, rsval(i.arg[0]), fn)
+            prev_i = b.ins[idx - 1]
+            self._blit(prev_i.arg0, prev_i.arg1, rsval(i.arg0), fn)
             return idx - 1, new
 
         if i.op in (O.udiv, O.urem):
-            r = i.arg[1]
+            r = i.arg1
             if kbase(i.cls) == 0 and rtype(r) == RCON:
-                c = fn.con[r.val]
+                c = fn.con[ref_val(r)]
                 if c.type == CBITS and ispow2(c.bits):
                     n = ulog2(c.bits)
                     if n == 0:
                         if i.op == O.urem:
                             i.op = O.copy
-                            i.arg[0] = CON_Z
-                            i.arg[1] = R
+                            i.arg0 = CON_Z
+                            i.arg1 = R
                         else:
                             i.op = O.copy
-                            i.arg[1] = R
+                            i.arg1 = R
 
                     elif i.op == O.urem:
                         i.op = O.and_
-                        i.arg[1] = get_con((1 << n) - 1, fn)
+                        i.arg1 = get_con((1 << n) - 1, fn)
 
                     else:
                         i.op = O.shr
-                        i.arg[1] = get_con(n, fn)
+                        i.arg1 = get_con(n, fn)
 
         elif i.op == O.mul:
-            r = i.arg[1]
+            r = i.arg1
             if kbase(i.cls) == 0 and rtype(r) == RCON:
-                c = fn.con[r.val]
+                c = fn.con[ref_val(r)]
                 if c.type == CBITS:
                     v = c.bits if i.cls == KL else (c.bits & 0xFFFFFFFF)
                     if v == 0:
                         i.op = O.copy
-                        i.arg[0] = CON_Z
-                        i.arg[1] = R
+                        i.arg0 = CON_Z
+                        i.arg1 = R
 
                     elif v == 1:
                         i.op = O.copy
-                        i.arg[1] = R
+                        i.arg1 = R
 
                     elif ispow2(v):
                         i.op = O.shl
-                        i.arg[1] = get_con(ulog2(v), fn)
+                        i.arg1 = get_con(ulog2(v), fn)
 
         if new:
             emiti(self._ctx, i)

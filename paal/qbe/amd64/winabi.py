@@ -33,6 +33,7 @@ from ..types import R
 from ..types import Ref
 from ..types import Typ
 from ..types import kbase
+from ..types import ref_val
 from ..types import req
 from ..types import rtype
 from ..util import Context
@@ -166,8 +167,8 @@ def amd64_winabi_retregs(r: Ref, p: list[int] | None) -> int:
     check(rtype(r) == RCALL)
 
     b = 0
-    num_int_returns = r.val & 1
-    num_float_returns = r.val & 2
+    num_int_returns = ref_val(r) & 1
+    num_float_returns = ref_val(r) & 2
     if num_int_returns == 1:
         b |= 1 << RAX
     else:
@@ -185,9 +186,9 @@ def amd64_winabi_argregs(r: Ref, p: list[int] | None) -> int:
 
     # On SysV, these are counts. Here, a count isn't sufficient, we actually need to know which ones are in use because
     # they're not necessarily contiguous.
-    int_passed = (r.val >> 4) & 15
-    float_passed = (r.val >> 8) & 15
-    env_param = (r.val >> 12) & 1
+    int_passed = (ref_val(r) >> 4) & 15
+    float_passed = (ref_val(r) >> 8) & 15
+    env_param = (ref_val(r) >> 12) & 1
 
     b = 0
     b |= (1 << RCX) if (int_passed & 1) else 0
@@ -333,7 +334,7 @@ class _Amd64WinabiAbi:
                 arg.size = 8
 
             elif instr.op in (O.argc, O.parc):
-                typ_index = instr.arg[0].val
+                typ_index = ref_val(instr.arg0)
                 type_ = self._ctx.typ[typ_index]
                 by_copy = _type_is_by_copy(type_)
                 _assign_register_or_stack(reg_usage, arg, is_float=False, by_copy=by_copy)
@@ -344,7 +345,7 @@ class _Amd64WinabiAbi:
                 arg.size = type_.size
 
             elif instr.op == O.arge:
-                env = instr.arg[0]
+                env = instr.arg0
                 arg.style = _APS_ENV_TAG
                 reg_usage.has_env = True
 
@@ -395,10 +396,10 @@ class _Amd64WinabiAbi:
 
         # Ocall's two arguments are the function to be called in 0, and, if the function returns a non-basic type, then
         # arg[1] is a reference to the type of the return.
-        il_has_struct_return = not req(call_instr.arg[1], R)
+        il_has_struct_return = not req(call_instr.arg1, R)
         is_struct_return = False
         if il_has_struct_return:
-            ret_type = self._ctx.typ[call_instr.arg[1].val]
+            ret_type = self._ctx.typ[ref_val(call_instr.arg1)]
             is_struct_return = _type_is_by_copy(ret_type)
             if is_struct_return:
                 _assign_register_or_stack(reg_usage, ret_arg_class, is_float=False, by_copy=True)
@@ -430,7 +431,7 @@ class _Amd64WinabiAbi:
         return_pad: Ins | None = None
         if is_struct_return:
             ret_pad_ref = new_tmp(self._ctx, 'abi.ret_pad', KL, func)
-            return_pad = Ins(O.alloc8, KL, ret_pad_ref, [get_con(ret_arg_class.size, func), R])
+            return_pad = Ins(O.alloc8, KL, ret_pad_ref, get_con(ret_arg_class.size, func), R)
             pextra_alloc.append(return_pad)
             reg_usage.rax_returned = True
             emit(self._ctx, O.copy, call_instr.cls, call_instr.to, TMP(RAX), R)
@@ -439,7 +440,7 @@ class _Amd64WinabiAbi:
                 # In the case that at the IL level, a struct return was specified, but as far as the calling convention
                 # is concerned it's not actually by pointer, we need to store the return value into an alloca because
                 # subsequent IL will still be treating the function return as a pointer.
-                return_copy = Ins(O.alloc8, KL, call_instr.to, [get_con(8, func), R])
+                return_copy = Ins(O.alloc8, KL, call_instr.to, get_con(8, func), R)
                 pextra_alloc.append(return_copy)
                 copy = new_tmp(self._ctx, 'abi.copy', KL, func)
                 emit(self._ctx, O.storel, 0, R, copy, call_instr.to)
@@ -457,7 +458,7 @@ class _Amd64WinabiAbi:
                 reg_usage.xmm0_returned = True
 
         # Emit the actual call instruction.
-        emit(self._ctx, O.call, call_instr.cls, R, call_instr.arg[0], CALL(_register_usage_to_call_arg_value(reg_usage)))  # noqa
+        emit(self._ctx, O.call, call_instr.cls, R, call_instr.arg0, CALL(_register_usage_to_call_arg_value(reg_usage)))  # noqa
 
         if not req(R, env):
             # If there's an env arg to be passed, it gets stashed in RAX.
@@ -488,9 +489,9 @@ class _Amd64WinabiAbi:
                 if instr.op == O.argc:
                     # A small struct being passed by value: the value in the instruction is a pointer, but it needs to
                     # be loaded into the register.
-                    emit(self._ctx, O.load, arg.cls, into, instr.arg[1], R)
+                    emit(self._ctx, O.load, arg.cls, into, instr.arg1, R)
                 else:
-                    emit(self._ctx, O.copy, instr.cls, into, instr.arg[0], R)
+                    emit(self._ctx, O.copy, instr.cls, into, instr.arg0, R)
 
             elif arg.style == _APS_INLINE_ON_STACK:
                 slot = new_tmp(self._ctx, 'abi.off', KL, func)
@@ -499,10 +500,10 @@ class _Amd64WinabiAbi:
                     # it into the stack slot. (Emitted backwards: store, then load.)
                     smalltmp = new_tmp(self._ctx, 'abi.smalltmp', arg.cls, func)
                     emit(self._ctx, O.storel, 0, R, smalltmp, slot)
-                    emit(self._ctx, O.load, arg.cls, smalltmp, instr.arg[1], R)
+                    emit(self._ctx, O.load, arg.cls, smalltmp, instr.arg1, R)
                 else:
                     # Stash the value into the stack slot.
-                    emit(self._ctx, O.storel, 0, R, instr.arg[0], slot)
+                    emit(self._ctx, O.storel, 0, R, instr.arg0, slot)
 
                 emit(self._ctx, O.add, KL, slot, arg_stack_slots, get_con(slot_offset, func))
                 slot_offset += arg.size
@@ -510,10 +511,10 @@ class _Amd64WinabiAbi:
             elif arg.style in (_APS_COPY_AND_POINTER_IN_REGISTER, _APS_COPY_AND_POINTER_ON_STACK):
                 # Alloca a space to copy into, and blit the value from the instr to the copied location.
                 copy_ref = new_tmp(self._ctx, 'abi.copy', KL, func)
-                arg_copy = Ins(O.alloc8, KL, copy_ref, [get_con(arg.size, func), R])
+                arg_copy = Ins(O.alloc8, KL, copy_ref, get_con(arg.size, func), R)
                 pextra_alloc.append(arg_copy)
                 emit(self._ctx, O.blit1, 0, R, INT(arg.size), R)
-                emit(self._ctx, O.blit0, 0, R, instr.arg[1], copy_ref)
+                emit(self._ctx, O.blit0, 0, R, instr.arg1, copy_ref)
 
                 # Now load the pointer into the correct register or stack slot.
                 if arg.style == _APS_COPY_AND_POINTER_IN_REGISTER:
@@ -604,10 +605,10 @@ class _Amd64WinabiAbi:
         # increment the pointer to the next arg. (All emitted backwards as usual.)
         inc = new_tmp(self._ctx, 'abi.vaarg.inc', KL, func)
         ptr = new_tmp(self._ctx, 'abi.vaarg.ptr', KL, func)
-        emit(self._ctx, O.storel, 0, R, inc, vaarg_instr.arg[0])
+        emit(self._ctx, O.storel, 0, R, inc, vaarg_instr.arg0)
         emit(self._ctx, O.add, KL, inc, ptr, get_con(8, func))
         emit(self._ctx, O.load, vaarg_instr.cls, vaarg_instr.to, ptr, R)
-        emit(self._ctx, O.load, KL, ptr, vaarg_instr.arg[0], R)
+        emit(self._ctx, O.load, KL, ptr, vaarg_instr.arg0, R)
 
     def _lower_args_for_block(
             self,
@@ -630,7 +631,7 @@ class _Amd64WinabiAbi:
                     idx = self._lower_call(func, block, block.ins, idx, pextra_alloc)
 
                 elif instr.op == O.vastart:
-                    self._lower_vastart(func, param_reg_usage, instr.arg[0])
+                    self._lower_vastart(func, param_reg_usage, instr.arg0)
                     idx -= 1
 
                 elif instr.op == O.vaarg:

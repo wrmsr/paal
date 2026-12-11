@@ -31,7 +31,6 @@ from ..types import Jmp
 from ..types import Lnk
 from ..types import Num
 from ..types import Phi
-from ..types import Ref
 from ..types import Sym
 from ..types import Tmp
 from ..types import Typ
@@ -225,7 +224,6 @@ export function d $g(d %x, d %y) {
 
 def test_qbe_ir_nodes_are_not_gc_tracked():
     for obj in (
-        Ref(),
         Sym(),
         Con(),
         Jmp(),
