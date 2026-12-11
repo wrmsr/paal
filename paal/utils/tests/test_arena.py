@@ -21,6 +21,7 @@ from ...hir.testing import hir_session
 from .. import dataclasses as dc
 from ..arena import Arena
 from ..arena import arena_cage_stats
+from ..arena import arena_clear_list
 from ..arena import arena_reclaim
 from ..arena import is_arena_struct_type
 
@@ -547,6 +548,73 @@ def test_arena_hir_jit_inline_bump_splicing_and_exceptions() -> None:
     hir_check(check_arena_parity, [(12, tag_obj), (40, tag_obj)])
 
     assert sys.getrefcount(tag_obj) == rc0
+    gc.collect()
+    arena_reclaim()
+    assert arena_cage_stats()['slabs_in_use'] == 0
+
+
+def test_arena_clear_list_pod_nogc_and_shared_fallback() -> None:
+    """
+    Verify `arena_clear_list(lst)` across:
+    - 100% POD arena structs (fast sole-ref batched reclaim);
+    - `no_gc` arena structs with object slots (clears slots & decrefs payloads cleanly);
+    - Mixed lists containing externally-held shared arena structs (`refcount > 1` must survive!),
+      ordinary Python objects (`int`, `str`, `dict`, `list`), and `None`;
+    - Empty list & non-list `TypeError` guard;
+    - Full slab reclamation (`slabs_in_use == 0`).
+    """
+
+    gc.collect()
+    arena_reclaim()
+    assert arena_cage_stats()['slabs_in_use'] == 0
+
+    payload = object()
+    rc0 = sys.getrefcount(payload)
+
+    with Arena() as a:
+        # 1. Pure POD arena list across multiple slabs
+        pods = [a.alloc(PodNode, i, i * 2, (i & 1) != 0) for i in range(4000)]
+        arena_clear_list(pods)
+        assert pods == []
+
+        # 2. no_gc arena list with object slots -> payload refcount must return to rc0!
+        objs = [a.alloc(ObjNode, i, payload=payload) for i in range(500)]
+        assert sys.getrefcount(payload) == rc0 + 500
+        arena_clear_list(objs)
+        assert objs == []
+        assert sys.getrefcount(payload) == rc0
+
+        # 3. Mixed list: shared escaped arena structs + sole-ref arena structs + ordinary Python objects
+        shared_pod = a.alloc(PodNode, 7, 42, True)
+        shared_obj = a.alloc(ObjNode, 9, payload=payload)
+        mixed: list[object] = [
+            shared_pod,
+            shared_obj,
+            a.alloc(PodNode, 1, 2, False),
+            a.alloc(ObjNode, 3, payload=payload),
+            None,
+            12345678901234567890,
+            'hello',
+            {'k': payload},
+            [payload],
+        ]
+        arena_clear_list(mixed)
+        assert mixed == []
+        # Shared objects must still be completely intact and valid!
+        assert (shared_pod.op, shared_pod.val, shared_pod.flag) == (7, 42, True)
+        assert shared_obj.tag == 9 and shared_obj.payload is payload
+        assert sys.getrefcount(payload) == rc0 + 1
+
+        # 4. Empty list & invalid argument type
+        empty: list[object] = []
+        arena_clear_list(empty)
+        assert empty == []
+        with pytest.raises(TypeError):
+            arena_clear_list((1, 2, 3))  # type: ignore[arg-type]
+
+        del shared_pod, shared_obj
+
+    assert sys.getrefcount(payload) == rc0
     gc.collect()
     arena_reclaim()
     assert arena_cage_stats()['slabs_in_use'] == 0

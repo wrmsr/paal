@@ -238,6 +238,11 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         drive(SparseBitIntSet.issubset, [(sb_d, sb_b), (sb_b, sb_d), (sb_b, sb_b)])
         drive(SparseBitIntSet.issubset_bitset, [(sb_b, bs_mask), (SparseBitIntSet([1, 35, 500]), bs_mask)])
         drive(SparseBitIntSet.diff_to_list, [(sb_b, sb_d, 64), (sb_c, sb_b, 64)])
+        import array as arr_mod  # noqa: PLC0415
+
+        diff_out = arr_mod.array('i', [0] * 128)
+        sb_dbi = SparseBitIntSet([2, 40, 130, 300, 700])
+        drive(SparseBitIntSet.diff_bitset_into, [(sb_b, sb_d, bs_mask, diff_out, 64), (sb_dbi, sb_b, bs_mask, diff_out, 0)])
         drive(
             SparseBitIntSet.diff_and_add_to_bitset,
             [lambda: (sb_b, BitIntSet([500], capacity_bits=600), 64)],
@@ -248,11 +253,14 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
                 SparseBitIntSet.issubset,
                 SparseBitIntSet.issubset_bitset,
                 SparseBitIntSet.diff_to_list,
+                SparseBitIntSet.diff_bitset_into,
                 SparseBitIntSet.diff_and_add_to_bitset,
         ):
             rep_m = _require_opt(meth)
             assert rep_m.generic == 0 and rep_m.count('Leaf') == 0, (meth.__qualname__, rep_m.graph_text)
             assert rep_m.count('ArrayIntItem') > 0, (meth.__qualname__, rep_m.graph_text)
+        rep_dbi = _require_opt(SparseBitIntSet.diff_bitset_into)
+        assert rep_dbi.count('BoxInt') == 0 and rep_dbi.count('ArrayBuf') > 0, rep_dbi.graph_text
 
         # 3. HashIntSet (open-addressed probe loop: ArrayIntItem + unchecked mul & add, frameless, 0 deopts!)
         hs = HashIntSet(range(-50, 150, 2))

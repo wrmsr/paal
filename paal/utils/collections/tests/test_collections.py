@@ -374,7 +374,11 @@ def test_sparse_bitset_bulk_and_hybrid_ops_fuzz() -> None:
         assert sa.inter_count_bitset(bc) == len(ra & rc)
         assert sa.copy_inter_bitset(bc).to_list() == sorted(ra & rc)
         assert sa.diff_to_list(sb, 64) == sorted(x + 64 for x in (ra - rb))
-        assert sa.diff_bitset_to_list(sb, bc, 64) == sorted(x + 64 for x in (ra - rb - rc))
+        want_diff_bc = sorted(x + 64 for x in (ra - rb - rc))
+        assert sa.diff_bitset_to_list(sb, bc, 64) == want_diff_bc
+        out_arr = arr_mod.array('i', [0] * (len(ra) + 4))
+        n_into = sa.diff_bitset_into(sb, bc, out_arr, 64)
+        assert list(out_arr[:n_into]) == want_diff_bc
 
         sa_u = sa.copy()
         chg_u = sa_u.union_update_changed(sb)

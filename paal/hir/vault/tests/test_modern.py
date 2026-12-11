@@ -1456,3 +1456,104 @@ def test_pure_type_callc_array_and_range_cached_cross_process() -> None:
         assert rl['from_cache'] is True, rl
         assert rl['has_frameless'] is True, rl
         assert rl['deopts'] == 0, rl
+
+
+def test_unboxed_int_frameless_cached_cross_process() -> None:
+    """
+    Cross-process Vault v6 round-trip for typed unboxed-int frameless entries (`fast_unboxed_target`):
+    saves `unboxed_sig` + `unboxed_offset`, reloads in a fresh process with 0 deopts, and handles `-1` returns
+    cleanly.
+    """
+
+    mod_src = textwrap.dedent("""\
+        def ub_find(xs: list[int], lo: int, hi: int, target: int) -> int:
+            i = lo
+            while i < hi:
+                if xs[i] == target:
+                    return i
+                i += 1
+            return -1
+
+
+        def ub_driver(xs: list[int], q: int) -> int:
+            a = ub_find(xs, 0, len(xs), q)
+            b = ub_find(xs, 0, len(xs), q + 999)
+            return a * 100 + b
+    """)
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir = sys.argv[2]
+        phase = sys.argv[3]
+
+        import ub_mod
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_cache_ub')
+        paal.install(threshold=2, engine='hir_cache_ub', direct_entries=True)
+        try:
+            xs = [10, 20, 30, 40, 50]
+            rounds = 24 if phase == 'train' else 8
+            res = 0
+            for _ in range(rounds):
+                res = ub_mod.ub_driver(xs, 30)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+            res = ub_mod.ub_driver(xs, 30)
+            res_miss = ub_mod.ub_driver(xs, 777)
+            md_find = paal.get_compiled_metadata(ub_mod.ub_find.__code__) or {}
+            md_drv = paal.get_compiled_metadata(ub_mod.ub_driver.__code__) or {}
+            st_find = _rt.get_code_state(ub_mod.ub_find.__code__)
+            st_drv = _rt.get_code_state(ub_mod.ub_driver.__code__)
+            stats_snap = eng.stats.snapshot()
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+        print('JSON_RESULT:' + json.dumps({
+            'res': res,
+            'res_miss': res_miss,
+            'find_tier': md_find.get('tier'),
+            'find_from_cache': bool(md_find.get('from_disk_cache')),
+            'find_ub_sig': int(md_find.get('unboxed_sig') or 0),
+            'drv_from_cache': bool(md_drv.get('from_disk_cache')),
+            'drv_ub_sig': int(md_drv.get('unboxed_sig') or 0),
+            'deopts': st_find.get('deopts', 0) + st_drv.get('deopts', 0),
+            'stats': stats_snap,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/ub_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['find_tier'] == 'optimizing', tr
+        assert tr['res'] == 199 and tr['res_miss'] == -101, tr
+        assert tr['find_ub_sig'] != 0 and tr['drv_ub_sig'] != 0, tr
+        assert tr['stats']['saved'] >= 2, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['res'] == 199 and rl['res_miss'] == -101, rl
+        assert rl['find_from_cache'] is True and rl['drv_from_cache'] is True, rl
+        assert rl['find_ub_sig'] == tr['find_ub_sig'] and rl['drv_ub_sig'] == tr['drv_ub_sig'], (rl, tr)
+        assert rl['deopts'] == 0, rl

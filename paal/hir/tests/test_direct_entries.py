@@ -1612,3 +1612,110 @@ def wake_caller(x, call_it):
         assert wait_jit_idle()
         assert (api.get_compiled_metadata(wake_leaf.__code__) or {}).get('frameless_offset') is not None
         assert (api.get_compiled_metadata(wake_caller.__code__) or {}).get('frameless_offset') is not None
+
+
+def test_unboxed_int_frameless_entry_and_cold_resume() -> None:
+    """
+    Typed unboxed-int frameless calling convention (`fast_unboxed_target`):
+    - `UNBOXED_RET_INT` callee returning negative (`-1`), zero, positive, and large s59 ints without boxing;
+    - `UNBOXED_RET_OBJ` callee taking raw int args and returning an object;
+    - Cold deopt/resume inside an `UNBOXED_RET_INT` callee: compact s59 return stays in framed caller (0 caller deopts),
+      bignum return (`1 << 100`) cleanly falls back via `emit_leave_after_call`, and exceptions propagate cleanly;
+    - Verified for exact parity and `--hir-refs` refcount neutrality.
+    """
+
+    src = """\
+def ub_ret_int(xs, lo, hi, target):
+    if target == -999:
+        raise ValueError('ub boom')
+    if target == -888:
+        return 1 << 100
+    if target < 0:
+        # Cold branch pruned during warmup -> triggers UNBOXED_INT_RESUME returning a compact int!
+        return -(target + 100)
+    i = lo
+    while i < hi:
+        if xs[i] == target:
+            return i
+        i += 1
+    return -1
+
+
+def ub_ret_obj(dst, idx, val):
+    dst[idx] = val * 3 + 1
+    return dst
+
+
+def ub_framed_caller(xs, dst, target):
+    # Non-frameless caller (try/except) calling both UNBOXED_RET_INT and UNBOXED_RET_OBJ targets directly.
+    tot = 0
+    for k in range(3):
+        try:
+            r = ub_ret_int(xs, 0, len(xs), target)
+        except ValueError:
+            r = -77
+        tot += r
+        ub_ret_obj(dst, k, k + 1)
+    return tot + dst[0] + dst[1] + dst[2]
+
+
+def ub_frameless_caller(xs, target):
+    # Frameless caller chaining into UNBOXED_RET_INT callee (`-1` sentinel safety).
+    a = ub_ret_int(xs, 0, len(xs), target)
+    b = ub_ret_int(xs, 0, len(xs), target + 1)
+    return a * 10 + b
+"""
+    from ... import _rt  # noqa: PLC0415
+
+    ns: dict = {}
+    exec(compile(src, '<unboxed-int-frameless>', 'exec'), ns)  # noqa: S102
+    ub_ret_int = ns['ub_ret_int']
+    ub_ret_obj = ns['ub_ret_obj']
+    ub_framed_caller = ns['ub_framed_caller']
+    ub_frameless_caller = ns['ub_frameless_caller']
+
+    xs = [10, 20, 30, 40, 50]
+    dst = [0, 0, 0]
+
+    with _session():
+        drive(ub_ret_int, [(xs, 0, 5, 30), (xs, 0, 5, 99)], until=ub_ret_int)
+        drive(ub_ret_obj, [(dst, 0, 5), (dst, 1, 7)], until=ub_ret_obj)
+        drive(ub_framed_caller, [(xs, dst, 30), (xs, dst, 99)], until=ub_framed_caller)
+        drive(ub_frameless_caller, [(xs, 30), (xs, 99)], until=ub_frameless_caller)
+        assert wait_jit_idle()
+
+        md_int = api.get_compiled_metadata(ub_ret_int.__code__) or {}
+        md_obj = api.get_compiled_metadata(ub_ret_obj.__code__) or {}
+        assert md_int.get('unboxed_sig', 0) != 0, md_int
+        assert md_obj.get('unboxed_sig', 0) != 0, md_obj
+
+        # Hot paths (including `-1` return value!)
+        assert ub_ret_int(xs, 0, 5, 99) == -1
+        assert ub_frameless_caller(xs, 99) == -11
+        assert ub_framed_caller(xs, dst, 30) == 6 + 4 + 7 + 10
+        assert ub_framed_caller(xs, dst, 99) == -3 + 4 + 7 + 10
+
+        # Cold resume inside UNBOXED_RET_INT returning compact s59 int: framed caller must NOT deopt!
+        d_before = _rt.get_code_state(ub_framed_caller.__code__)['deopts']
+        assert ub_framed_caller(xs, dst, -5) == 3 * (-(-5 + 100)) + 4 + 7 + 10
+        assert _rt.get_code_state(ub_framed_caller.__code__)['deopts'] == d_before
+
+        # Cold resume inside UNBOXED_RET_INT returning bignum (1 << 100): falls back cleanly via emit_leave_after_call!
+        assert ub_framed_caller(xs, dst, -888) == 3 * (1 << 100) + 4 + 7 + 10
+        assert ub_frameless_caller(xs, -888) == 10 * (1 << 100) + (-(-887 + 100))
+
+        # Exception propagation from UNBOXED_RET_INT callee
+        assert ub_framed_caller(xs, dst, -999) == 3 * (-77) + 4 + 7 + 10
+        with pytest.raises(ValueError, match='ub boom'):
+            ub_frameless_caller(xs, -999)
+
+    check(
+        ub_framed_caller,
+        [(xs, [0, 0, 0], 30), (xs, [0, 0, 0], 99)],
+        [(xs, [0, 0, 0], -5), (xs, [0, 0, 0], -888), (xs, [0, 0, 0], -999)],
+    )
+    check(
+        ub_frameless_caller,
+        [(xs, 30), (xs, 99)],
+        [(xs, -5), (xs, -888), (xs, -999)],
+    )

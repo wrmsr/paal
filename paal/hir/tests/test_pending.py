@@ -398,3 +398,84 @@ def test_a_function_keeps_only_so_many_locals_as_numbers() -> None:
         assert 0 < len(pending) <= _MAX_NUMBER_LOCALS, line
     # (its size, not its time: on an emulated machine the same compile is forty seconds)
     assert md['code_bytes'] < 200_000, md['code_bytes']
+
+
+def test_loop_priority_pending_budget_elided_materialize_and_pure_while_hoist() -> None:
+    """
+    Regression coverage for three Layer-4 loop/pending HIR optimizations:
+    1. `_open` loop-priority pending budget: >16 setup int locals before a hot loop spill once on loop entry so the
+       loop's own modified locals stay unboxed (0 `BoxInt` inside the loop) while preserving exact post-loop &
+       cold-exception values.
+    2. `_elide_dead_materialize_locals`: dead loop-exit `MaterializeLocal` before `Return` is elided while cold
+       exceptions still observe exact frame locals.
+    3. `_synth_pure_header_state`: a purely unboxed `while i < n:` loop over `array.array('I')` hoists `ArrayBuf`.
+    """
+
+    import array as arr_mod  # noqa: PLC0415
+    from ..testing import graph_of  # noqa: PLC0415
+
+    # 1. Many setup int locals before a hot loop -> loop body must still stay unboxed (0 BoxInt in loop)!
+    def setup_then_loop(a: arr_mod.array, n: int, boom: int) -> int:
+        s0 = n + 1
+        s1 = s0 + 2
+        s2 = s1 + 3
+        s3 = s2 + 4
+        s4 = s3 + 5
+        s5 = s4 + 6
+        s6 = s5 + 7
+        s7 = s6 + 8
+        s8 = s7 + 9
+        s9 = s8 + 10
+        s10 = s9 + 11
+        s11 = s10 + 12
+        s12 = s11 + 13
+        s13 = s12 + 14
+        s14 = s13 + 15
+        s15 = s14 + 16
+        s16 = s15 + 17
+        i = 0
+        acc = 0
+        while i < n:
+            v = a[i]
+            w = v * 3 + i
+            acc += w ^ (v >> 1)
+            i += 1
+        if boom:
+            raise ValueError(f'boom:{s0}:{s16}:{i}:{acc}')
+        return acc + s0 + s16
+
+    # 2. Pure unboxed `while i < n:` loop over `array.array('I')` + dead loop-exit locals before `return`.
+    def pure_while_array_sum(buf: arr_mod.array, n: int) -> int:
+        i = 0
+        acc = 0
+        while i < n:
+            x = buf[i]
+            acc += x & 0xFFFF
+            i += 1
+        return acc
+
+    arr = arr_mod.array('I', [3, 7, 11, 19, 23, 31, 37, 41])
+    with hir_session():
+        md1 = drive(setup_then_loop, [(arr, 8, 0), (arr, 4, 0)])
+        assert md1['kind'] == 'hir', md1
+        g1 = graph_of(setup_then_loop)
+        assert 'ArrayBuf' in g1, g1
+        assert setup_then_loop(arr, 8, 0) == sum(((arr[i] * 3 + i) ^ (arr[i] >> 1)) for i in range(8)) + (8 + 1) + (
+            8 + sum(range(1, 18))
+        )
+        # Cold exception must still reconstruct spilled setup locals (`s0`, `s16`) AND loop locals (`i`, `acc`)!
+        try:
+            setup_then_loop(arr, 4, 1)
+            raise AssertionError('expected ValueError')
+        except ValueError as exc:
+            assert str(exc).startswith('boom:5:157:4:'), str(exc)
+
+        md2 = drive(pure_while_array_sum, [(arr, 8), (arr, 4)])
+        assert md2['kind'] == 'hir', md2
+        g2 = graph_of(pure_while_array_sum)
+        assert 'ArrayBuf' in g2, g2
+        # Only the returned local `acc` (3) is materialized; dead loop-exit locals `i` (2) and `x` (4) are elided!
+        assert 'MaterializeLocal 2 ' not in g2 and 'MaterializeLocal 4 ' not in g2, g2
+
+    check(setup_then_loop, [(arr, 8, 0), (arr, 4, 0)], [(arr, 0, 0), (arr, 4, 1)])
+    check(pure_while_array_sum, [(arr, 8), (arr, 4)], [(arr, 0), ([1, 2, 3], 3)])
