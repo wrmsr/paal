@@ -345,6 +345,12 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def state_unboxed_sig(self, state_addr: int) -> int:
+        """Cached `_rt.state_unboxed_sig(state_addr)` snapshot for this compile's Inputs."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def cold_branch_way(
             self,
             last: DecodedInstr,

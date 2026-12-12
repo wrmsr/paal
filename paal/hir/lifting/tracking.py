@@ -114,9 +114,10 @@ class State:
     # a polymorphic Phi(Const(fn1), ...) -> ((fn1, owner, TypeFact1), ...): cleared whenever Python runs so
     # polymorphic CALL dispatch can restore the exact receiver TypeFact inside each specialized arm
     poly_types: dict[Value, tuple[tuple[object, Value, TypeFact], ...]] = dc.field(default_factory=dict)
-    # Python has run while cached non-pending locals remain in `locals`: emit GuardNoFrameObject lazily before the
-    # next read of a cached local, droppable store, or multi-predecessor join (eliminates back-to-back frame guards)
-    needs_frame_guard: bool = False
+    # Bitmask of local indices cached before Python ran: emit GuardNoFrameObject lazily only when a stale cached local
+    # is read, relied on by a droppable store, or carried into a multi-predecessor join (freshly stored locals clear
+    # their bit so back-to-back calls and chains don't spuriously emit frame guards).
+    needs_frame_guard_mask: int = 0
 
     def copy(self) -> State:
         return State(
@@ -127,7 +128,7 @@ class State:
             dict(self.types),
             dict(self.live),
             dict(self.poly_types),
-            self.needs_frame_guard,
+            self.needs_frame_guard_mask,
         )
 
     def clear_types(self) -> None:

@@ -42,6 +42,7 @@ from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsSubclass
 from ..ir.ops import IsSubclassKnown
+from ..ir.ops import LoadLocal
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import ResolveMethod
@@ -556,7 +557,7 @@ def _try_raw_int_arg(e: Emitter, a: Value) -> MirValue | None:
         return e.val(a.args[0])
     if isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
         return e.val(a.args[0])
-    if e.frameless is not None and e.frameless.is_unboxed_load(a):
+    if isinstance(a, LoadLocal) and e.frameless is not None and e.frameless.is_unboxed_load(a):
         return e.frameless.arg_params[a.index]
     return None
 
@@ -575,7 +576,7 @@ def _pick_unboxed_obj_sig(
     cand_sig = (
         e.frameless.unboxed_sig
         if (is_self and e.frameless is not None)
-        else _rt.state_unboxed_sig(state_addr)
+        else e.state_unboxed_sig(state_addr)
     )
     if cand_sig <= 0:
         return 0

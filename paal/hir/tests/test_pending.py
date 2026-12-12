@@ -412,6 +412,7 @@ def test_loop_priority_pending_budget_elided_materialize_and_pure_while_hoist() 
     """
 
     import array as arr_mod  # noqa: PLC0415
+
     from ..testing import graph_of  # noqa: PLC0415
 
     # 1. Many setup int locals before a hot loop -> loop body must still stay unboxed (0 BoxInt in loop)!
@@ -464,11 +465,10 @@ def test_loop_priority_pending_budget_elided_materialize_and_pure_while_hoist() 
             8 + sum(range(1, 18))
         )
         # Cold exception must still reconstruct spilled setup locals (`s0`, `s16`) AND loop locals (`i`, `acc`)!
-        try:
+        import pytest  # noqa: PLC0415
+
+        with pytest.raises(ValueError, match=r'^boom:5:157:4:'):
             setup_then_loop(arr, 4, 1)
-            raise AssertionError('expected ValueError')
-        except ValueError as exc:
-            assert str(exc).startswith('boom:5:157:4:'), str(exc)
 
         md2 = drive(pure_while_array_sum, [(arr, 8), (arr, 4)])
         assert md2['kind'] == 'hir', md2
@@ -479,3 +479,42 @@ def test_loop_priority_pending_budget_elided_materialize_and_pure_while_hoist() 
 
     check(setup_then_loop, [(arr, 8, 0), (arr, 4, 0)], [(arr, 0, 0), (arr, 4, 1)])
     check(pure_while_array_sum, [(arr, 8), (arr, 4)], [(arr, 0), ([1, 2, 3], 3)])
+
+    # 3. Dead `MaterializeLocal` before `Raise` must NOT be moved into `Raise.state.pending` (VerifyError regression),
+    #    and splicing a `__getitem__` with `isinstance(idx, tuple)` must fold & splice cleanly when `idx` is `int`.
+    class _Mat2D:
+        def __init__(self, rows: list[list[int]]) -> None:
+            self.data = rows
+
+        def __getitem__(self, idx: object) -> object:
+            if isinstance(idx, tuple):
+                return self.data[idx[1]][idx[0]]
+            return self.data[idx]  # type: ignore[call-overload]
+
+    def raise_after_loop(n: int) -> int:
+        i = 0
+        acc = 0
+        while i < n:
+            acc += i
+            i += 1
+        if acc < 0:
+            raise RuntimeError('neg')
+        return acc
+
+    def mat_row_sum(m: _Mat2D, n: int) -> int:
+        tot = 0
+        for i in range(n):
+            tot += m[i][0]  # type: ignore[index]
+        return tot
+
+    mat = _Mat2D([[10], [20], [30], [40]])
+    with hir_session():
+        md_r = drive(raise_after_loop, [(5,), (8,)])
+        assert md_r['kind'] == 'hir', md_r
+        md_m = drive(mat_row_sum, [(mat, 4), (mat, 3)])
+        assert md_m['kind'] == 'hir', md_m
+        g_m = graph_of(mat_row_sum)
+        assert 'Leaf BINARY_OP' not in g_m, g_m
+        assert mat_row_sum(mat, 4) == 100
+    check(raise_after_loop, [(5,), (8,)], [(0,)])
+    check(mat_row_sum, [(mat, 4), (mat, 3)], [(mat, 0)])

@@ -399,19 +399,19 @@ def _sink_single_frame(  # noqa: C901
 
     en_sp_s = bytearray(nb)  # 0=unknown, 1=written, 2=held
     en_sp_d = array.array('i', bytes(nb * 4))
-    en_sp_a: list[tuple[Value, ...] | None] = [None] * nb
+    en_sp_a: list[tuple[Value, ...]] = [()] * nb
     en_ip_s = bytearray(nb)
     en_ip_o = array.array('i', bytes(nb * 4))
     en_ip_b: list[Value | None] = [None] * nb
-    en_ip_a: list[tuple[Value, ...] | None] = [None] * nb
+    en_ip_a: list[tuple[Value, ...]] = [()] * nb
 
     ex_sp_s = bytearray(nb)
     ex_sp_d = array.array('i', bytes(nb * 4))
-    ex_sp_a: list[tuple[Value, ...] | None] = [None] * nb
+    ex_sp_a: list[tuple[Value, ...]] = [()] * nb
     ex_ip_s = bytearray(nb)
     ex_ip_o = array.array('i', bytes(nb * 4))
     ex_ip_b: list[Value | None] = [None] * nb
-    ex_ip_a: list[tuple[Value, ...] | None] = [None] * nb
+    ex_ip_a: list[tuple[Value, ...]] = [()] * nb
     has_exit = bytearray(nb)
 
     changed = True
@@ -421,21 +421,21 @@ def _sink_single_frame(  # noqa: C901
             if bi == 0:
                 sp_s = 0
                 sp_d = 0
-                sp_a: tuple[Value, ...] | None = None
+                sp_a: tuple[Value, ...] = ()
                 ip_s = 0
                 ip_o = 0
                 ip_b: Value | None = None
-                ip_a: tuple[Value, ...] | None = None
+                ip_a: tuple[Value, ...] = ()
             else:
                 ps = preds[bi]
                 first_k = True
                 sp_s = 0
                 sp_d = 0
-                sp_a = None
+                sp_a = ()
                 ip_s = 0
                 ip_o = 0
                 ip_b = None
-                ip_a = None
+                ip_a = ()
                 for p in ps:
                     if not has_exit[p]:
                         continue
@@ -453,7 +453,7 @@ def _sink_single_frame(  # noqa: C901
                             ps_s = ex_sp_s[p]
                             if not ps_s or ex_sp_d[p] != sp_d:
                                 sp_s = 0
-                                sp_a = None
+                                sp_a = ()
                             elif ps_s == 2:
                                 sp_s = 2
                         if ip_s:
@@ -461,13 +461,13 @@ def _sink_single_frame(  # noqa: C901
                             if not pi_s or ex_ip_o[p] != ip_o:
                                 ip_s = 0
                                 ip_b = None
-                                ip_a = None
+                                ip_a = ()
                             else:
                                 pb = ex_ip_b[p]
                                 if pb is not ip_b and pb != ip_b:
                                     ip_s = 0
                                     ip_b = None
-                                    ip_a = None
+                                    ip_a = ()
                                 elif pi_s == 2:
                                     ip_s = 2
 
@@ -519,10 +519,10 @@ def _sink_single_frame(  # noqa: C901
                                         handed = True
                                         break
                             if handed:
-                                sp_a = None
+                                sp_a = ()
                                 sp_s = 0
                                 ip_b = None
-                                ip_a = None
+                                ip_a = ()
                                 ip_s = 0
                             else:
                                 if sp_s == 2:
@@ -532,11 +532,11 @@ def _sink_single_frame(  # noqa: C901
                     elif isinstance(inst, Store):
                         if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                             if inst.addr in raw_sp:
-                                sp_a = None
+                                sp_a = ()
                                 sp_s = 0
                             elif inst.addr in raw_ip:
                                 ip_b = None
-                                ip_a = None
+                                ip_a = ()
                                 ip_s = 0
                     elif isinstance(inst, Load):
                         if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
@@ -546,18 +546,18 @@ def _sink_single_frame(  # noqa: C901
                                 ip_s = 1
                     elif isinstance(inst, Macro):
                         if inst.observes_frame:
-                            sp_a = None
+                            sp_a = ()
                             sp_s = 0
                             ip_b = None
-                            ip_a = None
+                            ip_a = ()
                             ip_s = 0
 
                 term = blk.term
                 if term is None or isinstance(term, Ret):
-                    sp_a = None
+                    sp_a = ()
                     sp_s = 0
                     ip_b = None
-                    ip_a = None
+                    ip_a = ()
                     ip_s = 0
 
                 ex_diff = (
@@ -629,10 +629,10 @@ def _sink_single_frame(  # noqa: C901
                                 handed = True
                                 break
                     if handed:
-                        sp_a = None
+                        sp_a = ()
                         sp_s = 0
                         ip_b = None
-                        ip_a = None
+                        ip_a = ()
                         ip_s = 0
                     else:
                         if sp_s == 2:
@@ -642,11 +642,11 @@ def _sink_single_frame(  # noqa: C901
             elif isinstance(inst, Store):
                 if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                     if inst.addr in raw_sp:
-                        sp_a = None
+                        sp_a = ()
                         sp_s = 0
                     elif inst.addr in raw_ip:
                         ip_b = None
-                        ip_a = None
+                        ip_a = ()
                         ip_s = 0
             elif isinstance(inst, Load):
                 if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
@@ -662,10 +662,10 @@ def _sink_single_frame(  # noqa: C901
                         out.append(ar.alloc(SetStackTop, None, sp_a))
                     if ip_s == 2:
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
-                    sp_a = None
+                    sp_a = ()
                     sp_s = 0
                     ip_b = None
-                    ip_a = None
+                    ip_a = ()
                     ip_s = 0
             out.append(inst)
 
@@ -770,12 +770,12 @@ def _sink_single_frame(  # noqa: C901
                 placed.extend(vias)
             placed.append(blk)
         fn.blocks[:] = placed
-        for (pred, succ), via_label in renamed.items():
-            blk = blocks[label_to_id[succ]]
+        for (r_pred, r_succ), via_label in renamed.items():
+            blk = blocks[label_to_id[r_succ]]
             new_insts: list[Inst] = []
             for i in blk.insts:
                 if isinstance(i, Phi):
-                    new_inc = [(via_label if src == pred else src, v) for src, v in i.incoming]
+                    new_inc = [(via_label if src == r_pred else src, v) for src, v in i.incoming]
                     new_insts.append(ar.alloc(Phi, i.dst, i.ty, tuple(new_inc)))
                 else:
                     new_insts.append(i)

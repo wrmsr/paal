@@ -1045,7 +1045,7 @@ class Inliner:
                 then is not None and
                 0 <= total_params <= 7
         ):
-            cand_ub = _rt.state_unboxed_sig(state_addr)
+            cand_ub = self._lf.state_unboxed_sig(state_addr)
             if cand_ub > 0:
                 ub_mask, ub_ret, ub_nparams = _ops.unpack_unboxed_sig(cand_ub)
                 if ub_ret == _ops.UNBOXED_RET_INT and ub_nparams == total_params:
@@ -3459,7 +3459,7 @@ class Inliner:
         if isinstance(prof, EmptyProfile):
             return False
         seen = prof.read(OperandTypes, off)
-        if seen is not None and any(s.types > 0 for s in seen):
+        if seen is not None and len(seen) > 0 and all(s.types > 0 for s in seen):
             return True
         rec = prof.read(Receivers, off)
         if rec is not None and rec.things > 0:

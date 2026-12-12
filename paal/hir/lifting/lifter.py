@@ -475,6 +475,7 @@ class Lifter(Lifting):
             calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
             check_abort: ta.Callable[[], None] | None = None,
             frameless_cache: dict[int, bool] | None = None,
+            unboxed_sig_cache: dict[int, int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -485,6 +486,7 @@ class Lifter(Lifting):
         self._check_abort = check_abort
         self._calls_python = calls_python
         self._frameless_cache = frameless_cache
+        self._unboxed_sig_cache = unboxed_sig_cache
 
         # what the engine says of the sites whose bodies are spliced in: counted, quiet (tracking.SplicedSites)
         self._spliced = spliced
@@ -2034,7 +2036,7 @@ class Lifter(Lifting):
         if oi.name in _LOCAL_WRITERS:
             st.locals = [None] * len(st.locals)
             st.live.clear()
-            st.needs_frame_guard = False
+            st.needs_frame_guard_mask = 0
 
         if not quiet and oi.control == 'next':
             after = then if then is not None else self._after(instr)
@@ -2070,29 +2072,33 @@ class Lifter(Lifting):
             self._forget(block=block, state=state)
 
         elif self._rereads and self._forget_locals(st):
-            st.needs_frame_guard = False
+            st.needs_frame_guard_mask = 0
 
         elif (
                 block is None and self._inline is None and not st.live and
                 not any(is_pending(v) for v in st.locals) and not any(e.local is not None for e in st.stack)
         ):
-            # Defer GuardNoFrameObject until a cached local is actually read, a droppable store relies on it, or a
-            # multi-predecessor join merges it: eliminates back-to-back frame guards across consecutive calls and
-            # trailing guards right before return.
-            st.needs_frame_guard = True
+            # Defer GuardNoFrameObject until a stale cached local is actually read, a droppable store relies on it, or
+            # a multi-predecessor join merges it: eliminates back-to-back frame guards across consecutive calls and
+            # trailing guards right before return, while freshly stored locals clear their own bit.
+            mask = st.needs_frame_guard_mask
+            for i, v in enumerate(st.locals):
+                if v is not None:
+                    mask |= 1 << i
+            st.needs_frame_guard_mask = mask
 
         else:
             self._guard_frame(then, block=block, state=st)
 
     def _flush_frame_guard(self, instr: DecodedInstr) -> None:
         st = self._state
-        if st.needs_frame_guard:
-            st.needs_frame_guard = False
+        if st.needs_frame_guard_mask:
+            st.needs_frame_guard_mask = 0
             self._guard_frame(instr)
 
     def _guard_cached_locals(self, instr: DecodedInstr, *indices: int) -> None:
         st = self._state
-        if st.needs_frame_guard and any(st.locals[i] is not None for i in indices):
+        if st.needs_frame_guard_mask and any((st.needs_frame_guard_mask >> i) & 1 for i in indices):
             self._flush_frame_guard(instr)
 
     def _forget_locals(self, st: State) -> bool:
@@ -2123,7 +2129,7 @@ class Lifter(Lifting):
         st = state if state is not None else self._state
         st.locals = [None] * len(st.locals)
         st.live.clear()
-        st.needs_frame_guard = False
+        st.needs_frame_guard_mask = 0
         st.stack = [
             # (whatever kind of reference the slot holds is the stack's to give up: giving up a borrow is nothing)
             Entry(self._emit(self._arena.alloc(LoadStack, depth=depth), block=block), owned=True)
@@ -2160,7 +2166,7 @@ class Lifter(Lifting):
 
             return
 
-        if guard and st.needs_frame_guard and st.locals[index] is not None:
+        if guard and ((st.needs_frame_guard_mask >> index) & 1):
             self._flush_frame_guard(check.not_none(instr))
         cur = st.locals[index]
         if is_pending(cur) and index in st.live:
@@ -2195,7 +2201,7 @@ class Lifter(Lifting):
             self._load_fast(index, borrow=False, instr=instr)
             return
 
-        if st.needs_frame_guard and st.locals[index] is not None:
+        if (st.needs_frame_guard_mask >> index) & 1:
             self._flush_frame_guard(instr)
         cur = st.locals[index]
         if is_pending(cur) and index in st.live:
@@ -2244,7 +2250,9 @@ class Lifter(Lifting):
             self._materialize_local(index)
         cur = st.locals[index]
         st.live.pop(index, None)
-        if cur is UNBOUND:
+        stale = bool((st.needs_frame_guard_mask >> index) & 1)
+        st.needs_frame_guard_mask &= ~(1 << index)
+        if cur is UNBOUND and not stale:
             st.stack.append(Entry(self._emit(self._arena.alloc(Null)), owned=False))
             return True
         if is_pending(cur):
@@ -2287,7 +2295,7 @@ class Lifter(Lifting):
 
         st = self._state
         ctx = self._inline
-        if guard and ctx is None and st.needs_frame_guard and st.droppable(st.locals[index]):
+        if guard and ctx is None and ((st.needs_frame_guard_mask >> index) & 1) and st.droppable(st.locals[index]):
             self._flush_frame_guard(check.not_none(instr))
         entry = st.stack.pop()
         if any(e.local == index for e in st.stack):
@@ -2325,6 +2333,7 @@ class Lifter(Lifting):
         old = st.locals[index]
         old_safe = st.droppable(old)
         st.live.pop(index, None)  # (stored to: whatever it becomes, it is that)
+        st.needs_frame_guard_mask &= ~(1 << index)
         if entry.value.rep in NUMBERS and entry.local is None and old_safe and (
                 is_pending(old) or sum(1 for v in st.locals if is_pending(v)) < _MAX_NUMBER_LOCALS):
             # stays a machine number: nothing is boxed and nothing stored - the slot keeps what it shows, whose
@@ -3689,23 +3698,29 @@ class Lifter(Lifting):
             self._release(instr, [self._store_fast(arg, instr=instr)])
 
         elif name == 'STORE_FAST_STORE_FAST':
-            if self._inline is None and st.needs_frame_guard and (
-                    st.droppable(st.locals[arg >> 4]) or st.droppable(st.locals[arg & 15])):
+            i1, i2 = arg >> 4, arg & 15
+            if self._inline is None and (
+                    (((st.needs_frame_guard_mask >> i1) & 1) and st.droppable(st.locals[i1])) or
+                    (i2 != i1 and ((st.needs_frame_guard_mask >> i2) & 1) and st.droppable(st.locals[i2]))
+            ):
                 self._flush_frame_guard(instr)
 
             self._release(
                 instr,
-                [self._store_fast(arg >> 4, instr=instr, guard=False),
-                 self._store_fast(arg & 15, instr=instr, guard=False)],
+                [self._store_fast(i1, instr=instr, guard=False),
+                 self._store_fast(i2, instr=instr, guard=False)],
             )
 
         elif name == 'STORE_FAST_LOAD_FAST':
-            if self._inline is None and st.needs_frame_guard and (
-                    st.droppable(st.locals[arg >> 4]) or st.locals[arg & 15] is not None):
+            dst_i, src_i = arg >> 4, arg & 15
+            if self._inline is None and (
+                    (((st.needs_frame_guard_mask >> dst_i) & 1) and st.droppable(st.locals[dst_i])) or
+                    (src_i != dst_i and ((st.needs_frame_guard_mask >> src_i) & 1))
+            ):
                 self._flush_frame_guard(instr)
 
-            old = self._store_fast(arg >> 4, instr=instr, guard=False)
-            self._load_fast(arg & 15, borrow=False, instr=instr, guard=False)
+            old = self._store_fast(dst_i, instr=instr, guard=False)
+            self._load_fast(src_i, borrow=False, instr=instr, guard=False)
             self._release(instr, [old])
 
         elif name == 'LOAD_CONST':
@@ -4701,6 +4716,9 @@ class Lifter(Lifting):
         """
 
         first = ends[0][1]
+        mask = 0
+        for _, s in ends:
+            mask |= s.needs_frame_guard_mask
         st = State(
             [],
             [],
@@ -4709,7 +4727,7 @@ class Lifter(Lifting):
             {k: v for k, v in first.types.items() if all(s.types.get(k) == v for _, s in ends)},
             {},
             {k: v for k, v in first.poly_types.items() if all(s.poly_types.get(k) == v for _, s in ends)},
-            any(s.needs_frame_guard for _, s in ends),
+            mask,
         )
         for index in range(len(first.locals)):
             vals = [s.locals[index] for _, s in ends]
@@ -4718,6 +4736,8 @@ class Lifter(Lifting):
                 st.locals.append(vals[0])
                 if flags[0] is not None:
                     st.live[index] = flags[0]
+                if vals[0] is None:
+                    st.needs_frame_guard_mask &= ~(1 << index)
                 continue
 
             for end, s in ends:
@@ -4725,6 +4745,7 @@ class Lifter(Lifting):
                     self._materialize_local(index, block=end, state=s)
 
             st.locals.append(None)
+            st.needs_frame_guard_mask &= ~(1 << index)
 
         for depth in range(len(first.stack)):
             entries = [s.stack[depth] for _, s in ends]
@@ -4886,11 +4907,9 @@ class Lifter(Lifting):
                 (isinstance(want, Value) and isinstance(cur := st.locals[index], LoadLocal) and cur.index == index
                  and cur is not want))
         }
-        if reread or (st.needs_frame_guard and any(v is not None for v in st.locals)):
-            st.needs_frame_guard = False
+        if reread or st.needs_frame_guard_mask:
+            st.needs_frame_guard_mask = 0
             self._guard_frame(first, block=blk, state=st)
-        else:
-            st.needs_frame_guard = False
 
         for index, want in enumerate(join.entry_locals):
             local_phi = join.local_phis.get(index)
@@ -5007,7 +5026,9 @@ class Lifter(Lifting):
         # modified inside the loop over dead/invariant pending locals from earlier in the function (which are
         # materialized once on the loop entry edge via `_feed` when the budget is exceeded).
         n_locals = len(first.locals)
-        local_infos: list[tuple[list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool]] = []
+        local_infos: list[tuple[
+            list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool,
+        ]] = []
         pred_cands: list[int] = []
         inv_pending: list[int] = []
         merge_pending: list[int] = []
@@ -5046,9 +5067,9 @@ class Lifter(Lifting):
 
             lives = [a.state.live.get(index) for a in join.arrivals]
             flagged = any(f is not None for f in lives)
-            same = all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored
-            local_infos.append((vals, bound, rep, droppable, stored, predicted, lives, flagged, same))
-            if same:
+            same_local = all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored
+            local_infos.append((vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local))
+            if same_local:
                 if is_pending(vals[0]):
                     inv_pending.append(index)
             elif predicted is not None and (bound or droppable):
@@ -5095,9 +5116,9 @@ class Lifter(Lifting):
 
         numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
         for index in range(n_locals):
-            vals, bound, rep, droppable, stored, predicted, lives, flagged, same = local_infos[index]
+            vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local = local_infos[index]
             local: Local
-            if same:
+            if same_local:
                 if index in spill_inv:
                     # Materialized once on entry edge by `_feed` so loop-modified locals keep unboxed slots.
                     local = None
@@ -5625,6 +5646,16 @@ class Lifter(Lifting):
             return res
         return _rt.state_frameless_status(state_addr) == 1
 
+    def state_unboxed_sig(self, state_addr: int) -> int:
+        if self._unboxed_sig_cache is not None:
+            cached = self._unboxed_sig_cache.get(state_addr)
+            if cached is not None:
+                return cached
+            res = _rt.state_unboxed_sig(state_addr)
+            self._unboxed_sig_cache[state_addr] = res
+            return res
+        return _rt.state_unboxed_sig(state_addr)
+
     def cold_branch_way(
             self,
             last: DecodedInstr,
@@ -6145,6 +6176,7 @@ def lift(
         calls_python: ta.Callable[[DecodedInstr], bool] | None = None,
         check_abort: ta.Callable[[], None] | None = None,
         frameless_cache: dict[int, bool] | None = None,
+        unboxed_sig_cache: dict[int, int] | None = None,
 ) -> Graph:
     lifter = Lifter(
         code,
@@ -6168,6 +6200,7 @@ def lift(
         calls_python=calls_python,
         check_abort=check_abort,
         frameless_cache=frameless_cache,
+        unboxed_sig_cache=unboxed_sig_cache,
     )
     try:
         return lifter.lift()

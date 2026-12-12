@@ -85,7 +85,6 @@ def add_use(
         obj = None
     else:
         die('unreachable')
-        return
 
     n = tmp.nuse
     cap = tmp.use_cap
@@ -628,7 +627,7 @@ def _usecheck(ctx: Context, fn: Fn, t: Tmp, b: Blk, r: Ref, i: Ins | None) -> No
                 _ssa_err(ctx, t, bu)
 
         elif bu is b:
-            if i is not None and ty == UINS and nn(use_obj[uidx]).iid <= i.iid:  # type: ignore[union-attr]
+            if i is not None and ty == UINS and nn(use_obj[uidx]).iid <= i.iid:  # type: ignore[attr-defined]
                 _ssa_err(ctx, t, bu)
 
         elif not sdom(b, bu):
@@ -692,7 +691,7 @@ def ssacheck(ctx: Context, fn: Fn) -> None:
                         _ssa_err(ctx, t, rpo[ubid])
 
                 elif fu == lo:  # in b
-                    if ty == UINS and nn(use_obj[uidx]).iid <= iid:  # type: ignore[union-attr]
+                    if ty == UINS and nn(use_obj[uidx]).iid <= iid:  # type: ignore[attr-defined]
                         _ssa_err(ctx, t, rpo[ubid])
 
                 elif not lo < fu <= hi:

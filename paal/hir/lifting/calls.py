@@ -38,8 +38,8 @@ from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
 from ..ir.ops import MEMBER_STORE_LEAVES
-from ..ir.ops import AbcToken
 from ..ir.ops import UNBOXED_RET_INT
+from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayPopInt
@@ -61,6 +61,7 @@ from ..ir.ops import CheckBreaker
 from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
+from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
 from ..ir.ops import DeleteField
@@ -133,6 +134,7 @@ from .plans import CallPlans
 from .plans import plan_delete_via_object
 from .plans import plan_member_store
 from .rules import Lifting
+from .tracking import IMMUTABLE_TYPES
 from .tracking import NUMBERS
 from .tracking import SAFE
 from .tracking import Entry
@@ -2377,6 +2379,35 @@ class CallRules:
         if isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict)):
             st.stack[-1] = lf.as_object(st.stack[-1])
 
+        if not lf.observed:
+            obj, cls = st.stack[-2], st.stack[-1]
+            obj_t: type | None
+            if obj.value.rep is Rep.INT:
+                obj_t = int
+            elif obj.value.rep is Rep.FLOAT:
+                obj_t = float
+            elif obj.value.rep is Rep.BOOL:
+                obj_t = bool
+            else:
+                obj_t = lf.known_type(obj.value)
+            if obj_t is not None and isinstance(cls.value, Const):
+                target_cls = cls.value.obj
+                plain_target = (
+                    type(target_cls) is type or
+                    (type(target_cls) is tuple and all(type(c) is type for c in target_cls))
+                )
+                if plain_target:
+                    ans = issubclass(obj_t, target_cls)
+                    if ans or obj_t in IMMUTABLE_TYPES:
+                        answer = lf.emit(self._l.arena.alloc(ConstBool, value=ans))
+                        del st.stack[-4:]
+                        st.stack.append(Entry(answer))
+                        lf.release(
+                            instr,
+                            [e.value for e in (obj, cls) if e.owned and e.value.rep is Rep.REF],
+                        )
+                        return True
+
         if lf.inline is not None:
             # In a body with no frame nothing may run: the answer where it is to be had without (the type itself,
             # what the runtime remembers), and the body's way out where it is not.
@@ -2915,7 +2946,7 @@ class CallRules:
             ):
                 ub_call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
                 if 0 <= len(ub_call_args) <= 7:
-                    ub_sig = _rt.state_unboxed_sig(op.state_addr)
+                    ub_sig = lf.state_unboxed_sig(op.state_addr)
                     if ub_sig > 0:
                         ub_mask, ub_ret, ub_nparams = unpack_unboxed_sig(ub_sig)
                         if ub_ret == UNBOXED_RET_INT and ub_nparams == len(ub_call_args):

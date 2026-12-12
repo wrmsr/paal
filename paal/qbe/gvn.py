@@ -165,7 +165,10 @@ class _Gvn:
         out = sorted(index.indices[lo:hi])
         if index.nuse < tmp.nuse:
             start, end = first[b.id], self._last[b.id]
-            out.extend(n for n in range(index.nuse, tmp.nuse) if start <= first[use_tag[uoff + n] & USE_BID_MASK] <= end)
+            out.extend(
+                n for n in range(index.nuse, tmp.nuse)
+                if start <= first[use_tag[uoff + n] & USE_BID_MASK] <= end
+            )
 
         return out
 

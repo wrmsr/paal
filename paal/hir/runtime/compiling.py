@@ -299,6 +299,7 @@ class Inputs:
     miss_store: ProfileStore | None = None
     callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None
     frameless_cache: dict[int, bool] | None = None
+    unboxed_sig_cache: dict[int, int] | None = None
 
 
 def made_from(
@@ -386,6 +387,7 @@ def made_from(
         managed_dict=frozenset(md.get('managed_dict_sites', ())),
         spliced=SplicedSites(frozenset(md.get('quiet_sites', ()))),
         frameless_cache={},
+        unboxed_sig_cache={},
     )
 
 
@@ -429,7 +431,8 @@ def build_graph(
         runnable=generic.supported,
         calls_python=generic.runs_a_call,
         check_abort=check_abort,
-        frameless_cache=made.frameless_cache)
+        frameless_cache=made.frameless_cache,
+        unboxed_sig_cache=made.unboxed_sig_cache)
 
     try:
         verify(graph)
@@ -513,6 +516,7 @@ def generate(
             miss_store=made.miss_store if (target is None and force is None and tier.speculates) else None,
             callee_stores=made.callee_stores if (target is None and force is None and tier.speculates) else None,
             check_abort=abort_cb,
+            unboxed_sig_cache=made.unboxed_sig_cache,
         )
 
         try:
@@ -588,6 +592,7 @@ def generate(
                     miss_store=made.miss_store,
                     callee_stores=made.callee_stores,
                     check_abort=abort_cb,
+                    unboxed_sig_cache=made.unboxed_sig_cache,
                 )
 
                 try:
@@ -640,6 +645,7 @@ def generate(
                             miss_store=made.miss_store,
                             callee_stores=made.callee_stores,
                             check_abort=abort_cb,
+                            unboxed_sig_cache=made.unboxed_sig_cache,
                         )
                         try:
                             ub_ir = ub_lowerer.lower()

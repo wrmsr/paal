@@ -327,6 +327,7 @@ class Lowerer(Emitter):
             miss_store: ProfileStore | None = None,
             callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None,
             check_abort: ta.Callable[[], None] | None = None,
+            unboxed_sig_cache: dict[int, int] | None = None,
     ) -> None:
         super().__init__()
 
@@ -336,6 +337,7 @@ class Lowerer(Emitter):
         self._callee_stores = callee_stores
         self._pinned_callee_stores: set[int] = set()
         self._check_abort = check_abort
+        self._unboxed_sig_cache = unboxed_sig_cache
         self._is_small = False
         self._is_compact = False
 
@@ -770,6 +772,16 @@ class Lowerer(Emitter):
 
     def address(self, name: str) -> int:
         return self._h[name]
+
+    def state_unboxed_sig(self, state_addr: int) -> int:
+        if self._unboxed_sig_cache is not None:
+            cached = self._unboxed_sig_cache.get(state_addr)
+            if cached is not None:
+                return cached
+            res = _rt.state_unboxed_sig(state_addr)
+            self._unboxed_sig_cache[state_addr] = res
+            return res
+        return _rt.state_unboxed_sig(state_addr)
 
     def set_sp(self, depth: int) -> None:
         if (ac := self.active_callee) is not None:

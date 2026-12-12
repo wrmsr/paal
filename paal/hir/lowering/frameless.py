@@ -966,7 +966,7 @@ class FramelessHelper:
             a.offset: b_ins.offset for a, b_ins in itertools.pairwise(instrs)
         }
 
-    def is_unboxed_load(self, v: Value) -> bool:
+    def is_unboxed_load(self, v: Value) -> ta.TypeGuard[LoadLocal]:
         return isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set
 
     def next_offset_of(self, offset: int) -> int:
@@ -1365,7 +1365,7 @@ class FramelessHelper:
         stk = state.stack[:len(state.stack) - pop_stack] if pop_stack else state.stack
         for depth, entry in enumerate(stk):
             if entry.local is not None:
-                ref: MirValue = b.sr_borrow(objects[entry.local])
+                ref = b.sr_borrow(objects[entry.local])
             else:
                 ref = self._pack_value(entry.value, temps)
 

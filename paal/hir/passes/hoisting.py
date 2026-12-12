@@ -2799,7 +2799,7 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                     _state_terms: list[Block] = state_terms,
             ) -> ta.Sequence[Block] | None:
                 term = blk.term
-                if isinstance(term, (Return, Leave, Raise)):
+                if isinstance(term, (Return, Leave)):
                     tst = getattr(term, 'state', None)
                     if tst is not None:
                         if tst.callee is not None:
@@ -2874,6 +2874,10 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                         )
                 for blk in state_terms:
                     tst = getattr(blk.term, 'state')
+                    new_live = (
+                        tuple(sorted((*tst.live, (idx, live)), key=lambda p: p[0]))
+                        if live is not None else tst.live
+                    )
                     setattr(
                         blk.term,
                         'state',
@@ -2882,7 +2886,7 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                             tst.instr,
                             tst.stack,
                             tuple(sorted((*tst.pending, (idx, raw)), key=lambda p: p[0])),
-                            tuple(sorted((*tst.live, (idx, live)), key=lambda p: p[0])) if live is not None else tst.live,
+                            new_live,
                             tst.drops,
                             tst.callee,
                         ),
@@ -3560,9 +3564,10 @@ class HoistInvariants(Pass):
                     elif frame_safe_ok and doms_all_be and isinstance(op, ArrayBuf) and not has_array_mut:
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
+                        is_arr = (gt_info is not None and gt_info[0] is array.array) or arg.type is array.array
                         if (
                                 arg in where and where[arg] not in body and
-                                gt_info is not None and gt_info[0] is array.array and
+                                is_arr and
                                 (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
                         ):
                             key = (ArrayBuf, arg, op.typecode)
@@ -3572,10 +3577,11 @@ class HoistInvariants(Pass):
                     elif frame_safe_ok and doms_all_be and isinstance(op, ArrayLen) and not has_array_mut:
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
+                        is_arr = (gt_info is not None and gt_info[0] is array.array) or arg.type is array.array
                         if (
                                 arg in where and where[arg] not in body and
                                 op.args[1] in where and where[op.args[1]] not in body and
-                                gt_info is not None and gt_info[0] is array.array and
+                                is_arr and
                                 (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
                         ):
                             key = (ArrayLen, arg)
@@ -3782,9 +3788,10 @@ class HoistInvariants(Pass):
 
                         arr = op.args[0]
                         gt = guarded_types.get(arr)
+                        is_arr = (gt is not None and gt[0] is array.array) or arr.type is array.array
                         if (
                                 arr not in where or where[arr] in body or
-                                gt is None or gt[0] is not array.array or arr in skipped_guard_types
+                                not is_arr or arr in skipped_guard_types
                         ):
                             continue
 

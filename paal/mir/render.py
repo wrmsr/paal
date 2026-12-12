@@ -143,15 +143,14 @@ class _Records:
 
     def _inst(self, inst: Inst) -> None:
         out = self._out
-        it = type(inst)
 
-        if it is Load:
+        if isinstance(inst, Load):
             ty = inst.ty
             op = il.MNEMONICS[inst.op] if inst.op is not None else (O.loadsw if ty is Ty.W else O.load)
             cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
             out.append(il.Ins(op, (self._value(inst.addr),), il.Def(inst.dst.name, cls)))
 
-        elif it is Store:
+        elif isinstance(inst, Store):
             ty = inst.ty
             op = (
                 il.MNEMONICS[inst.op] if inst.op is not None
@@ -159,14 +158,14 @@ class _Records:
             )
             out.append(il.Ins(op, (self._value(inst.val), self._value(inst.addr))))
 
-        elif it is Copy:
+        elif isinstance(inst, Copy):
             ty = inst.ty
             cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
             out.append(il.Ins(O.copy, (self._value(inst.src),), il.Def(inst.dst.name, cls)))
             if self._symbols:
                 self._note(inst.src)
 
-        elif it is Call:
+        elif isinstance(inst, Call):
             args = tuple([
                 il.Arg(
                     il.Cls.L if a.ty is Ty.L else (
@@ -195,7 +194,7 @@ class _Records:
                 il.Def(inst.dst.name, cls),
             ))
 
-        elif it is Phi:
+        elif isinstance(inst, Phi):
             ty = inst.ty
             cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
             out.append(il.Phi(
@@ -208,18 +207,18 @@ class _Records:
             cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
             out.append(il.Ins(il.MNEMONICS[inst.op], (self._value(inst.src),), il.Def(inst.dst.name, cls)))
 
-        elif it is Alloc:
+        elif isinstance(inst, Alloc):
             out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))
 
-        elif it is Comment:
+        elif isinstance(inst, Comment):
             out.append(il.Comment(comment_text(inst.text).strip()))
 
-        elif it is CasB:
+        elif isinstance(inst, CasB):
             out.append(il.Ins(
                 O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, il.Cls.W),
             ))
 
-        elif it is RetAddr:
+        elif isinstance(inst, RetAddr):
             out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, il.Cls.L)))
 
         elif isinstance(inst, Macro):

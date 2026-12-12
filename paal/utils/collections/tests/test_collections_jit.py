@@ -242,7 +242,10 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
 
         diff_out = arr_mod.array('i', [0] * 128)
         sb_dbi = SparseBitIntSet([2, 40, 130, 300, 700])
-        drive(SparseBitIntSet.diff_bitset_into, [(sb_b, sb_d, bs_mask, diff_out, 64), (sb_dbi, sb_b, bs_mask, diff_out, 0)])
+        drive(
+            SparseBitIntSet.diff_bitset_into,
+            [(sb_b, sb_d, bs_mask, diff_out, 64), (sb_dbi, sb_b, bs_mask, diff_out, 0)],
+        )
         drive(
             SparseBitIntSet.diff_and_add_to_bitset,
             [lambda: (sb_b, BitIntSet([500], capacity_bits=600), 64)],

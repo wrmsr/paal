@@ -2510,7 +2510,7 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     return lo
 
 
-# cpy: Python/lock.c:_PyMutex_UnlockSlow
+# cpy: Python/lock.c:PyMutex_Unlock, Include/cpython/pylock.h:_PyMutex_Unlock
 @mir_fn
 def ll_unlock_array_slots(slots: ptr, n: i64) -> None:
     """Release any non-NULL `array.array` pointers stored in `slots[0..n-1]` (reverse order)."""

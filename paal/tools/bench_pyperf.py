@@ -695,8 +695,8 @@ def _settle_task(
 
         calm_passes = 0
         total_loops = 1
-        # Ensure even slow single-call-per-iter benchmarks cross threshold + promote_after before settling.
-        min_loops = 10 if one_s < 0.25 else 5
+        # Ensure slow single-call-per-iter benchmarks cross threshold + Tier-1 has_loop promote (4) before settling.
+        min_loops = 10 if one_s < 0.25 else 7
         max_passes = 30 if one_s < 0.15 else 20
         for i in range(max_passes):
             rem = deadline - time.monotonic()
