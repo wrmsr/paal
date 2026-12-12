@@ -21,10 +21,15 @@ from ._phases import Phases
 
 _WARM_SNIPPET = """
 def _warm_all():
+    for _ in range(2):
+        _fixtures.run_all_workloads()
+    _dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
+    while not paal.runtime.is_runtime_idle() and time.perf_counter() < _dl:
+        time.sleep(0.01)
     for _rnd in range(20):
         _c_before = paal.runtime._RUNTIME.compiles
         _d_before = [paal._rt.get_code_state(fn.__code__)["deopts"] for fn in _fixtures.ALL_WORKLOAD_FUNCS]
-        for _ in range(15):
+        for _ in range(20):
             _fixtures.run_all_workloads()
         _dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
         while not paal.runtime.is_runtime_idle() and time.perf_counter() < _dl:
@@ -335,10 +340,11 @@ try:
     else:
         preload_modules(eng, ("paal.hir.vault.tests._fixtures",))
         assert eng.stats.preloaded >= 15, eng.stats.snapshot()
-        # Warm up and drain any lazy background compiles before measuring steady-state block delta!
+        # Warm up and drain any lazy background compiles (including >PAAL_DEOPT_STORM=64 storm recompiles on
+        # intentional-deopt fixtures) before measuring steady-state refcount and block delta!
         for _ in range(10):
             c_prev = paal.runtime._RUNTIME.compiles
-            for _ in range(20):
+            for _ in range(70):
                 _fixtures.run_all_workloads()
             dl = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
             while not paal.runtime.is_runtime_idle() and time.perf_counter() < dl:

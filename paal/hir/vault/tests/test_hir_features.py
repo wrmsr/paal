@@ -67,10 +67,25 @@ try:
 
     last = None
     if phase == "train":
+        # Trigger threshold=2 Tier-1 compilation for `run_all_workloads` and all 17 workloads and drain the queue
+        # first so every function starts Tier-1 at 0 calls in lockstep. Otherwise, under load `run_all_workloads`
+        # (enqueued first) can attach Tier-1 mid-round, reach `FIRST.promote_after` (16) a round earlier than
+        # later-queued loop-free workloads (e.g. `fn_mutate_dep_target`), and splice them inline before they ever
+        # hit 16 standalone Tier-1 calls.
+        for _ in range(2):
+            res = _fixtures.run_all_workloads()
+            if last is not None:
+                assert res == last, f"result drift on warmup: {res} != {last}"
+            last = res
+        deadline = time.perf_counter() + 20.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0"))
+        while not paal.runtime.is_runtime_idle() and time.perf_counter() < deadline:
+            time.sleep(0.01)
+
         # Run rounds alternating execution + compile-queue drain until every workload function reaches
-        # settled optimizing tier (tier-1 promotes after `promote_after` calls AFTER tier-1 attaches!).
+        # settled optimizing tier (>= FIRST.promote_after=16 calls per round so all loop-free workloads enqueue
+        # optimizing compiles on the same call #16 as `run_all_workloads` before it can splice them inline).
         for rnd in range(12):
-            for _ in range(15):
+            for _ in range(20):
                 res = _fixtures.run_all_workloads()
                 if last is not None:
                     assert res == last, f"result drift on rnd {rnd}: {res} != {last}"
