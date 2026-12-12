@@ -1719,3 +1719,85 @@ def ub_frameless_caller(xs, target):
         [(xs, 30), (xs, 99)],
         [(xs, -5), (xs, -888), (xs, -999)],
     )
+
+
+def test_layer5_unbox_int_index_and_ctor_leave_frameless() -> None:
+    """
+    Layer 5 frameless & unboxed-ABI extensions:
+    1. `UnboxIntIndex` on `@dc.unboxed` `StoreMember` setter unlocks `unboxed_sig != 0` (`UNBOXED_RET_OBJ`);
+    2. `Leave` terminator (`not st.callee.done`) inside a spliced `ctor_inst` `__init__` stays frameless-eligible
+       and resumes cleanly to the interpreter when the cold branch inside `__init__` is taken.
+    """
+
+    from ... import _rt  # noqa: PLC0415
+    from ...utils import dataclasses as dc  # noqa: PLC0415
+
+    @dc.dataclass(slots=True)
+    @dc.no_gc(True)
+    @dc.unboxed('auto')
+    class _UnboxedCell:
+        val: int = dc.field(default=0) | dc.unboxed_as('i32')
+        tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+
+    def set_cell(c: _UnboxedCell, v: int, t: int) -> None:
+        c.val = v
+        c.tag = t
+
+    ns_box: dict = {}
+    exec(  # noqa: S102
+        compile(
+            """\
+class _GuardedBox:
+    __slots__ = ('x', 'y')
+
+    def __init__(self, x, y):
+        if x < 0:
+            self.x = -x * 10
+            self.y = y + 100
+            return
+        self.x = x
+        self.y = y
+
+    def __eq__(self, other):
+        return isinstance(other, _GuardedBox) and self.x == other.x and self.y == other.y
+
+def make_box(x, y):
+    return _GuardedBox(x, y)
+""",
+            '<ctor-leave-frameless>',
+            'exec',
+        ),
+        ns_box,
+    )
+    guarded_box = ns_box['_GuardedBox']
+    make_box = ns_box['make_box']
+
+    c = _UnboxedCell(0, 0)
+    with _session():
+        drive(set_cell, [(c, 10, 1), (c, 20, 2)], until=set_cell)
+        drive(guarded_box, [(1, 2), (3, 4)], until=guarded_box.__init__)
+        drive(make_box, [(1, 2), (3, 4)], until=make_box)
+        assert wait_jit_idle()
+
+        md_set = api.get_compiled_metadata(set_cell.__code__) or {}
+        assert md_set.get('frameless_offset') is not None, md_set
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(set_cell.__code__)) > 0, md_set
+
+        md_box = api.get_compiled_metadata(make_box.__code__) or {}
+        assert md_box.get('frameless_offset') is not None, md_box
+
+        set_cell(c, 42, 7)
+        assert (c.val, c.tag) == (42, 7)
+        with pytest.raises(OverflowError):
+            set_cell(c, 1 << 100, 1)
+        with pytest.raises(TypeError):
+            set_cell(c, 'bad', 1)  # type: ignore[arg-type]
+
+        b_hot = make_box(5, 6)
+        assert (b_hot.x, b_hot.y) == (5, 6)
+        # Cold `Leave` inside spliced `__init__` (`not st.callee.done`) must resume cleanly!
+        b_cold = make_box(-3, 7)
+        assert (b_cold.x, b_cold.y) == (30, 107)
+
+    check(set_cell, [(_UnboxedCell(0, 0), 10, 1)], [(_UnboxedCell(0, 0), -7, 3)])
+    check(make_box, [(1, 2), (3, 4)], [(-5, 9)])

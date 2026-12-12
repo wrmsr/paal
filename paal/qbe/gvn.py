@@ -111,7 +111,7 @@ class _Gvn:
         # addressing hash table; what it finds there - the one instruction equal to the one asked about - is what a
         # dict finds, as an instruction's key does not change once it is in: uses are only rewritten in instructions
         # yet to be visited.
-        self._gvntbl: dict[tuple[int, int, int, int], Ins] = {}
+        self._gvntbl: dict[int | tuple[int, int, int, int], Ins] = {}
 
         # The blocks already visited that end in a jnz, by the ref the jnz tests and by the ref whose comparison with
         # zero it tests (cmpeqz): what zeroval asks of a block's dominators. A visited block's jump, and the comparison
@@ -173,7 +173,23 @@ class _Gvn:
         return out
 
     def _gvndup(self, i: Ins, insert: bool) -> Ins | None:
-        key = (i.op, i.cls, i.arg0, i.arg1)
+        a0 = i.arg0
+        a1 = i.arg1
+        v0 = ref_val(a0)
+        v1 = ref_val(a1)
+        if v0 < 0x100000 and v1 < 0x100000:
+            # Pack (op:8, cls:3, t0:3, v0:20, t1:3, v1:20) into a single 57-bit s59 int (zero tuple alloc; int keys
+            # never collide with the rare 4-tuple fallback below).
+            key: int | tuple[int, int, int, int] = (
+                (i.op << 49)
+                | (i.cls << 46)
+                | (ref_type(a0) << 43)
+                | (v0 << 23)
+                | (ref_type(a1) << 20)
+                | v1
+            )
+        else:
+            key = (i.op, i.cls, a0, a1)
         ii = self._gvntbl.get(key)
         if ii is None and insert:
             self._gvntbl[key] = i

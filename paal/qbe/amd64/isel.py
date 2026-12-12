@@ -1386,12 +1386,23 @@ class _Amd64Isel:
         get = tn.get
         for i in b.ins:
             to = i.to
-            if ref_type(to) != RTMP or ref_val(to) == 0:
+            if ref_type(to) != RTMP:
                 continue
-            if saved is not None:
-                saved.append((ref_val(to), get(ref_val(to))))
+            tv = ref_val(to)
+            if tv == 0:
+                continue
+            op = i.op
+            is_opn = _OPNOPS[op]
+            if not is_opn and not ((op == O.shl or op == O.sub) and i.cls == KL):
+                old = get(tv)
+                if old is not None:
+                    if saved is not None:
+                        saved.append((tv, old))
+                    tn[tv] = NUM_TMP
+                continue
+
             l, r = i.arg0, i.arg1
-            # (_refn of each operand, in place: this is every instruction of the function)
+            # (_refn of each operand, in place: only for add/mul/KL-shl/KL-sub)
             t = ref_type(l)
             if t == RTMP:
                 nl = get(ref_val(l), NUM_TMP)[0] if ref_val(l) != 0 else -(1 << 31)
@@ -1414,29 +1425,37 @@ class _Amd64Isel:
             else:
                 nr = -(1 << 31)
 
-            op = i.op
-            if _OPNOPS[op]:
-                tn[ref_val(to)] = (_opn(op, nl, nr), nl, nr, l, r)
+            entry: Num | None = None
+            if is_opn:
+                nv = _opn(op, nl, nr)
+                if nv != 2:
+                    entry = (nv, nl, nr, l, r)
 
-            elif op == O.shl and i.cls == KL and nl >= 2 and ref_type(r) == RCON:
+            elif op == O.shl and nl >= 2 and ref_type(r) == RCON:
                 c = con[ref_val(r)]
                 if c.type == CBITS and c.bits in (1, 2, 3):
                     # Treat `shl %idx, 1/2/3` identically to `mul %idx, 2/4/8` for SIB scale matching.
-                    tn[ref_val(to)] = (3, nl, 0, l, get_con(1 << c.bits, fn))
-                else:
-                    tn[ref_val(to)] = (2, nl, nr, l, r)
+                    entry = (3, nl, 0, l, get_con(1 << c.bits, fn))
 
-            elif op == O.sub and i.cls == KL and ref_type(r) == RCON:
+            elif op == O.sub and ref_type(r) == RCON:
                 c = con[ref_val(r)]
                 if c.type == CBITS and -(1 << 31) < c.bits <= (1 << 31) - 1:
                     neg = -c.bits
                     nr_neg = 0 if neg in (8, 4, 2, 1) else 1
-                    tn[ref_val(to)] = (_opn(O.add, nl, nr_neg), nl, nr_neg, l, get_con(neg, fn))
-                else:
-                    tn[ref_val(to)] = (2, nl, nr, l, r)
+                    nv = _opn(O.add, nl, nr_neg)
+                    if nv != 2:
+                        entry = (nv, nl, nr_neg, l, get_con(neg, fn))
 
+            if entry is not None:
+                if saved is not None:
+                    saved.append((tv, get(tv)))
+                tn[tv] = entry
             else:
-                tn[ref_val(to)] = (2, nl, nr, l, r)
+                old = get(tv)
+                if old is not None:
+                    if saved is not None:
+                        saved.append((tv, old))
+                    tn[tv] = NUM_TMP
 
     def _adisp(self, c: Con, tn: ta.Mapping[int, Num], r: Ref, fn: Fn, s: int) -> Ref:
         v = [R] * 2

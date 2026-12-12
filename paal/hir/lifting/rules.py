@@ -188,7 +188,7 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def call_out(self, *, quiet: bool = False) -> None:
+    def call_out(self, *, quiet: bool = False, skip_top: int = 0, keep_locals: bool = False) -> None:
         """
         Before an instruction that may run Python: every pending local is given its object and every stack entry
         made one, and nothing learned of any object's type is kept. `quiet`: it runs no Python - the frame is put
@@ -204,7 +204,7 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
-    def ran_python(self, then: DecodedInstr) -> None:
+    def ran_python(self, then: DecodedInstr, *, defer_frame_guard: bool = False) -> None:
         """
         After one: Python may have run, with the frame in order - and may have written its locals. The interpreter
         goes on from `then` where it has (see the lifter's `observed`).

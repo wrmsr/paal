@@ -258,7 +258,16 @@ def _assemble(  # noqa: C901
         operands: ta.Sequence[Amd64Operand],
         lock: bool,
 ) -> tuple[bytes, tuple[Relocation, ...]]:
-    enc, _, encoders, slots, prefixes, rex, opcode, has_modrm, modrm_ext, imm_size, suffix, tail = form
+    enc = form.enc
+    slots = form.slots
+    prefixes = form.prefixes
+    rex = form.rex
+    opcode = form.opcode
+    has_modrm = form.has_modrm
+    modrm_ext = form.modrm_ext
+    imm_size = form.imm_size
+    suffix = form.suffix
+    tail = form.tail
 
     reg_num: int | None = None
     rm: ta.Any = None
@@ -267,7 +276,11 @@ def _assemble(  # noqa: C901
     imm_symbol: SymbolRef | None = None
     rel: ta.Any = None
     if slots is not None:
-        reg_i, rm_i, opcode_reg_i, imm_i, rel_i = slots
+        reg_i = slots.reg
+        rm_i = slots.rm
+        opcode_reg_i = slots.opcode_reg
+        imm_i = slots.imm
+        rel_i = slots.rel
         if reg_i >= 0:
             reg_num = ta.cast(Amd64Register, operands[reg_i]).number
         if rm_i >= 0:
@@ -279,6 +292,7 @@ def _assemble(  # noqa: C901
         if rel_i >= 0:
             rel = operands[rel_i]
     else:
+        encoders = form.encoders
         fields = EncodeFields()
         for encode, op in zip(encoders, operands):
             encode(op, fields)
@@ -300,7 +314,14 @@ def _assemble(  # noqa: C901
             rex |= (((reg_num >> 3) & 1) << 2) | ((number >> 3) & 1)
             rm_blob = _BYTES[0xc0 | ((reg_num & 0b111) << 3) | (number & 0b111)]
         elif isinstance(rm, Amd64Memory):
-            rex_x, rex_b, mod, rm_low3, sib, disp, rm_reloc = memory_rm(rm, imm_size)
+            mrm = memory_rm(rm, imm_size)
+            rex_x = mrm[0]
+            rex_b = mrm[1]
+            mod = mrm[2]
+            rm_low3 = mrm[3]
+            sib = mrm[4]
+            disp = mrm[5]
+            rm_reloc = mrm[6]
             rex |= (((reg_num >> 3) & 1) << 2) | (rex_x << 1) | rex_b
             rm_blob = _BYTES[(mod << 6) | ((reg_num & 0b111) << 3) | rm_low3]
             if sib is not None:

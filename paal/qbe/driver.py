@@ -36,6 +36,7 @@ from .types import DEND
 from .types import KL
 from .types import Dat
 from .types import Fn
+from .types import Ins
 from .types import ref_val
 from .util import Context
 
@@ -88,6 +89,8 @@ class Driver:
     def _func(self, fn: Fn) -> None:
         prev_arena = self.ctx.arena
         self.ctx.arena = fn.arena
+        if not self.ctx.insb:
+            self.ctx.insb = ta.cast('list[Ins]', [None] * (8192 if fn.nblk >= 64 else 1024))
         try:
             self._compile_func(fn)
         finally:

@@ -400,6 +400,9 @@ def verify(graph: Graph) -> None:
                 want_a = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)
                 if len(op.args) not in (2, 4) or any(a.rep is not r for a, r in zip(op.args, want_a)):
                     raise VerifyError(f'{what} takes (REF, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+                if isinstance(op, ArrayIntItem) and len(op.args) == 4 and isinstance(op.args[2], ArrayBuf):
+                    if op.args[2].fmt != op.fmt:
+                        raise VerifyError(f'{what} fmt {op.fmt!r} != ArrayBuf fmt {op.args[2].fmt!r}')
 
             if isinstance(op, StoreArrayDouble):
                 want_sd = (
@@ -416,6 +419,8 @@ def verify(graph: Graph) -> None:
                 )
                 if len(op.args) not in (3, 5) or any(a.rep is not r for a, r in zip(op.args, want_si)):
                     raise VerifyError(f'{what} takes (REF, INT, INT[, INT, INT]), has {[a.rep for a in op.args]}')
+                if len(op.args) == 5 and isinstance(op.args[3], ArrayBuf) and op.args[3].fmt != op.fmt:
+                    raise VerifyError(f'{what} fmt {op.fmt!r} != ArrayBuf fmt {op.args[3].fmt!r}')
 
             if isinstance(op, PolyEq):
                 want_n = 1 if op.mode in ('none', 'empty_list', 'empty_dict') else 2

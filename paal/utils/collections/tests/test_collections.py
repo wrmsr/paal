@@ -405,3 +405,69 @@ def test_sparse_bitset_bulk_and_hybrid_ops_fuzz() -> None:
         assert sa.issubset_bitset(bc_mut) is True
         assert sa.diff_and_add_to_bitset(bc_mut, 64) == []
     assert len(_EMPTY_U32) == 0
+
+
+def test_sparse_bitset_inplace_merge_and_capacity_boundaries() -> None:
+    """
+    Verify zero-allocation backward-shift in-place merge in `SparseBitIntSet` (`union_update`, `union_update_changed`,
+    `ior_sub_changed`), exact capacity boundaries (`na + rem == len(ab)` vs `len(ab) + 2`), cleared-buffer reuse,
+    and self-aliasing safety.
+    """
+
+    # 1. Pre-grow capacity to 16 u32s (8 chunks) then clear & populate with 3 high chunks so `na + rem <= len(ab)`.
+    s = SparseBitIntSet([k * 32 for k in range(2, 10)])
+    assert len(s._buf) >= 16  # noqa: SLF001
+    buf_id = id(s._buf)  # noqa: SLF001
+    s.clear()
+    # Cleared buffer reuse in `add` (both `_sparse_add_slow` n==0 path and fast append path)
+    s.add(10 * 32 + 1)
+    s.add(20 * 32 + 2)
+    s.add(30 * 32 + 3)
+    assert id(s._buf) == buf_id  # noqa: SLF001
+    assert s._n == 6  # noqa: SLF001
+
+    # Interleaved merge with smaller/middle/larger keys fitting strictly inside existing capacity (`na + rem <= len`)
+    other = SparseBitIntSet([5 * 32 + 4, 15 * 32 + 5, 20 * 32 + 6, 25 * 32 + 7])
+    assert s.union_update_changed(other) is True
+    assert id(s._buf) == buf_id  # noqa: SLF001  (zero allocation!)
+    assert s.to_list() == sorted([
+        5 * 32 + 4, 10 * 32 + 1, 15 * 32 + 5, 20 * 32 + 2, 20 * 32 + 6, 25 * 32 + 7, 30 * 32 + 3,
+    ])
+    # Idempotent re-union reports False and keeps same buffer
+    assert s.union_update_changed(other) is False
+    assert id(s._buf) == buf_id  # noqa: SLF001
+
+    # 2. Exact capacity boundary: `na + rem == len(ab)` must stay in-place; `+2` must grow cleanly.
+    cap = len(s._buf)  # noqa: SLF001
+    s.clear()
+    s.add(100 * 32)
+    s.add(200 * 32)
+    need_chunks = (cap - 4) // 2
+    exact_other = SparseBitIntSet([(10 + k) * 32 + 1 for k in range(need_chunks)])
+    s.union_update(exact_other)
+    assert id(s._buf) == buf_id  # noqa: SLF001
+    assert s._n == cap  # noqa: SLF001
+    assert s.to_list() == sorted([100 * 32, 200 * 32] + [(10 + k) * 32 + 1 for k in range(need_chunks)])
+
+    # One more chunk exceeds capacity -> grows cleanly with all bits preserved
+    s.union_update(SparseBitIntSet([3 * 32 + 7]))
+    assert s.has(3 * 32 + 7) and s.has(100 * 32) and s.has(200 * 32)
+    assert len(s) == need_chunks + 3
+
+    # 3. Zero-alloc in-place `_ior_sub_merge` when capacity suffices, and self-aliasing `self is sub_src` safety!
+    a = SparseBitIntSet([k * 32 for k in range(2, 12)])
+    a_buf_id = id(a._buf)  # noqa: SLF001
+    a.clear()
+    a.add(10 * 32 + 1)
+    a.add(20 * 32 + 2)
+    add_src = SparseBitIntSet([4 * 32 + 1, 8 * 32 + 2, 10 * 32 + 3, 15 * 32 + 4, 25 * 32 + 5])
+    sub_src = SparseBitIntSet([8 * 32 + 2, 25 * 32 + 5])
+    assert a.ior_sub_changed(add_src, sub_src) is True
+    assert id(a._buf) == a_buf_id  # noqa: SLF001  (zero allocation!)
+    assert a.to_list() == sorted([4 * 32 + 1, 10 * 32 + 1, 10 * 32 + 3, 15 * 32 + 4, 20 * 32 + 2])
+
+    # Self-aliasing: `a.ior_sub_changed(add_src, a)` must NOT corrupt `sub_src` while mutating `a`!
+    a_self = SparseBitIntSet([10 * 32 + 1, 20 * 32 + 2])
+    add_self = SparseBitIntSet([5 * 32 + 3, 10 * 32 + 1, 15 * 32 + 4, 20 * 32 + 2, 25 * 32 + 5])
+    assert a_self.ior_sub_changed(add_self, a_self) is True
+    assert a_self.to_list() == sorted([5 * 32 + 3, 10 * 32 + 1, 15 * 32 + 4, 20 * 32 + 2, 25 * 32 + 5])

@@ -958,6 +958,28 @@ def ll_local_int(slot: ptr, value: i64, tstate: ptr, tid: u64) -> None:
         stub_call(ll_decref_fast, tstate, sr_as_obj_borrow(cur), tid)
 
 
+# cpy: Objects/longobject.c:PyLong_FromSsize_t, Include/internal/pycore_freelist.h:_Py_FREELIST_POP
+@mir_fn
+def ll_box_int_nonsmall(value: i64, tstate: ptr, tid: u64) -> sr:
+    boxed: ptr = box_int_freelist_inline(value, tstate, tid)
+    if unlikely(boxed == NULL):
+        boxed = cpy.PyLong_FromSsize_t(value)
+        if unlikely(boxed == NULL):
+            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+    return sr_steal(boxed)
+
+
+# cpy: Objects/floatobject.c:PyFloat_FromDouble, Include/internal/pycore_freelist.h:_Py_FREELIST_POP
+@mir_fn
+def ll_box_float(value: f64, tstate: ptr, tid: u64) -> ptr:
+    boxed: ptr = box_float_freelist_inline(value, tstate, tid)
+    if unlikely(boxed == NULL):
+        boxed = cpy.PyFloat_FromDouble(value)
+        if unlikely(boxed == NULL):
+            cpy.Py_FatalError(cstr('paal: out of memory in compiled code'))
+    return boxed
+
+
 # cpy: Objects/floatobject.c:PyFloat_FromDouble, Include/internal/pycore_freelist.h:_Py_FREELIST_POP
 @mir_fn
 def ll_local_float(slot: ptr, value: f64, tstate: ptr, tid: u64) -> None:
@@ -1402,6 +1424,8 @@ def register(reg: StubRegistry) -> None:
     reg.register('paal_make_rev_iter_steal', paal_make_rev_iter_steal)
     reg.register('ll_local_int', ll_local_int)
     reg.register('ll_local_float', ll_local_float)
+    reg.register('ll_box_int_nonsmall', ll_box_int_nonsmall)
+    reg.register('ll_box_float', ll_box_float)
     reg.register('paal_close_slots', paal_close_slots)
     reg.register('ll_decref_fast', ll_decref_fast)
     reg.register('ll_close_sr_if_nofin', ll_close_sr_if_nofin)

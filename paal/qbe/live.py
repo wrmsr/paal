@@ -237,7 +237,7 @@ class _SparseLive:
                 ph = ph.link
 
             self.phidef_r[bid] = pdr
-            self.phidef_s[bid] = pds or None
+            self.phidef_s[bid] = None if pds.is_empty() else pds
 
         ur = 0
         kr = 0
@@ -350,7 +350,7 @@ class _SparseLive:
                         ur |= 1 << v
                         gr |= 1 << v
 
-        if us:
+        if not us.is_empty():
             gs.union_update(us)
         if ks is not None:
             gs.union_update(ks)
@@ -389,7 +389,7 @@ class _SparseLive:
             s_in = in_s[sid]
             if not has_phi[sid]:
                 outr |= in_r[sid]
-                if s_in and outs.union_update_changed(s_in):
+                if not s_in.is_empty() and outs.union_update_changed(s_in):
                     out_chg = True
             else:
                 outr |= in_r[sid] & ~phidef_r[sid]
@@ -397,7 +397,7 @@ class _SparseLive:
                 par = phiarg_r.get(ekey)
                 if par is not None:
                     outr |= par
-                if s_in:
+                if not s_in.is_empty():
                     pd = phidef_s[sid]
                     if pd is None:
                         if outs.union_update_changed(s_in):
@@ -405,7 +405,7 @@ class _SparseLive:
                     elif outs.ior_sub_changed(s_in, pd):
                         out_chg = True
                 pa_s = phiarg_s.get(ekey)
-                if pa_s and outs.union_update_changed(pa_s):
+                if pa_s is not None and outs.union_update_changed(pa_s):
                     out_chg = True
         else:
             seen1[bid] = 0
@@ -416,7 +416,7 @@ class _SparseLive:
             s_in = in_s[sid]
             if not has_phi[sid]:
                 outr |= in_r[sid]
-                if s_in and outs.union_update_changed(s_in):
+                if not s_in.is_empty() and outs.union_update_changed(s_in):
                     out_chg = True
             else:
                 outr |= in_r[sid] & ~phidef_r[sid]
@@ -424,7 +424,7 @@ class _SparseLive:
                 par = phiarg_r.get(ekey)
                 if par is not None:
                     outr |= par
-                if s_in:
+                if not s_in.is_empty():
                     pd = phidef_s[sid]
                     if pd is None:
                         if outs.union_update_changed(s_in):
@@ -432,14 +432,14 @@ class _SparseLive:
                     elif outs.ior_sub_changed(s_in, pd):
                         out_chg = True
                 pa_s = phiarg_s.get(ekey)
-                if pa_s and outs.union_update_changed(pa_s):
+                if pa_s is not None and outs.union_update_changed(pa_s):
                     out_chg = True
 
         if first or outr != out_r[bid] or out_chg:
             out_r[bid] = outr
             nr = self.use_r[bid] | (outr & ~self.kill_r[bid])
             in_chg = first or nr != in_r[bid]
-            if outs:
+            if not outs.is_empty():
                 ins_b = in_s[bid]
                 ks = self.kill_s[bid]
                 if ks is None:
@@ -461,9 +461,10 @@ class _SparseLive:
         over_stamp = self.over_stamp
         lr = self.out_r[bid]
         outs = self.out_s[bid]
-        tot_s = len(outs)
+        outs_empty = outs.is_empty()
+        tot_s = 0 if outs_empty else len(outs)
         n1 = (lr & self.freg).bit_count()
-        if self.has_f and outs:
+        if self.has_f and not outs_empty:
             n1 += outs.inter_count_bitset(self.f_set)
 
         c0 = lr.bit_count() + tot_s - n1

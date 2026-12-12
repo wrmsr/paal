@@ -986,7 +986,18 @@ class Inliner:
                     state=guard_state,
                 ))
 
-        self._lf.call_out(skip_top=window if explicit_args is not None else 0)
+        then = self._lf.after(instr)
+        fl_keep_locals = (
+            ctor_cls is None and
+            not self._lf.observed and
+            self._lf.inline is None and
+            self._lf.speculates and
+            self._lf.direct_entries and
+            then is not None and
+            0 <= total_params <= 7 and
+            _rt.state_frameless_status(state_addr) == 1
+        )
+        self._lf.call_out(skip_top=window if explicit_args is not None else 0, keep_locals=fl_keep_locals)
         inst: Value | None = None
         if ctor_cls is not None:
             inst = self._lf.emit_at(self._lf.arena.alloc(
@@ -1031,7 +1042,6 @@ class Inliner:
             bound_vals[i] = self._lf.emit_at(self._lf.arena.alloc(Const, obj=kw_val, type=fixed_type(kw_val)))
 
         func_const = self._lf.emit_at(self._lf.arena.alloc(Const, obj=func, type=fixed_type(func)))
-        then = self._lf.after(instr)
         win_entries = st.stack[len(st.stack) - window:]
         call_state = self._lf.frame_state(instr, next_instr=then)
         bound_args: list[Value] = [check.not_none(v) for v in bound_vals]
@@ -1070,14 +1080,13 @@ class Inliner:
                         new_bargs: list[Value] = []
                         for arg_i, a in enumerate(bound_args):
                             if (ub_mask >> arg_i) & 1:
-                                if (
-                                        a.rep is Rep.INT or
-                                        isinstance(a, _ops.BoxInt) or
-                                        (isinstance(a, Const) and _ops.is_s59_int(a.obj)) or
-                                        (isinstance(a, _ops.MaterializeLocal) and len(a.args) == 1 and
-                                         a.args[0].rep is Rep.INT)
-                                ):
+                                if a.rep is Rep.INT or (isinstance(a, Const) and _ops.is_s59_int(a.obj)):
                                     new_bargs.append(a)
+                                elif isinstance(a, _ops.BoxInt) or (
+                                        isinstance(a, _ops.MaterializeLocal) and len(a.args) == 1 and
+                                        a.args[0].rep is Rep.INT
+                                ):
+                                    new_bargs.append(a.args[0])
                                 else:
                                     new_bargs.append(self._lf.emit_at(
                                         self._lf.arena.alloc(UnboxInt, args=[a], state=call_state),
@@ -1108,7 +1117,7 @@ class Inliner:
         ])
         if self._lf.inline is None:
             self._lf.emit_at(self._lf.arena.alloc(CheckBreaker, instr=instr, state=self._lf.frame_state(then)))
-        self._lf.ran_python(then)
+        self._lf.ran_python(then, defer_frame_guard=fl_keep_locals)
         return True
 
     def _splice_local_code(

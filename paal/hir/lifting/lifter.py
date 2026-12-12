@@ -577,6 +577,7 @@ class Lifter(Lifting):
         # a loop's first block -> the locals the loop's blocks store to: the kind of machine number every store to it
         # looks to be of, or None
         self._loops: dict[str, dict[int, Rep | None]] = {}
+        self._loop_unprofiled_ints: dict[str, set[int]] = {}
         self._loop_members: dict[str, frozenset[str]] = {}
         self._loop_number_locals: frozenset[int] = frozenset()
         self._cur: Block = None  # type: ignore[assignment]
@@ -1169,7 +1170,7 @@ class Lifter(Lifting):
             return recv.things > 0
         return True
 
-    def call_out(self, *, quiet: bool = False, skip_top: int = 0) -> None:
+    def call_out(self, *, quiet: bool = False, skip_top: int = 0, keep_locals: bool = False) -> None:
         if not quiet:
             self._state.clear_types()
 
@@ -1180,20 +1181,21 @@ class Lifter(Lifting):
             self._materialize_stack(skip_top=skip_top)
             return
 
-        self._materialize_locals()
+        if not keep_locals:
+            self._materialize_locals()
         self._materialize_stack(skip_top=skip_top)
 
     def runs_no_python(self, instr: DecodedInstr) -> bool:
         return self._runs_no_python(instr)
 
-    def ran_python(self, then: DecodedInstr) -> None:
+    def ran_python(self, then: DecodedInstr, *, defer_frame_guard: bool = False) -> None:
         self._state.clear_types()
         if self._inline is not None:
             self._inline.done = True
             self._inline.ran_python = True
             return
 
-        self._ran_python(then)
+        self._ran_python(then, defer_frame_guard=defer_frame_guard)
 
     def after(self, instr: DecodedInstr) -> DecodedInstr:
         return self._after(instr)
@@ -1649,6 +1651,7 @@ class Lifter(Lifting):
                     found.setdefault(index, None)  # noqa: B023
 
             seen_unknown: set[int] = set()
+            unprof_int: set[int] = set()
             for label in body:
                 for instr in self._by_label[label].instrs:
                     name = instr.opinfo.name
@@ -1656,7 +1659,39 @@ class Lifter(Lifting):
                         idx = _STORES[name](instr.oparg)
                         fed = self._number_fed(instr)
                         at_i = self._at[instr.offset]
-                        prev_name = self._ordered[at_i - 1].opinfo.name if at_i > 0 else ''
+                        prev_ins = self._ordered[at_i - 1] if at_i > 0 else None
+                        prev_name = prev_ins.opinfo.name if prev_ins is not None else ''
+                        if (
+                                fed is None and
+                                prev_ins is not None and
+                                prev_name == 'BINARY_OP' and
+                                prev_ins.offset not in self._big_ints and
+                                not self._profile.operand_big_int(prev_ins.offset) and
+                                (
+                                    (ot_seen := self._profile.read(OperandTypes, prev_ins.offset)) is None or
+                                    (len(ot_seen) == 2 and ot_seen[0].types == 0 and (
+                                        ot_seen[1].types == 0 or ot_seen[1].cls is int
+                                    ))
+                                ) and
+                                at_i >= 3
+                        ):
+                            prev2 = self._ordered[at_i - 2]
+                            prev3 = self._ordered[at_i - 3]
+                            rhs_int = (
+                                prev2.opinfo.name == 'LOAD_SMALL_INT' or
+                                (prev2.opinfo.name == 'LOAD_CONST' and type(self._code.co_consts[prev2.oparg]) is int
+                                 and -_COMPACT_LIMIT < self._code.co_consts[prev2.oparg] < _COMPACT_LIMIT)
+                            )
+                            lhs_same = (
+                                prev3.opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK') and
+                                prev3.oparg == idx
+                            )
+                            if rhs_int and lhs_same and (
+                                    _INT_ONLY_OPS.get(prev_ins.oparg) is not None or
+                                    _ARITH.get(prev_ins.oparg) in ('add', 'sub')
+                            ):
+                                fed = Rep.INT
+                                unprof_int.add(idx)
                         is_arith = fed is not None and prev_name in ('BINARY_OP', 'UNARY_NEGATIVE', 'LOAD_ATTR', 'CALL')
                         def_non_num = fed is None and prev_name in _non_num_prev
                         if fed is None and not def_non_num:
@@ -1696,6 +1731,7 @@ class Lifter(Lifting):
             if self._by_label[header].instrs[0].offset in self._despecialized:
                 found = dict.fromkeys(found)  # (stored to in the loop, and that is all that is said of each)
             self._loops[header] = found
+            self._loop_unprofiled_ints[header] = unprof_int
             self._loop_members[header] = frozenset(body)
 
         self._loop_number_locals = frozenset(
@@ -2061,7 +2097,14 @@ class Lifter(Lifting):
         # exception's type and may wrap it)
         return name in _NO_PYTHON or (name == 'CALL_INTRINSIC_1' and instr.oparg == _STOPITERATION_ERROR)
 
-    def _ran_python(self, then: DecodedInstr, *, block: Block | None = None, state: State | None = None) -> None:
+    def _ran_python(
+            self,
+            then: DecodedInstr,
+            *,
+            block: Block | None = None,
+            state: State | None = None,
+            defer_frame_guard: bool = False,
+    ) -> None:
         """
         Python may have run, with the frame in order and the whole operand stack in it: it may have written a local
         through `f_locals`. See `_observed` for the two things done about it.
@@ -2076,7 +2119,8 @@ class Lifter(Lifting):
 
         elif (
                 block is None and self._inline is None and not st.live and
-                not any(is_pending(v) for v in st.locals) and not any(e.local is not None for e in st.stack)
+                (defer_frame_guard or not any(is_pending(v) for v in st.locals)) and
+                not any(e.local is not None for e in st.stack)
         ):
             # Defer GuardNoFrameObject until a stale cached local is actually read, a droppable store relies on it, or
             # a multi-predecessor join merges it: eliminates back-to-back frame guards across consecutive calls and
@@ -2240,7 +2284,7 @@ class Lifter(Lifting):
         st.locals[index] = UNBOUND
         return True
 
-    def _load_fast_and_clear(self, index: int) -> bool:
+    def _load_fast_and_clear(self, index: int, instr: DecodedInstr) -> bool:
         if self._inline is not None:
             return self._load_fast_and_clear_in_body(index)
         if self._observed:
@@ -2251,6 +2295,8 @@ class Lifter(Lifting):
         cur = st.locals[index]
         st.live.pop(index, None)
         stale = bool((st.needs_frame_guard_mask >> index) & 1)
+        if stale and is_pending(cur):
+            self._flush_frame_guard(instr)
         st.needs_frame_guard_mask &= ~(1 << index)
         if cur is UNBOUND and not stale:
             st.stack.append(Entry(self._emit(self._arena.alloc(Null)), owned=False))
@@ -3684,7 +3730,7 @@ class Lifter(Lifting):
             self._load_fast(arg >> 4, borrow=False, instr=instr, guard=False)
             self._load_fast(arg & 15, borrow=False, instr=instr, guard=False)
 
-        elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear(arg):
+        elif name == 'LOAD_FAST_AND_CLEAR' and self._load_fast_and_clear(arg, instr):
             pass
 
         elif name == 'DELETE_FAST' and self._delete_fast_in_body(arg, instr):
@@ -4983,6 +5029,7 @@ class Lifter(Lifting):
 
         first = join.arrivals[0].state
         stores = self._loops.get(block.label, {}) if looping else {}
+        unprof_ints = self._loop_unprofiled_ints.get(block.label, ()) if looping else ()
         st = State(
             [],
             [],
@@ -5027,7 +5074,7 @@ class Lifter(Lifting):
         # materialized once on the loop entry edge via `_feed` when the budget is exceeded).
         n_locals = len(first.locals)
         local_infos: list[tuple[
-            list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool,
+            list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool, Value | None,
         ]] = []
         pred_cands: list[int] = []
         inv_pending: list[int] = []
@@ -5044,6 +5091,11 @@ class Lifter(Lifting):
             predicted = stores.get(index)
             if any(a.state.number(a.state.locals[index]) not in (None, predicted) for a in join.arrivals):
                 # (the other kind of number on the way in - `total = 0`, then floats: its guard would never pass)
+                predicted = None
+
+            if predicted is Rep.INT and index in unprof_ints and not all(
+                    a.state.number(a.state.locals[index]) is Rep.INT for a in join.arrivals
+            ):
                 predicted = None
 
             if predicted is Rep.INT and any(
@@ -5068,10 +5120,57 @@ class Lifter(Lifting):
             lives = [a.state.live.get(index) for a in join.arrivals]
             flagged = any(f is not None for f in lives)
             same_local = all(v is vals[0] for v in vals) and all(f is lives[0] for f in lives) and not stored
-            local_infos.append((vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local))
+            same_pending_val: Value | None = None
+            if not same_local and not looping and not stored and bound and any(is_pending(v) for v in vals):
+                # Avoid cold-branch materialization contamination: when a hot arm keeps a local as a pending machine
+                # number and a cold arm only materialized/boxed it (carrying its twin in `ints`/`floats` or as a
+                # compact numeric value), keep the join unboxed instead of emitting `MaterializeLocal` on the hot arm.
+                num_reps = {a.state.number(v) for a, v in zip(join.arrivals, vals)}
+                if len(num_reps) == 1:
+                    cand_rep = next(iter(num_reps))
+                    if cand_rep in NUMBERS:
+                        valid_num = True
+                        if cand_rep is Rep.INT and any(
+                                isinstance(v, (IntBitop, IntUnary, IntArithObj)) or (
+                                    isinstance(v, Const) and (
+                                        type(v.obj) is not int or not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
+                                    )
+                                ) or (
+                                    isinstance(v, Value) and v.type is not None and v.type is not int
+                                )
+                                for v in vals
+                        ):
+                            valid_num = False
+                        elif cand_rep is Rep.FLOAT and any(
+                                (isinstance(v, Const) and type(v.obj) is not float) or
+                                (isinstance(v, Value) and v.type is not None and v.type is not float)
+                                for v in vals
+                        ):
+                            valid_num = False
+                        if valid_num:
+                            if all(f is lives[0] for f in lives):
+                                raws: list[Value | None] = []
+                                for a, v in zip(join.arrivals, vals):
+                                    if isinstance(v, Value) and v.rep is cand_rep:
+                                        raws.append(v)
+                                    elif isinstance(v, Value):
+                                        tw = a.state.ints if cand_rep is Rep.INT else a.state.floats
+                                        raws.append(tw.get(v))
+                                    else:
+                                        raws.append(None)
+                                if raws[0] is not None and all(rv is raws[0] for rv in raws):
+                                    same_pending_val = raws[0]
+                            if same_pending_val is None:
+                                rep = cand_rep
+
+            local_infos.append((
+                vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local, same_pending_val,
+            ))
             if same_local:
                 if is_pending(vals[0]):
                     inv_pending.append(index)
+            elif same_pending_val is not None:
+                inv_pending.append(index)
             elif predicted is not None and (bound or droppable):
                 pred_cands.append(index)
             elif rep in NUMBERS and not stored:
@@ -5116,7 +5215,9 @@ class Lifter(Lifting):
 
         numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
         for index in range(n_locals):
-            vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local = local_infos[index]
+            vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local, same_pending_val = (
+                local_infos[index]
+            )
             local: Local
             if same_local:
                 if index in spill_inv:
@@ -5126,6 +5227,11 @@ class Lifter(Lifting):
                     local = vals[0]  # (where a loop comes back: nothing in the loop stores to it)
                     if lives[0] is not None:
                         st.live[index] = lives[0]
+
+            elif same_pending_val is not None and numbers < _MAX_NUMBER_LOCALS:
+                local = same_pending_val
+                if lives[0] is not None:
+                    st.live[index] = lives[0]
 
             elif not looping and self._rereads and all(
                     isinstance(v, LoadLocal) and v.index == index for v in vals):

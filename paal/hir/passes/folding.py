@@ -79,6 +79,7 @@ from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
 from ..ir.ops import MakeBoundMethod
+from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Ord
@@ -102,6 +103,7 @@ from ..ir.ops import TupleSlice
 from ..ir.ops import TupleSplice
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDictIter
@@ -857,12 +859,27 @@ class FoldConstants(Pass):
                     if isinstance(a, BoxInt):
                         folded = a.args[0]
 
+                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
+                        folded = a.args[0]
+
                     elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
                         folded = graph.add(graph.arena.alloc(ConstInt, value=a.obj))
                         new_ops.append(ta.cast(Op, folded))
 
                     else:
                         live_unboxes[op] = a
+
+                elif isinstance(op, UnboxIntIndex) and (op.cls is None or op.cls is int):
+                    a = op.args[0]
+                    if isinstance(a, BoxInt):
+                        folded = a.args[0]
+
+                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
+                        folded = a.args[0]
+
+                    elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
+                        folded = graph.add(graph.arena.alloc(ConstInt, value=a.obj))
+                        new_ops.append(ta.cast(Op, folded))
 
                 elif isinstance(op, IntToFloat):
                     a = op.args[0]
@@ -883,6 +900,8 @@ class FoldConstants(Pass):
                     a = op.args[0]
                     if isinstance(a, BoxFloat):
                         folded = a.args[0]
+                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
+                        folded = a.args[0]
                     else:
                         live_unboxes[op] = a
 
@@ -891,7 +910,12 @@ class FoldConstants(Pass):
                     if isinstance(a, BoxFloat):
                         folded = a.args[0]
 
-                    elif isinstance(a, BoxInt):
+                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
+                        folded = a.args[0]
+
+                    elif isinstance(a, BoxInt) or (
+                            isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT
+                    ):
                         iv = a.args[0]
                         if isinstance(iv, ConstInt):
                             if abs(iv.value) <= _EXACT_FLOAT_INT:

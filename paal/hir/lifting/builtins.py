@@ -719,11 +719,14 @@ class BuiltinRules:
             if not self._exactly(container.value, _ARRAY_TYPE, state):
                 return False
             idx_v = lf.int_of(index, state)
-            item_v: Value = (
-                lf.emit(self._l.arena.alloc(ArrayIntItem, args=[container.value, idx_v], state=state))
-                if elem_cls is int else
-                lf.emit(self._l.arena.alloc(ArrayDoubleItem, args=[container.value, idx_v], state=state))
-            )
+            if elem_cls is int:
+                tc = lf.profile.operand_array_tc(instr.offset, 0)
+                fmt = tc if tc in ('i', 'I', 'q', 'B') else ''
+                item_v: Value = lf.emit(
+                    self._l.arena.alloc(ArrayIntItem, fmt=fmt, args=[container.value, idx_v], state=state),
+                )
+            else:
+                item_v = lf.emit(self._l.arena.alloc(ArrayDoubleItem, args=[container.value, idx_v], state=state))
             del st.stack[-2:]
             st.stack.append(Entry(item_v))
             lf.release(instr, [e.value for e in (container, index) if e.owned and e.value.rep is Rep.REF])
@@ -1270,7 +1273,11 @@ class BuiltinRules:
                 idx = lf.int_of(index, state)
                 if val_t is int and not val_num:
                     ival = lf.int_of(value, state)
-                    lf.emit(self._l.arena.alloc(StoreArrayInt, args=[container.value, idx, ival], state=state))
+                    tc_s = lf.profile.operand_array_tc(instr.offset, 1)
+                    fmt_s = tc_s if tc_s in ('i', 'I', 'q', 'B') else ''
+                    lf.emit(self._l.arena.alloc(
+                        StoreArrayInt, fmt=fmt_s, args=[container.value, idx, ival], state=state,
+                    ))
                 else:
                     fval = (
                         lf.float_of(value, val_t, state) if val_t in (float, int) else

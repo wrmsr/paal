@@ -589,6 +589,32 @@ def _pick_unboxed_obj_sig(
     return cand_sig
 
 
+def _check_pending_frame_obj(
+        e: Emitter,
+        op: Call,
+        state: FrameState,
+        n_in: int,
+        res_obj: MirValue,
+        *,
+        taken: bool,
+        cold: bool,
+) -> None:
+    """
+    When `state.pending` was kept live across a frameless-eligible call (`keep_locals=True`), a cold framed/resumed
+    Python execution may have materialized `frame->frame_obj` and mutated `f_locals`. Hand off immediately to the
+    interpreter at `next_off` without re-flushing stale `state.pending` over the mutated frame locals.
+    """
+
+    if e.frameless is None and state.callee is None and state.pending:
+        b = e.b
+        fo_ok, fo_leave = e.cont(cold=cold), e.cont(cold=True)
+        frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
+        b.block(fo_leave, cold=True)
+        e.emit_leave_after_call(op.instr, state, n_in, res_obj, taken=taken)
+        b.block(fo_ok, cold=cold)
+
+
 def _emit_frameless_prefix(
         e: Emitter,
         op: Call,
@@ -758,6 +784,7 @@ def _emit_frameless_prefix(
                 _close_active_inputs(e, state, n_in)
             b.jmp(e.raised(op.instr, state, taken=n_in))
             b.block(res2_ok, cold=True)
+            _check_pending_frame_obj(e, op, state, n_in, res2, taken=False, cold=True)
             if unboxed_ret_int:
                 if state.callee is None:
                     # Inline-unbox compact s59 `int` so a cold deopt/resume inside an unboxed-int callee does not
@@ -931,6 +958,7 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
                 ok = e.cont(cold=True)
                 b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
                 b.block(ok, cold=True)
+                _check_pending_frame_obj(e, op, state, n_in, res, taken=True, cold=True)
                 e.end_call_out_side(op, b.sr_steal(res), made)
                 b.store(res, e.meet, ty=Ty.L)
                 b.jmp(done)
@@ -962,7 +990,9 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
                     b.jmp(fb_done)
 
                 b.block(fb_done, cold=True)
-                e.end_call_out_side(op, b.sr_steal(b.load(e.meet, ty=Ty.L)), made)
+                res_fb = b.load(e.meet, ty=Ty.L)
+                _check_pending_frame_obj(e, op, state, n_in, res_fb, taken=True, cold=True)
+                e.end_call_out_side(op, b.sr_steal(res_fb), made)
                 b.jmp(done)
 
         b.block(done)
@@ -983,6 +1013,7 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         ok = e.cont()
         b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
         b.block(ok)
+        _check_pending_frame_obj(e, op, state, n_in, res, taken=True, cold=False)
         return _result(e, op, state, n_in, b.sr_steal(res), lent=False)
 
     general = e.cont(cold=True)
@@ -1050,7 +1081,9 @@ def _call_known(e: Emitter, op: CallKnown) -> MirValue | None:
         b.jmp(done)
 
     b.block(done)
-    return _result(e, op, state, n_in, b.sr_steal(b.load(e.meet, ty=Ty.L)), lent=False)
+    res_done = b.load(e.meet, ty=Ty.L)
+    _check_pending_frame_obj(e, op, state, n_in, res_done, taken=True, cold=False)
+    return _result(e, op, state, n_in, b.sr_steal(res_done), lent=False)
 
 
 def _close_popped_inputs(e: Emitter, state: FrameState, base: int) -> None:
@@ -1214,6 +1247,7 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
                 _close_popped_inputs(e, state, base)
             b.jmp(e.raised(op.instr, state, taken=n_in))
             b.block(ok, cold=True)
+            _check_pending_frame_obj(e, op, state, n_in, res, taken=False, cold=True)
             e.end_call_out_side(op, b.sr_steal(res), made)
             b.store(res, e.meet, ty=Ty.L)
             b.jmp(done)
@@ -1263,6 +1297,7 @@ def _call_bound(e: Emitter, op: CallBound) -> MirValue | None:
         b.block(is_none)
         out = e.val(op.args[1])
     else:
+        _check_pending_frame_obj(e, op, state, n_in, res, taken=False, cold=False)
         out = b.sr_steal(res)
 
     return _result(e, op, state, n_in, out, lent=False)
@@ -2019,7 +2054,7 @@ def _check_breaker(e: Emitter, op: CheckBreaker) -> MirValue | None:
     breaker = b.load(b.add(e.tstate, _OBJ.tstate_eval_breaker_offset), ty=Ty.L, atomic='relaxed')
     cont = e.cont()
     leave = e.leave(state)
-    if e.frameless is not None:
+    if e.frameless is not None or (state.callee is None and state.pending):
         b.jnz(b.cmp('cnel', breaker, e.entry_breaker, ty=Ty.W), leave, cont)
         b.block(cont)
         return None

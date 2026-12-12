@@ -691,13 +691,33 @@ class _Amd64SysvAsmEmitfn(_Amd64SysvEmitfn):
                 to = i.to
                 a0 = i.arg0
                 a1 = i.arg1
+                op_i = i.op
+                cls_i = i.cls
                 if ((to | a0 | a1) >> 6) == 0:
-                    key: ta.Hashable = (i.op << 21) | ((i.cls & 7) << 18) | (to << 12) | (a0 << 6) | a1
+                    key: ta.Hashable = (op_i << 21) | ((cls_i & 7) << 18) | (to << 12) | (a0 << 6) | a1
+                elif a1 == 0 and to < 64 and 0 <= cls_i <= 3:
+                    k0 = self._ref_key(a0, e)
+                    if type(k0) is int and -0x8000000000 <= k0 < 0x8000000000:
+                        key = (1 << 56) | (op_i << 48) | (cls_i << 46) | (to << 40) | (k0 & 0xFFFFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), to << 3, k0, 0)
+                elif to == 0 and a0 < 64 and 0 <= cls_i <= 3:
+                    k1 = self._ref_key(a1, e)
+                    if type(k1) is int and -0x8000000000 <= k1 < 0x8000000000:
+                        key = (2 << 56) | (op_i << 48) | (cls_i << 46) | (a0 << 40) | (k1 & 0xFFFFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), 0, a0 << 3, k1)
+                elif to < 64 and a0 < 64 and 0 <= cls_i <= 3:
+                    k1 = self._ref_key(a1, e)
+                    if type(k1) is int and -0x200000000 <= k1 < 0x200000000:
+                        key = (3 << 56) | (op_i << 48) | (cls_i << 46) | (to << 40) | (a0 << 34) | (k1 & 0x3FFFFFFFF)
+                    else:
+                        key = ((op_i << 4) | (cls_i & 0xF), to << 3, a0 << 3, k1)
                 else:
                     kt = to << 3 if ref_type(to) == RTMP else self._ref_key(to, e)
                     k0 = a0 << 3 if ref_type(a0) == RTMP else self._ref_key(a0, e)
                     k1 = a1 << 3 if ref_type(a1) == RTMP else self._ref_key(a1, e)
-                    key = ((i.op << 4) | (i.cls & 0xF), kt, k0, k1)
+                    key = ((op_i << 4) | (cls_i & 0xF), kt, k0, k1)
                 data = memo.get(key)
                 if data is not None:
                     if run_data is None:

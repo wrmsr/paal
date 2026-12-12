@@ -1218,3 +1218,87 @@ def test_llpy_3153_audit_regressions() -> None:
         for _ in range(4):
             f_ann = make_ann()
             assert f_ann.__annotate__.__qualname__.endswith('inner.__annotate__')  # type: ignore[attr-defined]
+
+
+def test_layer5_compact_box_and_global_helpers() -> None:
+    """
+    Direct ABI + refcount tests for Layer 5 compact stubs: `ll_box_int_nonsmall`, `ll_box_float`, and
+    `ll_read_global_cell`.
+    """
+
+    import sys  # noqa: PLC0415
+
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    ctypes.pythonapi.PyThreadState_Get.restype = ctypes.c_void_p
+    tstate = ctypes.pythonapi.PyThreadState_Get()
+    marker = ['layer5-global']
+    tid = ctypes.c_uint64.from_address(id(marker)).value
+
+    # 1. `ll_box_int_nonsmall(value: i64, tstate: ptr, tid: u64) -> sr` (owned PyStackRef, low bits == 0)
+    box_int = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64)(
+        _addr('ll_box_int_nonsmall'),
+    )
+    for v in (
+            256,
+            257,
+            -6,
+            -1000,
+            (1 << 30) - 1,
+            1 << 30,
+            -(1 << 30),
+            (1 << 58) - 1,
+            -(1 << 58),
+            (1 << 59) - 1,
+            -(1 << 59),
+    ):
+        sr = box_int(v, tstate, tid)
+        assert sr != 0 and (sr & 3) == 0, (v, hex(sr))
+        obj = ctypes.cast(sr, ctypes.py_object).value
+        assert type(obj) is int and obj == v
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+
+    # 2. `ll_box_float(value: f64, tstate: ptr, tid: u64) -> ptr` (owned PyObject*)
+    box_flt = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_double, ctypes.c_void_p, ctypes.c_uint64)(
+        _addr('ll_box_float'),
+    )
+    for fv in (0.0, -0.0, 1.5, -3.141592653589793, 1e100, float('inf'), float('-inf'), float('nan')):
+        p = box_flt(fv, tstate, tid)
+        assert p != 0
+        obj = ctypes.cast(p, ctypes.py_object).value
+        assert type(obj) is float
+        if math.isnan(fv):
+            assert math.isnan(obj)
+        else:
+            assert obj == fv and math.copysign(1.0, obj) == math.copysign(1.0, fv)
+        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+
+    # 3. `ll_read_global_cell(word_addr: ptr, word: u64, tid: u64) -> ptr`
+    read_gc = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)(
+        _addr('ll_read_global_cell'),
+    )
+    rc0 = sys.getrefcount(marker)
+    # Tag 0 (counted pointer): `sr_try_new_compare_strong` returns owned `id(marker)` with refcount +1
+    word_buf0 = ctypes.c_uint64(id(marker))
+    sr0 = read_gc(ctypes.addressof(word_buf0), word_buf0.value, tid)
+    assert sr0 == id(marker)
+    assert sys.getrefcount(marker) == rc0 + 1
+    ctypes.pythonapi.Py_DecRef(ctypes.py_object(marker))
+    assert sys.getrefcount(marker) == rc0
+
+    # Tag 1 (immortal): returns untagged pointer without modifying refcount
+    word_buf1 = ctypes.c_uint64(id(None) | 1)
+    assert read_gc(ctypes.addressof(word_buf1), word_buf1.value, tid) == id(None)
+
+    # Tag 3 (deferred RC): non-deferred object returns 0 (falls back safely); deferred object (e.g. a function) increfs
+    word_buf3_nondef = ctypes.c_uint64(id(marker) | 3)
+    assert read_gc(ctypes.addressof(word_buf3_nondef), word_buf3_nondef.value, tid) == 0
+    assert sys.getrefcount(marker) == rc0
+
+    # Empty cell (`word == 0`): returns 0
+    word_empty = ctypes.c_uint64(0)
+    assert read_gc(ctypes.addressof(word_empty), 0, tid) == 0

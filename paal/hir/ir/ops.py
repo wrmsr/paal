@@ -1801,15 +1801,19 @@ class ArrayBuf(Op):
     """
 
     typecode: str
+    fmt: str = ''
     lock_slot: int = -1
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF,)
 
     def attrs(self) -> str:
+        parts = [repr(self.typecode)]
+        if self.fmt:
+            parts.append(f'fmt={self.fmt!r}')
         if self.lock_slot >= 0:
-            return f'{self.typecode!r} lock={self.lock_slot}'
-        return repr(self.typecode)
+            parts.append(f'lock={self.lock_slot}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1880,10 +1884,14 @@ class ArrayIntItem(Op):
     falling back to `paal_array_get_int` on multi-threaded access, other formats, overflow, or out-of-bounds.
     """
 
+    fmt: str = ''
     rep: Rep | None = Rep.INT
 
     LEAVES = True
     SCRATCH = 1
+
+    def attrs(self) -> str:
+        return f'fmt={self.fmt!r}' if self.fmt else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1897,9 +1905,13 @@ class StoreArrayInt(Op):
     `val_fits` bitmask (set by `AnalyzeIntRanges`): 1 = fits u8, 2 = fits u32, 4 = fits i32.
     """
 
+    fmt: str = ''
     val_fits: int = 0
 
     LEAVES = True
+
+    def attrs(self) -> str:
+        return f'fmt={self.fmt!r}' if self.fmt else ''
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

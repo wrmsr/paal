@@ -14,6 +14,10 @@ from ...ir.values import Value
 from ...lowering.rules import Emitter
 from ..emitting import ARRAY_DBL
 from ..emitting import ARRAY_INT
+from ..emitting import ARRAY_INT_B
+from ..emitting import ARRAY_INT_I
+from ..emitting import ARRAY_INT_Q
+from ..emitting import ARRAY_INT_U32
 from ..emitting import BIG_INT
 from ..emitting import IMPURE_TUPLE
 from ..emitting import NUMBER
@@ -37,6 +41,7 @@ class Seen:
     number: bool = False  # True when types == 2 and only exact int and exact float were seen
     big_int: bool = False  # True when types == 1, cls is int, and a >= 2**60 (3+ digit) int was seen
     array_elem: type | None = None  # int/float when types == 1, cls is array.array, and one element kind was seen
+    array_tc: str = ''  # exact single array.array format ('i', 'I', 'q', 'B', 'd') when observed, else ''
     impure_tuple: bool = False  # True when types == 1, cls is tuple, and a non-pure-key tuple was seen
 
     @property
@@ -88,7 +93,11 @@ class OperandTypes(Probe[tuple[Seen, ...]]):
             Seen(2, number=True) if w == NUMBER else
             Seen(1, int, big_int=True) if w == BIG_INT else
             Seen(1, _array.array, array_elem=int) if w == ARRAY_INT else
-            Seen(1, _array.array, array_elem=float) if w == ARRAY_DBL else
+            Seen(1, _array.array, array_elem=int, array_tc='i') if w == ARRAY_INT_I else
+            Seen(1, _array.array, array_elem=int, array_tc='I') if w == ARRAY_INT_U32 else
+            Seen(1, _array.array, array_elem=int, array_tc='q') if w == ARRAY_INT_Q else
+            Seen(1, _array.array, array_elem=int, array_tc='B') if w == ARRAY_INT_B else
+            Seen(1, _array.array, array_elem=float, array_tc='d') if w == ARRAY_DBL else
             Seen(1, tuple, impure_tuple=True) if w == IMPURE_TUPLE else
             Seen(1, look.type(w))
             for w in words

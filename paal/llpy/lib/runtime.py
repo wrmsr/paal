@@ -62,6 +62,7 @@ from ..types import rt
 from ..types import sr
 from ..types import sr_as_obj_borrow
 from ..types import sr_steal
+from ..types import sr_try_new_compare_strong
 from ..types import sr_xclose
 from ..types import stack_alloc
 from ..types import store_ptr
@@ -214,6 +215,10 @@ PAAL_SEEN_BIG_INT: int = 5
 PAAL_SEEN_ARRAY_INT: int = 7
 PAAL_SEEN_ARRAY_DBL: int = 9
 PAAL_SEEN_IMPURE_TUPLE: int = 11
+PAAL_SEEN_ARRAY_INT_I: int = 13
+PAAL_SEEN_ARRAY_INT_U32: int = 15
+PAAL_SEEN_ARRAY_INT_Q: int = 17
+PAAL_SEEN_ARRAY_INT_B: int = 19
 LONG_THREE_DIGIT_LIMIT: int = 3 * (LONG['both_compact_limit'] // 2)
 
 _ARR = array_layout()
@@ -221,6 +226,7 @@ ARR_VALID: int = 1 if _ARR is not None else 0
 ARRAY_TYPE_ADDR: int = id(_array.array)
 ARR_DESCR_OFF: int = _ARR.ob_descr_offset if _ARR is not None else 0
 ARR_DESCR_TC_OFF: int = _ARR.descr_typecode_offset if _ARR is not None else 0
+ARR_SIZEOF_C_LONG: int = _ARR.sizeof_c_long if _ARR is not None else 0
 CH_d: int = ord('d')
 CH_i: int = ord('i')
 CH_q: int = ord('q')
@@ -431,7 +437,14 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
             note_val: u64 = value
             if value == u64(PAAL_SEEN_BIG_INT):
                 note_val = u64(INT_TYPE_ADDR)
-            elif value == u64(PAAL_SEEN_ARRAY_INT) or value == u64(PAAL_SEEN_ARRAY_DBL):
+            elif value in (
+                    u64(PAAL_SEEN_ARRAY_INT),
+                    u64(PAAL_SEEN_ARRAY_INT_I),
+                    u64(PAAL_SEEN_ARRAY_INT_U32),
+                    u64(PAAL_SEEN_ARRAY_INT_Q),
+                    u64(PAAL_SEEN_ARRAY_INT_B),
+                    u64(PAAL_SEEN_ARRAY_DBL),
+            ):
                 note_val = u64(ARRAY_TYPE_ADDR)
             elif value == u64(PAAL_SEEN_IMPURE_TUPLE):
                 note_val = u64(TUPLE_TYPE_ADDR)
@@ -465,8 +478,45 @@ def profile_seen_inline(word: ptr, value: u64, a_type: i64) -> None:
 
             if (
                     ARR_VALID == 1
-                    and cur in (u64(ARRAY_TYPE_ADDR), u64(PAAL_SEEN_ARRAY_INT), u64(PAAL_SEEN_ARRAY_DBL))
-                    and value in (u64(ARRAY_TYPE_ADDR), u64(PAAL_SEEN_ARRAY_INT), u64(PAAL_SEEN_ARRAY_DBL))
+                    and cur in (
+                        u64(PAAL_SEEN_ARRAY_INT),
+                        u64(PAAL_SEEN_ARRAY_INT_I),
+                        u64(PAAL_SEEN_ARRAY_INT_U32),
+                        u64(PAAL_SEEN_ARRAY_INT_Q),
+                        u64(PAAL_SEEN_ARRAY_INT_B),
+                    )
+                    and value in (
+                        u64(PAAL_SEEN_ARRAY_INT),
+                        u64(PAAL_SEEN_ARRAY_INT_I),
+                        u64(PAAL_SEEN_ARRAY_INT_U32),
+                        u64(PAAL_SEEN_ARRAY_INT_Q),
+                        u64(PAAL_SEEN_ARRAY_INT_B),
+                    )
+            ):
+                if cur != u64(PAAL_SEEN_ARRAY_INT):
+                    atomic_store_u64_relaxed(word, u64(PAAL_SEEN_ARRAY_INT))
+                return
+
+            if (
+                    ARR_VALID == 1
+                    and cur in (
+                        u64(ARRAY_TYPE_ADDR),
+                        u64(PAAL_SEEN_ARRAY_INT),
+                        u64(PAAL_SEEN_ARRAY_INT_I),
+                        u64(PAAL_SEEN_ARRAY_INT_U32),
+                        u64(PAAL_SEEN_ARRAY_INT_Q),
+                        u64(PAAL_SEEN_ARRAY_INT_B),
+                        u64(PAAL_SEEN_ARRAY_DBL),
+                    )
+                    and value in (
+                        u64(ARRAY_TYPE_ADDR),
+                        u64(PAAL_SEEN_ARRAY_INT),
+                        u64(PAAL_SEEN_ARRAY_INT_I),
+                        u64(PAAL_SEEN_ARRAY_INT_U32),
+                        u64(PAAL_SEEN_ARRAY_INT_Q),
+                        u64(PAAL_SEEN_ARRAY_INT_B),
+                        u64(PAAL_SEEN_ARRAY_DBL),
+                    )
             ):
                 if cur != u64(ARRAY_TYPE_ADDR):
                     atomic_store_u64_relaxed(word, u64(ARRAY_TYPE_ADDR))
@@ -1221,7 +1271,15 @@ def paal_profile_seen_operand(word: ptr, obj: ptr) -> None:
         tc: i32 = i32(load_u8(load_ptr(obj, ARR_DESCR_OFF), ARR_DESCR_TC_OFF))
         if tc == CH_d:
             tp = u64(PAAL_SEEN_ARRAY_DBL)
-        elif tc in (CH_i, CH_q, CH_l, CH_I, CH_B):
+        elif tc == CH_i:
+            tp = u64(PAAL_SEEN_ARRAY_INT_I)
+        elif tc == CH_I:
+            tp = u64(PAAL_SEEN_ARRAY_INT_U32)
+        elif tc == CH_q or (ARR_SIZEOF_C_LONG == 8 and tc == CH_l):
+            tp = u64(PAAL_SEEN_ARRAY_INT_Q)
+        elif tc == CH_B:
+            tp = u64(PAAL_SEEN_ARRAY_INT_B)
+        elif tc == CH_l:
             tp = u64(PAAL_SEEN_ARRAY_INT)
     elif tp == u64(TUPLE_TYPE_ADDR):
         if cur == u64(PAAL_SEEN_IMPURE_TUPLE):
@@ -1753,6 +1811,25 @@ def ll_alloc_dataclass_unchecked(
     return obj
 
 
+# cpy: Include/internal/pycore_object.h:_Py_TryIncrefCompare, Include/internal/pycore_gc.h:_PyGC_BITS_DEFERRED
+@mir_fn
+def ll_read_global_cell(word_addr: ptr, word: u64, tid: u64) -> ptr:
+    """Cold non-immortal watched-global read (deferred incref or counted try-incref-compare)."""
+
+    if unlikely(word == u64(0)):
+        return NULL
+    kind: u64 = word & u64(3)
+    if kind == u64(3):
+        obj: ptr = ptr(word - u64(3))
+        if (PyObj(obj).ob_gc_bits & u8(GC_BITS_DEFERRED)) == u8(0):
+            return NULL
+        incref(obj, tid)
+        return obj
+    if kind == u64(1):
+        return ptr(word - u64(1))
+    return sr_try_new_compare_strong(word_addr, ptr(word), tid)
+
+
 ##
 # Registration
 
@@ -1792,6 +1869,7 @@ def register(reg: StubRegistry) -> None:
             paal_new_dataclass,
             ll_alloc_dataclass_unchecked,
             ll_code_local_monitors_active,
+            ll_read_global_cell,
     ):
         reg.register(fn.__name__, fn)
 

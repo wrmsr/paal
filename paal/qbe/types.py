@@ -681,7 +681,8 @@ class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
     r: int = dc.field(default=0) | dc.unboxed_as('i32')  # register or -1
     w: int = dc.field(default=0) | dc.unboxed_as('i32')  # weight (up to 2**31 - 1)
-    m: int = 0  # bits to avoid
+    m_lo: int = dc.field(default=0) | dc.unboxed_as('u32')  # bits 0..31 to avoid
+    m_hi: int = dc.field(default=0) | dc.unboxed_as('u32')  # bits 32..63 to avoid
 
 
 @dc.dataclass(slots=True)
@@ -809,7 +810,8 @@ class Fn:
             b.fron.clear()
             arena_clear_list(b.ins)
         for p in self.phis:
-            p.blk.clear()
+            if p.blk:
+                p.blk.clear()
             p.link = None
         self.rpo.clear()
         self.start = None

@@ -114,6 +114,22 @@ class ContextKey(ta.Generic[T]):
 
 
 class Context:
+    __slots__ = (
+        'typ',
+        'insb',
+        'curi',
+        'T',
+        'debug',
+        'options',
+        '_intern_ids',
+        '_intern_strs',
+        '_tmp_counter',
+        'storage',
+        'inpath',
+        'lnum',
+        'arena',
+    )
+
     def __init__(self) -> None:
         super().__init__()
 
@@ -448,9 +464,18 @@ def phicls(t: int, tmp: list[Tmp]) -> int:
     t1 = tmp[t].phi
     if not t1:
         return t
-    t1 = phicls(t1, tmp)
-    tmp[t].phi = t1
-    return t1
+    r = t1
+    while True:
+        nxt = tmp[r].phi
+        if not nxt:
+            break
+        r = nxt
+    cur = t
+    while cur != r:
+        nxt = tmp[cur].phi
+        tmp[cur].phi = r
+        cur = nxt
+    return r
 
 
 def phiargn(p: Phi | None, b: Blk) -> int:

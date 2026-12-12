@@ -113,6 +113,7 @@ from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
@@ -556,7 +557,7 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
             elif not isinstance(term, (Jump, Branch, Return, Leave, Raise)):
                 return False, ()
 
-        states: list[tuple[Op | None, FrameState]] = []
+        states: list[tuple[Op | Leave | None, FrameState]] = []
         bailed = False
         for op in blk.ops:
             if op is bail_op:
@@ -597,7 +598,7 @@ def _check_frameless(graph: Graph, code: types.CodeType) -> tuple[bool, tuple[in
                 states.append((op, op.state))
 
         if not bailed and isinstance(term, (Leave, Raise, ForIter)) and term.state is not None:
-            states.append((None, term.state))
+            states.append((term if isinstance(term, Leave) else None, term.state))
 
         for src_op, st in states:
             if st.callee is not None:
@@ -697,7 +698,7 @@ def compute_unboxed_sig(graph: Graph, code: types.CodeType) -> int:
 
             for a in op.args:
                 if (pidx := param_loads.get(a)) is not None:
-                    if isinstance(op, UnboxInt):
+                    if isinstance(op, (UnboxInt, UnboxIntIndex)):
                         seen_unbox.add(pidx)
                     elif (isinstance(op, GuardType) and op.cls is int) or isinstance(op, GuardNonNull):
                         pass
@@ -758,7 +759,7 @@ def unboxed_waiting_states(graph: Graph, code: types.CodeType) -> tuple[int, ...
     seen: set[int] = set()
     out: list[int] = []
     for blk in graph.reachable():
-        unboxed_results = {op.args[0] for op in blk.ops if isinstance(op, UnboxInt)}
+        unboxed_results = {op.args[0] for op in blk.ops if isinstance(op, (UnboxInt, UnboxIntIndex))}
         for op in blk.ops:
             if isinstance(op, CallKnown):
                 call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])

@@ -222,6 +222,32 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
 
 
 class _Spill:
+    __slots__ = (
+        '_ctx',
+        '_tmp',
+        '_locs',
+        '_slot4',
+        '_slot8',
+        '_gmask',
+        '_freg',
+        '_fset',
+        '_has_f',
+        '_phi_rep',
+        '_hint_lo',
+        '_hint_hi',
+        '_slotted',
+        '_nt_virt',
+        '_next_use',
+        '_nu_pos',
+        '_nu_stamp',
+        '_nu_cur',
+        '_b2',
+        '_u_pm',
+        '_rsave_lo',
+        '_rsave_hi',
+        '_call_position',
+    )
+
     def __init__(self, ctx: Context) -> None:
         super().__init__()
 
@@ -235,7 +261,9 @@ class _Spill:
         self._freg: int = 0  # the registers of mask 1, as bits
         self._fset: BitIntSet = BitIntSet()  # the temporaries of mask 1, shifted by -TMP0
         self._has_f: bool = False
-        self._told: dict[int, BitIntSet] = {}  # _sethint: per register set, temporaries hinted with it (-TMP0)
+        self._phi_rep: array.array = array.array('i')  # precomputed phicls(t, tmp) per temp
+        self._hint_lo: array.array = array.array('I')  # accumulated hint.m bits 0..31 per phi class
+        self._hint_hi: array.array = array.array('I')  # accumulated hint.m bits 32..63 per phi class
         self._slotted: BitIntSet = BitIntSet()  # the temporaries that have a slot, shifted by -TMP0
         self._nt_virt: int = 0
         self._next_use: dict[int, int] = {}  # fallback dict for unit tests invoking `_limit` directly
@@ -247,7 +275,8 @@ class _Spill:
         rsave_mask = 0
         for rs in ctx.T.rsave:
             rsave_mask |= 1 << rs
-        self._rsave_mask: int = rsave_mask
+        self._rsave_lo: int = rsave_mask & 0xFFFFFFFF
+        self._rsave_hi: int = rsave_mask >> 32
         self._call_position: int = -1  # only call-boundary limits use the local tie breaker
 
     def _slot(self, t: int) -> Ref:
@@ -368,38 +397,59 @@ class _Spill:
         self._limit(b2, t_.nfpr - k2, f)
         b1.union(b2)
 
-    def _sethint(self, u: BSet, r: int) -> None:
+    def _sethint(self, u: BSet, r_lo: int, r_hi: int) -> None:
         # Every temporary in a register is told, at every instruction, which registers are taken (its phi class's
-        # hint gains their bits). The registers rarely change from one instruction to the next and neither do most
-        # of the temporaries, so what was told is remembered - per set of registers, the temporaries that have it -
-        # and only the others are told. (In any order: a hint only gains bits. A phi class is what it was when this
-        # pass began.)
+        # hint gains their bits). `u.s` is already register-limited (`<= ngpr + nfpr`), so accumulating directly into
+        # flat `array('I')` buffers via precomputed `phi_rep` avoids all dict / BitIntSet / list allocations.
+        if r_lo == 0 and r_hi == 0:
+            return
         us = u.s
-        if not us:
+        r0 = us._r0  # noqa: SLF001
+        r1 = us._r1  # noqa: SLF001
+        n = us._n  # noqa: SLF001
+        if r0 == 0 and r1 == 0 and n == 0:
             return
-        told = self._told.get(r)
-        if told is None:
-            if len(self._told) >= 32:
-                self._told.clear()
-            told = self._told[r] = BitIntSet(capacity_bits=self._nt_virt)
-        elif us.issubset_bitset(told):
-            return
-
-        tmp = self._tmp
-        for t in us.diff_and_add_to_bitset(told, TMP0):
-            p = tmp[t].phi
-            if p:
-                p = phicls(t, tmp)
-            else:
-                p = t
-
-            tmp[p].hint.m |= r
+        phi_rep = self._phi_rep
+        hlo = self._hint_lo
+        hhi = self._hint_hi
+        if r0 != 0:
+            w = r0 & 0xFFFFFFFF
+            while w != 0:
+                lsb = w & -w
+                p = phi_rep[TMP0 + lsb.bit_length() - 1]
+                hlo[p] = (hlo[p] & 0xFFFFFFFF) | r_lo
+                if r_hi != 0:
+                    hhi[p] = (hhi[p] & 0xFFFFFFFF) | r_hi
+                w &= w - 1
+        if r1 != 0:
+            w = r1 & 0xFFFFFFFF
+            while w != 0:
+                lsb = w & -w
+                p = phi_rep[TMP0 + 32 + lsb.bit_length() - 1]
+                hlo[p] = (hlo[p] & 0xFFFFFFFF) | r_lo
+                if r_hi != 0:
+                    hhi[p] = (hhi[p] & 0xFFFFFFFF) | r_hi
+                w &= w - 1
+        if n != 0:
+            buf = us._buf  # noqa: SLF001
+            i = 0
+            while i < n:
+                base = TMP0 + (buf[i] << 5)
+                w = buf[i + 1] & 0xFFFFFFFF
+                while w != 0:
+                    lsb = w & -w
+                    p = phi_rep[base + lsb.bit_length() - 1]
+                    hlo[p] = (hlo[p] & 0xFFFFFFFF) | r_lo
+                    if r_hi != 0:
+                        hhi[p] = (hhi[p] & 0xFFFFFFFF) | r_hi
+                    w &= w - 1
+                i += 2
 
     def _reloads(self, u: BSet, v: BSet) -> None:
         """Reloads temporaries in u that are not in v from their slots."""
 
         us = u.s
-        if not us:
+        if us.is_empty():
             return
         vs = v.s
         if us.issubset(vs):
@@ -445,13 +495,15 @@ class _Spill:
             self._limit2(v, t_.nrsave[0], t_.nrsave[1], None)
             self._call_position = -1
 
-            r = self._rsave_mask
+            r_lo = self._rsave_lo
+            r_hi = self._rsave_hi
             v.r |= nn(t_.argregs)(b.ins[i - 1].arg1, None)
         else:
             self._limit2(v, 0, 0, None)
-            r = v.r
+            r_lo = v.r & 0xFFFFFFFF
+            r_hi = v.r >> 32
 
-        self._sethint(v, r)
+        self._sethint(v, r_lo, r_hi)
         self._reloads(u, v)
         for ip in range(i1 - 1, i - 1, -1):
             emiti(self._ctx, b.ins[ip])
@@ -484,10 +536,18 @@ class _Spill:
         self._locs = fn.slot
         self._slot4 = 0
         self._slot8 = 0
-        self._told = {}
         nt_virt = ntmp - TMP0 if ntmp > TMP0 else 0
         self._nt_virt = nt_virt
         tmp = fn.tmp
+        phi_rep = array.array('i', bytes(ntmp * 4))
+        for t in range(TMP0, ntmp):
+            p = tmp[t].phi
+            phi_rep[t] = phicls(t, tmp) if p else t
+        hint_lo = array.array('I', bytes(ntmp * 4))
+        hint_hi = array.array('I', bytes(ntmp * 4))
+        self._phi_rep = phi_rep
+        self._hint_lo = hint_lo
+        self._hint_hi = hint_hi
         slotted = BitIntSet(capacity_bits=nt_virt)
         for t in range(TMP0, ntmp):
             if tmp[t].slot != -1:
@@ -768,29 +828,38 @@ class _Spill:
                 emiti(ctx, i, copy=False)
                 r = v.r  # Tmp0 is NBit
                 if r:
-                    self._sethint(v, r)
+                    self._sethint(v, r & 0xFFFFFFFF, r >> 32)
 
             if b is fn.start:
                 check(v.r == (t_.rglob | fn.reg))
             else:
                 check(v.r == t_.rglob)
 
-            p = b.phi
-            while p is not None:
-                check(rtype(p.to) == RTMP)
-                t = ref_val(p.to)
+            ph = b.phi
+            while ph is not None:
+                check(rtype(ph.to) == RTMP)
+                t = ref_val(ph.to)
                 if v.has(t):
                     v.clr(t)
-                    self._store(p.to, self._tmp[t].slot)
+                    self._store(ph.to, self._tmp[t].slot)
 
                 elif b.in_.has(t):
                     # only if the phi is live
-                    p.to = self._slot(ref_val(p.to))
+                    ph.to = self._slot(ref_val(ph.to))
 
-                p = p.link
+                ph = ph.link
 
             b.in_.copy(v)
             b.ins = self._ctx.get_ins()
+
+        for t in range(TMP0, ntmp):
+            lo = hint_lo[t]
+            hi = hint_hi[t]
+            if lo != 0 or hi != 0:
+                h = tmp[t].hint
+                h.m_lo = (h.m_lo & 0xFFFFFFFF) | lo
+                if hi != 0:
+                    h.m_hi = (h.m_hi & 0xFFFFFFFF) | hi
 
         # align the locals to a 16 byte boundary; specific to NAlign == 3
         self._slot8 += self._slot8 & 3

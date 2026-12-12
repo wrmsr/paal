@@ -133,9 +133,36 @@ def _parse_fn(fn: types.FunctionType) -> ast.FunctionDef:
 
 
 # Cache ONLY the dedented source `str` (non-GC) globally; parsed ASTs live strictly in an ephemeral per-scratch-thread
-# cache that dies when `paal-scratch` retires (eliminating ~10,600 permanent AST/dict/list GC objects on `paal-jit`).
+# cache (on `paal-scratch`) or an explicit compile-scoped thread-local cache (outside `paal-scratch`) that clears when
+# the scope exits (eliminating ~10,600 permanent AST/dict/list GC objects while avoiding repeated `ast.parse` calls).
 _INLINE_SRC_CACHE: dict[types.FunctionType, str] = {}
 _INLINE_SRC_LOCK = threading.Lock()
+_SCOPED_AST_TLS = threading.local()
+
+
+def push_inline_ast_cache() -> dict[types.FunctionType, ast.FunctionDef] | None:
+    """Activate an ephemeral thread-local AST cache outside `paal-scratch`; returns the previous cache (if any)."""
+
+    if is_scratch_thread():
+        return None
+    prev: dict[types.FunctionType, ast.FunctionDef] | None = getattr(_SCOPED_AST_TLS, 'cache', None)
+    if prev is None:
+        _SCOPED_AST_TLS.cache = {}
+    return prev
+
+
+def pop_inline_ast_cache(prev: dict[types.FunctionType, ast.FunctionDef] | None) -> None:
+    """Restore/clear the ephemeral thread-local AST cache pushed by `push_inline_ast_cache()`."""
+
+    if is_scratch_thread():
+        return
+    if prev is None:
+        cur: dict[types.FunctionType, ast.FunctionDef] | None = getattr(_SCOPED_AST_TLS, 'cache', None)
+        if cur is not None:
+            cur.clear()
+        _SCOPED_AST_TLS.cache = None
+    else:
+        _SCOPED_AST_TLS.cache = prev
 
 
 def _warm_inline_src(fn: types.FunctionType) -> None:
@@ -147,11 +174,13 @@ def _warm_inline_src(fn: types.FunctionType) -> None:
 
 
 def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
-    """Parse `@mir_inline` helper from cached source `str`, reusing AST within the current ephemeral scratch thread."""
+    """Parse `@mir_inline` helper from cached source `str`, reusing AST within the active scratch/compile scope."""
 
-    scratch_asts = get_scratch_cache('llpy_inline_ast')
-    if scratch_asts is not None:
-        cached_ast = scratch_asts.get(fn)
+    ast_cache = get_scratch_cache('llpy_inline_ast')
+    if ast_cache is None:
+        ast_cache = getattr(_SCOPED_AST_TLS, 'cache', None)
+    if ast_cache is not None:
+        cached_ast = ast_cache.get(fn)
         if cached_ast is not None:
             return cached_ast
 
@@ -165,8 +194,8 @@ def _parse_inline_fn(fn: types.FunctionType) -> ast.FunctionDef:
                 src = _INLINE_SRC_CACHE.setdefault(fn, src)
 
     parsed = _parse_src(src, fn)
-    if scratch_asts is not None:
-        scratch_asts[fn] = parsed
+    if ast_cache is not None:
+        ast_cache[fn] = parsed
     return parsed
 
 
@@ -487,7 +516,7 @@ class _Compiler:
     def _fdef(self, fn: types.FunctionType) -> ast.FunctionDef:
         fd = self._ast_cache.get(fn)
         if fd is None:
-            fd = _parse_fn(fn)
+            fd = _parse_inline_fn(fn)
             self._ast_cache[fn] = fd
 
         return fd

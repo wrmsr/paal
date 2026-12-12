@@ -281,7 +281,9 @@ def _is_wide_con(r: Ref, fn: Fn) -> int | None:
     if c.type != CBITS or type(c.bits) is not int:
         return None
     v = c.bits
-    if -(1 << 31) <= v <= 0xFFFFFFFF:
+    # Check bit_length() first so 64-bit values >= 2**59 (e.g. IEEE-754 double bit patterns) short-circuit
+    # without unboxing `v` into HIR's compact s59 range.
+    if v.bit_length() <= 32 and -(1 << 31) <= v <= 0xFFFFFFFF:
         return None
     return v
 
@@ -443,8 +445,13 @@ def share_wide_consts(ctx: Context, fn: Fn) -> bool:
                     if is_mem_addr:
                         near = None
                         near_delta = 0
+                        v_bl = v.bit_length()
                         for entry, _ in active:
-                            delta = v - entry[0]
+                            ev = entry[0]
+                            e_bl = ev.bit_length()
+                            if (v_bl > 56 and e_bl <= 55) or (e_bl > 56 and v_bl <= 55):
+                                continue
+                            delta = v - ev
                             if delta != 0 and _mem_offset_ok(op, delta, is_arm64):
                                 if near is None or abs(delta) < abs(near_delta):
                                     near = entry

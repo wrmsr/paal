@@ -2833,24 +2833,64 @@ class CallRules:
                 return True  # (the function is a constant now, as any method found on a type is: its body)
             target = None if many else self._c_target(callee, receiver, nargs)
 
-        lf.call_out()
-        window = st.stack[len(st.stack) - n_in:]
-        callee, receiver = window[0].value, window[1].value
-        has_self = self._has_self(receiver)
+        has_self_pre = self._has_self(receiver)
         then = lf.after(instr)
-        # (what every kind of call instruction is made with)
-        common: dict[str, ta.Any] = dict(
-            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
-            observed=lf.observed)
-        known = plans.known.get(instr.offset) if speculate else None
-        if known is None and known_fn is not None:
+        known = plans.known.get(instr.offset) if speculate and not many else None
+        if known is None and not many and known_fn is not None:
             known = self._known_for_func(known_fn, nargs)
 
-        if known is None and (speculate or isinstance(callee, Const)):
+        if known is None and not many and (speculate or isinstance(callee, Const)):
             # (no plan from what the site was seen to call - and the graph knows what is called all the same: a
             # function found on a type by an instance called or by `super()`, one a closure holds; for a Const
             # function CallKnown has no deopt guard so it stays safe even at despecialized sites)
             known = self._known_function(callee, nargs)
+
+        fl_keep_locals = False
+        fl_skip_ub_mask = 0
+        if (
+                not many and not lf.observed and lf.inline is None and lf.speculates and lf.direct_entries and
+                then is not None and record is None and builtin is None and target is None and
+                not (isinstance(callee, Const) and has_self_pre is True and nargs == 0 and callee.obj is list.sort) and
+                not (
+                    isinstance(callee, Const) and has_self_pre is False and
+                    _ll_builtin_kind(callee.obj, nargs, st.stack[-nargs].value if nargs >= 1 else None) is not None
+                ) and
+                known is not None and not known.is_generator and known.expected_self >= 0 and
+                has_self_pre is not None and has_self_pre == (known.expected_self == 1) and
+                0 <= nargs + known.expected_self <= 7 and
+                not (
+                    isinstance(callee, Const) and
+                    (type(callee.obj) is not types.FunctionType or id(callee.obj.__code__) != known.code_addr)
+                ) and
+                _rt.state_frameless_status(known.state_addr) == 1
+        ):
+            fl_keep_locals = True
+            cand_ub_pre = lf.state_unboxed_sig(known.state_addr)
+            if cand_ub_pre > 0:
+                pre_mask, _, pre_np = unpack_unboxed_sig(cand_ub_pre)
+                if pre_np == nargs + known.expected_self and pre_mask:
+                    fl_skip_ub_mask = pre_mask
+
+        if fl_skip_ub_mask:
+            lf.call_out(keep_locals=True, skip_top=n_in)
+            base_w = len(st.stack) - n_in
+            arg_start = 1 if has_self_pre else 2
+            for j in range(n_in):
+                ent = st.stack[base_w + j]
+                arg_i = j - arg_start
+                if arg_i >= 0 and ((fl_skip_ub_mask >> arg_i) & 1) and ent.value.rep is Rep.INT:
+                    continue
+                st.stack[base_w + j] = lf.as_object(ent)
+        else:
+            lf.call_out(keep_locals=fl_keep_locals)
+
+        window = st.stack[len(st.stack) - n_in:]
+        callee, receiver = window[0].value, window[1].value
+        has_self = self._has_self(receiver)
+        # (what every kind of call instruction is made with)
+        common: dict[str, ta.Any] = dict(
+            args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
+            observed=lf.observed)
 
         c = plans.c.get(instr.offset) if speculate else None
         if many:
@@ -2972,14 +3012,13 @@ class CallRules:
                                 new_ub_args: list[Value] = []
                                 for arg_i, a in enumerate(ub_call_args):
                                     if (ub_mask >> arg_i) & 1:
-                                        if (
-                                                a.rep is Rep.INT or
-                                                isinstance(a, BoxInt) or
-                                                (isinstance(a, Const) and is_s59_int(a.obj)) or
-                                                (isinstance(a, MaterializeLocal) and len(a.args) == 1 and
-                                                 a.args[0].rep is Rep.INT)
-                                        ):
+                                        if a.rep is Rep.INT or (isinstance(a, Const) and is_s59_int(a.obj)):
                                             new_ub_args.append(a)
+                                        elif isinstance(a, BoxInt) or (
+                                                isinstance(a, MaterializeLocal) and len(a.args) == 1 and
+                                                a.args[0].rep is Rep.INT
+                                        ):
+                                            new_ub_args.append(a.args[0])
                                         else:
                                             new_ub_args.append(lf.emit(
                                                 self._l.arena.alloc(UnboxInt, args=[a], state=ub_state),
@@ -3021,7 +3060,7 @@ class CallRules:
 
         if lf.inline is None:
             lf.emit(self._l.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
-        lf.ran_python(then)
+        lf.ran_python(then, defer_frame_guard=fl_keep_locals and isinstance(op, CallKnown))
         return True
 
     def _observed_call_args(

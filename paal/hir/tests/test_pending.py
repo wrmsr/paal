@@ -518,3 +518,160 @@ def test_loop_priority_pending_budget_elided_materialize_and_pure_while_hoist() 
         assert mat_row_sum(mat, 4) == 100
     check(raise_after_loop, [(5,), (8,)], [(0,)])
     check(mat_row_sum, [(mat, 4), (mat, 3)], [(mat, 0)])
+
+
+def test_keep_locals_across_frameless_calls_and_flocals_mutation() -> None:
+    """
+    Layer 5 `keep_locals=True` across settled frameless `CallKnown`/`CallBound`:
+    - Hot path skips `MaterializeLocal` for pending unboxed locals across settled frameless calls;
+    - Cold `fl_resume` and `fallback` paths check `frame->frame_obj != NULL` before resuming JIT execution so
+      `sys._getframe(1).f_locals` mutation inside a cold callee is preserved (never overwritten by stale pending).
+    """
+
+    import sys  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+    from ..testing import graph_of  # noqa: PLC0415
+
+    # Pad each helper past `_MAX_INLINE_INSTRS` so the inliner emits out-of-line `CallKnown`/`CallBound` while
+    # staying 100% frameless (exercising `keep_locals=True` + cold `fl_resume` / `fallback` `frame_obj != NULL`).
+    pad = '\n'.join('    s = (s + 1) - 1' for _ in range(40))
+    ns_kl: dict = {'sys': sys}
+    exec(  # noqa: S102
+        compile(
+            f"""\
+def fl_obj_helper(a, mutate_caller):
+    s = a
+{pad}
+    if mutate_caller:
+        f = sys._getframe(1)
+        f.f_locals['x'] = 999
+        return 'mutated'
+    return s + 2
+
+def caller_known_obj(n, mutate_at):
+    x = 10
+    acc = 0
+    for i in range(n):
+        fl_obj_helper(i, 1 if i == mutate_at else 0)
+        acc += x
+        x += 1
+    return acc + x
+
+def fl_int_helper(a, mutate_caller):
+    s = a
+{pad}
+    if mutate_caller:
+        f = sys._getframe(1)
+        f.f_locals['x'] = 777
+        return s + 5
+    return s + 2
+
+def caller_known_int(n, mutate_at):
+    x = 10
+    acc = 0
+    for i in range(n):
+        r = fl_int_helper(i, 1 if i == mutate_at else 0)
+        acc += x + r
+        x += 1
+    return acc + x
+
+def fl_bound_helper(a, mutate_caller=0):
+    s = a
+{pad}
+    if mutate_caller:
+        f = sys._getframe(1)
+        f.f_locals['x'] = 555
+        return None
+    return s * 2
+
+def caller_bound(n, mutate_at):
+    x = 10
+    acc = 0
+    for i in range(n):
+        if i == mutate_at:
+            fl_bound_helper(i, mutate_caller=1)
+        else:
+            fl_bound_helper(i)
+        acc += x
+        x += 1
+    return acc + x
+
+def target_fn(a):
+    s = a
+{pad}
+    return s + 3
+
+def mutate_fn(a):
+    f = sys._getframe(1)
+    f.f_locals['x'] = 888
+    return a + 3
+
+def caller_fallback(n, swap_fn):
+    x = 10
+    acc = 0
+    fn = target_fn if swap_fn is None else swap_fn
+    for i in range(n):
+        fn(i)
+        acc += x
+        x += 1
+    return acc + x
+""",
+            '<keep-locals-frameless>',
+            'exec',
+        ),
+        ns_kl,
+    )
+    fl_obj_helper = ns_kl['fl_obj_helper']
+    caller_known_obj = ns_kl['caller_known_obj']
+    fl_int_helper = ns_kl['fl_int_helper']
+    caller_known_int = ns_kl['caller_known_int']
+    fl_bound_helper = ns_kl['fl_bound_helper']
+    caller_bound = ns_kl['caller_bound']
+    target_fn = ns_kl['target_fn']
+    mutate_fn = ns_kl['mutate_fn']
+    caller_fallback = ns_kl['caller_fallback']
+
+    with hir_session():
+        # Settle callees to frameless BEFORE compiling callers so `keep_locals=True` engages!
+        drive(fl_obj_helper, [(1, 0), (2, 0)])
+        drive(fl_int_helper, [(1, 0), (2, 0)])
+        drive(fl_bound_helper, [(1, 0), (2, 0)])
+        drive(target_fn, [(1,), (2,)])
+        assert _rt.state_frameless_status(_rt.code_state_addr(fl_obj_helper.__code__)) == 1
+        assert _rt.state_frameless_status(_rt.code_state_addr(fl_int_helper.__code__)) == 1
+        assert _rt.state_frameless_status(_rt.code_state_addr(fl_bound_helper.__code__)) == 1
+        assert _rt.state_frameless_status(_rt.code_state_addr(target_fn.__code__)) == 1
+
+        drive(caller_known_obj, [(5, -1), (4, -1)])
+        g_ko = graph_of(caller_known_obj)
+        assert 'CallKnown' in g_ko, g_ko
+        # `x` (local 2) and `acc` (local 3) stay pending across settled frameless `CallKnown`!
+        assert 'MaterializeLocal 2 ' not in g_ko and 'MaterializeLocal 3 ' not in g_ko, g_ko
+
+        drive(caller_known_int, [(5, -1), (4, -1)])
+        g_ki = graph_of(caller_known_int)
+        assert 'MaterializeLocal 2 ' not in g_ki and 'MaterializeLocal 3 ' not in g_ki, g_ki
+
+        drive(caller_bound, [(5, -1), (4, -1)])
+        drive(caller_fallback, [(5, None), (4, None)])
+
+        # Verify cold `f_locals` mutation is observed immediately on EVERY path!
+        # For n=5, mutate_at=2: i=0 -> x=10, i=1 -> x=11, i=2 -> x=999, i=3 -> x=1000, i=4 -> x=1001, final x=1002
+        assert caller_known_obj(5, -1) == 10 + 11 + 12 + 13 + 14 + 15
+        assert caller_known_obj(5, 2) == 10 + 11 + 999 + 1000 + 1001 + 1002
+
+        # For caller_known_int(5, 2): r = [2, 3, 7, 5, 6], x = [10, 11, 777, 778, 779] + final 780
+        assert caller_known_int(5, -1) == (10 + 2) + (11 + 3) + (12 + 4) + (13 + 5) + (14 + 6) + 15
+        assert caller_known_int(5, 2) == (10 + 2) + (11 + 3) + (777 + 7) + (778 + 5) + (779 + 6) + 780
+
+        assert caller_bound(5, -1) == 10 + 11 + 12 + 13 + 14 + 15
+        assert caller_bound(5, 2) == 10 + 11 + 555 + 556 + 557 + 558
+
+        assert caller_fallback(5, None) == 10 + 11 + 12 + 13 + 14 + 15
+        assert caller_fallback(5, mutate_fn) == 888 * 5 + 889
+
+    check(caller_known_obj, [(5, -1), (4, -1)], [(5, 2), (3, 0)])
+    check(caller_known_int, [(5, -1), (4, -1)], [(5, 2), (3, 0)])
+    check(caller_bound, [(5, -1), (4, -1)], [(5, 2), (3, 0)])
+    check(caller_fallback, [(5, None), (4, None)], [(5, mutate_fn)])

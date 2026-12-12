@@ -1633,3 +1633,192 @@ def test_layer2_p1b_analyze_int_ranges() -> None:
     check(unbounded_counter, [(0, 1, 5)], [(1 << 58, 1 << 58, 3)])
     check(signed_divmod, [(7, 3), (-7, 3)], [(-10, 4), (10, -3)])
     check(raw_abs, [(-5,), (10,)], [(-(1 << 59),)])
+
+
+def test_layer5_array_buf_mt_slots_range_elision_and_cold_join() -> None:
+    """
+    Layer 5 optimizer regressions:
+    1. Single-typecode `ArrayBuf(fmt=...)`, polymorphic mixed-format degradation to `fmt=''`, multi-loop (>8 arrays)
+       lock-slot reuse, pure short-circuit `while a < b and c < d:` hoisting (including self-aliasing & active MT);
+    2. Early-return `_elide_range_idx_boxes` + `_elide_dead_materialize_locals` across `ForIter`/`BackEdge` +
+       `UnboxInt(MaterializeLocal)` fold (`0 MaterializeLocal`, `0 BoxInt`, frameless + unboxed ABI);
+    3. Unprofiled inner `while ib < nb and bb[ib] < ka: ib += 2` unboxing (`0 MaterializeLocal` on `ib`) and
+       cold-branch materialization non-contamination (`same_pending_val` / `mixed_number_phi` in `_open`).
+    """
+
+    import array as _array  # noqa: PLC0415
+    import ctypes  # noqa: PLC0415
+    import threading  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    # 1a. Single-typecode ArrayBuf + short-circuit `while ia < na and ib < nb:` + self-aliasing + active MT.
+    def merge_u32(a: _array.array, b: _array.array) -> int:
+        na = len(a)
+        nb = len(b)
+        ia = 0
+        ib = 0
+        acc = 0
+        while ia < na and ib < nb:
+            va = a[ia]
+            vb = b[ib]
+            if va == vb:
+                acc += va
+                ia += 1
+                ib += 1
+            elif va < vb:
+                ia += 1
+            else:
+                ib += 1
+        return acc
+
+    # 1b. Polymorphic array format function degrades cleanly to `fmt=''` with zero corruption.
+    def poly_arr_sum(arr: _array.array) -> int:
+        tot = 0
+        for i in range(len(arr)):
+            tot += arr[i]
+        return tot
+
+    # 1c. Multi-loop (>8 arrays) lock-slot reuse + unlock on normal return and exception.
+    def ten_loop_sum(arrs: tuple[_array.array, ...], boom: bool) -> int:
+        tot = 0
+        a0, a1, a2, a3, a4, a5, a6, a7, a8, a9 = arrs
+        for a in (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9):
+            i = 0
+            n = len(a)
+            while i < n:
+                tot += a[i]
+                i += 1
+        if boom:
+            raise ValueError('ten_boom')
+        return tot
+
+    # 2. Early-return range loop (`_sfind` pattern): 0 MaterializeLocal, 0 BoxInt, frameless + unboxed ABI.
+    def early_return_find(xs: _array.array, ys: _array.array, t: int, off: int, end: int) -> int:
+        for k in range(off, end):
+            if xs[k] == t:
+                return ys[k]
+        return -1
+
+    # 3a. Unprofiled inner `while ib < nb and bb[ib] < ka: ib += 2` stays unboxed.
+    def unprof_inner_scan(ab: _array.array, bb: _array.array) -> int:
+        na = len(ab)
+        nb = len(bb)
+        ia = 0
+        ib = 0
+        hits = 0
+        while ia < na:
+            ka = ab[ia]
+            while ib < nb and bb[ib] < ka:
+                ib += 2
+            if ib < nb and bb[ib] == ka:
+                hits += bb[ib + 1]
+                ib += 2
+            ia += 2
+        return hits
+
+    # 3b. Cold-branch `Leaf` materialization does not contaminate hot loop edge.
+    def cold_join_no_contam(arr: _array.array, cold_arr: object, flag: int) -> int:
+        n = len(arr)
+        i = 0
+        acc = 0
+        while i < n:
+            x = arr[i]
+            acc += x
+            if flag != 0:
+                acc += cold_arr[i]  # type: ignore[index]
+            i += 1
+        return acc
+
+    au = _array.array('I', [2, 5, 9, 14, 21, 30])
+    bu = _array.array('I', [1, 5, 10, 14, 25, 30])
+    aq = _array.array('q', [-5, 10, 1 << 40, -100])
+    ab_i = _array.array('I', [10, 1, 20, 2, 30, 3])
+    bb_same = _array.array('I', [10, 7, 20, 8, 30, 9])
+    bb_skip = _array.array('I', [1, 99, 5, 99, 10, 7, 15, 99, 20, 8, 25, 99, 30, 9])
+    ten_arrs = tuple(_array.array('I', [k + 1, k + 2, k + 3]) for k in range(10))
+    ob_mutex_off = _rt.get_ll_layout()['ob_mutex_offset']
+
+    def _mutex_byte(obj: object) -> int:
+        return ctypes.c_ubyte.from_address(id(obj) + ob_mutex_off).value
+
+    with hir_session():
+        drive(merge_u32, [(au, bu), (bu, au)])
+        g_m = graph_of(merge_u32)
+        assert "ArrayBuf 'i' fmt='I'" in g_m, g_m
+        assert 'lock=0' in g_m and 'lock=1' in g_m, g_m
+        assert merge_u32(au, bu) == 5 + 14 + 30
+        assert merge_u32(au, au) == sum(au)
+        assert _mutex_byte(au) == 0 and _mutex_byte(bu) == 0
+
+        # Active MT check: busy background thread forces `st_head == 0` -> inline `casb` lock path!
+        stop = threading.Event()
+        ready = threading.Event()
+
+        def _busy() -> None:
+            ready.set()
+            s = 0
+            while not stop.is_set():
+                s += 1
+                time.sleep(0.0005)
+
+        t = threading.Thread(target=_busy, daemon=True)
+        t.start()
+        ready.wait(timeout=2.0)
+        try:
+            d0 = _rt.get_code_state(merge_u32.__code__)['deopts']
+            for _ in range(50):
+                assert merge_u32(au, bu) == 49
+                assert merge_u32(au, au) == sum(au)
+            assert _rt.get_code_state(merge_u32.__code__)['deopts'] == d0
+            assert _mutex_byte(au) == 0 and _mutex_byte(bu) == 0
+        finally:
+            stop.set()
+            t.join(timeout=2.0)
+
+        drive(poly_arr_sum, [(au,), (aq,)])
+        g_p = graph_of(poly_arr_sum)
+        assert "ArrayBuf 'i'" in g_p and "fmt='I'" not in g_p and "fmt='q'" not in g_p, g_p
+        assert poly_arr_sum(au) == sum(au)
+        assert poly_arr_sum(aq) == sum(aq)
+
+        drive(ten_loop_sum, [(ten_arrs, False), (ten_arrs, False)])
+        assert ten_loop_sum(ten_arrs, False) == sum(sum(a) for a in ten_arrs)
+        with pytest.raises(ValueError, match='ten_boom'):
+            ten_loop_sum(ten_arrs, True)
+        assert all(_mutex_byte(a) == 0 for a in ten_arrs)
+
+        drive(early_return_find, [(au, bu, 14, 0, len(au)), (au, bu, 99, 0, len(au))])
+        g_ef = graph_of(early_return_find)
+        assert 'MaterializeLocal' not in g_ef, g_ef
+        assert 'BoxInt' not in g_ef, g_ef
+        assert _rt.state_frameless_status(_rt.code_state_addr(early_return_find.__code__)) == 1
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(early_return_find.__code__)) > 0
+        assert early_return_find(au, bu, 14, 0, len(au)) == 14
+        assert early_return_find(au, bu, 99, 0, len(au)) == -1
+        with pytest.raises(IndexError):
+            early_return_find(au, _array.array('I', [1]), 14, 0, len(au))
+
+        # Warm unprof_inner_scan ONLY with bb_same (inner `ib += 2` never runs in Tier 1!), then execute bb_skip!
+        drive(unprof_inner_scan, [(ab_i, bb_same), (ab_i, bb_same)])
+        g_us = graph_of(unprof_inner_scan)
+        assert 'MaterializeLocal 5 ' not in g_us, g_us  # `ib` (local 5) stays unboxed!
+        d_us = _rt.get_code_state(unprof_inner_scan.__code__)['deopts']
+        assert unprof_inner_scan(ab_i, bb_skip) == 7 + 8 + 9
+        assert _rt.get_code_state(unprof_inner_scan.__code__)['deopts'] == d_us
+
+        drive(cold_join_no_contam, [(au, bu, 0), (au, bu, 0)])
+        assert cold_join_no_contam(au, bu, 0) == sum(au)
+        assert cold_join_no_contam(au, bu, 1) == sum(au) + sum(bu)
+
+    check(merge_u32, [(au, bu), (bu, au)], [(au, au), (_array.array('I'), au)])
+    check(poly_arr_sum, [(au,), (aq,)], [(_array.array('i', [-1, 2, -3]),)])
+    check(ten_loop_sum, [(ten_arrs, False)], [(ten_arrs, True)])
+    check(
+        early_return_find,
+        [(au, bu, 14, 0, len(au)), (au, bu, 99, 0, len(au))],
+        [(au, _array.array('I', [1]), 14, 0, len(au))],
+    )
+    check(unprof_inner_scan, [(ab_i, bb_same)], [(ab_i, bb_skip)])
+    check(cold_join_no_contam, [(au, bu, 0)], [(au, bu, 1)])

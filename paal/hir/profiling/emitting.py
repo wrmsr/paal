@@ -39,6 +39,12 @@ ARRAY_INT = 7
 ARRAY_DBL = 9
 # a word's value for "only exact tuple was seen, and at least one tuple was not a pure hash/eq key": never 0/1/3/5/7/9
 IMPURE_TUPLE = 11
+# single-format integer array.array sentinels (degrade to ARRAY_INT if multiple integer typecodes are seen at one site)
+ARRAY_INT_I = 13
+ARRAY_INT_U32 = 15
+ARRAY_INT_Q = 17
+ARRAY_INT_B = 19
+ARRAY_INT_SENTINELS: tuple[int, ...] = (ARRAY_INT, ARRAY_INT_I, ARRAY_INT_U32, ARRAY_INT_Q, ARRAY_INT_B)
 _COMPACT_INT_LIMIT = 1 << 59
 
 _PURE_CONST_LEAVES: frozenset[type] = frozenset({int, str, bytes, bool, type(None)})
@@ -117,7 +123,7 @@ def record_now(word: int, tp: type, *, big_int: bool = False, impure_tuple: bool
         elif tp in (int, float) and cur in (id(int), id(float), NUMBER, BIG_INT):
             _rt.atomic_write_u64(word, NUMBER)
 
-        elif tp is _array.array and cur in (id(_array.array), ARRAY_INT, ARRAY_DBL):
+        elif tp is _array.array and cur in (id(_array.array), *ARRAY_INT_SENTINELS, ARRAY_DBL):
             _rt.atomic_write_u64(word, id(_array.array))
 
         else:

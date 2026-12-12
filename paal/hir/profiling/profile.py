@@ -68,6 +68,14 @@ class Profile(Abstract):
             return seen[0].array_elem
         return None
 
+    def operand_array_tc(self, offset: int, slot: int = 0) -> str:
+        """Profiled exact `array.array` typecode (`'i'|'I'|'q'|'B'|'d'`) at `offset` operand `slot`, or `''`."""
+
+        seen = self.read(OperandTypes, offset)
+        if seen and slot < len(seen):
+            return seen[slot].array_tc
+        return ''
+
     def receiver(self, offset: int) -> type | None:
         """
         For the attribute read at `offset`: the one class its owner has itself been - `Color.RED`, `Config.make()` -

@@ -51,6 +51,7 @@ from .util import phicls
 
 
 _NPM = 64  # max copies in a parallel move
+_U32_MASK = 0xFFFFFFFF
 
 _TWO_ADDR: ta.Sequence[bool] = tuple(
     op in (O.add, O.sub, O.and_, O.or_, O.xor, O.mul, O.shl, O.shr, O.sar, O.neg)
@@ -68,32 +69,34 @@ class _SavedMap:
 
     off: int = dc.field(default=0) | dc.unboxed_as('i32')
     n: int = dc.field(default=0) | dc.unboxed_as('i32')
-    rmask: int = dc.field(default=0) | dc.unboxed_as(False)
+    rmask_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    rmask_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
 
 
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class _RMap:
-    """Active register map backed by flat `array('i')` buffers (`reg[t] -> r` or `-1`) plus insertion-ordered `ts`."""
+    """Active register map backed by flat `array('i')` buffers (`reg[t] -> r` or `-1`) plus unboxed u32 bitmasks."""
 
-    __slots__ = (
-        'reg',
-        'ts',
-        'n',
-        'rt',
-        'w',
-        'wmask',
-        'rmask',
+    reg: array.array
+    ts: array.array
+    rt: array.array
+    w: array.array
+    n: int = dc.field(default=0) | dc.unboxed_as('i32')
+    wmask_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    wmask_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    rmask_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    rmask_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+
+
+def _make_rmap(ntmp: int) -> _RMap:
+    return _RMap(
+        reg=array.array('i', [-1]) * ntmp,
+        ts=array.array('i', bytes(_NPM * 4)),
+        rt=array.array('i', bytes(TMP0 * 4)),
+        w=array.array('i', bytes(TMP0 * 4)),
     )
-
-    def __init__(self, ntmp: int) -> None:
-        super().__init__()
-
-        self.reg: array.array = array.array('i', [-1]) * ntmp  # temp -> register (-1 if unmapped)
-        self.ts: array.array = array.array('i', bytes(_NPM * 4))  # insertion-ordered active temps (n <= nreg)
-        self.n: int = 0
-        self.rt: array.array = array.array('i', bytes(TMP0 * 4))  # register -> temp (for O(1) eviction in _move)
-        self.w: array.array = array.array('i', bytes(TMP0 * 4))  # wait list, for unmatched hints
-        self.wmask: int = 0  # bitmask of non-zero entries in `w` for O(popcount) reset
-        self.rmask: int = 0  # bitmask of allocated registers
 
 
 @dc.dataclass(slots=True)
@@ -118,54 +121,89 @@ def _sfind(snap_ts: array.array, snap_rs: array.array, off: int, n: int, t: int)
     return -1
 
 
+@dc.dataclass(slots=True)
+@dc.no_gc(True)
+@dc.unboxed(True)
 class _Rega:
-    def __init__(self, ctx: Context) -> None:
-        super().__init__()
+    _ctx: Context
+    _tmp: list[Tmp]
+    _mem: list[Mem]
+    _pm: list[_Pm]
+    _pm_status: array.array
+    _m0_ts: array.array
+    _m0_rs: array.array
+    _ra_k: array.array
+    _ra_v: array.array
+    _prio_keys: array.array
+    _snap_ts: array.array
+    _snap_rs: array.array
+    _rsave_mask: int = dc.field(default=0) | dc.unboxed_as(False)
+    _gpr_mask: int = dc.field(default=0) | dc.unboxed_as(False)
+    _fpr_mask: int = dc.field(default=0) | dc.unboxed_as(False)
+    _regu_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _regu_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _npm: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _snap_pos: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _loop: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _stmov: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _stblk: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _gpr0: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _gpr1: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _fpr0: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _fpr1: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _nreg: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _gpr_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _gpr_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _fpr_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _fpr_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    _two_addr: bool = dc.field(default=False) | dc.unboxed_as('bool')
 
-        self._ctx = ctx
-
-        self._regu: int = 0  # registers used
-        self._tmp: list[Tmp] = []  # function temporaries
-        self._mem: list[Mem] = []  # function mem references
-
-        self._pm: list[_Pm] = [_Pm() for _ in range(_NPM)]  # parallel move pool
-        self._npm: int = 0  # active count in `_pm`
-        self._pm_status: array.array = array.array('i', [0]) * _NPM
-        self._m0_ts: array.array = array.array('i', bytes(_NPM * 4))
-        self._m0_rs: array.array = array.array('i', bytes(_NPM * 4))
-        self._ra_k: array.array = array.array('i', [0, 0, 0, 0])
-        self._ra_v: array.array = array.array('i', [0, 0, 0, 0])
-        self._prio_keys: array.array = array.array('q', [0]) * 64
-        self._snap_ts: array.array = array.array('i')
-        self._snap_rs: array.array = array.array('i')
-        self._snap_pos: int = 0
-        self._loop: int = 0  # current loop level
-
-        self._stmov: int = 0  # stats: added moves
-        self._stblk: int = 0  # stats: added blocks
-
-        # the target's register ranges (read at every mapping added: a few hundred thousand times a large function)
+    @classmethod
+    def create(cls, ctx: Context) -> _Rega:
         t_ = ctx.T
-        self._gpr0 = t_.gpr0
-        self._gpr1 = t_.gpr0 + t_.ngpr
-        self._fpr0 = t_.fpr0
-        self._fpr1 = t_.fpr0 + t_.nfpr
-        self._nreg = t_.ngpr + t_.nfpr
-        self._two_addr = t_.name.startswith('amd64')
+        gpr0 = t_.gpr0
+        gpr1 = t_.gpr0 + t_.ngpr
+        fpr0 = t_.fpr0
+        fpr1 = t_.fpr0 + t_.nfpr
         rsave_mask = 0
         for rs in t_.rsave:
             rsave_mask |= 1 << rs
-        self._rsave_mask = rsave_mask & ~t_.rglob
-        self._gpr_range_mask = (1 << self._gpr1) - (1 << self._gpr0)
-        self._fpr_range_mask = (1 << self._fpr1) - (1 << self._fpr0)
-        self._gpr_mask = self._gpr_range_mask & ~t_.rglob
-        self._fpr_mask = self._fpr_range_mask & ~t_.rglob
+        gpr_range = (1 << gpr1) - (1 << gpr0)
+        fpr_range = (1 << fpr1) - (1 << fpr0)
+        return cls(
+            _ctx=ctx,
+            _tmp=[],
+            _mem=[],
+            _pm=[_Pm() for _ in range(_NPM)],
+            _pm_status=array.array('i', [0]) * _NPM,
+            _m0_ts=array.array('i', bytes(_NPM * 4)),
+            _m0_rs=array.array('i', bytes(_NPM * 4)),
+            _ra_k=array.array('i', [0, 0, 0, 0]),
+            _ra_v=array.array('i', [0, 0, 0, 0]),
+            _prio_keys=array.array('q', [0]) * 64,
+            _snap_ts=array.array('i'),
+            _snap_rs=array.array('i'),
+            _rsave_mask=rsave_mask & ~t_.rglob,
+            _gpr_mask=gpr_range & ~t_.rglob,
+            _fpr_mask=fpr_range & ~t_.rglob,
+            _gpr0=gpr0,
+            _gpr1=gpr1,
+            _fpr0=fpr0,
+            _fpr1=fpr1,
+            _nreg=t_.ngpr + t_.nfpr,
+            _gpr_lo=gpr_range & _U32_MASK,
+            _gpr_hi=gpr_range >> 32,
+            _fpr_lo=fpr_range & _U32_MASK,
+            _fpr_hi=fpr_range >> 32,
+            _two_addr=t_.name.startswith('amd64'),
+        )
 
     def _hint(self, t: int) -> int:
         tmp = self._tmp
-        if tmp[t].phi:
+        tm = tmp[t]
+        if tm.phi:
             return tmp[phicls(t, tmp)].hint.r
-        return tmp[t].hint.r
+        return tm.hint.r
 
     def _sethint(self, t: int, r: int) -> None:
         p = self._tmp[phicls(t, self._tmp)]
@@ -191,7 +229,7 @@ class _Rega:
             sts[pos + k] = t
             srs[pos + k] = reg[t]
         self._snap_pos = pos + n
-        return self._ctx.arena.alloc(_SavedMap, pos, n, cur.rmask)
+        return self._ctx.arena.alloc(_SavedMap, pos, n, cur.rmask_lo, cur.rmask_hi)
 
     def _rref(self, m: _SavedMap, t: int) -> Ref:
         r = _sfind(self._snap_ts, self._snap_rs, m.off, m.n, t)
@@ -210,8 +248,14 @@ class _Rega:
             check(False, 'invalid register')
         if reg[t] != -1:
             check(False, 'temporary has mapping')
-        if (m.rmask >> r) & 1:
-            check(False, 'register already allocated')
+        if r < 32:
+            bbit = 1 << r
+            if m.rmask_lo & bbit:
+                check(False, 'register already allocated')
+        else:
+            bbit = 1 << (r - 32)
+            if m.rmask_hi & bbit:
+                check(False, 'register already allocated')
         n = m.n
         if n > self._nreg:
             check(False, 'too many mappings')
@@ -219,14 +263,18 @@ class _Rega:
         m.ts[n] = t
         m.n = n + 1
         m.rt[r] = t
-        m.rmask |= 1 << r
-
-        self._regu |= 1 << r
+        if r < 32:
+            m.rmask_lo = (m.rmask_lo & _U32_MASK) | bbit
+            self._regu_lo = (self._regu_lo & _U32_MASK) | bbit
+        else:
+            m.rmask_hi = (m.rmask_hi & _U32_MASK) | bbit
+            self._regu_hi = (self._regu_hi & _U32_MASK) | bbit
 
     def _ralloctry(self, m: _RMap, t: int, try_: bool) -> Ref:
-        rmask = m.rmask
+        rlo = m.rmask_lo
+        rhi = m.rmask_hi
         if t < TMP0:
-            if not (rmask >> t) & 1:
+            if not (((rlo >> t) & 1) if t < 32 else ((rhi >> (t - 32)) & 1)):
                 check(False)
             return TMP(t)
 
@@ -236,7 +284,7 @@ class _Rega:
         tmp = self._tmp
         r = tmp[t].visit
         # (a register, where it is one: `visit` and a hint's `r` are -1 or a register, of this class)
-        if r == -1 or (rmask >> r) & 1:
+        if r == -1 or (((rlo >> r) & 1) if r < 32 else ((rhi >> (r - 32)) & 1)):
             r = self._hint(t)
 
         # The registers something else takes at some point of this temporary's life (the spiller's record: every
@@ -246,28 +294,48 @@ class _Rega:
         # across a call is moved off it before the call and back after, every time (docs/69: a quarter of the
         # instructions rote's code executed were register-to-register moves). So a register that is never taken
         # from under it is preferred to the hint; the hint decides among the rest.
-        avoid = tmp[phicls(t, tmp)].hint.m
-        if r == -1 or ((rmask | avoid) >> r) & 1:
-            cmask = self._gpr_range_mask if kbase(tmp[t].cls) == 0 else self._fpr_range_mask
-            free = cmask & ~(avoid | rmask)
-            if free:
-                r = (free & -free).bit_length() - 1
-            elif r == -1 or (rmask >> r) & 1:
-                if try_:
-                    return R
-                free2 = cmask & ~rmask
-                if free2:
-                    r = (free2 & -free2).bit_length() - 1
-                else:
-                    return die('no more regs')
+        hint_p = tmp[phicls(t, tmp)].hint
+        alo = hint_p.m_lo
+        ahi = hint_p.m_hi
+        if r == -1 or ((((rlo | alo) >> r) & 1) if r < 32 else (((rhi | ahi) >> (r - 32)) & 1)):
+            if kbase(tmp[t].cls) == 0:
+                clo = self._gpr_lo
+                chi = self._gpr_hi
+            else:
+                clo = self._fpr_lo
+                chi = self._fpr_hi
+            free_lo = clo & (_U32_MASK ^ (alo | rlo))
+            if free_lo != 0:
+                r = (free_lo & -free_lo).bit_length() - 1
+            else:
+                free_hi = chi & (_U32_MASK ^ (ahi | rhi))
+                if free_hi != 0:
+                    r = 32 + (free_hi & -free_hi).bit_length() - 1
+                elif r == -1 or (((rlo >> r) & 1) if r < 32 else ((rhi >> (r - 32)) & 1)):
+                    if try_:
+                        return R
+                    free2_lo = clo & (_U32_MASK ^ rlo)
+                    if free2_lo != 0:
+                        r = (free2_lo & -free2_lo).bit_length() - 1
+                    else:
+                        free2_hi = chi & (_U32_MASK ^ rhi)
+                        if free2_hi != 0:
+                            r = 32 + (free2_hi & -free2_hi).bit_length() - 1
+                        else:
+                            return die('no more regs')
 
         self._radd(m, t, r)
         self._sethint(t, r)
         tmp[t].visit = r
         h = self._hint(t)
-        if h != -1 and h != r and not (avoid >> h) & 1:
-            m.w[h] = t
-            m.wmask |= 1 << h
+        if h != -1 and h != r:
+            if h < 32:
+                if not ((alo >> h) & 1):
+                    m.w[h] = t
+                    m.wmask_lo = (m.wmask_lo & _U32_MASK) | (1 << h)
+            elif not ((ahi >> (h - 32)) & 1):
+                m.w[h] = t
+                m.wmask_hi = (m.wmask_hi & _U32_MASK) | (1 << (h - 32))
         return TMP(r)
 
     def _ralloc(self, m: _RMap, t: int) -> Ref:
@@ -291,7 +359,10 @@ class _Rega:
                     k += 1
                 m.n = last
                 break
-        m.rmask &= ~(1 << r)
+        if r < 32:
+            m.rmask_lo = (m.rmask_lo & _U32_MASK) & (_U32_MASK ^ (1 << r))
+        else:
+            m.rmask_hi = (m.rmask_hi & _U32_MASK) & (_U32_MASK ^ (1 << (r - 32)))
         m.rt[r] = 0
         if not (t >= TMP0 or t == r):
             check(False)
@@ -352,10 +423,14 @@ class _Rega:
 
                 if len(cyc) >= 3:
                     bank = self._gpr_mask if kbase(k[0]) == 0 else self._fpr_mask
-                    avail = (self._regu | self._rsave_mask) & bank & ~live_regs
+                    regu = self._regu_lo | (self._regu_hi << 32)
+                    avail = (regu | self._rsave_mask) & bank & ~live_regs
                     if avail:
                         t_reg = (avail & -avail).bit_length() - 1
-                        self._regu |= 1 << t_reg
+                        if t_reg < 32:
+                            self._regu_lo = (self._regu_lo & _U32_MASK) | (1 << t_reg)
+                        else:
+                            self._regu_hi = (self._regu_hi & _U32_MASK) | (1 << (t_reg - 32))
                         c_last = pmi.cls
                         emit(self._ctx, O.copy, c_last, pmi.dst, TMP(t_reg), R)
                         for u in reversed(cyc[:-1]):
@@ -416,14 +491,21 @@ class _Rega:
     def _move(self, r: int, to: Ref, m: _RMap) -> None:
         to_r = ref_type(to) == RTMP and ref_val(to) == 0  # req(to, R)
         rfreed = -1 if to_r else self._rfree(m, ref_val(to))
-        if (m.rmask >> r) & 1:
+        if ((m.rmask_lo >> r) & 1) if r < 32 else ((m.rmask_hi >> (r - 32)) & 1):
             # r is used and not by to
             check(rfreed != r)
             t = m.rt[r]
             self._rfree(m, t)
-            m.rmask |= 1 << r
-            self._ralloctry(m, t, False)
-            m.rmask &= ~(1 << r)
+            if r < 32:
+                bbit = 1 << r
+                m.rmask_lo = (m.rmask_lo & _U32_MASK) | bbit
+                self._ralloctry(m, t, False)
+                m.rmask_lo = (m.rmask_lo & _U32_MASK) & (_U32_MASK ^ bbit)
+            else:
+                bbit = 1 << (r - 32)
+                m.rmask_hi = (m.rmask_hi & _U32_MASK) | bbit
+                self._ralloctry(m, t, False)
+                m.rmask_hi = (m.rmask_hi & _U32_MASK) & (_U32_MASK ^ bbit)
 
         t = r if to_r else ref_val(to)
         self._radd(m, t, r)
@@ -442,7 +524,8 @@ class _Rega:
             t_k = cts[k]
             m0_ts[k] = t_k
             m0_rs[k] = reg[t_k]
-        m0_rmask = m.rmask
+        m0_rmask_lo = m.rmask_lo
+        m0_rmask_hi = m.rmask_hi
         i1 = idx + 1
         i = idx + 1
         while True:
@@ -485,7 +568,7 @@ class _Rega:
             if reg[r] == -1:
                 self._radd(m, r, r)
 
-        self._pmgen(m.rmask | m0_rmask)
+        self._pmgen((m.rmask_lo | m0_rmask_lo) | ((m.rmask_hi | m0_rmask_hi) << 32))
         return i
 
     def _seed(self, b: Blk, cur: _RMap, beg: list[_SavedMap | None], done: list[bool], is_cold: bytearray) -> None:
@@ -530,7 +613,7 @@ class _Rega:
                 pto = p.to
                 if ref_type(pto) == RTMP and ref_val(pto) != 0:
                     r = _sfind(sts, srs, moff, mn, ref_val(pto))
-                    if r != -1 and not (cur.rmask >> r) & 1:
+                    if r != -1 and not (((cur.rmask_lo >> r) & 1) if r < 32 else ((cur.rmask_hi >> (r - 32)) & 1)):
                         for u in range(p.narg):
                             if p.blk[u] is b:
                                 # (this block's argument to the phi: where it is live out, in a register and free to go)
@@ -549,7 +632,10 @@ class _Rega:
                 t = sts[k]
                 if t >= TMP0 and cur_reg[t] == -1:
                     r = srs[k]
-                    if not (cur.rmask >> r) & 1 and outs.has(t - TMP0):
+                    if (
+                            not (((cur.rmask_lo >> r) & 1) if r < 32 else ((cur.rmask_hi >> (r - 32)) & 1)) and
+                            outs.has(t - TMP0)
+                    ):
                         self._radd(cur, t, r)
                         tmp[t].visit = r
 
@@ -559,7 +645,8 @@ class _Rega:
         # 1. setup
         self._stmov = 0
         self._stblk = 0
-        self._regu = 0
+        self._regu_lo = 0
+        self._regu_hi = 0
         self._tmp = fn.tmp
         self._mem = fn.mem
         nblk = fn.nblk
@@ -570,7 +657,7 @@ class _Rega:
         self._snap_ts = array.array('i', z_snap)
         self._snap_rs = array.array('i', z_snap)
         self._snap_pos = 0
-        cur = _RMap(fn.ntmp)
+        cur = _make_rmap(fn.ntmp)
         cur_reg = cur.reg
 
         self._loop = 2**31 - 1
@@ -610,18 +697,30 @@ class _Rega:
             for k_old in range(cur.n):
                 cur_reg[cts[k_old]] = -1
             cur.n = 0
-            rm = cur.rmask
+            rm = cur.rmask_lo
             while rm:
                 bit_r = rm & -rm
                 cur.rt[bit_r.bit_length() - 1] = 0
                 rm &= rm - 1
-            cur.rmask = 0
-            wm = cur.wmask
+            rm = cur.rmask_hi
+            while rm:
+                bit_r = rm & -rm
+                cur.rt[32 + bit_r.bit_length() - 1] = 0
+                rm &= rm - 1
+            cur.rmask_lo = 0
+            cur.rmask_hi = 0
+            wm = cur.wmask_lo
             while wm:
                 bit_w = wm & -wm
                 cur.w[bit_w.bit_length() - 1] = 0
                 wm &= wm - 1
-            cur.wmask = 0
+            wm = cur.wmask_hi
+            while wm:
+                bit_w = wm & -wm
+                cur.w[32 + bit_w.bit_length() - 1] = 0
+                wm &= wm - 1
+            cur.wmask_lo = 0
+            cur.wmask_hi = 0
 
             rl = b.out.tmps()
             n_rl = len(rl)
@@ -721,7 +820,7 @@ class _Rega:
                 self._ralloctry(cur, t, False)
             end[n] = self._save(cur)
             self._doblk(b, cur)
-            b.in_.r = cur.rmask
+            b.in_.r = cur.rmask_lo | (cur.rmask_hi << 32)
             bs = b.in_.s
             bs.clear()
             for k_in in range(cur.n):
@@ -809,13 +908,16 @@ class _Rega:
                 r = srs[k]
                 x = rl2[r]
                 check(x != 0 or t < TMP0)  # TODO, ditto
-                if x > 0 and not (m.rmask >> x) & 1:
+                if x > 0 and not (((m.rmask_lo >> x) & 1) if x < 32 else ((m.rmask_hi >> (x - 32)) & 1)):
                     self._pmadd(TMP(x), TMP(r), self._tmp[t].cls)
                     srs[k] = x
-                    m.rmask |= 1 << x
+                    if x < 32:
+                        m.rmask_lo = (m.rmask_lo & _U32_MASK) | (1 << x)
+                    else:
+                        m.rmask_hi = (m.rmask_hi & _U32_MASK) | (1 << (x - 32))
 
             self._ctx.curi = 0
-            self._pmgen(m.rmask)
+            self._pmgen(m.rmask_lo | (m.rmask_hi << 32))
             j = -self._ctx.curi
             if j == 0:
                 continue
@@ -877,7 +979,7 @@ class _Rega:
 
                 extra = cold_spills.get((b.id, s.id)) if cold_spills else None
                 self._ctx.curi = 0
-                self._pmgen(end_b.rmask | beg_s.rmask)
+                self._pmgen((end_b.rmask_lo | beg_s.rmask_lo) | ((end_b.rmask_hi | beg_s.rmask_hi) << 32))
                 if self._ctx.curi == 0 and not extra:
                     continue
                 edge_ins: list[Ins] = []
@@ -921,7 +1023,7 @@ class _Rega:
         while b_clr is not None:
             b_clr.phi = None
             b_clr = b_clr.link
-        fn.reg = self._regu
+        fn.reg = self._regu_lo | (self._regu_hi << 32)
 
         if self._ctx.debug['R']:
             sys.stderr.write('\n> Register allocation statistics:\n')
@@ -1000,9 +1102,10 @@ class _Rega:
                                         and self._tmp[v0].visit == -1
                                         and self._hint(v0) == -1
                                         and kbase(self._tmp[v0].cls) == kbase(i.cls)
-                                        and not ((self._tmp[phicls(v0, self._tmp)].hint.m >> rf) & 1)
                                 ):
-                                    self._tmp[v0].visit = rf
+                                    h0 = self._tmp[phicls(v0, self._tmp)].hint
+                                    if not (((h0.m_lo >> rf) & 1) if rf < 32 else ((h0.m_hi >> (rf - 32)) & 1)):
+                                        self._tmp[v0].visit = rf
 
                             elif self._two_addr and _TWO_ADDR[op]:
                                 if (
@@ -1012,9 +1115,10 @@ class _Rega:
                                         and self._tmp[v0].visit == -1
                                         and self._hint(v0) == -1
                                         and kbase(self._tmp[v0].cls) == kbase(i.cls)
-                                        and not ((self._tmp[phicls(v0, self._tmp)].hint.m >> rf) & 1)
                                 ):
-                                    self._tmp[v0].visit = rf
+                                    h0 = self._tmp[phicls(v0, self._tmp)].hint
+                                    if not (((h0.m_lo >> rf) & 1) if rf < 32 else ((h0.m_hi >> (rf - 32)) & 1)):
+                                        self._tmp[v0].visit = rf
 
                                 elif (
                                         _COMMUTES[op]
@@ -1024,9 +1128,10 @@ class _Rega:
                                         and self._tmp[ref_val(a1)].visit == -1
                                         and self._hint(ref_val(a1)) == -1
                                         and kbase(self._tmp[ref_val(a1)].cls) == kbase(i.cls)
-                                        and not ((self._tmp[phicls(ref_val(a1), self._tmp)].hint.m >> rf) & 1)
                                 ):
-                                    self._tmp[ref_val(a1)].visit = rf
+                                    h1 = self._tmp[phicls(ref_val(a1), self._tmp)].hint
+                                    if not (((h1.m_lo >> rf) & 1) if rf < 32 else ((h1.m_hi >> (rf - 32)) & 1)):
+                                        self._tmp[ref_val(a1)].visit = rf
                 else:
                     check(False)  # check(rtype(i.to) == RTMP), of a result that is not R
                     return
@@ -1071,10 +1176,14 @@ class _Rega:
                     ctx.curi += 1
 
                 if rf != -1 and (t := cur.w[rf]) != 0:
-                    if not ((cur.rmask >> rf) & 1) and self._hint(t) == rf and (rt2 := self._rfree(cur, t)) != -1:
+                    if (
+                            not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
+                            and self._hint(t) == rf
+                            and (rt2 := self._rfree(cur, t)) != -1
+                    ):
                         self._tmp[t].visit = -1
                         self._ralloctry(cur, t, False)
-                        check((cur.rmask >> rf) & 1)
+                        check(((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
                         emit(self._ctx, O.copy, self._tmp[t].cls, TMP(rt2), TMP(rf), R)
                         self._stmov += 1
                         cur.w[rf] = 0
@@ -1118,7 +1227,10 @@ class _Rega:
                         ra_v[nr] = miv
                     nr += 1
                 if need_disjoint:
-                    cur.rmask |= 1 << rf
+                    if rf < 32:
+                        cur.rmask_lo = (cur.rmask_lo & _U32_MASK) | (1 << rf)
+                    else:
+                        cur.rmask_hi = (cur.rmask_hi & _U32_MASK) | (1 << (rf - 32))
                 for x in range(nr):
                     rvx = ra_v[x]
                     rx = cur_reg[rvx]
@@ -1129,7 +1241,10 @@ class _Rega:
                     else:
                         m1.index = res
                 if need_disjoint:
-                    cur.rmask &= ~(1 << rf)
+                    if rf < 32:
+                        cur.rmask_lo = (cur.rmask_lo & _U32_MASK) & (_U32_MASK ^ (1 << rf))
+                    else:
+                        cur.rmask_hi = (cur.rmask_hi & _U32_MASK) & (_U32_MASK ^ (1 << (rf - 32)))
             else:
                 if t0 == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                     m0 = mem[v0]
@@ -1225,10 +1340,14 @@ class _Rega:
 
             # try to change the register of a hinted temporary if rf is available
             if not need_disjoint and rf != -1 and (t := cur.w[rf]) != 0:
-                if not ((cur.rmask >> rf) & 1) and self._hint(t) == rf and (rt2 := self._rfree(cur, t)) != -1:
+                if (
+                        not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
+                        and self._hint(t) == rf
+                        and (rt2 := self._rfree(cur, t)) != -1
+                ):
                     self._tmp[t].visit = -1
                     self._ralloctry(cur, t, False)
-                    check((cur.rmask >> rf) & 1)
+                    check(((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
                     emit(self._ctx, O.copy, self._tmp[t].cls, TMP(rt2), TMP(rf), R)
                     self._stmov += 1
                     cur.w[rf] = 0
@@ -1256,4 +1375,4 @@ class _Rega:
 
 
 def rega(ctx: Context, fn: Fn, *, cold_spills: ta.Mapping[tuple[int, int], list[int]] | None = None) -> None:
-    _Rega(ctx).rega(fn, cold_spills=cold_spills)
+    _Rega.create(ctx).rega(fn, cold_spills=cold_spills)

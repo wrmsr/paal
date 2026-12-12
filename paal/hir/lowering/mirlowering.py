@@ -34,9 +34,10 @@ from ...cpy.conventions import ERROR_RAW_LABEL
 from ...cpy.conventions import PERIODIC_EVERY
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
+from ...llpy.compiler import pop_inline_ast_cache
+from ...llpy.compiler import push_inline_ast_cache
 from ...llpy.lib.containers import box_float_freelist_inline as _ll_box_float_freelist_inline
 from ...llpy.lib.containers import box_int_freelist_inline as _ll_box_int_freelist_inline
-from ...llpy.lib.containers import try_close_float_freelist_inline as _ll_try_close_float_freelist_inline
 from ...llpy.types import MTYPES as _LL_MTYPES
 from ...mir import Ty
 from ...mir.nodes import Const as MirConst
@@ -174,7 +175,8 @@ from .sitewords import SiteWords
 _EMPTY_DEPS: DepSet = DepSet()
 
 _OBJ = object_layout()
-_OB_MUTEX_OFF = _rt.get_ll_layout()['ob_mutex_offset']
+_LL = _rt.get_ll_layout()
+_OB_MUTEX_OFF = _LL['ob_mutex_offset']
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _TYPE = _rt.get_type_layout()
@@ -921,6 +923,8 @@ class Lowerer(Emitter):
             state: FrameState,
             n_in: int,
             res_obj: MirValue,
+            *,
+            taken: bool = False,
     ) -> None:
         b = self._b
         base = len(state.stack) - n_in
@@ -944,20 +948,21 @@ class Lowerer(Emitter):
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         b.sr_xclose(self._val(a))
-        for entry in state.stack[base:]:
-            v = entry.value
-            if isinstance(v, VirtualBoundMethod):
-                b.sr_xclose(self._val(v.args[0]))
-                if v.obj_owned:
-                    b.sr_xclose(self._val(v.args[1]))
-            elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
-                for k, a in enumerate(v.args[1:]):
-                    if v.owned_mask & (1 << k):
-                        b.sr_xclose(self._val(a))
-            elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
-                    v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord),
-            ):
-                b.sr_xclose(self._val(v))
+        if not taken:
+            for entry in state.stack[base:]:
+                v = entry.value
+                if isinstance(v, VirtualBoundMethod):
+                    b.sr_xclose(self._val(v.args[0]))
+                    if v.obj_owned:
+                        b.sr_xclose(self._val(v.args[1]))
+                elif isinstance(v, VirtualRecord) and entry.owned and not entry.dup and v.owned_mask:
+                    for k, a in enumerate(v.args[1:]):
+                        if v.owned_mask & (1 << k):
+                            b.sr_xclose(self._val(a))
+                elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
+                        v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord),
+                ):
+                    b.sr_xclose(self._val(v))
         for v in state.drops:
             b.sr_xclose(self._val(v))
         b.store(b.sr_steal(res_obj), self.stack_slot(base), ty=Ty.L)
@@ -1069,7 +1074,8 @@ class Lowerer(Emitter):
                 self._forget_from(base)
                 self._set_sp(base)
             else:
-                self._sync(state)
+                objects_sync = self._flush(state) if state.pending else None
+                self._sync(state, objects_sync)
 
             self._b.set_instr_ptr(instr.offset)
             return
@@ -1639,6 +1645,12 @@ class Lowerer(Emitter):
             obj = b.call(self._fn('PyLong_FromSsize_t'), [(Ty.L, raw)], ty=Ty.L)
 
         elif not cold:
+            if not self.inline_fast and self.can_resolve_helper('ll_box_float'):
+                return check.not_none(b.call(
+                    self.helper('ll_box_float'),
+                    [(Ty.D, raw), (Ty.L, self._tstate), (Ty.L, b.tid)],
+                    ty=Ty.L,
+                ))
             fast = check.not_none(emit_inline(
                 _ll_box_float_freelist_inline,
                 b,
@@ -1688,6 +1700,18 @@ class Lowerer(Emitter):
         r_fast = b.or_(addr, _OBJ.stackref_tag_refcnt)
         b.jmp(done)
         b.block(non_small, cold=True)
+        if self.can_resolve_helper('ll_box_int_nonsmall'):
+            r_slow = check.not_none(b.call(
+                self.helper('ll_box_int_nonsmall'),
+                [(Ty.L, raw), (Ty.L, self._tstate), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+            b.jmp(done)
+            b.block(done, cold=cold)
+            out = b.tmp()
+            b.emit(MirPhi(out, Ty.L, ((fast, r_fast), (non_small, r_slow))))
+            return out
+
         if not cold:
             fl_obj = check.not_none(emit_inline(
                 _ll_box_int_freelist_inline,
@@ -1867,14 +1891,14 @@ class Lowerer(Emitter):
 
     # the frame
 
-    def _sync(self, state: FrameState) -> None:
+    def _sync(self, state: FrameState, objects: ta.Mapping[int, MirValue] | None = None) -> None:
         """Bring the frame's operand stack up to `state`, and the stack pointer."""
 
         for depth, entry in enumerate(state.stack):
             slot = self._nlp + depth
             if self._held.get(slot) == entry:
                 continue
-            self._store_viter_slot(slot, entry, self._frame_form(entry))
+            self._store_viter_slot(slot, entry, self._frame_form(entry, objects))
             self._held[slot] = entry
 
         self._set_sp(len(state.stack))
@@ -3268,10 +3292,58 @@ class Lowerer(Emitter):
         # empty, most of all - is the interpreter's read, with the word refilled on the way out.
         b = self._b
         cell = self._body_cell[op]
-        home = check.not_none(self._default_home)
         state = check.not_none(op.state)
         miss = self._leave(
             state, _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell))
+
+        if self.can_resolve_helper('ll_read_global_cell'):
+            # Fast-path immortal globals (small ints, None, True, False, interned strings) inline in 2 instructions
+            # with zero stack home; delegate deferred/counted reads to compact `ll_read_global_cell`.
+            inline_refill = state.callee is None and self._fl is None and self._is_compact
+            read = self._cont() if inline_refill else ''
+            fast_imm, slow_cell, chk_nz, taken, done = (
+                self._cont(), self._cont(cold=True), self._cont(cold=True), self._cont(cold=True), self._cont(),
+            )
+            if inline_refill:
+                b.jmp(read)
+                b.block(read)
+            word_addr = b.copy(cell + _WATCHED_WORD)
+            word = b.load(word_addr, ty=Ty.L, op='ldarl')
+            b.jnz(b.cmp('ceql', b.and_(word, 3), 1, ty=Ty.W), fast_imm, slow_cell)
+            b.block(fast_imm)
+            imm_ref = b.sub(word, 1)
+            b.jmp(done)
+            b.block(slow_cell, cold=True)
+            if inline_refill:
+                empty = self._cont(cold=True)
+                b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), chk_nz, empty)
+                b.block(empty, cold=True)
+                made = self._order_frame(state)
+                b.call(
+                    self.helper('paal_global_watch_refill_in'),
+                    [(Ty.L, b.copy(id(op.globals))), (Ty.L, b.copy(id(op.builtins))),
+                     (Ty.L, MirConst(id(op.global_name))), (Ty.L, MirConst(cell))],
+                    ty=None)
+                for form in made:
+                    b.sr_close(form)  # (the stack's machine numbers stay machine numbers)
+                b.jnz(b.cmp('cnel', b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl'), 0, ty=Ty.W), read, miss)
+            else:
+                b.jnz(b.cmp('cnel', word, 0, ty=Ty.W), chk_nz, miss)
+            b.block(chk_nz, cold=True)
+            slow_ref = check.not_none(b.call(
+                self.helper('ll_read_global_cell'),
+                [(Ty.L, word_addr), (Ty.L, word), (Ty.L, b.tid)],
+                ty=Ty.L,
+            ))
+            b.jnz_nonnull(slow_ref, taken, miss)
+            b.block(taken, cold=True)
+            b.jmp(done)
+            b.block(done)
+            out = b.tmp()
+            b.emit(MirPhi(out, Ty.L, ((fast_imm, imm_ref), (taken, slow_ref))))
+            return out
+
+        home = check.not_none(self._default_home)
         read, filled, deferred, other, still, immortal, counted, taken, done = (self._cont() for _ in range(9))
         empty = self._cont(cold=True) if (state.callee is None and self._fl is None) else miss
         b.jmp(read)
@@ -3337,20 +3409,37 @@ class Lowerer(Emitter):
         b.jnz(b.sr_close_fast(ref), check_nofin, cont)
         b.block(check_nofin, cold=True)
         if self._is_compact and not self._fast:
-            pushed = check.not_none(emit_inline(
-                _ll_try_close_float_freelist_inline,
-                b,
-                {},
-                [
-                    (ref, _LL_MTYPES['sr']),
-                    (self._tstate, _LL_MTYPES['ptr']),
-                    (b.tid, _LL_MTYPES['u64']),
-                ],
-                arch=self._arch,
-                label_prefix=self._cont(cold=True),
-            ))
+            # Direct MIR for `try_close_float_freelist_inline`: avoids `emit_inline`/`ast.parse` on every Release.
             call_nofin = self._cont(cold=True)
-            b.jnz(pushed, cont, call_nofin)
+            chk_tid, chk_loc, chk_sh, chk_tr, chk_fl, push_fl = (
+                self._cont(cold=True), self._cont(cold=True), self._cont(cold=True),
+                self._cont(cold=True), self._cont(cold=True), self._cont(cold=True),
+            )
+            obj = b.sr_as_obj_borrow(ref)
+            tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', tp, _LL['float_type_addr'], ty=Ty.W), chk_tid, call_nofin)
+            b.block(chk_tid, cold=True)
+            otid = b.load(b.add(obj, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
+            b.jnz(b.cmp('ceql', otid, b.tid, ty=Ty.W), chk_loc, call_nofin)
+            b.block(chk_loc, cold=True)
+            loc = b.load_u32(b.add(obj, _OBJ.ob_ref_local_offset), atomic='relaxed')
+            b.jnz(b.cmp('ceqw', loc, 1, ty=Ty.W), chk_sh, call_nofin)
+            b.block(chk_sh, cold=True)
+            sh = b.load(b.add(obj, _OBJ.ob_ref_shared_offset), ty=Ty.L, op='ldarl')
+            b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), chk_tr, call_nofin)
+            b.block(chk_tr, cold=True)
+            tr = b.load(MirConst(_LL['ref_tracer_func_addr']), ty=Ty.L)
+            b.jnz(b.cmp('ceql', tr, 0, ty=Ty.W), chk_fl, call_nofin)
+            b.block(chk_fl, cold=True)
+            fl = b.add(self._tstate, _LL['tstate_freelists_floats_offset'])
+            sz = b.load(b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
+            b.jnz(b.cmp('cultl', sz, _LL['floats_maxfreelist'], ty=Ty.W), push_fl, call_nofin)
+            b.block(push_fl, cold=True)
+            b.store(MirConst(0), b.add(obj, _OBJ.ob_ref_local_offset), ty=Ty.W, atomic='relaxed')
+            b.store(b.load(fl, ty=Ty.L), obj, ty=Ty.L, atomic='relaxed')
+            b.store(obj, fl, ty=Ty.L)
+            b.store(b.add(sz, 1), b.add(fl, _LL['freelist_size_offset']), ty=Ty.L)
+            b.jmp(cont)
             b.block(call_nofin, cold=True)
         need_leave = check.not_none(b.call(
             self.helper('ll_close_sr_if_nofin'),
@@ -3813,6 +3902,13 @@ class Lowerer(Emitter):
             self._hand_over(first)
 
     def lower(self) -> Function:
+        prev_ast_cache = push_inline_ast_cache()
+        try:
+            return self._lower_body()
+        finally:
+            pop_inline_ast_cache(prev_ast_cache)
+
+    def _lower_body(self) -> Function:
         b = self._b
         order = (
             self._fl.active_order

@@ -408,6 +408,8 @@ class Emitter(Abstract):
             state: FrameState,
             n_in: int,
             res_obj: MirValue,
+            *,
+            taken: bool = False,
     ) -> None:
         """
         Cold interpreter hand-off right after `paal_hir_frameless_finish` returned `res_obj` on a

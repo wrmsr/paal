@@ -38,7 +38,9 @@ from ..qbe.util import set_inpath
 from ..qbe.util import set_lnum
 from ..utils import check
 from ..utils.arena import Arena
+from .nodes import Add
 from .nodes import Alloc
+from .nodes import And
 from .nodes import Bin
 from .nodes import Block
 from .nodes import Call
@@ -48,20 +50,28 @@ from .nodes import Comment
 from .nodes import Const
 from .nodes import Conv
 from .nodes import Copy
+from .nodes import Div
 from .nodes import Function
-from .nodes import Inst
 from .nodes import Jmp
 from .nodes import Jnz
 from .nodes import Load
 from .nodes import Macro
+from .nodes import Mul
+from .nodes import Or
 from .nodes import Phi
+from .nodes import Rem
 from .nodes import Ret
 from .nodes import RetAddr
+from .nodes import Sar
+from .nodes import Shl
+from .nodes import Shr
 from .nodes import Store
+from .nodes import Sub
 from .nodes import Temp
-from .nodes import Term
 from .nodes import Ty
-from .nodes import Value
+from .nodes import Udiv
+from .nodes import Urem
+from .nodes import Xor
 
 
 ##
@@ -91,15 +101,26 @@ def layout(fn: Function) -> list[Block]:
 ##
 
 
+_CLS_W = il.Cls.W
+_CLS_L = il.Cls.L
+_CLS_S = il.Cls.S
+_CLS_D = il.Cls.D
+_MNEMONICS = il.MNEMONICS
+
 _CLS: ta.Mapping[Ty, il.Cls] = {
-    Ty.W: il.Cls.W,
-    Ty.L: il.Cls.L,
-    Ty.S: il.Cls.S,
-    Ty.D: il.Cls.D,
+    Ty.W: _CLS_W,
+    Ty.L: _CLS_L,
+    Ty.S: _CLS_S,
+    Ty.D: _CLS_D,
 }
 
-_LOAD_OPS: ta.Mapping[Ty, O] = {ty: il.MNEMONICS[f'load{ty.value}'] for ty in Ty}
-_STORE_OPS: ta.Mapping[Ty, O] = {ty: il.MNEMONICS[f'store{ty.value}'] for ty in Ty}
+_BIN_CLASSES: tuple[type[Bin], ...] = (
+    Add, Sub, Mul, Div, Udiv, Rem, Urem, And, Or, Xor, Shl, Sar, Shr,
+)
+_BIN_OPS_O: dict[type, O] = {cls: _MNEMONICS[cls.op] for cls in _BIN_CLASSES}
+
+_LOAD_OPS: ta.Mapping[Ty, O] = {ty: _MNEMONICS[f'load{ty.value}'] for ty in Ty}
+_STORE_OPS: ta.Mapping[Ty, O] = {ty: _MNEMONICS[f'store{ty.value}'] for ty in Ty}
 
 
 class _Records:
@@ -119,8 +140,9 @@ class _Records:
             c = self._ints[v] = il.Int(wrap64(v))  # (as the lexer reads a constant: modulo 2**64, signed)
         return c
 
-    def _value(self, v: Value) -> il.Operand:
-        if type(v) is Temp:
+    def _value(self, v: ta.Any) -> il.Operand:
+        vt = type(v)
+        if vt is Temp:
             name = v.name
             temps = self._temps
             t = temps.get(name)
@@ -128,7 +150,7 @@ class _Records:
                 t = temps[name] = il.Temp(name)
             return t
 
-        if type(v) is Const:
+        if vt is Const:
             return self._int(v.value)
 
         raise TypeError(v)
@@ -136,48 +158,94 @@ class _Records:
     def _block_name(self, label: str) -> str:
         return block_name(label, self._cold)
 
-    def _note(self, value: Value) -> None:
+    def _note(self, value: ta.Any) -> None:
         # a known address (a helper, a CPython function) annotated with its name when comments are on (docs/47)
         if self._symbols and type(value) is Const and (name := self._symbols.get(value.value)) is not None:
             self._out.append(il.Comment(name.strip()))
 
-    def _inst(self, inst: Inst) -> None:
+    def _inst(self, inst: ta.Any) -> None:
         out = self._out
+        inst_t = type(inst)
 
-        if isinstance(inst, Load):
+        if inst_t is Load:
             ty = inst.ty
-            op = il.MNEMONICS[inst.op] if inst.op is not None else (O.loadsw if ty is Ty.W else O.load)
-            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            op = _MNEMONICS[inst.op] if inst.op is not None else (O.loadsw if ty is Ty.W else O.load)
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
             out.append(il.Ins(op, (self._value(inst.addr),), il.Def(inst.dst.name, cls)))
 
-        elif isinstance(inst, Store):
+        elif inst_t is Store:
             ty = inst.ty
             op = (
-                il.MNEMONICS[inst.op] if inst.op is not None
+                _MNEMONICS[inst.op] if inst.op is not None
                 else (O.storel if ty is Ty.L else (O.storew if ty is Ty.W else (O.stored if ty is Ty.D else O.stores)))
             )
             out.append(il.Ins(op, (self._value(inst.val), self._value(inst.addr))))
 
-        elif isinstance(inst, Copy):
+        elif inst_t is Add:
             ty = inst.ty
-            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
+            out.append(il.Ins(
+                O.add,
+                (self._value(inst.lhs), self._value(inst.rhs)),
+                il.Def(inst.dst.name, cls),
+            ))
+
+        elif inst_t is Cmp:
+            ty = inst.ty
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
+            out.append(il.Ins(
+                _MNEMONICS[inst.op],
+                (self._value(inst.lhs), self._value(inst.rhs)),
+                il.Def(inst.dst.name, cls),
+            ))
+
+        elif inst_t is Copy:
+            ty = inst.ty
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
             out.append(il.Ins(O.copy, (self._value(inst.src),), il.Def(inst.dst.name, cls)))
             if self._symbols:
                 self._note(inst.src)
 
-        elif isinstance(inst, Call):
-            args = tuple([
-                il.Arg(
-                    il.Cls.L if a.ty is Ty.L else (
-                        il.Cls.W if a.ty is Ty.W else (il.Cls.D if a.ty is Ty.D else il.Cls.S)
+        elif inst_t is Call:
+            iargs = inst.args
+            nargs = len(iargs)
+            if nargs == 0:
+                args: tuple[il.Arg, ...] = ()
+            elif nargs == 1:
+                a0 = iargs[0]
+                t0 = a0.ty
+                args = (il.Arg(
+                    _CLS_L if t0 is Ty.L else (_CLS_W if t0 is Ty.W else (_CLS_D if t0 is Ty.D else _CLS_S)),
+                    self._value(a0.val),
+                ),)
+            elif nargs == 2:
+                a0 = iargs[0]
+                t0 = a0.ty
+                a1 = iargs[1]
+                t1 = a1.ty
+                args = (
+                    il.Arg(
+                        _CLS_L if t0 is Ty.L else (_CLS_W if t0 is Ty.W else (_CLS_D if t0 is Ty.D else _CLS_S)),
+                        self._value(a0.val),
                     ),
-                    self._value(a.val),
+                    il.Arg(
+                        _CLS_L if t1 is Ty.L else (_CLS_W if t1 is Ty.W else (_CLS_D if t1 is Ty.D else _CLS_S)),
+                        self._value(a1.val),
+                    ),
                 )
-                for a in inst.args
-            ])
+            else:
+                args = tuple([
+                    il.Arg(
+                        _CLS_L if a.ty is Ty.L else (
+                            _CLS_W if a.ty is Ty.W else (_CLS_D if a.ty is Ty.D else _CLS_S)
+                        ),
+                        self._value(a.val),
+                    )
+                    for a in iargs
+                ])
             if inst.dst is not None:
                 ty = check.not_none(inst.ty)
-                cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+                cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
                 dst: il.Def | None = il.Def(inst.dst.name, cls)
             else:
                 dst = None
@@ -185,60 +253,70 @@ class _Records:
             if self._symbols:
                 self._note(inst.fn)
 
-        elif isinstance(inst, (Bin, Cmp)):
+        elif (bin_op := _BIN_OPS_O.get(inst_t)) is not None:
             ty = inst.ty
-            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
             out.append(il.Ins(
-                il.MNEMONICS[inst.op],
+                bin_op,
                 (self._value(inst.lhs), self._value(inst.rhs)),
                 il.Def(inst.dst.name, cls),
             ))
 
-        elif isinstance(inst, Phi):
+        elif inst_t is Phi:
             ty = inst.ty
-            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
             out.append(il.Phi(
                 il.Def(inst.dst.name, cls),
                 tuple([(self._block_name(lbl), self._value(v)) for lbl, v in inst.incoming]),
             ))
 
-        elif isinstance(inst, Conv):
+        elif inst_t is Conv:
             ty = inst.ty
-            cls = il.Cls.L if ty is Ty.L else (il.Cls.W if ty is Ty.W else (il.Cls.D if ty is Ty.D else il.Cls.S))
-            out.append(il.Ins(il.MNEMONICS[inst.op], (self._value(inst.src),), il.Def(inst.dst.name, cls)))
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
+            out.append(il.Ins(_MNEMONICS[inst.op], (self._value(inst.src),), il.Def(inst.dst.name, cls)))
 
-        elif isinstance(inst, Alloc):
-            out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, il.Cls.L)))
+        elif inst_t is Alloc:
+            out.append(il.Ins(O.alloc8, (self._int(inst.size),), il.Def(inst.dst.name, _CLS_L)))
 
-        elif isinstance(inst, Comment):
+        elif inst_t is Comment:
             out.append(il.Comment(comment_text(inst.text).strip()))
 
-        elif isinstance(inst, CasB):
+        elif inst_t is CasB:
             out.append(il.Ins(
-                O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, il.Cls.W),
+                O.casb, (self._value(inst.addr), self._value(inst.packed)), il.Def(inst.dst.name, _CLS_W),
             ))
 
-        elif isinstance(inst, RetAddr):
-            out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, il.Cls.L)))
+        elif inst_t is RetAddr:
+            out.append(il.Ins(O.retaddr, (), il.Def(inst.dst.name, _CLS_L)))
+
+        elif isinstance(inst, Bin):
+            ty = inst.ty
+            cls = _CLS_L if ty is Ty.L else (_CLS_W if ty is Ty.W else (_CLS_D if ty is Ty.D else _CLS_S))
+            out.append(il.Ins(
+                _MNEMONICS[inst.op],
+                (self._value(inst.lhs), self._value(inst.rhs)),
+                il.Def(inst.dst.name, cls),
+            ))
 
         elif isinstance(inst, Macro):
-            raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass)')
+            raise TypeError(f'unexpanded macro {inst_t.__name__} reached the renderer (run the expansion pass)')
 
         else:
             raise TypeError(inst)
 
-    def _term(self, term: Term) -> None:
-        if isinstance(term, Jmp):
+    def _term(self, term: ta.Any) -> None:
+        tt = type(term)
+        if tt is Jmp:
             self._out.append(il.Jmp(self._block_name(term.target)))
 
-        elif isinstance(term, Jnz):
+        elif tt is Jnz:
             self._out.append(il.Jnz(
                 self._value(term.cond),
                 self._block_name(term.if_true),
                 self._block_name(term.if_false),
             ))
 
-        elif isinstance(term, Ret):
+        elif tt is Ret:
             self._out.append(il.Ret(None if term.value is None else self._value(term.value)))
 
         else:
@@ -283,8 +361,19 @@ _TY_K: dict[Ty, int] = {
     Ty.D: KD,
 }
 _MNEMONICS_INT: dict[str, int] = {k: int(v) for k, v in il.MNEMONICS.items()}
+_BIN_OPS_INT: dict[type, int] = {cls: int(_MNEMONICS[cls.op]) for cls in _BIN_CLASSES}
 _LOAD_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'load{ty.value}']) for ty in Ty}
 _STORE_OPS_INT: dict[Ty, int] = {ty: int(il.MNEMONICS[f'store{ty.value}']) for ty in Ty}
+
+_OADD = int(O.add)
+_OLOADL = _LOAD_OPS_INT[Ty.L]
+_OLOADW = _LOAD_OPS_INT[Ty.W]
+_OLOADD = _LOAD_OPS_INT[Ty.D]
+_OLOADS = _LOAD_OPS_INT[Ty.S]
+_OSTOREL = _STORE_OPS_INT[Ty.L]
+_OSTOREW = _STORE_OPS_INT[Ty.W]
+_OSTORED = _STORE_OPS_INT[Ty.D]
+_OSTORES = _STORE_OPS_INT[Ty.S]
 
 _OPAR = int(O.par)
 _OCOPY = int(O.copy)
@@ -302,15 +391,19 @@ _INT_MIN = -(1 << 63)
 _INT_MAX = (1 << 63) - 1
 
 
-def _qbe_tmpref(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
-    r = tmph.get(name)
-    if r is not None:
-        return r
+def _qbe_tmpref_new(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
     idx = len(tmps)
     tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX, arena.alloc(Hint), 0, arena.alloc(Alias)))
     r = TMP(idx)
     tmph[name] = r
     return r
+
+
+def _qbe_tmpref(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
+    r = tmph.get(name)
+    if r is not None:
+        return r
+    return _qbe_tmpref_new(arena, tmph, tmps, name)
 
 
 def _qbe_con(arena: Arena, con_refs: dict[int, Ref], con: list[Con], v: int) -> Ref:
@@ -332,14 +425,16 @@ def _qbe_val(
         tmps: list[Tmp],
         con_refs: dict[int, Ref],
         con: list[Con],
-        v: Value,
+        v: ta.Any,
 ) -> Ref:
-    if isinstance(v, Temp):
-        r = tmph.get(v.name)
+    vt = type(v)
+    if vt is Temp:
+        name = v.name
+        r = tmph.get(name)
         if r is not None:
             return r
-        return _qbe_tmpref(arena, tmph, tmps, v.name)
-    if isinstance(v, Const):
+        return _qbe_tmpref_new(arena, tmph, tmps, name)
+    if vt is Const:
         return _qbe_con(arena, con_refs, con, v.value)
     raise TypeError(v)
 
@@ -412,19 +507,22 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     symbols: ta.Mapping[int, str] | None = fn.meta.get('symbols') if want_comments else None
 
     mnemonics = _MNEMONICS_INT
-    load_ops = _LOAD_OPS_INT
-    store_ops = _STORE_OPS_INT
+    bin_ops = _BIN_OPS_INT
+    ty_l = Ty.L
+    ty_w = Ty.W
+    ty_d = Ty.D
 
     insb: list[QbeIns] = []
     for p in fn.params:
-        pk = ty_k[p.ty]
+        pty = p.ty
+        pk = KL if pty is ty_l else (KW if pty is ty_w else (KD if pty is ty_d else KS))
         pr = _qbe_tmpref(arena, tmph, tmps, p.temp.name)
         insb.append(arena.alloc(QbeIns, _OPAR, pk, pr, R, R))
         _qbe_set_cls(tmps, pr, pk)
 
     blink: Blk | None = None
     for block in layout(fn):
-        term = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
+        term: ta.Any = check.not_none(block.term, lambda: f'block @{block.label} has no terminator')
         curb = _qbe_blk(arena, blkh, blks, cold, block.label)
         if blink is None:
             curf.start = curb
@@ -432,35 +530,69 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
             blink.link = curb
         plink: QbePhi | None = None
 
+        inst: ta.Any
         for inst in block.insts:
-            if isinstance(inst, Load):
+            inst_t = type(inst)
+            if inst_t is Load:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                k = ty_k[inst.ty]
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
-                op = mnemonics[inst.op] if inst.op is not None else load_ops[inst.ty]
+                iop = inst.op
+                op = mnemonics[iop] if iop is not None else (
+                    _OLOADL if ty is ty_l else (_OLOADW if ty is ty_w else (_OLOADD if ty is ty_d else _OLOADS))
+                )
                 insb.append(arena.alloc(QbeIns, op, k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
 
-            elif isinstance(inst, Store):
+            elif inst_t is Store:
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.val)
                 a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
-                op = mnemonics[inst.op] if inst.op is not None else store_ops[inst.ty]
+                iop = inst.op
+                if iop is not None:
+                    op = mnemonics[iop]
+                else:
+                    ty = inst.ty
+                    op = (
+                        _OSTOREL if ty is ty_l
+                        else (_OSTOREW if ty is ty_w else (_OSTORED if ty is ty_d else _OSTORES))
+                    )
                 insb.append(arena.alloc(QbeIns, op, KW, R, a0, a1))
 
-            elif isinstance(inst, Copy):
+            elif inst_t is Add:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                k = ty_k[inst.ty]
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
+                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(arena.alloc(QbeIns, _OADD, k, r, a0, a1))
+                _qbe_set_cls(tmps, r, k)
+
+            elif inst_t is Cmp:
+                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
+                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, a1))
+                _qbe_set_cls(tmps, r, k)
+
+            elif inst_t is Copy:
+                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.src)
                 insb.append(arena.alloc(QbeIns, _OCOPY, k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
-                if want_comments and symbols and isinstance(inst.src, Const):
+                if want_comments and symbols and type(inst.src) is Const:
                     if (sname := symbols.get(inst.src.value)) is not None:
                         curb.comments.append(sname.strip())
 
-            elif isinstance(inst, Call):
+            elif inst_t is Call:
                 if inst.dst is not None:
                     r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                    k = ty_k[check.not_none(inst.ty)]
+                    ty = check.not_none(inst.ty)
+                    k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 else:
                     r = R
                     k = KW
@@ -468,32 +600,37 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 fn_ref = _qbe_val(arena, tmph, tmps, con_refs, con, inst.fn)
                 for ca in inst.args:
                     ar = _qbe_val(arena, tmph, tmps, con_refs, con, ca.val)
-                    insb.append(arena.alloc(QbeIns, _OARG, ty_k[ca.ty], R, ar, R))
+                    caty = ca.ty
+                    cak = KL if caty is ty_l else (KW if caty is ty_w else (KD if caty is ty_d else KS))
+                    insb.append(arena.alloc(QbeIns, _OARG, cak, R, ar, R))
                 insb.append(arena.alloc(QbeIns, _OCALL, k, r, fn_ref, R))
                 if inst.dst is not None:
                     _qbe_set_cls(tmps, r, k)
-                if want_comments and symbols and isinstance(inst.fn, Const):
+                if want_comments and symbols and type(inst.fn) is Const:
                     if (sname := symbols.get(inst.fn.value)) is not None:
                         curb.comments.append(sname.strip())
 
-            elif isinstance(inst, Cmp) or isinstance(inst, Bin):  # noqa: SIM101
+            elif (bin_op := bin_ops.get(inst_t)) is not None:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                k = ty_k[inst.ty]
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
                 a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
-                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, a1))
+                insb.append(arena.alloc(QbeIns, bin_op, k, r, a0, a1))
                 _qbe_set_cls(tmps, r, k)
 
-            elif isinstance(inst, Conv):
+            elif inst_t is Conv:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                k = ty_k[inst.ty]
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.src)
                 insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, R))
                 _qbe_set_cls(tmps, r, k)
 
-            elif isinstance(inst, Phi):
+            elif inst_t is Phi:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
-                k = ty_k[inst.ty]
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
                 pblks: list[Blk] = []
                 pargs: list[Ref] = []
                 for lbl, v in inst.incoming:
@@ -508,46 +645,56 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 plink = qp
                 tmps[ref_val(r)].cls = k
 
-            elif isinstance(inst, Comment):
+            elif inst_t is Comment:
                 if want_comments:
                     curb.comments.append(comment_text(inst.text).strip())
 
-            elif isinstance(inst, Alloc):
+            elif inst_t is Alloc:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
                 a0 = _qbe_con(arena, con_refs, con, inst.size)
                 insb.append(arena.alloc(QbeIns, _OALLOC8, KL, r, a0, R))
                 _qbe_set_cls(tmps, r, KL)
 
-            elif isinstance(inst, CasB):
+            elif inst_t is CasB:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
                 a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.addr)
                 a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.packed)
                 insb.append(arena.alloc(QbeIns, _OCASB, KW, r, a0, a1))
                 _qbe_set_cls(tmps, r, KW)
 
-            elif isinstance(inst, RetAddr):
+            elif inst_t is RetAddr:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
                 curf.leaf = False
                 insb.append(arena.alloc(QbeIns, _ORETADDR, KL, r, R, R))
                 _qbe_set_cls(tmps, r, KL)
 
+            elif isinstance(inst, Bin):
+                r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
+                ty = inst.ty
+                k = KL if ty is ty_l else (KW if ty is ty_w else (KD if ty is ty_d else KS))
+                a0 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.lhs)
+                a1 = _qbe_val(arena, tmph, tmps, con_refs, con, inst.rhs)
+                insb.append(arena.alloc(QbeIns, mnemonics[inst.op], k, r, a0, a1))
+                _qbe_set_cls(tmps, r, k)
+
             elif isinstance(inst, Macro):
-                raise TypeError(f'unexpanded macro {type(inst).__name__} reached the renderer (run the expansion pass)')
+                raise TypeError(f'unexpanded macro {inst_t.__name__} reached the renderer (run the expansion pass)')
 
             else:
                 raise TypeError(inst)
 
-        if isinstance(term, Jmp):
+        tt = type(term)
+        if tt is Jmp:
             curb.jmp.type = _JJMP
             curb.s1 = _qbe_blk(arena, blkh, blks, cold, term.target)
 
-        elif isinstance(term, Jnz):
+        elif tt is Jnz:
             curb.jmp.type = _JJNZ
             curb.jmp.arg = _qbe_val(arena, tmph, tmps, con_refs, con, term.cond)
             curb.s1 = _qbe_blk(arena, blkh, blks, cold, term.if_true)
             curb.s2 = _qbe_blk(arena, blkh, blks, cold, term.if_false)
 
-        elif isinstance(term, Ret):
+        elif tt is Ret:
             if term.value is None:
                 curb.jmp.type = _JRET0
             else:
