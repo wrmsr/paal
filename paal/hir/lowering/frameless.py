@@ -215,6 +215,7 @@ _FRAMELESS_BUILTINS: frozenset[str] = frozenset({
     'object_init',
     'weakref_call',
     'len',
+    'list_clear',
 })
 _FRAMELESS_BOOL_TYPES: tuple[type, ...] = (
     bool,
@@ -893,7 +894,11 @@ def can_frameless_coro(graph: Graph, code: types.CodeType) -> Block | None:
 
         start_i = 2 if blk is coro_start else 0
         for op in blk.ops[start_i:]:
-            if isinstance(op, _IMPURE_CORO_OPS) or (isinstance(op, CallC) and op.mutates):
+            if (
+                    isinstance(op, _IMPURE_CORO_OPS)
+                    or (isinstance(op, CallC) and op.mutates)
+                    or (isinstance(op, CallBuiltin) and op.kind == 'list_clear')
+            ):
                 return None
 
             if isinstance(op, Release) and not op.quiet:

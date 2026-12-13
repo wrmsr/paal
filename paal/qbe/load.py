@@ -215,15 +215,16 @@ class _LoadOpt:
 
         # sl.ref might not be live here, but its alias base ref will be (see _killbase() below)
         if rtype(r) == RTMP:
-            a = self._curf.tmp[ref_val(r)].alias
-            if a.type in (ALOC, AESC, AUNK):
-                r = TMP(a.base)
-                if a.offset:
-                    r1 = get_con(a.offset, self._curf)
+            a = self._curf.tmp[ref_val(r)]
+            at = a.alias_type
+            if at == ALOC or at == AESC or at == AUNK:  # noqa: SIM109
+                r = TMP(a.alias_base)
+                if a.alias_offset:
+                    r1 = get_con(a.alias_offset, self._curf)
                     r = self._iins(KL, O.add, r, r1, l)
 
-            elif a.type in (ACON, ASYM):
-                c = Con(type=CADDR, sym=a.sym, bits=a.offset)
+            elif at == ACON or at == ASYM:  # noqa: SIM109
+                c = Con(type=CADDR, sym=a.alias_sym, bits=a.alias_offset)
                 r = new_con(c, self._curf)
 
             else:
@@ -237,10 +238,11 @@ class _LoadOpt:
     def _rebase(self, sl: _Slice) -> None:
         if rtype(sl.ref) != RTMP:
             return
-        a = self._curf.tmp[ref_val(sl.ref)].alias
-        if -0x8000 <= a.offset <= 0x7FFF and a.type in (ALOC, AESC, AUNK):
-            sl.ref = TMP(a.base)
-            sl.off = a.offset
+        a = self._curf.tmp[ref_val(sl.ref)]
+        at = a.alias_type
+        if -0x8000 <= a.alias_offset <= 0x7FFF and (at == ALOC or at == AESC or at == AUNK):  # noqa: SIM109
+            sl.ref = TMP(a.alias_base)
+            sl.off = a.alias_offset
 
     def _killbase(self, sl: _Slice) -> int:
         """
@@ -250,10 +252,11 @@ class _LoadOpt:
 
         if rtype(sl.ref) != RTMP:
             return -1
-        a = self._curf.tmp[ref_val(sl.ref)].alias
-        if a.type in (ALOC, AESC, AUNK):
-            return a.base
-        if a.type in (ACON, ASYM):
+        a = self._curf.tmp[ref_val(sl.ref)]
+        at = a.alias_type
+        if at == ALOC or at == AESC or at == AUNK:  # noqa: SIM109
+            return a.alias_base
+        if at == ACON or at == ASYM:  # noqa: SIM109
             return -1
         return die('unreachable')
 

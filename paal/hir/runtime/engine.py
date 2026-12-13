@@ -762,13 +762,21 @@ class HirEngine:
         elif not prev.get('held_back') or retiers >= MAX_RETIERS:
             fl_waits = prev.get('fl_wait_states')
             ub_waits = prev.get('ub_wait_states')
-            if retiers < MAX_RETIERS and (
-                    (
-                        fl_waits and prev.get('frameless_offset') is None and
-                        all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
-                    ) or (
-                        ub_waits and any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+            ub_ready = False
+            if ub_waits:
+                if prev.get('ub_wait_all'):
+                    ub_ready = (
+                        retiers == 0 and
+                        all(_rt.state_unboxed_sig(sa) != 0 for sa in ub_waits) and
+                        any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
                     )
+                else:
+                    ub_ready = retiers < MAX_RETIERS and any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+            if (
+                    (
+                        retiers < MAX_RETIERS and fl_waits and prev.get('frameless_offset') is None and
+                        all(_rt.state_frameless_status(sa) == 1 for sa in fl_waits)
+                    ) or ub_ready
             ):
                 retiers += 1
                 return Plan(
@@ -1326,13 +1334,22 @@ class HirEngine:
                                     code_ref = weakref.ref(code)
                                 wrefs.append(code_ref)
 
-                    if md.get('unboxed_offset') is not None and md.get('unboxed_sig'):
-                        self_sa = _rt.code_state_addr(code)
+                    self_sa = _rt.code_state_addr(code)
+                    if (
+                            (md.get('unboxed_offset') is not None and md.get('unboxed_sig')) or
+                            (self_sa in self._ub_waiting and _rt.state_unboxed_sig(self_sa) != 0)
+                    ):
                         for ref in self._ub_waiting.pop(self_sa, ()):
                             if (caller := ref()) is not None and caller not in to_wake:
                                 to_wake.append(caller)
-                    if (ub_waits := md.get('ub_wait_states')) and plan.retiers < MAX_RETIERS:
-                        if any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits):
+                    if (ub_waits := md.get('ub_wait_states')) and (
+                            plan.retiers == 0 if md.get('ub_wait_all') else plan.retiers < MAX_RETIERS
+                    ):
+                        ub_ready = (
+                            all(_rt.state_unboxed_sig(sa) != 0 for sa in ub_waits) and
+                            any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                        ) if md.get('ub_wait_all') else any(_rt.state_unboxed_sig(sa) > 0 for sa in ub_waits)
+                        if ub_ready:
                             wake_self = True
                         else:
                             for sa in ub_waits:

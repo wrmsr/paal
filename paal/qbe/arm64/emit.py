@@ -959,8 +959,9 @@ class _Arm64Emitfn:
         while b is not None:
             if lbl or b.npred > 1:
                 e.f.write(f'{self._ctx.T.asloc}{self._ctx[self._id0] + b.id}:\n')
-            for note in b.comments:
-                e.f.write(f'\t// {note}\n')
+            if b.comments:
+                for note in b.comments:
+                    e.f.write(f'\t// {note}\n')
             paired = pair_block(b.ins, e.fn, lambda r: self._slot(r, e))
             for item in (b.ins if paired is None else paired):
                 if isinstance(item, MemPair):

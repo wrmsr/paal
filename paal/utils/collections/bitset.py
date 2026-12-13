@@ -15,22 +15,31 @@ import typing as ta
 
 
 _EMPTY_U32 = array.array('I')
-_ZERO4 = bytes(16)
 _ZERO8 = bytes(32)
 _ZERO16 = bytes(64)
 _ZERO32 = bytes(128)
+_ZERO64 = bytes(256)
+_ZERO128 = bytes(512)
+_ZERO256 = bytes(1024)
+_ZERO512 = bytes(2048)
 _U32_MASK = 0xFFFFFFFF
 
 
 def _alloc_u32(cap: int) -> array.array[int]:
-    if cap <= 4:
-        return array.array('I', _ZERO4)
     if cap <= 8:
         return array.array('I', _ZERO8)
     if cap <= 16:
         return array.array('I', _ZERO16)
     if cap <= 32:
         return array.array('I', _ZERO32)
+    if cap <= 64:
+        return array.array('I', _ZERO64)
+    if cap <= 128:
+        return array.array('I', _ZERO128)
+    if cap <= 256:
+        return array.array('I', _ZERO256)
+    if cap <= 512:
+        return array.array('I', _ZERO512)
     # Round up to next power of 2 for geometric 2x capacity growth in sparse merge loops.
     pow2 = 1 << (cap - 1).bit_length()
     return array.array('I', bytes(pow2 << 2))
@@ -336,12 +345,16 @@ def _sparse_grow_insert(s: SparseBitIntSet, pos: int, w: int, val: int) -> None:
     n = s._n
     ncap = n << 1
     nb = _alloc_u32(ncap)
-    for i in range(pos):
+    i = 0
+    while i < pos:
         nb[i] = buf[i]
+        i += 1
     nb[pos] = w
     nb[pos + 1] = val
-    for i in range(pos, n):
+    i = pos
+    while i < n:
         nb[i + 2] = buf[i]
+        i += 1
     s._buf = nb
     s._n = n + 2
 
@@ -356,8 +369,10 @@ def _sparse_union_grow_tail(
     na = s._n
     rem = nb - ib
     out_b = _alloc_u32(na + rem)
-    for i in range(na):
+    i = 0
+    while i < na:
         out_b[i] = ab[i]
+        i += 1
     o = na
     while ib < nb:
         out_b[o] = bb[ib]
@@ -370,25 +385,24 @@ def _sparse_union_grow_tail(
 
 def _sparse_ior_sub_grow_tail(
         s: SparseBitIntSet,
-        bb: array.array[int],
-        nb: int,
-        cb: array.array[int],
-        nc: int,
+        add_src: SparseBitIntSet,
+        sub_src: SparseBitIntSet,
         ib: int,
         ic: int,
-        kb: int,
-        vb: int,
 ) -> None:
     ab = s._buf
     na = s._n
+    bb = add_src._buf
+    nb = add_src._n
+    cb = sub_src._buf
+    nc = sub_src._n
     rem = nb - ib
     out_b = _alloc_u32(na + rem)
-    for i in range(na):
+    i = 0
+    while i < na:
         out_b[i] = ab[i]
-    out_b[na] = kb
-    out_b[na + 1] = vb
-    o = na + 2
-    ib += 2
+        i += 1
+    o = na
     while ib < nb:
         kb2 = bb[ib]
         vb2 = bb[ib + 1] & _U32_MASK
@@ -441,61 +455,21 @@ def _sparse_add_slow(s: SparseBitIntSet, w: int, bit: int) -> None:
     _sparse_grow_insert(s, pos, w, bit)
 
 
-def _sparse_union_merge(
+def _sparse_union_grow(
         s: SparseBitIntSet,
-        ab: array.array[int],
-        na: int,
         bb: array.array[int],
         nb: int,
         ia: int,
         ib: int,
+        need: int,
 ) -> None:
-    rem = nb - ib
-    if na + rem <= len(ab):
-        # Shift `ab[ia:na]` right by `rem` so forward merge into `ab[ia:]` satisfies `o <= ra` at every step.
-        idx = na - 1
-        while idx >= ia:
-            ab[idx + rem] = ab[idx]
-            idx -= 1
-        ra = ia + rem
-        end_a = na + rem
-        o = ia
-        while ra < end_a and ib < nb:
-            ka2 = ab[ra]
-            kb2 = bb[ib]
-            if ka2 == kb2:
-                ab[o] = ka2
-                ab[o + 1] = (ab[ra + 1] & _U32_MASK) | (bb[ib + 1] & _U32_MASK)
-                ra += 2
-                ib += 2
-            elif ka2 < kb2:
-                ab[o] = ka2
-                ab[o + 1] = ab[ra + 1]
-                ra += 2
-            else:
-                ab[o] = kb2
-                ab[o + 1] = bb[ib + 1]
-                ib += 2
-            o += 2
-        if o != ra:
-            while ra < end_a:
-                ab[o] = ab[ra]
-                ab[o + 1] = ab[ra + 1]
-                o += 2
-                ra += 2
-        else:
-            o = end_a
-        while ib < nb:
-            ab[o] = bb[ib]
-            ab[o + 1] = bb[ib + 1]
-            o += 2
-            ib += 2
-        s._n = o
-        return
-
-    out_b = _alloc_u32(na + rem)
-    for i in range(ia):
+    ab = s._buf
+    na = s._n
+    out_b = _alloc_u32(need)
+    i = 0
+    while i < ia:
         out_b[i] = ab[i]
+        i += 1
     o = ia
     while ia < na and ib < nb:
         ka2 = ab[ia]
@@ -523,6 +497,146 @@ def _sparse_union_merge(
         out_b[o] = bb[ib]
         out_b[o + 1] = bb[ib + 1]
         o += 2
+        ib += 2
+    s._buf = out_b
+    s._n = o
+
+
+def _sparse_union_merge(
+        s: SparseBitIntSet,
+        ab: array.array[int],
+        na: int,
+        bb: array.array[int],
+        nb: int,
+        ia: int,
+        ib: int,
+) -> None:
+    rem = nb - ib
+    shift = rem
+    if na + rem > len(ab):
+        # Count exact missing keys in `bb[ib:nb]` so overlapping unions stay in-place without false buffer growth.
+        ja = ia
+        jb = ib
+        new_k = 0
+        while ja < na and jb < nb:
+            ka_c = ab[ja]
+            kb_c = bb[jb]
+            if ka_c == kb_c:
+                ja += 2
+                jb += 2
+            elif ka_c < kb_c:
+                ja += 2
+            else:
+                new_k += 2
+                jb += 2
+        new_k += nb - jb
+        if na + new_k > len(ab):
+            _sparse_union_grow(s, bb, nb, ia, ib, na + new_k)
+            return
+        shift = new_k
+    # Shift `ab[ia:na]` right by `shift` so forward merge into `ab[ia:]` satisfies `o <= ra` at every step.
+    idx = na - 1
+    while idx >= ia:
+        ab[idx + shift] = ab[idx]
+        idx -= 1
+    ra = ia + shift
+    end_a = na + shift
+    o = ia
+    while ra < end_a and ib < nb:
+        ka2 = ab[ra]
+        kb2 = bb[ib]
+        if ka2 == kb2:
+            ab[o] = ka2
+            ab[o + 1] = (ab[ra + 1] & _U32_MASK) | (bb[ib + 1] & _U32_MASK)
+            ra += 2
+            ib += 2
+        elif ka2 < kb2:
+            ab[o] = ka2
+            ab[o + 1] = ab[ra + 1]
+            ra += 2
+        else:
+            ab[o] = kb2
+            ab[o + 1] = bb[ib + 1]
+            ib += 2
+        o += 2
+    if o != ra:
+        while ra < end_a:
+            ab[o] = ab[ra]
+            ab[o + 1] = ab[ra + 1]
+            o += 2
+            ra += 2
+    else:
+        o = end_a
+    while ib < nb:
+        ab[o] = bb[ib]
+        ab[o + 1] = bb[ib + 1]
+        o += 2
+        ib += 2
+    s._n = o
+
+
+def _sparse_ior_sub_grow(
+        s: SparseBitIntSet,
+        add_src: SparseBitIntSet,
+        sub_src: SparseBitIntSet,
+        ia: int,
+        ib: int,
+        ic: int,
+        need: int,
+) -> None:
+    ab = s._buf
+    na = s._n
+    bb = add_src._buf
+    nb = add_src._n
+    cb = sub_src._buf
+    nc = sub_src._n
+    out_b = _alloc_u32(need)
+    i = 0
+    while i < ia:
+        out_b[i] = ab[i]
+        i += 1
+    o = ia
+    while ia < na and ib < nb:
+        kb2 = bb[ib]
+        vb2 = bb[ib + 1] & _U32_MASK
+        while ic < nc and cb[ic] < kb2:
+            ic += 2
+        if ic < nc and cb[ic] == kb2:
+            vb2 &= _U32_MASK ^ (cb[ic + 1] & _U32_MASK)
+        if vb2 == 0:
+            ib += 2
+            continue
+        ka2 = ab[ia]
+        if ka2 == kb2:
+            out_b[o] = ka2
+            out_b[o + 1] = (ab[ia + 1] & _U32_MASK) | vb2
+            ia += 2
+            ib += 2
+        elif ka2 < kb2:
+            out_b[o] = ka2
+            out_b[o + 1] = ab[ia + 1]
+            ia += 2
+        else:
+            out_b[o] = kb2
+            out_b[o + 1] = vb2
+            ib += 2
+        o += 2
+    while ia < na:
+        out_b[o] = ab[ia]
+        out_b[o + 1] = ab[ia + 1]
+        o += 2
+        ia += 2
+    while ib < nb:
+        kb3 = bb[ib]
+        vb3 = bb[ib + 1] & _U32_MASK
+        while ic < nc and cb[ic] < kb3:
+            ic += 2
+        if ic < nc and cb[ic] == kb3:
+            vb3 &= _U32_MASK ^ (cb[ic + 1] & _U32_MASK)
+        if vb3 != 0:
+            out_b[o] = kb3
+            out_b[o + 1] = vb3
+            o += 2
         ib += 2
     s._buf = out_b
     s._n = o
@@ -598,8 +712,10 @@ class SparseBitIntSet:
         if len(db) < ns:
             db = _alloc_u32(ns)
             self._buf = db
-        for i in range(ns):
+        i = 0
+        while i < ns:
             db[i] = sb[i]
+            i += 1
         self._n = ns
 
     def add(self, x: int) -> None:
@@ -654,8 +770,10 @@ class SparseBitIntSet:
             buf[pos + 1] = nv
             return
         last = n - 2
-        for i in range(pos, last):
+        i = pos
+        while i < last:
             buf[i] = buf[i + 2]
+            i += 1
         self._n = last
 
     def remove(self, x: int) -> None:
@@ -717,8 +835,10 @@ class SparseBitIntSet:
             if len(ab) < nb:
                 ab = _alloc_u32(nb)
                 self._buf = ab
-            for i in range(nb):
+            i = 0
+            while i < nb:
                 ab[i] = bb[i]
+                i += 1
             self._n = nb
             return
         ia = 0
@@ -774,8 +894,10 @@ class SparseBitIntSet:
             if len(ab) < nb:
                 ab = _alloc_u32(nb)
                 self._buf = ab
-            for i in range(nb):
+            i = 0
+            while i < nb:
                 ab[i] = bb[i]
+                i += 1
             self._n = nb
             return True
         ia = 0
@@ -926,87 +1048,57 @@ class SparseBitIntSet:
 
     def _ior_sub_merge(
             self,
-            ab: array.array[int],
-            na: int,
-            bb: array.array[int],
-            nb: int,
-            cb: array.array[int],
-            nc: int,
+            add_src: SparseBitIntSet,
+            sub_src: SparseBitIntSet,
             ia: int,
             ib: int,
             ic: int,
-            kb: int,
-            vb: int,
     ) -> None:
+        ab = self._buf
+        na = self._n
+        bb = add_src._buf
+        nb = add_src._n
+        cb = sub_src._buf
+        nc = sub_src._n
         rem = nb - ib
-        if ab is not cb and na + rem <= len(ab):
-            # Shift `ab[ia:na]` right by `rem` so forward merge into `ab[ia:]` satisfies `o <= ra` at every step.
-            idx = na - 1
-            while idx >= ia:
-                ab[idx + rem] = ab[idx]
-                idx -= 1
-            ra = ia + rem
-            end_a = na + rem
-            ab[ia] = kb
-            ab[ia + 1] = vb
-            o = ia + 2
-            ib += 2
-            while ra < end_a and ib < nb:
-                kb2 = bb[ib]
-                vb2 = bb[ib + 1] & _U32_MASK
-                while ic < nc and cb[ic] < kb2:
-                    ic += 2
-                if ic < nc and cb[ic] == kb2:
-                    vb2 &= _U32_MASK ^ (cb[ic + 1] & _U32_MASK)
-                if vb2 == 0:
-                    ib += 2
-                    continue
-                ka2 = ab[ra]
-                if ka2 == kb2:
-                    ab[o] = ka2
-                    ab[o + 1] = (ab[ra + 1] & _U32_MASK) | vb2
-                    ra += 2
-                    ib += 2
-                elif ka2 < kb2:
-                    ab[o] = ka2
-                    ab[o + 1] = ab[ra + 1]
-                    ra += 2
-                else:
-                    ab[o] = kb2
-                    ab[o + 1] = vb2
-                    ib += 2
-                o += 2
-            if o != ra:
-                while ra < end_a:
-                    ab[o] = ab[ra]
-                    ab[o + 1] = ab[ra + 1]
-                    o += 2
-                    ra += 2
-            else:
-                o = end_a
-            while ib < nb:
-                kb3 = bb[ib]
-                vb3 = bb[ib + 1] & _U32_MASK
-                while ic < nc and cb[ic] < kb3:
-                    ic += 2
-                if ic < nc and cb[ic] == kb3:
-                    vb3 &= _U32_MASK ^ (cb[ic + 1] & _U32_MASK)
-                if vb3 != 0:
-                    ab[o] = kb3
-                    ab[o + 1] = vb3
-                    o += 2
-                ib += 2
-            self._n = o
+        if ab is cb:
+            _sparse_ior_sub_grow(self, add_src, sub_src, ia, ib, ic, na + rem)
             return
-
-        out_b = _alloc_u32(na + rem)
-        for i in range(ia):
-            out_b[i] = ab[i]
-        out_b[ia] = kb
-        out_b[ia + 1] = vb
-        o = ia + 2
-        ib += 2
-        while ia < na and ib < nb:
+        shift = rem
+        if na + rem > len(ab):
+            # Count exact surviving missing keys in `(add_src - sub_src)[ib:nb]` to avoid false buffer growth.
+            ja = ia
+            jb = ib
+            jc = ic
+            new_k = 0
+            while jb < nb:
+                kb_c = bb[jb]
+                vb_c = bb[jb + 1] & _U32_MASK
+                while jc < nc and cb[jc] < kb_c:
+                    jc += 2
+                if jc < nc and cb[jc] == kb_c:
+                    vb_c &= _U32_MASK ^ (cb[jc + 1] & _U32_MASK)
+                if vb_c != 0:
+                    while ja < na and ab[ja] < kb_c:
+                        ja += 2
+                    if ja < na and ab[ja] == kb_c:
+                        ja += 2
+                    else:
+                        new_k += 2
+                jb += 2
+            if na + new_k > len(ab):
+                _sparse_ior_sub_grow(self, add_src, sub_src, ia, ib, ic, na + new_k)
+                return
+            shift = new_k
+        # Shift `ab[ia:na]` right by `shift` so forward merge into `ab[ia:]` satisfies `o <= ra` at every step.
+        idx = na - 1
+        while idx >= ia:
+            ab[idx + shift] = ab[idx]
+            idx -= 1
+        ra = ia + shift
+        end_a = na + shift
+        o = ia
+        while ra < end_a and ib < nb:
             kb2 = bb[ib]
             vb2 = bb[ib + 1] & _U32_MASK
             while ic < nc and cb[ic] < kb2:
@@ -1016,26 +1108,29 @@ class SparseBitIntSet:
             if vb2 == 0:
                 ib += 2
                 continue
-            ka2 = ab[ia]
+            ka2 = ab[ra]
             if ka2 == kb2:
-                out_b[o] = ka2
-                out_b[o + 1] = (ab[ia + 1] & _U32_MASK) | vb2
-                ia += 2
+                ab[o] = ka2
+                ab[o + 1] = (ab[ra + 1] & _U32_MASK) | vb2
+                ra += 2
                 ib += 2
             elif ka2 < kb2:
-                out_b[o] = ka2
-                out_b[o + 1] = ab[ia + 1]
-                ia += 2
+                ab[o] = ka2
+                ab[o + 1] = ab[ra + 1]
+                ra += 2
             else:
-                out_b[o] = kb2
-                out_b[o + 1] = vb2
+                ab[o] = kb2
+                ab[o + 1] = vb2
                 ib += 2
             o += 2
-        while ia < na:
-            out_b[o] = ab[ia]
-            out_b[o + 1] = ab[ia + 1]
-            o += 2
-            ia += 2
+        if o != ra:
+            while ra < end_a:
+                ab[o] = ab[ra]
+                ab[o + 1] = ab[ra + 1]
+                o += 2
+                ra += 2
+        else:
+            o = end_a
         while ib < nb:
             kb3 = bb[ib]
             vb3 = bb[ib + 1] & _U32_MASK
@@ -1044,11 +1139,10 @@ class SparseBitIntSet:
             if ic < nc and cb[ic] == kb3:
                 vb3 &= _U32_MASK ^ (cb[ic + 1] & _U32_MASK)
             if vb3 != 0:
-                out_b[o] = kb3
-                out_b[o + 1] = vb3
+                ab[o] = kb3
+                ab[o + 1] = vb3
                 o += 2
             ib += 2
-        self._buf = out_b
         self._n = o
 
     def ior_sub_changed(self, add_src: SparseBitIntSet, sub_src: SparseBitIntSet) -> bool:
@@ -1111,7 +1205,7 @@ class SparseBitIntSet:
         if ia == na:
             rem = nb - ib
             if na + rem > len(ab):
-                _sparse_ior_sub_grow_tail(self, bb, nb, cb, nc, ib, ic, kb, vb)
+                _sparse_ior_sub_grow_tail(self, add_src, sub_src, ib, ic)
                 return True
             ab[na] = kb
             ab[na + 1] = vb
@@ -1131,7 +1225,7 @@ class SparseBitIntSet:
                 ib += 2
             self._n = o
             return True
-        self._ior_sub_merge(ab, na, bb, nb, cb, nc, ia, ib, ic, kb, vb)
+        self._ior_sub_merge(add_src, sub_src, ia, ib, ic)
         return True
 
     def ior_sub(self, add_src: SparseBitIntSet, sub_src: SparseBitIntSet) -> None:
@@ -1216,11 +1310,13 @@ class SparseBitIntSet:
             return
         cnt = 0
         k0 = nw
-        for k in range(2, nw):
+        k = 2
+        while k < nw:
             if (src[base + k] & _U32_MASK) != 0:
                 if cnt == 0:
                     k0 = k
                 cnt += 2
+            k += 1
         if cnt == 0:
             self._n = 0
             return
@@ -1229,12 +1325,14 @@ class SparseBitIntSet:
             db = _alloc_u32(cnt)
             self._buf = db
         o = 0
-        for k in range(k0, nw):
+        k = k0
+        while k < nw:
             w = src[base + k] & _U32_MASK
             if w != 0:
                 db[o] = k
                 db[o + 1] = w
                 o += 2
+            k += 1
         self._n = o
 
     def issubset(self, other: SparseBitIntSet) -> bool:
@@ -1497,19 +1595,23 @@ class SparseBitIntSet:
         (caller guarantees `len(out)` suffices) and return `cnt`. Zero allocations and zero int boxing.
         """
 
+        if len(out) == 0:
+            return 0
         cnt = 0
         ow = other_bitset._words
         no = len(ow)
-        w = self._r0 & ~other_sparse._r0
+        m0 = other_sparse._r0 & _U32_MASK
         if no > 0:
-            w &= ~ow[0]
+            m0 |= ow[0] & _U32_MASK
+        w = (self._r0 & _U32_MASK) & (_U32_MASK ^ m0)
         while w:
             out[cnt] = offset + ((w & -w).bit_length() - 1)
             cnt += 1
             w &= w - 1
-        w = self._r1 & ~other_sparse._r1
+        m1 = other_sparse._r1 & _U32_MASK
         if no > 1:
-            w &= ~ow[1]
+            m1 |= ow[1] & _U32_MASK
+        w = (self._r1 & _U32_MASK) & (_U32_MASK ^ m1)
         if w:
             base = offset + 32
             while w:
@@ -1526,14 +1628,14 @@ class SparseBitIntSet:
         ia = 0
         while ia < na:
             ka = ab[ia]
-            w = ab[ia + 1]
+            w = ab[ia + 1] & _U32_MASK
             while ib < nb and bb[ib] < ka:
                 ib += 2
             if ib < nb and bb[ib] == ka:
-                w &= ~bb[ib + 1]
+                w &= _U32_MASK ^ (bb[ib + 1] & _U32_MASK)
                 ib += 2
             if ka < no:
-                w &= ~ow[ka]
+                w &= _U32_MASK ^ (ow[ka] & _U32_MASK)
             if w != 0:
                 base = offset + (ka << 5)
                 while w:
@@ -1781,6 +1883,47 @@ class SparseBitIntSet:
         out: list[int] = []
         self.extend_list(out, start, offset)
         return out
+
+    def to_array_into(self, out: array.array[int], offset: int = 0) -> int:
+        """
+        Write sorted `[x + offset for x in self]` into `out[0:cnt]` and return `cnt`, or `-1` if `len(out)` is
+        insufficient. Zero allocations and zero int boxing.
+        """
+
+        cap = len(out)
+        cnt = 0
+        w = self._r0 & _U32_MASK
+        while w:
+            if cnt >= cap:
+                return -1
+            out[cnt] = offset + ((w & -w).bit_length() - 1)
+            cnt += 1
+            w &= w - 1
+        w = self._r1 & _U32_MASK
+        if w:
+            base = offset + 32
+            while w:
+                if cnt >= cap:
+                    return -1
+                out[cnt] = base + ((w & -w).bit_length() - 1)
+                cnt += 1
+                w &= w - 1
+        n = self._n
+        if n == 0:
+            return cnt
+        buf = self._buf
+        i = 0
+        while i < n:
+            base = offset + (buf[i] << 5)
+            w = buf[i + 1] & _U32_MASK
+            while w:
+                if cnt >= cap:
+                    return -1
+                out[cnt] = base + ((w & -w).bit_length() - 1)
+                cnt += 1
+                w &= w - 1
+            i += 2
+        return cnt
 
     def __iter__(self) -> ta.Iterator[int]:
         w0 = self._r0 & _U32_MASK

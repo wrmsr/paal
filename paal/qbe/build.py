@@ -56,14 +56,12 @@ from .types import STHR
 from .types import TMP
 from .types import TMP0
 from .types import TYPE
-from .types import Alias
 from .types import Blk
 from .types import BSet
 from .types import Con
 from .types import Dat
 from .types import Field
 from .types import Fn
-from .types import Hint
 from .types import Ins
 from .types import Lnk
 from .types import Phi
@@ -254,9 +252,9 @@ class Builder:
             self.err(f'invalid temporary name {name!r}')
         tmps = self._curf.tmp
         a = self._curf.arena
-        # (new_tmp with no prefix, and the name: name, def_, use, ndef, nuse, bid, cost, slot, cls, hint, phi, alias)
+        # (new_tmp with no prefix, and the name: name, def_, use_off, use_cap, ndef, nuse, bid, cost, slot, cls)
         tmps.append(a.alloc(
-            Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX, a.alloc(Hint), 0, a.alloc(Alias),
+            Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX,
         ))
         self._tmph[name] = r = TMP(len(tmps) - 1)
         return r
@@ -449,7 +447,10 @@ class Builder:
         self._append_blk(b)
         self._curb = b
         if self._pending_comments:
-            b.comments += self._pending_comments
+            if b.comments is None:
+                b.comments = list(self._pending_comments)
+            else:
+                b.comments += self._pending_comments
             self._pending_comments.clear()
 
         self._plink = None
@@ -610,7 +611,10 @@ class Builder:
             return
 
         if self._curb is not None:
-            self._curb.comments.append(rec.text)
+            if self._curb.comments is None:
+                self._curb.comments = [rec.text]
+            else:
+                self._curb.comments.append(rec.text)
         else:
             self._pending_comments.append(rec.text)
 
@@ -1052,9 +1056,14 @@ class Builder:
 
     def feed_all(self, records: ta.Iterable[il.Record]) -> None:
         ctx = self._ctx
-        reader = self._readers.get
+        readers = self._readers
+        ins_cls = il.Ins
         for rec in records:
-            if (read := reader(type(rec))) is not None:
+            rt = type(rec)
+            if rt is ins_cls:
+                ctx.lnum = rec.loc
+                self._ins(ta.cast(il.Ins, rec))
+            elif (read := readers.get(rt)) is not None:
                 ctx.lnum = rec.loc
                 read(self, rec)
             else:

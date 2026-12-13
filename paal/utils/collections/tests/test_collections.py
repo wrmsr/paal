@@ -471,3 +471,50 @@ def test_sparse_bitset_inplace_merge_and_capacity_boundaries() -> None:
     add_self = SparseBitIntSet([5 * 32 + 3, 10 * 32 + 1, 15 * 32 + 4, 20 * 32 + 2, 25 * 32 + 5])
     assert a_self.ior_sub_changed(add_self, a_self) is True
     assert a_self.to_list() == sorted([5 * 32 + 3, 10 * 32 + 1, 15 * 32 + 4, 20 * 32 + 2, 25 * 32 + 5])
+
+    # 4. Exact-shift overlapping merge: `na + rem > len(ab)` yet `na + new_k <= len(ab)` MUST stay in-place!
+    import array as _arr  # noqa: PLC0415
+
+    ov = SparseBitIntSet([2 * 32 + 1] + [k * 32 + 1 for k in range(4, 9)])  # 6 chunks = 12 u32s -> cap 16
+    assert len(ov._buf) == 16  # noqa: SLF001
+    ov_id = id(ov._buf)  # noqa: SLF001
+    # Interior missing key `3` forces `_sparse_union_merge` (`ia=2 < na=12`, `rem=12`, `na+rem=24 > 16`, `na+new_k=14`).
+    ov_other = SparseBitIntSet([3 * 32 + 3] + [k * 32 + 2 for k in range(4, 9)])
+    assert ov.union_update_changed(ov_other) is True
+    assert id(ov._buf) == ov_id  # noqa: SLF001  (exact-shift avoided false growth!)
+    assert ov.to_list() == sorted(
+        [2 * 32 + 1, 3 * 32 + 3] + [k * 32 + 1 for k in range(4, 9)] + [k * 32 + 2 for k in range(4, 9)],
+    )
+
+    # Same interior overlapping exact-shift in `_ior_sub_merge`:
+    ov2 = SparseBitIntSet([2 * 32 + 1] + [k * 32 + 1 for k in range(4, 9)])
+    assert len(ov2._buf) == 16  # noqa: SLF001
+    ov2_id = id(ov2._buf)  # noqa: SLF001
+    ov2_add = SparseBitIntSet(
+        [3 * 32 + 3] + [k * 32 + 2 for k in range(4, 9)] + [10 * 32 + 4, 11 * 32 + 5],
+    )
+    ov2_sub = SparseBitIntSet([10 * 32 + 4, 11 * 32 + 5])
+    assert ov2.ior_sub_changed(ov2_add, ov2_sub) is True
+    assert id(ov2._buf) == ov2_id  # noqa: SLF001
+    assert ov2.to_list() == ov.to_list()
+
+    # 5. Geometric growth across 8..1024 + `to_array_into` (exact + overflow `-1`) + `discard` shift loop.
+    big = SparseBitIntSet()
+    want_big: set[int] = set()
+    for k in range(2, 300):
+        v = k * 32 + (k % 31)
+        big.add(v)
+        want_big.add(v)
+    assert big.to_list() == sorted(want_big)
+    small_out = _arr.array('i', [0] * 10)
+    assert big.to_array_into(small_out, 64) == -1
+    full_out = _arr.array('i', [0] * 400)
+    cnt = big.to_array_into(full_out, 64)
+    assert cnt == len(want_big)
+    assert list(full_out[:cnt]) == [x + 64 for x in sorted(want_big)]
+    # Discard middle chunks exercising `while i < last` shift.
+    for k in range(10, 290, 3):
+        v = k * 32 + (k % 31)
+        big.discard(v)
+        want_big.discard(v)
+    assert big.to_list() == sorted(want_big)

@@ -534,3 +534,68 @@ def test_tsan_concurrent_array_locks_and_inline_ops() -> None:
 
         _run_threads(4, worker)
         assert len(_pin_long) == 2
+
+
+def test_tsan_concurrent_frameless_list_clear_and_sparse_bitset() -> None:
+    """Layer 6 TSan stress: concurrent frameless `list.clear()` (`ll_list_clear_nofin`) + `SparseBitIntSet` ops."""
+
+    from ..utils.collections.bitset import SparseBitIntSet  # noqa: PLC0415
+
+    def clear_only(lst: list[object]) -> int:
+        n = len(lst)
+        lst.clear()
+        return n
+
+    def refill(lst: list[object], a: object, b: object, n: int) -> int:
+        i = 0
+        while i < n:
+            lst.append(a if (i & 1) == 0 else b)
+            i += 1
+        return len(lst)
+
+    def sparse_step(dst: SparseBitIntSet, src: SparseBitIntSet, sub: SparseBitIntSet, x: int) -> int:
+        dst.add(x)
+        dst.union_update_changed(src)
+        dst.ior_sub_changed(src, sub)
+        dst.discard(x)
+        return len(dst)
+
+    shared_lst: list[object] = [1, 2, 3, 4]
+    shared_src = SparseBitIntSet([1, 40, 130, 300, 700])
+    shared_sub = SparseBitIntSet([40, 300])
+    ext_a, ext_b = object(), object()
+    iters = 80 if _TSAN else 250
+
+    with jit_session(threshold=10, engine='hir', direct_entries=True):
+        _warm_stubs()
+        for i in range(15):
+            tmp_l: list[object] = [1, 2]
+            clear_only(tmp_l)
+            refill(tmp_l, ext_a, ext_b, 4)
+            sparse_step(SparseBitIntSet([2, 131]), shared_src, shared_sub, 200 + i)
+        _drive_tier2(clear_only, lambda _: clear_only([1, 2, ext_a]))
+        _drive_tier2(
+            sparse_step,
+            lambda i: sparse_step(SparseBitIntSet([2, 131, 500]), shared_src, shared_sub, 200 + (i % 50)),
+        )
+        assert _rt.state_frameless_status(_rt.code_state_addr(clear_only.__code__)) == 1
+
+        def worker(tid: int) -> None:
+            local_lst: list[object] = [1, 2, 3]
+            local_s = SparseBitIntSet([1, 130, 500])
+            _pin = (local_lst,)
+            for i in range(iters):
+                # Local unique/multi-ref `ll_list_clear_nofin` fast path:
+                clear_only(local_lst)
+                assert refill(local_lst, ext_a, ext_b, (i % 6) + 1) == (i % 6) + 1
+                # Shared cross-thread list exercises `GC_BITS_SHARED` / `ob_tid != tid` bailout -> `PyList_Clear`:
+                if tid == 0:
+                    clear_only(shared_lst)
+                    refill(shared_lst, i, i + 1, 4)
+                else:
+                    _ = len(shared_lst)
+                # Thread-local `SparseBitIntSet` reading shared read-only `shared_src`/`shared_sub`:
+                assert sparse_step(local_s, shared_src, shared_sub, 100 + ((i + tid) % 200)) >= 1
+            assert len(_pin) == 1
+
+        _run_threads(4, worker)

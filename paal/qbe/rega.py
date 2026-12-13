@@ -130,11 +130,13 @@ class _Rega:
     _mem: list[Mem]
     _pm: list[_Pm]
     _pm_status: array.array
+    _pm_cyc: array.array
     _m0_ts: array.array
     _m0_rs: array.array
     _ra_k: array.array
     _ra_v: array.array
     _prio_keys: array.array
+    _rl_buf: array.array
     _snap_ts: array.array
     _snap_rs: array.array
     _rsave_mask: int = dc.field(default=0) | dc.unboxed_as(False)
@@ -143,6 +145,7 @@ class _Rega:
     _regu_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
     _regu_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
     _npm: int = dc.field(default=0) | dc.unboxed_as('i32')
+    _pm_k: int = dc.field(default=0) | dc.unboxed_as('i32')
     _snap_pos: int = dc.field(default=0) | dc.unboxed_as('i32')
     _loop: int = dc.field(default=0) | dc.unboxed_as('i32')
     _stmov: int = dc.field(default=0) | dc.unboxed_as('i32')
@@ -176,11 +179,13 @@ class _Rega:
             _mem=[],
             _pm=[_Pm() for _ in range(_NPM)],
             _pm_status=array.array('i', [0]) * _NPM,
+            _pm_cyc=array.array('i', bytes(_NPM * 4)),
             _m0_ts=array.array('i', bytes(_NPM * 4)),
             _m0_rs=array.array('i', bytes(_NPM * 4)),
             _ra_k=array.array('i', [0, 0, 0, 0]),
             _ra_v=array.array('i', [0, 0, 0, 0]),
             _prio_keys=array.array('q', [0]) * 64,
+            _rl_buf=array.array('i', bytes(64 * 4)),
             _snap_ts=array.array('i'),
             _snap_rs=array.array('i'),
             _rsave_mask=rsave_mask & ~t_.rglob,
@@ -202,14 +207,14 @@ class _Rega:
         tmp = self._tmp
         tm = tmp[t]
         if tm.phi:
-            return tmp[phicls(t, tmp)].hint.r
-        return tm.hint.r
+            return tmp[phicls(t, tmp)].hint_r
+        return tm.hint_r
 
     def _sethint(self, t: int, r: int) -> None:
         p = self._tmp[phicls(t, self._tmp)]
-        if p.hint.r == -1 or p.hint.w > self._loop:
-            p.hint.r = r
-            p.hint.w = self._loop
+        if p.hint_r == -1 or p.hint_w > self._loop:
+            p.hint_r = r
+            p.hint_w = self._loop
             self._tmp[t].visit = -1
 
     def _save(self, cur: _RMap) -> _SavedMap:
@@ -294,9 +299,9 @@ class _Rega:
         # across a call is moved off it before the call and back after, every time (docs/69: a quarter of the
         # instructions rote's code executed were register-to-register moves). So a register that is never taken
         # from under it is preferred to the hint; the hint decides among the rest.
-        hint_p = tmp[phicls(t, tmp)].hint
-        alo = hint_p.m_lo
-        ahi = hint_p.m_hi
+        hint_p = tmp[phicls(t, tmp)]
+        alo = hint_p.hint_m_lo
+        ahi = hint_p.hint_m_hi
         if r == -1 or ((((rlo | alo) >> r) & 1) if r < 32 else (((rhi | ahi) >> (r - 32)) & 1)):
             if kbase(tmp[t].cls) == 0:
                 clo = self._gpr_lo
@@ -388,7 +393,56 @@ class _Rega:
         pm.cls = k
         self._npm = n + 1
 
-    def _pmrec(self, status: array.array, i: int, k: list[int], live_regs: int) -> int:
+    def _pmrec_break_cycle(self, status: array.array, i: int, j: int, live_regs: int) -> int:
+        # On 3-address RISC targets (arm64/rv64), O.swap expands to 3 movs via ip0, so a k-cycle (k >= 3)
+        # broken with a free scratch register takes k+1 movs instead of 3*(k-1). Only pick a register that is
+        # already used in the function or caller-saved so prologue/epilogue saves never grow.
+        pm = self._pm
+        npm = self._npm
+        pmi = pm[i]
+        cyc = self._pm_cyc
+        cyc[0] = j
+        ncyc = 1
+        u = j
+        while u != i:
+            nxt = 0
+            while nxt < npm:
+                if req(pm[nxt].dst, pm[u].src):
+                    u = nxt
+                    break
+                nxt += 1
+            cyc[ncyc] = u
+            ncyc += 1
+
+        if ncyc < 3:
+            return 0
+
+        bank = self._gpr_mask if kbase(self._pm_k) == 0 else self._fpr_mask
+        regu = self._regu_lo | (self._regu_hi << 32)
+        avail = (regu | self._rsave_mask) & bank & ~live_regs
+        if not avail:
+            return 0
+
+        t_reg = (avail & -avail).bit_length() - 1
+        if t_reg < 32:
+            self._regu_lo = (self._regu_lo & _U32_MASK) | (1 << t_reg)
+        else:
+            self._regu_hi = (self._regu_hi & _U32_MASK) | (1 << (t_reg - 32))
+        c_last = pmi.cls
+        emit(self._ctx, O.copy, c_last, pmi.dst, TMP(t_reg), R)
+        ci = ncyc - 2
+        while ci >= 0:
+            cu = cyc[ci]
+            emit(self._ctx, O.copy, pm[cu].cls, pm[cu].dst, pm[cu].src, R)
+            ci -= 1
+        emit(self._ctx, O.copy, c_last, TMP(t_reg), pm[j].dst, R)
+        ci = 0
+        while ci < ncyc:
+            status[cyc[ci]] = _MOVED
+            ci += 1
+        return -(j + 2)
+
+    def _pmrec(self, status: array.array, i: int, live_regs: int) -> int:
         # note, this routine might emit too many large instructions
         pm = self._pm
         npm = self._npm
@@ -397,55 +451,28 @@ class _Rega:
             status[i] = _MOVED
             return -1
 
-        check(kbase(pmi.cls) == kbase(k[0]))
-        k[0] |= pmi.cls  # (Kw|Kl) == Kl and (Ks|Kd) == Kd
-        for j in range(npm):  # noqa: B007
+        pm_k = self._pm_k
+        check(kbase(pmi.cls) == kbase(pm_k))
+        self._pm_k = pm_k | pmi.cls  # (Kw|Kl) == Kl and (Ks|Kd) == Kd
+        j = 0
+        while j < npm:
             if req(pm[j].dst, pmi.src):
                 break
-        else:
-            j = npm
+            j += 1
 
         s = _MOVED if j == npm else status[j]
         if s == _MOVING:
-            # On 3-address RISC targets (arm64/rv64), O.swap expands to 3 movs via ip0, so a k-cycle (k >= 3)
-            # broken with a free scratch register takes k+1 movs instead of 3*(k-1). Only pick a register that is
-            # already used in the function or caller-saved so prologue/epilogue saves never grow.
             if not self._two_addr:
-                cyc = [j]
-                u = j
-                while u != i:
-                    for nxt in range(npm):
-                        if req(pm[nxt].dst, pm[u].src):
-                            u = nxt
-                            break
-
-                    cyc.append(u)
-
-                if len(cyc) >= 3:
-                    bank = self._gpr_mask if kbase(k[0]) == 0 else self._fpr_mask
-                    regu = self._regu_lo | (self._regu_hi << 32)
-                    avail = (regu | self._rsave_mask) & bank & ~live_regs
-                    if avail:
-                        t_reg = (avail & -avail).bit_length() - 1
-                        if t_reg < 32:
-                            self._regu_lo = (self._regu_lo & _U32_MASK) | (1 << t_reg)
-                        else:
-                            self._regu_hi = (self._regu_hi & _U32_MASK) | (1 << (t_reg - 32))
-                        c_last = pmi.cls
-                        emit(self._ctx, O.copy, c_last, pmi.dst, TMP(t_reg), R)
-                        for u in reversed(cyc[:-1]):
-                            emit(self._ctx, O.copy, pm[u].cls, pm[u].dst, pm[u].src, R)
-                        emit(self._ctx, O.copy, c_last, TMP(t_reg), pm[j].dst, R)
-                        for u in cyc:
-                            status[u] = _MOVED
-                        return -(j + 2)
+                bc = self._pmrec_break_cycle(status, i, j, live_regs)
+                if bc != 0:
+                    return bc
 
             c = j  # start of cycle
-            emit(self._ctx, O.swap, k[0], R, pmi.src, pmi.dst)
+            emit(self._ctx, O.swap, self._pm_k, R, pmi.src, pmi.dst)
 
         elif s == _TO_MOVE:
             status[i] = _MOVING
-            c = self._pmrec(status, j, k, live_regs)
+            c = self._pmrec(status, j, live_regs)
             if c <= -2:
                 # Cycle already emitted via a scratch register; unwind silently until its entry node.
                 return -1 if c == -(i + 2) else c
@@ -454,7 +481,7 @@ class _Rega:
                 c = -1  # end of cycle
 
             elif c != -1:
-                emit(self._ctx, O.swap, k[0], R, pmi.src, pmi.dst)
+                emit(self._ctx, O.swap, self._pm_k, R, pmi.src, pmi.dst)
 
             else:
                 emit(self._ctx, O.copy, pmi.cls, pmi.dst, pmi.src, R)
@@ -486,7 +513,8 @@ class _Rega:
 
         for i in range(npm):
             if status[i] == _TO_MOVE:
-                self._pmrec(status, i, [pm_arr[i].cls], used)
+                self._pm_k = pm_arr[i].cls
+                self._pmrec(status, i, used)
 
     def _move(self, r: int, to: Ref, m: _RMap) -> None:
         to_r = ref_type(to) == RTMP and ref_val(to) == 0  # req(to, R)
@@ -662,9 +690,10 @@ class _Rega:
 
         self._loop = 2**31 - 1
         for t in range(fn.ntmp):
-            self._tmp[t].hint.r = t if t < TMP0 else -1
-            self._tmp[t].hint.w = self._loop
-            self._tmp[t].visit = -1
+            tm_init = self._tmp[t]
+            tm_init.hint_r = t if t < TMP0 else -1
+            tm_init.hint_w = self._loop
+            tm_init.visit = -1
 
         blk: list[Blk] = []
         is_cold = bytearray(nblk)
@@ -674,7 +703,10 @@ class _Rega:
             if b_cur.name.endswith('.cold'):
                 is_cold[b_cur.id] = 1
             b_cur = b_cur.link
-        blk.sort(key=lambda b_: (is_cold[b_.id], -b_.loop, -b_.id))
+        if nblk < 0x1000000:
+            blk.sort(key=lambda b_: (is_cold[b_.id] << 55) | ((0x7FFFFFFF - b_.loop) << 24) | (0xFFFFFF - b_.id))
+        else:
+            blk.sort(key=lambda b_: (is_cold[b_.id], -b_.loop, -b_.id))
 
         done = [False] * nblk
         b0 = nn(fn.start)
@@ -722,15 +754,18 @@ class _Rega:
             cur.wmask_lo = 0
             cur.wmask_hi = 0
 
-            rl = b.out.tmps()
-            n_rl = len(rl)
+            rl = self._rl_buf
+            n_rl = b.out.s.to_array_into(rl, TMP0)
+            if n_rl < 0:
+                rl = self._rl_buf = array.array('i', bytes((len(b.out.s) + 16) * 4))
+                n_rl = b.out.s.to_array_into(rl, TMP0)
             if n_rl > 1:
                 if n_rl > len(pkeys):
                     pkeys = self._prio_keys = array.array('q', [0]) * (n_rl + 16)
                 for ii in range(n_rl):
                     t_i = rl[ii]
                     tm_i = tmp[t_i]
-                    h_i = tmp[phicls(t_i, tmp)].hint.r if tm_i.phi else tm_i.hint.r
+                    h_i = tmp[phicls(t_i, tmp)].hint_r if tm_i.phi else tm_i.hint_r
                     pkeys[ii] = (
                         ((0 if tm_i.visit != -1 else 1) << 33)
                         | ((0 if h_i != -1 else 1) << 32)
@@ -814,10 +849,10 @@ class _Rega:
                         p_phi = p_phi.link
 
             self._seed(b, cur, beg, done, is_cold)
-            for t in rl:
-                self._ralloctry(cur, t, True)
-            for t in rl:
-                self._ralloctry(cur, t, False)
+            for ii in range(n_rl):
+                self._ralloctry(cur, rl[ii], True)
+            for ii in range(n_rl):
+                self._ralloctry(cur, rl[ii], False)
             end[n] = self._save(cur)
             self._doblk(b, cur)
             b.in_.r = cur.rmask_lo | (cur.rmask_hi << 32)
@@ -1103,8 +1138,11 @@ class _Rega:
                                         and self._hint(v0) == -1
                                         and kbase(self._tmp[v0].cls) == kbase(i.cls)
                                 ):
-                                    h0 = self._tmp[phicls(v0, self._tmp)].hint
-                                    if not (((h0.m_lo >> rf) & 1) if rf < 32 else ((h0.m_hi >> (rf - 32)) & 1)):
+                                    h0 = self._tmp[phicls(v0, self._tmp)]
+                                    if not (
+                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32
+                                            else ((h0.hint_m_hi >> (rf - 32)) & 1)
+                                    ):
                                         self._tmp[v0].visit = rf
 
                             elif self._two_addr and _TWO_ADDR[op]:
@@ -1116,8 +1154,11 @@ class _Rega:
                                         and self._hint(v0) == -1
                                         and kbase(self._tmp[v0].cls) == kbase(i.cls)
                                 ):
-                                    h0 = self._tmp[phicls(v0, self._tmp)].hint
-                                    if not (((h0.m_lo >> rf) & 1) if rf < 32 else ((h0.m_hi >> (rf - 32)) & 1)):
+                                    h0 = self._tmp[phicls(v0, self._tmp)]
+                                    if not (
+                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32
+                                            else ((h0.hint_m_hi >> (rf - 32)) & 1)
+                                    ):
                                         self._tmp[v0].visit = rf
 
                                 elif (
@@ -1129,8 +1170,11 @@ class _Rega:
                                         and self._hint(ref_val(a1)) == -1
                                         and kbase(self._tmp[ref_val(a1)].cls) == kbase(i.cls)
                                 ):
-                                    h1 = self._tmp[phicls(ref_val(a1), self._tmp)].hint
-                                    if not (((h1.m_lo >> rf) & 1) if rf < 32 else ((h1.m_hi >> (rf - 32)) & 1)):
+                                    h1 = self._tmp[phicls(ref_val(a1), self._tmp)]
+                                    if not (
+                                            ((h1.hint_m_lo >> rf) & 1) if rf < 32
+                                            else ((h1.hint_m_hi >> (rf - 32)) & 1)
+                                    ):
                                         self._tmp[ref_val(a1)].visit = rf
                 else:
                     check(False)  # check(rtype(i.to) == RTMP), of a result that is not R

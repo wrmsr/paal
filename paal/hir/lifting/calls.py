@@ -433,6 +433,7 @@ _LL_BUILTIN_TYPES: dict[str, type | None] = {
     'list_sort_rev': type(None),
     'list_sort_kr': type(None),
     'list_sort_rk': type(None),
+    'list_clear': type(None),
 }
 
 _PURE_C_LL_HELPERS: dict[tuple[object, int], str] = {
@@ -2850,7 +2851,10 @@ class CallRules:
         if (
                 not many and not lf.observed and lf.inline is None and lf.speculates and lf.direct_entries and
                 then is not None and record is None and builtin is None and target is None and
-                not (isinstance(callee, Const) and has_self_pre is True and nargs == 0 and callee.obj is list.sort) and
+                not (
+                    isinstance(callee, Const) and has_self_pre is True and nargs == 0 and
+                    callee.obj in (list.sort, list.clear)
+                ) and
                 not (
                     isinstance(callee, Const) and has_self_pre is False and
                     _ll_builtin_kind(callee.obj, nargs, st.stack[-nargs].value if nargs >= 1 else None) is not None
@@ -2912,6 +2916,20 @@ class CallRules:
                 CallBuiltin,
                 kind='list_sort',
                 func_addr=id(list.sort),
+                sure=True,
+                type=type(None),
+                **common,
+            )
+
+        elif (
+                not many and isinstance(callee, Const) and not lf.observed and
+                has_self is True and nargs == 0 and callee.obj is list.clear and
+                (recv_cls_clr := self._l.known_type(receiver)) is not None and issubclass(recv_cls_clr, list)
+        ):
+            op = self._l.arena.alloc(
+                CallBuiltin,
+                kind='list_clear',
+                func_addr=id(list.clear),
                 sure=True,
                 type=type(None),
                 **common,

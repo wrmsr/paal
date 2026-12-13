@@ -700,12 +700,24 @@ class Tmp:
     cost: int = dc.field(default=0) | dc.unboxed_as('u32')
     slot: int = dc.field(default=-1) | dc.unboxed_as('i32')
     cls: int = dc.field(default=0) | dc.unboxed_as('i32')
-    hint: Hint = dc.field(default_factory=Hint)
     phi: int = dc.field(default=0) | dc.unboxed_as('i32')
-    alias: Alias = dc.field(default_factory=Alias)
     width: int = dc.field(default=WFULL) | dc.unboxed_as('i32')
     visit: int = dc.field(default=0) | dc.unboxed_as('i32')
     gcmbid: int = dc.field(default=0) | dc.unboxed_as('i32')
+    # Flattened Hint (all-zero defaults mirror C's memset; rega initializes hint_r/hint_w itself)
+    hint_r: int = dc.field(default=0) | dc.unboxed_as('i32')
+    hint_w: int = dc.field(default=0) | dc.unboxed_as('i32')
+    hint_m_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    hint_m_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    # Flattened Alias (`alias_slot == -1` means None; non-negative is an index into `fn.tmp` — zero cycles!)
+    alias_type: int = dc.field(default=ABOT) | dc.unboxed_as('i32')
+    alias_base: int = dc.field(default=0) | dc.unboxed_as('i32')
+    alias_offset: int = dc.field(default=0) | dc.unboxed_as('i64')
+    alias_sym: Sym = SYM_ZERO
+    alias_loc_sz: int = dc.field(default=0) | dc.unboxed_as('i32')
+    alias_loc_m_lo: int = dc.field(default=0) | dc.unboxed_as('u32')
+    alias_loc_m_hi: int = dc.field(default=0) | dc.unboxed_as('u32')
+    alias_slot: int = dc.field(default=-1) | dc.unboxed_as('i32')
 
 
 ##
@@ -784,13 +796,10 @@ class Fn:
     arena: Arena = dc.field(default_factory=Arena, repr=False, compare=False)
 
     def dispose(self, *, close_arena: bool = True) -> None:
-        """Break Blk <-> Phi <-> Alias cycles across the entire function so non-GC IR frees by refcounting."""
+        """Break Blk <-> Phi cycles across the entire function so non-GC IR frees by refcounting."""
 
         self.use_obj.clear()
         self.use_len = 0
-        for t in self.tmp:
-            t.def_ = None
-            t.alias.slot = None
         for b in self.blks:
             p = b.phi
             if p is not None:
@@ -807,7 +816,9 @@ class Fn:
             b.dom = None
             b.dlink = None
             b.pred.clear()
-            b.fron.clear()
+            if b.fron is not None:
+                b.fron.clear()
+                b.fron = None
             arena_clear_list(b.ins)
         for p in self.phis:
             if p.blk:
@@ -916,19 +927,20 @@ class Blk:
     idom: Blk | None = None
     dom: Blk | None = None
     dlink: Blk | None = None
-    fron: list[Blk] = dc.field(default_factory=list)
+    fron: list[Blk] | None = None
     depth: int = dc.field(default=0) | dc.unboxed_as('i32')
 
     pred: list[Blk] = dc.field(default_factory=list)
     in_: BSet = dc.field(default_factory=BSet)
     out: BSet = dc.field(default_factory=BSet)
     gen: BSet = dc.field(default_factory=BSet)
-    nlive: list[int] = dc.field(default_factory=lambda: [0, 0])
+    nlive0: int = dc.field(default=0) | dc.unboxed_as('i32')
+    nlive1: int = dc.field(default=0) | dc.unboxed_as('i32')
     loop: int = dc.field(default=0) | dc.unboxed_as('i32')
     name: str = ''
 
     # the IL comments kept for this block (options['comments']): written after its label, never part of the IR
-    comments: list[str] = dc.field(default_factory=list)
+    comments: list[str] | None = None
 
     @property
     def nins(self) -> int:
@@ -936,7 +948,7 @@ class Blk:
 
     @property
     def nfron(self) -> int:
-        return len(self.fron)
+        return len(self.fron) if self.fron is not None else 0
 
     @property
     def npred(self) -> int:

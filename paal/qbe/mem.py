@@ -201,17 +201,18 @@ def _slot(r: Ref, fn: Fn, sl: list[_Slot]) -> tuple[_Slot, int] | None:
 
     # (alias.getalias of r, without the Alias it fills: only its type, base and offset are read)
     if ref_type(r) == RTMP and ref_val(r) != 0:
-        a = fn.tmp[ref_val(r)].alias
-        ty = a.type
+        tmp = fn.tmp
+        a = tmp[ref_val(r)]
+        ty = a.alias_type
         if ty & 1:  # astack
-            ty = nn(a.slot).type
+            ty = tmp[a.alias_slot].alias_type
         check(ty != ABOT)
         if ty != ALOC:
             return None
-        t = fn.tmp[a.base]
+        t = tmp[a.alias_base]
         if t.visit < 0:
             return None
-        return sl[t.visit], a.offset
+        return sl[t.visit], a.alias_offset
 
     if ref_type(r) != RCON:
         die('unreachable')
@@ -289,16 +290,16 @@ def _coalesce(ctx: Context, fn: Fn, sl: list[_Slot]) -> bool:
         t = fn.tmp[n]
         t.visit = -1
         if (
-                t.alias.type == ALOC and
-                t.alias.slot is t.alias and
+                t.alias_type == ALOC and
+                t.alias_slot == n and
                 t.bid == nn(fn.start).id and
-                t.alias.loc_sz != -1
+                t.alias_loc_sz != -1
         ):
             t.visit = len(sl)
             s = _Slot(
                 t=n,
-                sz=t.alias.loc_sz,
-                m=t.alias.loc_m,
+                sz=t.alias_loc_sz,
+                m=t.alias_loc_m_lo | (t.alias_loc_m_hi << 32),
                 s=None,
             )
             sl.append(s)

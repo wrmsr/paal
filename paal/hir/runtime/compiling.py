@@ -116,12 +116,8 @@ INLINE_REFCOUNTS_LARGE_BLOCKS: int = 300
 def inline_refcounts_for(ir: ta.Any, speculates: bool) -> ta.Any:
     if not speculates:
         return False
-    if (
-            INLINE_REFCOUNTS == 'hot' and
-            len(ir.blocks) > INLINE_REFCOUNTS_LARGE_BLOCKS and
-            any(b.loop for b in ir.blocks)
-    ):
-        return 'loops'
+    if INLINE_REFCOUNTS == 'hot' and len(ir.blocks) > INLINE_REFCOUNTS_LARGE_BLOCKS:
+        return 'loops' if any(b.loop for b in ir.blocks) else False
     return INLINE_REFCOUNTS
 
 
@@ -557,7 +553,7 @@ def generate(
                 tier.speculates and
                 force is None and
                 target is None and
-                len(normal_machine) <= FRAMELESS_MAX_MACHINE_BYTES and
+                len(normal_machine) <= 4 * FRAMELESS_MAX_MACHINE_BYTES and
                 (made.recording is None or not made.recording.only)
         ):
             ub_wait_states = unboxed_waiting_states(graph, code)
@@ -986,6 +982,7 @@ def compile_code(
     deferred_tuples = gen.deferred_tuples
     fl_wait_states = gen.fl_wait_states
     ub_wait_states = gen.ub_wait_states
+    ub_wait_all = bool(ub_wait_states) and len(gen.machine) > FRAMELESS_MAX_MACHINE_BYTES
     pins: tuple[ta.Any, ...] = tuple(gen.graph.pins) if gen.graph.pins else ()
     if deferred_tuples and not is_scratch_thread():
         pins_list = list(pins)
@@ -1079,6 +1076,8 @@ def compile_code(
     md['unboxed_keepalive'] = ub_keep
     if ub_wait_states:
         md['ub_wait_states'] = ub_wait_states
+        if ub_wait_all:
+            md['ub_wait_all'] = True
     if metadata:
         md.update(metadata)
     return CompiledCode(mem, md)

@@ -468,15 +468,16 @@ def _phiins(ctx: Context, fn: Fn) -> None:
             tm.visit = t
             b = stk.pop()
             u.discard(b.id)
-            for fb in b.fron:
-                fb.visit += 1
-                if fb.visit == 1:
-                    counted.append(fb)
-                    if fb.in_.has(t):
-                        fb.phi = new_phi(fn, cls=k, to=TMP(t), link=fb.phi)
-                        if fb.id not in defs and fb.id not in u:
-                            u.add(fb.id)
-                            stk.append(fb)
+            if b.fron is not None:
+                for fb in b.fron:
+                    fb.visit += 1
+                    if fb.visit == 1:
+                        counted.append(fb)
+                        if fb.in_.has(t):
+                            fb.phi = new_phi(fn, cls=k, to=TMP(t), link=fb.phi)
+                            if fb.id not in defs and fb.id not in u:
+                                u.add(fb.id)
+                                stk.append(fb)
 
 
 @dc.dataclass(slots=True)

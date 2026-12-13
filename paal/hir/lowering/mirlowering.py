@@ -3915,8 +3915,9 @@ class Lowerer(Emitter):
             if self._fl is not None
             else self._graph.reachable()
         )
-        self._is_small = len(order) <= 24
-        self._is_compact = len(order) <= 220
+        total_ops = sum(len(blk.ops) for blk in order)
+        self._is_small = len(order) <= 24 and total_ops <= 250
+        self._is_compact = len(order) <= 220 and total_ops <= 900
         b.block('start')
         if self._header is not None:
             b.comment(self._header)

@@ -228,13 +228,36 @@ class _Gcm:
                 b = rpo[ubid]
                 ut = tag >> USE_TY_SHIFT
                 if ut == UINS:
-                    uselatebid = self._lateins(fn, b, ta.cast(Ins, nn(use_obj[uidx])), r)
+                    ins = ta.cast(Ins, nn(use_obj[uidx]))
+                    if not 0 <= ins.iid < len(b.ins):
+                        check(False)
+                    if ins.arg0 != r and ins.arg1 != r:
+                        check(False)
+                    ins_lb = self._schedlate(fn, ins.to)
+                    pin = PIN[ins.op]
+                    if pin == 1 or (pin == 2 and ins.cls >> 1 == 0):
+                        uselatebid = NOBID if (ins_lb == NOBID and _canelim(ins)) else b.id
+                    else:
+                        uselatebid = ins_lb
 
                 elif ut == UPHI:
-                    uselatebid = self._latephi(fn, ta.cast(Phi, nn(use_obj[uidx])), r)
+                    p = ta.cast(Phi, nn(use_obj[uidx]))
+                    if not p.narg:
+                        uselatebid = NOBID
+                    else:
+                        phi_lb = NOBID
+                        for n in range(p.narg):
+                            if req(p.arg[n], r):
+                                phi_lb = self._lcabid(fn, phi_lb, p.blk[n].id)
+                        check(phi_lb != NOBID)
+                        uselatebid = phi_lb
 
                 elif ut == UJMP:
-                    uselatebid = self._latejmp(b, r)
+                    if req(b.jmp.arg, R):
+                        uselatebid = NOBID
+                    else:
+                        check(req(b.jmp.arg, r))
+                        uselatebid = b.id
 
                 else:
                     uselatebid = die('unreachable')
@@ -254,42 +277,6 @@ class _Gcm:
 
         # now, gcmbid is the best bid
         return t.gcmbid
-
-    def _lateins(self, fn: Fn, b: Blk, i: Ins, r: Ref) -> int:
-        """Returns lca bid of uses or NOBID if the definition can be eliminated."""
-
-        if not 0 <= i.iid < len(b.ins):
-            check(False)
-        r0, r1 = i.arg0, i.arg1
-        if r0 != r and r1 != r:
-            check(False)
-
-        latebid = self._schedlate(fn, i.to)
-        pin = PIN[i.op]
-        if pin == 1 or (pin == 2 and i.cls >> 1 == 0):
-            if latebid == NOBID and _canelim(i):
-                return NOBID
-            return b.id
-
-        return latebid
-
-    def _latephi(self, fn: Fn, p: Phi, r: Ref) -> int:
-        if not p.narg:
-            return NOBID  # marked as unused
-
-        latebid = NOBID
-        for n in range(p.narg):
-            if req(p.arg[n], r):
-                latebid = self._lcabid(fn, latebid, p.blk[n].id)
-
-        check(latebid != NOBID)
-        return latebid
-
-    def _latejmp(self, b: Blk, r: Ref) -> int:
-        if req(b.jmp.arg, R):
-            return NOBID
-        check(req(b.jmp.arg, r))
-        return b.id
 
     def _lateblk(self, fn: Fn, bid: int) -> bool:
         b = fn.rpo[bid]

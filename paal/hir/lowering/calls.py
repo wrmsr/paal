@@ -1660,6 +1660,17 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
         if op.kind == 'object_init':
             return e.const(None)
 
+        if op.kind == 'list_clear':
+            rc_clr = check.not_none(b.call(
+                e.helper('ll_list_clear_nofin'),
+                [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+                ty=Ty.W,
+            ))
+            clr_ok = e.cont()
+            b.jnz(b.cmp('ceqw', rc_clr, 0, ty=Ty.W), clr_ok, e.leave(state))
+            b.block(clr_ok)
+            return e.const(None)
+
         if op.kind == 'weakref_call':
             return b.sr_steal(check.not_none(
                 b.call(e.helper('paal_weakref_call'), [(Ty.L, e.obj(op.args[0]))], ty=Ty.L)))
@@ -1865,6 +1876,17 @@ def _call_builtin(e: Emitter, op: CallBuiltin) -> MirValue | None:
         sorted_ok = e.cont()
         b.jnz(b.cmp('csltw', rc_sort, 0, ty=Ty.W), error, sorted_ok)
         b.block(sorted_ok)
+        ref = e.const(None)
+
+    elif op.kind == 'list_clear':
+        rc_clr_f = check.not_none(b.call(
+            e.helper('ll_list_clear'),
+            [(Ty.L, e.obj(op.args[1])), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        clr_ok_f = e.cont()
+        b.jnz(b.cmp('csltw', rc_clr_f, 0, ty=Ty.W), error, clr_ok_f)
+        b.block(clr_ok_f)
         ref = e.const(None)
 
     elif op.kind in ('sorted1', 'sorted_key', 'sorted_rev', 'sorted_kr', 'sorted_rk'):

@@ -55,17 +55,16 @@ def test_free_fn_unlinks_all_owned_blocks():
     dead.pred = [dead]
     dead.fron = [dead]
     dead.phi = Phi(blk=[dead])
-    t = Tmp()
-    t.alias.slot = t.alias
+    t = Tmp(alias_slot=0)
     fn.tmp.append(t)
 
     cfg.free_fn(fn)
 
     assert not fn.blks
+    assert not fn.tmp
     for b in (start, dead):
         assert b.s1 is b.s2 is b.link is b.idom is b.dom is b.dlink is b.phi is None
         assert not b.pred and not b.fron
-    assert [t.alias.slot] == [None]
     cfg.free_fn(fn)  # idempotent
 
 
@@ -326,7 +325,7 @@ def test_fn_del_safety_net_breaks_cycles_without_free_fn_and_gc_disabled():
     class TrackedPhi(Phi):
         pass
 
-    class TrackedAlias(Alias):
+    class TrackedTmp(Tmp):
         pass
 
     refs: list[weakref.ref] = []
@@ -348,11 +347,9 @@ def test_fn_del_safety_net_breaks_cycles_without_free_fn_and_gc_disabled():
         # Detached phi (not reachable from b.phi)
         p_dead = TrackedPhi(blk=[b1])
         fn.phis.append(p_dead)
-        a = TrackedAlias()
-        a.slot = a
-        t = Tmp(alias=a)
+        t = TrackedTmp(alias_slot=0)
         fn.tmp.append(t)
-        refs.extend([weakref.ref(b0), weakref.ref(b1), weakref.ref(p), weakref.ref(p_dead), weakref.ref(a)])
+        refs.extend([weakref.ref(b0), weakref.ref(b1), weakref.ref(p), weakref.ref(p_dead), weakref.ref(t)])
 
     enabled = gc.isenabled()
     gc.disable()

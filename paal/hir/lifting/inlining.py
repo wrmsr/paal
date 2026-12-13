@@ -234,6 +234,10 @@ _MAX_INLINE_INSTRS = 84
 _MAX_INLINE_INSTRS_WRAPPER = 130
 _MAX_INLINE_SOFT_INSTRS = 48
 _MAX_INLINE_LIFTED_OPS = 85
+_TINY_INLINE_INSTRS = 18
+_TINY_INLINE_LIFTED_OPS = 20
+_MAX_TOTAL_SPLICED_OPS_STRAIGHT = 400
+_MAX_TOTAL_SPLICED_OPS_LOOP = 1600
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
@@ -340,6 +344,7 @@ class Inliner:
         super().__init__()
 
         self._lf = lifter
+        self._spliced_ops = 0
 
     @staticmethod
     def plain(code: types.CodeType) -> bool:
@@ -1234,6 +1239,9 @@ class Inliner:
             self._lf.callee_despecialized = outer_callee_despec
             self._lf.callee_managed_dict = outer_callee_md
             return False
+
+        if outer_inline is None:
+            self._spliced_ops += lifted_ops
 
         (
             _, self._lf.code, self._lf.profile, self._lf.inline,
@@ -3132,6 +3140,14 @@ class Inliner:
                 raise NotInlinedError('body too large after folding')
 
             if outer_inline is None:
+                budget = _MAX_TOTAL_SPLICED_OPS_LOOP if self._lf.cur.loop else _MAX_TOTAL_SPLICED_OPS_STRAIGHT
+                if (
+                        self._spliced_ops >= budget and
+                        raw_instrs > _TINY_INLINE_INSTRS and
+                        lifted_ops > _TINY_INLINE_LIFTED_OPS
+                ):
+                    raise NotInlinedError('caller splice budget exceeded')
+
                 max_uncond, max_mono, max_cond, max_loop, max_varargs = self._lf.inlining_limits()
                 if is_await_coro and any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
                     raise NotInlinedError('await coro not pure')
@@ -3192,6 +3208,9 @@ class Inliner:
             self._lf.callee_despecialized = outer_callee_despec
             self._lf.callee_managed_dict = outer_callee_md
             return False
+
+        if outer_inline is None:
+            self._spliced_ops += lifted_ops
 
         (
             _, self._lf.code, self._lf.profile, self._lf.inline,

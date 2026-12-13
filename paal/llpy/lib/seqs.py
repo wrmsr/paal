@@ -104,6 +104,11 @@ UNICODE_TYPE_ADDR: int = OBJ.unicode_type_addr
 INT_TYPE_ADDR: int = LONG['int_type_addr']
 FLOAT_TYPE_ADDR: int = LL['float_type_addr']
 BOOL_TYPE_ADDR: int = OBJ.bool_type_addr
+NONE_TYPE_ADDR: int = OBJ.none_type_addr
+COMPLEX_TYPE_ADDR: int = LL['complex_type_addr']
+RANGE_TYPE_ADDR: int = LL['range_type_addr']
+RANGEITER_TYPE_ADDR: int = OBJ.rangeiter_type_addr
+STRUCT_DEALLOC_POD_ADDR: int = LL['struct_dealloc_pod_addr']
 FALSE_ADDR: int = LL['false_addr']
 NONE_ADDR: int = LL['none_addr']
 DICT_TYPE_ADDR: int = OBJ.dict_type_addr
@@ -1572,6 +1577,145 @@ def ll_list_reverse_prefix(lst: ptr, k: i64, tstate: ptr) -> i32:
     return 1
 
 
+# cpy: Objects/listobject.c:list_clear_impl
+@mir_inline
+def _is_builtin_nofin_tp(tp: ptr) -> bool_:
+    return tp in (
+        INT_TYPE_ADDR,
+        FLOAT_TYPE_ADDR,
+        UNICODE_TYPE_ADDR,
+        BYTES_TYPE_ADDR,
+        BYTEARRAY_TYPE_ADDR,
+        BOOL_TYPE_ADDR,
+        NONE_TYPE_ADDR,
+        COMPLEX_TYPE_ADDR,
+        RANGE_TYPE_ADDR,
+        RANGEITER_TYPE_ADDR,
+    )
+
+
+# cpy: Objects/listobject.c:list_clear_impl
+@mir_inline
+def _is_list_clear_nofin_tp(tp: ptr) -> bool_:
+    if _is_builtin_nofin_tp(tp):
+        return True
+    t = PyType(tp)
+    return t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL
+
+
+# cpy: Objects/listobject.c:list_clear_impl, Objects/listobject.c:free_list_items
+@mir_fn
+def ll_list_clear_nofin(lst: ptr, tid: u64) -> i32:
+    """
+    Frameless-safe `list.clear()` fast path: returns 0 if `lst` was cleared without executing any Python finalizer,
+    or 1 leaving `lst` untouched (with all refcounts restored) if the caller must fall back to `PyList_Clear` / deopt.
+    """
+
+    l_obj = PyList(lst)
+    if unlikely(
+            l_obj.ob_type != LIST_TYPE_ADDR
+            or l_obj.ob_tid != tid
+            or (l_obj.ob_gc_bits & GC_BITS_SHARED) != 0,
+    ):
+        return i32(1)
+
+    locked: i32 = i32(0)
+    if not (
+            l_obj.ob_ref_local == u32(1)
+            and l_obj.ob_ref_shared == 0
+            and atomic_load_u8_relaxed(lst, OB_MUTEX_OFF) == u8(0)
+    ):
+        if unlikely(not mutex_trylock(lst)):
+            return i32(1)
+        locked = i32(1)
+        if unlikely(l_obj.ob_tid != tid or (l_obj.ob_gc_bits & GC_BITS_SHARED) != 0):
+            mutex_unlock(lst)
+            return i32(1)
+
+    items: ptr = l_obj.ob_item
+    if items == NULL:
+        if locked != i32(0):
+            mutex_unlock(lst)
+        return i32(0)
+
+    n: i64 = l_obj.ob_size
+    has_nofin: i32 = i32(0)
+    i: i64 = 0
+    while i < n:
+        el: ptr = load_ptr(items, i * 8)
+        if el != NULL:
+            eo = PyObj(el)
+            loc: u32 = eo.ob_ref_local
+            if loc != u32(IMMORTAL_LOCAL):
+                tp: ptr = eo.ob_type
+                if _is_builtin_nofin_tp(tp):
+                    has_nofin = i32(1)
+                else:
+                    t = PyType(tp)
+                    if t.tp_dealloc == STRUCT_DEALLOC_POD_ADDR and t.tp_finalize == NULL:
+                        tp_o = PyObj(tp)
+                        tp_loc: u32 = tp_o.ob_ref_local
+                        if not (
+                                tp_loc == u32(IMMORTAL_LOCAL)
+                                or (tp_o.ob_tid == tid and u64(tp_loc) > u64(n) and tp_o.ob_ref_shared == 0)
+                        ):
+                            break
+                        has_nofin = i32(1)
+                    elif likely(eo.ob_tid == tid and loc > u32(1)):
+                        eo.ob_ref_local = loc - u32(1)
+                    else:
+                        break
+        i += 1
+
+    if unlikely(i < n):
+        # Bail out: restore tentative local decrefs on [0..i-1] and leave `lst` completely untouched.
+        j: i64 = i - 1
+        while j >= 0:
+            el_u: ptr = load_ptr(items, j * 8)
+            if el_u != NULL:
+                eu = PyObj(el_u)
+                uloc: u32 = eu.ob_ref_local
+                if uloc != u32(IMMORTAL_LOCAL) and not _is_list_clear_nofin_tp(eu.ob_type):
+                    eu.ob_ref_local = uloc + u32(1)
+            j -= 1
+        if locked != i32(0):
+            mutex_unlock(lst)
+        return i32(1)
+
+    # All elements verified nofin (and non-nofin multi-ref elements already decremented).
+    # Detach `items` and unlock before running any C-level nofin decrefs / `PyMem_Free`.
+    l_obj.ob_size = 0
+    atomic_store_ptr_release(lst + LIST_ITEMS_OFF, NULL)
+    l_obj.allocated = 0
+    if locked != i32(0):
+        mutex_unlock(lst)
+
+    if has_nofin != i32(0):
+        k: i64 = n - 1
+        while k >= 0:
+            el_d: ptr = load_ptr(items, k * 8)
+            if el_d != NULL:
+                ed = PyObj(el_d)
+                dloc: u32 = ed.ob_ref_local
+                if dloc != u32(IMMORTAL_LOCAL) and _is_list_clear_nofin_tp(ed.ob_type):
+                    if likely(ed.ob_tid == tid and dloc > u32(1)):
+                        ed.ob_ref_local = dloc - u32(1)
+                    else:
+                        cpy.Py_DecRef(el_d)
+            k -= 1
+
+    cpy.PyMem_Free(ptr(u64(items) - u64(8)))
+    return i32(0)
+
+
+# cpy: Objects/listobject.c:PyList_Clear
+@mir_fn
+def ll_list_clear(lst: ptr, tid: u64) -> i32:
+    if likely(ll_list_clear_nofin(lst, tid) == i32(0)):
+        return i32(0)
+    return cpy.PyList_Clear(lst)
+
+
 # cpy: Objects/listobject.c:list_repeat_lock_held, Objects/listobject.c:list_repeat
 @mir_fn
 def ll_list_repeat(lst: ptr, n: i64, tid: u64) -> ptr:
@@ -2587,6 +2731,8 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_list_slice_step', ll_list_slice_step)
     reg.register('ll_list_store_slice', ll_list_store_slice)
     reg.register('ll_list_reverse_prefix', ll_list_reverse_prefix)
+    reg.register('ll_list_clear_nofin', ll_list_clear_nofin)
+    reg.register('ll_list_clear', ll_list_clear)
     reg.register('ll_list_repeat', ll_list_repeat)
     reg.register('paal_list_extend_seq', paal_list_extend_seq)
     reg.register('paal_list_viter_next', paal_list_viter_next)

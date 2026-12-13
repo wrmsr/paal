@@ -1324,7 +1324,6 @@ class _Amd64Isel:
 
         con = fn.con
         tmp = fn.tmp
-        get = gnum.get
         for b in fn.rpo[:fn.nblk]:
             for i in b.ins:
                 if i.cls != KL:
@@ -1345,7 +1344,7 @@ class _Amd64Isel:
                     c = con[ref_val(r)]
                     if c.type != CBITS or type(c.bits) is not int or not -(1 << 31) <= c.bits <= (1 << 31) - 1:
                         continue
-                    nl = get(ref_val(l), NUM_TMP)[0]
+                    nl = gnum.get(ref_val(l), NUM_TMP)[0]
                     nr = 0 if c.bits in (8, 4, 2, 1) else 1
                     gnum[ref_val(to)] = (_opn(O.add, nl, nr), nl, nr, l, r)
 
@@ -1356,7 +1355,7 @@ class _Amd64Isel:
                     if c.type != CBITS or type(c.bits) is not int or not -(1 << 31) < c.bits <= (1 << 31) - 1:
                         continue
                     neg = -c.bits
-                    nl = get(ref_val(l), NUM_TMP)[0]
+                    nl = gnum.get(ref_val(l), NUM_TMP)[0]
                     nr_neg = 0 if neg in (8, 4, 2, 1) else 1
                     gnum[ref_val(to)] = (_opn(O.add, nl, nr_neg), nl, nr_neg, l, get_con(neg, fn))
 
@@ -1368,7 +1367,7 @@ class _Amd64Isel:
                     c = con[ref_val(r)]
                     if c.type != CBITS or c.bits not in (2, 4, 8):
                         continue
-                    nl = get(ref_val(l), NUM_TMP)[0]
+                    nl = gnum.get(ref_val(l), NUM_TMP)[0]
                     gnum[ref_val(to)] = (_opn(O.mul, nl, 0), nl, 0, l, r)
 
                 elif op == O.shl:
@@ -1377,13 +1376,12 @@ class _Amd64Isel:
                     c = con[ref_val(r)]
                     if c.type != CBITS or c.bits not in (1, 2, 3):
                         continue
-                    nl = get(ref_val(l), NUM_TMP)[0]
+                    nl = gnum.get(ref_val(l), NUM_TMP)[0]
                     if nl >= 2:
                         gnum[ref_val(to)] = (3, nl, 0, l, get_con(1 << c.bits, fn))
 
     def _anumber(self, tn: dict[int, Num], b: Blk, fn: Fn, saved: list[tuple[int, Num | None]] | None = None) -> None:
         con = fn.con
-        get = tn.get
         for i in b.ins:
             to = i.to
             if ref_type(to) != RTMP:
@@ -1394,7 +1392,7 @@ class _Amd64Isel:
             op = i.op
             is_opn = _OPNOPS[op]
             if not is_opn and not ((op == O.shl or op == O.sub) and i.cls == KL):
-                old = get(tv)
+                old = tn.get(tv)
                 if old is not None:
                     if saved is not None:
                         saved.append((tv, old))
@@ -1405,7 +1403,7 @@ class _Amd64Isel:
             # (_refn of each operand, in place: only for add/mul/KL-shl/KL-sub)
             t = ref_type(l)
             if t == RTMP:
-                nl = get(ref_val(l), NUM_TMP)[0] if ref_val(l) != 0 else -(1 << 31)
+                nl = tn.get(ref_val(l), NUM_TMP)[0] if ref_val(l) != 0 else -(1 << 31)
 
             elif t == RCON:
                 c = con[ref_val(l)]
@@ -1416,7 +1414,7 @@ class _Amd64Isel:
 
             t = ref_type(r)
             if t == RTMP:
-                nr = get(ref_val(r), NUM_TMP)[0] if ref_val(r) != 0 else -(1 << 31)
+                nr = tn.get(ref_val(r), NUM_TMP)[0] if ref_val(r) != 0 else -(1 << 31)
 
             elif t == RCON:
                 c = con[ref_val(r)]
@@ -1448,10 +1446,10 @@ class _Amd64Isel:
 
             if entry is not None:
                 if saved is not None:
-                    saved.append((tv, get(tv)))
+                    saved.append((tv, tn.get(tv)))
                 tn[tv] = entry
             else:
-                old = get(tv)
+                old = tn.get(tv)
                 if old is not None:
                     if saved is not None:
                         saved.append((tv, old))

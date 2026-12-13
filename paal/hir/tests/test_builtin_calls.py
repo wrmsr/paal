@@ -582,3 +582,67 @@ def test_wave3_list_sort_and_sorted() -> None:
         with pytest.raises(RuntimeError, match='key boom'):
             sort_in_place(orig, boom_key)
         assert orig == [5, 2, 8, 1]
+
+
+def test_frameless_list_clear_and_finalizer_bailout() -> None:
+    """Layer 6: `list.clear()` lifts to frameless `CallBuiltin list_clear` (`ll_list_clear_nofin`) with safe bailout."""
+
+    from ... import _rt  # noqa: PLC0415
+
+    def clear_lists(a: list, b: list) -> int:
+        n = len(a) + len(b)
+        a.clear()
+        b.clear()
+        return n
+
+    class WeirdClear:
+        clear = list.clear
+
+    def call_clear_any(obj: object) -> None:
+        obj.clear()  # type: ignore[attr-defined]
+
+    del_log: list[int] = []
+
+    class Fin:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            del_log.append(self.tag)
+
+    ext = object()
+
+    with hir_session():
+        drive(clear_lists, [lambda: ([1, 2, 3], [ext, 'a']), lambda: ([], [4, 5])])
+        g = graph_of(clear_lists)
+        assert 'CallBuiltin list_clear ' in g and 'Generic ' not in g, g
+        assert _rt.state_frameless_status(_rt.code_state_addr(clear_lists.__code__)) == 1
+
+        # Hot frameless path: zero deopts on empty, builtin, and multi-ref lists.
+        d0 = _rt.get_code_state(clear_lists.__code__)['deopts']
+        for _ in range(32):
+            xs = [1, 2, ext, 'x']
+            ys = [ext, ext]
+            assert clear_lists(xs, ys) == 6
+            assert xs == [] and ys == []
+        assert _rt.get_code_state(clear_lists.__code__)['deopts'] == d0
+
+        # Cold finalizer bailout including duplicate `[f, f]` (no external ref) must resume cleanly and fire `__del__`.
+        f_dup = Fin(11)
+        a_fin = [ext, f_dup, f_dup]
+        del f_dup
+        b_fin = [Fin(22)]
+        assert clear_lists(a_fin, b_fin) == 4
+        assert a_fin == [] and b_fin == []
+        assert del_log == [11, 22]
+
+        # Non-list receiver borrowing `list.clear` must still raise TypeError.
+        drive(call_clear_any, [lambda: ([1, 2],)])
+        with pytest.raises(TypeError):
+            call_clear_any(WeirdClear())
+
+    check(
+        clear_lists,
+        [lambda: ([1, 2, 3], [ext, 's']), lambda: ([], [4])],
+        [lambda: ([Fin(1)], [Fin(2)])],
+    )

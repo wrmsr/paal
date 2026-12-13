@@ -336,9 +336,9 @@ def copyref(
 
     # integer self-cancelling ops (x - x == 0, x ^ x == 0) and absorbing zero (x * 0 == 0, x & 0 == 0)
     if kbase(i.cls) == 0:
-        if same and op in (O.sub, O.xor):
+        if same and (op == O.sub or op == O.xor):
             return CON_Z
-        if op in (O.mul, O.and_) and req(a1, CON_Z):
+        if (op == O.mul or op == O.and_) and req(a1, CON_Z):
             return CON_Z
 
     # integer cmp with identical args

@@ -753,8 +753,9 @@ class _Amd64SysvEmitfn(_Amd64Emitfn):
                     f.write('.p2align 4\n')
                 f.write(f'{self._ctx.T.asloc}bb{self._ctx[self._sysv_id0] + b.id}:\n')
 
-            for note in b.comments:
-                f.write(f'\t# {note}\n')
+            if b.comments:
+                for note in b.comments:
+                    f.write(f'\t# {note}\n')
             for i in b.ins:
                 self._emitins(i.copy(), e)
             lbl = True
@@ -874,8 +875,9 @@ class _Amd64WinabiEmitfn(_Amd64Emitfn):
         while b is not None:
             if lbl or b.npred > 1:
                 f.write(f'{self._ctx.T.asloc}bb{self._ctx[self._winabi_id0] + b.id}:\n')
-            for note in b.comments:
-                f.write(f'\t# {note}\n')
+            if b.comments:
+                for note in b.comments:
+                    f.write(f'\t# {note}\n')
             for i in b.ins:
                 self._emitins(i.copy(), e)
             lbl = True

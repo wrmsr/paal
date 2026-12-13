@@ -1374,10 +1374,11 @@ def _analyze_graph(
             elif isinstance(op, CallBuiltin):
                 bobj = pins_by_id.get(op.func_addr)
                 if bobj is None:
-                    # Try all standard builtins + known builtin methods (`list.sort`, `object.__init__`, `weakref.ref`).
+                    # Try all standard builtins + known builtin methods
+                    # (`list.sort`, `list.clear`, `object.__init__`, `weakref.ref`).
                     import builtins as _bi  # noqa: PLC0415
                     import weakref as _wr  # noqa: PLC0415
-                    for bcand in (*_bi.__dict__.values(), _wr.ref, object.__init__, list.sort):
+                    for bcand in (*_bi.__dict__.values(), _wr.ref, object.__init__, list.sort, list.clear):
                         if id(bcand) == op.func_addr:
                             bobj = bcand
                             break

@@ -3,6 +3,7 @@ import array
 import ctypes
 import math
 import operator
+import sys
 import typing as ta
 import weakref
 
@@ -1302,3 +1303,91 @@ def test_layer5_compact_box_and_global_helpers() -> None:
     # Empty cell (`word == 0`): returns 0
     word_empty = ctypes.c_uint64(0)
     assert read_gc(ctypes.addressof(word_empty), 0, tid) == 0
+
+
+def test_ll_list_clear_nofin_edge_cases() -> None:
+    """Direct ABI + edge-case tests for `ll_list_clear_nofin` & `ll_list_clear` (incl. `[x, x]` dup-ref finalizer!)."""
+
+    from ...utils import dataclasses as pdc  # noqa: PLC0415
+
+    reg = ensure_loaded()
+    syms = SymbolTable(_rt.get_helper_addrs())
+
+    def _addr(name: str) -> int:
+        return check.not_none(reg.resolve_addr(name, syms))
+
+    clear_nofin = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64)(_addr('ll_list_clear_nofin'))
+    clear_full = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64)(_addr('ll_list_clear'))
+    # Fetch current thread's `ob_tid` from a freshly allocated local object.
+    probe_obj = object()
+    tid = ctypes.c_uint64.from_address(id(probe_obj) + _rt.get_object_layout()['ob_tid_offset']).value
+
+    # 1. Empty list (`ob_item == NULL`): succeeds immediately with 0.
+    empty: list[object] = []
+    assert clear_nofin(empty, tid) == 0
+    assert empty == []
+
+    # 2. Builtin nofin elements: succeeds with 0 and clears cleanly.
+    builtins_lst: list[object] = [1, 10**12, 3.5, 'hello_' + 'world', b'xyz', bytearray(b'ab'), True, None, range(5)]
+    assert clear_nofin(builtins_lst, tid) == 0
+    assert builtins_lst == []
+
+    # 3. Multi-ref custom objects (held externally, `ob_ref_local >= 2`): succeeds with 0 and decrefs accurately.
+    ext_a, ext_b, ext_c = object(), object(), object()
+    rc_a, rc_b, rc_c = sys.getrefcount(ext_a), sys.getrefcount(ext_b), sys.getrefcount(ext_c)
+    multi = [ext_a, ext_b, ext_c, ext_a]
+    assert clear_nofin(multi, tid) == 0
+    assert multi == []
+    assert (sys.getrefcount(ext_a), sys.getrefcount(ext_b), sys.getrefcount(ext_c)) == (rc_a, rc_b, rc_c)
+
+    # 4. Duplicate-ref finalizer object (`[x, x]` with NO external ref: `x.ob_ref_local == 2`):
+    #    `ll_list_clear_nofin` MUST detect the second ref would drop `x` to 0, bail returning 1,
+    #    restore `x.ob_ref_local == 2`, leave `lst` untouched, and run ZERO finalizers!
+    del_log: list[int] = []
+
+    class Tracked:
+        def __init__(self, tag: int) -> None:
+            self.tag = tag
+
+        def __del__(self) -> None:
+            del_log.append(self.tag)
+
+    x_dup = Tracked(42)
+    dup_lst = [ext_a, x_dup, x_dup]
+    del x_dup
+    assert clear_nofin(dup_lst, tid) == 1
+    assert len(dup_lst) == 3 and dup_lst[0] is ext_a and dup_lst[1] is dup_lst[2]
+    assert del_log == []
+    assert sys.getrefcount(ext_a) == rc_a + 1  # tentative decref on index 0 restored!
+    # Full `ll_list_clear` falls back to `PyList_Clear`, clearing `dup_lst` and firing `__del__` exactly once.
+    assert clear_full(dup_lst, tid) == 0
+    assert dup_lst == []
+    assert del_log == [42]
+    assert sys.getrefcount(ext_a) == rc_a
+
+    # 5. Single-ref finalizer object: bails returning 1, list untouched.
+    single_lst = [Tracked(7)]
+    assert clear_nofin(single_lst, tid) == 1
+    assert len(single_lst) == 1 and del_log == [42]
+    assert clear_full(single_lst, tid) == 0
+    assert single_lst == [] and del_log == [42, 7]
+
+    # 6. Self-referential list (`lst.append(lst)`): `ob_ref_local >= 2` -> clears cleanly with 0!
+    cyc: list[object] = []
+    cyc.append(cyc)
+    assert clear_nofin(cyc, tid) == 0
+    assert cyc == []
+
+    # 7. POD `@dc.no_gc` struct instances + non-list bailout (`tuple` returns 1).
+    @pdc.dataclass(slots=True)
+    @pdc.no_gc(True)
+    @pdc.unboxed(True)
+    class Pod:
+        x: int = pdc.field(default=0) | pdc.unboxed_as('i32')
+
+    pod_lst = [Pod(i) for i in range(4)]
+    assert clear_nofin(pod_lst, tid) in (0, 1)
+    if pod_lst:
+        assert clear_full(pod_lst, tid) == 0
+    assert pod_lst == []
+    assert clear_nofin((1, 2, 3), tid) == 1

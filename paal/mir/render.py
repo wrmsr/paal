@@ -20,11 +20,10 @@ from ..qbe.types import KX
 from ..qbe.types import SYM_ZERO
 from ..qbe.types import TMP
 from ..qbe.types import TMP0
-from ..qbe.types import Alias
 from ..qbe.types import Blk
+from ..qbe.types import BSet
 from ..qbe.types import Con
 from ..qbe.types import Fn
-from ..qbe.types import Hint
 from ..qbe.types import Ins as QbeIns
 from ..qbe.types import Jmp as QbeJmp
 from ..qbe.types import Lnk
@@ -393,7 +392,7 @@ _INT_MAX = (1 << 63) - 1
 
 def _qbe_tmpref_new(arena: Arena, tmph: dict[str, Ref], tmps: list[Tmp], name: str) -> Ref:
     idx = len(tmps)
-    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX, arena.alloc(Hint), 0, arena.alloc(Alias)))
+    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, KX))
     r = TMP(idx)
     tmph[name] = r
     return r
@@ -452,7 +451,13 @@ def _qbe_blk(arena: Arena, blkh: dict[str, Blk], blks: list[Blk], cold: set[str]
     b = blkh.get(label)
     if b is not None:
         return b
-    b = arena.alloc(Blk, jmp=arena.alloc(QbeJmp))
+    b = arena.alloc(
+        Blk,
+        jmp=arena.alloc(QbeJmp),
+        in_=arena.alloc(BSet),
+        out=arena.alloc(BSet),
+        gen=arena.alloc(BSet),
+    )
     b.id = len(blks)
     blks.append(b)
     b.name = f'{label}.cold' if label in cold else label
@@ -482,7 +487,6 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
     for i in range(TMP0):
         tmps.append(arena.alloc(
             Tmp, '', None, -1, 0, 1, 1, 0, 0, -1, KD if fpr0 <= i < fpr_end else KL,
-            arena.alloc(Hint), 0, arena.alloc(Alias),
         ))
 
     con = curf.con
@@ -586,7 +590,10 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                 _qbe_set_cls(tmps, r, k)
                 if want_comments and symbols and type(inst.src) is Const:
                     if (sname := symbols.get(inst.src.value)) is not None:
-                        curb.comments.append(sname.strip())
+                        if curb.comments is None:
+                            curb.comments = [sname.strip()]
+                        else:
+                            curb.comments.append(sname.strip())
 
             elif inst_t is Call:
                 if inst.dst is not None:
@@ -608,7 +615,10 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
                     _qbe_set_cls(tmps, r, k)
                 if want_comments and symbols and type(inst.fn) is Const:
                     if (sname := symbols.get(inst.fn.value)) is not None:
-                        curb.comments.append(sname.strip())
+                        if curb.comments is None:
+                            curb.comments = [sname.strip()]
+                        else:
+                            curb.comments.append(sname.strip())
 
             elif (bin_op := bin_ops.get(inst_t)) is not None:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)
@@ -647,7 +657,10 @@ def build_qbe_fn(fn: Function, ctx: Context, path: str = '<paal-mir>') -> Fn:
 
             elif inst_t is Comment:
                 if want_comments:
-                    curb.comments.append(comment_text(inst.text).strip())
+                    if curb.comments is None:
+                        curb.comments = [comment_text(inst.text).strip()]
+                    else:
+                        curb.comments.append(comment_text(inst.text).strip())
 
             elif inst_t is Alloc:
                 r = _qbe_tmpref(arena, tmph, tmps, inst.dst.name)

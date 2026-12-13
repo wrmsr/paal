@@ -506,8 +506,9 @@ class _Rv64Emitfn:
         while b is not None:
             if lbl or b.npred > 1:
                 f.write(f'.L{self._ctx[self._id0] + b.id}:\n')
-            for note in b.comments:
-                f.write(f'\t# {note}\n')
+            if b.comments:
+                for note in b.comments:
+                    f.write(f'\t# {note}\n')
             for i in b.ins:
                 self._emitins(i.copy(), fn, f)
             lbl = True

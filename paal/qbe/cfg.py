@@ -93,7 +93,9 @@ def _free_blk(b: Blk) -> None:
     b.dom = None
     b.dlink = None
     b.pred.clear()
-    b.fron.clear()
+    if b.fron is not None:
+        b.fron.clear()
+        b.fron = None
     b.ins.clear()
 
 
@@ -346,11 +348,15 @@ def dom_spans(fn: Fn) -> tuple[list[int], list[int]] | None:
 
 
 def _addfron(a: Blk, b: Blk) -> None:
-    for f in a.fron:
+    fr = a.fron
+    if fr is None:
+        a.fron = [b]
+        return
+    for f in fr:
         if f is b:
             return
 
-    a.fron.append(b)
+    fr.append(b)
 
 
 def fill_fron(fn: Fn) -> None:
@@ -358,7 +364,7 @@ def fill_fron(fn: Fn) -> None:
 
     b = fn.start
     while b is not None:
-        b.fron = []
+        b.fron = None
         b = b.link
 
     b = fn.start
@@ -553,7 +559,10 @@ def simpl_jmp(fn: Fn) -> None:
             if b.ins:
                 a.ins.extend(b.ins)
             if b.comments:
-                a.comments.extend(b.comments)
+                if a.comments is None:
+                    a.comments = list(b.comments)
+                else:
+                    a.comments.extend(b.comments)
             a.jmp = b.jmp
             a.s1 = b.s1
             a.s2 = b.s2
@@ -702,7 +711,11 @@ def simpl_cfg(ctx: Context, fn: Fn) -> None:
             if j.type == J.jmp and j.s1 is not None and j.s1.npred == 1:
                 check(j.s1.phi is None)
                 add_bins(b.ins, j.s1, arena)
-                b.comments += j.s1.comments  # (options['comments']: the merged block's notes follow b's)
+                if j.s1.comments:
+                    if b.comments is None:
+                        b.comments = list(j.s1.comments)
+                    else:
+                        b.comments += j.s1.comments  # (options['comments']: the merged block's notes follow b's)
                 empty[b.id] = empty[b.id] and empty[j.s1.id]
                 jj = jmp[j.s1.id]
                 for sb in (jj.s1, jj.s2):

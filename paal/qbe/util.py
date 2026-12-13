@@ -69,12 +69,10 @@ from .types import RTMP
 from .types import SYM_ZERO
 from .types import TMP
 from .types import TMP0
-from .types import Alias
 from .types import Blk
 from .types import BSet
 from .types import Con
 from .types import Fn
-from .types import Hint
 from .types import Ins
 from .types import Phi
 from .types import R
@@ -502,9 +500,9 @@ def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
         name = f'{prfx}.{n}'
     else:
         name = ''
-    # (name, def_, use, ndef, nuse, bid, cost, slot, cls, hint, phi, alias)
+    # (name, def_, use_off, use_cap, ndef, nuse, bid, cost, slot, cls)
     tmps.append(arena.alloc(
-        Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k, arena.alloc(Hint), 0, arena.alloc(Alias),
+        Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k,
     ))
     return TMP(t)
 
@@ -633,12 +631,11 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
         check(False)
     stk: list[Ref] = []
     pc = 0
-    get = tn.get
     while (bc := code[pc]) != 0:
         if bc == 1 or bc == 2:  # pushsym, push
             if len(stk) >= 20 or ref_type(ref) != RTMP or ref_val(ref) == 0:
                 check(False)
-            _, nl, nr, l, r = get(ref_val(ref), NUM_TMP)
+            _, nl, nr, l, r = tn.get(ref_val(ref), NUM_TMP)
             if bc == 1 and nl > nr:
                 stk.append(l)
                 ref = r
@@ -668,7 +665,7 @@ def runmatch(code: ta.Sequence[int], tn: ta.Mapping[int, Num], ref: Ref, var: li
         elif bc == 5:  # switch
             if ref_type(ref) != RTMP or ref_val(ref) == 0:
                 check(False)
-            n = get(ref_val(ref), NUM_TMP)[0]
+            n = tn.get(ref_val(ref), NUM_TMP)[0]
             s = pc + 1
             i = code[s]
             s += 1

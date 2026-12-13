@@ -56,9 +56,10 @@ def _aggreg(hd: Blk, b: Blk) -> None:
     if b.name.endswith('.cold') and not hd.name.endswith('.cold'):
         return
     hd.gen.union(b.gen)
-    for k in range(2):
-        if b.nlive[k] > hd.nlive[k]:
-            hd.nlive[k] = b.nlive[k]
+    if b.nlive0 > hd.nlive0:
+        hd.nlive0 = b.nlive0
+    if b.nlive1 > hd.nlive1:
+        hd.nlive1 = b.nlive1
 
 
 def _tmpuse(r: Ref, use: int, loop: int, fn: Fn) -> None:
@@ -86,8 +87,8 @@ def fill_cost(ctx: Context, fn: Fn) -> None:
             for pb in b_dbg.pred:
                 if b_dbg.id <= pb.id:
                     sys.stderr.write(f'\t{b_dbg.name:<10}')
-                    sys.stderr.write(f' ({b_dbg.nlive[0]: 3d} ')
-                    sys.stderr.write(f'{b_dbg.nlive[1]: 3d}) ')
+                    sys.stderr.write(f' ({b_dbg.nlive0: 3d} ')
+                    sys.stderr.write(f'{b_dbg.nlive1: 3d}) ')
                     dumpts(b_dbg.gen, fn.tmp, sys.stderr)
                     break
             b_dbg = b_dbg.link
@@ -622,7 +623,7 @@ class _Spill:
                     w.diff(hd.gen)
                     if u.count() < n:
                         j = w.count()  # live through
-                        l = hd.nlive[k]
+                        l = hd.nlive0 if k == 0 else hd.nlive1
                         self._limit(w, n - (l - j), None)
                         u.union(w)
                     else:
@@ -856,10 +857,10 @@ class _Spill:
             lo = hint_lo[t]
             hi = hint_hi[t]
             if lo != 0 or hi != 0:
-                h = tmp[t].hint
-                h.m_lo = (h.m_lo & 0xFFFFFFFF) | lo
+                tm = tmp[t]
+                tm.hint_m_lo = (tm.hint_m_lo & 0xFFFFFFFF) | lo
                 if hi != 0:
-                    h.m_hi = (h.m_hi & 0xFFFFFFFF) | hi
+                    tm.hint_m_hi = (tm.hint_m_hi & 0xFFFFFFFF) | hi
 
         # align the locals to a 16 byte boundary; specific to NAlign == 3
         self._slot8 += self._slot8 & 3

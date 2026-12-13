@@ -383,57 +383,39 @@ class _SparseLive:
         nblk = self.nblk
         out_chg = False
 
-        if s1 is not None:
-            sid = s1.id
-            seen1[bid] = stamp[sid]
-            s_in = in_s[sid]
-            if not has_phi[sid]:
-                outr |= in_r[sid]
-                if not s_in.is_empty() and outs.union_update_changed(s_in):
-                    out_chg = True
-            else:
-                outr |= in_r[sid] & ~phidef_r[sid]
-                ekey = bid * nblk + sid
-                par = phiarg_r.get(ekey)
-                if par is not None:
-                    outr |= par
-                if not s_in.is_empty():
-                    pd = phidef_s[sid]
-                    if pd is None:
-                        if outs.union_update_changed(s_in):
-                            out_chg = True
-                    elif outs.ior_sub_changed(s_in, pd):
+        s_idx = 0
+        while s_idx < 2:
+            succ = s1 if s_idx == 0 else s2
+            if succ is not None:
+                sid = succ.id
+                if s_idx == 0:
+                    seen1[bid] = stamp[sid]
+                else:
+                    seen2[bid] = stamp[sid]
+                s_in = in_s[sid]
+                if not has_phi[sid]:
+                    outr |= in_r[sid]
+                    if not s_in.is_empty() and outs.union_update_changed(s_in):
                         out_chg = True
-                pa_s = phiarg_s.get(ekey)
-                if pa_s is not None and outs.union_update_changed(pa_s):
-                    out_chg = True
-        else:
-            seen1[bid] = 0
-
-        if s2 is not None:
-            sid = s2.id
-            seen2[bid] = stamp[sid]
-            s_in = in_s[sid]
-            if not has_phi[sid]:
-                outr |= in_r[sid]
-                if not s_in.is_empty() and outs.union_update_changed(s_in):
-                    out_chg = True
-            else:
-                outr |= in_r[sid] & ~phidef_r[sid]
-                ekey = bid * nblk + sid
-                par = phiarg_r.get(ekey)
-                if par is not None:
-                    outr |= par
-                if not s_in.is_empty():
-                    pd = phidef_s[sid]
-                    if pd is None:
-                        if outs.union_update_changed(s_in):
+                else:
+                    outr |= in_r[sid] & ~phidef_r[sid]
+                    ekey = bid * nblk + sid
+                    par = phiarg_r.get(ekey)
+                    if par is not None:
+                        outr |= par
+                    if not s_in.is_empty():
+                        pd = phidef_s[sid]
+                        if pd is None:
+                            if outs.union_update_changed(s_in):
+                                out_chg = True
+                        elif outs.ior_sub_changed(s_in, pd):
                             out_chg = True
-                    elif outs.ior_sub_changed(s_in, pd):
+                    pa_s = phiarg_s.get(ekey)
+                    if pa_s is not None and outs.union_update_changed(pa_s):
                         out_chg = True
-                pa_s = phiarg_s.get(ekey)
-                if pa_s is not None and outs.union_update_changed(pa_s):
-                    out_chg = True
+            elif s_idx == 0:
+                seen1[bid] = 0
+            s_idx += 1
 
         if first or outr != out_r[bid] or out_chg:
             out_r[bid] = outr
@@ -665,8 +647,8 @@ class _SparseLive:
             if c1 > nl1:
                 nl1 = c1
 
-        b.nlive[0] = nl0
-        b.nlive[1] = nl1
+        b.nlive0 = nl0
+        b.nlive1 = nl1
 
 
 def _fill_live_sparse(ctx: Context, f: Fn) -> None:
@@ -1307,8 +1289,8 @@ class _DenseLive:
             if c1 > nl1:
                 nl1 = c1
 
-        b.nlive[0] = nl0
-        b.nlive[1] = nl1
+        b.nlive0 = nl0
+        b.nlive1 = nl1
 
 
 def fill_live(ctx: Context, f: Fn) -> None:
@@ -1354,7 +1336,7 @@ def fill_live(ctx: Context, f: Fn) -> None:
                 sys.stderr.write('\t          gen:  ')
                 dumpts(b_dbg.gen, f.tmp, sys.stderr)
                 sys.stderr.write('\t          live: ')
-                sys.stderr.write(f'{b_dbg.nlive[0]} {b_dbg.nlive[1]}\n')
+                sys.stderr.write(f'{b_dbg.nlive0} {b_dbg.nlive1}\n')
                 b_dbg = b_dbg.link
         return
 
@@ -1461,5 +1443,5 @@ def fill_live(ctx: Context, f: Fn) -> None:
             sys.stderr.write('\t          gen:  ')
             dumpts(b_dbg.gen, f.tmp, sys.stderr)
             sys.stderr.write('\t          live: ')
-            sys.stderr.write(f'{b_dbg.nlive[0]} {b_dbg.nlive[1]}\n')
+            sys.stderr.write(f'{b_dbg.nlive0} {b_dbg.nlive1}\n')
             b_dbg = b_dbg.link

@@ -1822,3 +1822,71 @@ def test_layer5_array_buf_mt_slots_range_elision_and_cold_join() -> None:
     )
     check(unprof_inner_scan, [(ab_i, bb_same)], [(ab_i, bb_skip)])
     check(cold_join_no_contam, [(au, bu, 0)], [(au, bu, 1)])
+
+
+def test_inline_refcounts_large_nonloop_and_splice_budget() -> None:
+    """Layer 6: large (>300-block) non-loop functions disable inline refcounts; caller splice budget stays exact."""
+
+    from ..runtime.compiling import INLINE_REFCOUNTS_LARGE_BLOCKS  # noqa: PLC0415
+    from ..runtime.compiling import inline_refcounts_for  # noqa: PLC0415
+
+    class _FakeBlk:
+        __slots__ = ('loop',)
+
+        def __init__(self, loop: bool = False) -> None:
+            self.loop = loop
+
+    class _FakeIR:
+        __slots__ = ('blocks',)
+
+        def __init__(self, blocks: list[_FakeBlk]) -> None:
+            self.blocks = blocks
+
+    big_straight = _FakeIR([_FakeBlk(False) for _ in range(INLINE_REFCOUNTS_LARGE_BLOCKS + 5)])
+    big_looped = _FakeIR([_FakeBlk(i == 10) for i in range(INLINE_REFCOUNTS_LARGE_BLOCKS + 5)])
+    small_straight = _FakeIR([_FakeBlk(False) for _ in range(20)])
+
+    assert inline_refcounts_for(big_straight, speculates=True) is False
+    assert inline_refcounts_for(big_looped, speculates=True) == 'loops'
+    assert inline_refcounts_for(small_straight, speculates=True) == 'hot'
+    assert inline_refcounts_for(small_straight, speculates=False) is False
+
+    # Many sequential medium callee calls exceed `_MAX_TOTAL_SPLICED_OPS_STRAIGHT` and remain exact.
+    def med_helper(x: int, y: int) -> int:
+        a = x + y
+        b = a ^ (x * 3)
+        c = b + (y * 5)
+        if c & 1:
+            c = (c >> 1) + a
+        else:
+            c = (c >> 1) - b
+        return c + (a & 7) - (b & 3)
+
+    def wide_straight_caller(n: int) -> int:
+        s = n
+        s = med_helper(s, 1)
+        s = med_helper(s, 2)
+        s = med_helper(s, 3)
+        s = med_helper(s, 4)
+        s = med_helper(s, 5)
+        s = med_helper(s, 6)
+        s = med_helper(s, 7)
+        s = med_helper(s, 8)
+        s = med_helper(s, 9)
+        s = med_helper(s, 10)
+        s = med_helper(s, 11)
+        s = med_helper(s, 12)
+        s = med_helper(s, 13)
+        s = med_helper(s, 14)
+        s = med_helper(s, 15)
+        s = med_helper(s, 16)
+        return s
+
+    with hir_session():
+        drive(wide_straight_caller, [(1,), (42,)])
+        g_wide = graph_of(wide_straight_caller)
+        # Caller splice budget must splice early sites yet stop before all 16 sequential medium calls.
+        ck_cnt = g_wide.count('CallKnown ')
+        assert 1 <= ck_cnt < 16, (ck_cnt, g_wide)
+
+    check(wide_straight_caller, [(1,), (42,)], [(-7,), (1000,)], leaves=False)

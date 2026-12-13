@@ -190,6 +190,16 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
             ],
         )
         drive(SparseBitIntSet.__len__, [(sb_b,), (SparseBitIntSet([1, 40]),)])
+        drive(
+            SparseBitIntSet.discard,
+            [
+                lambda: (SparseBitIntSet([1, 40, 130, 300, 500]), 130),
+                lambda: (SparseBitIntSet([130, 131, 300]), 130),
+                lambda: (SparseBitIntSet([1, 40, 130, 500]), 1),
+                lambda: (SparseBitIntSet([1, 40, 130, 500]), 40),
+                lambda: (SparseBitIntSet([1, 40, 130, 500]), 999),
+            ],
+        )
         drive(sparse_bitset_kernel, [lambda: (SparseBitIntSet([0, 40, 200]), sb_b)])
         rep_sb = _require_opt(sparse_bitset_kernel)
         assert rep_sb.generic == 0 and rep_sb.count('Leaf') == 0 and rep_sb.count('BoxInt') == 0, rep_sb.graph_text
@@ -251,18 +261,33 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
             SparseBitIntSet.diff_and_add_to_bitset,
             [lambda: (sb_b, BitIntSet([500], capacity_bits=600), 64)],
         )
+        drive(SparseBitIntSet.to_array_into, [(sb_b, diff_out, 64), (sb_dbi, diff_out, 0)])
         for meth in (
+                SparseBitIntSet.union_update,
                 SparseBitIntSet.union_update_changed,
                 SparseBitIntSet.ior_sub_changed,
+                SparseBitIntSet.discard,
                 SparseBitIntSet.issubset,
                 SparseBitIntSet.issubset_bitset,
                 SparseBitIntSet.diff_to_list,
                 SparseBitIntSet.diff_bitset_into,
                 SparseBitIntSet.diff_and_add_to_bitset,
+                SparseBitIntSet.to_array_into,
         ):
             rep_m = _require_opt(meth)
             assert rep_m.generic == 0 and rep_m.count('Leaf') == 0, (meth.__qualname__, rep_m.graph_text)
             assert rep_m.count('ArrayIntItem') > 0, (meth.__qualname__, rep_m.graph_text)
+        for fl_meth in (
+                SparseBitIntSet.discard,
+                SparseBitIntSet.issubset,
+                SparseBitIntSet.issubset_bitset,
+                SparseBitIntSet.diff_bitset_into,
+                SparseBitIntSet.to_array_into,
+        ):
+            rep_fl = _require_opt(fl_meth)
+            assert rep_fl.frameless, (fl_meth.__qualname__, rep_fl.graph_text)
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(SparseBitIntSet.discard.__code__)) > 0
+        assert _rt.state_unboxed_sig(_rt.code_state_addr(SparseBitIntSet.to_array_into.__code__)) > 0
         rep_dbi = _require_opt(SparseBitIntSet.diff_bitset_into)
         assert rep_dbi.count('BoxInt') == 0 and rep_dbi.count('ArrayBuf') > 0, rep_dbi.graph_text
 
