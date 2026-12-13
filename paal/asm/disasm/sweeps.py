@@ -20,7 +20,7 @@ from ..errors import DecodingError
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class DecodedInstruction:
     address: int
     data: bytes
@@ -60,8 +60,7 @@ def _arm64_branch_target(inst: ta.Any, address: int, length: int) -> int | None:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class _ArchDisasm:
     decode_at: ta.Callable[[bytes, int], tuple[ta.Any, int]]
     format: ta.Callable[..., str]

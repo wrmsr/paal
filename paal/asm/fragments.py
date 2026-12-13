@@ -15,8 +15,7 @@ from .relocations import Relocation
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class Fragment:
     data: bytes
     relocations: ta.Sequence[Relocation] = ()

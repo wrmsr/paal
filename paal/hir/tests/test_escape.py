@@ -14,6 +14,8 @@ import pytest
 
 from ... import api
 from ...testing import wait_jit_idle
+from ...utils import dataclasses as pdc
+from ...utils.arena import Arena
 from .. import testing
 from ..testing import check
 from ..testing import drive
@@ -2852,8 +2854,7 @@ def test_wave4_unboxed_dict_int_borrowed_tuple_and_virtual_unboxed_struct(monkey
         x: ta.Any
         y: ta.Any
 
-    @dc.no_gc(True)
-    @dc.unboxed(True)
+    @dc.class_struct_options(no_gc=True, unboxed=True)
     @dc.dataclass(slots=True)
     class Vec2U:
         x: int
@@ -2984,3 +2985,209 @@ def test_wave4_unboxed_dict_int_borrowed_tuple_and_virtual_unboxed_struct(monkey
     check(dict_int_landing, [({0: 10, 2: 30}, 5)], [({}, 4), ({1.0: 5}, 3)])
     check(borrowed_tuple_reads, [((10, 20), PairNT(3, 4))], [((10, 20.5), PairNT(3, 4)), ((1, 2), PairNT(3.5, 4))])
     check(virtual_unboxed_struct, [(5, 2.0), (-3, 4.0)], [(0, 1.0), (100, 3.5)])
+
+
+@pdc.dataclass(frozen=True, slots=True)
+@pdc.class_struct_options(no_gc=True, unboxed='auto')
+class _TestInlineSym:
+    type: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+
+
+_TEST_INLINE_SYM_ZERO = _TestInlineSym(0, 0)
+
+
+@pdc.dataclass(slots=True)
+@pdc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+class _TestInlineCon:
+    kind: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_extra_options(inline=True)
+    bits: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i64')
+
+
+@pdc.dataclass(frozen=True, slots=True)
+@pdc.class_struct_options(no_gc=True, unboxed='auto')
+class _TestInlineRecMid:
+    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_extra_options(inline=True)
+    tag: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+
+
+@pdc.dataclass(slots=True)
+@pdc.class_struct_options(no_gc=True, unboxed='auto')
+class _TestInlineRecOuter:
+    mid: _TestInlineRecMid = pdc.field(default_factory=_TestInlineRecMid) | pdc.field_extra_options(inline=True)
+
+
+@pdc.dataclass(frozen=True, slots=True)
+class _TestInlineTaggedSym:
+    name: str
+    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+
+
+@pdc.dataclass(slots=True)
+class _TestInlineNamedCon:
+    ts: _TestInlineTaggedSym = pdc.field() | pdc.field_extra_options(inline=True)
+
+
+def _test_inline_make_pair(a: int, b: int) -> _TestInlineSym:
+    return _TestInlineSym(a & 7, b & 0xFFFF)
+
+
+def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
+    """
+    Verify pure-Python `field_extra_options(inline=True)` + multi-block / spliced-join / cold-`FrameState`
+    `AllocInstance` scalar replacement (`VirtualRecord(ctor=None)`):
+    - `read_sym`, `copy_sym`, `set_new_sym`, `set_new_sym_masked`, `cmp_syms`, recursive `read_rec`, boxed-slot
+      `read_named`/`copy_named`, and non-inline helper `use_helper_sym` eliminate `AllocInstance` completely (0).
+    - `make_con_arena` keeps ONLY `AllocInstance _TestInlineCon arena` (0 `AllocInstance _TestInlineSym`).
+    - Cold exits (wrong receiver type, `i32` overflow with zero partial mutation, `TypeError`, raising setter
+      with `owned_mask != 0`) materialize the exact `_TestInlineSym`/`_TestInlineTaggedSym` instance lazily and pass
+      `--hir-refs`.
+    """
+
+    class _Sink:
+        def __init__(self) -> None:
+            self.sym: ta.Any = None
+            self.ts: ta.Any = None
+
+    class _RaisingSink:
+        @property
+        def ts(self) -> ta.Any:
+            return None
+
+        @ts.setter
+        def ts(self, v: ta.Any) -> None:
+            raise RuntimeError(f'reject:{v.name}:{v.id}')
+
+    class _SymHolder:
+        def __init__(self, sym: _TestInlineSym) -> None:
+            self.sym = sym
+
+    def read_sym(c: _TestInlineCon) -> int:
+        s = c.sym
+        return s.type + s.id
+
+    def copy_sym(dst: ta.Any, src: _TestInlineCon) -> None:
+        dst.sym = src.sym
+
+    def set_new_sym(dst: _TestInlineCon, t: int, i: int) -> None:
+        dst.sym = _TestInlineSym(t, i)
+
+    def set_new_sym_masked(dst: _TestInlineCon, t: int, i: int) -> None:
+        dst.sym = _TestInlineSym(t & 3, i & 0xFFFF)
+
+    def cmp_syms(a: ta.Any, b: ta.Any) -> bool:
+        return a.sym == b.sym
+
+    def make_con_arena(ar: Arena, kind: int, t: int, i: int) -> _TestInlineCon:
+        return ar.alloc(_TestInlineCon, kind, _TestInlineSym(t & 3, i & 0xFFFF), 0)
+
+    def read_rec(r: _TestInlineRecOuter) -> int:
+        return r.mid.sym.type + r.mid.sym.id + r.mid.tag
+
+    def read_named(nc: _TestInlineNamedCon) -> int:
+        return nc.ts.id + len(nc.ts.name)
+
+    def copy_named(dst: ta.Any, src: _TestInlineNamedCon) -> None:
+        dst.ts = src.ts
+
+    def use_helper_sym(a: int, b: int) -> int:
+        s = _test_inline_make_pair(a, b)
+        return s.type + s.id
+
+    c0 = _TestInlineCon(1, _TestInlineSym(2, 3), 4)
+    c1 = _TestInlineCon(5, _TestInlineSym(6, 7), 8)
+    c2 = _TestInlineCon(9, _TestInlineSym(2, 3), 10)
+    c_diff = _TestInlineCon(5, _TestInlineSym(6, 7), 8)
+    r0 = _TestInlineRecOuter(_TestInlineRecMid(_TestInlineSym(1, 2), 3))
+    nc0 = _TestInlineNamedCon(_TestInlineTaggedSym('alpha', 10))
+    nc1 = _TestInlineNamedCon(_TestInlineTaggedSym('beta', 20))
+
+    with hir_session(direct_entries=True):
+        ar = Arena()
+        for fn, args, want_ai in (
+            (read_sym, (c0,), 0),
+            (copy_sym, (c1, c0), 0),
+            (set_new_sym, (c1, 2, 3), 0),
+            (set_new_sym_masked, (c1, 2, 3), 0),
+            (cmp_syms, (c0, c2), 0),
+            (make_con_arena, (ar, 1, 2, 3), 1),
+            (read_rec, (r0,), 0),
+            (read_named, (nc0,), 0),
+            (copy_named, (nc1, nc0), 0),
+            (use_helper_sym, (1, 2), 0),
+        ):
+            drive(fn, [args])
+            g = graph_of(fn)
+            assert g.count('AllocInstance') == want_ai, (fn.__name__, want_ai, g)
+            if want_ai == 1:
+                assert 'AllocInstance _TestInlineCon arena' in g and 'AllocInstance _TestInlineSym' not in g, g
+            assert (api.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None, fn.__name__
+
+        # Hot & cold deopt materialization verification!
+        assert read_sym(c0) == 5
+        assert cmp_syms(c0, c2) is True
+        assert cmp_syms(c0, c_diff) is False
+        assert cmp_syms(c0, c0) is True
+        assert cmp_syms(c0, _SymHolder(_TestInlineSym(2, 3))) is True
+        assert cmp_syms(c0, _SymHolder(_TestInlineSym(2, 99))) is False
+
+        sink = _Sink()
+        copy_sym(sink, c0)
+        assert type(sink.sym) is _TestInlineSym and sink.sym == _TestInlineSym(2, 3)
+
+        # Overflow on 1st or 2nd i32 arg (>64-bit -> OverflowError) must raise with ZERO partial mutation of dst!
+        c_guard = _TestInlineCon(1, _TestInlineSym(11, 22), 0)
+        with pytest.raises(OverflowError):
+            set_new_sym(c_guard, 1 << 70, 99)
+        assert c_guard.sym == _TestInlineSym(11, 22)
+        with pytest.raises(OverflowError):
+            set_new_sym(c_guard, 77, 1 << 70)
+        assert c_guard.sym == _TestInlineSym(11, 22)
+        with pytest.raises(TypeError):
+            set_new_sym(c_guard, 77, 'bad')  # type: ignore[arg-type]
+        assert c_guard.sym == _TestInlineSym(11, 22)
+        set_new_sym(c_guard, 77, 88)
+        assert c_guard.sym == _TestInlineSym(77, 88)
+
+        # Arena constructor cold deopt (kind overflow) while VirtualRecord _TestInlineSym is live on stack.
+        with pytest.raises(OverflowError):
+            make_con_arena(ar, 1 << 70, 2, 3)
+        c_made = make_con_arena(ar, 4, 3, 99)
+        assert c_made.kind == 4 and c_made.sym == _TestInlineSym(3, 99)
+
+        # Boxed-slot VirtualRecord (owned_mask != 0) cold materialization + raising setter!
+        copy_named(sink, nc0)
+        assert type(sink.ts) is _TestInlineTaggedSym and sink.ts == _TestInlineTaggedSym('alpha', 10)
+        with pytest.raises(RuntimeError, match='reject:alpha:10'):
+            copy_named(_RaisingSink(), nc0)
+        assert read_named(nc0) == 15
+        assert read_rec(r0) == 6
+        assert use_helper_sym(5, 100) == 105
+        ar.close()
+
+    # Refcount & interpreter-parity verification across hot + cold materialization exits (`--hir-refs`).
+    check(read_sym, [(c0,)], [(c1,), (_SymHolder(_TestInlineSym(4, 5)),)])
+    check(copy_sym, [lambda: (_TestInlineCon(), c0)], [lambda: (_Sink(), c0)])
+    check(
+        set_new_sym,
+        [lambda: (_TestInlineCon(), 3, 4)],
+        [
+            lambda: (_TestInlineCon(), 1 << 70, 4),
+            lambda: (_TestInlineCon(), 3, 1 << 70),
+            lambda: (_TestInlineCon(), 3, 'x'),
+        ],
+    )
+    check(
+        cmp_syms,
+        [(c0, c2), (c0, c_diff)],
+        [(c0, _SymHolder(_TestInlineSym(2, 3))), (c0, _SymHolder(_TestInlineSym(9, 9)))],
+    )
+    check(read_rec, [(r0,)], [(_TestInlineRecOuter(_TestInlineRecMid(_TestInlineSym(9, 8), 7)),)])
+    check(read_named, [(nc0,)], [(_TestInlineNamedCon(_TestInlineTaggedSym('hello' + '!', 3)),)])
+    check(
+        copy_named,
+        [lambda: (_TestInlineNamedCon(_TestInlineTaggedSym('z', 0)), nc0)],
+        [lambda: (_Sink(), nc0), lambda: (_RaisingSink(), nc0)],
+    )
+    check(use_helper_sym, [(1, 2), (7, 10)], [(100, 70000)])

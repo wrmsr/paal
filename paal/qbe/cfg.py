@@ -642,11 +642,9 @@ def if_graph(ifb: Blk) -> tuple[Blk, Blk, Blk] | None:
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
 class _Jmp:
-    type: int = dc.field(default=0) | dc.unboxed_as('i32')
+    type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
     arg: Ref = R
     s1: Blk | None = None
     s2: Blk | None = None

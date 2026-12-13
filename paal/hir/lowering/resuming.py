@@ -112,12 +112,33 @@ class CalleeResumer:
             raised = lo.cont(cold=True)
             b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
             b.block(raised, cold=True)
-            for entry in state.stack[base:]:
-                v = entry.value
-                if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
+            seen_vr: set[int] = set()
+            for _, v in state.pending:
+                if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
+                    seen_vr.add(id(v))
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+
+            for entry in state.stack[:base]:
+                v = entry.value
+                if (
+                        entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
+                        v.owned_mask and id(v) not in seen_vr
+                ):
+                    seen_vr.add(id(v))
+                    for k, a in enumerate(v.args[1:]):
+                        if v.owned_mask & (1 << k):
+                            b.sr_xclose(lo.val(a))
+
+            for entry in state.stack[base:]:
+                v = entry.value
+                if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
+                    if id(v) not in seen_vr:
+                        seen_vr.add(id(v))
+                        for k, a in enumerate(v.args[1:]):
+                            if v.owned_mask & (1 << k):
+                                b.sr_xclose(lo.val(a))
 
                 elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
                         v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
@@ -334,12 +355,25 @@ class CalleeResumer:
                         (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
                 )
             )
+            owned_below = (
+                tuple(
+                    v.number
+                    for _, v in state.pending
+                    if isinstance(v, VirtualRecord) and bool(v.owned_mask)
+                ),
+                tuple(
+                    entry.value.number
+                    for entry in state.stack[:base]
+                    if entry.owned and not entry.dup and
+                    isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)
+                ),
+            )
             vti_below = tuple(
                 entry.value.number
                 for entry in state.stack[:base]
                 if type(entry.value).__name__ == 'VirtualTupleIter'
             )
-            key = (outermost.resumed.number, call.offset, window, len(state.stack), owned_win, vti_below)
+            key = (outermost.resumed.number, call.offset, window, len(state.stack), owned_win, owned_below, vti_below)
             existing = self._shared_exits.get(key)
             if existing is None:
                 lbl = lo.cont(cold=True)
@@ -354,12 +388,33 @@ class CalleeResumer:
         returned, raised = lo.cont(cold=True), lo.cont(cold=True)
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
-        for entry in state.stack[base:]:
-            v = entry.value
-            if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
+        seen_vr_r: set[int] = set()
+        for _, v in state.pending:
+            if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr_r:
+                seen_vr_r.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         b.sr_xclose(lo.val(a))
+
+        for entry in state.stack[:base]:
+            v = entry.value
+            if (
+                    entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
+                    v.owned_mask and id(v) not in seen_vr_r
+            ):
+                seen_vr_r.add(id(v))
+                for k, a in enumerate(v.args[1:]):
+                    if v.owned_mask & (1 << k):
+                        b.sr_xclose(lo.val(a))
+
+        for entry in state.stack[base:]:
+            v = entry.value
+            if entry.owned and not entry.dup and isinstance(v, VirtualRecord) and v.owned_mask:
+                if id(v) not in seen_vr_r:
+                    seen_vr_r.add(id(v))
+                    for k, a in enumerate(v.args[1:]):
+                        if v.owned_mask & (1 << k):
+                            b.sr_xclose(lo.val(a))
 
             elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
                     v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):

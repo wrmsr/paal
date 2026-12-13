@@ -1421,8 +1421,53 @@ def _analyze_graph(
                                 g_ref = register_obj(g_cls)
                                 add_pin(g_ref)
 
+            elif isinstance(op, VirtualRecord) and op.ctor is None:
+                rcls_t = op.type
+                if rcls_t is None or not issubclass(type(rcls_t), type):
+                    raise UncacheableError('virtual_record_unknown_cls')
+                cls_ref = register_obj(rcls_t, extra_offsets=(_LL['type_alloc_offset'],))
+                add_pin(cls_ref)
+                add_val(TypeCheck(cls_ref, require_ctor_alloc=True))
+                for st_off, st_kind, st_attr in op.alloc_stores:
+                    if st_kind == 'obj':
+                        cands_vr = (
+                            ([st_attr] if st_attr else []) +
+                            _cls_candidate_attrs(rcls_t, graph_candidate_names)
+                        )
+                        matched_vr = ''
+                        matched_vr_via = False
+                        for cand in cands_vr:
+                            icand = sys.intern(cand)
+                            ps_c = _rt.plan_store_attr(rcls_t, icand)
+                            if ps_c is not None and ps_c[2] == st_off and ps_c[0] == 'slot':
+                                matched_vr, matched_vr_via = cand, False
+                                break
+
+                            ps_c = _rt.plan_field_store(rcls_t, icand, True)
+                            if ps_c is not None and ps_c[2] == st_off and ps_c[0] == 'slot':
+                                matched_vr, matched_vr_via = cand, True
+                                break
+
+                        if not matched_vr:
+                            raise UncacheableError('virtual_record_slot_mismatch', f'{rcls_t}.{st_attr!r} +{st_off}')
+                        add_val(StorePlanCheck(cls_ref, matched_vr, matched_vr_via, True, st_off))
+                    else:
+                        if not st_attr:
+                            raise UncacheableError('virtual_record_member_no_attr', f'{rcls_t} +{st_off} {st_kind}')
+                        iattr = sys.intern(st_attr)
+                        pms_f = _rt.plan_member_store(rcls_t, iattr, False)
+                        if pms_f is not None and pms_f[1] == st_off and pms_f[2] == st_kind:
+                            add_val(StorePlanCheck(cls_ref, st_attr, False, True, st_off, member_kind=st_kind))
+                        else:
+                            pms_t = _rt.plan_member_store(rcls_t, iattr, True)
+                            if pms_t is None or pms_t[1] != st_off or pms_t[2] != st_kind:
+                                raise UncacheableError(
+                                    'virtual_record_member_mismatch', f'{rcls_t}.{st_attr} +{st_off} {st_kind}',
+                                )
+                            add_val(StorePlanCheck(cls_ref, st_attr, True, True, st_off, member_kind=st_kind))
+
             elif isinstance(op, (CallRecord, VirtualRecord)):
-                ctor = op.ctor
+                ctor = check.not_none(op.ctor)
                 rcls = pins_by_id.get(ctor.type_addr)
                 if rcls is None or not issubclass(type(rcls), type):
                     raise UncacheableError('call_record_unknown_cls', f'{ctor.type_addr:#x}')
@@ -1577,9 +1622,13 @@ def _step_flow_type(
         cur[id(op)] = op.cls
 
     elif isinstance(op, (CallRecord, VirtualRecord)):
-        rcls = pins_by_id.get(op.ctor.type_addr)
-        if rcls is not None and issubclass(type(rcls), type):
-            cur[id(op)] = ta.cast(type, rcls)
+        if op.ctor is None:
+            if op.type is not None:
+                cur[id(op)] = op.type
+        else:
+            rcls = pins_by_id.get(op.ctor.type_addr)
+            if rcls is not None and issubclass(type(rcls), type):
+                cur[id(op)] = ta.cast(type, rcls)
 
     elif op_name == 'LoadLocal':
         lkey = ('local', getattr(op, 'index'))

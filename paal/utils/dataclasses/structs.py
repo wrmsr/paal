@@ -96,56 +96,6 @@ def field_struct_options(
     return inner
 
 
-#
-
-
-def no_gc(v: bool = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'no_gc': v,
-        })
-        return cls
-    return inner
-
-
-def arena(v: bool = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'arena': v,
-        })
-        return cls
-    return inner
-
-
-def unboxed(v: bool | ta.Literal['auto'] = True) -> ta.Callable[[T], T]:
-    def inner(cls):
-        check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
-            'unboxed': v,
-        })
-        return cls
-    return inner
-
-
-def unboxed_as(uty: UnboxedType | ta.Literal[False]) -> field_modifier:
-    @field_modifier
-    def inner(f: dc.Field) -> dc.Field:
-        f.metadata = types.MappingProxyType({
-            **f.metadata,
-            _STRUCT_OPTIONS_ATTR: {
-                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
-                'unboxed': uty,
-            },
-        })
-        return f
-    return inner
-
-
 ##
 
 
@@ -159,7 +109,12 @@ def get_class_struct_options(cls: type) -> ClassStructOptions:
 
 
 def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
-    raw = f.metadata.get(_STRUCT_OPTIONS_ATTR)
+    if not f.metadata:
+        return FieldStructOptions()
+    try:
+        raw = f.metadata[_STRUCT_OPTIONS_ATTR]
+    except (KeyError, AttributeError, TypeError):
+        return FieldStructOptions()
     if raw is None:
         return FieldStructOptions()
     if not isinstance(raw, ta.Mapping):

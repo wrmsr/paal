@@ -115,8 +115,7 @@ def test_driver_releases_blocks_with_gc_disabled(monkeypatch, failure, records_i
     blocks = []
 
     @dc.dataclass(slots=True, weakref_slot=True, init=False)
-    @dc.no_gc(True)
-    @dc.arena(True)
+    @dc.class_struct_options(no_gc=True, arena=True)
     class TrackedBlock(Blk):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
@@ -249,16 +248,14 @@ def test_complex_loop_phis_and_aliases_release_with_gc_disabled(monkeypatch, arc
     tracked_phis: list[weakref.ref] = []
 
     @dc.dataclass(slots=True, weakref_slot=True, init=False)
-    @dc.no_gc(True)
-    @dc.arena(True)
+    @dc.class_struct_options(no_gc=True, arena=True)
     class TrackedBlk(Blk):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
             tracked_blks.append(weakref.ref(self))
 
     @dc.dataclass(slots=True, weakref_slot=True, init=False)
-    @dc.no_gc(True)
-    @dc.arena(True)
+    @dc.class_struct_options(no_gc=True, arena=True)
     class TrackedPhi(Phi):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)

@@ -29,8 +29,7 @@ from .store import ProfileStore
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Record(Op):
     """`probe`'s record of `instr`, about to run: args are the operands it watches; `words`, where it is kept."""
 

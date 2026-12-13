@@ -1466,11 +1466,10 @@ def test_layer2_p1b_analyze_int_ranges() -> None:
     from ...utils import dataclasses as udc  # noqa: PLC0415
 
     @udc.dataclass(slots=True)
-    @udc.no_gc(True)
-    @udc.unboxed('auto')
+    @udc.class_struct_options(no_gc=True, unboxed='auto')
     class U32Box:
-        a: int = udc.field(default=0) | udc.unboxed_as('u32')
-        b: int = udc.field(default=0) | udc.unboxed_as('u32')
+        a: int = udc.field(default=0) | udc.field_struct_options(unboxed='u32')
+        b: int = udc.field(default=0) | udc.field_struct_options(unboxed='u32')
 
     def bitset_ops(x: int) -> int:
         if x < 0:

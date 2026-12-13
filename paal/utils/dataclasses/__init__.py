@@ -100,11 +100,6 @@ from .structs import (  # noqa
     class_struct_options,
     field_struct_options,
 
-    no_gc,
-    arena,
-    unboxed,
-    unboxed_as,
-
     UnboxedType,
     UNBOXED_TYPES,
 )

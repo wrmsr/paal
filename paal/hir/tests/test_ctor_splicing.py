@@ -202,10 +202,12 @@ def test_ctor_splicing_and_top_level_dict_shapes() -> None:
         g_ab = graph_of(ns['make_concrete'])
         assert 'AllocInstance ConcreteItem' in g_ab and 'GuardFunction AbcItem.__init__' in g_ab, g_ab
 
-        # 5. CALL_FUNCTION_EX 0-arg constructor through *args/**kwargs wrapper -> AllocInstance, zero Call!
+        # 5. CALL_FUNCTION_EX 0-arg constructor through *args/**kwargs wrapper -> spliced & scalar-replaced
+        #    (zero Call; non-escaping Empty() elided straight to Const <class 'Empty'>!).
         drive(ns['call_wrap_empty'], [()])
         g_ex = graph_of(ns['call_wrap_empty'])
-        assert 'AllocInstance Empty' in g_ex and 'Call' not in g_ex, g_ex
+        assert 'Call' not in g_ex and "Const <class 'Empty'>" in g_ex and 'AllocInstance Empty' not in g_ex, g_ex
+        assert ns['call_wrap_empty']() == 'Empty'
 
         # 6. Class with __del__ is NOT constructor-spliced (plan_ctor_alloc returns False).
         drive(ns['make_with_del'], [(7,)])
@@ -397,18 +399,16 @@ def test_wave5b_frameless_nested_ctor_dead_end_cold_branch_and_wrapper(monkeypat
 from paal.utils import dataclasses as dc
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class Inner:
-    kind: int = dc.field(default=0) | dc.unboxed_as('i32')
-    val: int = dc.field(default=0) | dc.unboxed_as('i32')
+    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class Outer:
     label: str
-    code: int = dc.field(default=0) | dc.unboxed_as('i32')
+    code: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
     inner: Inner = dc.field(default_factory=Inner)
 
 def make_outer(label: str, code: int) -> Outer:

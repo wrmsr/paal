@@ -30,8 +30,7 @@ RIP: ta.Final = Amd64Register('rip', Amd64RegisterClass.GPR, 64, -1)
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class Amd64Memory:
     base: Amd64Register | None = None
     index: Amd64Register | None = None

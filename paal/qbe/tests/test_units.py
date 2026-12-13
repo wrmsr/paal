@@ -99,14 +99,20 @@ def test_ref_values_across_table_boundaries(name, kind, signed):
             assert types.rsval(got) == value
 
 
-def test_symbol_values_are_shared_without_sharing_mutable_payloads():
+def test_symbol_values_are_inlined_without_sharing_mutable_payloads():
     from ...utils import dataclasses as dc
 
+    assert 'sym' not in types.Con.__slots__
+    assert '__dataclass_inline_sym__type__' in types.Con.__slots__
+    assert '__dataclass_inline_sym__id__' in types.Con.__slots__
+    assert 'sym' not in types.Alias.__slots__
+    assert 'alias_sym' not in types.Tmp.__slots__
+
     a, b = types.Con(), types.Con()
-    assert a.sym is b.sym
+    assert a.sym == b.sym == types.SYM_ZERO
     a.sym = types.Sym(types.STHR, 7)
     copied = a.copy()
-    assert copied.sym is a.sym
+    assert copied.sym == a.sym
     copied.sym = types.Sym(types.SEXT, 8)
     assert a.sym == types.Sym(types.STHR, 7)
     assert b.sym == types.Sym()

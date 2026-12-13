@@ -30,34 +30,29 @@ from ..arena import is_arena_struct_type
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
 class PodNode:
-    op: int = dc.field(default=0) | dc.unboxed_as('i32')
-    val: int = dc.field(default=0) | dc.unboxed_as('i64')
-    flag: bool = dc.field(default=False) | dc.unboxed_as('bool')
+    op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    flag: bool = dc.field(default=False) | dc.field_struct_options(unboxed='bool')
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
 class ObjNode:
-    tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
     payload: object = None
     extra: list[int] | None = None
 
 
 @dc.dataclass(slots=True, weakref_slot=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class WeakNode:
     x: int = 0
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class NonArenaNode:
     x: int = 0
 
@@ -118,13 +113,13 @@ def test_arena_cage_invariants_and_zero_naughty_header_writes() -> None:
 def test_arena_decorator_and_type_validation() -> None:
     with pytest.raises(TypeError, match='arena requires slots=True'):
         @dc.dataclass
-        @dc.arena(True)
+        @dc.class_struct_options(arena=True)
         class BadNoSlots:
             x: int = 0
 
     with pytest.raises(TypeError, match='arena requires no_gc=True'):
         @dc.dataclass(slots=True)
-        @dc.arena(True)
+        @dc.class_struct_options(arena=True)
         class BadNoNoGc:
             x: int = 0
 
@@ -150,8 +145,7 @@ def test_arena_object_slots_kwargs_weakrefs_and_init_exception_safety() -> None:
     assert arena_cage_stats()['slabs_in_use'] == 0
 
     @dc.dataclass(slots=True)
-    @dc.no_gc(True)
-    @dc.arena(True)
+    @dc.class_struct_options(no_gc=True, arena=True)
     class ExplodingNode:
         a: object = None
         b: int = 0
@@ -329,20 +323,16 @@ def test_arena_multithreaded_cross_thread_escape_and_qsbr_stress() -> None:
 
 
 @dc.dataclass(slots=True, init=False)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
 class BareArenaNode:
-    val: int = dc.field(default=0) | dc.unboxed_as('i64')
+    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
 class BigInitArenaNode:
-    a: int = dc.field(default=0) | dc.unboxed_as('i64')
-    b: int = dc.field(default=0) | dc.unboxed_as('i64')
+    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
     tag: object = None
 
     def __init__(self, a: int = 0, b: int = 0, tag: object = None) -> None:
@@ -356,8 +346,7 @@ class BigInitArenaNode:
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class ExplodingArenaNode:
     payload: object = None
     code: int = 0

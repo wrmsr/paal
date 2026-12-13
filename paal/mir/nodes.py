@@ -35,14 +35,13 @@ class Ty(Enum):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Value:
     """Base for anything that can appear as an operand."""
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 @dc.class_extra_options(cache_hash=True)
 class Temp(Value):
     """An SSA temporary, rendered ``%name``."""
@@ -51,8 +50,7 @@ class Temp(Value):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 @dc.class_extra_options(cache_hash=True)
 class Const(Value):
     """An integer constant (including full 64-bit addresses baked in at compile time)."""
@@ -65,7 +63,7 @@ class Const(Value):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Inst:
     """Base for non-terminator instructions."""
 
@@ -75,9 +73,7 @@ class Inst:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
 class Comment(Inst):
     """
     A diagnostic note, rendered ``# text`` (the comments switch, docs/47). It defines and uses nothing: every pass lets
@@ -94,8 +90,7 @@ class Comment(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Copy(Inst):
     dst: Temp
     ty: Ty
@@ -103,7 +98,7 @@ class Copy(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Bin(Inst):
     """Base for two-operand arithmetic; the concrete subclass carries the QBE mnemonic in ``op``."""
 
@@ -116,99 +111,85 @@ class Bin(Inst):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Add(Bin):
     op = 'add'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Sub(Bin):
     op = 'sub'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Mul(Bin):
     op = 'mul'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Div(Bin):
     op = 'div'  # signed for integers; IEEE division for d/s
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Udiv(Bin):
     op = 'udiv'  # unsigned integer division
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Rem(Bin):
     op = 'rem'  # signed integer remainder
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Urem(Bin):
     op = 'urem'  # unsigned integer remainder
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class And(Bin):
     op = 'and'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Or(Bin):
     op = 'or'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Xor(Bin):
     op = 'xor'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Shl(Bin):
     op = 'shl'
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Sar(Bin):
     op = 'sar'  # arithmetic shift right
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Shr(Bin):
     op = 'shr'  # logical shift right
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Cmp(Inst):
     """
     A QBE comparison: ``dst = op lhs, rhs`` producing a 0/1 in ``ty`` (w or l). ``op`` carries the full type-suffixed
@@ -224,8 +205,7 @@ class Cmp(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Load(Inst):
     """
     Load from ``addr`` into a ``ty``-sized dst. ``op`` overrides the QBE load mnemonic (default ``load{ty}``); e.g.
@@ -241,8 +221,7 @@ class Load(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Store(Inst):
     """
     Store a ``ty``-sized value to ``addr`` (rendered ``storel``/``storew``). ``op`` overrides the QBE store mnemonic,
@@ -259,8 +238,7 @@ class Store(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class RetAddr(Inst):
     """Read the caller's return address (``__builtin_return_address(0)``) into a 64-bit temp."""
 
@@ -268,8 +246,7 @@ class RetAddr(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class CasB(Inst):
     """
     Atomic byte compare-and-swap: ``dst =w casb addr, packed`` where ``packed = (desired << 8) | expected`` is a
@@ -283,8 +260,7 @@ class CasB(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Conv(Inst):
     """
     A unary conversion (QBE ``%dst =<ty> <op> <src>``). Used for ``sltof`` - a signed 64-bit int to an IEEE double -
@@ -299,9 +275,7 @@ class Conv(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
 class Alloc(Inst):
     """
     Stack-allocate ``size`` bytes (8-aligned) in the function's frame; ``dst`` is a pointer to it. QBE requires these in
@@ -315,8 +289,7 @@ class Alloc(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Arg:
     """One argument of a call: its type and value."""
 
@@ -325,8 +298,7 @@ class Arg:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Call(Inst):
     """A call through ``fn`` (a Temp holding an address, or a Const address). ``dst``/``ty`` are None for void calls."""
 
@@ -337,8 +309,7 @@ class Call(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Phi(Inst):
     """
     An SSA join: ``dst`` takes the value of the incoming edge control arrived by - ``incoming`` is ((pred label, value),
@@ -352,7 +323,7 @@ class Phi(Inst):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Macro(Inst):
     """
     A semantic instruction with no QBE spelling of its own: an operation of the *runtime* (a _PyStackRef close, a
@@ -377,21 +348,19 @@ class Macro(Inst):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Term:
     """Base for block terminators."""
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Jmp(Term):
     target: str
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Jnz(Term):
     cond: Value
     if_true: str
@@ -399,8 +368,7 @@ class Jnz(Term):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Ret(Term):
     value: Value | None
 
@@ -410,9 +378,7 @@ class Ret(Term):
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
 class Block:
     label: str
     insts: list[Inst] = dc.field(default_factory=list)
@@ -426,8 +392,7 @@ class Block:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.arena(True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class Param:
     ty: Ty
     temp: Temp

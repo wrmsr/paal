@@ -35,6 +35,7 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Yield
+from ..ir.graphs import dominates
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
@@ -69,9 +70,12 @@ from ..ir.ops import FloatBinary
 from ..ir.ops import FloatCompare
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
+from ..ir.ops import GuardCell
+from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardFunction
+from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
@@ -124,8 +128,10 @@ from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
 from ..ir.ops import TupleSlice
 from ..ir.ops import TupleSplice
+from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDictIter
@@ -244,6 +250,7 @@ def _replace_virtual_record_state(
         targets: ta.AbstractSet[Value],
         vr: Value,
         add_pending: tuple[int, Value] | None = None,
+        stolen_drops: ta.Sequence[Value] = (),
 ) -> FrameState:
     has_t = any(v in targets for v in state.values())
     need_pend = add_pending is not None and all(i != add_pending[0] for i, _ in state.pending)
@@ -260,7 +267,17 @@ def _replace_virtual_record_state(
     new_pending = tuple((i, vr if v in targets else v) for i, v in state.pending) if has_t else state.pending
     if need_pend and add_pending is not None:
         new_pending = tuple(sorted((*new_pending, add_pending), key=lambda p: p[0]))
-    new_drops = tuple(v for v in state.drops if v not in targets) if has_t else state.drops
+    if has_t and any(v in targets for v in state.drops):
+        kept_drops = [v for v in state.drops if v not in targets]
+        if stolen_drops:
+            seen_d = set(kept_drops)
+            for sv in stolen_drops:
+                if sv not in seen_d:
+                    kept_drops.append(sv)
+                    seen_d.add(sv)
+        new_drops = tuple(kept_drops)
+    else:
+        new_drops = state.drops
     new_callee = (
         state.callee.replaced(repl) if (has_t and state.callee is not None) else state.callee
     )
@@ -468,8 +485,11 @@ class EscapeAnalysis(Pass):
             changed = True
             iter_changed = True
 
-        if iter_changed and self._virtualize_records(graph):
-            order = graph.reachable()
+        if iter_changed:
+            if self._virtualize_records(graph):
+                order = graph.reachable()
+            if self._virtualize_alloc_instances(graph, order):
+                order = graph.reachable()
 
         if self._elide_empty_list_extend(order):
             changed = True
@@ -2463,385 +2483,1580 @@ class EscapeAnalysis(Pass):
         return True
 
     @staticmethod
-    def _virtualize_alloc_instances(graph: Graph, order: list[Block]) -> bool:
+    def _find_alloc_join(
+            order: list[Block],
+            b_init: Block,
+            ai: AllocInstance,
+            expected_cold: Block | None = None,
+    ) -> tuple[
+        bool,
+        tuple[str, Block, int, Block, Phi, int, Op | None, tuple[Op, ...]] | None,
+    ]:
         """
-        Intra-block scalar replacement for non-escaping `AllocInstance(cls, version)` + `StoreField` + `LoadField`
-        sequences when `inst` never appears in any kept op's `FrameState` (zero heap allocation, zero `VirtualRecord`).
+        Detect optional spliced-call/property/ctor join `phi(ai, Resumed)` whose cold `resumed` predecessor can be
+        redirected straight to `Leave(state)`:
+          - Mode `'cut'`: `p_cold` has `CheckBreaker` or `GuardType(cold_v)` inside `p_cold` (same as
+            `_find_virtual_record_join`).
+          - Mode `'join_leave'`: `p_cold` has only `[Resumed, (Close|Release)*]` and `b_join` starts with pure
+            `(LoadLocal(state=None), Const, Null)*` followed by an op `gt` with top-level `gt.state` (`callee is None`,
+            no `pending`, no reference to `ai`).
         """
 
-        changed = False
-        for b_def in order:
-            i = 0
-            while i < len(b_def.ops):
-                ai = b_def.ops[i]
-                if not isinstance(ai, AllocInstance) or ai.args:
-                    i += 1
+        phi_uses: list[tuple[Block, Phi]] = [
+            (b, phi)
+            for b in order
+            for phi in b.phis
+            if any(v is ai for v in phi.incoming)
+        ]
+        if not phi_uses:
+            return (expected_cold is None), None
+        if len(phi_uses) > 1:
+            return False, None
+
+        b_join, join_phi = phi_uses[0]
+        if not (
+                len(b_join.preds) == 2 and b_init in b_join.preds and
+                isinstance(b_init.term, Jump) and b_init.term.target is b_join
+        ):
+            return False, None
+
+        hot_idx = b_join.preds.index(b_init)
+        cold_idx = 1 - hot_idx
+        p_cold = b_join.preds[cold_idx]
+        cold_v = join_phi.incoming[cold_idx]
+        if expected_cold is not None and p_cold is not expected_cold:
+            return False, None
+
+        if not (
+                join_phi.incoming[hot_idx] is ai and
+                isinstance(cold_v, Resumed) and
+                isinstance(p_cold.term, Jump) and p_cold.term.target is b_join and
+                len(p_cold.ops) >= 1 and p_cold.ops[0] is cold_v and
+                not any(v is join_phi for b in order for p in b.phis for v in p.incoming)
+        ):
+            return False, None
+
+        # Mode 1: cut inside `p_cold` at `CheckBreaker` or `GuardType(cold_v)`.
+        cut_idx = -1
+        for k_c in range(1, len(p_cold.ops)):
+            cop = p_cold.ops[k_c]
+            if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
+                if (
+                        cop.state is not None and
+                        not any(v is ai for v in cop.state.values()) and
+                        all(
+                            isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
+                            (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
+                            for tail_op in p_cold.ops[k_c:]
+                        )
+                ):
+                    cut_idx = k_c
+                break
+
+            if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                break
+
+        if cut_idx >= 1:
+            return True, ('cut', b_join, hot_idx, p_cold, join_phi, cut_idx, None, ())
+
+        # Mode 2: `p_cold` has only `[Resumed, (Close|Release)*]` and `b_join` starts with pure prefix + leaving op.
+        if all(
+                isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+                for cop in p_cold.ops[1:]
+        ):
+            prefix: list[Op] = []
+            gt: Op | None = None
+            for op in b_join.ops:
+                if (isinstance(op, LoadLocal) and op.state is None) or isinstance(op, (Const, Null)):
+                    prefix.append(op)
                     continue
+                if op.state is not None:
+                    gt = op
+                break
 
-                cls = ai.cls
-                dup_aliases: set[Op] = set()
-                targets: set[Value] = {ai}
-                for op in b_def.ops[i + 1:]:
-                    if isinstance(op, Dup) and op.args[0] in targets:
+            if (
+                    gt is not None and gt.state is not None and
+                    gt.state.callee is None and not gt.state.pending and
+                    not any(v is ai for v in gt.state.values()) and
+                    not any(q.incoming[cold_idx] is ai for q in b_join.phis)
+            ):
+                join_defs: set[Value] = set(b_join.ops)
+                prefix_set: set[Value] = set(prefix)
+                if all(v not in join_defs or v in prefix_set for v in gt.state.values()):
+                    return True, ('join_leave', b_join, hot_idx, p_cold, join_phi, len(p_cold.ops), gt, tuple(prefix))
+
+        return False, None
+
+    @staticmethod
+    def _try_virtualize_alloc_instance(
+            graph: Graph,
+            order: list[Block],
+            b_def: Block,
+            i_def: int,
+            ai: AllocInstance,
+    ) -> bool:
+        """
+        Scalar-replace a non-escaping `AllocInstance(cls, version)` across intra-block, spliced-call/property/ctor
+        `phi(ai, Resumed)` diamonds, single-def `StoreLocal`/`SwapLocal`, and cold `FrameState`s (emitting a lazy
+        `VirtualRecord(ctor=None, alloc_stores=...)` only when `ai` survives into a kept post-init `FrameState`).
+        """
+
+        if ai.args:
+            return False
+
+        cls = ai.cls
+        ver = ai.version
+
+        # Detect Shape 2 (ctor-splice init: `b_def` ends in `Branch(True, b_init, p_cold)` after pre-init guards).
+        pre_init_ops_allowed = (
+            Const, ConstInt, ConstFloat, ConstBool, Null,
+            GuardFunction, GuardCell, GuardGlobal, GuardClassVersion, GuardType, GuardNoDict, GuardNoFrameObject,
+        )
+        is_shape2 = False
+        b_init = b_def
+        init_start = i_def + 1
+        expected_cold: Block | None = None
+        pre_init_ops: list[Op] = []
+        if (
+                isinstance(b_def.term, Branch) and isinstance(b_def.term.cond, ConstBool) and
+                b_def.term.cond.value is True and
+                b_def.term.then is not b_def and
+                b_def.term.then.preds == [b_def] and
+                b_def.term.orelse.preds == [b_def] and
+                all(
+                    isinstance(op, pre_init_ops_allowed) and not any(a is ai for a in op.args)
+                    for op in b_def.ops[i_def + 1:]
+                )
+        ):
+            is_shape2 = True
+            pre_init_ops = list(b_def.ops[i_def + 1:])
+            b_init = b_def.term.then
+            init_start = 0
+            expected_cold = b_def.term.orelse
+
+        join_ok, join_info = EscapeAnalysis._find_alloc_join(order, b_init, ai, expected_cold)
+        if not join_ok:
+            return False
+
+        skip_cold = join_info[3] if join_info is not None else None
+        primary_targets: set[Value] = {ai}
+        if join_info is not None:
+            primary_targets.add(join_info[4])
+
+        # Collect `Dup` aliases of `primary_targets`.
+        dup_aliases: set[Op] = set()
+        targets: set[Value] = set(primary_targets)
+        while True:
+            added = False
+            for b in order:
+                if b is skip_cold:
+                    continue
+                for op in b.ops:
+                    if isinstance(op, Dup) and op not in dup_aliases and op.args[0] in targets:
                         dup_aliases.add(op)
                         targets.add(op)
+                        added = True
+            if not added:
+                break
 
-                # Ensure zero uses outside `b_def`, no Phis, no terminators.
-                bad = False
-                for ob in order:
-                    if any(v in targets for phi in ob.phis for v in phi.incoming):
-                        bad = True
-                        break
+        # Determine the initialization window in `b_init`: from `init_start` through the last `StoreField`/`StoreMember`
+        # on `targets` in `b_init`. Forbid any `StoreField`/`StoreMember` on `targets` outside this window.
+        init_end = init_start - 1
+        for j in range(init_start, len(b_init.ops)):
+            op = b_init.ops[j]
+            if isinstance(op, (StoreField, StoreMember)) and op.args[0] in targets:
+                init_end = j
 
-                    if ob is not b_def:
-                        if any(v in targets for op in ob.ops for v in op.operands()) or (
-                                ob.term is not None and any(v in targets for v in ob.term.operands())
-                        ):
-                            bad = True
-                            break
-                    else:
-                        if ob.term is not None and any(v in targets for v in ob.term.operands()):
-                            bad = True
-                            break
-
-                if bad:
-                    i += 1
+        for b in order:
+            if b is skip_cold:
+                continue
+            for j, op in enumerate(b.ops):
+                if b is b_init and init_start <= j <= init_end:
                     continue
+                if isinstance(op, (StoreField, StoreMember)) and op.args[0] in targets:
+                    return False
 
-                cur_fields: dict[int, Value] = {}
-                cur_members: dict[tuple[int, str], Value] = {}
-                i_kill = -1
-                alias_kills: set[int] = set()
-                delete_idxs: set[int] = set()
-                const_bools: dict[int, bool] = {}
-                field_loads: list[tuple[int, LoadField, Value]] = []
-                member_loads: list[tuple[int, LoadMember, Value]] = []
-                field_stores: list[tuple[int, StoreField]] = []
-                sf_old_kills: set[Op] = set()
-                sf_old_strips: list[tuple[Op, StoreField]] = []
-                sf_old_vals: set[StoreField] = set()
+        # Validate the init window (`pre_init_ops` + `b_init.ops[init_start : init_end + 1]`).
+        init_pure_ops = (
+            Const, ConstInt, ConstFloat, ConstBool, Null, BoxBool, LoadLocal,
+            GuardFunction, GuardCell, GuardGlobal, GuardClassVersion, GuardType, GuardNoDict,
+            GuardNoFrameObject, GuardNonNull, GuardIs, GuardCFunction, GuardFieldIs,
+            UnboxInt, UnboxIntIndex, UnboxFloat, UnboxNumber,
+            BoolOf, BoolNot, BoolToInt, IntBinary, IntCompare, FloatBinary, FloatCompare,
+            IsSame, IsNone, LoadMember,
+        )
+        init_rewind_clean = ai.state is not None
+        pre_init_rewind: list[Op] = []
+        for op in pre_init_ops:
+            if op.state is not None and any(v in targets for v in op.state.values()):
+                if not init_rewind_clean:
+                    return False
+                pre_init_rewind.append(op)
 
-                for j in range(i + 1, len(b_def.ops)):
-                    op = b_def.ops[j]
-                    if i_kill >= 0:
-                        if any(v in targets for v in op.operands()):
-                            bad = True
-                            break
+        cur_fields: dict[int, tuple[Value, str, bool, StoreField]] = {}
+        cur_members: dict[tuple[int, str], tuple[Value, str]] = {}
+        member_offsets: set[int] = set()
+        field_stores: list[tuple[int, StoreField, Value]] = []
+        checked_member_stores: list[tuple[int, StoreMember, Value]] = []
+        init_rewind_ops: list[Op] = []
+        init_field_loads: list[tuple[Block, int, LoadField, Value]] = []
+        init_member_loads: list[tuple[Block, int, LoadMember, Value]] = []
+        unwrapped_boxes: list[Op] = []
+        delete_ops: set[tuple[Block, int]] = set()
+        guard_types: dict[tuple[Block, int], GuardType] = {}
+        const_bools: dict[tuple[Block, int], bool] = {}
+        typeof_ops: dict[tuple[Block, int], TypeOf] = {}
+        sf_old_kills: set[Op] = set()
+        sf_old_strips: list[tuple[Op, StoreField]] = []
+        sf_old_vals: set[StoreField] = set()
 
-                        continue
-
-                    if op in dup_aliases:
-                        continue
-                    uses_arg = any(a in targets for a in op.args)
-                    if uses_arg:
-                        if _is_single_kill(op, ai):
-                            i_kill = j
-                            continue
-
-                        if isinstance(op, (Close, Release)) and not getattr(op, 'observed', False) and \
-                                op.args[0] in dup_aliases:
-                            if op.state is not None and any(v in targets for v in op.state.values()):
-                                bad = True
-                                break
-
-                            if isinstance(op, Close) or len(op.args) == 1:
-                                alias_kills.add(j)
-                                continue
-
-                            bad = True
-                            break
-
-                        if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls and \
-                                op.version == ai.version:
-                            delete_idxs.add(j)
-                            continue
-
-                        if isinstance(op, GuardNoDict) and op.args[0] in targets:
-                            delete_idxs.add(j)
-                            continue
-
-                        if isinstance(op, IsNone) and op.args[0] in targets:
-                            const_bools[j] = False
-                            continue
-
-                        if (
-                                isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
-                                isinstance(op.args[1], Const) and type(op.args[1].obj) is type
-                        ):
-                            const_bools[j] = issubclass(cls, op.args[1].obj)
-                            continue
-
-                        if (
-                                isinstance(op, StoreField) and op.args[0] in targets and
-                                (not ai.version or op.version == ai.version)
-                        ):
-                            val = op.args[1]
-                            if isinstance(val, (BoxFloat, BoxInt, BoxBool)):
-                                fv: Value = val.args[0]
-
-                            elif isinstance(val, Const):
-                                fv = val
-
-                            else:
-                                bad = True
-                                break
-
-                            if op.keeps:
-                                ok_old = True
-                                for ob in order:
-                                    if any(v is op for phi in ob.phis for v in phi.incoming):
-                                        ok_old = False
-                                        break
-
-                                    for mop in ob.ops:
-                                        if mop is op:
-                                            continue
-
-                                        if any(a is op for a in mop.args):
-                                            if isinstance(mop, Close) and mop.args[0] is op:
-                                                sf_old_kills.add(mop)
-
-                                            elif isinstance(mop, Release) and not mop.observed:
-                                                if mop.state is not None and any(v is op for v in mop.state.values()):
-                                                    ok_old = False
-                                                    break
-
-                                                if mop.args[0] is op:
-                                                    sf_old_kills.add(mop)
-                                                else:
-                                                    sf_old_strips.append((mop, op))
-
-                                            else:
-                                                ok_old = False
-                                                break
-
-                                        if mop.state is not None and (
-                                                any(e.value is op for e in mop.state.stack) or
-                                                any(v is op for _, v in mop.state.pending) or
-                                                any(v is op for _, v in mop.state.live) or
-                                                (mop.state.callee is not None and any(
-                                                    v is op for v in mop.state.callee.values()))
-                                        ):
-                                            ok_old = False
-                                            break
-
-                                    if not ok_old or (ob.term is not None and any(v is op for v in ob.term.operands())):
-                                        ok_old = False
-                                        break
-
-                                if not ok_old:
-                                    bad = True
-                                    break
-
-                                sf_old_vals.add(op)
-
-                            cur_fields[op.offset] = fv
-                            field_stores.append((j, op))
-                            continue
-
-                        if (
-                                isinstance(op, LoadField) and op.args[0] in targets and
-                                op.landing is None and not op.keys_version and not op.cold_attr and
-                                op.offset in cur_fields
-                        ):
-                            field_loads.append((j, op, cur_fields[op.offset]))
-                            continue
-
-                        if isinstance(op, StoreMember) and op.args[0] in targets:
-                            mv = op.args[1]
-                            m_infallible = op.kind in ('i64', 'f64', 'bool')
-                            if not m_infallible and (bounds := _MEMBER_INT_BOUNDS.get(op.kind)) is not None:
-                                m_infallible = (
-                                    (isinstance(mv, ConstInt) and bounds[0] <= mv.value <= bounds[1]) or
-                                    (isinstance(mv, LoadMember) and mv.kind == op.kind)
-                                )
-                            if m_infallible and op.offset not in cur_fields:
-                                cur_members[(op.offset, op.kind)] = mv
-                                delete_idxs.add(j)
-                                continue
-
-                            bad = True
-                            break
-
-                        if (
-                                isinstance(op, LoadMember) and op.args[0] in targets and
-                                (op.offset, op.kind) in cur_members and
-                                cur_members[(op.offset, op.kind)].rep is op.rep
-                        ):
-                            member_loads.append((j, op, cur_members[(op.offset, op.kind)]))
-                            delete_idxs.add(j)
-                            continue
-
-                        bad = True
-                        break
-
-                    # Any kept op referencing `targets` in `FrameState` disqualifies (no materialization).
-                    if op.state is not None and any(v in targets for v in op.state.values()):
-                        bad = True
-                        break
-
-                if bad or i_kill < 0:
-                    i += 1
-                    continue
-
-                # Plan `LoadField` folding.
-                lf_plans: dict[LoadField, tuple[str, Value]] = {}
-                lf_delete_ops: set[Op] = set()
-                lf_state_unbox: dict[Value, Value] = {}
-                val_repl: dict[Value, Value] = {}
-                for _, lm, mv in member_loads:
-                    while mv in val_repl:
-                        mv = val_repl[mv]
-                    val_repl[lm] = mv
-                for _, lf, fv in field_loads:
-                    if fv.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL):
-                        unboxes: list[Op] = []
-                        lf_kills: list[Op] = []
-                        needs_box = False
-                        exact_state = False
-                        for ob in order:
-                            if any(v is lf for phi in ob.phis for v in phi.incoming):
-                                needs_box = True
-
-                            for mop in ob.ops:
-                                if mop is lf:
-                                    continue
-
-                                if any(a is lf for a in mop.args):
-                                    if fv.rep is Rep.FLOAT and isinstance(mop, (UnboxFloat, UnboxNumber)) and \
-                                            mop.args[0] is lf:
-                                        unboxes.append(mop)
-
-                                    elif fv.rep is Rep.INT and isinstance(mop, UnboxInt) and mop.args[0] is lf:
-                                        unboxes.append(mop)
-
-                                    elif fv.rep is Rep.BOOL and isinstance(mop, BoolOf) and mop.args[0] is lf:
-                                        unboxes.append(mop)
-
-                                    elif _is_single_kill(mop, lf):
-                                        lf_kills.append(mop)
-
-                                    else:
-                                        needs_box = True
-
-                                elif mop.state is not None and any(v is lf for v in mop.state.values()):
-                                    if (
-                                            isinstance(mop, Generic) or (isinstance(mop, Release) and mop.observed) or
-                                            _state_has_ctor_inst(mop.state, lf) or
-                                            any(pv is lf for _, pv in mop.state.pending) or
-                                            any(lv is lf for _, lv in mop.state.live)
-                                    ):
-                                        exact_state = True
-
-                            if ob.term is not None and any(v is lf for v in ob.term.operands()):
-                                if isinstance(ob.term, Leave) and ob.term.state is not None:
-                                    if (
-                                            _state_has_ctor_inst(ob.term.state, lf) or
-                                            any(pv is lf for _, pv in ob.term.state.pending) or
-                                            any(lv is lf for _, lv in ob.term.state.live)
-                                    ):
-                                        exact_state = True
-                                else:
-                                    needs_box = True
-
-                        for u in unboxes:
-                            val_repl[u] = fv
-                            lf_delete_ops.add(u)
-
-                        if not needs_box and not exact_state:
-                            lf_plans[lf] = ('unbox_direct', fv)
-                            lf_delete_ops.add(lf)
-                            lf_delete_ops.update(lf_kills)
-                            lf_state_unbox[lf] = fv
-                        else:
-                            lf_plans[lf] = ('box', fv)
-                    else:
-                        lf_plans[lf] = ('const', fv)
-                        val_repl[lf] = fv
-                        lf_delete_ops.add(lf)
-
-                # Commit!
-                store_idxs = dict(field_stores)
-                for rel_op, sf_old in sf_old_strips:
-                    rel_op.args = [a for a in rel_op.args if a is not sf_old]
-                new_ops: list[Op] = []
-                for j, op in enumerate(b_def.ops):
-                    if (
-                            j in (i, i_kill) or j in alias_kills or j in delete_idxs or
-                            op in dup_aliases or op in lf_delete_ops or op in sf_old_kills
+        for j in range(init_start, init_end + 1):
+            op = b_init.ops[j]
+            if op in dup_aliases:
+                continue
+            if any(a in targets for a in op.args):
+                if (
+                        isinstance(op, StoreField) and op.args[0] in targets and
+                        (not ver or not op.version or op.version == ver)
+                ):
+                    if op.offset in member_offsets:
+                        return False
+                    val = op.args[1]
+                    if isinstance(val, (BoxFloat, BoxInt, BoxBool)):
+                        fv: Value = val.args[0]
+                        unwrapped_boxes.append(val)
+                    elif (
+                            isinstance(val, Null) or
+                            (isinstance(val, _VIRTUAL_OPS) and not isinstance(val, VirtualRecord))
                     ):
-                        continue
+                        return False
+                    elif isinstance(val, VirtualRecord) and val.owned_mask:
+                        return False
+                    else:
+                        fv = val
 
-                    if j in store_idxs:
-                        sf = store_idxs[j]
-                        if sf.owned and not isinstance(sf.args[1], Const):
-                            new_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sf.args[1]]))))
-                        continue
+                    if op.keeps:
+                        for ob in order:
+                            if ob is skip_cold:
+                                continue
+                            if any(v is op for phi in ob.phis for v in phi.incoming):
+                                return False
+                            for mop in ob.ops:
+                                if mop is op:
+                                    continue
+                                if any(a is op for a in mop.args):
+                                    if isinstance(mop, Close) and mop.args[0] is op:
+                                        sf_old_kills.add(mop)
+                                    elif isinstance(mop, Release) and not mop.observed:
+                                        if mop.state is not None and any(v is op for v in mop.state.values()):
+                                            return False
+                                        if mop.args[0] is op:
+                                            sf_old_kills.add(mop)
+                                        else:
+                                            sf_old_strips.append((mop, op))
+                                    else:
+                                        return False
+                                if mop.state is not None and (
+                                        any(e.value is op for e in mop.state.stack) or
+                                        any(v is op for _, v in mop.state.pending) or
+                                        any(v is op for _, v in mop.state.live) or
+                                        (
+                                            mop.state.callee is not None and
+                                            any(v is op for v in mop.state.callee.values())
+                                        )
+                                ):
+                                    return False
+                            if ob.term is not None and any(v is op for v in ob.term.operands()):
+                                return False
+                        sf_old_vals.add(op)
 
-                    if (cb_val := const_bools.get(j)) is not None:
-                        cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=cb_val)))
-                        val_repl[op] = cb
-                        new_ops.append(cb)
-                        continue
+                    cur_fields[op.offset] = (fv, op.attr, op.slot, op)
+                    field_stores.append((j, op, fv))
+                    continue
 
-                    if isinstance(op, LoadField) and op in lf_plans:
-                        kind_p, fv_p = lf_plans[op]
-                        if kind_p == 'box':
-                            if fv_p.rep is Rep.FLOAT:
-                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxFloat, args=[fv_p])))
+                if isinstance(op, StoreMember) and op.args[0] in targets:
+                    if op.offset in cur_fields:
+                        return False
+                    mv = op.args[1]
+                    if isinstance(mv, _VIRTUAL_OPS):
+                        return False
+                    m_infallible = (not op.checked) or op.kind in ('i64', 'f64', 'bool')
+                    if not m_infallible and (bounds := _MEMBER_INT_BOUNDS.get(op.kind)) is not None:
+                        m_infallible = (
+                            (isinstance(mv, ConstInt) and bounds[0] <= mv.value <= bounds[1]) or
+                            (isinstance(mv, LoadMember) and mv.kind == op.kind)
+                        )
+                    if not m_infallible:
+                        if op.kind not in _MEMBER_INT_BOUNDS or not init_rewind_clean:
+                            return False
+                        checked_member_stores.append((j, op, mv))
+                    cur_members[(op.offset, op.kind)] = (mv, op.attr)
+                    member_offsets.add(op.offset)
+                    delete_ops.add((b_init, j))
+                    continue
 
-                            elif fv_p.rep is Rep.INT:
-                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[fv_p])))
+                if (
+                        isinstance(op, LoadField) and op.args[0] in targets and
+                        op.landing is None and not op.keys_version and not op.cold_attr and
+                        op.offset in cur_fields
+                ):
+                    init_field_loads.append((b_init, j, op, cur_fields[op.offset][0]))
+                    continue
 
-                            else:
-                                rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxBool, args=[fv_p])))
+                if (
+                        isinstance(op, LoadMember) and op.args[0] in targets and
+                        (op.offset, op.kind) in cur_members and
+                        cur_members[(op.offset, op.kind)][0].rep is op.rep
+                ):
+                    init_member_loads.append((b_init, j, op, cur_members[(op.offset, op.kind)][0]))
+                    delete_ops.add((b_init, j))
+                    continue
 
-                            val_repl[op] = rep_op
-                            new_ops.append(rep_op)
+                if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls:
+                    guard_types[(b_init, j)] = op
+                    continue
 
-                        continue
+                if isinstance(op, GuardNoDict) and op.args[0] in targets and cls.__dictoffset__ == 0:
+                    delete_ops.add((b_init, j))
+                    continue
 
-                    new_ops.append(op)
+                if isinstance(op, IsNone) and op.args[0] in targets:
+                    const_bools[(b_init, j)] = False
+                    continue
 
-                b_def.ops = new_ops
-                for ob in order:
-                    if ob is not b_def and sf_old_kills:
-                        ob.ops = [mop for mop in ob.ops if mop not in sf_old_kills]
+                if isinstance(op, IsSame):
+                    const_bools[(b_init, j)] = (op.args[0] in targets and op.args[1] in targets)
+                    continue
 
-                    for phi in ob.phis:
-                        if val_repl:
-                            phi.incoming = [val_repl.get(v, v) for v in phi.incoming]
+                if isinstance(op, TypeOf) and op.args[0] in targets:
+                    typeof_ops[(b_init, j)] = op
+                    continue
 
-                    for mop in ob.ops:
-                        if val_repl:
-                            mop.args = [val_repl.get(a, a) for a in mop.args]
+                if (
+                        isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
+                        isinstance(op.args[1], Const) and type(op.args[1].obj) is type
+                ):
+                    const_bools[(b_init, j)] = issubclass(cls, op.args[1].obj)
+                    continue
 
-                        if mop.state is not None:
-                            st = mop.state
-                            if sf_old_vals and any(v in sf_old_vals for v in st.drops):
-                                st = graph.arena.alloc(
-                                    FrameState,
-                                    st.instr, st.stack, st.pending, st.live,
-                                    tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
-                                )
+                return False
 
-                            if val_repl:
-                                st = st.replaced(val_repl, graph.arena)
-                            if lf_state_unbox:
-                                st = _replace_state_unboxed(st, lf_state_unbox)
-                            mop.state = st
+            # Non-target op inside the init window.
+            is_clean_op = (
+                isinstance(op, init_pure_ops) and
+                (
+                    op.rep is not Rep.REF or
+                    isinstance(op, (Const, Null, BoxBool)) or
+                    (isinstance(op, LoadLocal) and op.state is None)
+                )
+            )
+            if not is_clean_op:
+                init_rewind_clean = False
+            if op.state is not None and any(v in targets for v in op.state.values()):
+                if not init_rewind_clean:
+                    return False
+                init_rewind_ops.append(op)
 
-                    if ob.term is not None:
-                        if val_repl:
-                            ob.term.replace_operands(val_repl)
+        if checked_member_stores and not init_rewind_clean:
+            return False
 
-                        if isinstance(ob.term, (Leave, Raise, ForIter, Yield, Send)) and ob.term.state is not None:
-                            if lf_state_unbox:
-                                ob.term.state = _replace_state_unboxed(ob.term.state, lf_state_unbox)
+        # Build canonical store layout `(offset, kind, attr)` and value list for optional `VirtualRecord(ctor=None)`.
+        store_items: list[tuple[int, str, str, Value, StoreField | None]] = []
+        for off, (fv, attr, _, sf_op) in cur_fields.items():
+            store_items.append((off, 'obj', attr, fv, sf_op))
+        for (off, kind), (mv, attr) in cur_members.items():
+            store_items.append((off, kind, attr, mv, None))
+        store_items.sort(key=lambda it: it[0])
 
-                changed = True
+        # Determine owned_mask / stolen REF fields vs borrowed REF fields.
+        def_block: dict[Value, Block] = {}
+        for b in order:
+            for phi in b.phis:
+                def_block[phi] = b
+            for op in b.ops:
+                def_block[op] = b
+
+        def _reach_until_redef(start: Block | None) -> set[Block]:
+            seen_r: set[Block] = set()
+            if b_init.term is None:
+                return seen_r
+            rw = list(b_init.term.successors())
+            while rw:
+                nb = rw.pop()
+                if nb is start or nb is skip_cold or nb in seen_r:
+                    continue
+                seen_r.add(nb)
+                if nb.term is not None:
+                    rw.extend(nb.term.successors())
+            return seen_r
+
+        owned_mask = 0
+        stolen_list: list[Value] = []
+        stolen_set: set[Value] = set()
+        stolen_closes: set[tuple[Block, int]] = set()
+        stolen_release_strip: dict[tuple[Block, int], list[Value]] = {}
+        has_borrowed_ref_fields = False
+        # Track `StoreField`s whose `owned` ref was NOT stolen into `vr` (only when `op.args[1]` was unwrapped Box*).
+        owned_box_stores: list[StoreField] = []
+        for _, sf_op, _fv in field_stores:
+            if sf_op.owned and isinstance(sf_op.args[1], (BoxFloat, BoxInt, BoxBool)):
+                owned_box_stores.append(sf_op)
+
+        # Reject if two different offsets store the exact same `owned=True` StoreField value or if an overwritten
+        # `StoreField` had `owned=True` (handle non-final `StoreField`s cleanly).
+        final_sf_ops = {sf_op for _, _, _, _, sf_op in store_items if sf_op is not None}
+        for _, sf_op, _ in field_stores:
+            if (
+                    sf_op not in final_sf_ops and sf_op.owned and
+                    not isinstance(sf_op.args[1], (Const, BoxFloat, BoxInt, BoxBool))
+            ):
+                return False
+
+        for k_f, (_, kind, _, a, sf_opt) in enumerate(store_items):
+            if kind != 'obj':
+                continue
+            if a.rep in (Rep.FLOAT, Rep.INT, Rep.BOOL) or isinstance(a, (Const, VirtualRecord)):
+                continue
+            if a.rep is not Rep.REF or sf_opt is None:
+                return False
+
+            if sf_opt.owned:
+                if a in stolen_set:
+                    return False
+                owned_mask |= 1 << k_f
+                stolen_list.append(a)
+                stolen_set.add(a)
                 continue
 
+            # Try to steal a `Close(a)` / non-observed `Release(a)` right after `init_end` in `b_init`.
+            can_steal = False
+            if a not in stolen_set:
+                k_close = -1
+                for m in range(init_end + 1, len(b_init.ops)):
+                    mid_m = b_init.ops[m]
+                    if isinstance(mid_m, Close) and mid_m.args[0] is a:
+                        k_close = m
+                        break
+                    if (
+                            isinstance(mid_m, Release) and not mid_m.observed and
+                            mid_m.args[0] is a and
+                            (mid_m.state is None or not any(sv is a for sv in mid_m.state.values()))
+                    ):
+                        k_close = m
+                        break
+                    # Don't cross an op that leaves without dropping `a` (unless `a` is in its drops).
+                    if mid_m.LEAVES and (mid_m.state is None or not any(sv is a for sv in mid_m.state.drops)):
+                        break
+
+                if k_close > init_end:
+                    close_op = b_init.ops[k_close]
+                    bad_use = any(v is a for b in order if b is not skip_cold for p in b.phis for v in p.incoming)
+                    if not bad_use:
+                        reach_a = _reach_until_redef(def_block.get(a))
+                        for b in order:
+                            if b is skip_cold:
+                                continue
+                            for j, op in enumerate(b.ops):
+                                if op is close_op:
+                                    continue
+                                if isinstance(op, Close) and op.args[0] is a:
+                                    bad_use = True
+                                    break
+                                if isinstance(op, Release) and op.args[0] is a:
+                                    bad_use = True
+                                    break
+                                if b is b_init and j > k_close and any(v is a for v in op.operands()):
+                                    bad_use = True
+                                    break
+                                if b in reach_a and b is not b_init and any(v is a for v in op.operands()):
+                                    bad_use = True
+                                    break
+                            if bad_use:
+                                break
+                            if b.term is not None and any(v is a for v in b.term.operands()):
+                                if b is b_init or b in reach_a or isinstance(b.term, Return):
+                                    bad_use = True
+                                    break
+
+                    if not bad_use:
+                        can_steal = True
+                        owned_mask |= 1 << k_f
+                        stolen_list.append(a)
+                        stolen_set.add(a)
+                        stolen_closes.add((b_init, k_close))
+                        for m in range(init_end + 1, k_close):
+                            mid_m = b_init.ops[m]
+                            if isinstance(mid_m, Release) and not mid_m.observed and any(
+                                    ra is a for ra in mid_m.args[1:]
+                            ):
+                                stolen_release_strip.setdefault((b_init, m), []).append(a)
+
+            if not can_steal:
+                has_borrowed_ref_fields = True
+
+        # Optional single-def `StoreLocal`/`SwapLocal` local tracking (e.g. `s = c.sym; return s.type + s.id`).
+        allowed_st_blocks = {b_init, join_info[1]} if join_info is not None else {b_init}
+        pre_st: tuple[Block, int, int, Op] | None = None
+        for b in order:
+            if b is skip_cold or b not in allowed_st_blocks:
+                continue
+            for j, op in enumerate(b.ops):
+                if b is b_init and j <= init_end:
+                    continue
+                if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in primary_targets:
+                    if pre_st is None:
+                        pre_st = (b, j, op.index, op)
+
+        loop_info_for_def: tuple[Block, set[Block]] | None = None
+        if pre_st is not None and isinstance(pre_st[3], SwapLocal):
+            idom_r = dominators(order)
+            idx_r = {b: k for k, b in enumerate(order)}
+            best_loop: tuple[Block, set[Block]] | None = None
+            for b in order:
+                for s in b.successors():
+                    if s in idx_r and dominates(idom_r, s, b):
+                        lbody: set[Block] = {s}
+                        lw = [b]
+                        while lw:
+                            at = lw.pop()
+                            if at in lbody:
+                                continue
+                            lbody.add(at)
+                            lw.extend(p for p in at.preds if p in idx_r)
+                        if b_def in lbody and b_init in lbody and pre_st[0] in lbody and pre_st[0] is not s:
+                            if best_loop is None or len(lbody) < len(best_loop[1]):
+                                best_loop = (s, lbody)
+
+            if best_loop is not None:
+                lhdr, lbody = best_loop
+                hdr_ok = (
+                    (
+                        isinstance(lhdr.term, ForIter) and lhdr.term.state.callee is None and
+                        len(lhdr.term.state.stack) >= 2 and
+                        isinstance(
+                            lhdr.term.state.stack[-2].value,
+                            (
+                                VirtualSeqIter,
+                                VirtualRangeIter,
+                                VirtualTupleIter,
+                                VirtualEnumIter,
+                                VirtualDictIter,
+                                VirtualSetIter,
+                            ),
+                        )
+                    ) or (
+                        isinstance(lhdr.term, Branch) and all(is_non_clobbering(o) for o in lhdr.ops)
+                    )
+                )
+                if hdr_ok:
+                    exits: set[Block] = set()
+                    ew = [s for lb in lbody if lb.term is not None for s in lb.term.successors() if s not in lbody]
+                    while ew:
+                        eb = ew.pop()
+                        if eb in exits or eb in lbody:
+                            continue
+                        exits.add(eb)
+                        if eb.term is not None:
+                            ew.extend(eb.term.successors())
+                    exits_ok = all(
+                        all(not o.LEAVES and is_non_clobbering(o) for o in eb.ops) and
+                        isinstance(eb.term, (Jump, Branch, Return)) and
+                        not any(isinstance(o, (LoadLocal, MaterializeLocal)) and o.index == pre_st[2] for o in eb.ops)
+                        for eb in exits
+                    )
+                    if exits_ok:
+                        loop_info_for_def = best_loop
+
+        local_load_aliases: set[Op] = set()
+        post_resumed_redirects: list[tuple[Block, Block, int, int]] = []
+        if pre_st is not None:
+            ps_blk, _, ps_idx, ps_op = pre_st
+            if graph.argcount <= ps_idx < graph.nlocalsplus:
+                other_write = False
+                for b in order:
+                    if b is skip_cold:
+                        continue
+                    for op in b.ops:
+                        if op is ps_op:
+                            continue
+                        if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
+                            other_write = True
+                            break
+                        if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                            other_write = True
+                            break
+                    if other_write:
+                        break
+
+                if not other_write:
+                    ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
+                    ps_post: set[Block] = set()
+                    pw = list(ps_blk.term.successors()) if ps_blk.term is not None else []
+                    loops_back = False
+                    while pw:
+                        nb = pw.pop()
+                        if nb is ps_stop:
+                            continue
+                        if nb is b_def or nb is b_init or nb is ps_blk:
+                            loops_back = True
+                            break
+                        if nb in ps_post:
+                            continue
+                        ps_post.add(nb)
+                        if nb.term is not None:
+                            pw.extend(nb.term.successors())
+
+                    if not loops_back:
+                        has_ll = any(
+                            isinstance(op, LoadLocal) and op.index == ps_idx
+                            for pb in ps_post for op in pb.ops
+                        )
+                        if has_ll:
+                            redir_ok = True
+                            resumed_blks: set[Block] = set()
+                            for pb in ps_post:
+                                if any(isinstance(op, Resumed) for op in pb.ops):
+                                    cut_i = -1
+                                    if (
+                                            len(pb.ops) >= 2 and isinstance(pb.ops[0], Resumed) and
+                                            isinstance(pb.term, Jump) and len(pb.term.target.preds) == 2 and
+                                            pb in pb.term.target.preds
+                                    ):
+                                        res_v = pb.ops[0]
+                                        for k_c in range(1, len(pb.ops)):
+                                            cop = pb.ops[k_c]
+                                            if (
+                                                    isinstance(cop, CheckBreaker) or
+                                                    (isinstance(cop, GuardType) and cop.args[0] is res_v)
+                                            ):
+                                                if (
+                                                        cop.state is not None and
+                                                        not any(v in targets for v in cop.state.values()) and
+                                                        not any(e.local == ps_idx for e in cop.state.stack)
+                                                ):
+                                                    cut_i = k_c
+                                                break
+                                            if not (
+                                                    isinstance(cop, Close) or
+                                                    (isinstance(cop, Release) and not cop.observed)
+                                            ):
+                                                break
+                                    if cut_i < 1:
+                                        redir_ok = False
+                                        break
+                                    jb = ta.cast(Jump, pb.term).target
+                                    h_idx = 1 - jb.preds.index(pb)
+                                    post_resumed_redirects.append((pb, jb, h_idx, cut_i))
+                                    resumed_blks.add(pb)
+
+                            if redir_ok:
+                                for pb in ps_post:
+                                    if pb in resumed_blks:
+                                        continue
+                                    for op in pb.ops:
+                                        if isinstance(op, LoadLocal) and op.index == ps_idx:
+                                            local_load_aliases.add(op)
+                                            targets.add(op)
+
+                                while True:
+                                    added = False
+                                    for b in order:
+                                        if b is skip_cold or b in resumed_blks:
+                                            continue
+                                        for op in b.ops:
+                                            if isinstance(op, Dup) and op not in dup_aliases and op.args[0] in targets:
+                                                dup_aliases.add(op)
+                                                targets.add(op)
+                                                added = True
+                                    if not added:
+                                        break
+
+        extra_skip_cold: set[Block] = {rb for rb, _, _, _ in post_resumed_redirects}
+
+        # Scan all post-init uses of `targets` across all reachable blocks.
+        real_kills: set[tuple[Block, int]] = set()
+        alias_kills: set[tuple[Block, int]] = set()
+        release_strip: set[tuple[Block, int]] = set()
+        field_loads: list[tuple[Block, int, LoadField, Value]] = list(init_field_loads)
+        member_loads: list[tuple[Block, int, LoadMember, Value]] = list(init_member_loads)
+        state_ops: set[tuple[Block, int]] = set()
+        state_leave_blocks: set[Block] = set()
+        outer_vrs: list[VirtualRecord | VirtualTuple] = []
+        store_local: tuple[Block, int, int, Op, tuple[Block, int] | None] | None = None
+        needs_vr = False
+
+        for b in order:
+            if b is skip_cold or b in extra_skip_cold:
+                continue
+            for phi in b.phis:
+                if join_info is not None and phi is join_info[4]:
+                    continue
+                if any(v in targets for v in phi.incoming):
+                    return False
+
+            for j, op in enumerate(b.ops):
+                if b is b_def and j <= i_def:
+                    continue
+                if is_shape2 and b is b_def and j > i_def:
+                    continue
+                if b is b_init and init_start <= j <= init_end:
+                    continue
+                if (b, j) in stolen_closes:
+                    continue
+                if op in dup_aliases or op in local_load_aliases:
+                    continue
+
+                if any(a in targets for a in op.args):
+                    if isinstance(op, Close) and op.args[0] in targets:
+                        if op.args[0] in dup_aliases:
+                            alias_kills.add((b, j))
+                        elif op.args[0] in primary_targets:
+                            real_kills.add((b, j))
+                        else:
+                            return False
+                        continue
+
+                    if isinstance(op, Release) and not op.observed:
+                        if op.state is not None and any(v in targets for v in op.state.values()):
+                            return False
+                        if op.args[0] in targets:
+                            if any(a in targets for a in op.args[1:]):
+                                return False
+                            if op.args[0] in dup_aliases:
+                                if len(op.args) != 1:
+                                    return False
+                                alias_kills.add((b, j))
+                            elif op.args[0] in primary_targets:
+                                real_kills.add((b, j))
+                            else:
+                                return False
+                            continue
+                        release_strip.add((b, j))
+                        continue
+
+                    if (
+                            isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in primary_targets and
+                            store_local is None and pre_st is not None and op is pre_st[3] and
+                            (op.state is None or not any(v in targets for v in op.state.values()))
+                    ):
+                        swap_kill: tuple[Block, int] | None = None
+                        if isinstance(op, SwapLocal):
+                            bad_swap = any(
+                                v is op for sb in order if sb is not skip_cold
+                                for sp in sb.phis for v in sp.incoming
+                            )
+                            if not bad_swap:
+                                for sb in order:
+                                    if sb is skip_cold:
+                                        continue
+                                    for sj, sop in enumerate(sb.ops):
+                                        if sop is op:
+                                            continue
+                                        if any(v is op for v in sop.operands()):
+                                            if swap_kill is None and _is_single_kill(sop, op):
+                                                swap_kill = (sb, sj)
+                                            else:
+                                                bad_swap = True
+                                                break
+                                    if bad_swap or (sb.term is not None and any(v is op for v in sb.term.operands())):
+                                        bad_swap = True
+                                        break
+                            if bad_swap:
+                                return False
+                        store_local = (b, j, op.index, op, swap_kill)
+                        continue
+
+                    if isinstance(op, GuardType) and op.args[0] in targets and op.cls is cls:
+                        guard_types[(b, j)] = op
+                        if ver and op.version != ver and op.state is not None and any(
+                                v in targets for v in op.state.values()
+                        ):
+                            if any(_state_has_ctor_inst(op.state, t) for t in targets):
+                                return False
+                            state_ops.add((b, j))
+                            needs_vr = True
+                        continue
+
+                    if isinstance(op, GuardNoDict) and op.args[0] in targets and cls.__dictoffset__ == 0:
+                        delete_ops.add((b, j))
+                        continue
+
+                    if isinstance(op, IsNone) and op.args[0] in targets:
+                        const_bools[(b, j)] = False
+                        continue
+
+                    if isinstance(op, IsSame):
+                        const_bools[(b, j)] = (op.args[0] in targets and op.args[1] in targets)
+                        continue
+
+                    if isinstance(op, TypeOf) and op.args[0] in targets:
+                        typeof_ops[(b, j)] = op
+                        continue
+
+                    if (
+                            isinstance(op, (IsInstance, IsInstanceKnown)) and op.args[0] in targets and
+                            isinstance(op.args[1], Const) and type(op.args[1].obj) is type
+                    ):
+                        const_bools[(b, j)] = issubclass(cls, op.args[1].obj)
+                        continue
+
+                    if (
+                            isinstance(op, LoadMember) and op.args[0] in targets and
+                            (op.offset, op.kind) in cur_members and
+                            cur_members[(op.offset, op.kind)][0].rep is op.rep
+                    ):
+                        member_loads.append((b, j, op, cur_members[(op.offset, op.kind)][0]))
+                        delete_ops.add((b, j))
+                        continue
+
+                    if (
+                            isinstance(op, LoadField) and op.args[0] in targets and
+                            op.landing is None and not op.keys_version and not op.cold_attr and
+                            op.offset in cur_fields
+                    ):
+                        field_loads.append((b, j, op, cur_fields[op.offset][0]))
+                        continue
+
+                    if (
+                            not owned_mask and store_local is None and
+                            ((isinstance(op, VirtualRecord) and op.args[0] not in targets) or
+                             isinstance(op, VirtualTuple))
+                    ):
+                        outer_vrs.append(op)
+                        needs_vr = True
+                        continue
+
+                    return False
+
+                if op.state is not None and any(v in targets for v in op.state.values()):
+                    if any(_state_has_ctor_inst(op.state, t) for t in targets) or not _is_cold_state_op(op):
+                        return False
+                    state_ops.add((b, j))
+                    needs_vr = True
+
+            term = b.term
+            if term is not None and any(v in targets for v in term.operands()):
+                if isinstance(term, Leave) and term.state is not None:
+                    if any(_state_has_ctor_inst(term.state, t) for t in targets):
+                        return False
+                    state_leave_blocks.add(b)
+                    needs_vr = True
+                else:
+                    return False
+
+        if store_local is None and not real_kills:
+            return False
+
+        # Validate `store_local` post-store safety (same rules as `_try_virtualize_record`).
+        post_blocks: set[Block] = set()
+        loop_back_edges: list[BackEdge] = []
+        if store_local is not None:
+            b_st, i_st, local_idx, st_op, swap_kill_loc = store_local
+            if not (graph.argcount <= local_idx < graph.nlocalsplus):
+                return False
+            if swap_kill_loc is not None:
+                delete_ops.add(swap_kill_loc)
+
+            for b in order:
+                if b is skip_cold or b in extra_skip_cold:
+                    continue
+                for op in b.ops:
+                    if op is st_op or op in local_load_aliases:
+                        continue
+                    if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == local_idx:
+                        return False
+                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                        return False
+                    if op.state is not None and any(e.local == local_idx for e in op.state.stack):
+                        return False
+                if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
+                    if any(e.local == local_idx for e in b.term.state.stack):
+                        return False
+
+            loop_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
+            work = list(b_st.term.successors()) if b_st.term is not None else []
+            while work:
+                nb = work.pop()
+                if nb is loop_stop:
+                    continue
+                if nb is b_def or nb is b_init or nb is b_st:
+                    return False
+                if nb in post_blocks:
+                    continue
+                post_blocks.add(nb)
+                if nb not in extra_skip_cold and nb.term is not None:
+                    work.extend(nb.term.successors())
+
+            fl_post_set = {(fb, fj) for fb, fj, _, _ in field_loads}
+
+            def _check_post_op(blk: Block, idx: int, op: Op) -> bool:
+                nonlocal needs_vr
+                if (blk, idx) in real_kills or (blk, idx) in alias_kills or (blk, idx) in delete_ops or \
+                        (blk, idx) in guard_types or (blk, idx) in const_bools or (blk, idx) in typeof_ops or \
+                        op in dup_aliases or op in local_load_aliases or (blk, idx) in fl_post_set:
+                    return True
+                if loop_stop is not None and isinstance(op, BackEdge):
+                    loop_back_edges.append(op)
+                    return True
+                if op.state is not None:
+                    if not _is_cold_state_op(op):
+                        return False
+                    needs_vr = True
+                if isinstance(op, Generic) or (isinstance(op, Release) and op.observed):
+                    return False
+                return True
+
+            for j in range(i_st + 1, len(b_st.ops)):
+                if not _check_post_op(b_st, j, b_st.ops[j]):
+                    return False
+            if b_st.term is not None:
+                if not isinstance(b_st.term, (Jump, Branch, Return, Leave)):
+                    return False
+                if isinstance(b_st.term, Leave):
+                    needs_vr = True
+
+            for pb in post_blocks:
+                if pb in extra_skip_cold:
+                    continue
+                for j, op in enumerate(pb.ops):
+                    if not _check_post_op(pb, j, op):
+                        return False
+                if pb.term is not None:
+                    if not isinstance(pb.term, (Jump, Branch, Return, Leave)):
+                        return False
+                    if isinstance(pb.term, Leave):
+                        needs_vr = True
+            if post_resumed_redirects:
+                needs_vr = True
+
+        # Validate `TypeOf(t)` uses so they can fold cleanly to `Const(cls)` with zero refcount drift.
+        typeof_set: set[Op] = set(typeof_ops.values())
+        typeof_kills: set[tuple[Block, int]] = set()
+        typeof_rel_strip: set[tuple[Block, int]] = set()
+        if typeof_set:
+            for b in order:
+                if b is skip_cold or b in extra_skip_cold:
+                    continue
+                if any(v in typeof_set for phi in b.phis for v in phi.incoming):
+                    return False
+                for j, op in enumerate(b.ops):
+                    if op in typeof_set:
+                        continue
+                    if any(a in typeof_set for a in op.args):
+                        if isinstance(op, Close) and op.args[0] in typeof_set:
+                            typeof_kills.add((b, j))
+                            continue
+                        if isinstance(op, Release) and not op.observed:
+                            if op.state is not None and any(v in typeof_set for v in op.state.values()):
+                                return False
+                            if op.args[0] in typeof_set:
+                                typeof_kills.add((b, j))
+                            else:
+                                typeof_rel_strip.add((b, j))
+                            continue
+                        if not isinstance(op, (IsSame, GuardIs, GuardClassVersion)):
+                            return False
+                    if op.state is not None and any(v in typeof_set for v in op.state.values()):
+                        if (
+                                any(_state_has_ctor_inst(op.state, tv) for tv in typeof_set) or
+                                any(v in typeof_set for _, v in op.state.pending) or
+                                any(v in typeof_set for _, v in op.state.live)
+                        ):
+                            return False
+                if b.term is not None and any(v in typeof_set for v in b.term.operands()):
+                    if isinstance(b.term, Leave) and b.term.state is not None:
+                        if (
+                                any(_state_has_ctor_inst(b.term.state, tv) for tv in typeof_set) or
+                                any(v in typeof_set for _, v in b.term.state.pending) or
+                                any(v in typeof_set for _, v in b.term.state.live)
+                        ):
+                            return False
+                    else:
+                        return False
+
+        # Validate `VirtualRecord(ctor=None)` requirements if cold materialization is needed.
+        if needs_vr:
+            if len(store_items) > 32:
+                return False
+            for _off, kind, _, _, sf_opt in store_items:
+                if kind == 'obj' and (sf_opt is None or not sf_opt.slot):
+                    return False
+
+        # Validate borrowed (non-stolen) non-Const REF fields stay live and unclobbered across all uses/kills.
+        if has_borrowed_ref_fields:
+            all_use_blks = (
+                {b for b, _ in real_kills} | {b for b, _ in alias_kills} | {b for b, _ in delete_ops} |
+                {b for b, _ in guard_types} | {b for b, _ in const_bools} | {b for b, _ in typeof_ops} |
+                {b for b, _, _, _ in field_loads} | {b for b, _, _, _ in member_loads} |
+                {b for b, _ in state_ops} | {b for b, _ in release_strip} | state_leave_blocks
+            )
+            if outer_vrs:
+                ovr_set = set(outer_vrs)
+                for ob in order:
+                    if any(op in ovr_set for op in ob.ops) or any(
+                            v in ovr_set for op in ob.ops for v in op.operands()
+                    ) or (ob.term is not None and any(v in ovr_set for v in ob.term.operands())):
+                        all_use_blks.add(ob)
+            if store_local is not None:
+                all_use_blks.add(store_local[0])
+
+            ref_fields = [
+                a for _, kind, _, a, _ in store_items
+                if (
+                    kind == 'obj' and a.rep is Rep.REF and
+                    not isinstance(a, (Const, VirtualRecord)) and a not in stolen_set
+                )
+            ]
+            ref_kinds = [classify_src(b_init, max(init_end, 0), fv) for fv in ref_fields]
+            non_kill_use_blks = (
+                {b for b, _ in delete_ops} | {b for b, _ in guard_types} | {b for b, _ in const_bools} |
+                {b for b, _ in typeof_ops} | {b for b, _, _, _ in field_loads} |
+                {b for b, _, _, _ in member_loads} | {b for b, _ in state_ops} |
+                {b for b, _ in release_strip} | state_leave_blocks
+            )
+            if store_local is not None:
+                non_kill_use_blks.add(store_local[0])
+            real_kill_blks = {kb for kb, _ in real_kills} if store_local is None else set()
+            span_stop = (
+                loop_info_for_def[0]
+                if (store_local is not None and loop_info_for_def is not None)
+                else None
+            )
+            span_blks: set[Block] = set()
+            dead_resumed_blks: set[Block] = set()
+            bw = list(b_init.term.successors()) if b_init.term is not None else []
+            while bw:
+                nb = bw.pop()
+                if nb is span_stop:
+                    continue
+                if nb is b_def or nb is b_init:
+                    return False
+                if nb in span_blks or nb in dead_resumed_blks or nb is skip_cold or nb in extra_skip_cold:
+                    continue
+                if nb.ops and isinstance(nb.ops[0], Resumed) and nb not in non_kill_use_blks:
+                    dead_resumed_blks.add(nb)
+                    continue
+                span_blks.add(nb)
+                if nb not in real_kill_blks and nb.term is not None:
+                    bw.extend(nb.term.successors())
+
+            if not (all_use_blks <= (span_blks | dead_resumed_blks | {b_init})):
+                return False
+
+            need_pure = bool(dead_resumed_blks) or any(k != 'ssa' for k in ref_kinds)
+
+            def _check_borrowed_op(mid: Op) -> bool:
+                for fv_b, kind_b in zip(ref_fields, ref_kinds):
+                    if op_kills_src(mid, fv_b, kind_b):
+                        return False
+                if need_pure and not is_non_clobbering(mid):
+                    return False
+                return True
+
+            for m in range(init_end + 1, len(b_init.ops)):
+                if (b_init, m) in stolen_closes:
+                    continue
+                if not _check_borrowed_op(b_init.ops[m]):
+                    return False
+            if b_init.term is not None and not isinstance(b_init.term, (Jump, Branch, Return, Leave)):
+                return False
+
+            for sb in span_blks:
+                sb_kills = [j for kb, j in real_kills if kb is sb]
+                sb_has_succ_use = False
+                if sb_kills and store_local is None and sb.term is not None:
+                    sw = list(sb.term.successors())
+                    seen_s: set[Block] = set()
+                    while sw:
+                        sn = sw.pop()
+                        if sn in seen_s:
+                            continue
+                        seen_s.add(sn)
+                        if sn in all_use_blks:
+                            sb_has_succ_use = True
+                            break
+                        if sn.term is not None:
+                            sw.extend(sn.term.successors())
+                if sb_kills and store_local is None and not sb_has_succ_use and sb not in state_leave_blocks:
+                    fl_set_sb = {fj for fb, fj, _, _ in field_loads if fb is sb}
+                    ml_set_sb = {mj for mb, mj, _, _ in member_loads if mb is sb}
+                    ovr_set_sb = set(outer_vrs)
+                    live_idxs = [
+                        j for j, sop in enumerate(sb.ops)
+                        if (
+                            (sb, j) in delete_ops or (sb, j) in guard_types or (sb, j) in const_bools or
+                            (sb, j) in typeof_ops or (sb, j) in state_ops or j in fl_set_sb or j in ml_set_sb or
+                            sop in dup_aliases or sop in local_load_aliases or sop in ovr_set_sb
+                        )
+                    ]
+                    limit = (max(live_idxs) + 1) if live_idxs else 0
+                else:
+                    limit = len(sb.ops)
+                for m in range(limit):
+                    if not _check_borrowed_op(sb.ops[m]):
+                        return False
+                if sb.term is not None and not isinstance(sb.term, (Jump, Branch, Return, Leave)):
+                    return False
+
+        # Plan `LoadField` folding using the same logic as `_plan_virtual_record_field_loads`.
+        fl_vals = [fv for _, _, _, fv in field_loads]
+        fl_indexed = [(fb, fj, lf, idx) for idx, (fb, fj, lf, _) in enumerate(field_loads)]
+        lf_plans, lf_delete_ops, lf_state_unbox, val_repl = EscapeAnalysis._plan_virtual_record_field_loads(
+            order, skip_cold, fl_indexed, fl_vals,
+        )
+        for _, _, lm, mv in member_loads:
+            while mv in val_repl:
+                mv = val_repl[mv]
+            val_repl[lm] = mv
+
+        # Identify dead BoxFloat/BoxInt/BoxBool inputs that only existed to feed `ai`'s `StoreField`s.
+        box_delete: set[tuple[Block, int]] = set()
+        box_state_repl: dict[Value, Value] = {}
+        sf_set = {sf_op for _, sf_op, _ in field_stores}
+        seen_boxes: set[Value] = set()
+        for bf in unwrapped_boxes:
+            if bf in seen_boxes:
+                continue
+            seen_boxes.add(bf)
+            bf_blk = def_block.get(bf)
+            if bf_blk is None or bf_blk is not b_init:
+                continue
+            bf_idx = b_init.ops.index(bf)
+            if any(b_init.ops[m].LEAVES for m in range(bf_idx + 1, init_end + 1)):
+                continue
+            bf_other_uses = False
+            bf_kill_idx = -1
+            for ob in order:
+                if ob is skip_cold:
+                    continue
+                if any(v is bf for phi in ob.phis for v in phi.incoming):
+                    bf_other_uses = True
+                    break
+                for j, op in enumerate(ob.ops):
+                    if op is bf or op in sf_set:
+                        continue
+                    if any(v is bf for v in op.operands()):
+                        if ob is b_init and j > bf_idx and _is_single_kill(op, bf) and bf_kill_idx < 0:
+                            bf_kill_idx = j
+                        else:
+                            bf_other_uses = True
+                            break
+                if bf_other_uses or (ob.term is not None and any(v is bf for v in ob.term.operands())):
+                    bf_other_uses = True
+                    break
+            if not bf_other_uses:
+                box_delete.add((b_init, bf_idx))
+                if bf_kill_idx >= 0:
+                    box_delete.add((b_init, bf_kill_idx))
+                box_state_repl[bf] = bf.args[0]
+
+        # === COMMIT ===
+
+        # 1. Redirect cold `resumed` join predecessor to `Leave` and collapse `b_join.phis`.
+        if join_info is not None:
+            j_mode, b_join, hot_idx, p_cold, join_phi, cut_idx, gt_join, join_prefix = join_info
+            cold_idx = 1 - hot_idx
+            if j_mode == 'cut':
+                cb_op = p_cold.ops[cut_idx]
+                p_cold.ops = p_cold.ops[:cut_idx]
+                p_cold.term = graph.arena.alloc(Leave, state=check.not_none(cb_op.state))
+            else:
+                cold_repl: dict[Value, Value] = {q: q.incoming[cold_idx] for q in b_join.phis}
+                for p_op in join_prefix:
+                    if isinstance(p_op, LoadLocal):
+                        cl_op = ta.cast(Op, graph.add(graph.arena.alloc(
+                            LoadLocal, index=p_op.index, type=p_op.type,
+                        )))
+                    elif isinstance(p_op, Const):
+                        cl_op = ta.cast(Op, graph.add(graph.arena.alloc(
+                            Const, obj=p_op.obj, type=p_op.type,
+                        )))
+                    else:
+                        cl_op = ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+                    p_cold.ops.append(cl_op)
+                    cold_repl[p_op] = cl_op
+                p_cold.term = graph.arena.alloc(
+                    Leave,
+                    state=check.not_none(check.not_none(gt_join).state).replaced(cold_repl, graph.arena),
+                )
+            b_join.preds = [b_init]
+            for q in b_join.phis:
+                if q is not join_phi:
+                    val_repl[q] = q.incoming[hot_idx]
+            b_join.phis = []
+
+        for rb, jb, h_idx, cut_i in post_resumed_redirects:
+            cb_r = rb.ops[cut_i]
+            rb.ops = rb.ops[:cut_i]
+            rb.term = graph.arena.alloc(Leave, state=check.not_none(cb_r.state))
+            jb.preds = [jb.preds[h_idx]]
+            for q in jb.phis:
+                val_repl[q] = q.incoming[h_idx]
+            jb.phis = []
+
+        # 2. Rewind pre-init / during-init leaving ops to `ai.state` (unboxed-repl applied if any box was deleted).
+        rewound_ai_state = (
+            _replace_state_unboxed(ai.state, box_state_repl)
+            if (ai.state is not None and box_state_repl)
+            else ai.state
+        )
+        for rop in pre_init_rewind:
+            rop.state = rewound_ai_state
+        for rop in init_rewind_ops:
+            rop.state = rewound_ai_state
+
+        # 3. Create `Const(cls)` and `VirtualRecord(ctor=None)` if needed (for cold exits, GuardClassVersion, TypeOf).
+        need_c_cls = needs_vr or bool(typeof_ops) or any(
+            ver and gt.version != ver for gt in guard_types.values()
+        )
+        c_cls: Op | None = None
+        if need_c_cls:
+            c_cls = ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=cls)))
+            graph.pins.append(cls)
+
+        vr: Op | None = None
+        if needs_vr:
+            alloc_stores = tuple((off, kind, attr) for off, kind, attr, _, _ in store_items)
+            vr_vals = [val_repl.get(a, a) for _, _, _, a, _ in store_items]
+            vr = ta.cast(Op, graph.add(graph.arena.alloc(
+                VirtualRecord,
+                ctor=None,
+                alloc_stores=alloc_stores,
+                owned_mask=owned_mask,
+                type=cls,
+                args=[check.not_none(c_cls), *vr_vals],
+            )))
+
+        typeof_state_repl: dict[Value, Value] = {}
+        if typeof_ops:
+            c_cls_v = check.not_none(c_cls)
+            for top in typeof_ops.values():
+                val_repl[top] = c_cls_v
+                typeof_state_repl[top] = c_cls_v
+
+        for rel_op, sf_old in sf_old_strips:
+            rel_op.args = [a for a in rel_op.args if a is not sf_old]
+
+        add_pend: tuple[int, Value] | None = (
+            (store_local[2], check.not_none(vr)) if (store_local is not None and vr is not None) else None
+        )
+        b_st_blk = store_local[0] if store_local is not None else None
+        st_idx = store_local[1] if store_local is not None else -1
+        post_ops: set[Op] = set()
+        store_by_idx = {j: sf_op for j, sf_op, _ in field_stores}
+        checked_by_idx = {j: (op, mv) for j, op, mv in checked_member_stores}
+        owned_box_set = set(owned_box_stores)
+        box_delete_vals: set[Value] = {blk_bd.ops[idx_bd] for blk_bd, idx_bd in box_delete}
+
+        # 4. Rewrite all blocks (splitting `b_init` if `checked_member_stores` emits range guards).
+        b_init_tail = b_init
+        extra_new_blocks: list[Block] = []
+        for b in order:
+            if b is skip_cold or b in extra_skip_cold:
+                continue
+            in_post_block = b in post_blocks
+            cur_blk = b
+            cur_ops: list[Op] = []
+            orig_term = b.term
+            vr_emitted = False
+
+            def _maybe_emit_vr(ops_out: list[Op]) -> None:
+                nonlocal vr_emitted
+                if vr_emitted:
+                    return
+                vr_emitted = True
+                if vr is not None and b is b_init:
+                    ops_out.append(vr)
+
+            if b is b_init and init_end < init_start and is_shape2:
+                _maybe_emit_vr(cur_ops)
+
+            for j, op in enumerate(b.ops):
+                in_post = in_post_block or (b is b_st_blk and st_idx >= 0 and j > st_idx)
+                if op is ai:
+                    if c_cls is not None:
+                        cur_ops.append(c_cls)
+                    if not is_shape2 and init_end < init_start:
+                        _maybe_emit_vr(cur_ops)
+                    continue
+
+                if (
+                        op in dup_aliases or op in local_load_aliases or
+                        (b, j) in alias_kills or (b, j) in box_delete or
+                        (b, j) in stolen_closes or (b, j) in typeof_kills or
+                        op in lf_delete_ops or op in sf_old_kills
+                ):
+                    if b is b_init and j == init_end:
+                        _maybe_emit_vr(cur_ops)
+                    continue
+
+                if b is b_init and j in checked_by_idx:
+                    cm_op, cm_mv = checked_by_idx[j]
+                    lo_b, hi_b = _MEMBER_INT_BOUNDS[cm_op.kind]
+                    # Emit `lo_b <= mv <= hi_b` range checks, leaving to `rewound_ai_state` on overflow.
+                    c_lo = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=lo_b)))
+                    cmp_lo = ta.cast(Op, graph.add(graph.arena.alloc(IntCompare, cond='ge', args=[cm_mv, c_lo])))
+                    cur_ops.extend((c_lo, cmp_lo))
+                    fail_lo = graph.new_block('member_range_lo')
+                    fail_lo.preds = [cur_blk]
+                    fail_lo.term = graph.arena.alloc(Leave, state=check.not_none(rewound_ai_state))
+                    nxt_lo = graph.new_block('member_range_ok')
+                    nxt_lo.preds = [cur_blk]
+                    cur_blk.ops = cur_ops
+                    cur_blk.term = graph.arena.alloc(Branch, cond=cmp_lo, then=nxt_lo, orelse=fail_lo)
+                    extra_new_blocks.extend((fail_lo, nxt_lo))
+                    cur_blk = nxt_lo
+                    cur_ops = []
+
+                    if hi_b < _COMPACT_INT_LIMIT - 1:
+                        c_hi = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=hi_b)))
+                        cmp_hi = ta.cast(Op, graph.add(graph.arena.alloc(IntCompare, cond='le', args=[cm_mv, c_hi])))
+                        cur_ops.extend((c_hi, cmp_hi))
+                        fail_hi = graph.new_block('member_range_hi')
+                        fail_hi.preds = [cur_blk]
+                        fail_hi.term = graph.arena.alloc(Leave, state=check.not_none(rewound_ai_state))
+                        nxt_hi = graph.new_block('member_range_ok')
+                        nxt_hi.preds = [cur_blk]
+                        cur_blk.ops = cur_ops
+                        cur_blk.term = graph.arena.alloc(Branch, cond=cmp_hi, then=nxt_hi, orelse=fail_hi)
+                        extra_new_blocks.extend((fail_hi, nxt_hi))
+                        cur_blk = nxt_hi
+                        cur_ops = []
+
+                    if j == init_end:
+                        _maybe_emit_vr(cur_ops)
+                    continue
+
+                if (b, j) in delete_ops:
+                    if b is b_init and j == init_end:
+                        _maybe_emit_vr(cur_ops)
+                    continue
+
+                if b is b_init and j in store_by_idx:
+                    sf_op = store_by_idx[j]
+                    if sf_op in owned_box_set and sf_op.args[1] not in box_delete_vals:
+                        cur_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sf_op.args[1]]))))
+                    if j == init_end:
+                        _maybe_emit_vr(cur_ops)
+                    continue
+
+                if (b, j) in real_kills:
+                    if store_local is None and stolen_list:
+                        if isinstance(op, Release) and len(op.args) > 1:
+                            extra_rel = [
+                                a for a in op.args[1:]
+                                if a not in targets and a not in typeof_set
+                            ]
+                            for k_s, sv in enumerate(stolen_list):
+                                rel_s = ta.cast(Op, graph.add(graph.arena.alloc(
+                                    Release,
+                                    args=[sv, *stolen_list[k_s + 1:], *extra_rel],
+                                    at=op.at,
+                                    state=op.state,
+                                    quiet=op.quiet,
+                                    observed=False,
+                                )))
+                                if in_post:
+                                    post_ops.add(rel_s)
+                                cur_ops.append(rel_s)
+                        else:
+                            for sv in stolen_list:
+                                cur_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sv]))))
+                    continue
+
+                if store_local is not None and op is store_local[3]:
+                    continue
+
+                if (b, j) in typeof_ops:
+                    continue
+
+                if (b, j) in release_strip or (b, j) in typeof_rel_strip:
+                    new_args: list[Value] = [op.args[0]]
+                    seen_ra = {op.args[0]}
+                    for a in op.args[1:]:
+                        if a in typeof_set:
+                            continue
+                        if a in targets:
+                            if store_local is None:
+                                for sv in stolen_list:
+                                    if sv not in seen_ra:
+                                        new_args.append(sv)
+                                        seen_ra.add(sv)
+                            continue
+                        if a not in seen_ra:
+                            new_args.append(a)
+                            seen_ra.add(a)
+                    op.args = new_args
+
+                if (strip_vs := stolen_release_strip.get((b, j))) is not None:
+                    op.args = [a for a in op.args if a not in strip_vs]
+
+                if (gt := guard_types.get((b, j))) is not None:
+                    if ver and gt.version != ver:
+                        gcv = ta.cast(Op, graph.add(graph.arena.alloc(
+                            GuardClassVersion,
+                            args=[check.not_none(c_cls)],
+                            version=gt.version,
+                            state=gt.state,
+                        )))
+                        if in_post:
+                            post_ops.add(gcv)
+                        cur_ops.append(gcv)
+                    continue
+
+                if (cb_val := const_bools.get((b, j))) is not None:
+                    cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=cb_val)))
+                    val_repl[op] = cb
+                    cur_ops.append(cb)
+                    continue
+
+                if isinstance(op, LoadField) and op in lf_plans:
+                    kind_p, fv_p, _, _ = lf_plans[op]
+                    if kind_p == 'box':
+                        if fv_p.rep is Rep.FLOAT:
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxFloat, args=[fv_p])))
+                        elif fv_p.rep is Rep.INT:
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxInt, args=[fv_p])))
+                        else:
+                            rep_op = ta.cast(Op, graph.add(graph.arena.alloc(BoxBool, args=[fv_p])))
+                        val_repl[op] = rep_op
+                        cur_ops.append(rep_op)
+                    elif kind_p == 'dup':
+                        rep_op = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[fv_p])))
+                        val_repl[op] = rep_op
+                        cur_ops.append(rep_op)
+                    continue
+
+                if in_post:
+                    post_ops.add(op)
+                cur_ops.append(op)
+
+            if store_local is not None and stolen_list and (b is b_st_blk or b in post_blocks):
+                loop_stop_c = loop_info_for_def[0] if loop_info_for_def is not None else None
+                need_close_stolen = isinstance(orig_term, Return) or (
+                    loop_stop_c is not None and isinstance(orig_term, Jump) and orig_term.target is loop_stop_c
+                )
+                if need_close_stolen:
+                    for sv in stolen_list:
+                        cur_ops.append(ta.cast(Op, graph.add(graph.arena.alloc(Close, args=[sv]))))
+
+            cur_blk.ops = cur_ops
+            if cur_blk is not b:
+                cur_blk.term = orig_term
+                if orig_term is not None:
+                    for succ in orig_term.successors():
+                        succ.preds = [cur_blk if p is b else p for p in succ.preds]
+                if b is b_init:
+                    b_init_tail = cur_blk
+
+        if store_local is not None and loop_info_for_def is not None:
+            for be in loop_back_edges:
+                be.deopt_on_pending = True
+
+        # 5. Rewrite outer nested `VirtualRecord` / `VirtualTuple` consumers.
+        if vr is not None:
+            for ovr in outer_vrs:
+                if isinstance(ovr, VirtualRecord):
+                    for k_o in range(1, len(ovr.args)):
+                        if ovr.args[k_o] in targets:
+                            ovr.args[k_o] = vr
+                            ovr.owned_mask &= ~(1 << (k_o - 1))
+                else:
+                    ovr.args = [vr if a in targets else a for a in ovr.args]
+
+        # 6. Add pending `(local_idx, vr)` to redirected post-store `resumed` blocks.
+        if add_pend is not None and vr is not None:
+            for rb, _, _, _ in post_resumed_redirects:
+                for op in rb.ops:
+                    if op.state is not None:
+                        op.state = _replace_virtual_record_state(op.state, targets, vr, add_pend, stolen_list)
+                if isinstance(rb.term, Leave) and rb.term.state is not None:
+                    rb.term.state = _replace_virtual_record_state(rb.term.state, targets, vr, add_pend, stolen_list)
+
+        # 7. Update all operand references and FrameStates across the graph.
+        all_update_blks = [b for b in order if b is not skip_cold and b not in extra_skip_cold] + extra_new_blocks
+        for ob in all_update_blks:
+            for phi in ob.phis:
+                if val_repl:
+                    phi.incoming = [val_repl.get(v, v) for v in phi.incoming]
+
+            for mop in ob.ops:
+                if val_repl:
+                    mop.args = [val_repl.get(a, a) for a in mop.args]
+
+                if mop.state is not None:
+                    st = mop.state
+                    if sf_old_vals and any(v in sf_old_vals for v in st.drops):
+                        st = graph.arena.alloc(
+                            FrameState,
+                            st.instr, st.stack, st.pending, st.live,
+                            tuple(v for v in st.drops if v not in sf_old_vals), st.callee,
+                        )
+                    if vr is not None:
+                        st = _replace_virtual_record_state(
+                            st,
+                            targets,
+                            vr,
+                            add_pend if (add_pend is not None and mop in post_ops) else None,
+                            stolen_list,
+                        )
+                    if typeof_state_repl:
+                        st = _replace_state_unboxed(st, typeof_state_repl)
+                    if val_repl:
+                        st = st.replaced(val_repl, graph.arena)
+                    if box_state_repl:
+                        st = _replace_state_unboxed(st, box_state_repl)
+                    if lf_state_unbox:
+                        st = _replace_state_unboxed(st, lf_state_unbox)
+                    mop.state = st
+
+            if ob.term is not None:
+                if val_repl:
+                    ob.term.replace_operands(val_repl)
+                if isinstance(ob.term, (Leave, Raise, ForIter, Yield, Send)) and ob.term.state is not None:
+                    tst = ob.term.state
+                    if vr is not None:
+                        tst = _replace_virtual_record_state(
+                            tst,
+                            targets,
+                            vr,
+                            add_pend if (add_pend is not None and (ob is b_st_blk or ob in post_blocks)) else None,
+                            stolen_list,
+                        )
+                    if typeof_state_repl:
+                        tst = _replace_state_unboxed(tst, typeof_state_repl)
+                    if box_state_repl:
+                        tst = _replace_state_unboxed(tst, box_state_repl)
+                    if lf_state_unbox:
+                        tst = _replace_state_unboxed(tst, lf_state_unbox)
+                    ob.term.state = tst
+
+        _ = b_init_tail
+        return True
+
+    @staticmethod
+    def _virtualize_alloc_instances(graph: Graph, order: list[Block] | None = None) -> bool:
+        """Fixpoint scalar replacement for non-escaping `AllocInstance` ops."""
+
+        changed = False
+        cur_order = order if order is not None else graph.reachable()
+        for _ in range(12):
+            round_changed = False
+            for b in cur_order:
+                i = 0
+                while i < len(b.ops):
+                    op = b.ops[i]
+                    if isinstance(op, AllocInstance) and not op.args:
+                        if EscapeAnalysis._try_virtualize_alloc_instance(graph, cur_order, b, i, op):
+                            round_changed = True
+                            changed = True
+                            break
+                    i += 1
+                if round_changed:
+                    break
+            if not round_changed:
+                break
+            cur_order = graph.reachable()
         return changed
 
     @staticmethod

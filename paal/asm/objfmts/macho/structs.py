@@ -32,7 +32,7 @@ def _fixed16(s: str) -> bytes:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class MachHeader:
     cputype: int
     cpusubtype: int
@@ -54,7 +54,7 @@ class MachHeader:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Section64:
     sectname: str
     segname: str
@@ -82,7 +82,7 @@ def _cstr(b: bytes) -> str:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class SegmentCommand64:
     nsects: int
     vmaddr: int = 0
@@ -103,7 +103,7 @@ class SegmentCommand64:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class BuildVersionCommand:
     platform: int
     minos: int
@@ -115,7 +115,7 @@ class BuildVersionCommand:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class SymtabCommand:
     symoff: int
     nsyms: int
@@ -127,7 +127,7 @@ class SymtabCommand:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class DysymtabCommand:
     ilocalsym: int
     nlocalsym: int
@@ -146,7 +146,7 @@ class DysymtabCommand:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class Nlist64:
     n_strx: int
     n_type: int
@@ -163,7 +163,7 @@ class Nlist64:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
+@dc.class_struct_options(no_gc=True)
 class RelocationInfo:
     r_address: int
     r_symbolnum: int

@@ -114,20 +114,19 @@ def _check_mem_addr(mem: list[Addr], m_idx: int, first_slot: int) -> bool:
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, unboxed=True)
 class _WideState:
     """
     Scratch state for `_reuse_slots_wide`, splitting per-block and per-slot hot loops into compact frameless methods
     so even the first large function promotes every inner loop to Tier 2 within its first ~26 blocks/slots.
     """
 
-    first_slot: int = dc.field(default=0) | dc.unboxed_as('i32')
-    fn_slot: int = dc.field(default=0) | dc.unboxed_as('i32')
-    nw: int = dc.field(default=0) | dc.unboxed_as('i32')
-    ew: int = dc.field(default=0) | dc.unboxed_as('i32')
-    tail_mask1: int = dc.field(default=0) | dc.unboxed_as('i64')
-    tail_mask2: int = dc.field(default=0) | dc.unboxed_as('i64')
+    first_slot: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    fn_slot: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    nw: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    ew: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    tail_mask1: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    tail_mask2: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
     mem: list[Addr] = dc.field(default_factory=list)
     idx_arr: array.array = dc.field(default_factory=lambda: array.array('i'))
     widths_arr: array.array = dc.field(default_factory=lambda: array.array('i'))

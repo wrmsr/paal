@@ -1770,6 +1770,51 @@ class Lowerer(Emitter):
             if self._virt_cache is not None and v in self._virt_cache:
                 return b.sr_dup(self._virt_cache[v])
             ctor = v.ctor
+            if ctor is None:
+                cls_t = check.not_none(v.type)
+                cls_ptr = MirConst(id(cls_t))
+                tp_alloc = b.load(MirConst(id(cls_t) + _LL['type_alloc_offset']), ty=Ty.L)
+                made = check.not_none(b.call(tp_alloc, [(Ty.L, cls_ptr), (Ty.L, MirConst(0))], ty=Ty.L))
+                ok = self._cont(cold=cold)
+                b.jnz_nonnull(made, ok, self._out_of_memory())
+                b.block(ok, cold=cold)
+                for (off, kind, _), a in zip(v.alloc_stores, v.args[1:], strict=True):
+                    addr = b.add(made, off)
+                    if kind == 'obj':
+                        ptr: MirValue
+                        if a.rep in (Rep.INT, Rep.FLOAT):
+                            ptr = self._box(self._val(a), a.rep)
+                        elif a.rep is Rep.BOOL:
+                            ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
+                        elif isinstance(a, VirtualRecord):
+                            ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
+                        elif isinstance(a, (Const, BoxBool)):
+                            ptr = b.sr_as_obj_steal(self._val(a))
+                        else:
+                            ptr = self._obj(a)
+                            b.incref(ptr)
+                        b.store(ptr, addr, ty=Ty.L)
+                    elif kind == 'bool':
+                        b.store(self._val(a), addr, ty=Ty.W, op='storeb')
+                    elif kind == 'f64':
+                        b.store(self._val(a), addr, ty=Ty.D)
+                    elif kind == 'f32':
+                        b.store(b.truncd(self._val(a)), addr, ty=Ty.S)
+                    elif kind in ('i64', 'u64'):
+                        b.store(self._val(a), addr, ty=Ty.L)
+                    elif kind in ('i8', 'u8'):
+                        b.store(self._val(a), addr, ty=Ty.W, op='storeb')
+                    elif kind in ('i16', 'u16'):
+                        b.store(self._val(a), addr, ty=Ty.W, op='storeh')
+                    elif kind in ('i32', 'u32'):
+                        b.store(self._val(a), addr, ty=Ty.W)
+                    else:
+                        raise ValueError(f'unknown alloc_store kind: {kind!r}')
+                res = b.sr_steal(made)
+                if self._virt_cache is not None:
+                    self._virt_cache[v] = res
+                return res
+
             callee = self._obj(v.args[0])
             scratch = self.scratch
             boxed_temps: list[MirValue] = []

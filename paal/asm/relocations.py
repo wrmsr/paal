@@ -46,8 +46,7 @@ class SymbolRefModifier(Enum):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class SymbolRef:
     """An operand-level reference to a symbol by name (verbatim - no platform decoration is ever applied)."""
 
@@ -57,8 +56,7 @@ class SymbolRef:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.no_gc(True)
-@dc.unboxed('auto')
+@dc.class_struct_options(no_gc=True, unboxed='auto')
 class Relocation:
     offset: int
     kind: RelocationKind

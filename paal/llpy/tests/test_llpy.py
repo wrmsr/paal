@@ -1380,10 +1380,9 @@ def test_ll_list_clear_nofin_edge_cases() -> None:
 
     # 7. POD `@dc.no_gc` struct instances + non-list bailout (`tuple` returns 1).
     @pdc.dataclass(slots=True)
-    @pdc.no_gc(True)
-    @pdc.unboxed(True)
+    @pdc.class_struct_options(no_gc=True, unboxed=True)
     class Pod:
-        x: int = pdc.field(default=0) | pdc.unboxed_as('i32')
+        x: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
 
     pod_lst = [Pod(i) for i in range(4)]
     assert clear_nofin(pod_lst, tid) in (0, 1)

@@ -77,6 +77,12 @@ from .extras import get_class_extra_options
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .fields_ import make_field
+from .inline import _GENERATED_ATTR
+from .inline import _INLINE_PLANS_ATTR
+from .inline import _InlineFieldPlan
+from .inline import plan_inline_fields
+from .inline import render_ctor_expr
+from .inline import render_tuple_expr
 from .misc import replace
 from .slots import _add_slots
 from .slots import _get_inherited_slots
@@ -84,8 +90,8 @@ from .structs import ClassStructOptions
 from .structs import _StructPlan
 from .structs import _make_struct_class
 from .structs import _plan_struct
+from .structs import field_struct_options
 from .structs import get_class_struct_options
-from .structs import unboxed_as
 
 
 T = ta.TypeVar('T')
@@ -119,6 +125,7 @@ class _Func:
     overwrite_error: bool | str = False
     unconditional_add: bool = False
     annotation_fields: ta.Sequence[str] | None = None
+    setter_src: _FuncSrc | ta.Callable[[], _FuncSrc] | None = None
 
 
 class _FuncBuilder:
@@ -170,20 +177,14 @@ class _FuncBuilder:
             if i:
                 src.append('')
 
-            if fn_src.decorator:
-                src.append(f'    {fn_src.decorator}')
+            self._append_fn_src(src, fn.name, fn_src)
 
-            if len(fn_src.params) < 2:
-                src.append(f'    def {fn.name}({", ".join(fn_src.params)}):')
-            else:
-                src.extend([
-                    f'    def {fn.name}(',
-                    *[f'        {p},' for p in fn_src.params],
-                    '    ):',
-                ])
-
-            # Compute the text of the entire function, add it to the text we're generating.
-            src.extend(fn_src.body)
+            if fn.setter_src is not None:
+                setter_src = fn.setter_src
+                if not isinstance(setter_src, _FuncSrc):
+                    setter_src = setter_src()
+                src.append('')
+                self._append_fn_src(src, fn.name, setter_src)
 
         # The names of all of the functions, used for the return value of the outer function.  Need to handle the
         # 0-tuple specially.
@@ -199,6 +200,23 @@ class _FuncBuilder:
 
         return '\n'.join(src)
 
+    @staticmethod
+    def _append_fn_src(src: list[str], name: str, fn_src: _FuncSrc) -> None:
+        if fn_src.decorator:
+            src.append(f'    {fn_src.decorator}')
+
+        if len(fn_src.params) < 2:
+            src.append(f'    def {name}({", ".join(fn_src.params)}):')
+        else:
+            src.extend([
+                f'    def {name}(',
+                *[f'        {p},' for p in fn_src.params],
+                '    ):',
+            ])
+
+        # Compute the text of the entire function, add it to the text we're generating.
+        src.extend(fn_src.body)
+
     def add_fns_to_class(self, cls: type) -> None:
         fn_locals: dict[str, ta.Any] = {**(fn.locals or {}) for fn in self._fns}
 
@@ -210,14 +228,23 @@ class _FuncBuilder:
 
         # Now that we've generated the functions, assign them into cls.
         for fn, cf_fn in zip(self._fns, cf_fns):
-            cf_fn.__qualname__ = f'{cls.__qualname__}.{cf_fn.__name__}'
+            if isinstance(cf_fn, property):
+                if cf_fn.fget is not None:
+                    cf_fn.fget.__qualname__ = f'{cls.__qualname__}.{fn.name}'
+                    setattr(cf_fn.fget, _GENERATED_ATTR, True)
+                if cf_fn.fset is not None:
+                    cf_fn.fset.__qualname__ = f'{cls.__qualname__}.{fn.name}'
+                    setattr(cf_fn.fset, _GENERATED_ATTR, True)
+            else:
+                cf_fn.__qualname__ = f'{cls.__qualname__}.{cf_fn.__name__}'
+                setattr(cf_fn, _GENERATED_ATTR, True)
 
-            if fn.annotation_fields is not None:
-                return_type = fn.return_type
-                if return_type is NO_RETURN_TYPE:
-                    return_type = dc.MISSING
-                annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
-                cf_fn.__annotate__ = annotate_fn
+                if fn.annotation_fields is not None:
+                    return_type = fn.return_type
+                    if return_type is NO_RETURN_TYPE:
+                        return_type = dc.MISSING
+                    annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
+                    cf_fn.__annotate__ = annotate_fn
 
             if fn.unconditional_add:
                 setattr(cls, fn.name, cf_fn)
@@ -226,7 +253,7 @@ class _FuncBuilder:
 
                 # See if it's an error to overwrite this particular function.
                 if already_exists and (msg_extra := fn.overwrite_error):
-                    error_msg = f'Cannot overwrite attribute {cf_fn.__name__} in class {cls.__name__}'
+                    error_msg = f'Cannot overwrite attribute {fn.name} in class {cls.__name__}'
                     if msg_extra is not True:
                         error_msg = f'{error_msg} {msg_extra}'
 
@@ -242,6 +269,8 @@ _DEFAULT_VALUE_LOCAL_PREFIX = 'dataclass_dflt'
 _HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
 
 _OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
+_BUILTIN_TYPE_LOCAL = '__dataclass_builtins_type__'
+_BUILTIN_TYPE_ERROR_LOCAL = '__dataclass_builtins_TypeError__'
 
 _RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 
@@ -277,13 +306,28 @@ class _ClassProcessingContext:
         return get_class_struct_options(self._cls)
 
     @cached_nullary
+    def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
+        return plan_inline_fields(self._cls, self._params, self.instance_fields())
+
+    def slot_fields(self) -> list[dc.Field]:
+        plans = self.inline_plans()
+        out: list[dc.Field] = []
+        for f in self.instance_fields():
+            if (ip := plans.get(f.name)) is not None:
+                if ip.own:
+                    out.extend(leaf.field for leaf in ip.leaf_slots)
+            else:
+                out.append(f)
+        return out
+
+    @cached_nullary
     def struct_plan(self) -> _StructPlan | None:
         if not self._params.slots:
             return None
         cso = self.class_struct_options()
         return _plan_struct(
             self._cls,
-            self.instance_fields(),
+            self.slot_fields(),
             no_gc=cso.no_gc or False,
             unboxed=cso.unboxed,
         )
@@ -527,11 +571,28 @@ class _InitProcessor(_AspectProcessor):
         flds = self._ctx.all_init_fields()
         std_flds, kw_only_flds = self._ctx.fields_in_init_order()
 
+        inline_plans = self._ctx.inline_plans()
         body_lines: list[str] = []
         for fi in self._field_inits():
             # value is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
             if fi_value := fi.value:
-                body_lines.append(self._field_assign(fi.f.name, fi_value))
+                if (ip := inline_plans.get(fi.f.name)) is not None:
+                    if fi_value == fi.f.name:
+                        val_var = fi.f.name
+                    else:
+                        val_var = f'__dataclass_inline_val_{fi.f.name}__'
+                        body_lines.append(f'        {val_var} = {fi_value}')
+                    body_lines.append(f'        if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
+                    body_lines.append(
+                        f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                        f'f"expected {{{ip.cls_local}.__qualname__}}, '
+                        f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
+                        f')',
+                    )
+                    for leaf in ip.leaf_slots:
+                        body_lines.append(self._field_assign(leaf.slot_name, f'{val_var}.{leaf.source_attr}'))
+                else:
+                    body_lines.append(self._field_assign(fi.f.name, fi_value))
 
         # Does this class have a post-init function?
         if hasattr(self._ctx._cls, _POST_INIT_NAME):
@@ -589,9 +650,15 @@ class _InitProcessor(_AspectProcessor):
             _OBJECT_SETATTR_LOCAL: object.__setattr__,
         }
 
+        inline_plans = self._ctx.inline_plans()
+        if inline_plans:
+            fn_locals[_BUILTIN_TYPE_LOCAL] = type
+            fn_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
         for fi in self._field_inits():
             if fi_fn_locals := fi.fn_locals:
                 fn_locals.update(fi_fn_locals)
+            if (ip := inline_plans.get(fi.f.name)) is not None:
+                fn_locals[ip.cls_local] = ip.target_cls
 
         annotation_flds = [f.name for f in flds if f.init]
 
@@ -640,11 +707,16 @@ class _FrozenProcessor(_AspectProcessor):
 
     def process(self) -> _AspectProcessor._ProcessResult:
         flds = self._ctx.instance_fields()
+        inline_slots = [
+            leaf.slot_name
+            for ip in self._ctx.inline_plans().values()
+            for leaf in ip.leaf_slots
+        ]
 
         fn_locals = {
             '__class__': self._ctx._cls,
             'FrozenInstanceError': dc.FrozenInstanceError,
-            'frozen_field_names': frozenset(f.name for f in flds),
+            'frozen_field_names': frozenset([*(f.name for f in flds), *inline_slots]),
         }
 
         return _AspectProcessor._ProcessResult(
@@ -711,8 +783,16 @@ class _EqProcessor(_AspectProcessor):
 
     def _build_src(self) -> _FuncSrc:
         flds = self.cmp_fields()
+        inline_plans = self._ctx.inline_plans()
+        cmp_exprs: list[str] = []
+        for f in flds:
+            if (ip := inline_plans.get(f.name)) is not None and ip.flat_eq_slots is not None:
+                for slot in ip.flat_eq_slots:
+                    cmp_exprs.append(f'self.{slot} == other.{slot}')
+            else:
+                cmp_exprs.append(f'self.{f.name} == other.{f.name}')
 
-        if not flds:
+        if not cmp_exprs:
             field_comparisons = [
                 f'            return True',
             ]
@@ -720,8 +800,8 @@ class _EqProcessor(_AspectProcessor):
             field_comparisons = [
                 f'            return (',
                 *[
-                    f'                self.{f.name} == other.{f.name}{" and" if i < len(flds) - 1 else ""}'
-                    for i, f in enumerate(flds)
+                    f'                {expr}{" and" if i < len(cmp_exprs) - 1 else ""}'
+                    for i, expr in enumerate(cmp_exprs)
                 ],
                 f'            )',
             ]
@@ -756,15 +836,17 @@ class _OrderProcessor(_AspectProcessor):
 
     def _build_src(self, op: str, zv: bool) -> _FuncSrc:
         flds = self.order_fields()
+        inline_plans = self._ctx.inline_plans()
 
-        self_tuple = [
-            f'                self.{f.name},'
-            for f in flds
-        ]
-        other_tuple = [
-            f'                other.{f.name},'
-            for f in flds
-        ]
+        self_tuple: list[str] = []
+        other_tuple: list[str] = []
+        for f in flds:
+            if (ip := inline_plans.get(f.name)) is not None and ip.flat_order_tree is not None:
+                self_tuple.append(f'                {render_tuple_expr(ip.flat_order_tree, "self")},')
+                other_tuple.append(f'                {render_tuple_expr(ip.flat_order_tree, "other")},')
+            else:
+                self_tuple.append(f'                self.{f.name},')
+                other_tuple.append(f'                other.{f.name},')
 
         if not flds:
             order_lines = [
@@ -814,8 +896,16 @@ class _OrderProcessor(_AspectProcessor):
 class _HashProcessor(_AspectProcessor):
     def _build_src(self, *, use_struct_cache: bool = False) -> _FuncSrc:
         flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
+        inline_plans = self._ctx.inline_plans()
 
-        if not flds:
+        hash_exprs: list[str] = []
+        for f in flds:
+            if (ip := inline_plans.get(f.name)) is not None and ip.flat_hash_tree is not None:
+                hash_exprs.append(render_tuple_expr(ip.flat_hash_tree, 'self'))
+            else:
+                hash_exprs.append(f'self.{f.name}')
+
+        if not hash_exprs:
             body = ['        return hash(())']
 
         elif self._ctx.class_extra_options().cache_hash and not use_struct_cache:
@@ -825,7 +915,7 @@ class _HashProcessor(_AspectProcessor):
                 f'        except AttributeError:',
                 f'            pass',
                 f'        h = hash((',
-                *[f'            self.{f.name},' for f in flds],
+                *[f'            {expr},' for expr in hash_exprs],
                 f'        ))',
                 f'        {_OBJECT_SETATTR_LOCAL}(self, {_CACHED_HASH_ATTR!r}, h)',
                 f'        return h',
@@ -834,7 +924,7 @@ class _HashProcessor(_AspectProcessor):
         else:
             body = [
                 '        return hash((',
-                *[f'            self.{f.name},' for f in flds],
+                *[f'            {expr},' for expr in hash_exprs],
                 '        ))',
             ]
 
@@ -905,8 +995,106 @@ class _HashProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=funcs,
-            extra_slots=[unboxed_as(False)(make_field(_CACHED_HASH_ATTR, int))] if use_cache else None,
+            extra_slots=(
+                [field_struct_options(unboxed=False)(make_field(_CACHED_HASH_ATTR, int))] if use_cache else None
+            ),
         )
+
+
+class _InlineProcessor(_AspectProcessor):
+    def _build_getter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
+        ctor_lines = render_ctor_expr(plan.ctor_node, 'self', '        ')
+        ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
+        return _FuncSrc(
+            ('self',),
+            ctor_lines,
+            decorator='@property',
+        )
+
+    def _build_setter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
+        body: list[str] = [
+            f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+            (
+                f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                f')'
+            ),
+        ]
+        for leaf in plan.leaf_slots:
+            body.append(f'        self.{leaf.slot_name} = value.{leaf.source_attr}')
+        return _FuncSrc(
+            ('self', 'value'),
+            body,
+            decorator=f'@{plan.field_name}.setter',
+        )
+
+    def _all_physical_slot_names(self) -> list[str]:
+        plans = self._ctx.inline_plans()
+        out: list[str] = []
+        for f in self._ctx.instance_fields():
+            if (ip := plans.get(f.name)) is not None:
+                out.extend(leaf.slot_name for leaf in ip.leaf_slots)
+            else:
+                out.append(f.name)
+        return out
+
+    def _build_getstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
+        if not slots:
+            body = ['        return ()']
+        else:
+            body = [
+                '        return (',
+                *[f'            self.{s},' for s in slots],
+                '        )',
+            ]
+        return _FuncSrc(('self',), body)
+
+    def _build_setstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
+        if not slots:
+            body = ['        pass']
+        else:
+            body = [
+                f'        {_OBJECT_SETATTR_LOCAL}(self, {s!r}, state[{i}])'
+                for i, s in enumerate(slots)
+            ]
+        return _FuncSrc(('self', 'state'), body)
+
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        all_plans = self._ctx.inline_plans()
+        if not all_plans:
+            return None
+
+        frozen = self._ctx.params.frozen
+        funcs: list[_Func] = []
+        for ip in all_plans.values():
+            if ip.own:
+                ip_locals: dict[str, ta.Any] = dict(ip.cls_locals)
+                if not frozen:
+                    ip_locals[_BUILTIN_TYPE_LOCAL] = type
+                    ip_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
+                funcs.append(_Func(
+                    ip.field_name,
+                    lambda ip=ip: self._build_getter_src(ip),  # type: ignore[misc]
+                    setter_src=None if frozen else (lambda ip=ip: self._build_setter_src(ip)),  # type: ignore[misc]
+                    locals=ip_locals,
+                    unconditional_add=True,
+                ))
+
+        if frozen:
+            phys_slots = self._all_physical_slot_names()
+            funcs.append(_Func(
+                '__getstate__',
+                lambda phys_slots=phys_slots: self._build_getstate_src(phys_slots),  # type: ignore[misc]
+            ))
+            funcs.append(_Func(
+                '__setstate__',
+                lambda phys_slots=phys_slots: self._build_setstate_src(phys_slots),  # type: ignore[misc]
+                locals={_OBJECT_SETATTR_LOCAL: object.__setattr__},
+            ))
+
+        if not funcs:
+            return None
+        return _AspectProcessor._ProcessResult(funcs=funcs)
 
 
 class _ClassProcessor:
@@ -939,6 +1127,9 @@ class _ClassProcessor:
             raise TypeError(f'{cls.__name__}: arena requires slots=True')
         if cso.arena and not cso.no_gc:
             raise TypeError(f'{cls.__name__}: arena requires no_gc=True')
+
+        # Validate inline fields up front so errors fail fast even when init=False.
+        self._ctx.inline_plans()
 
     def _check_frozen(self) -> None:
         # Find our base classes in reverse MRO order, and exclude ourselves. In reversed order so that more derived
@@ -986,7 +1177,7 @@ class _ClassProcessor:
 
         use_struct_cache_hash = any(apr.use_struct_cache_hash for apr in aprs)
 
-        slot_fields = list(ctx.instance_fields())
+        slot_fields = list(ctx.slot_fields())
         for apr in aprs:
             slot_fields.extend(apr.extra_slots or ())
 
@@ -1037,10 +1228,17 @@ class _ClassProcessor:
         fields_by_name = self._ctx.fields_by_name()
         setattr(cls, _FIELDS, fields_by_name)
 
+        inline_plans = self._ctx.inline_plans()
+        if inline_plans:
+            setattr(cls, _INLINE_PLANS_ATTR, inline_plans)
+
         ##
         # Aspects
 
         aps: list[_AspectProcessor] = []
+
+        if inline_plans:
+            aps.append(_InlineProcessor(ctx))
 
         if params.init:
             aps.append(_InitProcessor(ctx))

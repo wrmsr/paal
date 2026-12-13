@@ -145,18 +145,16 @@ def promote(ctx: Context, fn: Fn) -> bool:
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, unboxed=True)
 class _Range:
-    a: int = dc.field(default=0) | dc.unboxed_as('i32')
-    b: int = dc.field(default=0) | dc.unboxed_as('i32')
+    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
 
 
 @dc.dataclass(slots=True)
-@dc.no_gc(True)
-@dc.unboxed(True)
+@dc.class_struct_options(no_gc=True, unboxed=True)
 class _Store:
-    ip: int = dc.field(default=0) | dc.unboxed_as('i32')
+    ip: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
     i: Ins | None = None
     i1: Ins | None = None  # the companion blit1, when i is a blit0 (C reaches it via i+1)
 

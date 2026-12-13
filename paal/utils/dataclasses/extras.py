@@ -41,11 +41,13 @@ class ClassExtraOptions:
 class FieldExtraOptions:
     repr_fn: ReprFn | None = None
     repr_priority: int | None = None
+    inline: bool | None = None
 
     def __post_init__(self) -> None:
         if self.repr_fn is not None:
             check.callable(self.repr_fn)
         check.isinstance(self.repr_priority, (int, None))
+        check.isinstance(self.inline, (bool, None))
 
 
 ##
@@ -82,6 +84,7 @@ def field_extra_options(
         *,
         repr_fn: ReprFn | None = None,
         repr_priority: int | None = None,
+        inline: bool | None = None,
 ) -> field_modifier:
     @field_modifier
     def inner(f: dc.Field) -> dc.Field:
@@ -92,6 +95,7 @@ def field_extra_options(
                 **{k: v for k, v in (
                     ('repr_fn', repr_fn),
                     ('repr_priority', repr_priority),
+                    ('inline', inline),
                 ) if v is not None},
             ),
         })
@@ -108,4 +112,9 @@ def get_class_extra_options(cls: type) -> ClassExtraOptions:
 
 
 def get_field_extra_options(cls: type, f: dc.Field) -> FieldExtraOptions:
-    return f.metadata.get(FieldExtraOptions, FieldExtraOptions())
+    if not f.metadata:
+        return FieldExtraOptions()
+    try:
+        return f.metadata[FieldExtraOptions]
+    except (KeyError, AttributeError, TypeError):
+        return FieldExtraOptions()

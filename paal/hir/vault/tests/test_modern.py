@@ -673,16 +673,15 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.no_gc(True)
-        @dc.unboxed('auto')
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
         class Point:
             x: float
             y: float
-            tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+            tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
             active: bool = True
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.no_gc(True)
+        @dc.class_struct_options(no_gc=True)
         class Box:
             a: object
             b: object
@@ -703,8 +702,7 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.no_gc(True)
-        @dc.unboxed('auto')
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
         class Point:
             x: float
             y: float
@@ -713,7 +711,7 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
             pad: int = 0
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.no_gc(True)
+        @dc.class_struct_options(no_gc=True)
         class Box:
             a: object
             b: object
@@ -1010,12 +1008,11 @@ def test_wave5_guard_version_set_cached_cross_process() -> None:
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(slots=True)
-        @dc.no_gc(True)
-        @dc.unboxed('auto')
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
         class Base:
             tag: object
-            num: int = dc.field(default=0) | dc.unboxed_as('i32')
-            mark: int = dc.field(default=0) | dc.unboxed_as('i32')
+            num: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            mark: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
             note: object = None
 
             def score(self, k: int) -> int:
@@ -1028,7 +1025,7 @@ def test_wave5_guard_version_set_cached_cross_process() -> None:
         EMPTY_SUBS = []
         for _i in range(10):
             @dc.dataclass(slots=True)
-            @dc.no_gc(True)
+            @dc.class_struct_options(no_gc=True)
             class _S(Base):
                 extra: int = _i
             _S.__name__ = f'Sub{_i}'
@@ -1251,19 +1248,15 @@ def test_arena_alloc_cached_cross_process() -> None:
         from paal.utils.arena import Arena
 
         @dc.dataclass(slots=True)
-        @dc.no_gc(True)
-        @dc.arena(True)
-        @dc.unboxed(True)
+        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
         class ArenaPod:
-            a: int = dc.field(default=0) | dc.unboxed_as('i32')
-            b: int = dc.field(default=0) | dc.unboxed_as('i64')
+            a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
 
         @dc.dataclass(slots=True)
-        @dc.no_gc(True)
-        @dc.arena(True)
-        @dc.unboxed(True)
+        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
         class ArenaObj:
-            tag: int = dc.field(default=0) | dc.unboxed_as('i32')
+            tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
             payload: object = None
             __EXTRA_FIELD__
 
@@ -1557,3 +1550,162 @@ def test_unboxed_int_frameless_cached_cross_process() -> None:
         assert rl['find_from_cache'] is True and rl['drv_from_cache'] is True, rl
         assert rl['find_ub_sig'] == tr['find_ub_sig'] and rl['drv_ub_sig'] == tr['drv_ub_sig'], (rl, tr)
         assert rl['deopts'] == 0, rl
+
+
+def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation() -> None:
+    """
+    Verify cross-process Vault reload of functions using `field_extra_options(inline=True)` + `VirtualRecord(ctor=None)`
+    (both primitive `StoreMember` and boxed slot `StoreField` materialization on cold exits), AND verify that changing
+    the inlined target dataclass layout in Process 3 fails validation closed and cleanly recompiles.
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        class Sym:
+            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+
+        SYM_ZERO = Sym(0, 0)
+
+        @dc.dataclass(slots=True)
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        class Con:
+            kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            sym: Sym = dc.field(default=SYM_ZERO) | dc.field_extra_options(inline=True)
+
+        @dc.dataclass(frozen=True, slots=True)
+        class TaggedSym:
+            name: str
+            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+
+        @dc.dataclass(slots=True)
+        class NamedCon:
+            ts: TaggedSym = dc.field() | dc.field_extra_options(inline=True)
+
+        class Sink:
+            def __init__(self):
+                self.sym = None
+                self.ts = None
+
+        def copy_sym(dst, src):
+            dst.sym = src.sym
+
+        def copy_named(dst, src):
+            dst.ts = src.ts
+
+        def cmp_syms(a, b):
+            return a.sym == b.sym
+    """)
+
+    # V2 swaps/widens `Sym.type` to `i64` (shifting `Sym` member offsets & kind) with identical caller bytecode!
+    mod_src_v2 = mod_src_v1.replace(
+        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
+        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+    )
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import inl_mod
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_inline_vr')
+        paal.install(threshold=2, engine='hir_cache_inline_vr', direct_entries=True)
+        try:
+            c0 = inl_mod.Con(1, inl_mod.Sym(2, 3))
+            c1 = inl_mod.Con(5, inl_mod.Sym(6, 7))
+            nc0 = inl_mod.NamedCon(inl_mod.TaggedSym('hi', 42))
+            nc1 = inl_mod.NamedCon(inl_mod.TaggedSym('lo', 9))
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
+                inl_mod.copy_sym(c1, c0)
+                inl_mod.copy_named(nc1, nc0)
+                inl_mod.cmp_syms(c0, c1)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            md_cs = paal.get_compiled_metadata(inl_mod.copy_sym.__code__) or {}
+            md_cn = paal.get_compiled_metadata(inl_mod.copy_named.__code__) or {}
+            md_cmp = paal.get_compiled_metadata(inl_mod.cmp_syms.__code__) or {}
+            st_cs = _rt.get_code_state(inl_mod.copy_sym.__code__)
+            st_cn = _rt.get_code_state(inl_mod.copy_named.__code__)
+            st_cmp = _rt.get_code_state(inl_mod.cmp_syms.__code__)
+            hot_deopts = st_cs.get('deopts', 0) + st_cn.get('deopts', 0) + st_cmp.get('deopts', 0)
+
+            # Now exercise cold-exit VirtualRecord(ctor=None) materialization on reloaded native code!
+            sink = inl_mod.Sink()
+            inl_mod.copy_sym(sink, c0)
+            inl_mod.copy_named(sink, nc0)
+            eq_res = inl_mod.cmp_syms(c0, c1)
+            errs = list(eng._cache_errors)
+            stats_snap = eng.stats.snapshot()
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'sink_sym': (type(sink.sym).__name__, sink.sym.type, sink.sym.id),
+            'sink_ts': (type(sink.ts).__name__, sink.ts.name, sink.ts.id),
+            'eq_res': eq_res,
+            'cs_cache': bool(md_cs.get('from_disk_cache')),
+            'cn_cache': bool(md_cn.get('from_disk_cache')),
+            'cmp_cache': bool(md_cmp.get('from_disk_cache')),
+            'cs_fl': md_cs.get('frameless_offset') is not None,
+            'cn_fl': md_cn.get('frameless_offset') is not None,
+            'cmp_fl': md_cmp.get('frameless_offset') is not None,
+            'hot_deopts': hot_deopts,
+            'stats': stats_snap,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/inl_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['cs_fl'] and tr['cn_fl'] and tr['cmp_fl'], tr
+        assert tr['sink_sym'] == ['Sym', 2, 3], tr
+        assert tr['sink_ts'] == ['TaggedSym', 'hi', 42], tr
+        assert tr['eq_res'] is True, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['cs_cache'] and rl['cn_cache'] and rl['cmp_cache'], rl
+        assert rl['cs_fl'] and rl['cn_fl'] and rl['cmp_fl'], rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['sink_sym'] == ['Sym', 2, 3], rl
+        assert rl['sink_ts'] == ['TaggedSym', 'hi', 42], rl
+        assert rl['eq_res'] is True, rl
+
+        # Mutate `Sym` layout -> cached entries referencing `Sym` offsets must fail closed and recompile!
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2)
+        v2 = run('v2')
+        assert not v2['errors'], v2
+        assert not v2['cs_cache'] and not v2['cmp_cache'], v2
+        assert v2['sink_sym'] == ['Sym', 2, 3], v2
+        assert v2['sink_ts'] == ['TaggedSym', 'hi', 42], v2
+        assert v2['eq_res'] is True, v2
