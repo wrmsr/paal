@@ -20,6 +20,12 @@ urls = {
 }
 
 license = 'BSD-3-Clause'
+license-files = [
+    'LICENSE',
+    'paal/llpy/lib/LICENSE',
+    'paal/pyops/LICENSE',
+    'paal/qbe/LICENSE',
+]
 
 readme = 'README.md'
 
@@ -57,6 +63,8 @@ namespaces = false
     '*.json',
 
     '*.md',
+
+    'LICENSE',
 ]
 
 'paal' = [

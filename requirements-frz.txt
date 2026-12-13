@@ -8,9 +8,9 @@ librt==0.17.0
 mccabe==0.7.0
 mypy==2.4.1
 mypy_extensions==1.2.0
-omcore==0.0.77
-omdev==0.0.77
-omxtra==0.0.77
+omcore==0.0.78
+omdev==0.0.78
+omxtra==0.0.78
 packaging==26.4
 pathspec==1.1.1
 pluggy==1.7.0

@@ -174,6 +174,23 @@ test-par: venv
 	${PYTHON} -m pytest -n auto paal
 
 
+### CI
+
+
+CI_TESTS:=\
+    paal/tests/test_pin.py \
+    paal/tests/test_clean.py::test_import_paal_spawns_no_background_threads \
+    paal/hir/tests/test_escape.py::test_escape_analysis_build_tuple \
+    paal/hir/tests/test_refcounts.py::test_borrowed_dup_cold_deopt_materializes_owned_ref \
+    paal/hir/tests/test_lifetime.py::test_hir_mid_pass_abort_releases_all_blocks_with_gc_disabled \
+    paal/qbe/tests/test_lifetime.py::test_driver_releases_blocks_with_gc_disabled \
+    paal/llpy/tests/test_llpy.py::test_emit_inline_compiles_for_the_types_the_site_says
+
+.PHONY: ci
+ci: build
+	${PYTHON} -m pytest -q -n 2 ${CI_TESTS}
+
+
 ### Package
 
 MACOSX_DEPLOYMENT_TARGET=26.0

@@ -29,10 +29,10 @@ here; 6 where it stands and where it is going; 7 what was tried and dropped, and
 ## 1. What paal is, in a page
 
 `paal` is a near-pure-Python JIT compiler for **unmodified CPython functions**, for the **free-threaded** build of
-exactly one pinned CPython release (**3.14.10t** as of docs/99; **3.15.2t** planned in docs/100). `paal.install()` (or
-`python -m paal ...`) compiles hot Python functions on background threads of the same interpreter and runs them as
-native `amd64` or `arm64` code (Linux and macOS/Darwin). Anything compiled code cannot continue with returns cleanly
-to the interpreter mid-function ("leaving", "deopt") with frames reconstructed as the interpreter expects.
+exactly one pinned CPython release (**3.15.3t**). `paal.install()` (or `python -m paal ...`) compiles hot Python
+functions on background threads of the same interpreter and runs them as native `amd64` or `arm64` code (Linux and
+macOS/Darwin). Anything compiled code cannot continue with returns cleanly to the interpreter mid-function ("leaving",
+"deopt") with frames reconstructed as the interpreter expects.
 
 It is meant to do for **ordinary, well-factored, object-oriented Python** — "glue" / application code — what HotSpot
 does for ordinary Java: accept a warm-up, profile, speculate on what the profile says, **inline deeply**, and then
@@ -45,8 +45,8 @@ Python. One compact C++20 extension, `paal/_rt`, holds what Python cannot do: en
 atomic ABI layout/plan queries, watchers, lazy frame reconstruction, and 29 remaining C helpers (`helpers.cc` down from
 190 in docs/95).
 
-Where it stands as of docs/99, against a **PGO+LTO** CPython 3.14.10t interpreter on amd64 (Zen 2, settled, ratios
-`< 1.00x` mean faster than CPython):
+Where it stands as of docs/99, against a **PGO+LTO** CPython 3.14.10t interpreter (which was the target back then) on
+amd64 (Zen 2, settled, ratios `< 1.00x` mean faster than CPython):
 
 | benchmark / suite | interpreter (`ceval`) | `hir direct` (default) | `hir no hook` | notes |
 | --- | --- | --- | --- | --- |
@@ -168,11 +168,11 @@ What follows for generated code and the runtime, each learned at least once the 
 
 ### 2.5 One CPython, pinned
 
-`paal` supports **exactly one patch release** of the free-threaded build (**3.14.10t** through docs/99; **3.15.2t**
-planned in docs/100), checked at build (`paal/_rt/python.hh`), at import, by generators, and by
-`paal/tests/test_pin.py`. It reads CPython's private structs, calls unexported symbols by address, and reads layouts
-dynamically from `_rt` (`get_object_layout()` / `get_ll_layout()`), never hard-coded in Python. A bump is a deliberate
-event (`ref/cpython`, `paal/pyops/csrc/`, regenerated `paal/opinfo`, pins, dev-log doc); no multi-version shims.
+`paal` supports **exactly one patch release** of the free-threaded build (**3.15.3t**), checked at build
+(`paal/_rt/python.hh`), at import, by generators, and by `paal/tests/test_pin.py`. It reads CPython's private structs,
+calls unexported symbols by address, and reads layouts dynamically from `_rt` (`get_object_layout()` /
+`get_ll_layout()`), never hard-coded in Python. A bump is a deliberate event (`ref/cpython`, `paal/pyops/csrc/`,
+regenerated `paal/opinfo`, pins, dev-log doc); no multi-version shims.
 
 ### 2.6 Python, aggressively; a minimal C++ runtime
 
@@ -509,12 +509,12 @@ remaining gap to V8/HotSpot breaks into four concrete buckets:
 
 ### 6.3 Next up: CPython 3.15.2t upgrade (`docs/100`)
 
-The immediate work starting after this compaction is **`paal/docs/100-cpython-3.15.2-upgrade.md`**: upgrading the pinned
-CPython target from **3.14.10t** to **3.15.2t** (2-slot virtual iterators, `RESUME` cache word & `<genexpr>` prologue,
-12 `LOAD_COMMON_CONSTANT` entries, `PyFrameState` + `generator_return_kind` + atomic CAS, `_PyStackRef` `Py_TAG_BITS=3`
-/ `NULL=1`, 16-byte `_Py_LocalMonitors`, critical-section `tstate` arg, PEP 810 lazy imports, PEP 814 `frozendict`,
-PEP 661 `sentinel`, `_Py_AFTER_ITEMS` slots, `_PY_NSMALLPOSINTS=1025`). Read doc 100 in full before touching any 3.15
-upgrade phase.
+~~The immediate work starting after this compaction is **`paal/docs/100-cpython-3.15.2-upgrade.md`**: upgrading the
+pinned CPython target from **3.14.10t** to **3.15.2t** (2-slot virtual iterators, `RESUME` cache word & `<genexpr>`
+prologue, 12 `LOAD_COMMON_CONSTANT` entries, `PyFrameState` + `generator_return_kind` + atomic CAS, `_PyStackRef`
+`Py_TAG_BITS=3` / `NULL=1`, 16-byte `_Py_LocalMonitors`, critical-section `tstate` arg, PEP 810 lazy imports, PEP 814
+`frozendict`, PEP 661 `sentinel`, `_Py_AFTER_ITEMS` slots, `_PY_NSMALLPOSINTS=1025`). Read doc 100 in full before
+touching any 3.15 upgrade phase.~~ This has been completed and the current cpython version is now **3.15.3t**.
 
 ### 6.4 Open decisions / parked items
 
@@ -605,7 +605,7 @@ stop and re-read it.
    exact refcounts, docs/88).
 4. **Call-target validity:** function identity != code identity (`f.__code__ = ...`); `PyFunction_SetVectorcall` does
    NOT fire `PyFunction_AddWatcher` (docs/93), so watched `GuardFunction` must still check `vectorcall` + monitoring.
-5. **Free-threaded 3.14t container internals:**
+5. **Free-threaded 3.15t container internals:**
    - `NULL` stackref is not zero bits; read from shared object -> own before use; overwrite visible slot before closing
      old value.
    - `list_iterator` marks exhaustion via `it_index = -1` *without* clearing `it_seq` -> use unsigned `u64(idx) <
