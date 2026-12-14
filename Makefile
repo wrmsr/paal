@@ -193,6 +193,10 @@ CI_IMAGE:=$$(docker build -q -f docker/ci/Dockerfile .)
 ci-build:
 	docker build -f docker/ci/Dockerfile .
 
+.PHONY: _ci-build
+_ci-build:
+	bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make venv'
+
 .PHONY: ci-bash
 ci-bash: ci-build
 	docker run -it ${CI_IMAGE} bash

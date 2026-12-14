@@ -23,15 +23,23 @@ apt-get install -y \
 )
 
 ENV PYTHON_VERSION=3.15.3t
-RUN (\
+RUN ( \
   (curl -LsSf 'https://astral.sh/uv/install.sh' | sh) && \
   "$HOME/.local/bin/uv" python install "$PYTHON_VERSION" && \
   PYTHON="$("$HOME/.local/bin/uv" python find "$PYTHON_VERSION")" && \
   printf '\nexport PATH="%s:$PATH"\nexport PYTHON="%s/python"\n' "${PYTHON%/*}" "${PYTHON%/*}" >> "$HOME/.local/bin/env" \
 )
 
-COPY . /paal/
 WORKDIR /paal
+
+COPY \
+  Makefile \
+  requirements-dev.txt \
+\
+  /paal/
+RUN make _ci-build
+
+COPY . /paal/
 
 ENTRYPOINT ["dumb-init", "--"]
 CMD ["sh", "-c", "echo \"Ready\" && sleep infinity"]
