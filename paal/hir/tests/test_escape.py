@@ -3191,3 +3191,204 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
         [lambda: (_Sink(), nc0), lambda: (_RaisingSink(), nc0)],
     )
     check(use_helper_sym, [(1, 2), (7, 10)], [(100, 70000)])
+
+
+@pdc.dataclass(frozen=True, slots=True)
+@pdc.class_struct_options(no_gc=True, unboxed='auto')
+class _TestNullSym:
+    type: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+
+
+@pdc.dataclass(frozen=True, slots=True)
+@pdc.class_struct_options(no_gc=True)
+class _TestNullDef:
+    name: str
+    cls: int
+
+
+@pdc.dataclass(frozen=True, slots=True)
+@pdc.class_struct_options(no_gc=True)
+class _TestNullIns:
+    op: int
+    args: tuple[int, ...] = ()
+    dst: _TestNullDef | None = pdc.field(default=None) | pdc.field_extra_options(inline=True)
+
+
+@pdc.dataclass(slots=True)
+@pdc.class_struct_options(no_gc=True, unboxed='auto')
+class _TestNullCon:
+    sym: _TestNullSym | None = pdc.field(default=None) | pdc.field_extra_options(inline=True)
+
+
+def test_nullable_inline_value_fields_and_jump_threading() -> None:
+    """
+    Verify nullable `field_extra_options(inline=True)` (`T | None`), HIR jump-threading,
+    and frozen-dataclass `CallRecord` (`ctor.cell_addr != 0`) scalar replacement:
+    - Producers (`make_null_ins_some`, `make_null_ins_none`) keep ONLY `AllocInstance _TestNullIns` (0 `_TestNullDef`).
+    - Consumers (`read_null_ins_local`, `read_null_ins_attr`, `read_null_ins_with_dict`, `read_null_ins_direct`,
+      `read_null_con_local`) and mutators (`set_null_con_some`, `set_null_con_none`, `copy_null_con`) eliminate all
+      temporary `_TestNullDef` / `_TestNullSym` allocations (`0` `AllocInstance` and `0` `CallRecord`).
+    - Cold exits (wrong receiver, `None` on direct `.dst.name`, raising sink, `i32` overflow) materialize faithfully and
+      pass `--hir-refs`.
+    """
+
+    class _NullSink:
+        def __init__(self) -> None:
+            self.sym: ta.Any = 'unset'
+
+    class _RaisingNullSink:
+        @property
+        def sym(self) -> ta.Any:
+            return None
+
+        @sym.setter
+        def sym(self, v: ta.Any) -> None:
+            raise RuntimeError(f'reject:{v}')
+
+    class _FakeIns:
+        def __init__(self, op: int, dst: _TestNullDef | None) -> None:
+            self.op = op
+            self.dst = dst
+
+    def make_null_ins_some(op: int, args: tuple[int, ...], name: str, cls: int) -> _TestNullIns:
+        return _TestNullIns(op, args, _TestNullDef(name, cls))
+
+    def make_null_ins_none(op: int, args: tuple[int, ...]) -> _TestNullIns:
+        return _TestNullIns(op, args, None)
+
+    def read_null_ins_local(rec: ta.Any) -> int:
+        dst = rec.dst
+        if dst is None:
+            return rec.op
+        return len(dst.name) + dst.cls
+
+    def read_null_ins_attr(rec: ta.Any) -> int:
+        if rec.dst is not None:
+            return len(rec.dst.name) + rec.dst.cls
+        return rec.op
+
+    def read_null_ins_with_dict(rec: _TestNullIns, tbl: dict[str, int]) -> int:
+        dst = rec.dst
+        if dst is None:
+            return -1
+        r = tbl.get(dst.name, 0)
+        return r + dst.cls
+
+    def read_null_ins_direct(rec: _TestNullIns) -> int:
+        return len(rec.dst.name) + rec.dst.cls  # type: ignore[union-attr]
+
+    def set_null_con_some(c: _TestNullCon, t: int, i: int) -> None:
+        c.sym = _TestNullSym(t, i)
+
+    def set_null_con_none(c: _TestNullCon) -> None:
+        c.sym = None
+
+    def copy_null_con(dst: ta.Any, src: _TestNullCon) -> None:
+        dst.sym = src.sym
+
+    def read_null_con_local(c: _TestNullCon) -> int:
+        s = c.sym
+        if s is None:
+            return -1
+        return s.type + s.id
+
+    t0 = (1, 2)
+    ins_some = _TestNullIns(7, t0, _TestNullDef('x1', 3))
+    ins_none = _TestNullIns(7, t0, None)
+    tbl = {'x1': 10}
+    c_some = _TestNullCon(_TestNullSym(2, 5))
+    c_none = _TestNullCon(None)
+    c_mut = _TestNullCon(None)
+
+    with hir_session(direct_entries=True):
+        cases: list[tuple[ta.Any, list[tuple[ta.Any, ...]], int]] = [
+            (make_null_ins_some, [(7, t0, 'x1', 3)], 1),
+            (make_null_ins_none, [(7, t0)], 1),
+            (read_null_ins_local, [(ins_some,), (ins_none,)], 0),
+            (read_null_ins_attr, [(ins_some,), (ins_none,)], 0),
+            (read_null_ins_with_dict, [(ins_some, tbl), (ins_none, tbl)], 0),
+            (read_null_ins_direct, [(ins_some,)], 0),
+            (set_null_con_none, [(c_mut,)], 0),
+            (set_null_con_some, [(c_mut, 1, 2)], 0),
+            (copy_null_con, [(c_mut, c_some), (c_mut, c_none)], 0),
+            (read_null_con_local, [(c_some,), (c_none,)], 0),
+        ]
+        for fn, arglist, want_allocs in cases:
+            drive(fn, arglist)
+            g = graph_of(fn)
+            allocs = [ln.strip() for ln in g.splitlines() if 'AllocInstance' in ln or 'CallRecord' in ln]
+            assert len(allocs) == want_allocs, (fn.__name__, want_allocs, allocs, g)
+            if want_allocs == 1:
+                assert '_TestNullIns' in allocs[0] and '_TestNullDef' not in allocs[0], (allocs, g)
+            assert (api.get_compiled_metadata(fn.__code__) or {}).get('frameless_offset') is not None, fn.__name__
+
+        # Hot & cold correctness checks!
+        assert make_null_ins_some(9, t0, 'abc', 4) == _TestNullIns(9, t0, _TestNullDef('abc', 4))
+        assert make_null_ins_none(9, t0) == _TestNullIns(9, t0, None)
+        assert read_null_ins_local(ins_some) == 5
+        assert read_null_ins_local(ins_none) == 7
+        assert read_null_ins_local(_FakeIns(99, None)) == 99
+        assert read_null_ins_local(_FakeIns(99, _TestNullDef('hello', 1))) == 6
+        assert read_null_ins_attr(ins_some) == 5
+        assert read_null_ins_attr(ins_none) == 7
+        assert read_null_ins_with_dict(ins_some, tbl) == 13
+        assert read_null_ins_with_dict(ins_none, tbl) == -1
+        assert read_null_ins_direct(ins_some) == 5
+        with pytest.raises(AttributeError):
+            read_null_ins_direct(ins_none)
+
+        sink = _NullSink()
+        copy_null_con(sink, c_some)
+        assert type(sink.sym) is _TestNullSym and sink.sym == _TestNullSym(2, 5)
+        sink_none = _NullSink()
+        copy_null_con(sink_none, c_none)
+        assert sink_none.sym is None
+        with pytest.raises(RuntimeError, match=r'reject:_TestNullSym\(type=2, id=5\)'):
+            copy_null_con(_RaisingNullSink(), c_some)
+        with pytest.raises(RuntimeError, match='reject:None'):
+            copy_null_con(_RaisingNullSink(), c_none)
+
+        c_ovf = _TestNullCon(_TestNullSym(11, 22))
+        with pytest.raises(OverflowError):
+            set_null_con_some(c_ovf, 1 << 70, 3)
+        assert c_ovf.sym == _TestNullSym(11, 22)
+        assert read_null_con_local(c_some) == 7
+        assert read_null_con_local(c_none) == -1
+
+    # Refcount & interpreter-parity verification across hot + cold exits (`--hir-refs`).
+    check(make_null_ins_some, [(7, t0, 'x1', 3)], [(9, (3,), 'abc' + 'd', 4)])
+    check(make_null_ins_none, [(7, t0)], [(9, (3,))])
+    check(
+        read_null_ins_local,
+        [(ins_some,), (ins_none,)],
+        [(_FakeIns(99, None),), (_FakeIns(99, _TestNullDef('hi' + '!', 2)),)],
+    )
+    check(
+        read_null_ins_attr,
+        [(ins_some,), (ins_none,)],
+        [(_FakeIns(99, None),), (_FakeIns(99, _TestNullDef('hi' + '!', 2)),)],
+    )
+    check(
+        read_null_ins_with_dict,
+        [(ins_some, tbl), (ins_none, tbl)],
+        [(_TestNullIns(1, t0, _TestNullDef('miss', 4)), tbl)],
+    )
+    check(read_null_ins_direct, [(ins_some,)], [(ins_none,)])
+    check(
+        set_null_con_some,
+        [lambda: (_TestNullCon(None), 3, 4)],
+        [lambda: (_TestNullCon(_TestNullSym(1, 2)), 1 << 70, 4)],
+    )
+    check(set_null_con_none, [lambda: (_TestNullCon(_TestNullSym(1, 2)),)], [lambda: (_TestNullCon(None),)])
+    check(
+        copy_null_con,
+        [lambda: (_TestNullCon(None), c_some), lambda: (_TestNullCon(_TestNullSym(9, 9)), c_none)],
+        [
+            lambda: (_NullSink(), c_some),
+            lambda: (_NullSink(), c_none),
+            lambda: (_RaisingNullSink(), c_some),
+            lambda: (_RaisingNullSink(), c_none),
+        ],
+    )
+    check(read_null_con_local, [(c_some,), (c_none,)], [(_TestNullCon(_TestNullSym(9, 8)),)])

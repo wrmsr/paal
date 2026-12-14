@@ -315,7 +315,7 @@ class _ClassProcessingContext:
         for f in self.instance_fields():
             if (ip := plans.get(f.name)) is not None:
                 if ip.own:
-                    out.extend(leaf.field for leaf in ip.leaf_slots)
+                    out.extend(ip.all_slot_fields())
             else:
                 out.append(f)
         return out
@@ -541,14 +541,15 @@ class _InitProcessor(_AspectProcessor):
             self,
             name: str,
             value: str,
+            indent: str = '        ',
     ) -> str:
         # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
         # simple assignment.
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
         if self._ctx._params.frozen:
-            return f'        {_OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
-        return f'        {self._self_name()}.{name} = {value}'
+            return f'{indent}{_OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
+        return f'{indent}{self._self_name()}.{name} = {value}'
 
     def _init_param(self, f: dc.Field) -> str:
         # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
@@ -582,15 +583,37 @@ class _InitProcessor(_AspectProcessor):
                     else:
                         val_var = f'__dataclass_inline_val_{fi.f.name}__'
                         body_lines.append(f'        {val_var} = {fi_value}')
-                    body_lines.append(f'        if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
-                    body_lines.append(
-                        f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
-                        f'f"expected {{{ip.cls_local}.__qualname__}}, '
-                        f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
-                        f')',
-                    )
-                    for leaf in ip.leaf_slots:
-                        body_lines.append(self._field_assign(leaf.slot_name, f'{val_var}.{leaf.source_attr}'))
+                    if ip.nullable:
+                        present_slot = ip.present_slot
+                        if present_slot is None:
+                            raise TypeError(f'nullable inline plan {ip.field_name!r} missing present_slot')
+                        body_lines.append(f'        if {val_var} is None:')
+                        body_lines.append(self._field_assign(present_slot, 'False', indent='            '))
+                        for leaf in ip.leaf_slots:
+                            body_lines.append(self._field_assign(leaf.slot_name, leaf.zero_expr, indent='            '))
+                        body_lines.append('        else:')
+                        body_lines.append(f'            if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
+                        body_lines.append(
+                            f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                            f'f"expected {{{ip.cls_local}.__qualname__}} or None, '
+                            f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
+                            f')',
+                        )
+                        body_lines.append(self._field_assign(present_slot, 'True', indent='            '))
+                        for leaf in ip.leaf_slots:
+                            body_lines.append(self._field_assign(
+                                leaf.slot_name, f'{val_var}.{leaf.source_attr}', indent='            ',
+                            ))
+                    else:
+                        body_lines.append(f'        if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
+                        body_lines.append(
+                            f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                            f'f"expected {{{ip.cls_local}.__qualname__}}, '
+                            f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
+                            f')',
+                        )
+                        for leaf in ip.leaf_slots:
+                            body_lines.append(self._field_assign(leaf.slot_name, f'{val_var}.{leaf.source_attr}'))
                 else:
                     body_lines.append(self._field_assign(fi.f.name, fi_value))
 
@@ -708,9 +731,9 @@ class _FrozenProcessor(_AspectProcessor):
     def process(self) -> _AspectProcessor._ProcessResult:
         flds = self._ctx.instance_fields()
         inline_slots = [
-            leaf.slot_name
+            slot_name
             for ip in self._ctx.inline_plans().values()
-            for leaf in ip.leaf_slots
+            for slot_name in ip.all_slot_names()
         ]
 
         fn_locals = {
@@ -1005,23 +1028,53 @@ class _InlineProcessor(_AspectProcessor):
     def _build_getter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
         ctor_lines = render_ctor_expr(plan.ctor_node, 'self', '        ')
         ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
+        if plan.nullable:
+            present_slot = plan.present_slot
+            if present_slot is None:
+                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
+            body = [
+                f'        if not self.{present_slot}:',
+                '            return None',
+                *ctor_lines,
+            ]
+        else:
+            body = ctor_lines
         return _FuncSrc(
             ('self',),
-            ctor_lines,
+            body,
             decorator='@property',
         )
 
     def _build_setter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
-        body: list[str] = [
-            f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
-            (
-                f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
-                f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
-                f')'
-            ),
-        ]
-        for leaf in plan.leaf_slots:
-            body.append(f'        self.{leaf.slot_name} = value.{leaf.source_attr}')
+        if plan.nullable:
+            present_slot = plan.present_slot
+            if present_slot is None:
+                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
+            body: list[str] = [
+                '        if value is None:',
+                f'            self.{present_slot} = False',
+                *[f'            self.{leaf.slot_name} = {leaf.zero_expr}' for leaf in plan.leaf_slots],
+                '        else:',
+                f'            if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                (
+                    f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}} or None, '
+                    f'got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f')'
+                ),
+                f'            self.{present_slot} = True',
+                *[f'            self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
+            ]
+        else:
+            body = [
+                f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                (
+                    f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f')'
+                ),
+                *[f'        self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
+            ]
         return _FuncSrc(
             ('self', 'value'),
             body,
@@ -1033,7 +1086,7 @@ class _InlineProcessor(_AspectProcessor):
         out: list[str] = []
         for f in self._ctx.instance_fields():
             if (ip := plans.get(f.name)) is not None:
-                out.extend(leaf.slot_name for leaf in ip.leaf_slots)
+                out.extend(ip.all_slot_names())
             else:
                 out.append(f.name)
         return out

@@ -284,3 +284,35 @@ assert 'paal.asm.text.parsing' not in sys.modules, sorted(m for m in sys.modules
 """
     p = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=False)
     assert p.returncode == 0, p.stderr
+
+
+def test_il_def_fields_are_inlined():
+    import pickle  # noqa: PLC0415
+
+    from ... import _rt  # noqa: PLC0415
+
+    for cls in (il.Phi, il.Ins, il.Call):
+        assert isinstance(cls.__dict__['dst'], property)
+        assert _rt.plan_slot_attr(cls, 'dst') is None
+        assert _rt.plan_slot_attr(cls, '__dataclass_inline_dst__name__') is not None
+        assert _rt.plan_slot_attr(cls, '__dataclass_inline_dst__cls__') is not None
+    for cls in (il.Ins, il.Call):
+        pm = _rt.plan_member_attr(cls, '__dataclass_has_inline_dst__')
+        assert pm is not None and pm[2] == 'bool'
+
+    d = il.Def('x', il.Cls.L)
+    ins_s = il.Ins(O.add, (il.Int(1), il.Int(2)), d)
+    ins_n = il.Ins(O.storel, (il.Int(1), il.Temp('p')))
+    call_s = il.Call(il.Global('f'), (), d)
+    call_n = il.Call(il.Global('f'), ())
+    phi = il.Phi(d, (('start', il.Int(1)),))
+    assert ins_s.dst == d and ins_n.dst is None
+    assert call_s.dst == d and call_n.dst is None
+    assert phi.dst == d
+    assert hash(ins_s) == hash((O.add, (il.Int(1), il.Int(2)), d))
+    assert hash(ins_n) == hash((O.storel, (il.Int(1), il.Temp('p')), None))
+    assert hash(call_s) == hash((il.Global('f'), (), d))
+    assert hash(call_n) == hash((il.Global('f'), (), None))
+    assert hash(phi) == hash((d, (('start', il.Int(1)),)))
+    for rec in (ins_s, ins_n, call_s, call_n, phi):
+        assert pickle.loads(pickle.dumps(rec)) == rec  # noqa: S301

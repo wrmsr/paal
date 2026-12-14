@@ -1709,3 +1709,171 @@ def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation
         assert v2['sink_sym'] == ['Sym', 2, 3], v2
         assert v2['sink_ts'] == ['TaggedSym', 'hi', 42], v2
         assert v2['eq_res'] is True, v2
+
+
+def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> None:
+    """
+    Cross-process Vault round-trip for nullable `field_extra_options(inline=True)` (`T | None`), jump-threaded
+    nullable consumers, and frozen-dataclass `CallRecord` (`ctor.cell_addr != 0`) scalar replacement (`GuardCell` +
+    `VirtualRecord`):
+    - Trains `make_ins`, `read_ins_local`, `read_ins_attr`, and `copy_null_sym` to Tier 2 (frameless, zero temp allocs).
+    - Reloads from disk in a fresh process with 0 hot deopts and exercises cold materialization on reloaded native code.
+    - Mutates `Sym` layout (changing member offsets/kinds) with unchanged caller bytecode and verifies fail-closed
+      invalidation and clean recompilation.
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.class_struct_options(no_gc=True)
+        class Def:
+            name: str
+            cls: int
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.class_struct_options(no_gc=True)
+        class Ins:
+            op: int
+            args: tuple[int, ...] = ()
+            dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        class Sym:
+            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+
+        @dc.dataclass(slots=True)
+        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        class NullCon:
+            sym: Sym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+        class Sink:
+            def __init__(self):
+                self.sym = 'unset'
+
+        def make_ins(op, args, name, cls):
+            return Ins(op, args, Def(name, cls))
+
+        def read_ins_local(rec):
+            dst = rec.dst
+            if dst is None:
+                return rec.op
+            return len(dst.name) + dst.cls
+
+        def read_ins_attr(rec):
+            if rec.dst is not None:
+                return len(rec.dst.name) + rec.dst.cls
+            return rec.op
+
+        def copy_null_sym(dst, src):
+            dst.sym = src.sym
+    """)
+
+    mod_src_v2 = mod_src_v1.replace(
+        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
+        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+    )
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import null_inl_mod as m
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_null_inl')
+        paal.install(threshold=2, engine='hir_cache_null_inl', direct_entries=True)
+        try:
+            t0 = (1, 2)
+            ins_s = m.Ins(7, t0, m.Def('xy', 3))
+            ins_n = m.Ins(7, t0, None)
+            c_s = m.NullCon(m.Sym(2, 5))
+            c_n = m.NullCon(None)
+            c_m = m.NullCon(None)
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
+                m.make_ins(7, t0, 'xy', 3)
+                m.read_ins_local(ins_s)
+                m.read_ins_local(ins_n)
+                m.read_ins_attr(ins_s)
+                m.read_ins_attr(ins_n)
+                m.copy_null_sym(c_m, c_s)
+                m.copy_null_sym(c_m, c_n)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            fns = (m.make_ins, m.read_ins_local, m.read_ins_attr, m.copy_null_sym)
+            mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
+            hot_deopts = sum(_rt.get_code_state(f.__code__).get('deopts', 0) for f in fns)
+
+            made = m.make_ins(9, t0, 'abcd', 4)
+            r_ls = m.read_ins_local(ins_s)
+            r_ln = m.read_ins_local(ins_n)
+            r_as = m.read_ins_attr(ins_s)
+            r_an = m.read_ins_attr(ins_n)
+            sink_s = m.Sink()
+            sink_n = m.Sink()
+            m.copy_null_sym(sink_s, c_s)
+            m.copy_null_sym(sink_n, c_n)
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'made': [made.op, made.dst.name, made.dst.cls],
+            'reads': [r_ls, r_ln, r_as, r_an],
+            'sink_s': [type(sink_s.sym).__name__, sink_s.sym.type, sink_s.sym.id],
+            'sink_n': sink_n.sym,
+            'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
+            'frameless': {k: (v.get('frameless_offset') is not None) for k, v in mds.items()},
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/null_inl_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert all(tr['frameless'].values()), tr
+        assert tr['made'] == [9, 'abcd', 4], tr
+        assert tr['reads'] == [5, 7, 5, 7], tr
+        assert tr['sink_s'] == ['Sym', 2, 5] and tr['sink_n'] is None, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert all(rl['from_cache'].values()), rl
+        assert all(rl['frameless'].values()), rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['made'] == [9, 'abcd', 4], rl
+        assert rl['reads'] == [5, 7, 5, 7], rl
+        assert rl['sink_s'] == ['Sym', 2, 5] and rl['sink_n'] is None, rl
+
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2)
+        v2 = run('v2')
+        assert not v2['errors'], v2
+        assert not v2['from_cache']['copy_null_sym'], v2
+        assert v2['sink_s'] == ['Sym', 2, 5] and v2['sink_n'] is None, v2

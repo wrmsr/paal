@@ -22,6 +22,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _fields_in_init_order,  # noqa
 )
 
+from ..reflect import get_optional_alias_arg
+from ..reflect import is_optional_alias
 from .extras import get_field_extra_options
 from .fields_ import make_field
 from .slots import _get_inherited_slots
@@ -39,14 +41,37 @@ _INLINE_PLANS_ATTR = '__paal_dataclass_inline_plans__'
 _GENERATED_ATTR = '__generated_by_dataclasses__'
 _COMPUTE_HASH_ATTR = '__paal_compute_hash__'
 
+_ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
+    'bool': 'False',
+    'i8': '0',
+    'u8': '0',
+    'i16': '0',
+    'u16': '0',
+    'i32': '0',
+    'u32': '0',
+    'i64': '0',
+    'u64': '0',
+    'f32': '0.0',
+    'f64': '0.0',
+}
+
 
 def _inline_slot_name(parts: ta.Sequence[str]) -> str:
     # Starts and ends with `__` so Python never applies class-private name mangling even inside an AOT class body.
     return f'__dataclass_inline_{"__".join(parts)}__'
 
 
+def _inline_present_slot_name(parts: ta.Sequence[str]) -> str:
+    # Disjoint prefix from `_inline_slot_name` so a target field named `present` can never collide.
+    return f'__dataclass_has_inline_{"__".join(parts)}__'
+
+
 def _inline_cls_local(parts: ta.Sequence[str]) -> str:
     return f'__dataclass_inline_cls_{"__".join(parts)}__'
+
+
+def _make_present_field(slot_name: str) -> dc.Field:
+    return field_struct_options(unboxed='bool')(make_field(slot_name, bool))
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -54,6 +79,7 @@ class _InlineLeafSlot:
     slot_name: str
     source_attr: str
     field: dc.Field
+    zero_expr: str
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -69,6 +95,7 @@ class _InlineCtorNode:
     cls_local: str
     target_cls: type
     args: tuple[_InlineCtorArg, ...]
+    present_slot: str | None = None
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -76,6 +103,7 @@ class _InlineTupleNode:
     """Nested tuple expression tree over backing slot names (for flat `__hash__` / ordering)."""
 
     items: tuple[str | _InlineTupleNode, ...]
+    present_slot: str | None = None
 
 
 @dc.dataclass(frozen=True, kw_only=True)
@@ -89,7 +117,20 @@ class _InlineFieldPlan:
     flat_eq_slots: tuple[str, ...] | None
     flat_hash_tree: _InlineTupleNode | None
     flat_order_tree: _InlineTupleNode | None
+    nullable: bool = False
+    present_slot: str | None = None
+    present_field: dc.Field | None = None
     own: bool = True
+
+    def all_slot_names(self) -> tuple[str, ...]:
+        if self.present_slot is not None:
+            return (self.present_slot, *(leaf.slot_name for leaf in self.leaf_slots))
+        return tuple(leaf.slot_name for leaf in self.leaf_slots)
+
+    def all_slot_fields(self) -> tuple[dc.Field, ...]:
+        if self.present_field is not None:
+            return (self.present_field, *(leaf.field for leaf in self.leaf_slots))
+        return tuple(leaf.field for leaf in self.leaf_slots)
 
 
 ##
@@ -144,8 +185,7 @@ def _has_default_hash(cls: type) -> bool:
     return _is_generated_fn(hash_fn)
 
 
-def _resolve_field_type(cls: type, f: dc.Field) -> ta.Any:
-    raw = f.type
+def _resolve_type_expr(cls: type, field_name: str, raw: ta.Any) -> ta.Any:
     if isinstance(raw, type):
         return raw
     mod = sys.modules.get(cls.__module__)
@@ -155,14 +195,14 @@ def _resolve_field_type(cls: type, f: dc.Field) -> ta.Any:
             return raw.evaluate(globals=mod_globals, owner=cls)
         except Exception as e:
             raise TypeError(
-                f'{cls.__name__}.{f.name}: cannot resolve inline field annotation {raw!r}: {e}',
+                f'{cls.__name__}.{field_name}: cannot resolve inline field annotation {raw!r}: {e}',
             ) from e
     if isinstance(raw, str):
         try:
             return eval(raw, mod_globals)  # noqa: S307
         except Exception as e:
             raise TypeError(
-                f'{cls.__name__}.{f.name}: cannot resolve inline field annotation {raw!r}: {e}',
+                f'{cls.__name__}.{field_name}: cannot resolve inline field annotation {raw!r}: {e}',
             ) from e
     return raw
 
@@ -222,6 +262,8 @@ def _build_inline_plan(
         owner_cls: type,
         f: dc.Field,
         target_cls: type,
+        *,
+        nullable: bool = False,
 ) -> _InlineFieldPlan:
     cls_locals: dict[str, type] = {}
     leaf_slots: list[_InlineLeafSlot] = []
@@ -230,10 +272,23 @@ def _build_inline_plan(
             tcls: type,
             path: tuple[str, ...],
             *,
+            node_nullable: bool,
             top_level: bool,
     ) -> tuple[_InlineCtorNode, list[str] | None, _InlineTupleNode | None, _InlineTupleNode | None]:
         cls_local = _inline_cls_local(path)
         cls_locals[cls_local] = tcls
+
+        present_slot: str | None = _inline_present_slot_name(path) if node_nullable else None
+        if present_slot is not None and not top_level:
+            # Nested nullable inline field: copy presence flag directly from the immediate target's backing slot.
+            nested_src_present = _inline_present_slot_name(path[1:])
+            leaf_slots.append(_InlineLeafSlot(
+                slot_name=present_slot,
+                source_attr=nested_src_present,
+                field=_make_present_field(present_slot),
+                zero_expr='False',
+            ))
+
         t_fields_map: ta.Mapping[str, dc.Field] = getattr(tcls, _FIELDS)
         t_inst_fields = [tf for tf in t_fields_map.values() if tf._field_type is _FIELD]  # type: ignore[attr-defined]
         std_flds, kw_flds = _fields_in_init_order(t_inst_fields)
@@ -245,7 +300,7 @@ def _build_inline_plan(
         ctor_args: list[_InlineCtorArg] = []
         eq_ok = _has_default_eq(tcls)
         hash_ok = _has_default_hash(tcls)
-        order_ok = _has_default_order(tcls)
+        order_ok = _has_default_order(tcls) and not node_nullable
 
         eq_by_name: dict[str, list[str] | None] = {}
         hash_by_name: dict[str, str | _InlineTupleNode | None] = {}
@@ -255,7 +310,12 @@ def _build_inline_plan(
             sub_path = (*path, tf.name)
             sub_plan = t_inline_plans.get(tf.name)
             if sub_plan is not None:
-                sub_node, sub_eq, sub_hash, sub_order = build_node(sub_plan.target_cls, sub_path, top_level=False)
+                sub_node, sub_eq, sub_hash, sub_order = build_node(
+                    sub_plan.target_cls,
+                    sub_path,
+                    node_nullable=sub_plan.nullable,
+                    top_level=False,
+                )
                 ctor_args.append(_InlineCtorArg(name=tf.name, kw_only=tf.name in kw_names, nested=sub_node))
                 eq_by_name[tf.name] = sub_eq
                 hash_by_name[tf.name] = sub_hash
@@ -271,14 +331,20 @@ def _build_inline_plan(
                     src_attr = _inline_slot_name((*path[1:], tf.name))
                 eff_ub = _effective_leaf_unboxed(tcls, tf)
                 backing_fld = field_struct_options(unboxed=eff_ub)(make_field(slot_name, tf.type))
-                leaf_slots.append(_InlineLeafSlot(slot_name=slot_name, source_attr=src_attr, field=backing_fld))
+                zero_expr = _ZERO_EXPR_BY_UNBOXED[eff_ub] if isinstance(eff_ub, str) else 'None'
+                leaf_slots.append(_InlineLeafSlot(
+                    slot_name=slot_name,
+                    source_attr=src_attr,
+                    field=backing_fld,
+                    zero_expr=zero_expr,
+                ))
                 ctor_args.append(_InlineCtorArg(name=tf.name, kw_only=tf.name in kw_names, slot_name=slot_name))
                 eq_by_name[tf.name] = [slot_name]
                 hash_by_name[tf.name] = slot_name
                 order_by_name[tf.name] = slot_name
 
         # Assemble flat eq / hash / order in declaration order (`t_inst_fields`).
-        flat_eq: list[str] | None = [] if eq_ok else None
+        flat_eq: list[str] | None = ([present_slot] if present_slot is not None else []) if eq_ok else None
         if flat_eq is not None:
             for tf in t_inst_fields:
                 if not tf.compare:
@@ -302,7 +368,7 @@ def _build_inline_plan(
                     break
                 h_items.append(sub_h)
             if hash_ok:
-                flat_hash = _InlineTupleNode(items=tuple(h_items))
+                flat_hash = _InlineTupleNode(items=tuple(h_items), present_slot=present_slot)
 
         flat_order: _InlineTupleNode | None = None
         if order_ok:
@@ -320,13 +386,25 @@ def _build_inline_plan(
                 flat_order = _InlineTupleNode(items=tuple(o_items))
 
         return (
-            _InlineCtorNode(cls_local=cls_local, target_cls=tcls, args=tuple(ctor_args)),
+            _InlineCtorNode(
+                cls_local=cls_local,
+                target_cls=tcls,
+                args=tuple(ctor_args),
+                present_slot=None if top_level else present_slot,
+            ),
             flat_eq,
             flat_hash,
             flat_order,
         )
 
-    ctor_node, flat_eq, flat_hash, flat_order = build_node(target_cls, (f.name,), top_level=True)
+    ctor_node, flat_eq, flat_hash, flat_order = build_node(
+        target_cls,
+        (f.name,),
+        node_nullable=nullable,
+        top_level=True,
+    )
+    top_present_slot = _inline_present_slot_name((f.name,)) if nullable else None
+    top_present_field = _make_present_field(top_present_slot) if top_present_slot is not None else None
 
     return _InlineFieldPlan(
         field_name=f.name,
@@ -338,6 +416,9 @@ def _build_inline_plan(
         flat_eq_slots=tuple(flat_eq) if flat_eq is not None else None,
         flat_hash_tree=flat_hash,
         flat_order_tree=flat_order,
+        nullable=nullable,
+        present_slot=top_present_slot,
+        present_field=top_present_field,
         own=True,
     )
 
@@ -383,29 +464,45 @@ def plan_inline_fields(
         if not params.slots:
             raise TypeError(f'{cls.__name__}.{f.name}: inline requires slots=True')
 
-        resolved = _resolve_field_type(cls, f)
-        target_cls = _validate_target_cls(cls, f.name, resolved)
-        if f.default is not dc.MISSING and type(f.default) is not target_cls:
-            raise TypeError(
-                f'{cls.__name__}.{f.name}: inline default must be exact {target_cls.__qualname__}, '
-                f'got {type(f.default).__qualname__}',
-            )
+        resolved = _resolve_type_expr(cls, f.name, f.type)
+        if is_optional_alias(resolved):
+            nullable = True
+            target_raw = _resolve_type_expr(cls, f.name, get_optional_alias_arg(resolved))
+        else:
+            nullable = False
+            target_raw = resolved
+        target_cls = _validate_target_cls(cls, f.name, target_raw)
+        if f.default is not dc.MISSING:
+            if f.default is None:
+                if not nullable:
+                    raise TypeError(
+                        f'{cls.__name__}.{f.name}: inline default must be exact {target_cls.__qualname__}, '
+                        f'got NoneType',
+                    )
+            elif type(f.default) is not target_cls:
+                expected_desc = f'{target_cls.__qualname__} or None' if nullable else target_cls.__qualname__
+                raise TypeError(
+                    f'{cls.__name__}.{f.name}: inline default must be exact {expected_desc}, '
+                    f'got {type(f.default).__qualname__}',
+                )
 
         if inh is not None:
-            if inh.target_cls is not target_cls:
+            if inh.target_cls is not target_cls or inh.nullable != nullable:
+                new_desc = f'{target_cls.__name__} | None' if nullable else target_cls.__name__
+                old_desc = f'{inh.target_cls.__name__} | None' if inh.nullable else inh.target_cls.__name__
                 raise TypeError(
                     f'{cls.__name__}.{f.name}: cannot redeclare inherited inline field with different type '
-                    f'({target_cls.__name__} vs {inh.target_cls.__name__})',
+                    f'({new_desc} vs {old_desc})',
                 )
             continue
 
-        plan = _build_inline_plan(cls, f, target_cls)
-        for leaf in plan.leaf_slots:
-            if leaf.slot_name in taken_slots or leaf.slot_name in cls.__dict__:
+        plan = _build_inline_plan(cls, f, target_cls, nullable=nullable)
+        for slot_name in plan.all_slot_names():
+            if slot_name in taken_slots or slot_name in cls.__dict__:
                 raise TypeError(
-                    f'{cls.__name__}.{f.name}: inline backing slot {leaf.slot_name!r} collides with existing attribute',
+                    f'{cls.__name__}.{f.name}: inline backing slot {slot_name!r} collides with existing attribute',
                 )
-            taken_slots.add(leaf.slot_name)
+            taken_slots.add(slot_name)
         plans[f.name] = plan
 
     return plans
@@ -416,6 +513,19 @@ def plan_inline_fields(
 
 def render_ctor_expr(node: _InlineCtorNode, self_name: str, indent: str) -> list[str]:
     """Render a clean, readable constructor call for an inline property getter."""
+
+    if node.present_slot is not None:
+        if not node.args:
+            return [f'{indent}({node.cls_local}() if {self_name}.{node.present_slot} else None)']
+        inner_indent = indent + '    '
+        ctor_lines = render_ctor_expr(dc.replace(node, present_slot=None), self_name, inner_indent)
+        return [
+            f'{indent}(',
+            *ctor_lines,
+            f'{inner_indent}if {self_name}.{node.present_slot}',
+            f'{inner_indent}else None',
+            f'{indent})',
+        ]
 
     if not node.args:
         return [f'{indent}{node.cls_local}()']
@@ -445,7 +555,11 @@ def render_tuple_expr(node: _InlineTupleNode, obj_name: str) -> str:
         else:
             parts.append(f'{obj_name}.{item}')
     if not parts:
-        return '()'
-    if len(parts) == 1:
-        return f'({parts[0]},)'
-    return f'({", ".join(parts)})'
+        tup = '()'
+    elif len(parts) == 1:
+        tup = f'({parts[0]},)'
+    else:
+        tup = f'({", ".join(parts)})'
+    if node.present_slot is not None:
+        return f'({tup} if {obj_name}.{node.present_slot} else None)'
+    return tup

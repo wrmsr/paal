@@ -303,6 +303,127 @@ def _is_cold_state_op(op: Op) -> bool:
     return is_non_clobbering(op)
 
 
+def _local_relevant_blocks(
+        order: list[Block],
+        b_st: Block,
+        post_blocks: set[Block],
+        skip_blks: set[Block],
+        *,
+        is_loop: bool,
+) -> set[Block] | None:
+    """
+    Blocks that can reach `b_st` or are reachable from `b_st` (excluding `skip_blks`), provided `b_st` dominates every
+    non-skipped block in `post_blocks`. Returns `None` if `post_blocks` is not dominated by `b_st`.
+    For loop-local records (`is_loop=True`), conservatively returns all non-skipped blocks in `order`.
+    """
+
+    if is_loop:
+        return {b for b in order if b not in skip_blks}
+    idom = dominators(order)
+    for pb in post_blocks:
+        if pb not in skip_blks and not dominates(idom, b_st, pb):
+            return None
+    pre_blocks: set[Block] = set()
+    pw = [p for p in b_st.preds if p not in skip_blks]
+    while pw:
+        pr = pw.pop()
+        if pr in pre_blocks or pr is b_st:
+            continue
+        pre_blocks.add(pr)
+        pw.extend(p for p in pr.preds if p not in skip_blks)
+    return (pre_blocks | {b_st} | post_blocks) - skip_blks
+
+
+_THREAD_PREAMBLE_OPS = (
+    Const,
+    ConstInt,
+    ConstFloat,
+    ConstBool,
+    Null,
+    LoadLocal,
+    SwapLocal,
+    StoreLocal,
+    Close,
+    Release,
+    GuardType,
+    GuardFunction,
+    GuardCell,
+    GuardGlobal,
+    GuardClassVersion,
+    GuardNoDict,
+    GuardNoFrameObject,
+    GuardIs,
+    GuardNonNull,
+)
+
+
+def _clone_thread_op(graph: Graph, op: Op, repl: dict[Value, Value]) -> Op:
+    args = [repl.get(a, a) for a in op.args]
+    st = op.state.replaced(repl, graph.arena) if (op.state is not None and repl) else op.state
+    if isinstance(op, Const):
+        return ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=op.obj, type=op.type)))
+    if isinstance(op, ConstInt):
+        return ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=op.value)))
+    if isinstance(op, ConstFloat):
+        return ta.cast(Op, graph.add(graph.arena.alloc(ConstFloat, obj=op.obj)))
+    if isinstance(op, ConstBool):
+        return ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=op.value)))
+    if isinstance(op, Null):
+        return ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+    if isinstance(op, LoadLocal):
+        return ta.cast(Op, graph.add(graph.arena.alloc(LoadLocal, index=op.index, state=st)))
+    if isinstance(op, SwapLocal):
+        return ta.cast(Op, graph.add(graph.arena.alloc(SwapLocal, index=op.index, args=args)))
+    if isinstance(op, StoreLocal):
+        return ta.cast(Op, graph.add(graph.arena.alloc(StoreLocal, index=op.index, args=args)))
+    if isinstance(op, Close):
+        return ta.cast(Op, graph.add(graph.arena.alloc(Close, args=args)))
+    if isinstance(op, Release):
+        return ta.cast(Op, graph.add(graph.arena.alloc(
+            Release, args=args, at=op.at, quiet=op.quiet, observed=op.observed, state=st,
+        )))
+    if isinstance(op, GuardType):
+        return ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardType, cls=op.cls, version=op.version, args=args, state=st,
+        )))
+    if isinstance(op, GuardFunction):
+        return ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardFunction,
+            func=op.func,
+            version=op.version,
+            code=op.code,
+            defaults=op.defaults,
+            kwdefaults=op.kwdefaults,
+            own=op.own,
+            state=st,
+        )))
+    if isinstance(op, GuardCell):
+        return ta.cast(Op, graph.add(graph.arena.alloc(GuardCell, cell=op.cell, obj=op.obj, state=st)))
+    if isinstance(op, GuardGlobal):
+        return ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardGlobal,
+            global_name=op.global_name,
+            obj=op.obj,
+            globals=op.globals,
+            builtins=op.builtins,
+            own=op.own,
+            state=st,
+        )))
+    if isinstance(op, GuardClassVersion):
+        return ta.cast(Op, graph.add(graph.arena.alloc(
+            GuardClassVersion, version=op.version, args=args, state=st,
+        )))
+    if isinstance(op, GuardNoDict):
+        return ta.cast(Op, graph.add(graph.arena.alloc(GuardNoDict, offset=op.offset, args=args, state=st)))
+    if isinstance(op, GuardNoFrameObject):
+        return ta.cast(Op, graph.add(graph.arena.alloc(GuardNoFrameObject, state=st)))
+    if isinstance(op, GuardIs):
+        return ta.cast(Op, graph.add(graph.arena.alloc(GuardIs, obj=op.obj, args=args, state=st)))
+    if isinstance(op, GuardNonNull):
+        return ta.cast(Op, graph.add(graph.arena.alloc(GuardNonNull, args=args, state=st)))
+    raise AssertionError(f'unexpected op in _clone_thread_op: {type(op).__name__}')
+
+
 def _state_has_ctor_inst(state: FrameState, v: Value) -> bool:
     cf: CalleeFrame | None = state.callee
     while cf is not None:
@@ -425,8 +546,13 @@ class EscapeAnalysis(Pass):
 
         order = graph.reachable()
 
-        changed = self._virtualize_records(graph)
-        if changed:
+        changed = False
+        if self._thread_nullable_alloc_joins(graph, order):
+            changed = True
+            order = graph.reachable()
+
+        if self._virtualize_records(graph):
+            changed = True
             order = graph.reachable()
 
         if self._elide_dead_box_locals(graph, order):
@@ -933,15 +1059,662 @@ class EscapeAnalysis(Pass):
         return lf_plans, lf_delete_ops, lf_state_unbox, val_repl
 
     @staticmethod
+    def _thread_nullable_alloc_joins(graph: Graph, order: list[Block]) -> bool:
+        """
+        Jump-thread nullable inline-field joins `v_phi = phi(Const(None), CallRecord|AllocInstance, [Resumed])`
+        through `IsNone(v_phi)` + `Branch(b_is_none, b_not_none)` (including 1-block `SwapLocal; Release` preambles
+        and 2-block spliced-setter chains `Branch(True, b_spl2, b_res2)`).
+
+        Detaches the cold `Resumed` predecessor to `Leave`, threads `b_none -> b_is_none` (substituting `Const(None)`),
+        and threads `b_some -> b_not_none` (substituting `v_some` directly), exposing straight-line single-predecessor
+        uses so `_virtualize_records` / `_virtualize_alloc_instances` eliminate the temporary allocation completely.
+        """
+
+        def _try_one(cur_order: list[Block]) -> bool:
+            idom = dominators(cur_order)
+
+            def _dom_set(root: Block) -> set[Block]:
+                return {b for b in cur_order if dominates(idom, root, b)}
+
+            def _op_uses_any(op: Op, vs: set[Value]) -> bool:
+                if any(a in vs for a in op.args):
+                    return True
+                return op.state is not None and any(sv in vs for sv in op.state.values())
+
+            def _term_uses_any(b: Block, vs: set[Value]) -> bool:
+                return b.term is not None and any(tv in vs for tv in b.term.operands())
+
+            def _replace_block(blk: Block, repl: dict[Value, Value], *, strip_const_none: Value | None = None) -> None:
+                for phi in blk.phis:
+                    phi.incoming = [repl.get(v, v) for v in phi.incoming]
+                new_ops: list[Op] = []
+                for op in blk.ops:
+                    op.args = [repl.get(a, a) for a in op.args]
+                    if op.state is not None:
+                        op.state = op.state.replaced(repl, graph.arena)
+                    if (
+                            strip_const_none is not None and isinstance(op, Release) and
+                            not op.observed and strip_const_none in op.args
+                    ):
+                        rem = [a for a in op.args if a is not strip_const_none]
+                        if not rem:
+                            continue
+                        op.args = rem
+                    new_ops.append(op)
+                blk.ops = new_ops
+                if blk.term is not None:
+                    blk.term.replace_operands(repl)
+                    if (
+                            isinstance(blk.term, (Leave, Raise, ForIter, Yield, Send)) and
+                            blk.term.state is not None
+                    ):
+                        blk.term.state = blk.term.state.replaced(repl, graph.arena)
+
+            for b_join in cur_order:
+                if b_join is cur_order[0] or len(b_join.phis) != 1:
+                    continue
+                v_phi = b_join.phis[0]
+                if len(b_join.preds) not in (2, 3) or len(set(b_join.preds)) != len(b_join.preds):
+                    continue
+                if not all(isinstance(p.term, Jump) and p.term.target is b_join for p in b_join.preds):
+                    continue
+
+                b_none: Block | None = None
+                v_none: Const | None = None
+                b_some: Block | None = None
+                v_some: Op | None = None
+                b_cold: Block | None = None
+                v_res: Resumed | None = None
+                bad_pred = False
+                for p, inc in zip(b_join.preds, v_phi.incoming):
+                    if isinstance(inc, Const) and inc.obj is None:
+                        if b_none is not None:
+                            bad_pred = True
+                            break
+                        b_none = p
+                        v_none = inc
+                    elif isinstance(inc, (CallRecord, AllocInstance)):
+                        if b_some is not None:
+                            bad_pred = True
+                            break
+                        b_some = p
+                        v_some = inc
+                    elif (
+                            isinstance(inc, Resumed) and len(p.preds) == 1 and
+                            isinstance(p.preds[0].term, Branch) and
+                            isinstance(p.preds[0].term.cond, ConstBool) and
+                            p.preds[0].term.cond.value is True and
+                            p.preds[0].term.orelse is p and
+                            len(p.ops) >= 1 and p.ops[0] is inc
+                    ):
+                        if b_cold is not None:
+                            bad_pred = True
+                            break
+                        b_cold = p
+                        v_res = inc
+                    else:
+                        bad_pred = True
+                        break
+
+                if bad_pred or b_none is None or v_none is None or b_some is None or v_some is None:
+                    continue
+                if len(b_join.preds) == 3 and (b_cold is None or v_res is None):
+                    continue
+                if any(v is v_phi for b in cur_order for phi in b.phis for v in phi.incoming):
+                    continue
+
+                # Fast Case 0: `b_join` starts with pure prefix + `GuardType(cls != NoneType, v_phi)` (e.g.
+                # `rec.dst.name` after `if rec.dst is not None:`). Redirect `b_none` (`Const None` fails the guard!)
+                # and `b_cold` (`Resumed`) straight to `Leave`, collapsing `b_join` to single-pred `[b_some]`.
+                gt0_pref: list[Op] = []
+                gt0_op: GuardType | None = None
+                for op in b_join.ops:
+                    if (isinstance(op, LoadLocal) and op.state is None) or isinstance(op, (Const, Null)):
+                        gt0_pref.append(op)
+                        continue
+                    if isinstance(op, GuardType) and op.args[0] is v_phi and op.cls is not type(None):
+                        gt0_op = op
+                    break
+                if (
+                        gt0_op is not None and gt0_op.state is not None and
+                        gt0_op.state.callee is None and not gt0_op.state.pending and
+                        not any(v is v_some for v in gt0_op.state.values())
+                ):
+                    join_def_set0: set[Value] = set(b_join.ops)
+                    gt0_pref_set: set[Value] = set(gt0_pref)
+                    if all(v not in join_def_set0 or v in gt0_pref_set for v in gt0_op.state.values()):
+                        cold0_ok = True
+                        cold0_cut = -1
+                        if b_cold is not None and v_res is not None:
+                            for k_c in range(1, len(b_cold.ops)):
+                                cop = b_cold.ops[k_c]
+                                if isinstance(cop, CheckBreaker) or (
+                                        isinstance(cop, GuardType) and cop.args[0] is v_res
+                                ):
+                                    if (
+                                            cop.state is not None and
+                                            not any(v is v_some for v in cop.state.values()) and
+                                            all(
+                                                isinstance(t_op, (CheckBreaker, GuardNoFrameObject)) or
+                                                (isinstance(t_op, GuardType) and t_op.args[0] is v_res)
+                                                for t_op in b_cold.ops[k_c:]
+                                            )
+                                    ):
+                                        cold0_cut = k_c
+                                    break
+                                if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                                    break
+                            if cold0_cut < 1 and not all(
+                                    isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+                                    for cop in b_cold.ops[1:]
+                            ):
+                                cold0_ok = False
+                        if cold0_ok:
+                            repl_n0: dict[Value, Value] = {v_phi: v_none}
+                            for p_op in gt0_pref:
+                                c_op = _clone_thread_op(graph, p_op, repl_n0)
+                                repl_n0[p_op] = c_op
+                                b_none.ops.append(c_op)
+                            b_none.term = graph.arena.alloc(
+                                Leave, state=gt0_op.state.replaced(repl_n0, graph.arena),
+                            )
+                            if b_cold is not None and v_res is not None:
+                                if cold0_cut >= 1:
+                                    cut_st0 = check.not_none(b_cold.ops[cold0_cut].state)
+                                    b_cold.ops = b_cold.ops[:cold0_cut]
+                                    b_cold.term = graph.arena.alloc(Leave, state=cut_st0)
+                                else:
+                                    repl_c0: dict[Value, Value] = {v_phi: v_res}
+                                    for p_op in gt0_pref:
+                                        c_op = _clone_thread_op(graph, p_op, repl_c0)
+                                        repl_c0[p_op] = c_op
+                                        b_cold.ops.append(c_op)
+                                    b_cold.term = graph.arena.alloc(
+                                        Leave, state=gt0_op.state.replaced(repl_c0, graph.arena),
+                                    )
+                            b_join.preds = [b_some]
+                            b_join.phis = []
+                            graph.replace({v_phi: v_some})
+                            return True
+
+                # Match 1-block (`b_join`) or 2-block (`b_join -> Branch(True, b_spl2, b_res2)`) chain to `IsNone`.
+                b_spl2: Block | None = None
+                b_res2: Block | None = None
+                b_term_blk = b_join
+                if (
+                        isinstance(b_join.term, Branch) and isinstance(b_join.term.cond, ConstBool) and
+                        b_join.term.cond.value is True and
+                        b_join.term.then.preds == [b_join] and not b_join.term.then.phis and
+                        b_join.term.orelse.preds == [b_join] and not b_join.term.orelse.phis and
+                        b_join.term.orelse.ops and isinstance(b_join.term.orelse.ops[0], Resumed)
+                ):
+                    b_spl2 = b_join.term.then
+                    b_res2 = b_join.term.orelse
+                    b_term_blk = b_spl2
+
+                if not isinstance(b_term_blk.term, Branch):
+                    continue
+                v_cond = b_term_blk.term.cond
+                b_then = b_term_blk.term.then
+                b_else = b_term_blk.term.orelse
+                if b_then is b_else or b_then in (b_join, b_spl2) or b_else in (b_join, b_spl2):
+                    continue
+
+                cond_ops: set[Op]
+                if isinstance(v_cond, IsNone) and v_cond in b_term_blk.ops and v_cond.args[0] is v_phi:
+                    b_is_none, b_not_none = b_then, b_else
+                    cond_ops = {v_cond}
+                elif (
+                        isinstance(v_cond, BoolNot) and v_cond in b_term_blk.ops and
+                        isinstance(v_cond.args[0], IsNone) and v_cond.args[0] in b_term_blk.ops and
+                        v_cond.args[0].args[0] is v_phi
+                ):
+                    b_is_none, b_not_none = b_else, b_then
+                    cond_ops = {v_cond, v_cond.args[0]}
+                else:
+                    continue
+
+                if b_not_none.preds != [b_term_blk] or b_not_none.phis:
+                    continue
+                if b_is_none.preds != [b_term_blk] or b_is_none.phis:
+                    continue
+
+                chain_blks: set[Block] = {b_join} if b_spl2 is None else {b_join, b_spl2}
+                all_chain_ops = list(b_join.ops) + (list(b_spl2.ops) if b_spl2 is not None else [])
+                preamble_ops = [op for op in all_chain_ops if op not in cond_ops]
+                if len(preamble_ops) > 12:
+                    continue
+
+                # Validate every preamble op is safe to clone and has no spliced callee frame.
+                preamble_ok = True
+                for op in preamble_ops:
+                    if not isinstance(op, _THREAD_PREAMBLE_OPS):
+                        preamble_ok = False
+                        break
+                    if isinstance(op, LoadLocal) and op.state is not None:
+                        preamble_ok = False
+                        break
+                    if isinstance(op, Release) and op.observed:
+                        preamble_ok = False
+                        break
+                    if op.state is not None and op.state.callee is not None:
+                        preamble_ok = False
+                        break
+                if not preamble_ok:
+                    continue
+
+                # Check `cond_ops` have no external uses outside `b_term_blk`.
+                cond_val_set: set[Value] = set(cond_ops)
+                cond_ext_use = False
+                for b in cur_order:
+                    if any(v in cond_val_set for phi in b.phis for v in phi.incoming):
+                        cond_ext_use = True
+                        break
+                    for op in b.ops:
+                        if b is b_term_blk and op in cond_ops:
+                            continue
+                        if _op_uses_any(op, cond_val_set):
+                            cond_ext_use = True
+                            break
+                    if cond_ext_use:
+                        break
+                    if b is not b_term_blk and _term_uses_any(b, cond_val_set):
+                        cond_ext_use = True
+                        break
+                if cond_ext_use:
+                    continue
+
+                dom_none = _dom_set(b_is_none)
+                dom_some = _dom_set(b_not_none)
+                # Verify `b_res2` (if 2-block) is referenced only inside `dom_some` / `dom_none` (clone if both).
+                res2_in_some = False
+                res2_in_none = False
+                res2_bad = False
+                if b_res2 is not None:
+                    for b in cur_order:
+                        has_ref = False
+                        for op in b.ops:
+                            cf = op.state.callee if op.state is not None else None
+                            while cf is not None:
+                                if cf.resumed is b_res2:
+                                    has_ref = True
+                                    break
+                                cf = cf.parent
+                            if has_ref:
+                                break
+                        if not has_ref and isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and \
+                                b.term.state is not None:
+                            cf = b.term.state.callee
+                            while cf is not None:
+                                if cf.resumed is b_res2:
+                                    has_ref = True
+                                    break
+                                cf = cf.parent
+                        if has_ref:
+                            if b in dom_some:
+                                res2_in_some = True
+                            elif b in dom_none:
+                                res2_in_none = True
+                            else:
+                                res2_bad = True
+                                break
+                if res2_bad:
+                    continue
+                if res2_in_some and res2_in_none:
+                    r2 = check.not_none(b_res2)
+                    can_clone_res2 = (
+                        len(r2.ops) >= 1 and isinstance(r2.ops[0], Resumed) and
+                        all(
+                            isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+                            for cop in r2.ops[1:]
+                        ) and (
+                            (isinstance(r2.term, Jump) and not r2.term.target.phis) or
+                            isinstance(r2.term, Leave)
+                        )
+                    )
+                    if not can_clone_res2:
+                        continue
+
+                allowed_none = dom_none | (
+                    {b_res2} if (b_res2 is not None and res2_in_none and not res2_in_some) else set()
+                )
+                allowed_some = dom_some | ({b_res2} if (b_res2 is not None and res2_in_some) else set())
+                allowed_ext = allowed_none | allowed_some
+
+                # Check every use of `v_phi` and `preamble_ops` outside `chain_blks` stays strictly inside
+                # `allowed_none` or `allowed_some` (never escaping into a post-reconvergence merge block).
+                tracked_defs: set[Value] = {v_phi, *preamble_ops}
+                ext_bad = False
+                for b in cur_order:
+                    if b in chain_blks or b in allowed_ext:
+                        continue
+                    if any(v in tracked_defs for phi in b.phis for v in phi.incoming):
+                        ext_bad = True
+                        break
+                    if any(_op_uses_any(op, tracked_defs) for op in b.ops) or _term_uses_any(b, tracked_defs):
+                        ext_bad = True
+                        break
+                if ext_bad:
+                    continue
+
+                # Validate how `b_cold` (if present) will be detached cleanly to `Leave`.
+                cold_plan: tuple[ta.Any, ...] | None = None
+                if b_cold is not None and v_res is not None:
+                    # Cold Mode 1: cut inside `b_cold` at `CheckBreaker` or `GuardType(v_res)`.
+                    cut_idx = -1
+                    for k_c in range(1, len(b_cold.ops)):
+                        cop = b_cold.ops[k_c]
+                        if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is v_res):
+                            if (
+                                    cop.state is not None and
+                                    not any(v is v_some for v in cop.state.values()) and
+                                    all(
+                                        isinstance(t_op, (CheckBreaker, GuardNoFrameObject)) or
+                                        (isinstance(t_op, GuardType) and t_op.args[0] is v_res)
+                                        for t_op in b_cold.ops[k_c:]
+                                    )
+                            ):
+                                cut_idx = k_c
+                            break
+                        if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                            break
+
+                    if cut_idx >= 1:
+                        cold_plan = ('cut', cut_idx, check.not_none(b_cold.ops[cut_idx].state))
+                    elif all(
+                            isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+                            for cop in b_cold.ops[1:]
+                    ):
+                        join_def_set: set[Value] = set(b_join.ops)
+
+                        # Cold Mode 2a: pure prefix in `b_join` + leaving non-Release op `gt`.
+                        p_pure: list[Op] = []
+                        gt_op: Op | None = None
+                        for op in b_join.ops:
+                            if (isinstance(op, LoadLocal) and op.state is None) or isinstance(op, (Const, Null)):
+                                p_pure.append(op)
+                                continue
+                            if not isinstance(op, Release) and op.state is not None:
+                                gt_op = op
+                            break
+                        if (
+                                gt_op is not None and gt_op.state is not None and
+                                gt_op.state.callee is None and not gt_op.state.pending and
+                                not any(v is v_some for v in gt_op.state.values())
+                        ):
+                            p_pure_set: set[Value] = set(p_pure)
+                            if all(v not in join_def_set or v in p_pure_set for v in gt_op.state.values()):
+                                cold_plan = ('join_leave_before', tuple(p_pure), gt_op.state)
+
+                        # Cold Mode 2b: `SwapLocal`/`StoreLocal` prefix in `b_join` + non-observed `Release` -> Leave.
+                        if cold_plan is None:
+                            p_st: list[Op] = []
+                            rel_op: Release | None = None
+                            for op in b_join.ops:
+                                if (
+                                        (isinstance(op, LoadLocal) and op.state is None) or
+                                        isinstance(op, (Const, Null, SwapLocal, StoreLocal, Close))
+                                ):
+                                    p_st.append(op)
+                                    continue
+                                if isinstance(op, Release) and not op.observed:
+                                    rel_op = op
+                                break
+                            if (
+                                    rel_op is not None and rel_op.state is not None and
+                                    rel_op.state.callee is None and not rel_op.state.pending and
+                                    not any(v is v_some or v is v_phi for v in rel_op.state.values())
+                            ):
+                                p_st_set: set[Value] = set(p_st)
+                                if all(v not in join_def_set or v in p_st_set for v in rel_op.state.values()):
+                                    cold_plan = ('join_leave_after_release', tuple(p_st), rel_op, rel_op.state)
+
+                        # Cold Mode 3: empty preamble (`IsNone` directly in `b_join`), `dom_none` never uses `v_phi`,
+                        # and `b_not_none` starts with `Release(v_phi)` or pure prefix + leaving op.
+                        if cold_plan is None and b_spl2 is None and not preamble_ops:
+                            none_uses_phi = any(
+                                any(v is v_phi for phi in db.phis for v in phi.incoming) or
+                                any(_op_uses_any(op, {v_phi}) for op in db.ops) or
+                                _term_uses_any(db, {v_phi})
+                                for db in dom_none
+                            )
+                            if not none_uses_phi and b_not_none.ops:
+                                first_nn = b_not_none.ops[0]
+                                nn_defs: set[Value] = set(b_not_none.ops)
+                                if (
+                                        isinstance(first_nn, Release) and not first_nn.observed and
+                                        first_nn.args == [v_phi] and first_nn.state is not None and
+                                        first_nn.state.callee is None and not first_nn.state.pending and
+                                        not any(v is v_some or v is v_phi or v in nn_defs
+                                                for v in first_nn.state.values())
+                                ):
+                                    cold_plan = ('branch_leave_rel', first_nn, first_nn.state)
+                                else:
+                                    nn_pref: list[Op] = []
+                                    nn_gt: Op | None = None
+                                    for op in b_not_none.ops:
+                                        if (isinstance(op, LoadLocal) and op.state is None) or isinstance(
+                                                op, (Const, Null)):
+                                            nn_pref.append(op)
+                                            continue
+                                        if not isinstance(op, Release) and op.state is not None:
+                                            nn_gt = op
+                                        break
+                                    if (
+                                            nn_gt is not None and nn_gt.state is not None and
+                                            nn_gt.state.callee is None and not nn_gt.state.pending and
+                                            not any(v is v_some for v in nn_gt.state.values())
+                                    ):
+                                        nn_pref_set: set[Value] = set(nn_pref)
+                                        if all(v not in nn_defs or v in nn_pref_set for v in nn_gt.state.values()):
+                                            cold_plan = ('branch_leave_before', tuple(nn_pref), nn_gt.state)
+
+                    if cold_plan is None:
+                        continue
+
+                # Commit!
+                # 1. Detach `b_cold` (if present).
+                cold_joins_is_none = False
+                if b_cold is not None and v_res is not None and cold_plan is not None:
+                    mode = cold_plan[0]
+                    if mode == 'cut':
+                        b_cold.ops = b_cold.ops[:cold_plan[1]]
+                        b_cold.term = graph.arena.alloc(Leave, state=cold_plan[2])
+                    elif mode == 'join_leave_before':
+                        repl_c: dict[Value, Value] = {v_phi: v_res}
+                        for p_op in cold_plan[1]:
+                            c_op = _clone_thread_op(graph, p_op, repl_c)
+                            repl_c[p_op] = c_op
+                            b_cold.ops.append(c_op)
+                        b_cold.term = graph.arena.alloc(Leave, state=cold_plan[2].replaced(repl_c, graph.arena))
+                    elif mode == 'join_leave_after_release':
+                        repl_c = {v_phi: v_res}
+                        for p_op in (*cold_plan[1], cold_plan[2]):
+                            c_op = _clone_thread_op(graph, p_op, repl_c)
+                            repl_c[p_op] = c_op
+                            b_cold.ops.append(c_op)
+                        b_cold.term = graph.arena.alloc(Leave, state=cold_plan[3].replaced(repl_c, graph.arena))
+                    elif mode in ('branch_leave_rel', 'branch_leave_before'):
+                        b_cold_nn = graph.new_block('cold_not_none')
+                        b_cold_nn.preds = [b_cold]
+                        c_is_none = ta.cast(Op, graph.add(graph.arena.alloc(IsNone, args=[v_res])))
+                        b_cold.ops.append(c_is_none)
+                        b_cold.term = graph.arena.alloc(Branch, cond=c_is_none, then=b_is_none, orelse=b_cold_nn)
+                        repl_c = {v_phi: v_res}
+                        if mode == 'branch_leave_rel':
+                            c_rel = _clone_thread_op(graph, cold_plan[1], repl_c)
+                            b_cold_nn.ops.append(c_rel)
+                            b_cold_nn.term = graph.arena.alloc(Leave, state=cold_plan[2])
+                        else:
+                            for p_op in cold_plan[1]:
+                                c_op = _clone_thread_op(graph, p_op, repl_c)
+                                repl_c[p_op] = c_op
+                                b_cold_nn.ops.append(c_op)
+                            b_cold_nn.term = graph.arena.alloc(
+                                Leave, state=cold_plan[2].replaced(repl_c, graph.arena),
+                            )
+                        cold_joins_is_none = True
+
+                # 2. Clone preamble onto `b_none` and `b_some` and rewire terminators directly to targets.
+                repl_none: dict[Value, Value] = {v_phi: v_none}
+                for p_op in preamble_ops:
+                    c_n = _clone_thread_op(graph, p_op, repl_none)
+                    repl_none[p_op] = c_n
+                    b_none.ops.append(c_n)
+
+                repl_some: dict[Value, Value] = {v_phi: v_some}
+                for p_op in preamble_ops:
+                    c_s = _clone_thread_op(graph, p_op, repl_some)
+                    repl_some[p_op] = c_s
+                    b_some.ops.append(c_s)
+
+                b_res2_none: Block | None = None
+                if b_res2 is not None and res2_in_none and res2_in_some:
+                    # Clone `b_res2` for the `none` side and retarget `callee.resumed` inside `dom_none`.
+                    orig_r2 = ta.cast(Resumed, b_res2.ops[0])
+                    b_res2_none = graph.new_block('resumed_none')
+                    b_res2_none.preds = [b_none]
+                    c_r2 = ta.cast(Op, graph.add(graph.arena.alloc(
+                        Resumed, depth=orig_r2.depth, observed=orig_r2.observed,
+                    )))
+                    b_res2_none.ops.append(c_r2)
+                    repl_r2: dict[Value, Value] = {**repl_none, orig_r2: c_r2}
+                    for r_op in b_res2.ops[1:]:
+                        c_rop = _clone_thread_op(graph, r_op, repl_r2)
+                        if isinstance(c_rop, Release) and not c_rop.observed and v_none in c_rop.args:
+                            rem = [a for a in c_rop.args if a is not v_none]
+                            if not rem:
+                                continue
+                            c_rop.args = rem
+                        repl_r2[r_op] = c_rop
+                        b_res2_none.ops.append(c_rop)
+                    if isinstance(b_res2.term, Jump):
+                        b_res2_none.term = graph.arena.alloc(Jump, target=b_res2.term.target)
+                        b_res2.term.target.preds.append(b_res2_none)
+                    else:
+                        r2_leave = check.isinstance(b_res2.term, Leave)
+                        b_res2_none.term = graph.arena.alloc(
+                            Leave, state=r2_leave.state.replaced(repl_r2, graph.arena),
+                        )
+
+                    def _retarget_cf(cf: CalleeFrame) -> CalleeFrame:
+                        new_parent = _retarget_cf(cf.parent) if cf.parent is not None else None
+                        new_res = b_res2_none if cf.resumed is b_res2 else cf.resumed
+                        if new_parent is cf.parent and new_res is cf.resumed:
+                            return cf
+                        return graph.arena.alloc(
+                            CalleeFrame,
+                            cf.func,
+                            cf.instr,
+                            cf.locals,
+                            cf.stack,
+                            check.not_none(new_res),
+                            cf.done,
+                            cf.window,
+                            cf.quiet,
+                            new_parent,
+                            cf.next_offset,
+                            cf.push_null,
+                            cf.ctor_inst,
+                            cf.discard_result,
+                        )
+
+                    for db in dom_none:
+                        for op in db.ops:
+                            if op.state is not None and op.state.callee is not None:
+                                new_cf = _retarget_cf(op.state.callee)
+                                if new_cf is not op.state.callee:
+                                    op.state = graph.arena.alloc(
+                                        FrameState,
+                                        op.state.instr,
+                                        op.state.stack,
+                                        op.state.pending,
+                                        op.state.live,
+                                        op.state.drops,
+                                        new_cf,
+                                    )
+                        if (
+                                isinstance(db.term, (Leave, Raise, ForIter, Yield, Send)) and
+                                db.term.state is not None and db.term.state.callee is not None
+                        ):
+                            new_cf = _retarget_cf(db.term.state.callee)
+                            if new_cf is not db.term.state.callee:
+                                db.term.state = graph.arena.alloc(
+                                    FrameState,
+                                    db.term.state.instr,
+                                    db.term.state.stack,
+                                    db.term.state.pending,
+                                    db.term.state.live,
+                                    db.term.state.drops,
+                                    new_cf,
+                                )
+
+                if b_res2 is not None and res2_in_none:
+                    j_br_n = check.isinstance(b_join.term, Branch)
+                    target_r2_n = b_res2_none if b_res2_none is not None else b_res2
+                    b_none.term = graph.arena.alloc(
+                        Branch, cond=j_br_n.cond, then=b_is_none, orelse=target_r2_n,
+                    )
+                    target_r2_n.preds = [b_none]
+                else:
+                    b_none.term = graph.arena.alloc(Jump, target=b_is_none)
+
+                if b_res2 is not None and res2_in_some:
+                    j_br_s = check.isinstance(b_join.term, Branch)
+                    b_some.term = graph.arena.alloc(
+                        Branch, cond=j_br_s.cond, then=b_not_none, orelse=b_res2,
+                    )
+                    b_res2.preds = [b_some]
+                else:
+                    b_some.term = graph.arena.alloc(Jump, target=b_not_none)
+
+                b_is_none.preds = [b_none, b_cold] if (cold_joins_is_none and b_cold is not None) else [b_none]
+                b_not_none.preds = [b_some]
+
+                # 3. Substitute `repl_none` inside `allowed_none` and `repl_some` inside `allowed_some`.
+                for db in allowed_none:
+                    _replace_block(db, repl_none, strip_const_none=v_none)
+                for db in allowed_some:
+                    _replace_block(db, repl_some)
+
+                # Clear detached join block(s).
+                b_join.preds = []
+                b_join.phis = []
+                if b_spl2 is not None:
+                    b_spl2.preds = []
+                    b_spl2.phis = []
+                if b_res2 is not None and not res2_in_none and not res2_in_some:
+                    b_res2.preds = []
+                    b_res2.phis = []
+
+                return True
+
+            return False
+
+        any_changed = False
+        cur_order = order
+        while _try_one(cur_order):
+            any_changed = True
+            cur_order = graph.reachable()
+        return any_changed
+
+    @staticmethod
     def _find_virtual_record_join(
             order: list[Block],
             b_def: Block,
             cr: CallRecord,
-    ) -> tuple[bool, tuple[Block, int, Block, Phi, int] | None]:
+    ) -> tuple[
+        bool,
+        tuple[str, Block, int, Block, Phi, int, Op | None, tuple[Op, ...]] | None,
+    ]:
         """
         Detect optional spliced-call join `phi(cr, Resumed)` whose cold `resumed` predecessor can be redirected
-        straight to `Leave(state)` (at `CheckBreaker` or trailing `GuardType`) so `cr` stays non-escaping past
-        the spliced call or property boundary. Returns `(ok, join_info)`.
+        straight to `Leave(state)`:
+          - Mode `'cut'`: at `CheckBreaker` or trailing `GuardType(cold_v)` inside `p_cold`.
+          - Mode `'join_leave'`: `p_cold` has only `[Resumed, (Close|Release)*]` and `b_join` starts with pure
+            `(LoadLocal(state=None), Const, Null)*` followed by an op `gt` with top-level `gt.state`
+            (`callee is None`, no `pending`, no reference to `cr`).
+        Returns `(ok, join_info)`.
         """
 
         phi_uses: list[tuple[Block, Phi]] = [
@@ -966,38 +1739,72 @@ class EscapeAnalysis(Pass):
         cold_idx = 1 - hot_idx
         p_cold = b_join.preds[cold_idx]
         cold_v = join_phi.incoming[cold_idx]
-        cut_idx = -1
-        if (
+        if not (
                 join_phi.incoming[hot_idx] is cr and
                 isinstance(cold_v, Resumed) and
                 isinstance(p_cold.term, Jump) and p_cold.term.target is b_join and
-                len(p_cold.ops) >= 2 and
+                len(p_cold.ops) >= 1 and
                 p_cold.ops[0] is cold_v and
                 not any(v is join_phi for b in order for p in b.phis for v in p.incoming)
         ):
-            for k_c in range(1, len(p_cold.ops)):
-                cop = p_cold.ops[k_c]
-                if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
-                    if cop.state is not None and all(
+            return False, None
+
+        # Mode 1: cut inside `p_cold` at `CheckBreaker` or `GuardType(cold_v)`.
+        cut_idx = -1
+        for k_c in range(1, len(p_cold.ops)):
+            cop = p_cold.ops[k_c]
+            if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
+                if (
+                        cop.state is not None and
+                        not any(v is cr for v in cop.state.values()) and
+                        all(
                             isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
                             (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
                             for tail_op in p_cold.ops[k_c:]
-                    ):
-                        cut_idx = k_c
-                    break
+                        )
+                ):
+                    cut_idx = k_c
+                break
 
-                if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
-                    break
+            if not (isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)):
+                break
 
         if cut_idx >= 1:
-            return True, (b_join, hot_idx, p_cold, join_phi, cut_idx)
+            return True, ('cut', b_join, hot_idx, p_cold, join_phi, cut_idx, None, ())
+
+        # Mode 2: `p_cold` has only `[Resumed, (Close|Release)*]` and `b_join` starts with pure prefix + leaving op.
+        if all(
+                isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+                for cop in p_cold.ops[1:]
+        ):
+            prefix: list[Op] = []
+            gt: Op | None = None
+            for op in b_join.ops:
+                if (isinstance(op, LoadLocal) and op.state is None) or isinstance(op, (Const, Null)):
+                    prefix.append(op)
+                    continue
+                if op.state is not None and not isinstance(op, Release):
+                    gt = op
+                break
+
+            if (
+                    gt is not None and gt.state is not None and
+                    gt.state.callee is None and not gt.state.pending and
+                    not any(v is cr for v in gt.state.values()) and
+                    not any(q.incoming[cold_idx] is cr for q in b_join.phis)
+            ):
+                join_defs: set[Value] = set(b_join.ops)
+                prefix_set: set[Value] = set(prefix)
+                if all(v not in join_defs or v in prefix_set for v in gt.state.values()):
+                    return True, ('join_leave', b_join, hot_idx, p_cold, join_phi, len(p_cold.ops), gt, tuple(prefix))
+
         return False, None
 
     @staticmethod
     def _try_virtualize_record(graph: Graph, order: list[Block], b_def: Block, i_def: int, cr: CallRecord) -> bool:
         ctor = cr.ctor
         if (
-                ctor.kind != 'dataclass' or ctor.meta_addr != 0 or ctor.cell_addr != 0 or
+                ctor.kind != 'dataclass' or ctor.meta_addr != 0 or
                 ctor.init_fn is None or not (1 <= ctor.nfields <= 8) or
                 len(ctor.field_map) != ctor.nfields or len(cr.args) != 2 + ctor.nfields or
                 cr.state is None or not isinstance(cr.args[0], Const) or
@@ -1011,6 +1818,22 @@ class EscapeAnalysis(Pass):
         init_ver = _rt.code_version(init_fn.__code__)
         if not init_ver:
             return False
+        cell_obj: ta.Any = None
+        cell_want: ta.Any = None
+        if ctor.cell_addr:
+            cell_raw = ctor.cell_addr & ~1
+            cell_want = object.__setattr__ if (ctor.cell_addr & 1) else object
+            for c in (init_fn.__closure__ or ()):
+                if id(c) == cell_raw:
+                    cell_obj = c
+                    break
+            if cell_obj is None:
+                return False
+            try:
+                if cell_obj.cell_contents is not cell_want:
+                    return False
+            except ValueError:
+                return False
         offset_to_arg = dict(ctor.field_map)
         if len(offset_to_arg) != ctor.nfields:
             return False
@@ -1020,7 +1843,7 @@ class EscapeAnalysis(Pass):
             return False
         primary_targets: set[Value] = {cr}
         if join_info is not None:
-            primary_targets.add(join_info[3])
+            primary_targets.add(join_info[4])
 
         # Collect dead/redundant `Dup(cr)` aliases (e.g. `mustBeVector()` returning `self`).
         dup_aliases: set[Op] = set()
@@ -1101,11 +1924,17 @@ class EscapeAnalysis(Pass):
                         break
 
                     if (
-                            a_nofin_record and isinstance(mid_m, Release) and not mid_m.observed and
+                            isinstance(mid_m, Release) and (a_nofin_record or mid_m.quiet) and not mid_m.observed and
                             mid_m.args[0] is a and
                             (mid_m.state is None or not any(sv is a for sv in mid_m.state.values()))
                     ):
                         k_close = m
+                        break
+
+                    if (
+                            mid_m.LEAVES and not (isinstance(mid_m, Release) and mid_m.quiet and not mid_m.observed) and
+                            (mid_m.state is None or not any(sv is a for sv in mid_m.state.drops))
+                    ):
                         break
 
                 can_steal = False
@@ -1166,11 +1995,11 @@ class EscapeAnalysis(Pass):
                 return False
 
         # Scan all uses of `targets` across reachable blocks (excluding redirected `p_cold`).
-        skip_cold = join_info[2] if join_info is not None else None
+        skip_cold = join_info[3] if join_info is not None else None
 
         # Pre-locate unique `StoreLocal`/`SwapLocal` on `primary_targets` so post-store `LoadLocal(local_idx)` reads
         # of a never-reassigned local (e.g. after a spliced call's `resumed` block) can be aliased to `targets` too.
-        allowed_st_blocks = {b_def, join_info[0]} if join_info is not None else {b_def}
+        allowed_st_blocks = {b_def, join_info[1]} if join_info is not None else {b_def}
         pre_st: tuple[Block, int, int, Op] | None = None
         for b in order:
             if b is skip_cold or b not in allowed_st_blocks:
@@ -1262,48 +2091,57 @@ class EscapeAnalysis(Pass):
         if pre_st is not None:
             ps_blk, _, ps_idx, ps_op = pre_st
             if graph.argcount <= ps_idx < graph.nlocalsplus:
-                # Only alias LoadLocal(ps_idx) if no other op writes/deletes/materializes ps_idx anywhere.
-                other_write = False
-                for b in order:
-                    if b is skip_cold:
+                # Collect post-store blocks reachable from ps_blk (stopping at loop header if loop-local).
+                ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
+                ps_post: set[Block] = set()
+                pw = list(ps_blk.term.successors()) if ps_blk.term is not None else []
+                loops_back = False
+                while pw:
+                    nb = pw.pop()
+                    if nb is ps_stop:
                         continue
 
-                    for op in b.ops:
-                        if op is ps_op:
-                            continue
-
-                        if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
-                            other_write = True
-                            break
-
-                        if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
-                            other_write = True
-                            break
-
-                    if other_write:
+                    if nb is b_def or nb is ps_blk:
+                        loops_back = True
                         break
 
-                if not other_write:
-                    # Collect post-store blocks reachable from ps_blk (stopping at loop header if loop-local).
-                    ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
-                    ps_post: set[Block] = set()
-                    pw = list(ps_blk.term.successors()) if ps_blk.term is not None else []
-                    loops_back = False
-                    while pw:
-                        nb = pw.pop()
-                        if nb is ps_stop:
-                            continue
+                    if nb in ps_post:
+                        continue
+                    ps_post.add(nb)
+                    if nb.term is not None:
+                        pw.extend(nb.term.successors())
 
-                        if nb is b_def or nb is ps_blk:
-                            loops_back = True
+                ps_rel = (
+                    _local_relevant_blocks(
+                        order,
+                        ps_blk,
+                        ps_post,
+                        {skip_cold} if skip_cold is not None else set(),
+                        is_loop=loop_info_for_def is not None,
+                    )
+                    if not loops_back
+                    else None
+                )
+                # Only alias LoadLocal(ps_idx) if no other op writes/deletes/materializes ps_idx in relevant blocks.
+                other_write = ps_rel is None
+                if ps_rel is not None:
+                    for b in ps_rel:
+                        for op in b.ops:
+                            if op is ps_op:
+                                continue
+
+                            if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
+                                other_write = True
+                                break
+
+                            if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                                other_write = True
+                                break
+
+                        if other_write:
                             break
 
-                        if nb in ps_post:
-                            continue
-                        ps_post.add(nb)
-                        if nb.term is not None:
-                            pw.extend(nb.term.successors())
-
+                if not other_write:
                     if not loops_back:
                         has_ll = any(
                             isinstance(op, LoadLocal) and op.index == ps_idx
@@ -1403,7 +2241,7 @@ class EscapeAnalysis(Pass):
                 continue
 
             for j, op in enumerate(b.ops):
-                if op is cr or op in dup_aliases or op in local_load_aliases:
+                if op is cr or op in dup_aliases or op in local_load_aliases or (b, j) in stolen_closes:
                     continue
                 uses_arg = any(a in targets for a in op.args)
                 if uses_arg:
@@ -1539,24 +2377,6 @@ class EscapeAnalysis(Pass):
             if swap_kill_loc is not None:
                 delete_ops.add(swap_kill_loc)
 
-            for b in order:
-                if b is skip_cold or b in extra_skip_cold:
-                    continue
-
-                for op in b.ops:
-                    if op is st_op or op in local_load_aliases:
-                        continue
-                    if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == local_idx:
-                        return False
-                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
-                        return False
-                    if op.state is not None and any(e.local == local_idx for e in op.state.stack):
-                        return False
-
-                if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
-                    if any(e.local == local_idx for e in b.term.state.stack):
-                        return False
-
             # Reachable blocks after `b_st`: must not loop back to `b_def`/`b_st` and must have no hot call-outs.
             # For loop-local `SwapLocal` records, stop at `loop_hdr` and mark loop `BackEdge`s `deopt_on_pending`.
             loop_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
@@ -1572,6 +2392,32 @@ class EscapeAnalysis(Pass):
                 post_blocks.add(nb)
                 if nb not in extra_skip_cold and nb.term is not None:
                     work.extend(nb.term.successors())
+
+            st_skip = extra_skip_cold | ({skip_cold} if skip_cold is not None else set())
+            st_rel = _local_relevant_blocks(
+                order,
+                b_st,
+                post_blocks,
+                st_skip,
+                is_loop=loop_info_for_def is not None,
+            )
+            if st_rel is None:
+                return False
+
+            for b in st_rel:
+                for op in b.ops:
+                    if op is st_op or op in local_load_aliases:
+                        continue
+                    if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == local_idx:
+                        return False
+                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                        return False
+                    if op.state is not None and any(e.local == local_idx for e in op.state.stack):
+                        return False
+
+                if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
+                    if any(e.local == local_idx for e in b.term.state.stack):
+                        return False
 
             def _check_post_op(blk: Block, idx: int, op: Op) -> bool:
                 if (blk, idx) in real_kills or (blk, idx) in alias_kills or (blk, idx) in delete_ops or \
@@ -1768,10 +2614,20 @@ class EscapeAnalysis(Pass):
 
         # Commit: redirect cold `resumed` predecessor(s) to `Leave` and collapse their join Phis.
         if join_info is not None:
-            b_join, hot_idx, p_cold, join_phi, cut_idx = join_info
-            cb_op = p_cold.ops[cut_idx]
-            p_cold.ops = p_cold.ops[:cut_idx]
-            p_cold.term = graph.arena.alloc(Leave, state=check.not_none(cb_op.state))
+            j_mode, b_join, hot_idx, p_cold, join_phi, cut_idx, gt_join, join_prefix = join_info
+            if j_mode == 'cut':
+                cb_op = p_cold.ops[cut_idx]
+                p_cold.ops = p_cold.ops[:cut_idx]
+                p_cold.term = graph.arena.alloc(Leave, state=check.not_none(cb_op.state))
+            else:
+                cold_idx_j = 1 - hot_idx
+                repl_c: dict[Value, Value] = {q: q.incoming[cold_idx_j] for q in b_join.phis}
+                for pref_op in join_prefix:
+                    c_op = _clone_thread_op(graph, pref_op, repl_c)
+                    repl_c[pref_op] = c_op
+                    p_cold.ops.append(c_op)
+                gt_st = check.not_none(check.not_none(gt_join).state)
+                p_cold.term = graph.arena.alloc(Leave, state=gt_st.replaced(repl_c, graph.arena))
             b_join.preds = [b_def]
             for q in b_join.phis:
                 if q is not join_phi:
@@ -1788,7 +2644,7 @@ class EscapeAnalysis(Pass):
                 val_repl[q] = q.incoming[h_idx]
             jb.phis = []
 
-        # Emit GuardClassVersion + GuardFunction + VirtualRecord at `(b_def, i_def)`.
+        # Emit GuardClassVersion + GuardFunction + [GuardCell] + VirtualRecord at `(b_def, i_def)`.
         g_state = _replace_state_unboxed(cr.state, box_state_repl)
         g_cls = ta.cast(Op, graph.add(graph.arena.alloc(
             GuardClassVersion, args=[cr.args[0]], version=ctor.version, state=g_state,
@@ -1803,6 +2659,12 @@ class EscapeAnalysis(Pass):
             state=g_state,
             own=True,
         )))
+        g_cell: Op | None = None
+        if cell_obj is not None:
+            g_cell = ta.cast(Op, graph.add(graph.arena.alloc(
+                GuardCell, cell=cell_obj, obj=cell_want, state=g_state,
+            )))
+            graph.pins.extend([cell_obj, cell_want])
         vr = ta.cast(Op, graph.add(graph.arena.alloc(
             VirtualRecord,
             ctor=ctor,
@@ -1830,7 +2692,10 @@ class EscapeAnalysis(Pass):
             for j, op in enumerate(b.ops):
                 in_post = in_post_block or (b is b_st_blk and st_idx >= 0 and j > st_idx)
                 if op is cr:
-                    new_ops.extend((g_cls, g_fn, vr))
+                    if g_cell is not None:
+                        new_ops.extend((g_cls, g_fn, g_cell, vr))
+                    else:
+                        new_ops.extend((g_cls, g_fn, vr))
                     continue
 
                 if op in dup_aliases or op in local_load_aliases or (b, j) in alias_kills or (b, j) in delete_ops or \
@@ -1953,7 +2818,7 @@ class EscapeAnalysis(Pass):
                         st = st.replaced(val_repl, graph.arena)
                     if lf_state_unbox:
                         st = _replace_state_unboxed(st, lf_state_unbox)
-                    if op is not g_cls and op is not g_fn:
+                    if op is not g_cls and op is not g_fn and op is not g_cell:
                         st = _replace_virtual_record_state(st, targets, vr, add_pend if op in post_ops else None)
                     op.state = st
 
@@ -3072,40 +3937,50 @@ class EscapeAnalysis(Pass):
         if pre_st is not None:
             ps_blk, _, ps_idx, ps_op = pre_st
             if graph.argcount <= ps_idx < graph.nlocalsplus:
-                other_write = False
-                for b in order:
-                    if b is skip_cold:
+                ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
+                ps_post: set[Block] = set()
+                pw = list(ps_blk.term.successors()) if ps_blk.term is not None else []
+                loops_back = False
+                while pw:
+                    nb = pw.pop()
+                    if nb is ps_stop:
                         continue
-                    for op in b.ops:
-                        if op is ps_op:
-                            continue
-                        if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
-                            other_write = True
-                            break
-                        if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
-                            other_write = True
-                            break
-                    if other_write:
+                    if nb is b_def or nb is b_init or nb is ps_blk:
+                        loops_back = True
                         break
+                    if nb in ps_post:
+                        continue
+                    ps_post.add(nb)
+                    if nb.term is not None:
+                        pw.extend(nb.term.successors())
+
+                ps_rel = (
+                    _local_relevant_blocks(
+                        order,
+                        ps_blk,
+                        ps_post,
+                        {skip_cold} if skip_cold is not None else set(),
+                        is_loop=loop_info_for_def is not None,
+                    )
+                    if not loops_back
+                    else None
+                )
+                other_write = ps_rel is None
+                if ps_rel is not None:
+                    for b in ps_rel:
+                        for op in b.ops:
+                            if op is ps_op:
+                                continue
+                            if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and op.index == ps_idx:
+                                other_write = True
+                                break
+                            if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                                other_write = True
+                                break
+                        if other_write:
+                            break
 
                 if not other_write:
-                    ps_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
-                    ps_post: set[Block] = set()
-                    pw = list(ps_blk.term.successors()) if ps_blk.term is not None else []
-                    loops_back = False
-                    while pw:
-                        nb = pw.pop()
-                        if nb is ps_stop:
-                            continue
-                        if nb is b_def or nb is b_init or nb is ps_blk:
-                            loops_back = True
-                            break
-                        if nb in ps_post:
-                            continue
-                        ps_post.add(nb)
-                        if nb.term is not None:
-                            pw.extend(nb.term.successors())
-
                     if not loops_back:
                         has_ll = any(
                             isinstance(op, LoadLocal) and op.index == ps_idx
@@ -3357,22 +4232,6 @@ class EscapeAnalysis(Pass):
             if swap_kill_loc is not None:
                 delete_ops.add(swap_kill_loc)
 
-            for b in order:
-                if b is skip_cold or b in extra_skip_cold:
-                    continue
-                for op in b.ops:
-                    if op is st_op or op in local_load_aliases:
-                        continue
-                    if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == local_idx:
-                        return False
-                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
-                        return False
-                    if op.state is not None and any(e.local == local_idx for e in op.state.stack):
-                        return False
-                if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
-                    if any(e.local == local_idx for e in b.term.state.stack):
-                        return False
-
             loop_stop = loop_info_for_def[0] if loop_info_for_def is not None else None
             work = list(b_st.term.successors()) if b_st.term is not None else []
             while work:
@@ -3386,6 +4245,31 @@ class EscapeAnalysis(Pass):
                 post_blocks.add(nb)
                 if nb not in extra_skip_cold and nb.term is not None:
                     work.extend(nb.term.successors())
+
+            st_skip = extra_skip_cold | ({skip_cold} if skip_cold is not None else set())
+            st_rel = _local_relevant_blocks(
+                order,
+                b_st,
+                post_blocks,
+                st_skip,
+                is_loop=loop_info_for_def is not None,
+            )
+            if st_rel is None:
+                return False
+
+            for b in st_rel:
+                for op in b.ops:
+                    if op is st_op or op in local_load_aliases:
+                        continue
+                    if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == local_idx:
+                        return False
+                    if isinstance(op, Generic) and op.instr.opinfo.name in _LOCAL_TOUCH_GENERICS:
+                        return False
+                    if op.state is not None and any(e.local == local_idx for e in op.state.stack):
+                        return False
+                if isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)) and b.term.state is not None:
+                    if any(e.local == local_idx for e in b.term.state.stack):
+                        return False
 
             fl_post_set = {(fb, fj) for fb, fj, _, _ in field_loads}
 

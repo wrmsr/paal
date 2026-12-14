@@ -104,9 +104,17 @@ def make_std_frozen(a, b):
     return (f.a, f.b)
 
 
+def return_std_frozen(a, b):
+    return StdFrozen(a, b)
+
+
 def make_om_frozen(a, b):
     f = OmFrozen(a, b)
     return (f.a, f.b)
+
+
+def return_om_frozen(a, b):
+    return OmFrozen(a, b)
 
 
 def make_om_default(a):
@@ -186,18 +194,27 @@ def _ns() -> dict:
 def test_m7_ir_shapes() -> None:
     ns = _ns()
     with hir_session():
-        # 1. Top-level NamedTuple & stdlib/omcore frozen dataclasses -> CallRecord pure!
+        # 1. Top-level NamedTuple & escaping stdlib/omcore frozen dataclasses -> CallRecord pure;
+        #    non-escaping frozen dataclasses -> scalar-replaced via GuardCell (zero CallRecord)!
         drive(ns['make_point'], [(1, 2)])
         g_pt = graph_of(ns['make_point'])
         assert 'CallRecord record' in g_pt and 'pure' in g_pt, g_pt
 
+        drive(ns['return_std_frozen'], [(1, 'a')])
+        g_rsf = graph_of(ns['return_std_frozen'])
+        assert 'CallRecord dataclass' in g_rsf and 'pure' in g_rsf, g_rsf
+
+        drive(ns['return_om_frozen'], [(1, 'a')])
+        g_rof = graph_of(ns['return_om_frozen'])
+        assert 'CallRecord dataclass' in g_rof and 'pure' in g_rof, g_rof
+
         drive(ns['make_std_frozen'], [(1, 'a')])
         g_sf = graph_of(ns['make_std_frozen'])
-        assert 'CallRecord dataclass' in g_sf and 'pure' in g_sf, g_sf
+        assert 'CallRecord' not in g_sf and 'GuardCell' in g_sf and 'GuardFunction StdFrozen.__init__' in g_sf, g_sf
 
         drive(ns['make_om_frozen'], [(1, 'a')])
         g_of = graph_of(ns['make_om_frozen'])
-        assert 'CallRecord dataclass' in g_of and 'pure' in g_of, g_of
+        assert 'CallRecord' not in g_of and 'GuardCell' in g_of and 'GuardFunction ' in g_of, g_of
 
         # 2. Frozen omcore dataclass with default arg -> AllocInstance + spliced __init__ using StoreField!
         drive(ns['make_om_default'], [(7,)])

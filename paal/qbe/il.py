@@ -495,8 +495,8 @@ class Label(Record):
 @dc.dataclass(frozen=True, slots=True)
 @dc.class_struct_options(no_gc=True)
 class Phi(Record):
-    dst: Def
-    incoming: tuple[tuple[str, Operand], ...]  # (predecessor label, value)
+    dst: Def = dc.field() | dc.field_extra_options(inline=True)
+    incoming: tuple[tuple[str, Operand], ...]  # type: ignore[misc]  # (predecessor label, value)
 
     def render(self) -> str:
         args = ', '.join(f'{_ident("@", lbl)} {v.render()}' for lbl, v in self.incoming)
@@ -513,7 +513,7 @@ class Ins(Record):
 
     op: int
     args: tuple[Operand, ...] = ()
-    dst: Def | None = None
+    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
 
     def render(self) -> str:
         s = op_name(self.op)
@@ -527,7 +527,7 @@ class Ins(Record):
 class Call(Record):
     fn: Operand
     args: tuple[CallArg, ...] = ()
-    dst: Def | None = None
+    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
 
     def render(self) -> str:
         s = f'call {self.fn.render()}({", ".join(a.render() for a in self.args)})'

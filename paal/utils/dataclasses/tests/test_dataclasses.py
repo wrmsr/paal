@@ -834,6 +834,22 @@ class _InlineMutableOuter:
     bits: int = 0
 
 
+@dc.dataclass(frozen=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+class _InlineFrozenNullableOuter:
+    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    label: str = ''
+
+
+@dc.dataclass(slots=True)
+@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+class _InlineMutableNullableOuter:
+    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    bits: int = 0
+
+
 def test_inline_field_validation() -> None:
     @dc.dataclass(frozen=True, slots=True)
     class FrozenTarget:
@@ -919,18 +935,32 @@ def test_inline_field_validation() -> None:
         class _BadNoInitField:
             x: NoInitFieldTarget = dc.field() | dc.field_extra_options(inline=True)
 
-    # 6. Nullable / non-dataclass targets rejected in v1.
+    # 6. Multi-type unions and non-dataclass targets rejected (while `T | None` is allowed).
+    @dc.dataclass(frozen=True, slots=True)
+    class OtherFrozenTarget:
+        z: int
+
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
-        class _BadNullable:
-            x: FrozenTarget | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        class _BadMultiUnion:
+            x: FrozenTarget | OtherFrozenTarget | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+    with pytest.raises(TypeError, match='concrete dataclass type'):
+        @dc.dataclass(slots=True)
+        class _BadNonOptionalUnion:
+            x: FrozenTarget | OtherFrozenTarget = dc.field() | dc.field_extra_options(inline=True)
 
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
         class _BadPrimitive:
             x: int = dc.field(default=0) | dc.field_extra_options(inline=True)
 
-    # 7. Default value must be exact target type.
+    with pytest.raises(TypeError, match='concrete dataclass type'):
+        @dc.dataclass(slots=True)
+        class _BadOptionalPrimitive:
+            x: int | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+    # 7. Default value must be exact target type (or None if nullable).
     @dc.dataclass(frozen=True, slots=True)
     class SubFrozen(FrozenTarget):
         c: int = 0
@@ -940,7 +970,27 @@ def test_inline_field_validation() -> None:
         class _BadDefaultSub:
             x: FrozenTarget = dc.field(default=SubFrozen(1)) | dc.field_extra_options(inline=True)
 
-    # 8. FieldExtraOptions.inline must be bool | None.
+    with pytest.raises(TypeError, match='inline default must be exact'):
+        @dc.dataclass(slots=True)
+        class _BadDefaultNoneOnNonNull:
+            x: FrozenTarget = dc.field(default=None) | dc.field_extra_options(inline=True)  # type: ignore[assignment]
+
+    with pytest.raises(TypeError, match='inline default must be exact'):
+        @dc.dataclass(slots=True)
+        class _BadDefaultSubOnNullable:
+            x: FrozenTarget | None = dc.field(default=SubFrozen(1)) | dc.field_extra_options(inline=True)
+
+    # 8. Inherited nullability mismatch rejected.
+    @dc.dataclass(slots=True)
+    class _BaseNull:
+        x: FrozenTarget | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+    with pytest.raises(TypeError, match='different type'):
+        @dc.dataclass(slots=True)
+        class _SubNonNull(_BaseNull):
+            x: FrozenTarget = dc.field(default=FrozenTarget(1)) | dc.field_extra_options(inline=True)
+
+    # 9. FieldExtraOptions.inline must be bool | None.
     with pytest.raises(TypeError):
         _ = dc.field() | dc.field_extra_options(inline='yes')  # type: ignore[arg-type]
 
@@ -1103,3 +1153,250 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     eh2 = _EdgeHolder(_EmptyFrozen(), _CustomEqTarget(5))
     assert eh1.u == _EmptyFrozen()
     assert eh1 == eh2  # custom __eq__ respected!
+
+
+def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> None:
+    import copy  # noqa: PLC0415
+    import gc  # noqa: PLC0415
+    import pickle  # noqa: PLC0415
+    import weakref  # noqa: PLC0415
+
+    from .... import _rt  # noqa: PLC0415
+    from ...arena import Arena  # noqa: PLC0415
+
+    # 1. Physical layout: presence flag is unboxed 1-byte `bool`, leaves are unboxed `i32`.
+    assert isinstance(_InlineMutableNullableOuter.__dict__['sym'], property)
+    pm_p = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_has_inline_sym__')
+    pm_t = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline_sym__type__')
+    pm_i = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline_sym__id__')
+    assert pm_p is not None and pm_p[2] == 'bool'
+    assert pm_t is not None and pm_t[2] == 'i32'
+    assert pm_i is not None and pm_i[2] == 'i32'
+    assert _rt.plan_slot_attr(_InlineMutableNullableOuter, 'sym') is None
+    assert [f.name for f in dc.fields(_InlineMutableNullableOuter)] == ['kind', 'sym', 'bits']
+
+    # 2. Default None, non-None init, mutable transitions None <-> Some, exact type enforcement.
+    m0 = _InlineMutableNullableOuter()
+    assert not gc.is_tracked(m0)
+    assert m0.sym is None
+    assert repr(m0) == '_InlineMutableNullableOuter(kind=0, sym=None, bits=0)'
+    assert dc.asdict(m0) == {'kind': 0, 'sym': None, 'bits': 0}
+    assert dc.astuple(m0) == (0, None, 0)
+
+    m1 = _InlineMutableNullableOuter(2, _InlineSym(1, 77), 99)
+    assert type(m1.sym) is _InlineSym and m1.sym == _InlineSym(1, 77)
+    assert m1 != m0
+    assert dc.replace(m1, sym=None) == _InlineMutableNullableOuter(2, None, 99)
+    assert dc.replace(m0, sym=_InlineSym(3, 4)) == _InlineMutableNullableOuter(0, _InlineSym(3, 4), 0)
+
+    m1.sym = None
+    assert m1.sym is None
+    assert m1 == _InlineMutableNullableOuter(2, None, 99)
+    # Zeroing leaves ensures equality after None transition matches fresh None!
+    assert getattr(m1, '__dataclass_inline_sym__type__') == 0
+    assert getattr(m1, '__dataclass_inline_sym__id__') == 0
+
+    m1.sym = _InlineSym(5, 6)
+    assert m1.sym == _InlineSym(5, 6)
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed=True)
+    class _SubSym(_InlineSym):
+        extra: int = dc.field(default=9) | dc.field_struct_options(unboxed='i32')
+
+    with pytest.raises(TypeError, match='expected _InlineSym or None'):
+        m1.sym = _SubSym(1, 2, 3)
+    with pytest.raises(TypeError, match='expected _InlineSym or None'):
+        _InlineMutableNullableOuter(1, _SubSym(1, 2, 3))
+    with pytest.raises(TypeError, match='expected _InlineSym or None'):
+        m1.sym = (1, 2)  # type: ignore[assignment]
+
+    # Arena allocation with both None and Some.
+    arena = Arena()
+    try:
+        ma_none = arena.alloc(_InlineMutableNullableOuter, 1, None, 2)
+        ma_some = arena.alloc(_InlineMutableNullableOuter, 1, _InlineSym(3, 4), 2)
+        assert ma_none.sym is None and ma_some.sym == _InlineSym(3, 4)
+        assert ma_none != ma_some
+    finally:
+        arena.close()
+
+    # 3. Frozen nullable container: exact hash parity, equality, FrozenInstanceError on present slot, pickle/copy.
+    fn_none = _InlineFrozenNullableOuter(5, None, 'lbl')
+    fn_zero = _InlineFrozenNullableOuter(5, _InlineSym(0, 0), 'lbl')
+    fn_some = _InlineFrozenNullableOuter(5, _InlineSym(2, 13), 'lbl')
+    assert not gc.is_tracked(fn_none)
+    assert fn_none.sym is None
+    assert fn_none == _InlineFrozenNullableOuter(5, None, 'lbl')
+    assert fn_none != fn_zero  # None != Sym(0, 0)!
+    assert fn_none != fn_some
+    assert hash(fn_none) == hash((5, None, 'lbl'))
+    assert hash(fn_zero) == hash((5, _InlineSym(0, 0), 'lbl'))
+    assert hash(fn_some) == hash((5, _InlineSym(2, 13), 'lbl'))
+    assert hash(fn_none) != hash(fn_zero)
+    with pytest.raises(dc.FrozenInstanceError):
+        fn_none.sym = _InlineSym(1, 2)  # type: ignore[misc]
+    with pytest.raises(dc.FrozenInstanceError):
+        fn_none.__dataclass_has_inline_sym__ = True  # type: ignore[attr-defined]
+    for obj in (fn_none, fn_zero, fn_some, m0, m1):
+        assert copy.copy(obj) == obj
+        assert copy.deepcopy(obj) == obj
+        assert pickle.loads(pickle.dumps(obj)) == obj  # noqa: S301
+
+    # 4. Reference release on boxed leaves when cleared to None (zero ref leaks!).
+    class _TrackedObj:
+        pass
+
+    @dc.dataclass(frozen=True, slots=True)
+    class _BoxedTarget:
+        payload: object | None
+        score: float = 0.0
+
+    @dc.dataclass(slots=True)
+    @dc.class_struct_options(unboxed='auto')
+    class _BoxedHolder:
+        item: ta.Optional[_BoxedTarget] = dc.field(default=None) | dc.field_extra_options(inline=True)  # noqa: UP045
+
+    obj_ref_holder = _TrackedObj()
+    wr = weakref.ref(obj_ref_holder)
+    bh = _BoxedHolder(_BoxedTarget(obj_ref_holder, float('nan')))
+    assert bh.item is not None and bh.item.payload is obj_ref_holder
+    del obj_ref_holder
+    gc.collect()
+    assert wr() is not None  # held by bh's boxed leaf slot
+    bh.item = None
+    gc.collect()
+    assert wr() is None  # immediately released when set to None!
+    # Also verify NaN was overwritten with 0.0 so None == None is True!
+    assert bh == _BoxedHolder(None)
+
+    # Distinguishes Target(None) from None!
+    bh_inner_none = _BoxedHolder(_BoxedTarget(None, 0.0))
+    assert bh_inner_none.item == _BoxedTarget(None, 0.0)
+    assert bh_inner_none != _BoxedHolder(None)
+
+    # 5. All Optional annotation spellings + string/ForwardRef + unboxed=False container + field named `present`!
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    class _HasPresentField:
+        present: bool
+        val: int
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(unboxed=False)
+    class _SpellingAndPresentHolder:
+        a: None | _HasPresentField = dc.field(default=None) | dc.field_extra_options(inline=True)
+        b: '_InlineSym | None' = dc.field(default=_InlineSym(7, 8)) | dc.field_extra_options(inline=True)  # noqa: UP037
+        c: ta.Optional['_InlineSym'] = dc.field(default=None) | dc.field_extra_options(inline=True)  # noqa: UP037,UP045
+        type: int = 0
+
+    sp0 = _SpellingAndPresentHolder()
+    assert sp0.a is None and sp0.b == _InlineSym(7, 8) and sp0.c is None
+    sp1 = _SpellingAndPresentHolder(_HasPresentField(True, 9), None, _InlineSym(1, 2), 42)
+    assert sp1.a == _HasPresentField(True, 9) and sp1.b is None and sp1.c == _InlineSym(1, 2) and sp1.type == 42
+    assert hash(sp1) == hash((_HasPresentField(True, 9), None, _InlineSym(1, 2), 42))
+    assert hash(sp0) == hash((None, _InlineSym(7, 8), None, 0))
+
+    # 6. Recursive nullable combinations: (non-null -> null), (null -> non-null), (null -> null)!
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    class _RecMidNull:
+        sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        z: int = 0
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_extra_options(cache_hash=True)
+    class _RecOuterNonNullMidNull:
+        mid: _RecMidNull = dc.field() | dc.field_extra_options(inline=True)
+        w: int = 0
+
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_extra_options(cache_hash=True)
+    class _RecOuterBothNull:
+        mid: _RecMidNull | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        w: int = 0
+
+    for mid_val in (_RecMidNull(None, 3), _RecMidNull(_InlineSym(1, 2), 3)):
+        r = _RecOuterNonNullMidNull(mid_val, 9)
+        assert r.mid == mid_val
+        assert hash(r) == hash((mid_val, 9))
+        assert r == _RecOuterNonNullMidNull(mid_val, 9)
+    assert _RecOuterNonNullMidNull(_RecMidNull(None, 3), 9) != _RecOuterNonNullMidNull(
+        _RecMidNull(_InlineSym(0, 0), 3), 9,
+    )
+
+    r_none = _RecOuterBothNull(None, 5)
+    r_mid_none = _RecOuterBothNull(_RecMidNull(None, 0), 5)
+    r_mid_sym = _RecOuterBothNull(_RecMidNull(_InlineSym(1, 2), 7), 5)
+    assert r_none.mid is None
+    assert r_mid_none.mid == _RecMidNull(None, 0)
+    assert r_mid_sym.mid == _RecMidNull(_InlineSym(1, 2), 7)
+    assert r_none != r_mid_none and r_mid_none != r_mid_sym and r_none != r_mid_sym
+    assert hash(r_none) == hash((None, 5))
+    assert hash(r_mid_none) == hash((_RecMidNull(None, 0), 5))
+    assert hash(r_mid_sym) == hash((_RecMidNull(_InlineSym(1, 2), 7), 5))
+    pm_mid = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline_mid__')
+    pm_mid_sym = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline_mid__sym__')
+    assert pm_mid is not None and pm_mid[2] == 'bool'
+    assert pm_mid_sym is not None and pm_mid_sym[2] == 'bool'
+
+    # 7. 0-field nullable target, order=True TypeError on None, default_factory evaluated once, init=False.
+    @dc.dataclass(frozen=True, slots=True, order=True)
+    class _OrdEmpty:
+        pass
+
+    @dc.dataclass(frozen=True, slots=True, order=True)
+    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    class _OrdBox:
+        v: int
+
+    @dc.dataclass(frozen=True, slots=True, order=True)
+    class _OrdNullHolder:
+        b: _OrdBox | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        e: _OrdEmpty | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+
+    on0 = _OrdNullHolder(None, None)
+    on1 = _OrdNullHolder(None, _OrdEmpty())
+    on2 = _OrdNullHolder(_OrdBox(1), None)
+    on3 = _OrdNullHolder(_OrdBox(2), None)
+    assert on0 != on1 and on1 == _OrdNullHolder(None, _OrdEmpty())
+    assert hash(on0) == hash((None, None))
+    assert hash(on1) == hash((None, _OrdEmpty()))
+    assert hash(on2) == hash((_OrdBox(1), None))
+    assert on2 < on3
+    with pytest.raises(TypeError):
+        _ = on0 < on2
+    with pytest.raises(TypeError):
+        _ = on0 < on1
+
+    factory_calls = 0
+
+    def _mk_sym() -> _InlineSym | None:
+        nonlocal factory_calls
+        factory_calls += 1
+        return None if factory_calls % 2 == 1 else _InlineSym(factory_calls, 10)
+
+    @dc.dataclass(slots=True)
+    class _FactoryAndNoInit:
+        s: _InlineSym | None = dc.field(default_factory=_mk_sym) | dc.field_extra_options(inline=True)
+        h: _InlineSym | None = dc.field(default=None, init=False) | dc.field_extra_options(inline=True)
+
+    fni1 = _FactoryAndNoInit()
+    fni2 = _FactoryAndNoInit()
+    assert factory_calls == 2
+    assert fni1.s is None and fni1.h is None
+    assert fni2.s == _InlineSym(2, 10) and fni2.h is None
+
+    # Inheritance of nullable inline field (including matching redeclaration).
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_struct_options(no_gc=True, unboxed=True)
+    class _InlineFrozenNullSub(_InlineFrozenNullableOuter):
+        extra: int = dc.field(default=42) | dc.field_struct_options(unboxed='i32')
+
+    fns = _InlineFrozenNullSub(1, None, 'hi', 99)
+    assert fns.sym is None and fns.extra == 99
+    assert hash(fns) == hash((1, None, 'hi', 99))
+    with pytest.raises(dc.FrozenInstanceError):
+        fns.__dataclass_has_inline_sym__ = True  # type: ignore[attr-defined]

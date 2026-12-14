@@ -478,17 +478,18 @@ class Builder:
         if self._ps != PPHI and self._ps != PINS:
             self._expect_body()
         op = rec.op
-        dst = rec.dst
-        if dst is None:
+        if rec.dst is None:
             if not (_OSTOREB <= op <= _OSTORED or op in (_OVASTART, _OSTLRL, _OSTLRB)):
                 self.err('label, instruction or jump expected')
             r = R
             k = KW
         else:
-            r = self._tmpref(dst.name)
-            kk = _CLS_K.get(dst.cls)
+            d_name = rec.dst.name
+            d_cls = rec.dst.cls
+            r = self._tmpref(d_name)
+            kk = _CLS_K.get(d_cls)
             if kk is None:
-                k, _ = self._cls(dst.cls)
+                k, _ = self._cls(d_cls)
             else:
                 k = kk
 
