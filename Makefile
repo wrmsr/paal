@@ -199,7 +199,7 @@ ci-bash: ci-build
 
 .PHONY: ci
 ci: ci-build
-	docker run -it --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
+	docker run -t --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
 
 .PHONY: _ci
 _ci: build
