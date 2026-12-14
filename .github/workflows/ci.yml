@@ -23,6 +23,10 @@ jobs:
 
       # - uses: 'mxschmitt/action-tmate@v3.24'
 
+      - name: 'Build CI'
+        run: >
+          make ci-build
+
       - name: 'Run CI'
         run: >
           PYTEST_JUNIT_XML_PATH=/github/workspace/test-results.xml
