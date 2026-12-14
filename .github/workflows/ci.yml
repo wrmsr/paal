@@ -25,6 +25,9 @@ jobs:
 
       - name: 'Run CI'
         run: >
+          echo "$PATH" \
+          which make \
+          
           PYTEST_JUNIT_XML_PATH=/github/workspace/test-results.xml \
           make ci
 
