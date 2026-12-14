@@ -2,7 +2,7 @@ include paal/_rt/*.cc
 include paal/_rt/*.hh
 include paal/viz/viz.html
 include paal/viz/viz.css
-include paal/viz/viz.js
+include paal/viz/viz.mjs
 
 prune paal/tests
 prune paal/**/tests

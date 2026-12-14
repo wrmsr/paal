@@ -69,7 +69,7 @@ Everything lives under the `paal/` package:
 - **`paal/asm/`** — Pure-Python `amd64`/`arm64` assembly toolbox: direct machine-code emission, disassembly, asm text parsing/rendering, and ELF/Mach-O object support.
 - **`paal/rote/`** — Independent template-style baseline engine that unrolls CPython's specializing interpreter caches directly (zero imports of `paal/hir`).
 - **`paal/cpy/`, `paal/bytecode/`, `paal/opinfo/`, `paal/pyops/`, `paal/sites/`** — CPython 3.15.3t ABI layout definitions, bytecode decoding, extracted opcode/specialization metadata, and site-planning utilities shared across engines.
-- **`paal/viz/`** — Opt-in JIT introspection, event tracer, and static HTML report generator (`viz.html` / `viz.css` / `viz.js`).
+- **`paal/viz/`** — Opt-in JIT introspection, event tracer, and static HTML report generator (`viz.html` / `viz.css` / `viz.mjs`).
 - **`paal/_rt/`** — Modular C++20 runtime extension compiled into a single `paal._rt` shared library (`setup.py` / `CMakeLists.txt`):
   - `rt.cc` / `rt.hh` — Module lifecycle, session install/uninstall, code-state & compile-queue Python API, diagnostics.
   - `codestate.{hh,cc}` — Per-code `co_extra` state, runtime lock, fast-entry list, compile/tier-up queues, single-threaded fast-path head.

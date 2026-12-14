@@ -77,7 +77,7 @@ namespaces = false
 
     'viz/viz.html',
     'viz/viz.css',
-    'viz/viz.js',
+    'viz/viz.mjs',
 ]
 
 [tool.setuptools.exclude-package-data]

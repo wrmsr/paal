@@ -204,6 +204,7 @@ def test_render_html_edge_cases_and_escaping() -> None:
     assert '</script>' in parsed['views'][0]['source']
     # Syntax highlighters must tokenize raw lines in a single pass so emitted `<span class="tok-...">`
     # markup can never be re-matched by later regex replacements (e.g. matching `class` as a QBE op).
+    assert '<script type="module">\n// @ts-check' in html_text
     assert 'function highlightTokens(' in html_text
     assert 'out = out.replace(' not in html_text
     assert 'rest = rest.replace(' not in html_text

@@ -2,7 +2,7 @@
 Zero-dependency (`depless`) single-file static HTML generator for `paal.viz`.
 
 Embeds `FunctionView` snapshots and optional `JitTrace` timeline events as inline JSON rendered by self-contained
-HTML, CSS, and vanilla JavaScript (loaded from `viz.html`, `viz.css`, and `viz.js`) — zero external URLs, CDNs, fonts,
+HTML, CSS, and vanilla JavaScript (loaded from `viz.html`, `viz.css`, and `viz.mjs`) - zero external URLs, CDNs, fonts,
 or runtime libraries.
 """
 import functools
@@ -55,7 +55,7 @@ def render_html(
         title=_html.escape(title),
         css=_read_asset('viz.css'),
         data=_safe_json_for_script(payload),
-        js=_read_asset('viz.js'),
+        js=_read_asset('viz.mjs'),
     )
 
 
