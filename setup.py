@@ -1,8 +1,13 @@
 import os.path
+import concurrent.futures as cf
 import sys
 import sysconfig
 
 import setuptools as st
+import setuptools.command.build_ext
+
+
+_BUILD_JOBS_ENV_VAR = 'PAAL_BUILD_JOBS'
 
 
 ##
@@ -25,7 +30,46 @@ def _is_tsan_python() -> bool:
 _TSAN = _is_tsan_python()
 
 
+##
+
+
+class ParallelBuildExt(st.command.build_ext.build_ext):
+    def build_extensions(self):  # noqa
+        parallel = self.parallel
+        jobs = parallel or int(os.environ.get(_BUILD_JOBS_ENV_VAR, '0'))
+        if jobs is True or not jobs:
+            jobs = os.cpu_count() or 1
+
+        original_compile = self.compiler.compile
+
+        def parallel_compile(sources, *args, **kwargs):
+            def compile_one(source):
+                return original_compile([source], *args, **kwargs)
+
+            with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
+                return [
+                    obj
+                    for objects in pool.map(compile_one, sources)
+                    for obj in objects
+                ]
+
+        self.parallel = None  # noqa
+        self.compiler.compile = parallel_compile
+        try:
+            super().build_extensions()
+        finally:
+            self.compiler.compile = original_compile
+            self.parallel = parallel  # noqa
+
+
+##
+
+
 st.setup(
+
+    cmdclass={  # noqa
+        'build_ext': ParallelBuildExt,
+    },
 
     ext_modules=[
         st.Extension(
