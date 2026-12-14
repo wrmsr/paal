@@ -5,7 +5,7 @@ SHELL:=/bin/bash
 
 PYTHON_VERSION:=3.15.3
 
-BOOTSTRAP_PYTHON:=~/.pyenv/versions/${PYTHON_VERSION}t/bin/python
+BOOTSTRAP_PYTHON?=~/.pyenv/versions/${PYTHON_VERSION}t/bin/python
 
 PYTHON:=.venv/bin/python
 
@@ -50,7 +50,8 @@ venv:
 
 .PHONY: dep-refresh
 dep-refresh: venv
-	${PYTHON} -mpip install -r requirements-dev.txt
+	${PYTHON} -m pip install uv && \
+	${PYTHON} -m uv pip install -r requirements-dev.txt
 
 .PHONY: dep-updates
 dep-updates: venv
@@ -58,7 +59,7 @@ dep-updates: venv
 
 .PHONY: dep-freeze
 dep-freeze: venv
-	${PYTHON} -mpip freeze > requirements-frz.txt
+	${PYTHON} -m pip freeze > requirements-frz.txt
 
 
 ### Build
@@ -178,17 +179,33 @@ test-par: venv
 
 
 CI_TESTS:=\
-    paal/tests/test_pin.py \
-    paal/tests/test_clean.py::test_import_paal_spawns_no_background_threads \
     paal/hir/tests/test_escape.py::test_escape_analysis_build_tuple \
-    paal/hir/tests/test_refcounts.py::test_borrowed_dup_cold_deopt_materializes_owned_ref \
     paal/hir/tests/test_lifetime.py::test_hir_mid_pass_abort_releases_all_blocks_with_gc_disabled \
+    paal/hir/tests/test_refcounts.py::test_borrowed_dup_cold_deopt_materializes_owned_ref \
+    paal/llpy/tests/test_llpy.py::test_emit_inline_compiles_for_the_types_the_site_says \
     paal/qbe/tests/test_lifetime.py::test_driver_releases_blocks_with_gc_disabled \
-    paal/llpy/tests/test_llpy.py::test_emit_inline_compiles_for_the_types_the_site_says
+    paal/tests/test_clean.py::test_import_paal_spawns_no_background_threads \
+    paal/tests/test_pin.py \
+
+.PHONY: ci-build
+ci-build:
+	docker build -f docker/ci/Dockerfile .
 
 .PHONY: ci
-ci: build
-	${PYTHON} -m pytest -q -n 2 ${CI_TESTS}
+ci: ci-build
+	docker run -it --rm $$(docker build -q -f docker/ci/Dockerfile .) bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
+
+.PHONY: _ci
+_ci: build
+	if [ ! -z "${PYTEST_JUNIT_XML_PATH}" ] && [ -f "${PYTEST_JUNIT_XML_PATH}" ] ; then \
+		rm "${PYTEST_JUNIT_XML_PATH}" ; \
+	fi ; \
+\
+	${PYTHON} -m pytest \
+		-q \
+		-n 2 \
+		--junitxml="${PYTEST_JUNIT_XML_PATH}" \
+		${CI_TESTS}
 
 
 ### Package
