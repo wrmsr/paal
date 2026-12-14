@@ -99,7 +99,9 @@ from .structs import (  # noqa
 
     class_struct_options,
     field_struct_options,
+)
 
+from .unboxed import (  # noqa
     UnboxedType,
     UNBOXED_TYPES,
 )

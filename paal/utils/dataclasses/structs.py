@@ -4,9 +4,7 @@ Options involving memory layout / allocation, *possibly* later intended for use 
 
 Because this may evolve to be used outside this codebase it's stored on class and fields as an untyped dict.
 """
-import builtins
 import dataclasses as dc
-import sys
 import types
 import typing as ta
 
@@ -16,9 +14,13 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 
 from .. import check
 from .fields_ import field_modifier
-from .slots import _pre_add_slots
-from .slots import _post_add_slots
 from .slots import _get_inherited_slots
+from .slots import _post_add_slots
+from .slots import _pre_add_slots
+from .unboxed import UNBOXED_TYPES
+from .unboxed import UnboxedType
+from .unboxed import _UNBOXED_MEMBER_ALIGNS
+from .unboxed import _infer_auto_unboxed
 
 
 T = ta.TypeVar('T')
@@ -125,76 +127,6 @@ def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
 ##
 
 
-UnboxedType: ta.TypeAlias = ta.Literal[
-    'bool',
-    'i8',
-    'u8',
-    'i16',
-    'u16',
-    'i32',
-    'u32',
-    'i64',
-    'u64',
-    'f32',
-    'f64',
-]
-
-UNBOXED_TYPES: frozenset[str] = frozenset({
-    'bool',
-    'i8',
-    'u8',
-    'i16',
-    'u16',
-    'i32',
-    'u32',
-    'i64',
-    'u64',
-    'f32',
-    'f64',
-})
-
-_MEMBER_ALIGNS: ta.Mapping[str, int] = {
-    'bool': 1,
-    'i8': 1,
-    'u8': 1,
-    'i16': 2,
-    'u16': 2,
-    'i32': 4,
-    'u32': 4,
-    'i64': 8,
-    'u64': 8,
-    'f32': 4,
-    'f64': 8,
-    'obj': 8,
-}
-
-_AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
-    'bool': 'bool',
-    'int': 'i64',
-    'float': 'f64',
-}
-
-
-def _infer_auto_unboxed(cls: type, f: dc.Field) -> str:
-    ann = f.type
-    if ann is bool:
-        return 'bool'
-    if ann is int:
-        return 'i64'
-    if ann is float:
-        return 'f64'
-    if isinstance(ann, str):
-        s = ann.strip()
-        if (inferred := _AUTO_UNBOXED_BY_NAME.get(s)) is not None:
-            mod = sys.modules.get(cls.__module__)
-            if mod is None or s not in mod.__dict__ or mod.__dict__[s] is getattr(builtins, s):
-                return inferred
-    return 'obj'
-
-
-##
-
-
 @dc.dataclass(frozen=True, kw_only=True)
 class _StructPlan:
     own_names: ta.Sequence[str]
@@ -239,7 +171,7 @@ def _plan_struct(
     # layout 100% deterministic across processes for Vault reload.
     packed_specs = tuple(sorted(
         own_specs,
-        key=lambda kv: _MEMBER_ALIGNS[kv[1]],
+        key=lambda kv: _UNBOXED_MEMBER_ALIGNS[kv[1]],
         reverse=True,
     ))
 
