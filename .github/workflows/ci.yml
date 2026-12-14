@@ -25,9 +25,14 @@ jobs:
 
       - name: 'Run CI'
         run: >
-          echo "$PATH" \
-          which make \
-          
+          printf 'PATH=%s\n' "$PATH"
+          command -v make || true
+          /usr/bin/make --version || true
+          /bin/cat /etc/os-release
+          if [ -f /.dockerenv ]; then
+              printf '%s\n' 'Docker container detected'
+          fi
+
           PYTEST_JUNIT_XML_PATH=/github/workspace/test-results.xml \
           make ci
 
