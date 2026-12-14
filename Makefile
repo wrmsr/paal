@@ -187,13 +187,19 @@ CI_TESTS:=\
     paal/tests/test_clean.py::test_import_paal_spawns_no_background_threads \
     paal/tests/test_pin.py \
 
+CI_IMAGE:=$$(docker build -q -f docker/ci/Dockerfile .)
+
 .PHONY: ci-build
 ci-build:
 	docker build -f docker/ci/Dockerfile .
 
+.PHONY: ci-bash
+ci-bash: ci-build
+	docker run -it ${CI_IMAGE} bash
+
 .PHONY: ci
 ci: ci-build
-	docker run -it --rm $$(docker build -q -f docker/ci/Dockerfile .) bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
+	docker run -it --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
 
 .PHONY: _ci
 _ci: build

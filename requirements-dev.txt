@@ -15,6 +15,7 @@ flake8==7.5.0
 ruff==0.17.6
 
 mypy==2.4.1
+librt==0.17.0
 
 pytest==9.0.3
 pytest-timeout==2.4.0
@@ -28,9 +29,3 @@ pytest-xdist==3.8.0
 omcore==0.0.78
 omdev==0.0.78
 omxtra==0.0.78
-
-
-##
-
-
-librt==0.17.0
