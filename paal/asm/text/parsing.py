@@ -11,6 +11,7 @@ import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
+from ..amd64.assembler import _nop_fill  # noqa: PLC2701
 from ..arches import Arch
 from ..buffers import CodeBuffer
 from ..dialects import AsmDialect
@@ -103,21 +104,32 @@ class TextAssembler:
 
     # passes
 
-    def _collect_labels(self, lines: ta.Sequence[ta.Any]) -> None:
+    def _collect_labels(self, lines: ta.Sequence[ta.Any]) -> list[tuple[str, str, int, str]]:
         cur: SectionKind | None = None
+        parsed: list[tuple[str, str, int, str]] = []
+        append = parsed.append
+        label_section = self._label_section
         for line in lines:
-            head, rest = split_head(line.text)
+            text = line.text
+            parts = text.split(None, 1)
+            if len(parts) == 2:
+                head, rest = parts[0], parts[1]
+            elif parts:
+                head, rest = parts[0], ''
+            else:
+                head, rest = '', ''
+            append((head, rest, line.lineno, text))
             if head.endswith(':'):
                 name = unquote_name(head[:-1])
                 if cur is not None:
-                    self._label_section.setdefault(name, cur)
-                continue
-            if head.startswith('.'):
+                    label_section.setdefault(name, cur)
+            elif head.startswith('.'):
                 k = self._directive_section(head, rest)
                 if k is not False:
                     cur = k
         # reset for the real pass
         self._cur = None
+        return parsed
 
     def _directive_section(self, head: str, rest: str) -> ta.Any:
         if head in ('.text', '.data', '.bss'):
@@ -129,42 +141,41 @@ class TextAssembler:
     def assemble(self, src: str) -> Module:
         # '#' is the immediate prefix on arm64, where line comments are '//' instead
         lines = lex(src, line_comment='//' if self._arch is Arch.ARM64 else '#')
-        self._collect_labels(lines)
+        parsed = self._collect_labels(lines)
 
-        for line in lines:
+        backend = self._backend
+        is_amd64 = self._arch is Arch.AMD64
+        same_sec = self._same_section_label
+        for head, rest, lineno, text in parsed:
             try:
-                self._handle(line)
+                if head.endswith(':'):
+                    self._bind_label(unquote_name(head[:-1]))
+                elif head.startswith('.'):
+                    self._directive(head, rest)
+                else:
+                    if self._ignoring or self._cur is None:
+                        raise AsmParseError(f'instruction outside a known section: {text!r}')
+                    if is_amd64 and head == 'lock':
+                        head2, rest = split_head(rest)
+                        head = 'lock ' + head2
+                    operands = backend.parse_operands(rest)
+                    backend.emit(self._cur.buffer, head, operands, same_sec)
             except (AsmParseError, UnsupportedFeatureError):
                 raise
             except Exception as e:
-                raise AsmParseError(f'line {line.lineno}: {line.text!r}: {e}') from e
+                raise AsmParseError(f'line {lineno}: {text!r}: {e}') from e
 
         self._finish()
         return self._module
-
-    def _handle(self, line: ta.Any) -> None:
-        head, rest = split_head(line.text)
-        if head.endswith(':'):
-            self._bind_label(unquote_name(head[:-1]))
-            return
-        if head.startswith('.'):
-            self._directive(head, rest)
-            return
-        # an instruction
-        if self._ignoring or self._cur is None:
-            raise AsmParseError(f'instruction outside a known section: {line.text!r}')
-        if self._arch is Arch.AMD64 and head == 'lock':
-            head2, rest = split_head(rest)
-            head = 'lock ' + head2
-        operands = self._backend.parse_operands(rest)
-        self._backend.emit(self._cur.buffer, head, operands, self._same_section_label)
 
     def _same_section_label(self, name: str) -> Label | None:
         # a branch to a same-section *local* label resolves directly; a global symbol (even if defined in this
         # section) relocates, since it could be interposed at link time - matching gas/llvm.
         # On Mach-O, the subsections-via-symbols model keeps each non-atom-internal symbol (anything not L-prefixed,
         # i.e. functions) as its own relocatable atom, so only the L-prefixed atom-internal labels resolve directly.
-        st = check.not_none(self._cur)
+        st = self._cur
+        if st is None:
+            raise RuntimeError('no active section')
         if name in self._globals or self._label_section.get(name) is not st.kind:
             return None
         # amd64 Mach-O keeps each function as its own subsection atom, so a call to a non-atom-internal symbol
@@ -266,7 +277,6 @@ class TextAssembler:
     def _align_filler(self) -> ta.Callable[[int], bytes]:
         if self._cur is not None and self._cur.kind is SectionKind.TEXT:
             if self._arch is Arch.AMD64:
-                from ..amd64.assembler import _nop_fill  # noqa: PLC0415, PLC2701
                 return _nop_fill
             if self._arch is Arch.ARM64:
                 return _arm64_nop_fill

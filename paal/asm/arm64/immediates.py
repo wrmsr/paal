@@ -24,42 +24,51 @@ def _rotate_right(v: int, n: int, width: int) -> int:
 def encode_logical_immediate(value: int, *, width: int) -> int | None:
     """Returns the 13-bit N:immr:imms field encoding `value` at the given register width, or None if unencodable."""
 
-    check.arg(width in (32, 64))
-    if not 0 <= value < (1 << width):
-        return None
-
-    if value == 0 or value == (1 << width) - 1:
-        return None  # all-zeros / all-ones are not encodable
-
-    v = value
-    if width == 32:
-        v |= v << 32
+    if width == 64:
+        if value <= 0 or value >= 0xffff_ffff_ffff_ffff:
+            return None
+        v = value
+    elif width == 32:
+        if value <= 0 or value >= 0xffff_ffff:
+            return None
+        v = value | (value << 32)
+    else:
+        raise ValueError(f'invalid logical immediate width: {width}')
 
     # find the smallest repeating element size
     esize = 64
-    while esize > 2:
-        half = esize // 2
-        m = (1 << half) - 1
-        if (v & m) != ((v >> half) & m):
-            break
-        esize = half
-        v &= m
+    if (v & 0xffff_ffff) == (v >> 32):
+        esize = 32
+        v &= 0xffff_ffff
+        if (v & 0xffff) == (v >> 16):
+            esize = 16
+            v &= 0xffff
+            if (v & 0xff) == (v >> 8):
+                esize = 8
+                v &= 0xff
+                if (v & 0xf) == (v >> 4):
+                    esize = 4
+                    v &= 0xf
+                    if (v & 0x3) == (v >> 2):
+                        esize = 2
+                        v &= 0x3
 
-    element = v & ((1 << esize) - 1)
-    ones = element.bit_count()
-    if not 0 < ones < esize:
+    ones = v.bit_count()
+    tz = (v & -v).bit_length() - 1
+    if (v >> tz) == (1 << ones) - 1:
+        immr = (-tz) & (esize - 1)
+    elif v & 1:
+        inv = (~v) & ((1 << esize) - 1)
+        tz0 = (inv & -inv).bit_length() - 1
+        if (inv >> tz0) != (1 << (esize - ones)) - 1:
+            return None
+        immr = ones - tz0
+    else:
         return None
 
-    run = (1 << ones) - 1
-    for immr in range(esize):
-        if _rotate_right(run, immr, esize) == element:
-            if esize == 64:
-                n, imms = 1, ones - 1
-            else:
-                n, imms = 0, ((0x3f ^ (2 * esize - 1)) | (ones - 1)) & 0x3f
-            return (n << 12) | (immr << 6) | imms
-
-    return None
+    if esize == 64:
+        return (1 << 12) | (immr << 6) | (ones - 1)
+    return (immr << 6) | (((0x3f ^ ((esize << 1) - 1)) | (ones - 1)) & 0x3f)
 
 
 def decode_logical_immediate(field: int, *, width: int) -> int:
@@ -109,14 +118,31 @@ class WideMovMatch:
 def movz_chunk(value: int, *, width: int) -> tuple[int, int] | None:
     """`match_movz`, as the bare (imm16, shift) of the match: what an encoder wants of it."""
 
-    check.arg(width in (32, 64))
-    if not 0 <= value < (1 << width):
+    if width == 64:
+        if value < 0 or value >= 0x1_0000_0000_0000_0000:
+            return None
+        if value <= 0xffff:
+            return value, 0
+        if (value & 0xffff) == 0:
+            if value <= 0xffff_ffff:
+                return value >> 16, 16
+            if (value & 0xffff_ffff) == 0:
+                if value <= 0xffff_ffff_ffff:
+                    return value >> 32, 32
+                if (value & 0xffff_ffff_ffff) == 0:
+                    return value >> 48, 48
         return None
 
-    for shift in range(0, width, 16):
-        if value == (value & (0xffff << shift)):
-            return (value >> shift) & 0xffff, shift
-    return None
+    if width == 32:
+        if value < 0 or value >= 0x1_0000_0000:
+            return None
+        if value <= 0xffff:
+            return value, 0
+        if (value & 0xffff) == 0:
+            return value >> 16, 16
+        return None
+
+    raise ValueError(f'invalid movz width: {width}')
 
 
 def match_movz(value: int, *, width: int) -> WideMovMatch | None:

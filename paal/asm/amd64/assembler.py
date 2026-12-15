@@ -4,10 +4,10 @@ participate in rel8/rel32 relaxation (the buffer's grow-only fixpoint), matching
 Symbolic and register/memory operands flow straight through the encoder. Register constants are reachable as attributes
 (``asm.RAX``) via the Amd64Registers mixin.
 """
+import struct
 import typing as ta
 
 from ..assembling import AssemblerBase
-from ..bits import sign_extend
 from ..buffers import LabelResolver
 from ..buffers import RelaxableItem
 from ..labels import Label
@@ -22,34 +22,48 @@ from .specs import CONDITION_CODES
 ##
 
 
+_PACK_B_I32 = struct.Struct('<Bi').pack
+_PACK_BB_I32 = struct.Struct('<BBi').pack
+
+
 # jmp and the conditional jumps (primary spellings and their aliases) may target a fragment-local label and relax
-def _build_jcc_maps() -> tuple[dict[str, int], dict[str, tuple[int, int]]]:
+def _build_jcc_maps() -> tuple[dict[str, int], dict[str, int]]:
     rel8: dict[str, int] = {}
-    rel32: dict[str, tuple[int, int]] = {}
+    rel32_b1: dict[str, int] = {}
     for tttn, primary, aliases in CONDITION_CODES:
         for suffix in (primary, *aliases):
             rel8[f'j{suffix}'] = 0x70 + tttn
-            rel32[f'j{suffix}'] = (0x0f, 0x80 + tttn)
-    return rel8, rel32
+            rel32_b1[f'j{suffix}'] = 0x80 + tttn
+    return rel8, rel32_b1
 
 
-_JCC_REL8, _JCC_REL32 = _build_jcc_maps()
+_JCC_REL8, _JCC_REL32_B1 = _build_jcc_maps()
 
 
+@ta.final
 class _BranchRelax(RelaxableItem):
     """A jmp/jcc to a fragment-local label: starts rel8, grows to rel32 if the target is out of reach."""
 
-    def __init__(self, mnemonic: str, target: Label) -> None:
-        super().__init__()
+    __slots__ = ('_target', '_is_jmp', '_short_op', '_long_op', '_long', '_size')
 
-        self._mnemonic = mnemonic
+    def __init__(self, mnemonic: str, target: Label) -> None:
         self._target = target
-        self._is_jmp = mnemonic == 'jmp'
+        is_jmp = mnemonic == 'jmp'
+        self._is_jmp = is_jmp
+        if is_jmp:
+            self._short_op = 0xeb
+            self._long_op = 0xe9
+        else:
+            self._short_op = _JCC_REL8[mnemonic]
+            self._long_op = _JCC_REL32_B1[mnemonic]
         self._long = False
         self._size = 2  # the rel8 form's; the rel32 form's is 5 (jmp: e9 cd) or 6 (jcc: 0f 8x cd)
 
     def size(self) -> int:
         return self._size
+
+    def is_fixed(self) -> bool:
+        return self._long
 
     def relax(self, offset: int, resolve: LabelResolver) -> bool:
         if self._long:
@@ -64,21 +78,18 @@ class _BranchRelax(RelaxableItem):
         delta = resolve(self._target) - (offset + self._size)
         if self._long:
             if self._is_jmp:
-                return bytes([0xe9]) + sign_extend(delta, 32).to_bytes(4, 'little', signed=True)
-            op = _JCC_REL32[self._mnemonic]
-            return bytes(op) + sign_extend(delta, 32).to_bytes(4, 'little', signed=True)
-        if self._is_jmp:
-            return bytes([0xeb, delta & 0xff])
-        return bytes([_JCC_REL8[self._mnemonic], delta & 0xff])
+                return _PACK_B_I32(0xe9, delta)
+            return _PACK_BB_I32(0x0f, self._long_op, delta)
+        return bytes((self._short_op, delta & 0xff))
 
 
 class Amd64Assembler(AssemblerBase, Amd64Registers):
     def emit(self, mnemonic: str, *operands: Amd64Operand, lock: bool = False) -> None:
-        if (mnemonic == 'jmp' or mnemonic in _JCC_REL8) and len(operands) == 1 and isinstance(operands[0], Label):
+        if len(operands) == 1 and isinstance(operands[0], Label) and (mnemonic == 'jmp' or mnemonic in _JCC_REL8):
             self.buffer.put_relaxable(_BranchRelax(mnemonic, operands[0]))
             return
         for idx, op in enumerate(operands):
-            if isinstance(op, Amd64Memory) and op.is_rip_relative and isinstance(op.disp, Label):
+            if type(op) is Amd64Memory and op.base is RIP and isinstance(op.disp, Label):
                 self._emit_rip_label(mnemonic, operands, idx, op.disp, lock=lock)
                 return
         self.put_bytes(*encode_amd64(mnemonic, operands, lock=lock))

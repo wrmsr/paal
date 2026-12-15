@@ -25,6 +25,10 @@ def _build_register_map() -> ta.Mapping[str, Amd64Register]:
 
 
 _REGISTERS: ta.Mapping[str, Amd64Register] = _build_register_map()
+_REGISTERS_PCT: ta.Mapping[str, Amd64Register] = {
+    **{f'%{k}': v for k, v in _REGISTERS.items()},
+    '%rip': RIP,
+}
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -37,7 +41,7 @@ class Indirect:
 
 def unquote_name(name: str) -> str:
     # gas treats "..." as a symbol name whose quotes are syntax (qbe quotes its float-constant labels)
-    if len(name) >= 2 and name.startswith('"') and name.endswith('"'):
+    if len(name) >= 2 and name[0] == '"' and name[-1] == '"':
         return name[1:-1]
     return name
 
@@ -62,10 +66,11 @@ def _parse_symbol(tok: str) -> SymbolRef:
                 name, suffix = name[:idx], name[idx:]
                 break
 
-    if suffix.startswith('@'):
-        modifier, suffix = _modifier(suffix[1:])
     if suffix:
-        addend = int(suffix, 0)
+        if suffix[0] == '@':
+            modifier, suffix = _modifier(suffix[1:])
+        if suffix:
+            addend = int(suffix, 0)
 
     return SymbolRef(name, addend, modifier)
 
@@ -87,25 +92,43 @@ def _parse_int(tok: str) -> int:
 
 
 def _parse_disp(tok: str) -> int | SymbolRef:
-    tok = tok.strip()
     if not tok:
         return 0
     if (v := eval_int_expression(tok)) is not None:  # (an int, or an expression of them: qbe's `4+-8(%rbp)`)
         return v
-    return _parse_symbol(tok)
+    return _parse_symbol(tok.strip())
 
 
 def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
+    # Fast path for the common `disp(%base)` form (no comma in inner).
+    if ',' not in inner:
+        s = inner.strip()
+        if not s:
+            base: Amd64Register | None = None
+        elif (reg := _REGISTERS_PCT.get(s)) is not None:
+            base = reg
+        else:
+            base = _reg(s)
+        disp = _parse_disp(disp_str)
+        if base is RIP:
+            return Amd64Memory(RIP, None, 1, disp)
+        return Amd64Memory(base, None, 1, disp)
+
     # inner is the comma-separated base,index,scale (any may be empty)
-    parts = [p.strip() for p in inner.split(',')]
+    parts = inner.split(',')
     base = index = None
     scale = 1
-    if parts and parts[0]:
-        base = _reg(parts[0])
-    if len(parts) >= 2 and parts[1]:
-        index = _reg(parts[1])
-    if len(parts) >= 3 and parts[2]:
-        scale = _parse_int(parts[2])
+    p0 = parts[0].strip()
+    if p0:
+        base = _reg(p0)
+    if len(parts) >= 2:
+        p1 = parts[1].strip()
+        if p1:
+            index = _reg(p1)
+    if len(parts) >= 3:
+        p2 = parts[2].strip()
+        if p2:
+            scale = _parse_int(p2)
     disp = _parse_disp(disp_str)
     if base is RIP:
         return Amd64Memory(RIP, None, 1, disp)
@@ -113,60 +136,77 @@ def _parse_memory(disp_str: str, inner: str) -> Amd64Memory:
 
 
 def _reg(tok: str) -> Amd64Register:
+    if (reg := _REGISTERS_PCT.get(tok)) is not None:
+        return reg
     if not tok.startswith('%'):
         raise AsmParseError(f'expected register, got {tok!r}')
-    name = tok[1:]
-    if name == 'rip':
-        return RIP
-    try:
-        return _REGISTERS[name]
-    except KeyError:
-        raise AsmParseError(f'unknown register: %{name}') from None
+    raise AsmParseError(f'unknown register: {tok}')
 
 
 def parse_amd64_operand(tok: str) -> ta.Any:
+    # Fast path: pre-stripped standard register like `%rax`, `%rdi`, `%xmm0` (most common operand).
+    if (reg := _REGISTERS_PCT.get(tok)) is not None:
+        return reg
+
     tok = tok.strip()
     if not tok:
         raise AsmParseError('empty operand')
 
-    if tok.startswith('*'):
-        return Indirect(parse_amd64_operand(tok[1:]))
+    c0 = tok[0]
+    if c0 == '%':
+        if (reg := _REGISTERS_PCT.get(tok)) is not None:
+            return reg
+        if ':' in tok and tok.split(':', 1)[0] in ('%fs', '%gs'):
+            raise UnsupportedFeatureError('segment-override (TLS) operands are not supported')
+        raise AsmParseError(f'unknown register: {tok}')
 
-    if ':' in tok and tok.split(':', 1)[0] in ('%fs', '%gs'):
-        raise UnsupportedFeatureError('segment-override (TLS) operands are not supported')
-
-    if tok.startswith('$'):
+    if c0 == '$':
         body = tok[1:]
         if (v := eval_int_expression(body)) is not None:  # (an int, or an expression of them: qbe's `$N>>32`)
             return v
         return _parse_symbol(body)
 
-    if tok.startswith('%'):
-        return _reg(tok)
+    if c0 == '*':
+        return Indirect(parse_amd64_operand(tok[1:]))
+
+    if ':' in tok and tok.split(':', 1)[0] in ('%fs', '%gs'):
+        raise UnsupportedFeatureError('segment-override (TLS) operands are not supported')
 
     if '(' in tok:
-        disp_str, rest = tok.split('(', 1)
-        if not rest.endswith(')'):
+        lp = tok.find('(')
+        if tok[-1] != ')':
             raise AsmParseError(f'malformed memory operand: {tok!r}')
-        return _parse_memory(disp_str, rest[:-1])
+        return _parse_memory(tok[:lp], tok[lp + 1:-1])
 
     # a bare integer with no parens is an absolute-address memory operand
-    try:
-        return Amd64Memory(None, None, 1, int(tok, 0))
-    except ValueError:
-        pass
+    if '0' <= c0 <= '9' or c0 in '-+':
+        try:
+            return Amd64Memory(None, None, 1, int(tok, 0))
+        except ValueError:
+            pass
 
     # a bare symbol (branch target / data symbol)
     return _parse_symbol(tok)
 
 
 def parse_amd64_operands(operand_text: str) -> list:
-    if not operand_text.strip():
+    if not operand_text:
         return []
+    if ',' not in operand_text:
+        s = operand_text.strip()
+        if not s:
+            return []
+        return [parse_amd64_operand(s)]
     return [parse_amd64_operand(t) for t in _split_operands(operand_text)]
 
 
 def _split_operands(text: str) -> list[str]:
+    lp = text.find('(')
+    if lp < 0:
+        return [o for p in text.split(',') if (o := p.strip())]
+    rp = text.find(')', lp + 1)
+    if rp > lp and '(' not in text[lp + 1:] and ',' not in text[lp + 1:rp]:
+        return [o for p in text.split(',') if (o := p.strip())]
     out: list[str] = []
     depth = 0
     start = 0
@@ -176,7 +216,11 @@ def _split_operands(text: str) -> list[str]:
         elif c == ')':
             depth -= 1
         elif c == ',' and depth == 0:
-            out.append(text[start:i])
+            s = text[start:i].strip()
+            if s:
+                out.append(s)
             start = i + 1
-    out.append(text[start:])
-    return [o.strip() for o in out if o.strip()]
+    s = text[start:].strip()
+    if s:
+        out.append(s)
+    return out

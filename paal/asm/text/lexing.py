@@ -19,28 +19,39 @@ class Line:
 
 
 def _strip_block_comments(src: str) -> str:
+    idx = src.find('/*')
+    if idx < 0:
+        return src
     out: list[str] = []
-    i = 0
-    n = len(src)
-    while i < n:
-        if src[i] == '/' and i + 1 < n and src[i + 1] == '*':
-            end = src.find('*/', i + 2)
-            if end < 0:
-                # unterminated - drop the rest but keep newlines for line counting
-                out.append('\n' * src.count('\n', i))
-                break
-            # preserve newlines inside the comment so line numbers stay accurate
-            out.append('\n' * src.count('\n', i, end))
-            i = end + 2
-        else:
-            out.append(src[i])
-            i += 1
+    pos = 0
+    while idx >= 0:
+        if idx > pos:
+            out.append(src[pos:idx])
+        end = src.find('*/', idx + 2)
+        if end < 0:
+            # unterminated - drop the rest but keep newlines for line counting
+            nl = src.count('\n', idx)
+            if nl:
+                out.append('\n' * nl)
+            return ''.join(out)
+        # preserve newlines inside the comment so line numbers stay accurate
+        nl = src.count('\n', idx, end)
+        if nl:
+            out.append('\n' * nl)
+        pos = end + 2
+        idx = src.find('/*', pos)
+    if pos < len(src):
+        out.append(src[pos:])
     return ''.join(out)
 
 
 def _strip_line_comment(line: str, comment: str) -> str:
     # the line-comment marker starts a comment except inside a string literal. The marker is arch-dependent: '#'
     # on amd64 (where it cannot collide with an operand) but '//' on arm64 (where '#' is the immediate prefix).
+    if comment not in line:
+        return line
+    if '"' not in line:
+        return line[:line.find(comment)]
     in_str = False
     n = len(comment)
     for i, c in enumerate(line):
@@ -54,19 +65,28 @@ def _strip_line_comment(line: str, comment: str) -> str:
 def lex(src: str, *, line_comment: str = '#') -> list[Line]:
     src = _strip_block_comments(src)
     out: list[Line] = []
+    append = out.append
     for lineno, raw in enumerate(src.splitlines(), start=1):
-        stripped = _strip_line_comment(raw, line_comment).strip()
+        if line_comment in raw:
+            raw = _strip_line_comment(raw, line_comment)
+        stripped = raw.strip()
         if not stripped:
             continue
-        for stmt in _split_statements(stripped):
-            s = stmt.strip()
-            if s:
-                out.append(Line(s, lineno))
+        if ';' not in stripped:
+            append(Line(stripped, lineno))
+        else:
+            for stmt in _split_statements(stripped):
+                s = stmt.strip()
+                if s:
+                    append(Line(s, lineno))
     return out
 
 
 def _split_statements(line: str) -> ta.Iterator[str]:
     # split on ';' outside of string literals
+    if ';' not in line:
+        yield line
+        return
     in_str = False
     start = 0
     for i, c in enumerate(line):
@@ -81,8 +101,11 @@ def _split_statements(line: str) -> ta.Iterator[str]:
 def split_head(text: str) -> tuple[str, str]:
     """Splits a statement into its leading word and the rest (operands). A trailing-colon label keeps its colon."""
 
-    i = 0
-    n = len(text)
-    while i < n and not text[i].isspace():
-        i += 1
-    return text[:i], text[i:].strip()
+    if not text:
+        return '', ''
+    if text[0].isspace():
+        return '', text.strip()
+    parts = text.split(None, 1)
+    if len(parts) == 1:
+        return parts[0], ''
+    return parts[0], parts[1].strip()

@@ -104,8 +104,31 @@ class _Evaluator:
 def eval_int_expression(text: str) -> int | None:
     """The value of an integer expression, or None when the text is not one (it names a symbol, or is malformed)."""
 
+    s = text.strip()
+    if not s:
+        return None
+    c0 = s[0]
+    if '0' <= c0 <= '9':
+        if s == '0':
+            return 0
+        if c0 != '0' and s.isascii() and s.isdigit():
+            return int(s)
+        if len(s) > 2 and c0 == '0' and s[1] in 'xXoObB':
+            try:
+                return int(s, 0)
+            except ValueError:
+                pass
+    elif c0 == '-':
+        if len(s) > 1 and (s[1] != '0' or len(s) == 2) and s[1:].isascii() and s[1:].isdigit():
+            return -int(s[1:])
+    elif c0 == '+':
+        if len(s) > 1 and (s[1] != '0' or len(s) == 2) and s[1:].isascii() and s[1:].isdigit():
+            return int(s[1:])
+    elif c0 not in '(~':
+        return None
+
     try:
-        toks = _tokens(text)
+        toks = _tokens(s)
         if not toks:
             return None
         return _Evaluator(toks).evaluate()

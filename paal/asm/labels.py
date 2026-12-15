@@ -8,6 +8,8 @@ an offset is the owning CodeBuffer's business, and resolved offsets live in the 
 
 
 class Label:
+    __slots__ = ('_name',)
+
     def __init__(self, name: str | None = None) -> None:
         super().__init__()
 

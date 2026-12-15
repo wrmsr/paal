@@ -8,22 +8,49 @@ each relocation. Anything it cannot resolve (an undefined symbol with no provide
 kind) raises.
 """
 import abc
+import struct
 import typing as ta
 
-from ..utils import check
 from ..utils import dataclasses as dc
 from ..utils.abstract import Abstract
+from .amd64.relocationkinds import Amd64RelocationKind
+from .arm64.fields import Arm64RelocationKind
 from .bits import align_up
-from .bits import fits_sint
 from .errors import RelocationError
 from .fragments import Fragment
 from .modules import Module
 from .relocations import Relocation
+from .relocations import RelocationKind
 from .sections import SectionKind
 from .symbols import SectionSymbolDef
 
 
 ##
+
+
+_PACK_U32_INTO = struct.Struct('<I').pack_into
+_PACK_U64_INTO = struct.Struct('<Q').pack_into
+_UNPACK_U32_FROM = struct.Struct('<I').unpack_from
+
+_AMD_PC32 = Amd64RelocationKind.PC32
+_AMD_PLT32 = Amd64RelocationKind.PLT32
+_AMD_GOTPCREL = Amd64RelocationKind.GOTPCREL
+_AMD_ABS64 = Amd64RelocationKind.ABS64
+_AMD_ABS32 = Amd64RelocationKind.ABS32
+_AMD_ABS32S = Amd64RelocationKind.ABS32S
+
+_ARM_CALL26 = Arm64RelocationKind.CALL26
+_ARM_JUMP26 = Arm64RelocationKind.JUMP26
+_ARM_ADR_PAGE21 = Arm64RelocationKind.ADR_PAGE21
+_ARM_ADD_LO12 = Arm64RelocationKind.ADD_LO12
+_ARM_ABS64 = Arm64RelocationKind.ABS64
+_ARM_LDST_SCALES: ta.Mapping[RelocationKind, int] = {
+    Arm64RelocationKind.LDST8_LO12: 1,
+    Arm64RelocationKind.LDST16_LO12: 2,
+    Arm64RelocationKind.LDST32_LO12: 4,
+    Arm64RelocationKind.LDST64_LO12: 8,
+    Arm64RelocationKind.LDST128_LO12: 16,
+}
 
 
 class Linker(Abstract):
@@ -87,20 +114,24 @@ def link_module(
             symbols[name] = base + section_base[sym.defn.section.kind] + sym.defn.offset
 
     # patch relocations
+    apply = linker.apply
     for kind in _SECTION_ORDER:
         sec = sections.get(kind)
         if sec is None or kind.is_zerofill:
             continue
         sbase = section_base[kind]
+        base_plus_sbase = base + sbase
         for r in sec.relocations:
-            name = check.isinstance(r.target, str)
-            if name not in symbols:
-                raise RelocationError(f'unresolved symbol: {name!r}')
-            linker.apply(
+            target = r.target
+            if not isinstance(target, str):
+                raise TypeError(f'expected str relocation target, got {type(target).__name__}')
+            if (sym_addr := symbols.get(target)) is None:
+                raise RelocationError(f'unresolved symbol: {target!r}')
+            apply(
                 blob,
                 r,
-                symbol_addr=symbols[name],
-                field_addr=base + sbase + r.offset,
+                symbol_addr=sym_addr,
+                field_addr=base_plus_sbase + r.offset,
             )
 
     return LinkedImage(bytes(blob), base, symbols)
@@ -116,66 +147,65 @@ def resolve_fragment(
     """Resolves a single fragment's relocations against `symbols` (every target must already be a named symbol)."""
 
     buf = bytearray(frag.data)
+    apply = linker.apply
+    sym_get = symbols.get
     for r in frag.relocations:
-        name = check.isinstance(r.target, str, 'fragment still has unplaced label relocations')
-        if name not in symbols:
-            raise RelocationError(f'unresolved symbol: {name!r}')
-        linker.apply(buf, r, symbol_addr=symbols[name], field_addr=base + r.offset)
+        target = r.target
+        if not isinstance(target, str):
+            raise TypeError('fragment still has unplaced label relocations')
+        if (sym_addr := sym_get(target)) is None:
+            raise RelocationError(f'unresolved symbol: {target!r}')
+        apply(buf, r, symbol_addr=sym_addr, field_addr=base + r.offset)
     return bytes(buf)
 
 
 ##
 
 
-def _patch_le(buf: bytearray, offset: int, value: int, size: int) -> None:
-    buf[offset:offset + size] = (value & ((1 << (size * 8)) - 1)).to_bytes(size, 'little')
-
-
-def _patch_word(buf: bytearray, offset: int, mask: int, value_bits: int) -> None:
-    word = int.from_bytes(buf[offset:offset + 4], 'little')
-    word = (word & ~mask) | (value_bits & mask)
-    buf[offset:offset + 4] = word.to_bytes(4, 'little')
-
-
 class Amd64Linker(Linker):
     def apply(self, buf: bytearray, reloc: Relocation, *, symbol_addr: int, field_addr: int) -> None:
-        from .amd64.relocationkinds import Amd64RelocationKind as K  # noqa: PLC0415, N817
-
         k = reloc.kind
-        s, a, p = symbol_addr, reloc.addend, field_addr
-        if k in (K.PC32, K.PLT32, K.GOTPCREL):
-            _patch_le(buf, reloc.offset, s + a - p, 4)
-        elif k is K.ABS64:
-            _patch_le(buf, reloc.offset, s + a, 8)
-        elif k in (K.ABS32, K.ABS32S):
-            _patch_le(buf, reloc.offset, s + a, 4)
+        if k is _AMD_PC32 or k is _AMD_PLT32 or k is _AMD_GOTPCREL:
+            _PACK_U32_INTO(buf, reloc.offset, (symbol_addr + reloc.addend - field_addr) & 0xffffffff)
+        elif k is _AMD_ABS64:
+            _PACK_U64_INTO(buf, reloc.offset, (symbol_addr + reloc.addend) & 0xffffffffffffffff)
+        elif k is _AMD_ABS32 or k is _AMD_ABS32S:
+            _PACK_U32_INTO(buf, reloc.offset, (symbol_addr + reloc.addend) & 0xffffffff)
         else:
             raise RelocationError(f'amd64 in-memory linker cannot apply {k}')
 
 
 class Arm64Linker(Linker):
-    def apply(self, buf: bytearray, reloc: Relocation, *, symbol_addr: int, field_addr: int) -> None:  # noqa: C901
-        from .arm64.fields import Arm64RelocationKind as K  # noqa: PLC0415, N817
-
+    def apply(self, buf: bytearray, reloc: Relocation, *, symbol_addr: int, field_addr: int) -> None:
         k = reloc.kind
-        s, a, p = symbol_addr, reloc.addend, field_addr
-        if k in (K.CALL26, K.JUMP26):
-            delta = s + a - p
-            check.arg(delta % 4 == 0 and fits_sint(delta // 4, 26), 'branch target out of range')
-            _patch_word(buf, reloc.offset, 0x03ffffff, (delta // 4) & 0x03ffffff)
-        elif k is K.ADR_PAGE21:
-            imm = ((s + a) >> 12) - (p >> 12)
-            check.arg(fits_sint(imm, 21), 'adrp page offset out of range')
+        off = reloc.offset
+        if k is _ARM_CALL26 or k is _ARM_JUMP26:
+            delta = symbol_addr + reloc.addend - field_addr
+            if (delta & 3) != 0 or not (-0x8000000 <= delta < 0x8000000):
+                raise ValueError('branch target out of range')
+            word = _UNPACK_U32_FROM(buf, off)[0]
+            _PACK_U32_INTO(buf, off, (word & 0xfc000000) | ((delta >> 2) & 0x03ffffff))
+        elif k is _ARM_ADR_PAGE21:
+            imm = ((symbol_addr + reloc.addend) >> 12) - (field_addr >> 12)
+            if not (-0x100000 <= imm < 0x100000):
+                raise ValueError('adrp page offset out of range')
             field = imm & 0x1fffff
-            _patch_word(buf, reloc.offset, (0b11 << 29) | (0x7ffff << 5), ((field & 0b11) << 29) | ((field >> 2) << 5))
-        elif k is K.ADD_LO12:
-            _patch_word(buf, reloc.offset, 0xfff << 10, ((s + a) & 0xfff) << 10)
-        elif k in (K.LDST8_LO12, K.LDST16_LO12, K.LDST32_LO12, K.LDST64_LO12, K.LDST128_LO12):
-            scale = {K.LDST8_LO12: 1, K.LDST16_LO12: 2, K.LDST32_LO12: 4, K.LDST64_LO12: 8, K.LDST128_LO12: 16}[k]
-            off = (s + a) & 0xfff
-            check.arg(off % scale == 0, 'ldst lo12 offset misaligned')
-            _patch_word(buf, reloc.offset, 0xfff << 10, (off // scale) << 10)
-        elif k is K.ABS64:
-            _patch_le(buf, reloc.offset, s + a, 8)
+            word = _UNPACK_U32_FROM(buf, off)[0]
+            _PACK_U32_INTO(
+                buf,
+                off,
+                (word & 0x9f00001f) | ((field & 0b11) << 29) | ((field >> 2) << 5),
+            )
+        elif k is _ARM_ADD_LO12:
+            word = _UNPACK_U32_FROM(buf, off)[0]
+            _PACK_U32_INTO(buf, off, (word & 0xffc003ff) | (((symbol_addr + reloc.addend) & 0xfff) << 10))
+        elif (scale := _ARM_LDST_SCALES.get(k)) is not None:
+            lo12 = (symbol_addr + reloc.addend) & 0xfff
+            if lo12 % scale != 0:
+                raise ValueError('ldst lo12 offset misaligned')
+            word = _UNPACK_U32_FROM(buf, off)[0]
+            _PACK_U32_INTO(buf, off, (word & 0xffc003ff) | ((lo12 // scale) << 10))
+        elif k is _ARM_ABS64:
+            _PACK_U64_INTO(buf, off, (symbol_addr + reloc.addend) & 0xffffffffffffffff)
         else:
             raise RelocationError(f'arm64 in-memory linker cannot apply {k}')

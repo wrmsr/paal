@@ -88,8 +88,10 @@ class Arm64ShiftedImmediate:
     shift: int = 0
 
     def __post_init__(self) -> None:
-        check.arg(self.value >= 0, lambda: f'shifted immediate value must be non-negative: {self.value}')
-        check.arg(self.shift >= 0, lambda: f'shifted immediate shift must be non-negative: {self.shift}')
+        if self.value < 0:
+            raise ValueError(f'shifted immediate value must be non-negative: {self.value}')
+        if self.shift < 0:
+            raise ValueError(f'shifted immediate shift must be non-negative: {self.shift}')
 
 
 @dc.dataclass(frozen=True, slots=True)

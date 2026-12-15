@@ -138,6 +138,21 @@ def _build_register_table() -> dict[tuple[Amd64RegisterClass, int, int], Amd64Re
 _REGISTERS_BY_CLASS_WIDTH_NUMBER: ta.Mapping[tuple[Amd64RegisterClass, int, int], Amd64Register] = \
     _build_register_table()
 
+_REGISTERS_BY_CLASS_WIDTH: ta.Mapping[tuple[Amd64RegisterClass, int], tuple[Amd64Register, ...]] = {
+    (cls, width): tuple(_REGISTERS_BY_CLASS_WIDTH_NUMBER[(cls, width, i)] for i in range(16))
+    for cls, width in (
+        (Amd64RegisterClass.GPR, 8),
+        (Amd64RegisterClass.GPR, 16),
+        (Amd64RegisterClass.GPR, 32),
+        (Amd64RegisterClass.GPR, 64),
+        (Amd64RegisterClass.XMM, 128),
+    )
+}
+
 
 def find_register(cls: Amd64RegisterClass, width: int, number: int) -> Amd64Register:
     return _REGISTERS_BY_CLASS_WIDTH_NUMBER[(cls, width, number)]
+
+
+def find_register_table(cls: Amd64RegisterClass, width: int) -> tuple[Amd64Register, ...]:
+    return _REGISTERS_BY_CLASS_WIDTH[(cls, width)]

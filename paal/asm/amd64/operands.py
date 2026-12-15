@@ -5,7 +5,6 @@ SymbolRef (for `sym(%rip)` and absolute symbolic data references).
 """
 import typing as ta
 
-from ...utils import check
 from ...utils import dataclasses as dc
 from ..labels import Label
 from ..relocations import SymbolRef
@@ -25,8 +24,10 @@ type Amd64Operand = ta.Union[  # Noqa
 ##
 
 
+_GPR = Amd64RegisterClass.GPR
+
 # The rip-relative base pseudo-register: not a real operand register, only an Amd64Memory.base marker.
-RIP: ta.Final = Amd64Register('rip', Amd64RegisterClass.GPR, 64, -1)
+RIP: ta.Final = Amd64Register('rip', _GPR, 64, -1)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -38,17 +39,27 @@ class Amd64Memory:
     disp: int | Label | SymbolRef = 0
 
     def __post_init__(self) -> None:
-        check.arg(self.scale in (1, 2, 4, 8), lambda: f'invalid scale: {self.scale}')
-        if self.index is not None:
-            check.arg(self.index.cls is Amd64RegisterClass.GPR and self.index.width == 64)
-            check.arg(self.index is not RIP)
-            check.arg(self.index.number != 4, 'rsp cannot be a SIB index')
-        if self.base is not None and self.base is not RIP:
-            check.arg(self.base.cls is Amd64RegisterClass.GPR and self.base.width == 64)
-        if self.base is RIP:
-            check.arg(self.index is None, 'rip-relative addressing takes no index')
+        scale = self.scale
+        if scale != 1 and scale not in (2, 4, 8):
+            raise ValueError(f'invalid scale: {scale}')
+        index = self.index
+        base = self.base
+        if index is not None:
+            if index.cls is not _GPR or index.width != 64:
+                raise ValueError('index register must be a 64-bit GPR')
+            if index is RIP:
+                raise ValueError('rip cannot be a SIB index')
+            if index.number == 4:
+                raise ValueError('rsp cannot be a SIB index')
+        if base is RIP:
+            if index is not None:
+                raise ValueError('rip-relative addressing takes no index')
         else:
-            check.arg(not isinstance(self.disp, Label), 'label displacement requires rip-relative addressing')
+            if base is not None and (base.cls is not _GPR or base.width != 64):
+                raise ValueError('base register must be a 64-bit GPR')
+            disp = self.disp
+            if type(disp) is not int and isinstance(disp, Label):
+                raise ValueError('label displacement requires rip-relative addressing')
 
     @property
     def is_rip_relative(self) -> bool:

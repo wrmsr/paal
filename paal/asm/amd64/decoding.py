@@ -1,29 +1,33 @@
 """
 amd64 instruction decoding: the canonical x86 walk - legacy prefixes, rex, opcode (with 0x0f escape) - then a lookup
-into a reverse index built from the same spec table, disambiguated by mandatory prefix, rex.w, operand size and the
-ModRM /digit. The chosen form's roles rebuild the operands. Anything not positively identified raises.
+into pre-compiled 256-entry reverse tables built from the same spec table, disambiguated by a packed prefix/rex.w
+bitmask and ModRM /digit. Specialized per-form decoders rebuild the operands directly without allocating intermediate
+DecodeFields objects. Anything not positively identified raises.
 """
+import struct
 import typing as ta
 
-from ..bits import sign_extend
 from ..errors import DecodingError
-from .addressing import decode_rm
+from .addressing import decode_rm_fast
+from .forms import AccRole
 from .forms import Amd64Encoding
-from .forms import DecodeFields
+from .forms import FixedImmRole
+from .forms import FixedRegRole
 from .forms import ImmRole
 from .forms import OpRegRole
 from .forms import RegRole
 from .forms import RelRole
 from .forms import RmRole
 from .instructions import Amd64Instruction
+from .operands import Amd64Operand
+from .registers import Amd64Register
 from .registers import Amd64RegisterClass
+from .registers import find_register
+from .registers import find_register_table
 from .specs import AMD64_INSTRUCTION_SPECS
 
 
 ##
-
-
-_LEGACY_PREFIXES: ta.AbstractSet[int] = frozenset([0x66, 0x67, 0xf0, 0xf2, 0xf3, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65])
 
 
 class _Decoded(ta.NamedTuple):
@@ -31,22 +35,323 @@ class _Decoded(ta.NamedTuple):
     length: int
 
 
-def _opcode_keys(enc: Amd64Encoding) -> list[tuple[int, ...]]:
-    if any(isinstance(r, OpRegRole) for r in enc.roles):
-        base = enc.opcode[-1] & 0xf8
-        return [(*enc.opcode[:-1], base | r) for r in range(8)]
-    return [enc.opcode]
+_UNPACK_I16 = struct.Struct('<h').unpack_from
+_UNPACK_U16 = struct.Struct('<H').unpack_from
+_UNPACK_I32 = struct.Struct('<i').unpack_from
+_UNPACK_U32 = struct.Struct('<I').unpack_from
+_UNPACK_I64 = struct.Struct('<q').unpack_from
+_UNPACK_U64 = struct.Struct('<Q').unpack_from
+
+# Legacy prefix bitmask table indexed by byte value:
+# bit 0 = 0x66, bit 1 = 0xf2, bit 2 = 0xf3, bit 3 = 0xf0 (lock), bit 4 = other legacy prefix.
+_PREFIX_BITS: tuple[int, ...] = tuple(
+    1 if b == 0x66 else
+    2 if b == 0xf2 else
+    4 if b == 0xf3 else
+    8 if b == 0xf0 else
+    16 if b in (0x67, 0x2e, 0x36, 0x3e, 0x26, 0x64, 0x65) else
+    0
+    for b in range(256)
+)
+
+_DecodeFn: ta.TypeAlias = ta.Callable[[bytes, int, int, int, int, int, int, int, bool], _Decoded]
+# (state_mask, state_want, modrm_ext, forbid_rex_b, suffix, suffix_len, decode_fn)
+_DecodeCandidate: ta.TypeAlias = tuple[int, int, int, bool, bytes, int, _DecodeFn]
+_TailUnpacker: ta.TypeAlias = ta.Callable[[bytes, int, int], tuple[int, int]]
 
 
-def _build_decode_index() -> ta.Mapping[tuple[int, ...], tuple[Amd64Encoding, ...]]:
-    out: dict[tuple[int, ...], list[Amd64Encoding]] = {}
-    for enc in sorted(AMD64_INSTRUCTION_SPECS, key=lambda e: -e.priority):
-        for key in _opcode_keys(enc):
-            out.setdefault(key, []).append(enc)
-    return {k: tuple(v) for k, v in out.items()}
+def _make_tail_unpacker(size: int, signed: bool, err_msg: str) -> _TailUnpacker:
+    if size == 1:
+        if signed:
+            def unpack_i8(data: bytes, pos: int, n: int) -> tuple[int, int]:
+                if pos >= n:
+                    raise DecodingError(err_msg)
+                b = data[pos]
+                return (b - 256 if b >= 128 else b), pos + 1
+
+            return unpack_i8
+
+        def unpack_u8(data: bytes, pos: int, n: int) -> tuple[int, int]:
+            if pos >= n:
+                raise DecodingError(err_msg)
+            return data[pos], pos + 1
+
+        return unpack_u8
+
+    if size == 4:
+        unpack4 = _UNPACK_I32 if signed else _UNPACK_U32
+
+        def unpack_4(data: bytes, pos: int, n: int) -> tuple[int, int]:
+            if pos + 4 > n:
+                raise DecodingError(err_msg)
+            return unpack4(data, pos)[0], pos + 4
+
+        return unpack_4
+
+    if size == 8:
+        unpack8 = _UNPACK_I64 if signed else _UNPACK_U64
+
+        def unpack_8(data: bytes, pos: int, n: int) -> tuple[int, int]:
+            if pos + 8 > n:
+                raise DecodingError(err_msg)
+            return unpack8(data, pos)[0], pos + 8
+
+        return unpack_8
+
+    if size == 2:
+        unpack2 = _UNPACK_I16 if signed else _UNPACK_U16
+
+        def unpack_2(data: bytes, pos: int, n: int) -> tuple[int, int]:
+            if pos + 2 > n:
+                raise DecodingError(err_msg)
+            return unpack2(data, pos)[0], pos + 2
+
+        return unpack_2
+
+    def unpack_gen(data: bytes, pos: int, n: int) -> tuple[int, int]:
+        if pos + size > n:
+            raise DecodingError(err_msg)
+        raw = int.from_bytes(data[pos:pos + size], 'little', signed=signed)
+        return raw, pos + size
+
+    return unpack_gen
 
 
-_DECODE_INDEX: ta.Mapping[tuple[int, ...], tuple[Amd64Encoding, ...]] = _build_decode_index()
+def _compile_decoder(enc: Amd64Encoding) -> _DecodeFn:  # noqa: C901, PLR0911, PLR0912
+    mn = enc.mnemonic
+    roles = enc.roles
+    suffix = bytes(enc.suffix)
+    suffix_len = len(suffix)
+    has_modrm = enc.has_modrm
+
+    reg_role: RegRole | None = None
+    rm_role: RmRole | None = None
+    opreg_role: OpRegRole | None = None
+    imm_role: ImmRole | None = None
+    rel_role: RelRole | None = None
+    for r in roles:
+        if type(r) is RegRole:
+            reg_role = r
+        elif type(r) is RmRole:
+            rm_role = r
+        elif type(r) is OpRegRole:
+            opreg_role = r
+        elif type(r) is ImmRole:
+            imm_role = r
+        elif type(r) is RelRole:
+            rel_role = r
+
+    reg_regs: tuple[Amd64Register, ...] | None = (
+        find_register_table(reg_role.cls, reg_role.width) if reg_role is not None else None
+    )
+    rm_regs: tuple[Amd64Register, ...] = (
+        find_register_table(rm_role.cls, rm_role.width)
+        if rm_role is not None else
+        find_register_table(Amd64RegisterClass.GPR, 64)
+    )
+    opreg_regs: tuple[Amd64Register, ...] | None = (
+        find_register_table(opreg_role.cls, opreg_role.width) if opreg_role is not None else None
+    )
+    imm_unpack = _make_tail_unpacker(imm_role.size, imm_role.signed, 'truncated immediate') \
+        if imm_role is not None else None
+    rel_unpack = _make_tail_unpacker(rel_role.size, True, 'truncated displacement') \
+        if rel_role is not None else None
+
+    # Fast specialized decoders for the dominant x86-64 shapes.
+
+    # Shape 1: 0-operand instructions (ret, nop, cqto, endbr64, mfence, ...)
+    if not roles and not has_modrm and opreg_role is None and imm_role is None and rel_role is None:
+        inst_plain = Amd64Instruction(mn, (), lock=False)
+        inst_lock = Amd64Instruction(mn, (), lock=True)
+        if not suffix_len:
+            def dec_0(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                return _Decoded(inst_lock if lock else inst_plain, pos - start)
+
+            return dec_0
+
+        def dec_0_sfx(
+                data: bytes, start: int, pos: int, n: int,
+                last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+        ) -> _Decoded:
+            if data[pos:pos + suffix_len] != suffix:
+                raise DecodingError(f'{mn}: fixed suffix bytes mismatch')
+            return _Decoded(inst_lock if lock else inst_plain, pos + suffix_len - start)
+
+        return dec_0_sfx
+
+    if not suffix_len:
+        # Shape 2: 2-operand ModRM (reg, rm) or (rm, reg), no tail
+        if (
+                has_modrm and reg_regs is not None and imm_unpack is None and rel_unpack is None and
+                len(roles) == 2 and rm_role is not None
+        ):
+            rregs = reg_regs
+            if type(roles[0]) is RegRole:
+                def dec_reg_rm(
+                        data: bytes, start: int, pos: int, n: int,
+                        last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+                ) -> _Decoded:
+                    if pos >= n:
+                        raise DecodingError('truncated modrm')
+                    reg_val = rregs[(rex_r << 3) | ((data[pos] >> 3) & 7)]
+                    rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+                    return _Decoded(Amd64Instruction(mn, (reg_val, rm_val), lock=lock), pos - start)
+
+                return dec_reg_rm
+
+            def dec_rm_reg(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                if pos >= n:
+                    raise DecodingError('truncated modrm')
+                reg_val = rregs[(rex_r << 3) | ((data[pos] >> 3) & 7)]
+                rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+                return _Decoded(Amd64Instruction(mn, (rm_val, reg_val), lock=lock), pos - start)
+
+            return dec_rm_reg
+
+        # Shape 3: 1-operand ModRM (rm only)
+        if (
+                has_modrm and reg_regs is None and imm_unpack is None and rel_unpack is None and
+                len(roles) == 1 and rm_role is not None
+        ):
+            def dec_rm1(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+                return _Decoded(Amd64Instruction(mn, (rm_val,), lock=lock), pos - start)
+
+            return dec_rm1
+
+        # Shape 4: 2-operand ModRM (imm, rm)
+        if (
+                has_modrm and reg_regs is None and imm_unpack is not None and rel_unpack is None and
+                len(roles) == 2 and type(roles[0]) is ImmRole and type(roles[1]) is RmRole
+        ):
+            u_imm = imm_unpack
+
+            def dec_imm_rm(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+                imm_val, pos = u_imm(data, pos, n)
+                return _Decoded(Amd64Instruction(mn, (imm_val, rm_val), lock=lock), pos - start)
+
+            return dec_imm_rm
+
+        # Shape 5: 1-operand opcode-reg (push/pop/bswap)
+        if not has_modrm and opreg_regs is not None and imm_unpack is None and rel_unpack is None and len(roles) == 1:
+            oregs = opreg_regs
+
+            def dec_opreg1(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                return _Decoded(
+                    Amd64Instruction(mn, (oregs[(rex_b << 3) | (last_op & 7)],), lock=lock),
+                    pos - start,
+                )
+
+            return dec_opreg1
+
+        # Shape 6: 2-operand (imm, opreg) (movl/movabsq/movb/movw $imm, %r)
+        if (
+                not has_modrm and opreg_regs is not None and imm_unpack is not None and rel_unpack is None and
+                len(roles) == 2 and type(roles[0]) is ImmRole and type(roles[1]) is OpRegRole
+        ):
+            oregs = opreg_regs
+            u_imm = imm_unpack
+
+            def dec_imm_opreg(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                imm_val, pos = u_imm(data, pos, n)
+                return _Decoded(
+                    Amd64Instruction(mn, (imm_val, oregs[(rex_b << 3) | (last_op & 7)]), lock=lock),
+                    pos - start,
+                )
+
+            return dec_imm_opreg
+
+        # Shape 7: 1-operand relative branch/call (call/jmp/jcc)
+        if not has_modrm and opreg_regs is None and imm_unpack is None and rel_unpack is not None and len(roles) == 1:
+            u_rel = rel_unpack
+
+            def dec_rel1(
+                    data: bytes, start: int, pos: int, n: int,
+                    last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+            ) -> _Decoded:
+                rel_val, pos = u_rel(data, pos, n)
+                return _Decoded(Amd64Instruction(mn, (rel_val,), lock=lock), pos - start)
+
+            return dec_rel1
+
+    # General fallback for AccRole, FixedRegRole, FixedImmRole, 3-operand imul, suffixed forms.
+    # Slot codes: 0=reg, 1=rm, 2=opreg, 3=imm, 4=rel, 5=constant.
+    plan_list: list[tuple[int, ta.Any]] = []
+    for r in roles:
+        if type(r) is RegRole:
+            plan_list.append((0, None))
+        elif type(r) is RmRole:
+            plan_list.append((1, None))
+        elif type(r) is OpRegRole:
+            plan_list.append((2, None))
+        elif type(r) is ImmRole:
+            plan_list.append((3, None))
+        elif type(r) is RelRole:
+            plan_list.append((4, None))
+        elif type(r) is AccRole:
+            plan_list.append((5, find_register(Amd64RegisterClass.GPR, r.width, 0)))
+        elif type(r) is FixedRegRole:
+            plan_list.append((5, r.register))
+        elif type(r) is FixedImmRole:
+            plan_list.append((5, r.value))
+        else:
+            raise TypeError(r)
+    plan = tuple(plan_list)
+
+    def dec_gen(
+            data: bytes, start: int, pos: int, n: int,
+            last_op: int, rex_r: int, rex_x: int, rex_b: int, lock: bool,
+    ) -> _Decoded:
+        reg_val: ta.Any = None
+        rm_val: ta.Any = None
+        opreg_val: ta.Any = None
+        imm_val: ta.Any = None
+        rel_val: ta.Any = None
+
+        if opreg_regs is not None:
+            opreg_val = opreg_regs[(rex_b << 3) | (last_op & 7)]
+
+        if suffix_len:
+            if data[pos:pos + suffix_len] != suffix:
+                raise DecodingError(f'{mn}: fixed suffix bytes mismatch')
+            pos += suffix_len
+
+        if has_modrm:
+            if pos >= n:
+                raise DecodingError('truncated modrm')
+            if reg_regs is not None:
+                reg_val = reg_regs[(rex_r << 3) | ((data[pos] >> 3) & 7)]
+            rm_val, pos = decode_rm_fast(data, pos, n, rex_x, rex_b, rm_regs)
+
+        if imm_unpack is not None:
+            imm_val, pos = imm_unpack(data, pos, n)
+        if rel_unpack is not None:
+            rel_val, pos = rel_unpack(data, pos, n)
+
+        vals = (reg_val, rm_val, opreg_val, imm_val, rel_val)
+        ops: tuple[Amd64Operand, ...] = tuple(c if code == 5 else vals[code] for code, c in plan)
+        return _Decoded(Amd64Instruction(mn, ops, lock=lock), pos - start)
+
+    return dec_gen
 
 
 def _mandatory_prefix(enc: Amd64Encoding) -> int | None:
@@ -56,132 +361,129 @@ def _mandatory_prefix(enc: Amd64Encoding) -> int | None:
     return None
 
 
+def _build_decode_tables() -> tuple[
+    tuple[tuple[_DecodeCandidate, ...], ...],
+    tuple[tuple[_DecodeCandidate, ...], ...],
+]:
+    t1: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
+    t0f: list[list[_DecodeCandidate]] = [[] for _ in range(256)]
+
+    for enc in sorted(AMD64_INSTRUCTION_SPECS, key=lambda e: -e.priority):
+        mand = _mandatory_prefix(enc)
+        rw = int(enc.rex_w) << 3
+        o16 = int(enc.opsize16)
+        if mand == 0xf2:
+            state_mask = 0b1011
+            state_want = rw | 0b0010 | o16
+        elif mand == 0xf3:
+            state_mask = 0b1101
+            state_want = rw | 0b0100 | o16
+        elif mand == 0x66:
+            state_mask = 0b1001
+            state_want = rw | 0b0001
+        else:
+            state_mask = 0b1111
+            state_want = rw | o16
+
+        modrm_ext = -1 if enc.modrm_ext is None else enc.modrm_ext
+        sfx = bytes(enc.suffix)
+        cand: _DecodeCandidate = (
+            state_mask,
+            state_want,
+            modrm_ext,
+            enc.forbid_rex_b,
+            sfx,
+            len(sfx),
+            _compile_decoder(enc),
+        )
+
+        has_opreg = any(type(r) is OpRegRole for r in enc.roles)
+        if len(enc.opcode) == 1:
+            b0 = enc.opcode[0]
+            if has_opreg:
+                base = b0 & 0xf8
+                for r in range(8):
+                    t1[base | r].append(cand)
+            else:
+                t1[b0].append(cand)
+        else:
+            b1 = enc.opcode[1]
+            if has_opreg:
+                base = b1 & 0xf8
+                for r in range(8):
+                    t0f[base | r].append(cand)
+            else:
+                t0f[b1].append(cand)
+
+    return tuple(tuple(v) for v in t1), tuple(tuple(v) for v in t0f)
+
+
+_DECODE_1BYTE, _DECODE_0F = _build_decode_tables()
+
+
+##
+
+
 def decode_amd64_instruction(data: bytes, pos: int = 0) -> _Decoded:  # noqa: C901
     start = pos
+    n = len(data)
 
-    seen_prefixes: set[int] = set()
-    while pos < len(data) and data[pos] in _LEGACY_PREFIXES:
-        seen_prefixes.add(data[pos])
-        pos += 1
+    pfx = 0
+    if pos < n:
+        if (bit := _PREFIX_BITS[data[pos]]):
+            pfx = bit
+            pos += 1
+            while pos < n and (bit := _PREFIX_BITS[data[pos]]):
+                pfx |= bit
+                pos += 1
 
-    rex = 0
-    if pos < len(data) and 0x40 <= data[pos] <= 0x4f:
-        rex = data[pos]
-        pos += 1
-    rex_w = (rex >> 3) & 1
-    rex_r = (rex >> 2) & 1
-    rex_x = (rex >> 1) & 1
-    rex_b = rex & 1
+    rex_w = 0
+    rex_r = 0
+    rex_x = 0
+    rex_b = 0
+    if pos < n:
+        b = data[pos]
+        if 0x40 <= b <= 0x4f:
+            rex_w = (b >> 3) & 1
+            rex_r = (b >> 2) & 1
+            rex_x = (b >> 1) & 1
+            rex_b = b & 1
+            pos += 1
 
-    if pos >= len(data):
+    if pos >= n:
         raise DecodingError('truncated opcode')
-    op_bytes = [data[pos]]
+    b0 = data[pos]
     pos += 1
-    if op_bytes[0] == 0x0f:
-        if pos >= len(data):
+    if b0 == 0x0f:
+        if pos >= n:
             raise DecodingError('truncated 0f opcode')
-        op_bytes.append(data[pos])
+        b1 = data[pos]
         pos += 1
+        candidates = _DECODE_0F[b1]
+        last_op = b1
+    else:
+        candidates = _DECODE_1BYTE[b0]
+        last_op = b0
 
-    candidates = _DECODE_INDEX.get(tuple(op_bytes))
     if not candidates:
         raise DecodingError(f'unknown opcode at offset {start}: {bytes(data[start:pos]).hex()}')
 
-    has66 = 0x66 in seen_prefixes
-    hasf2 = 0xf2 in seen_prefixes
-    hasf3 = 0xf3 in seen_prefixes
+    state = (pfx & 7) | (rex_w << 3)
+    modrm_reg = (data[pos] >> 3) & 0b111 if pos < n else -1
 
-    # peek modrm.reg for /digit disambiguation
-    modrm_reg = (data[pos] >> 3) & 0b111 if pos < len(data) else None
-
-    chosen: Amd64Encoding | None = None
-    for enc in candidates:
-        mand = _mandatory_prefix(enc)
-        if mand == 0xf2 and not hasf2:
+    for state_mask, state_want, modrm_ext, forbid_rex_b, suffix, suffix_len, dec_fn in candidates:
+        if (state & state_mask) != state_want:
             continue
-        if mand == 0xf3 and not hasf3:
+        if modrm_ext >= 0 and modrm_reg >= 0 and modrm_ext != modrm_reg:
             continue
-        if mand == 0x66 and not has66:
+        if forbid_rex_b and rex_b:
             continue
-        if mand is None and (hasf2 or hasf3):
+        if suffix_len and data[pos:pos + suffix_len] != suffix:
             continue
-        if bool(enc.rex_w) != bool(rex_w):
-            continue
-        if enc.opsize16 != has66 and mand != 0x66:
-            continue
-        if enc.modrm_ext is not None and modrm_reg is not None and enc.modrm_ext != modrm_reg:
-            continue
-        if enc.forbid_rex_b and rex_b:
-            continue
-        if enc.suffix and data[pos:pos + len(enc.suffix)] != bytes(enc.suffix):
-            continue  # the fixed-suffix discriminates fence-family instructions sharing an opcode
-        chosen = enc
-        break
+        return dec_fn(data, start, pos, n, last_op, rex_r, rex_x, rex_b, bool(pfx & 8))
 
-    if chosen is None:
-        raise DecodingError(f'no form matches opcode {bytes(op_bytes).hex()} (prefixes/rex/digit mismatch)')
-
-    return _decode_with(chosen, data, start, pos, op_bytes, rex_r=rex_r, rex_x=rex_x, rex_b=rex_b,
-                        lock=0xf0 in seen_prefixes)
-
-
-def _decode_with(  # noqa: C901
-        enc: Amd64Encoding,
-        data: bytes,
-        start: int,
-        pos: int,
-        op_bytes: list[int],
-        *,
-        rex_r: int,
-        rex_x: int,
-        rex_b: int,
-        lock: bool = False,
-) -> _Decoded:
-    reg_num: int | None = None
-    rm = None
-    opcode_reg: int | None = None
-
-    if any(isinstance(r, OpRegRole) for r in enc.roles):
-        opcode_reg = (rex_b << 3) | (op_bytes[-1] & 0b111)
-
-    if enc.suffix:
-        if data[pos:pos + len(enc.suffix)] != bytes(enc.suffix):
-            raise DecodingError(f'{enc.mnemonic}: fixed suffix bytes mismatch')
-        pos += len(enc.suffix)
-
-    if enc.has_modrm:
-        reg_role = next((r for r in enc.roles if isinstance(r, RegRole)), None)
-        rm_role = next((r for r in enc.roles if isinstance(r, RmRole)), None)
-        modrm = data[pos] if pos < len(data) else None
-        if modrm is None:
-            raise DecodingError('truncated modrm')
-        reg_num = (rex_r << 3) | ((modrm >> 3) & 0b111)
-        rm_cls = rm_role.cls if rm_role is not None else Amd64RegisterClass.GPR
-        rm_width = rm_role.width if rm_role is not None else 64
-        drm = decode_rm(data, pos, rex_x=rex_x, rex_b=rex_b, gpr_width=rm_width, rm_class=rm_cls)
-        rm = drm.rm
-        pos += drm.length
-        if reg_role is None:
-            reg_num = None
-
-    imm: int | None = None
-    rel: int | None = None
-    for role in enc.roles:
-        if isinstance(role, ImmRole):
-            if pos + role.size > len(data):
-                raise DecodingError('truncated immediate')
-            raw = int.from_bytes(data[pos:pos + role.size], 'little')
-            imm = sign_extend(raw, role.size * 8) if role.signed else raw
-            pos += role.size
-        elif isinstance(role, RelRole):
-            if pos + role.size > len(data):
-                raise DecodingError('truncated displacement')
-            rel = sign_extend(int.from_bytes(data[pos:pos + role.size], 'little'), role.size * 8)
-            pos += role.size
-
-    fields = DecodeFields(reg_num=reg_num, rm=rm, opcode_reg=opcode_reg, imm=imm, rel=rel)
-    operands = tuple(role.decode(fields) for role in enc.roles)
-    return _Decoded(Amd64Instruction(enc.mnemonic, operands, lock=lock), pos - start)
+    op_hex = f'0f{last_op:02x}' if b0 == 0x0f else f'{b0:02x}'
+    raise DecodingError(f'no form matches opcode {op_hex} (prefixes/rex/digit mismatch)')
 
 
 def decode_amd64_word(data: bytes) -> Amd64Instruction:

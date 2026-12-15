@@ -49,7 +49,7 @@ def _parse_reloc_operator(tok: str) -> SymbolRef:
     op, _, after = rest.partition(':')
     if op in _TLS_OPERATORS:
         raise UnsupportedFeatureError(f'TLS relocation operator not supported: :{op}:')
-    if op not in _RELOC_OPERATORS:
+    if (mod := _RELOC_OPERATORS.get(op)) is None:
         raise UnsupportedFeatureError(f'unsupported relocation operator: :{op}:')
     if after.startswith('"'):
         # a quoted name (qbe quotes its float-constant labels): the quotes are syntax, an addend may follow them
@@ -57,16 +57,18 @@ def _parse_reloc_operator(tok: str) -> SymbolRef:
         if end < 0:
             raise AsmParseError(f'unterminated quoted symbol: {tok!r}')
         rest = after[end + 1:]
-        return SymbolRef(after[1:end], int(rest, 0) if rest else 0, _RELOC_OPERATORS[op])
+        return SymbolRef(after[1:end], int(rest, 0) if rest else 0, mod)
     name, addend = _split_addend(after)
-    return SymbolRef(name, addend, _RELOC_OPERATORS[op])
+    return SymbolRef(name, addend, mod)
 
 
 def _split_addend(tok: str) -> tuple[str, int]:
-    for sep in ('+', '-'):
-        idx = tok.find(sep, 1)
-        if idx > 0:
-            return tok[:idx], int(tok[idx:], 0)
+    idx = tok.find('+', 1)
+    if idx > 0:
+        return tok[:idx], int(tok[idx:], 0)
+    idx = tok.find('-', 1)
+    if idx > 0:
+        return tok[:idx], int(tok[idx:], 0)
     return tok, 0
 
 
@@ -85,7 +87,7 @@ def _parse_symbol(tok: str) -> SymbolRef:
     modifier = SymbolRefModifier.PLAIN
 
     # a quoted name (qbe quotes its float-constant labels) consumes up to the matching quote; suffixes follow
-    if tok.startswith('"'):
+    if tok[0] == '"':
         end = tok.find('"', 1)
         if end < 0:
             raise AsmParseError(f'unterminated quoted symbol: {tok!r}')
@@ -105,9 +107,9 @@ def _parse_symbol(tok: str) -> SymbolRef:
         op = suffix[1:op_end].lower()
         if op in _AT_TLS_OPERATORS:
             raise UnsupportedFeatureError(f'TLS relocation operator not supported: @{op}')
-        if op not in _AT_OPERATORS:
+        if (mod := _AT_OPERATORS.get(op)) is None:
             raise UnsupportedFeatureError(f'unsupported relocation operator: @{op}')
-        modifier = _AT_OPERATORS[op]
+        modifier = mod
         suffix = suffix[op_end:]
     if suffix:
         addend = int(suffix, 0)
@@ -116,19 +118,21 @@ def _parse_symbol(tok: str) -> SymbolRef:
 
 def _parse_immediate(body: str) -> int | SymbolRef | Arm64ShiftedImmediate:
     body = body.strip()
-    if body.startswith(':'):
+    if body and body[0] == ':':
         return _parse_reloc_operator(body)
     return int(body, 0)
 
 
 def _parse_memory(inner: str, *, pre_index: bool) -> Arm64MemOffset | Arm64MemPreIndex:
-    parts = [p.strip() for p in inner.split(',')]
-    base = _register(parts[0])
-    if len(parts) == 1:
+    base_s, sep, off_s = inner.partition(',')
+    base = _register(base_s.strip())
+    if not sep:
         offset: int | SymbolRef = 0
     else:
-        off_tok = parts[1].lstrip('#').strip()
-        if off_tok.startswith(':'):
+        off_tok = off_s.strip()
+        if off_tok.startswith('#'):
+            off_tok = off_tok[1:].strip()
+        if off_tok and off_tok[0] == ':':
             offset = _parse_reloc_operator(off_tok)
         else:
             offset = int(off_tok, 0)
@@ -138,58 +142,80 @@ def _parse_memory(inner: str, *, pre_index: bool) -> Arm64MemOffset | Arm64MemPr
 
 
 def _register(tok: str) -> Arm64Register:
-    try:
-        return _REGISTERS[tok]
-    except KeyError:
-        raise AsmParseError(f'unknown arm64 register: {tok!r}') from None
+    if (reg := _REGISTERS.get(tok)) is not None:
+        return reg
+    raise AsmParseError(f'unknown arm64 register: {tok!r}')
 
 
 def parse_arm64_operands(operand_text: str) -> list:
-    if not operand_text.strip():
+    if not operand_text:
         return []
-    tokens = _split_operands(operand_text)
-    return _assemble_operands(tokens)
+    if ',' not in operand_text:
+        s = operand_text.strip()
+        if not s:
+            return []
+        if (reg := _REGISTERS.get(s)) is not None:
+            return [reg]
+        return [_parse_single(s)]
+    if '[' not in operand_text and '#' not in operand_text:
+        return [
+            reg if (reg := _REGISTERS.get(s)) is not None else _parse_single(s)
+            for p in operand_text.split(',')
+            if (s := p.strip())
+        ]
+    return _assemble_operands(_split_operands(operand_text))
 
 
 def _assemble_operands(tokens: list[str]) -> list:
     out: list = []
+    append = out.append
+    n = len(tokens)
     i = 0
-    while i < len(tokens):
+    while i < n:
         tok = tokens[i]
+        if (reg := _REGISTERS.get(tok)) is not None:
+            append(reg)
+            i += 1
+            continue
+        c0 = tok[0]
         # a post-index memory operand spans a top-level comma: `[base] , #off`
-        if tok.startswith('[') and tok.endswith(']') and not tok.endswith(']!') and i + 1 < len(tokens) \
-                and _looks_like_immediate(tokens[i + 1]):
+        if c0 == '[' and tok[-1] == ']' and i + 1 < n and _looks_like_immediate(tokens[i + 1]):
             base = _register(tok[1:-1].strip())
-            off = int(tokens[i + 1].lstrip('#').strip(), 0)
-            out.append(Arm64MemPostIndex(base, off))
+            off_s = tokens[i + 1].lstrip('#').strip()
+            append(Arm64MemPostIndex(base, int(off_s, 0)))
             i += 2
             continue
         # a shifted immediate `#imm, lsl #n` also spans a comma
-        if tok.startswith('#') and i + 1 < len(tokens) and tokens[i + 1].lower().startswith('lsl'):
-            value = int(tok[1:].strip(), 0)
-            shift = int(tokens[i + 1].lower().split('#', 1)[1].strip(), 0)
-            out.append(Arm64ShiftedImmediate(value, shift))
-            i += 2
-            continue
-        out.append(_parse_single(tok))
+        if c0 == '#' and i + 1 < n:
+            nxt = tokens[i + 1]
+            if len(nxt) >= 3 and nxt[:3].lower() == 'lsl':
+                value = int(tok[1:].strip(), 0)
+                shift = int(nxt.split('#', 1)[1].strip(), 0)
+                append(Arm64ShiftedImmediate(value, shift))
+                i += 2
+                continue
+        append(_parse_single(tok))
         i += 1
     return out
 
 
 def _parse_single(tok: str) -> ta.Any:
+    if (reg := _REGISTERS.get(tok)) is not None:
+        return reg
     tok = tok.strip()
-    if tok.startswith('['):
+    if (reg := _REGISTERS.get(tok)) is not None:
+        return reg
+    c0 = tok[0]
+    if c0 == '[':
         if tok.endswith(']!'):
             return _parse_memory(tok[1:-2], pre_index=True)
-        if tok.endswith(']'):
+        if tok[-1] == ']':
             return _parse_memory(tok[1:-1], pre_index=False)
         raise AsmParseError(f'malformed memory operand: {tok!r}')
-    if tok.startswith('#'):
+    if c0 == '#':
         return _parse_immediate(tok[1:])
-    if tok.startswith(':'):
+    if c0 == ':':
         return _parse_reloc_operator(tok)
-    if tok in _REGISTERS:
-        return _REGISTERS[tok]
     # a bare alphabetic token could be a condition code (cset/csel) or a symbol (branch target); conditions and
     # barriers collide with plausible symbol names, so they are resolved by the backend from the mnemonic context
     return _parse_symbol(tok)
@@ -205,6 +231,8 @@ def as_barrier(name: str) -> Arm64Barrier | None:
 
 def _looks_like_immediate(tok: str) -> bool:
     t = tok.lstrip('#').strip()
+    if not t or (t[0] not in '0123456789+-'):
+        return False
     try:
         int(t, 0)
     except ValueError:
@@ -213,7 +241,20 @@ def _looks_like_immediate(tok: str) -> bool:
 
 
 def _split_operands(text: str) -> list[str]:
-    out: list[str] = []
+    lb = text.find('[')
+    if lb < 0:
+        return [o for p in text.split(',') if (o := p.strip())]
+    rb = text.find(']', lb + 1)
+    if rb > lb and '[' not in text[lb + 1:]:
+        mem_end = rb + 2 if rb + 1 < len(text) and text[rb + 1] == '!' else rb + 1
+        out = [o for p in text[:lb].split(',') if (o := p.strip())]
+        out.append(text[lb:mem_end].strip())
+        if mem_end < len(text):
+            for p in text[mem_end:].split(','):
+                if (o := p.strip()):
+                    out.append(o)
+        return out
+    out = []
     depth = 0
     start = 0
     for i, c in enumerate(text):
@@ -222,7 +263,11 @@ def _split_operands(text: str) -> list[str]:
         elif c == ']':
             depth -= 1
         elif c == ',' and depth == 0:
-            out.append(text[start:i])
+            s = text[start:i].strip()
+            if s:
+                out.append(s)
             start = i + 1
-    out.append(text[start:])
-    return [o.strip() for o in out if o.strip()]
+    s = text[start:].strip()
+    if s:
+        out.append(s)
+    return out

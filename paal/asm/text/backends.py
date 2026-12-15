@@ -4,9 +4,9 @@ a section buffer, deciding (for branches) whether a target is a same-section lab
 external symbol (a relocation). Data-directive handling is arch-neutral and lives in the parser.
 """
 import abc
+import struct
 import typing as ta
 
-from ...utils import check
 from ...utils.abstract import Abstract
 from ..amd64.assembler import _BranchRelax  # noqa: PLC2701
 from ..amd64.encoding import encode_amd64
@@ -15,6 +15,7 @@ from ..amd64.operands import Amd64Memory
 from ..amd64.operands import Amd64Register
 from ..amd64.registers import Amd64RegisterClass
 from ..arches import Arch
+from ..arm64.assembler import make_arm64_branch_patch
 from ..arm64.encoding import encode_arm64
 from ..arm64.operands import Arm64Condition
 from ..buffers import CodeBuffer
@@ -30,6 +31,7 @@ from .arm64ops import parse_arm64_operands
 
 
 _GPR_CLASS = Amd64RegisterClass.GPR
+_PACK_CALL_REL32 = struct.Struct('<BI').pack
 
 
 SameSectionLabel: ta.TypeAlias = ta.Callable[[str], Label | None]
@@ -61,11 +63,14 @@ _AMD64_RELAXING = frozenset(m for m in _AMD64_BRANCHES if m not in ('callq', 'ca
 
 # gas and llvm-mc take a sized mov's immediate modulo its operand size (gas warns): qbe stores a 64-bit constant to a
 # stack slot as `movl $N, slot` then `movl $N>>32, 4+slot`, relying on it for the low half
-_AMD64_TRUNCATING_MOVS: ta.Mapping[str, int] = {
-    'movb': 8,
-    'movw': 16,
-    'movl': 32,
+_AMD64_TRUNCATING_MOV_MASKS: ta.Mapping[str, int] = {
+    'movb': 0xff,
+    'movw': 0xffff,
+    'movl': 0xffffffff,
 }
+
+_WIDTH_SUFFIX: ta.Mapping[int, str] = {8: 'b', 16: 'w', 32: 'l', 64: 'q'}
+_CVT_WIDTH_SUFFIX: ta.Mapping[int, str] = {32: 'l', 64: 'q'}
 
 
 class Amd64TextBackend(TextBackend):
@@ -74,73 +79,140 @@ class Amd64TextBackend(TextBackend):
     def parse_operands(self, operand_text: str) -> list:
         return parse_amd64_operands(operand_text)
 
-    def emit(self, buffer: CodeBuffer, mnemonic: str, operands: list, same_section_label: SameSectionLabel) -> None:
+    def emit(  # noqa: C901
+            self,
+            buffer: CodeBuffer,
+            mnemonic: str,
+            operands: list,
+            same_section_label: SameSectionLabel,
+    ) -> None:
         lock = False
-        if mnemonic.startswith('lock '):
-            lock = True
-            mnemonic = mnemonic[5:]
-        mnemonic = self._normalize_mnemonic(mnemonic, operands)
+        if mnemonic:
+            c0 = mnemonic[0]
+            if c0 == 'l' and mnemonic.startswith('lock '):
+                lock = True
+                mnemonic = mnemonic[5:]
+                c0 = mnemonic[0] if mnemonic else ''
+            if mnemonic == 'mov' or (c0 == 'c' and mnemonic.startswith(('cmov', 'cvtsi2s'))):
+                mnemonic = self._normalize_mnemonic(mnemonic, operands)
 
-        if mnemonic in _AMD64_BRANCHES and len(operands) == 1 and isinstance(operands[0], SymbolRef):
-            ref = operands[0]
-            if ref.modifier is SymbolRefModifier.PLAIN:
-                if (lbl := same_section_label(ref.name)) is not None:
-                    self._emit_label_branch(buffer, mnemonic, lbl, ref.addend)
-                    return
-                # a direct call/jump to an external symbol relocates through the PLT, as gas/llvm do
-                operands = [SymbolRef(ref.name, ref.addend, SymbolRefModifier.PLT)]
-
-        ops = tuple(o.operand if isinstance(o, Indirect) else o for o in operands)
-        if (bits := _AMD64_TRUNCATING_MOVS.get(mnemonic)) is not None and ops and isinstance(ops[0], int):
-            ops = (ops[0] & ((1 << bits) - 1), *ops[1:])
-        for idx, op in enumerate(ops):
-            if (
-                    isinstance(op, Amd64Memory)
-                    and op.is_rip_relative
-                    and isinstance(op.disp, SymbolRef)
-                    and op.disp.modifier is SymbolRefModifier.PLAIN
-                    and (lbl := same_section_label(op.disp.name)) is not None
-            ):
-                addend = op.disp.addend
-                zero_ops = (*ops[:idx], Amd64Memory(RIP, None, 1, 0), *ops[idx + 1:])
-                size = len(encode_amd64(mnemonic, zero_ops, lock=lock)[0])
-
-                def _rip_enc(
-                        offset: int,
-                        resolve: LabelResolver,
-                        _m: str = mnemonic,
-                        _ops: tuple = ops,
-                        _idx: int = idx,
-                        _lbl: Label = lbl,
-                        _add: int = addend,
-                        _sz: int = size,
-                        _lock: bool = lock,
-                ) -> bytes:
-                    delta = resolve(_lbl) + _add - (offset + _sz)
-                    patched = (*_ops[:_idx], Amd64Memory(RIP, None, 1, delta), *_ops[_idx + 1:])
-                    return encode_amd64(_m, patched, lock=_lock)[0]
-
-                buffer.put_patch(size, _rip_enc)
+        n = len(operands)
+        if n == 2:
+            o0 = operands[0]
+            o1 = operands[1]
+            t0 = type(o0)
+            t1 = type(o1)
+            if t0 is Amd64Register and t1 is Amd64Register:
+                buffer.put(*encode_amd64(mnemonic, operands, lock=lock))
                 return
-        buffer.put(*encode_amd64(mnemonic, ops, lock=lock))
+            if t0 is Indirect or t1 is Indirect:
+                operands = [o0.operand if t0 is Indirect else o0, o1.operand if t1 is Indirect else o1]
+                o0 = operands[0]
+                o1 = operands[1]
+                t0 = type(o0)
+                t1 = type(o1)
+            if t0 is int and (mask := _AMD64_TRUNCATING_MOV_MASKS.get(mnemonic)) is not None:
+                operands = [o0 & mask, o1]
+                o0 = operands[0]
+            if t0 is Amd64Memory and o0.base is RIP and type(o0.disp) is SymbolRef:
+                if self._try_emit_rip_label(buffer, mnemonic, operands, 0, o0.disp, same_section_label, lock=lock):
+                    return
+            elif t1 is Amd64Memory and o1.base is RIP and type(o1.disp) is SymbolRef:
+                if self._try_emit_rip_label(buffer, mnemonic, operands, 1, o1.disp, same_section_label, lock=lock):
+                    return
+            buffer.put(*encode_amd64(mnemonic, operands, lock=lock))
+            return
+
+        if n == 1:
+            o0 = operands[0]
+            t0 = type(o0)
+            if t0 is SymbolRef and mnemonic in _AMD64_BRANCHES:
+                if o0.modifier is SymbolRefModifier.PLAIN:
+                    if (lbl := same_section_label(o0.name)) is not None:
+                        self._emit_label_branch(buffer, mnemonic, lbl, o0.addend)
+                        return
+                    # a direct call/jump to an external symbol relocates through the PLT, as gas/llvm do
+                    operands = [SymbolRef(o0.name, o0.addend, SymbolRefModifier.PLT)]
+            elif t0 is Indirect:
+                operands = [o0.operand]
+                o0 = operands[0]
+                t0 = type(o0)
+            if t0 is Amd64Memory and o0.base is RIP and type(o0.disp) is SymbolRef:
+                if self._try_emit_rip_label(buffer, mnemonic, operands, 0, o0.disp, same_section_label, lock=lock):
+                    return
+        elif n > 2:
+            for o in operands:
+                if type(o) is Indirect:
+                    operands = [x.operand if type(x) is Indirect else x for x in operands]
+                    break
+            if type(operands[0]) is int and (mask := _AMD64_TRUNCATING_MOV_MASKS.get(mnemonic)) is not None:
+                operands = [operands[0] & mask, *operands[1:]]
+            for idx, op in enumerate(operands):
+                if type(op) is Amd64Memory and op.base is RIP and type(op.disp) is SymbolRef:
+                    if self._try_emit_rip_label(
+                            buffer, mnemonic, operands, idx, op.disp, same_section_label, lock=lock,
+                    ):
+                        return
+
+        buffer.put(*encode_amd64(mnemonic, operands, lock=lock))
+
+    def _try_emit_rip_label(
+            self,
+            buffer: CodeBuffer,
+            mnemonic: str,
+            operands: list,
+            idx: int,
+            disp: SymbolRef,
+            same_section_label: SameSectionLabel,
+            *,
+            lock: bool,
+    ) -> bool:
+        if disp.modifier is not SymbolRefModifier.PLAIN:
+            return False
+        lbl = same_section_label(disp.name)
+        if lbl is None:
+            return False
+        ops = tuple(operands)
+        addend = disp.addend
+        zero_ops = (*ops[:idx], Amd64Memory(RIP, None, 1, 0), *ops[idx + 1:])
+        size = len(encode_amd64(mnemonic, zero_ops, lock=lock)[0])
+
+        def _rip_enc(
+                offset: int,
+                resolve: LabelResolver,
+                _m: str = mnemonic,
+                _ops: tuple = ops,
+                _idx: int = idx,
+                _lbl: Label = lbl,
+                _add: int = addend,
+                _sz: int = size,
+                _lock: bool = lock,
+        ) -> bytes:
+            delta = resolve(_lbl) + _add - (offset + _sz)
+            patched = (*_ops[:_idx], Amd64Memory(RIP, None, 1, delta), *_ops[_idx + 1:])
+            return encode_amd64(_m, patched, lock=_lock)[0]
+
+        buffer.put_patch(size, _rip_enc)
+        return True
 
     def _normalize_mnemonic(self, mnemonic: str, operands: list) -> str:
         # gas infers the operand-size suffix from the register operands; qbe emits bare `mov` and bare `cmov<cc>`
         # (the condition suffix overlaps the width letters, so cmov is always treated as unsuffixed here). Append
         # the width suffix so they match the suffixed spec-table forms.
         if mnemonic == 'mov' or mnemonic.startswith('cmov'):
-            width = next((o.width for o in operands if isinstance(o, Amd64Register) and o.cls is _GPR_CLASS), None)
-            if width is not None:
-                return mnemonic + {8: 'b', 16: 'w', 32: 'l', 64: 'q'}[width]
+            for o in operands:
+                if type(o) is Amd64Register and o.cls is _GPR_CLASS:
+                    return mnemonic + _WIDTH_SUFFIX[o.width]
         # cvtsi2ss/cvtsi2sd's source operand-width is inferred from the (gpr) source register
         if mnemonic in ('cvtsi2ss', 'cvtsi2sd'):
-            width = next((o.width for o in operands if isinstance(o, Amd64Register) and o.cls is _GPR_CLASS), None)
-            if width is not None:
-                return mnemonic + {32: 'l', 64: 'q'}[width]
+            for o in operands:
+                if type(o) is Amd64Register and o.cls is _GPR_CLASS:
+                    return mnemonic + _CVT_WIDTH_SUFFIX[o.width]
         return mnemonic
 
     def _emit_label_branch(self, buffer: CodeBuffer, mnemonic: str, target: Label, addend: int) -> None:
-        check.arg(addend == 0, 'branch to a local label with an addend is unsupported')
+        if addend != 0:
+            raise ValueError('branch to a local label with an addend is unsupported')
         if mnemonic in ('jmp', 'jmpq'):
             buffer.put_relaxable(_BranchRelax('jmp', target))
         elif mnemonic in _AMD64_RELAXING:
@@ -149,7 +221,7 @@ class Amd64TextBackend(TextBackend):
             # a direct call: always rel32 (E8 cd)
             def encoder(offset: int, resolve: LabelResolver) -> bytes:
                 delta = resolve(target) - (offset + 5)
-                return b'\xe8' + (delta & 0xffffffff).to_bytes(4, 'little')
+                return _PACK_CALL_REL32(0xe8, delta & 0xffffffff)
 
             buffer.put_patch(5, encoder)
 
@@ -174,41 +246,29 @@ class Arm64TextBackend(TextBackend):
         return parse_arm64_operands(operand_text)
 
     def emit(self, buffer: CodeBuffer, mnemonic: str, operands: list, same_section_label: SameSectionLabel) -> None:
-        mnemonic = _ARM64_BRANCH_ALIASES.get(mnemonic, mnemonic)
-        operands = self._resolve_context_operands(mnemonic, operands)
+        if (aliased := _ARM64_BRANCH_ALIASES.get(mnemonic)) is not None:
+            mnemonic = aliased
 
-        # adrp's bare symbol operand is a page reference
-        if mnemonic == 'adrp' and len(operands) == 2 and isinstance(operands[1], SymbolRef) \
-                and operands[1].modifier is SymbolRefModifier.PLAIN:
-            operands = [operands[0], SymbolRef(operands[1].name, operands[1].addend, SymbolRefModifier.PAGE)]
+        if operands:
+            last = operands[-1]
+            if type(last) is SymbolRef:
+                if mnemonic in _ARM64_CONDITION_MNEMONICS:
+                    if (cond := as_condition(last.name)) is not None:
+                        operands = [*operands[:-1], cond]
+                elif mnemonic == 'dmb':
+                    if (barrier := as_barrier(last.name)) is not None:
+                        operands = [barrier]
+                elif mnemonic == 'adrp' and len(operands) == 2 and last.modifier is SymbolRefModifier.PLAIN:
+                    operands = [operands[0], SymbolRef(last.name, last.addend, SymbolRefModifier.PAGE)]
+                elif last.modifier is SymbolRefModifier.PLAIN and mnemonic in _ARM64_LABEL_BRANCHES:
+                    if (lbl := same_section_label(last.name)) is not None:
+                        self._emit_label_branch(buffer, mnemonic, operands[:-1], lbl, last.addend)
+                        return
 
-        if mnemonic in _ARM64_LABEL_BRANCHES and operands and isinstance(operands[-1], SymbolRef) \
-                and operands[-1].modifier is SymbolRefModifier.PLAIN:
-            ref = operands[-1]
-            lbl = same_section_label(ref.name)
-            if lbl is not None:
-                self._emit_label_branch(buffer, mnemonic, operands[:-1], lbl, ref.addend)
-                return
-
-        buffer.put(*encode_arm64(mnemonic, tuple(operands)))
-
-    def _resolve_context_operands(self, mnemonic: str, operands: list) -> list:
-        # condition codes (cset/csel/...) and barriers (dmb) arrive parsed as symbols, since they collide with
-        # plausible symbol names; resolve them from the mnemonic
-        if mnemonic in _ARM64_CONDITION_MNEMONICS and operands and isinstance(operands[-1], SymbolRef):
-            cond = as_condition(operands[-1].name)
-            if cond is not None:
-                return [*operands[:-1], cond]
-        if mnemonic == 'dmb' and operands and isinstance(operands[0], SymbolRef):
-            barrier = as_barrier(operands[0].name)
-            if barrier is not None:
-                return [barrier]
-        return operands
+        buffer.put(*encode_arm64(mnemonic, operands))
 
     def _emit_label_branch(self, buffer: CodeBuffer, mnemonic: str, head: list, target: Label, addend: int) -> None:
-        check.arg(addend == 0, 'branch to a local label with an addend is unsupported')
+        if addend != 0:
+            raise ValueError('branch to a local label with an addend is unsupported')
 
-        def encoder(offset: int, resolve: LabelResolver) -> bytes:
-            return encode_arm64(mnemonic, (*head, resolve(target) - offset))[0]
-
-        buffer.put_patch(4, encoder)
+        buffer.put_patch(4, make_arm64_branch_patch(mnemonic, head, target))

@@ -4,12 +4,18 @@ over it. Branch instructions targeting a fragment-local Label are fixed-width, s
 that resolve the 4-byte word once the label offset is known. The register constants are reachable as attributes
 (``asm.X29``) via the Arm64Registers mixin.
 """
+import struct
 import typing as ta
 
 from ...utils import check
 from ..assembling import AssemblerBase
+from ..buffers import LabelResolver
+from ..buffers import PatchEncoder
+from ..errors import EncodingError
 from ..labels import Label
 from .encoding import encode_arm64
+from .fields import BranchField
+from .fields import RegField
 from .immediates import match_movn
 from .immediates import match_movz
 from .operands import Arm64Condition
@@ -20,10 +26,13 @@ from .operands import Arm64ShiftedImmediate
 from .registers import Arm64Register
 from .registers import Arm64RegisterKind
 from .registers import Arm64Registers
+from .specs import ARM64_SPECS_BY_MNEMONIC
 
 
 ##
 
+
+_PACK_U32 = struct.Struct('<I').pack
 
 # the branch/pc-relative mnemonics whose final operand is a (label) target
 _BRANCH_TARGET_LAST: ta.AbstractSet[str] = frozenset([
@@ -38,22 +47,106 @@ _BRANCH_TARGET_LAST: ta.AbstractSet[str] = frozenset([
 ])
 
 
+def _build_branch_tables() -> tuple[
+    dict[str, tuple[int, int, int, int]],
+    dict[tuple[str, Arm64RegisterKind], tuple[int, int, int, int, int]],
+    dict[str, tuple[int, int, int]],
+]:
+    branch0: dict[str, tuple[int, int, int, int]] = {}
+    branch1: dict[tuple[str, Arm64RegisterKind], tuple[int, int, int, int, int]] = {}
+    fallback: dict[str, tuple[int, int, int]] = {}
+    for mn in _BRANCH_TARGET_LAST:
+        for spec in ARM64_SPECS_BY_MNEMONIC[mn]:
+            ops = spec.operands
+            if not ops or type(ops[-1]) is not BranchField:
+                continue
+            bf = ops[-1]
+            lim = 1 << (bf.bits + 1)
+            mask = (1 << bf.bits) - 1
+            shift = bf.shift
+            if len(ops) == 1:
+                branch0[mn] = (spec.bits, lim, mask, shift)
+            elif len(ops) == 2 and type(ops[0]) is RegField:
+                rf = ops[0]
+                entry = (spec.bits, rf.shift, lim, mask, shift)
+                branch1.setdefault((mn, rf.base), entry)
+                if rf.alt31 is not None:
+                    branch1.setdefault((mn, rf.alt31), entry)
+            else:
+                fallback[mn] = (lim, mask, shift)
+    return branch0, branch1, fallback
+
+
+_BRANCH0, _BRANCH1, _BRANCH_FALLBACK = _build_branch_tables()
+
+
+@ta.final
+class _Arm64BranchPatch:
+    """Fixed-width arm64 PC-relative patch: base word encoded once, only delta OR'd in at finish time."""
+
+    __slots__ = ('_base_word', '_lim', '_mask', '_shift', '_target', '_mnemonic')
+
+    def __init__(
+            self,
+            base_word: int,
+            lim: int,
+            mask: int,
+            shift: int,
+            target: Label,
+            mnemonic: str,
+    ) -> None:
+        self._base_word = base_word
+        self._lim = lim
+        self._mask = mask
+        self._shift = shift
+        self._target = target
+        self._mnemonic = mnemonic
+
+    def __call__(self, offset: int, resolve: LabelResolver) -> bytes:
+        delta = resolve(self._target) - offset
+        if (delta & 3) != 0 or not (-self._lim <= delta < self._lim):
+            raise EncodingError(f'no encodable form of {self._mnemonic!r} for branch displacement {delta}')
+        return _PACK_U32(self._base_word | (((delta >> 2) & self._mask) << self._shift))
+
+
+def make_arm64_branch_patch(
+        mnemonic: str,
+        head: ta.Sequence[Arm64Operand],
+        target: Label,
+) -> PatchEncoder:
+    """Pre-encode an arm64 label-targeted branch or literal load into a direct word-patching callback."""
+
+    nh = len(head)
+    if nh == 0:
+        if (info0 := _BRANCH0.get(mnemonic)) is not None:
+            base_word, lim, mask, shift = info0
+            return _Arm64BranchPatch(base_word, lim, mask, shift, target, mnemonic)
+    elif nh == 1:
+        o0 = head[0]
+        if type(o0) is Arm64Register and (info1 := _BRANCH1.get((mnemonic, o0.kind))) is not None:
+            base_bits, rshift, lim, mask, shift = info1
+            return _Arm64BranchPatch(base_bits | (o0.index << rshift), lim, mask, shift, target, mnemonic)
+    if (fb := _BRANCH_FALLBACK.get(mnemonic)) is not None:
+        base_bytes = encode_arm64(mnemonic, (*head, 0))[0]
+        base_word = int.from_bytes(base_bytes, 'little')
+        lim, mask, shift = fb
+        return _Arm64BranchPatch(base_word, lim, mask, shift, target, mnemonic)
+    # Invalid operand combination for a label branch: fail closed via encode_arm64
+    encode_arm64(mnemonic, (*head, 0))
+    raise EncodingError(f'unsupported arm64 label branch: {mnemonic!r}')
+
+
 class Arm64Assembler(AssemblerBase, Arm64Registers):
     def emit(self, mnemonic: str, *operands: Arm64Operand) -> None:
         # a branch to a fragment-local label is patched once the label resolves
-        if mnemonic in _BRANCH_TARGET_LAST and operands and isinstance(operands[-1], Label):
+        if operands and isinstance(operands[-1], Label) and mnemonic in _BRANCH_TARGET_LAST:
             self._emit_label_branch(mnemonic, operands)
             return
         self.put_bytes(*encode_arm64(mnemonic, operands))
 
     def _emit_label_branch(self, mnemonic: str, operands: tuple[Arm64Operand, ...]) -> None:
-        target = check.isinstance(operands[-1], Label)
-        head = operands[:-1]
-
-        def encoder(offset: int, resolve: ta.Callable[[Label], int]) -> bytes:
-            return encode_arm64(mnemonic, (*head, resolve(target) - offset))[0]
-
-        self.buffer.put_patch(4, encoder)
+        target = ta.cast(Label, operands[-1])
+        self.buffer.put_patch(4, make_arm64_branch_patch(mnemonic, operands[:-1], target))
 
     @staticmethod
     def _alignment_filler(size: int) -> bytes:
