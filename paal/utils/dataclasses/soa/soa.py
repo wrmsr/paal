@@ -24,9 +24,9 @@ import types
 import typing as ta
 
 from .. import internals as dci
-from ..inline.inline import _InlineFieldPlan
-from ..inline.inline import render_ctor_expr
-from ..inline.inline import render_tuple_expr
+from ..inline.inline import InlineFieldPlan
+from ..inline.inline import render_inline_ctor_expr
+from ..inline.inline import render_inline_tuple_expr
 from ..misc import replace
 from ..names import _FIELD_NAMES_ATTR
 from ..names import _GENERATED_ATTR
@@ -51,14 +51,14 @@ from ..names import _SOA_TYPE_ERROR_LOCAL
 from ..names import _SOA_TYPE_LOCAL
 from ..names import _SOA_UNPICKLE_LOCAL
 from ..names import _SOA_VIEW_ATTR
-from ..processing.base import _AspectProcessor
-from ..processing.codegen import _ClassSrc
-from ..processing.codegen import _FuncSrc
-from ..processing.codegen import _GenClass
-from ..processing.codegen import _GenFunc
-from ..processing.context import _ProcessingContext
+from ..processing.base import AspectProcessor
+from ..processing.codegen import ClassSrc
+from ..processing.codegen import FuncSrc
+from ..processing.codegen import GenClass
+from ..processing.codegen import GenFunc
+from ..processing.context import ProcessingContext
 from ..structs import get_field_struct_options
-from ..unboxed import _infer_auto_unboxed
+from ..unboxed import infer_auto_unboxed
 
 
 T = ta.TypeVar('T')
@@ -221,7 +221,7 @@ class _SoaCol:
         return f'(1 if {val_expr} else 0)' if self.is_bool else val_expr
 
 
-def _plan_soa_columns(ctx: _ProcessingContext) -> tuple[_SoaCol, ...]:
+def _plan_soa_columns(ctx: ProcessingContext) -> tuple[_SoaCol, ...]:
     cls = ctx.cls
     cso = ctx.class_struct_options()
     cols: list[_SoaCol] = []
@@ -232,7 +232,7 @@ def _plan_soa_columns(ctx: _ProcessingContext) -> tuple[_SoaCol, ...]:
         elif isinstance(f_opt.unboxed, str):
             kind = f_opt.unboxed
         elif cso.unboxed == 'auto':
-            kind = _infer_auto_unboxed(cls, sf)
+            kind = infer_auto_unboxed(cls, sf)
         else:
             kind = 'obj'
         tc = _ARRAY_TYPECODES.get(kind)
@@ -348,12 +348,12 @@ def _copy_user_methods_to_view(real_cls: type, view_cls: type) -> None:
 ##
 
 
-class _SoaProcessor(_AspectProcessor):
+class SoaProcessor(AspectProcessor):
     def _build_view_class(
             self,
             cols: tuple[_SoaCol, ...],
             col_by_slot: ta.Mapping[str, _SoaCol],
-    ) -> _GenClass:
+    ) -> GenClass:
         ctx = self._ctx
         cls = ctx.cls
         params = ctx.params
@@ -376,7 +376,7 @@ class _SoaProcessor(_AspectProcessor):
         for ip_item in inline_plans.values():
             view_locals.update(ip_item.cls_locals)
 
-        view_funcs: list[_GenFunc] = []
+        view_funcs: list[GenFunc] = []
 
         # __init__
         if frozen:
@@ -389,7 +389,7 @@ class _SoaProcessor(_AspectProcessor):
                 '        self._soa = _soa',
                 '        self._idx = _idx',
             ]
-        view_funcs.append(_GenFunc('__init__', _FuncSrc(('self', '_soa', '_idx'), init_body)))
+        view_funcs.append(GenFunc('__init__', FuncSrc(('self', '_soa', '_idx'), init_body)))
 
         # Field properties (plain + inline)
         def _view_slot_expr(slot_name: str) -> str:
@@ -399,11 +399,11 @@ class _SoaProcessor(_AspectProcessor):
             if (ip := inline_plans.get(f.name)) is not None:
                 getter_src = self._build_view_inline_getter(ip, _view_slot_expr)
                 setter_src = None if frozen else self._build_view_inline_setter(ip, col_by_slot)
-                view_funcs.append(_GenFunc(f.name, getter_src, setter_src=setter_src))
+                view_funcs.append(GenFunc(f.name, getter_src, setter_src=setter_src))
             else:
                 col = col_by_slot[f.name]
                 getter_body = [f'        return {col.read_expr("self._soa", "self._idx")}']
-                getter_src = _FuncSrc(('self',), getter_body, decorator='@property')
+                getter_src = FuncSrc(('self',), getter_body, decorator='@property')
                 setter_src = None
                 if not frozen:
                     if col.is_bool:
@@ -418,21 +418,21 @@ class _SoaProcessor(_AspectProcessor):
                         ]
                     else:
                         setter_body = [f'        self._soa.{col.col_attr}[self._idx] = value']
-                    setter_src = _FuncSrc(('self', 'value'), setter_body, decorator=f'@{f.name}.setter')
-                view_funcs.append(_GenFunc(f.name, getter_src, setter_src=setter_src))
+                    setter_src = FuncSrc(('self', 'value'), setter_body, decorator=f'@{f.name}.setter')
+                view_funcs.append(GenFunc(f.name, getter_src, setter_src=setter_src))
 
         # Frozen guards
         if frozen:
-            view_funcs.append(_GenFunc(
+            view_funcs.append(GenFunc(
                 '__setattr__',
-                _FuncSrc(
+                FuncSrc(
                     ('self', 'name', 'value'),
                     [f'        raise {_SOA_FROZEN_ERROR_LOCAL}(f"cannot assign to field {{name!r}}")'],
                 ),
             ))
-            view_funcs.append(_GenFunc(
+            view_funcs.append(GenFunc(
                 '__delattr__',
-                _FuncSrc(
+                FuncSrc(
                     ('self', 'name'),
                     [f'        raise {_SOA_FROZEN_ERROR_LOCAL}(f"cannot delete field {{name!r}}")'],
                 ),
@@ -455,9 +455,9 @@ class _SoaProcessor(_AspectProcessor):
                     '            ")"',
                     '        )',
                 ]
-            view_funcs.append(_GenFunc(
+            view_funcs.append(GenFunc(
                 '__repr__',
-                _FuncSrc(('self',), repr_body, decorator=f'@{_SOA_RECURSIVE_REPR_LOCAL}()'),
+                FuncSrc(('self',), repr_body, decorator=f'@{_SOA_RECURSIVE_REPR_LOCAL}()'),
             ))
 
         # __eq__ (accepts both view and owning dataclass!)
@@ -474,9 +474,9 @@ class _SoaProcessor(_AspectProcessor):
                     ],
                     '            )',
                 ]
-            view_funcs.append(_GenFunc(
+            view_funcs.append(GenFunc(
                 '__eq__',
-                _FuncSrc(
+                FuncSrc(
                     ('self', 'other'),
                     [
                         '        if self is other:',
@@ -508,9 +508,9 @@ class _SoaProcessor(_AspectProcessor):
                         *[f'                other.{f.name},' for f in ord_flds],
                         '            )',
                     ]
-                view_funcs.append(_GenFunc(
+                view_funcs.append(GenFunc(
                     mname,
-                    _FuncSrc(
+                    FuncSrc(
                         ('self', 'other'),
                         [
                             '        ocls = other.__class__',
@@ -541,7 +541,7 @@ class _SoaProcessor(_AspectProcessor):
             hash_exprs: list[str] = []
             for f in hash_flds:
                 if (ip := inline_plans.get(f.name)) is not None and ip.flat_hash_tree is not None:
-                    hash_exprs.append(render_tuple_expr(ip.flat_hash_tree, 'self', slot_expr=_view_slot_expr))
+                    hash_exprs.append(render_inline_tuple_expr(ip.flat_hash_tree, 'self', slot_expr=_view_slot_expr))
                 else:
                     hash_exprs.append(f'self.{f.name}')
             if not hash_exprs:
@@ -552,21 +552,21 @@ class _SoaProcessor(_AspectProcessor):
                     *[f'            {expr},' for expr in hash_exprs],
                     '        ))',
                 ]
-            view_funcs.append(_GenFunc('__hash__', _FuncSrc(('self',), h_body)))
+            view_funcs.append(GenFunc('__hash__', FuncSrc(('self',), h_body)))
 
         # __copy__ / __deepcopy__ -> produce real owning dataclass instance!
-        view_funcs.append(_GenFunc(
+        view_funcs.append(GenFunc(
             '__copy__',
-            _FuncSrc(('self',), [f'        return {_SOA_REPLACE_LOCAL}(self)']),
+            FuncSrc(('self',), [f'        return {_SOA_REPLACE_LOCAL}(self)']),
         ))
-        view_funcs.append(_GenFunc(
+        view_funcs.append(GenFunc(
             '__deepcopy__',
-            _FuncSrc(('self', 'memo'), [f'        return {_SOA_DEEPCOPY_LOCAL}(self, memo)']),
+            FuncSrc(('self', 'memo'), [f'        return {_SOA_DEEPCOPY_LOCAL}(self, memo)']),
         ))
 
-        return _GenClass(
+        return GenClass(
             _SOA_VIEW_ATTR,
-            _ClassSrc(
+            ClassSrc(
                 body=view_body,
                 funcs=view_funcs,
             ),
@@ -576,10 +576,10 @@ class _SoaProcessor(_AspectProcessor):
 
     @staticmethod
     def _build_view_inline_getter(
-            plan: _InlineFieldPlan,
+            plan: InlineFieldPlan,
             slot_expr: ta.Callable[[str], str],
-    ) -> _FuncSrc:
-        ctor_lines = render_ctor_expr(plan.ctor_node, 'self', '        ', slot_expr=slot_expr)
+    ) -> FuncSrc:
+        ctor_lines = render_inline_ctor_expr(plan.ctor_node, 'self', '        ', slot_expr=slot_expr)
         ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
         if plan.nullable:
             present_slot = plan.present_slot
@@ -592,13 +592,13 @@ class _SoaProcessor(_AspectProcessor):
             ]
         else:
             body = ctor_lines
-        return _FuncSrc(('self',), body, decorator='@property')
+        return FuncSrc(('self',), body, decorator='@property')
 
     @staticmethod
     def _build_view_inline_setter(
-            plan: _InlineFieldPlan,
+            plan: InlineFieldPlan,
             col_by_slot: ta.Mapping[str, _SoaCol],
-    ) -> _FuncSrc:
+    ) -> FuncSrc:
         if plan.nullable:
             present_slot = plan.present_slot
             if present_slot is None:
@@ -641,9 +641,9 @@ class _SoaProcessor(_AspectProcessor):
                     for leaf in plan.leaf_slots
                 ],
             ]
-        return _FuncSrc(('self', 'value'), body, decorator=f'@{plan.field_name}.setter')
+        return FuncSrc(('self', 'value'), body, decorator=f'@{plan.field_name}.setter')
 
-    def _build_storage_class(self, cols: tuple[_SoaCol, ...]) -> _GenClass:
+    def _build_storage_class(self, cols: tuple[_SoaCol, ...]) -> GenClass:
         cls = self._ctx.cls
 
         storage_locals: dict[str, ta.Any] = {
@@ -684,7 +684,7 @@ class _SoaProcessor(_AspectProcessor):
             '__final__ = True',
             *slots_lines,
         ]
-        funcs: list[_GenFunc] = []
+        funcs: list[GenFunc] = []
 
         # _init_columns (slice-copy prebuilt empty array prototypes: ~2.3x faster than `array.array(tc)`)
         if not cols:
@@ -698,17 +698,17 @@ class _SoaProcessor(_AspectProcessor):
                 )
                 for c in cols
             ]
-        funcs.append(_GenFunc('_init_columns', _FuncSrc(('self',), init_cols_body)))
+        funcs.append(GenFunc('_init_columns', FuncSrc(('self',), init_cols_body)))
 
         # __len__ & __bool__ (1-op functions so HIR always splices them cleanly!)
-        funcs.append(_GenFunc('__len__', _FuncSrc(('self',), [f'        return {len_expr}'])))
-        funcs.append(_GenFunc('__bool__', _FuncSrc(('self',), [f'        return {bool_expr}'])))
+        funcs.append(GenFunc('__len__', FuncSrc(('self',), [f'        return {len_expr}'])))
+        funcs.append(GenFunc('__bool__', FuncSrc(('self',), [f'        return {bool_expr}'])))
 
         # __getitem__ (fast int path including negative wrap inline, <= 48 bytecode insns so HIR always splices
         # even when slices and negative indices are both hot, with a single unmerged _View return!)
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc(
             '__getitem__',
-            _FuncSrc(
+            FuncSrc(
                 ('self', 'idx'),
                 [
                     f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL}:',
@@ -752,7 +752,7 @@ class _SoaProcessor(_AspectProcessor):
                     f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
             ]
-        funcs.append(_GenFunc('_getitem_slow', _FuncSrc(('self', 'idx'), getitem_slow_body)))
+        funcs.append(GenFunc('_getitem_slow', FuncSrc(('self', 'idx'), getitem_slow_body)))
 
         # __setitem__ (fast non-negative int + real cls path; negative/view/slice/errors outlined to _setitem_slow!)
         if not cols:
@@ -779,8 +779,8 @@ class _SoaProcessor(_AspectProcessor):
                 '            return',
                 '        self._set_slice(idx, value)',
             ]
-            funcs.append(_GenFunc('__setitem__', _FuncSrc(('self', 'idx', 'value'), setitem_body)))
-            funcs.append(_GenFunc('_setitem_slow', _FuncSrc(('self', 'idx', 'value'), setitem_slow_body)))
+            funcs.append(GenFunc('__setitem__', FuncSrc(('self', 'idx', 'value'), setitem_body)))
+            funcs.append(GenFunc('_setitem_slow', FuncSrc(('self', 'idx', 'value'), setitem_slow_body)))
         else:
             setitem_body = [
                 (
@@ -823,8 +823,8 @@ class _SoaProcessor(_AspectProcessor):
                     f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{vcls.__qualname__}}")'
                 ),
             ]
-            funcs.append(_GenFunc('__setitem__', _FuncSrc(('self', 'idx', 'value'), setitem_body)))
-            funcs.append(_GenFunc('_setitem_slow', _FuncSrc(('self', 'idx', 'value'), setitem_slow_body)))
+            funcs.append(GenFunc('__setitem__', FuncSrc(('self', 'idx', 'value'), setitem_body)))
+            funcs.append(GenFunc('_setitem_slow', FuncSrc(('self', 'idx', 'value'), setitem_slow_body)))
 
         # _set_slice
         if not cols:
@@ -863,7 +863,7 @@ class _SoaProcessor(_AspectProcessor):
                 '            value = tmp',
                 *[f'        self.{c.col_attr}[idx] = value.{c.col_attr}' for c in cols],
             ]
-        funcs.append(_GenFunc('_set_slice', _FuncSrc(('self', 'idx', 'value'), set_slice_body)))
+        funcs.append(GenFunc('_set_slice', FuncSrc(('self', 'idx', 'value'), set_slice_body)))
 
         # __delitem__
         if not cols:
@@ -889,7 +889,7 @@ class _SoaProcessor(_AspectProcessor):
             delitem_body = [
                 *[f'        del self.{c.col_attr}[idx]' for c in cols],
             ]
-        funcs.append(_GenFunc('__delitem__', _FuncSrc(('self', 'idx'), delitem_body)))
+        funcs.append(GenFunc('__delitem__', FuncSrc(('self', 'idx'), delitem_body)))
 
         # append (view path outlined to _append_view so both paths stay small and splice cleanly in HIR!)
         if not cols:
@@ -902,7 +902,7 @@ class _SoaProcessor(_AspectProcessor):
                 ),
                 '        self._len += 1',
             ]
-            funcs.append(_GenFunc('append', _FuncSrc(('self', 'item'), append_body)))
+            funcs.append(GenFunc('append', FuncSrc(('self', 'item'), append_body)))
         else:
             append_body = [
                 f'        if {_SOA_TYPE_LOCAL}(item) is {_SOA_CLS_LOCAL}:',
@@ -927,8 +927,8 @@ class _SoaProcessor(_AspectProcessor):
                     f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{{_SOA_TYPE_LOCAL}(item).__qualname__}}")'
                 ),
             ]
-            funcs.append(_GenFunc('append', _FuncSrc(('self', 'item'), append_body)))
-            funcs.append(_GenFunc('_append_slow', _FuncSrc(('self', 'item'), append_slow_body)))
+            funcs.append(GenFunc('append', FuncSrc(('self', 'item'), append_body)))
+            funcs.append(GenFunc('_append_slow', FuncSrc(('self', 'item'), append_slow_body)))
 
         # extend
         if not cols:
@@ -947,7 +947,7 @@ class _SoaProcessor(_AspectProcessor):
                 '        for item in items:',
                 '            self.append(item)',
             ]
-        funcs.append(_GenFunc('extend', _FuncSrc(('self', 'items'), extend_body)))
+        funcs.append(GenFunc('extend', FuncSrc(('self', 'items'), extend_body)))
 
         # insert
         if not cols:
@@ -981,7 +981,7 @@ class _SoaProcessor(_AspectProcessor):
                     f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
                 ),
             ]
-        funcs.append(_GenFunc('insert', _FuncSrc(('self', 'idx', 'item'), insert_body)))
+        funcs.append(GenFunc('insert', FuncSrc(('self', 'idx', 'item'), insert_body)))
 
         # materialize(idx) -> real owning dataclass instance (direct slot population, skips __post_init__!)
         if not cols:
@@ -1007,7 +1007,7 @@ class _SoaProcessor(_AspectProcessor):
                 ],
                 '        return obj',
             ]
-        funcs.append(_GenFunc('materialize', _FuncSrc(('self', 'idx'), mat_body)))
+        funcs.append(GenFunc('materialize', FuncSrc(('self', 'idx'), mat_body)))
 
         # pop(idx=-1) -> materialized real dataclass instance (never a dangling view!)
         if not cols:
@@ -1035,7 +1035,7 @@ class _SoaProcessor(_AspectProcessor):
                 *[f'        self.{c.col_attr}.pop(idx)' for c in cols],
                 '        return res',
             ]
-        funcs.append(_GenFunc('pop', _FuncSrc(('self', 'idx=-1'), pop_body)))
+        funcs.append(GenFunc('pop', FuncSrc(('self', 'idx=-1'), pop_body)))
 
         # clear
         if not cols:
@@ -1049,7 +1049,7 @@ class _SoaProcessor(_AspectProcessor):
                 )
                 for c in cols
             ]
-        funcs.append(_GenFunc('clear', _FuncSrc(('self',), clear_body)))
+        funcs.append(GenFunc('clear', FuncSrc(('self',), clear_body)))
 
         # copy
         if not cols:
@@ -1071,20 +1071,20 @@ class _SoaProcessor(_AspectProcessor):
                 ],
                 '        return out',
             ]
-        funcs.append(_GenFunc('copy', _FuncSrc(('self',), copy_body)))
+        funcs.append(GenFunc('copy', FuncSrc(('self',), copy_body)))
 
         # reverse
         if not cols:
             rev_body = ['        pass']
         else:
             rev_body = [f'        self.{c.col_attr}.reverse()' for c in cols]
-        funcs.append(_GenFunc('reverse', _FuncSrc(('self',), rev_body)))
+        funcs.append(GenFunc('reverse', FuncSrc(('self',), rev_body)))
 
         # _shrink_tail(n): cold helper for large tail deletions (> 64) so `replace_reversed` stays Generic-free.
         if cols:
-            funcs.append(_GenFunc(
+            funcs.append(GenFunc(
                 '_shrink_tail',
-                _FuncSrc(('self', 'n'), [f'        del self.{c.col_attr}[n:]' for c in cols]),
+                FuncSrc(('self', 'n'), [f'        del self.{c.col_attr}[n:]' for c in cols]),
             ))
 
         # replace_reversed(src, n): replace `self` in-place with `src[n - 1::-1]`, reusing column buffers in place.
@@ -1145,7 +1145,7 @@ class _SoaProcessor(_AspectProcessor):
                 *[f'            d{i}.append(s{i}[j])' for i in range(len(cols))],
                 '            j -= 1',
             ]
-        funcs.append(_GenFunc('replace_reversed', _FuncSrc(('self', 'src', 'n'), rep_rev_body)))
+        funcs.append(GenFunc('replace_reversed', FuncSrc(('self', 'src', 'n'), rep_rev_body)))
 
         # __add__ / __iadd__
         if not cols:
@@ -1164,20 +1164,20 @@ class _SoaProcessor(_AspectProcessor):
                 *[f'        out.{c.col_attr} = self.{c.col_attr} + other.{c.col_attr}' for c in cols],
                 '        return out',
             ]
-        funcs.append(_GenFunc('__add__', _FuncSrc(('self', 'other'), add_body)))
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc('__add__', FuncSrc(('self', 'other'), add_body)))
+        funcs.append(GenFunc(
             '__iadd__',
-            _FuncSrc(('self', 'other'), ['        self.extend(other)', '        return self']),
+            FuncSrc(('self', 'other'), ['        self.extend(other)', '        return self']),
         ))
 
         # to_list / __iter__ / __reversed__
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc(
             'to_list',
-            _FuncSrc(('self',), [f'        return [self.materialize(i) for i in range({len_expr})]']),
+            FuncSrc(('self',), [f'        return [self.materialize(i) for i in range({len_expr})]']),
         ))
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc(
             '__iter__',
-            _FuncSrc(
+            FuncSrc(
                 ('self',),
                 [
                     f'        for i in range({len_expr}):',
@@ -1185,9 +1185,9 @@ class _SoaProcessor(_AspectProcessor):
                 ],
             ),
         ))
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc(
             '__reversed__',
-            _FuncSrc(
+            FuncSrc(
                 ('self',),
                 [
                     f'        for i in range({len_expr} - 1, -1, -1):',
@@ -1218,10 +1218,10 @@ class _SoaProcessor(_AspectProcessor):
                 '            )',
                 '        return NotImplemented',
             ]
-        funcs.append(_GenFunc('__eq__', _FuncSrc(('self', 'other'), eq_body)))
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc('__eq__', FuncSrc(('self', 'other'), eq_body)))
+        funcs.append(GenFunc(
             '__repr__',
-            _FuncSrc(
+            FuncSrc(
                 ('self',),
                 [
                     f'        items = ", ".join(repr(self[i]) for i in range({len_expr}))',
@@ -1243,16 +1243,16 @@ class _SoaProcessor(_AspectProcessor):
             setstate_body = [
                 *[f'        self.{c.col_attr} = state[{i}]' for i, c in enumerate(cols)],
             ]
-        funcs.append(_GenFunc('__getstate__', _FuncSrc(('self',), getstate_body)))
-        funcs.append(_GenFunc('__setstate__', _FuncSrc(('self', 'state'), setstate_body)))
-        funcs.append(_GenFunc(
+        funcs.append(GenFunc('__getstate__', FuncSrc(('self',), getstate_body)))
+        funcs.append(GenFunc('__setstate__', FuncSrc(('self', 'state'), setstate_body)))
+        funcs.append(GenFunc(
             '__reduce__',
-            _FuncSrc(('self',), [f'        return ({_SOA_UNPICKLE_LOCAL}, ({_SOA_CLS_LOCAL}, self.__getstate__()))']),
+            FuncSrc(('self',), [f'        return ({_SOA_UNPICKLE_LOCAL}, ({_SOA_CLS_LOCAL}, self.__getstate__()))']),
         ))
 
-        return _GenClass(
+        return GenClass(
             _SOA_STORAGE_ATTR,
-            _ClassSrc(
+            ClassSrc(
                 bases=(_SOA_BASE_LOCAL,),
                 body=storage_body,
                 funcs=funcs,
@@ -1261,7 +1261,7 @@ class _SoaProcessor(_AspectProcessor):
             unconditional_add=True,
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult | None:
+    def process(self) -> AspectProcessor._ProcessResult | None:
         if not self._ctx.class_extra_options().soa:
             return None
 
@@ -1308,7 +1308,7 @@ class _SoaProcessor(_AspectProcessor):
 
             _copy_user_methods_to_view(ret_cls, view_cls)
 
-        return _AspectProcessor._ProcessResult(
+        return AspectProcessor._ProcessResult(
             classes=[view_gen, storage_gen],
             post_rebuild=post_rebuild,
         )

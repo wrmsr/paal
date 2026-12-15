@@ -331,7 +331,7 @@ Replaced the ad-hoc `@dc.no_gc`, `@dc.arena`, `@dc.unboxed`, and `dc.unboxed_as`
   - `@dc.class_extra_options(cache_hash=..., repr_id=..., terse_repr=..., default_repr_fn=...)`
   - `dc.field_extra_options(repr_fn=..., repr_priority=..., inline=...)`
 
-(`49de1fa` subsequently factored `UnboxedType`, `UNBOXED_TYPES`, `_UNBOXED_MEMBER_ALIGNS`, and `_infer_auto_unboxed`
+(`49de1fa` subsequently factored `UnboxedType`, `UNBOXED_TYPES`, `_UNBOXED_MEMBER_ALIGNS`, and `infer_auto_unboxed`
 into `paal/utils/dataclasses/unboxed.py`.)
 
 ### 8.2 Pure-Python `@dc.field_extra_options(inline=True)` & HIR Escape Support (`9960c68`, `7aaaf68`)

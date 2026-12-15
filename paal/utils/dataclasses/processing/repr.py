@@ -5,23 +5,23 @@ import typing as ta
 
 from ...cached import cached_nullary
 from ..names import _RECURSIVE_REPR_LOCAL
-from .base import _AspectProcessor
-from .codegen import _FuncSrc
-from .codegen import _GenFunc
+from .base import AspectProcessor
+from .codegen import FuncSrc
+from .codegen import GenFunc
 
 
 ##
 
 
-class _ReprProcessor(_AspectProcessor):
+class ReprProcessor(AspectProcessor):
     @cached_nullary
     def repr_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.repr]
 
-    def _build_src(self) -> _FuncSrc:
+    def _build_src(self) -> FuncSrc:
         flds = self.repr_fields()
 
-        return _FuncSrc(
+        return FuncSrc(
             ('self',),
             [
                 f'        return f"{{self.__class__.__qualname__}}()"',
@@ -39,13 +39,13 @@ class _ReprProcessor(_AspectProcessor):
             decorator=f'@{_RECURSIVE_REPR_LOCAL}()',
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult | None:
+    def process(self) -> AspectProcessor._ProcessResult | None:
         if not self._ctx.params.repr:
             return None
 
-        return _AspectProcessor._ProcessResult(
+        return AspectProcessor._ProcessResult(
             funcs=[
-                _GenFunc(
+                GenFunc(
                     '__repr__',
                     self._build_src,
                     locals={_RECURSIVE_REPR_LOCAL: reprlib.recursive_repr},

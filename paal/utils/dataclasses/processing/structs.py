@@ -7,11 +7,11 @@ import dataclasses as dc
 import typing as ta
 
 from ..structs import get_field_struct_options
-from ..unboxed import _UNBOXED_MEMBER_ALIGNS
-from ..unboxed import _infer_auto_unboxed
-from .slots import _get_inherited_slots
+from ..unboxed import UNBOXED_MEMBER_ALIGNS
+from ..unboxed import infer_auto_unboxed
 from .slots import _post_add_slots
 from .slots import _pre_add_slots
+from .slots import get_inherited_slots
 
 
 T = ta.TypeVar('T')
@@ -21,22 +21,22 @@ T = ta.TypeVar('T')
 
 
 @dc.dataclass(frozen=True, kw_only=True)
-class _StructPlan:
+class StructPlan:
     own_names: ta.Sequence[str]
     packed_specs: ta.Sequence[tuple[str, str]]
 
 
-def _plan_struct(
+def plan_struct(
         cls: type,
         defined_fields: ta.Sequence[dc.Field],
         *,
         no_gc: bool,
         unboxed: bool | ta.Literal['auto'] | None,
-) -> _StructPlan | None:
+) -> StructPlan | None:
     fields_dict = {f.name: f for f in defined_fields}
     field_names = tuple(fields_dict)
 
-    inherited_slots = _get_inherited_slots(cls)
+    inherited_slots = get_inherited_slots(cls)
 
     own_names = tuple(n for n in field_names if n not in inherited_slots)
 
@@ -50,7 +50,7 @@ def _plan_struct(
         elif isinstance(f_opt.unboxed, str):
             kind = f_opt.unboxed
         elif unboxed == 'auto':
-            kind = _infer_auto_unboxed(cls, f)
+            kind = infer_auto_unboxed(cls, f)
         else:
             kind = 'obj'
         if kind != 'obj':
@@ -64,20 +64,20 @@ def _plan_struct(
     # layout 100% deterministic across processes for Vault reload.
     packed_specs = tuple(sorted(
         own_specs,
-        key=lambda kv: _UNBOXED_MEMBER_ALIGNS[kv[1]],
+        key=lambda kv: UNBOXED_MEMBER_ALIGNS[kv[1]],
         reverse=True,
     ))
 
-    return _StructPlan(
+    return StructPlan(
         own_names=own_names,
         packed_specs=packed_specs,
     )
 
 
-def _make_struct_class(
+def make_struct_class(
         cls: type,
         slot_fields: ta.Sequence[dc.Field],
-        plan: _StructPlan,
+        plan: StructPlan,
         *,
         is_frozen: bool,
         weakref_slot: bool,

@@ -12,7 +12,7 @@ from ..names import _GENERATED_ATTR
 ##
 
 
-def _get_inherited_slots(cls: type) -> set[str]:
+def get_inherited_slots(cls: type) -> set[str]:
     return set(itertools.chain.from_iterable(map(dci.get_slots, cls.__mro__[1:-1])))
 
 
@@ -30,7 +30,7 @@ def _pre_add_slots(
         raise TypeError(f'{cls.__name__} already specifies __slots__')
 
     # Make sure slots don't overlap with those in base classes.
-    inherited_slots = _get_inherited_slots(cls)
+    inherited_slots = get_inherited_slots(cls)
 
     # Create a new dict for our new class.
     cls_dict = dict(cls.__dict__)
@@ -49,7 +49,7 @@ def _pre_add_slots(
     )
 
 
-def _add_slots(
+def add_slots(
         cls: type,
         slot_fields: ta.Sequence[dc.Field],
         *,

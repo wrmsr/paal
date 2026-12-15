@@ -11,9 +11,9 @@ from ..names import _HAS_DEFAULT_VALUE_FACTORY_LOCAL
 from ..names import _INLINE_VAL_ATTR_PREFIX
 from ..names import _OBJECT_SETATTR_LOCAL
 from ..names import _SELF_LOCAL
-from .base import _AspectProcessor
-from .codegen import _FuncSrc
-from .codegen import _GenFunc
+from .base import AspectProcessor
+from .codegen import FuncSrc
+from .codegen import GenFunc
 
 
 T = ta.TypeVar('T')
@@ -22,7 +22,7 @@ T = ta.TypeVar('T')
 ##
 
 
-class _InitProcessor(_AspectProcessor):
+class InitProcessor(AspectProcessor):
     class _FieldInit(ta.NamedTuple):
         f: dc.Field
         value: str | None
@@ -81,7 +81,7 @@ class _InitProcessor(_AspectProcessor):
             value = None
 
         # Now, actually generate the field assignment.
-        return _InitProcessor._FieldInit(
+        return InitProcessor._FieldInit(
             f,
             value,  # noqa
             fn_locals,
@@ -131,7 +131,7 @@ class _InitProcessor(_AspectProcessor):
 
         return f'{f.name}{default}'  # noqa
 
-    def _build_src(self) -> _FuncSrc:
+    def _build_src(self) -> FuncSrc:
         flds = self._ctx.all_init_fields()
         std_flds, kw_only_flds = self._ctx.fields_in_init_order()
 
@@ -200,7 +200,7 @@ class _InitProcessor(_AspectProcessor):
             _init_params += ['*']
             _init_params += [self._init_param(f) for f in kw_only_flds]
 
-        return _FuncSrc(
+        return FuncSrc(
             [self._self_name(), *_init_params],
             body_lines,
         )
@@ -225,7 +225,7 @@ class _InitProcessor(_AspectProcessor):
 
     #
 
-    def process(self) -> _AspectProcessor._ProcessResult | None:
+    def process(self) -> AspectProcessor._ProcessResult | None:
         if not self._ctx.params.init:
             return None
 
@@ -251,9 +251,9 @@ class _InitProcessor(_AspectProcessor):
 
         annotation_flds = [f.name for f in flds if f.init]
 
-        return _AspectProcessor._ProcessResult(
+        return AspectProcessor._ProcessResult(
             funcs=[
-                _GenFunc(
+                GenFunc(
                     '__init__',
                     self._build_src,
                     locals=fn_locals,

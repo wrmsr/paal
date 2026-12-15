@@ -35,7 +35,7 @@ UNBOXED_TYPES: frozenset[str] = frozenset({
     'f64',
 })
 
-_UNBOXED_MEMBER_ALIGNS: ta.Mapping[str, int] = {
+UNBOXED_MEMBER_ALIGNS: ta.Mapping[str, int] = {
     'bool': 1,
     'i8': 1,
     'u8': 1,
@@ -57,7 +57,7 @@ _AUTO_UNBOXED_BY_NAME: ta.Mapping[str, UnboxedType] = {
 }
 
 
-def _infer_auto_unboxed(cls: type, f: dc.Field) -> str:
+def infer_auto_unboxed(cls: type, f: dc.Field) -> str:
     ann = f.type
     if ann is bool:
         return 'bool'

@@ -3,20 +3,20 @@ import dataclasses as dc
 import typing as ta
 
 from ...cached import cached_nullary
-from .base import _AspectProcessor
-from .codegen import _FuncSrc
-from .codegen import _GenFunc
+from .base import AspectProcessor
+from .codegen import FuncSrc
+from .codegen import GenFunc
 
 
 ##
 
 
-class _EqProcessor(_AspectProcessor):
+class EqProcessor(AspectProcessor):
     @cached_nullary
     def cmp_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.compare]
 
-    def _build_src(self) -> _FuncSrc:
+    def _build_src(self) -> FuncSrc:
         flds = self.cmp_fields()
         inline_plans = self._ctx.inline_plans()
         cmp_exprs: list[str] = []
@@ -41,7 +41,7 @@ class _EqProcessor(_AspectProcessor):
                 f'            )',
             ]
 
-        return _FuncSrc(
+        return FuncSrc(
             ('self', 'other'),
             [
                 f'        if self is other:',
@@ -52,14 +52,14 @@ class _EqProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult | None:
+    def process(self) -> AspectProcessor._ProcessResult | None:
         if not self._ctx.params.eq:
             return None
 
         # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-        return _AspectProcessor._ProcessResult(
+        return AspectProcessor._ProcessResult(
             funcs=[
-                _GenFunc(
+                GenFunc(
                     '__eq__',
                     self._build_src,
                 ),

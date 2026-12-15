@@ -12,15 +12,15 @@ from ..names import _CACHED_HASH_ATTR
 
 
 if ta.TYPE_CHECKING:
-    from ..inline.inline import _InlineFieldPlan
+    from ..inline.inline import InlineFieldPlan
     from ..structs import ClassStructOptions
-    from .structs import _StructPlan
+    from .structs import StructPlan
 
 
 ##
 
 
-class _ProcessingContext:
+class ProcessingContext:
     def __init__(
             self,
             cls: type,
@@ -147,7 +147,7 @@ class _ProcessingContext:
     @cached_nullary
     def fields_in_init_order(self) -> FieldsInInitOrder:
         (std_init_flds, kw_only_init_flds) = dci.fields_in_init_order(self.all_init_fields())
-        return _ProcessingContext.FieldsInInitOrder(
+        return ProcessingContext.FieldsInInitOrder(
             std_init_flds,
             kw_only_init_flds,
         )
@@ -156,7 +156,7 @@ class _ProcessingContext:
     # Extension stuff
 
     @cached_nullary
-    def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
+    def inline_plans(self) -> ta.Mapping[str, InlineFieldPlan]:
         from ..inline.inline import plan_inline_fields
 
         return plan_inline_fields(self._cls, self._params, self.instance_fields())
@@ -185,14 +185,14 @@ class _ProcessingContext:
         return out
 
     @cached_nullary
-    def struct_plan(self) -> _StructPlan | None:
+    def struct_plan(self) -> StructPlan | None:
         if not self._params.slots:
             return None
 
-        from .structs import _plan_struct
+        from .structs import plan_struct
 
         cso = self.class_struct_options()
-        return _plan_struct(
+        return plan_struct(
             self._cls,
             self.slot_fields(),
             no_gc=cso.no_gc or False,
@@ -201,9 +201,9 @@ class _ProcessingContext:
 
     @cached_nullary
     def use_struct_cache_hash(self) -> bool:
-        from .slots import _get_inherited_slots
+        from .slots import get_inherited_slots
 
         return (
             self.struct_plan() is not None and
-            _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
+            _CACHED_HASH_ATTR not in get_inherited_slots(self._cls)
         )

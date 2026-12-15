@@ -16,7 +16,7 @@ from ..names import _GENERATED_ATTR
 
 
 @dc.dataclass(frozen=True)
-class _FuncSrc:
+class FuncSrc:
     params: ta.Sequence[str]
     body: ta.Sequence[str]
 
@@ -25,13 +25,16 @@ class _FuncSrc:
     decorator: str | None = None
 
 
+#
+
+
 NO_RETURN_TYPE = sentinel('NO_RETURN_TYPE')
 
 
 @dc.dataclass(frozen=True)
-class _GenFunc:
+class GenFunc:
     name: str
-    src: _FuncSrc | ta.Callable[[], _FuncSrc]
+    src: FuncSrc | ta.Callable[[], FuncSrc]
 
     _: dc.KW_ONLY
 
@@ -40,14 +43,17 @@ class _GenFunc:
     overwrite_error: bool | str = False
     unconditional_add: bool = False
     annotation_fields: ta.Sequence[str] | None = None
-    setter_src: _FuncSrc | ta.Callable[[], _FuncSrc] | None = None
+    setter_src: FuncSrc | ta.Callable[[], FuncSrc] | None = None
+
+
+#
 
 
 @dc.dataclass(frozen=True)
-class _ClassSrc:
+class ClassSrc:
     bases: ta.Sequence[str] = ()
     body: ta.Sequence[str] = ()
-    funcs: ta.Sequence[_GenFunc] = ()
+    funcs: ta.Sequence[GenFunc] = ()
 
     _: dc.KW_ONLY
 
@@ -55,9 +61,9 @@ class _ClassSrc:
 
 
 @dc.dataclass(frozen=True)
-class _GenClass:
+class GenClass:
     name: str
-    src: _ClassSrc | ta.Callable[[], _ClassSrc]
+    src: ClassSrc | ta.Callable[[], ClassSrc]
 
     _: dc.KW_ONLY
 
@@ -67,25 +73,28 @@ class _GenClass:
     post_process: ta.Callable[[type, type], type] | None = None
 
 
-_GenDef: ta.TypeAlias = _GenFunc | _GenClass
+#
+
+
+GenDef: ta.TypeAlias = GenFunc | GenClass
 
 
 ##
 
 
-def _resolve_func_src(src: _FuncSrc | ta.Callable[[], _FuncSrc]) -> _FuncSrc:
-    return src if isinstance(src, _FuncSrc) else src()
+def _resolve_func_src(src: FuncSrc | ta.Callable[[], FuncSrc]) -> FuncSrc:
+    return src if isinstance(src, FuncSrc) else src()
 
 
-def _resolve_class_src(src: _ClassSrc | ta.Callable[[], _ClassSrc]) -> _ClassSrc:
-    return src if isinstance(src, _ClassSrc) else src()
+def _resolve_class_src(src: ClassSrc | ta.Callable[[], ClassSrc]) -> ClassSrc:
+    return src if isinstance(src, ClassSrc) else src()
 
 
-class _CodeBuilder:
+class CodeBuilder:
     def __init__(
             self,
             globals: dict[str, ta.Any],  # noqa
-            defs: ta.Sequence[_GenDef],
+            defs: ta.Sequence[GenDef],
     ) -> None:
         super().__init__()
 
@@ -95,7 +104,7 @@ class _CodeBuilder:
     def _build_txt(
             self,
             fn_locals: dict[str, ta.Any],
-            resolved: ta.Sequence[_FuncSrc | _ClassSrc],
+            resolved: ta.Sequence[FuncSrc | ClassSrc],
     ) -> str:
         # txt is the entire function we're going to execute, including the bodies of all functions and classes we're
         # defining. Here's a greatly simplified version:
@@ -131,8 +140,8 @@ class _CodeBuilder:
             if i:
                 src.append('')
 
-            if isinstance(item, _GenFunc):
-                fn_src = ta.cast(_FuncSrc, item_src)
+            if isinstance(item, GenFunc):
+                fn_src = ta.cast(FuncSrc, item_src)
                 self._append_fn_src(src, item.name, fn_src, indent=4)
 
                 if item.setter_src is not None:
@@ -140,7 +149,7 @@ class _CodeBuilder:
                     src.append('')
                     self._append_fn_src(src, item.name, setter_src, indent=4)
             else:
-                cls_src = ta.cast(_ClassSrc, item_src)
+                cls_src = ta.cast(ClassSrc, item_src)
                 self._append_cls_src(src, item.name, cls_src, indent=4)
 
         # The names of all of the definitions, used for the return value of the outer function. Need to handle the
@@ -158,7 +167,7 @@ class _CodeBuilder:
         return '\n'.join(src)
 
     @staticmethod
-    def _append_fn_src(src: list[str], name: str, fn_src: _FuncSrc, *, indent: int = 4) -> None:
+    def _append_fn_src(src: list[str], name: str, fn_src: FuncSrc, *, indent: int = 4) -> None:
         pad = ' ' * indent
         body_shift = ' ' * (indent - 4)
 
@@ -181,7 +190,7 @@ class _CodeBuilder:
             src.extend(fn_src.body)
 
     @classmethod
-    def _append_cls_src(cls, src: list[str], name: str, cls_src: _ClassSrc, *, indent: int = 4) -> None:
+    def _append_cls_src(cls, src: list[str], name: str, cls_src: ClassSrc, *, indent: int = 4) -> None:
         pad = ' ' * indent
         inner_pad = ' ' * (indent + 4)
 
@@ -215,15 +224,15 @@ class _CodeBuilder:
 
     @staticmethod
     def _collect_locals(
-            defs: ta.Sequence[_GenDef],
-            resolved: ta.Sequence[_FuncSrc | _ClassSrc],
+            defs: ta.Sequence[GenDef],
+            resolved: ta.Sequence[FuncSrc | ClassSrc],
     ) -> dict[str, ta.Any]:
         fn_locals: dict[str, ta.Any] = {}
         for item, item_src in zip(defs, resolved):
             if item.locals:
                 fn_locals.update(item.locals)
-            if isinstance(item, _GenClass):
-                cls_src = ta.cast(_ClassSrc, item_src)
+            if isinstance(item, GenClass):
+                cls_src = ta.cast(ClassSrc, item_src)
                 for m in cls_src.funcs:
                     if m.locals:
                         fn_locals.update(m.locals)
@@ -232,10 +241,10 @@ class _CodeBuilder:
     def _add_item_to_class(
             self,
             cls: type,
-            item: _GenDef,
+            item: GenDef,
             cf_obj: ta.Any,
     ) -> None:
-        if isinstance(item, _GenClass):
+        if isinstance(item, GenClass):
             cf_cls = ta.cast(type, cf_obj)
             cf_cls.__qualname__ = f'{cls.__qualname__}.{item.name}'
             cf_cls.__module__ = cls.__module__
@@ -265,7 +274,7 @@ class _CodeBuilder:
                 cf_cls = item.post_process(cls, cf_cls)
             cf_obj = cf_cls
 
-        elif isinstance(item, _GenFunc):
+        elif isinstance(item, GenFunc):
             if isinstance(cf_obj, property):
                 if cf_obj.fget is not None:
                     cf_obj.fget.__qualname__ = f'{cls.__qualname__}.{item.name}'
@@ -304,8 +313,8 @@ class _CodeBuilder:
                 raise TypeError(error_msg)
 
     def add_items_to_class(self, cls: type) -> None:
-        resolved: list[_FuncSrc | _ClassSrc] = [
-            _resolve_func_src(d.src) if isinstance(d, _GenFunc) else _resolve_class_src(d.src)
+        resolved: list[FuncSrc | ClassSrc] = [
+            _resolve_func_src(d.src) if isinstance(d, GenFunc) else _resolve_class_src(d.src)
             for d in self._defs
         ]
         fn_locals = self._collect_locals(self._defs, resolved)

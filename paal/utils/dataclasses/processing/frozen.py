@@ -2,15 +2,15 @@
 import dataclasses as dc
 
 from ...cached import cached_nullary
-from .base import _AspectProcessor
-from .codegen import _FuncSrc
-from .codegen import _GenFunc
+from .base import AspectProcessor
+from .codegen import FuncSrc
+from .codegen import GenFunc
 
 
 ##
 
 
-class _FrozenProcessor(_AspectProcessor):
+class FrozenProcessor(AspectProcessor):
     @cached_nullary
     def _condition(self) -> str:
         flds = self._ctx.instance_fields()
@@ -20,8 +20,8 @@ class _FrozenProcessor(_AspectProcessor):
             condition += ' or name in frozen_field_names'
         return condition
 
-    def _build_setattr_src(self) -> _FuncSrc:
-        return _FuncSrc(
+    def _build_setattr_src(self) -> FuncSrc:
+        return FuncSrc(
             ('self', 'name', 'value'),
             [
                 f'        if {self._condition()}:',
@@ -30,8 +30,8 @@ class _FrozenProcessor(_AspectProcessor):
             ],
         )
 
-    def _build_delattr_src(self) -> _FuncSrc:
-        return _FuncSrc(
+    def _build_delattr_src(self) -> FuncSrc:
+        return FuncSrc(
             ('self', 'name'),
             [
                 f'        if {self._condition()}:',
@@ -40,7 +40,7 @@ class _FrozenProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult | None:
+    def process(self) -> AspectProcessor._ProcessResult | None:
         if not self._ctx.params.frozen:
             return None
 
@@ -57,16 +57,16 @@ class _FrozenProcessor(_AspectProcessor):
             'frozen_field_names': frozenset([*(f.name for f in flds), *inline_slots]),
         }
 
-        return _AspectProcessor._ProcessResult(
+        return AspectProcessor._ProcessResult(
             funcs=[
-                _GenFunc(
+                GenFunc(
                     '__setattr__',
                     self._build_setattr_src,
                     locals=fn_locals,
                     overwrite_error=True,
                 ),
 
-                _GenFunc(
+                GenFunc(
                     '__delattr__',
                     self._build_delattr_src,
                     locals=fn_locals,

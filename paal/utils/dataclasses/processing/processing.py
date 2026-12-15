@@ -5,25 +5,25 @@ import typing as ta
 
 from ...cached import cached_nullary
 from .. import internals as dci
-from ..fields_ import _build_field_names
-from ..inline.inline import _InlineProcessor
+from ..fields_ import build_field_names
+from ..inline.inline import InlineProcessor
 from ..misc import replace
 from ..names import _FIELD_NAMES_ATTR
 from ..names import _INLINE_PLANS_ATTR
-from ..soa.soa import _SoaProcessor
-from .base import _AspectProcessor
-from .codegen import _CodeBuilder
-from .codegen import _GenDef
-from .context import _ProcessingContext
-from .eq import _EqProcessor
-from .frozen import _FrozenProcessor
-from .hash import _HashProcessor
-from .init import _InitProcessor
-from .order import _OrderProcessor
-from .repr import _ReprProcessor
-from .slots import _add_slots
-from .structs import _make_struct_class
-from .structs import _plan_struct
+from ..soa.soa import SoaProcessor
+from .base import AspectProcessor
+from .codegen import CodeBuilder
+from .codegen import GenDef
+from .context import ProcessingContext
+from .eq import EqProcessor
+from .frozen import FrozenProcessor
+from .hash import HashProcessor
+from .init import InitProcessor
+from .order import OrderProcessor
+from .repr import ReprProcessor
+from .slots import add_slots
+from .structs import make_struct_class
+from .structs import plan_struct
 
 
 T = ta.TypeVar('T')
@@ -32,20 +32,20 @@ T = ta.TypeVar('T')
 ##
 
 
-_ASPECT_PROCESSORS: ta.Sequence[ta.Callable[[_ProcessingContext], _AspectProcessor]] = [
-    _InlineProcessor,
-    _InitProcessor,
-    _ReprProcessor,
-    _EqProcessor,
-    _OrderProcessor,
-    _FrozenProcessor,
-    _HashProcessor,
-    _SoaProcessor,
+ASPECT_PROCESSORS: ta.Sequence[ta.Callable[[ProcessingContext], AspectProcessor]] = [
+    InlineProcessor,
+    InitProcessor,
+    ReprProcessor,
+    EqProcessor,
+    OrderProcessor,
+    FrozenProcessor,
+    HashProcessor,
+    SoaProcessor,
 ]
 
 
-class _ClassProcessor:
-    def __init__(self, ctx: _ProcessingContext) -> None:
+class ClassProcessor:
+    def __init__(self, ctx: ProcessingContext) -> None:
         super().__init__()
 
         self._ctx = ctx
@@ -119,7 +119,7 @@ class _ClassProcessor:
     def _rebuild_for_slots(
             self,
             cls: type,
-            aprs: ta.Sequence[_AspectProcessor._ProcessResult],
+            aprs: ta.Sequence[AspectProcessor._ProcessResult],
     ) -> type:
         ctx = self._ctx
         params = ctx.params
@@ -132,7 +132,7 @@ class _ClassProcessor:
         for apr in aprs:
             slot_fields.extend(apr.extra_slots or ())
 
-        struct_plan = _plan_struct(
+        struct_plan = plan_struct(
             cls,
             slot_fields,
             no_gc=cso.no_gc or False,
@@ -140,7 +140,7 @@ class _ClassProcessor:
         )
 
         if struct_plan is not None:
-            ret_cls = _make_struct_class(
+            ret_cls = make_struct_class(
                 cls,
                 slot_fields,
                 struct_plan,
@@ -152,7 +152,7 @@ class _ClassProcessor:
             )
 
         else:
-            ret_cls = _add_slots(
+            ret_cls = add_slots(
                 cls,
                 slot_fields,
                 is_frozen=params.frozen,
@@ -186,7 +186,7 @@ class _ClassProcessor:
         ##
         # Aspects
 
-        aps = [apc(ctx) for apc in _ASPECT_PROCESSORS]
+        aps = [apc(ctx) for apc in ASPECT_PROCESSORS]
 
         aprs = [
             apr
@@ -202,14 +202,14 @@ class _ClassProcessor:
             fn_globals = {}
 
         # Generate the methods and classes and add them to the class.
-        gen_defs: list[_GenDef] = []
+        gen_defs: list[GenDef] = []
         for apr in aprs:
             if apr.funcs:
                 gen_defs.extend(apr.funcs)
             if apr.classes:
                 gen_defs.extend(apr.classes)
 
-        _CodeBuilder(
+        CodeBuilder(
             fn_globals,
             gen_defs,
         ).add_items_to_class(cls)
@@ -228,7 +228,7 @@ class _ClassProcessor:
             match_args = tuple(f.name for f in ctx.fields_in_init_order().std_init_fields)
             dci.set_new_attribute(cls, '__match_args__', match_args)
 
-        setattr(cls, _FIELD_NAMES_ATTR, _build_field_names(cls))
+        setattr(cls, _FIELD_NAMES_ATTR, build_field_names(cls))
 
         # Rebuild class if necessary.
         ret_cls = cls
@@ -277,7 +277,7 @@ def dataclass(
     """
 
     def wrap(cls):
-        return _ClassProcessor(_ProcessingContext(
+        return ClassProcessor(ProcessingContext(
             cls,
             dci.DataclassParams(
                 init,

@@ -30,7 +30,7 @@ class _FieldNames(ta.NamedTuple):
     all: tuple[str, ...]  # both, in order
 
 
-def _build_field_names(cls: type) -> _FieldNames:
+def build_field_names(cls: type) -> _FieldNames:
     init: list[str] = []
     no_init: list[str] = []
     all_names: list[str] = []
@@ -53,7 +53,7 @@ def _field_names(cls: type) -> _FieldNames:
     try:
         return getattr(cls, _FIELD_NAMES_ATTR)
     except AttributeError:
-        return _build_field_names(cls)
+        return build_field_names(cls)
 
 
 def field_names(cls: type) -> tuple[str, ...]:
