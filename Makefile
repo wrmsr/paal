@@ -210,14 +210,14 @@ _ci: check build _ci-test
 
 .PHONY: _ci-test
 _ci-test:
-	if [ ! -z "${PYTEST_JUNIT_XML_PATH}" ] && [ -f "${PYTEST_JUNIT_XML_PATH}" ] ; then \
-		rm "${PYTEST_JUNIT_XML_PATH}" ; \
+	if [ ! -z "$${PYTEST_JUNIT_XML_PATH}" ] && [ -f "$${PYTEST_JUNIT_XML_PATH}" ] ; then \
+		rm "$${PYTEST_JUNIT_XML_PATH}" ; \
 	fi ; \
 \
 	${PYTHON} -m pytest \
 		-q \
 		-n 2 \
-		--junitxml="${PYTEST_JUNIT_XML_PATH}" \
+		--junitxml="$${PYTEST_JUNIT_XML_PATH}" \
 		${CI_TESTS}
 
 
