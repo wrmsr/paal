@@ -104,8 +104,11 @@ def time_case(case: Case, arch: str, repeat: int = 1) -> Timing:
 
 def _child(case: Case, arch: str, repeat: int) -> Timing:
     proc = subprocess.run(
-        [sys.executable, '-m', __spec__.name, '--child', arch, str(repeat), case.path],
-        capture_output=True, text=True, check=False)
+        [sys.executable, '-m', __spec__.name, '--child', arch, str(repeat), case.path],  # noqa
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if proc.returncode != 0:
         raise RuntimeError(f'{case.name}: exit {proc.returncode}\n{proc.stderr[-3000:]}')
     return Timing(*json.loads(proc.stdout.strip().splitlines()[-1]))
@@ -123,7 +126,10 @@ def _one_process(todo: list[Case], arch: str, repeat: int) -> list[Timing]:
             t = time.perf_counter()
             sizes[n] = len(_compile(records, arch))
             best[n] = min(best[n], time.perf_counter() - t)
-    return [Timing(c.name, lines, best[n], sizes[n]) for n, (c, lines, _) in enumerate(loaded)]
+    return [
+        Timing(c.name, lines, best[n], sizes[n])
+        for n, (c, lines, _) in enumerate(loaded)
+    ]
 
 
 def bench(

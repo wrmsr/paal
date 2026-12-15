@@ -46,6 +46,7 @@ from .interpreter import interpreter_build
 
 # each workload: source defining `work(arg)`, the arg, and the inner-loop trip count (so all do comparable work/call).
 NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+
     'int_loop': (
         'def work(n):\n'
         '    s = 0\n'
@@ -56,6 +57,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+
     'float_loop': (
         'def work(n):\n'
         '    s = 0.0\n'
@@ -66,6 +68,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+
     'poly_chain': (  # a straight-line int add/sub chain of small values - what unboxed forwarding targets
         'def work(n):\n'
         '    acc = 0\n'
@@ -77,6 +80,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return acc\n',
         2000,
     ),
+
     'float_accum': (  # a pure-float carried accumulator (s double, i int) - the float loop-carried target
         'def work(n):\n'
         '    s = 0.0\n'
@@ -87,6 +91,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+
     'nested_loop': (  # a nested while-nest: s + i carried across both back-edges, j (inner counter) on the normal path
         'def work(n):\n'
         '    s = 0\n'
@@ -100,6 +105,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         60,   # 60*60 = 3600 inner iterations per call; s stays compact
     ),
+
     'counter_loop': (  # pure add/sub loop-carried counters (i, s stay compact) - the loop-carried unboxing target
         'def work(n):\n'
         '    s = 0\n'
@@ -110,6 +116,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+
     'method_loop': (
         'class P:\n'
         '    __slots__ = ("x",)\n'
@@ -125,6 +132,7 @@ NUMERIC_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         2000,
     ),
+
 }
 
 
@@ -140,6 +148,7 @@ _GLUE_PRELUDE = (
     '        return self.qty * self.price\n'
     '    def is_open(self):\n'
     '        return self.qty > 0\n'
+    '\n'
     'class Vec:\n'
     '    __slots__ = ("x", "y")\n'
     '    def __init__(self, x, y):\n'
@@ -147,23 +156,29 @@ _GLUE_PRELUDE = (
     '        self.y = y\n'
     '    def dot(self, o):\n'
     '        return self.x * o.x + self.y * o.y\n'
+    '\n'
     'class Sq:\n'
     '    def __init__(self, s):\n'
     '        self.s = s\n'
     '    def area(self):\n'
     '        return self.s * self.s\n'
+    '\n'
     'class Rect:\n'
     '    def __init__(self, w, h):\n'
     '        self.w = w\n'
     '        self.h = h\n'
     '    def area(self):\n'
     '        return self.w * self.h\n'
+    '\n'
     'def leaf(x):\n'
     '    return x + 1\n'
+    '\n'
     'def mid(x):\n'
     '    return leaf(x) * 2\n'
+    '\n'
     'def top(x):\n'
     '    return mid(x) - 3\n'
+    '\n'
     'ORDERS = [Order(i % 5, 3, "s%d" % i) for i in range(200)]\n'
     'VECS = [Vec(i, i + 1) for i in range(200)]\n'
     'W = Vec(2, 3)\n'
@@ -174,8 +189,10 @@ _GLUE_PRELUDE = (
 
 
 GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+
     'attr_sum': (  # attribute reads on plain instances + in-place add
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    t = 0\n'
         '    for o in xs:\n'
@@ -183,8 +200,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return t\n',
         Expr('ORDERS'),
     ),
+
     'method_sum': (  # a zero-arg method call on plain instances
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    t = 0\n'
         '    for o in xs:\n'
@@ -192,8 +211,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return t\n',
         Expr('ORDERS'),
     ),
+
     'filter_map': (  # method-call predicate + attribute read + list.append
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    out = []\n'
         '    for o in xs:\n'
@@ -202,8 +223,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return out\n',
         Expr('ORDERS'),
     ),
+
     'slots_dot': (  # a one-arg method on a __slots__ class
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    s = 0\n'
         '    for v in xs:\n'
@@ -211,8 +234,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         Expr('VECS'),
     ),
+
     'bimorphic': (  # one call site, two receiver classes alternating
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    s = 0\n'
         '    for sh in xs:\n'
@@ -220,8 +245,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         Expr('SHAPES'),
     ),
+
     'dict_get': (  # a builtin method call + None test
         _GLUE_PRELUDE +
+        '\n'
         'def work(ks):\n'
         '    s = 0\n'
         '    for k in ks:\n'
@@ -231,8 +258,10 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         Expr('KEYS'),
     ),
+
     'call_chain': (  # three nested tiny-function calls per item
         _GLUE_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    s = 0\n'
         '    for i in range(len(xs)):\n'
@@ -240,6 +269,7 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         Expr('ORDERS'),
     ),
+
 }
 
 
@@ -247,11 +277,14 @@ GLUE_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
 # attribute writes in __init__), keyword calls, f-strings, dict iteration, isinstance/len checks, exceptions as control
 # flow, string methods, attribute updates.
 _GLUE2_PRELUDE = _GLUE_PRELUDE + (
+    '\n'
     'def scaled(x, *, by=1):\n'
     '    return x * by\n'
+    '\n'
     'class Counter:\n'
     '    def __init__(self):\n'
     '        self.n = 0\n'
+    '\n'
     'C = Counter()\n'
     'WORDS = ["  Alpha%d " % i for i in range(200)]\n'
     'MIXED = [i if i % 3 else str(i) for i in range(200)]\n'
@@ -259,8 +292,10 @@ _GLUE2_PRELUDE = _GLUE_PRELUDE + (
 )
 
 GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
+
     'make_objects': (  # class instantiation: CALL on a class, __init__ with three attribute writes
         _GLUE2_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    out = []\n'
         '    for i in range(len(xs)):\n'
@@ -268,8 +303,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return len(out)\n',
         Expr('ORDERS'),
     ),
+
     'kw_calls': (  # a keyword-argument call per item
         _GLUE2_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    s = 0\n'
         '    for i in range(len(xs)):\n'
@@ -277,8 +314,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return s\n',
         Expr('ORDERS'),
     ),
+
     'fstrings': (  # attribute reads formatted into a string
         _GLUE2_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    n = 0\n'
         '    for o in xs:\n'
@@ -286,8 +325,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('ORDERS'),
     ),
+
     'dict_items': (  # iterating a dict's items, tuple unpacking
         _GLUE2_PRELUDE +
+        '\n'
         'def work(d):\n'
         '    t = 0\n'
         '    for k, v in d.items():\n'
@@ -295,8 +336,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return t\n',
         Expr('D'),
     ),
+
     'type_checks': (  # isinstance / len branching over mixed values
         _GLUE2_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    n = 0\n'
         '    for x in xs:\n'
@@ -307,18 +350,26 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('MIXED'),
     ),
+
     'abc_checks': (  # isinstance against ABCs (docs/60): a real subclass, registered ones, a tuple with one in it
         _GLUE2_PRELUDE +
+        '\n'
         'import abc\n'
         'from collections.abc import Mapping, Sequence\n'
+        '\n'
         'class Node(abc.ABC):\n'
         '    pass\n'
+        '\n'
         'class Leaf(Node):\n'
         '    pass\n'
+        '\n'
         'class Foreign:\n'
         '    pass\n'
+        '\n'
         'Node.register(Foreign)\n'
+        '\n'
         'THINGS = [({}, [], Leaf(), Foreign(), i, str(i))[i % 6] for i in range(200)]\n'
+        '\n'
         'def work(xs):\n'
         '    n = 0\n'
         '    for x in xs:\n'
@@ -331,30 +382,40 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('THINGS'),
     ),
+
     'gen_pipeline': (  # generators (docs/61): a chain of three, a `yield from`, a generator expression at the end
         _GLUE2_PRELUDE +
+        '\n'
         'def evens(xs):\n'
         '    for x in xs:\n'
         '        if x % 2 == 0:\n'
         '            yield x\n'
+        '\n'
         'def scaled_by(xs, k):\n'
         '    for x in xs:\n'
         '        yield x * k\n'
+        '\n'
         'def both(xs):\n'
         '    yield from scaled_by(evens(xs), 3)\n'
         '    yield from scaled_by(xs, 2)\n'
+        '\n'
         'def work(xs):\n'
         '    return sum(v + 1 for v in both(xs))\n',
         Expr('KEYS'),
     ),
+
     'await_chain': (  # coroutines (docs/61): calls three awaits deep, each driven to its end without an event loop
         _GLUE2_PRELUDE +
+        '\n'
         'async def leaf(x):\n'
         '    return x + 1\n'
+        '\n'
         'async def mid(x):\n'
         '    return await leaf(x) * 2\n'
+        '\n'
         'async def top(x):\n'
         '    return await mid(x) + await mid(x + 1)\n'
+        '\n'
         'def work(xs):\n'
         '    total = 0\n'
         '    for x in xs:\n'
@@ -366,8 +427,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return total\n',
         Expr('KEYS'),
     ),
+
     'try_except': (  # a KeyError as control flow on half the lookups
         _GLUE2_PRELUDE +
+        '\n'
         'def work(ks):\n'
         '    n = 0\n'
         '    for k in ks:\n'
@@ -378,8 +441,11 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('KEYS'),
     ),
+
     'str_methods': (  # chained string methods
         _GLUE2_PRELUDE +
+        '\n'
+        '\n'
         'def work(ws):\n'
         '    n = 0\n'
         '    for w in ws:\n'
@@ -388,8 +454,10 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return n\n',
         Expr('WORDS'),
     ),
+
     'attr_update': (  # read-modify-write of an attribute
         _GLUE2_PRELUDE +
+        '\n'
         'def work(xs):\n'
         '    c = C\n'
         '    for x in xs:\n'
@@ -397,6 +465,7 @@ GLUE2_WORKLOADS: dict[str, tuple[str, ta.Any]] = {
         '    return c.n\n',
         Expr('ORDERS'),
     ),
+
 }
 
 
@@ -409,7 +478,12 @@ SUITES: dict[str, ta.Mapping[str, tuple[WorkloadSource, ta.Any]]] = {
     'game': GAME_WORKLOADS,
     'numeric': NUMERIC_WORKLOADS,
     'real': REAL_WORKLOADS,  # (needs the omcore dev dependency; not in 'all')
-    'all': {**GLUE_WORKLOADS, **GLUE2_WORKLOADS, **GAME_WORKLOADS, **NUMERIC_WORKLOADS},
+    'all': {
+        **GLUE_WORKLOADS,
+        **GLUE2_WORKLOADS,
+        **GAME_WORKLOADS,
+        **NUMERIC_WORKLOADS,
+    },
 }
 
 

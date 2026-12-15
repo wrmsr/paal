@@ -462,8 +462,11 @@ def setup_venv(
             if _pip_install('-r', entry.requirements) != 0:
                 failed.append(entry.name)
     if failed:
-        print(f'WARNING: failed to install deps for ({impl_name or "cpython"}): {", ".join(failed)}',
-              file=sys.stderr, flush=True)
+        print(
+            f'WARNING: failed to install deps for ({impl_name or "cpython"}): {", ".join(failed)}',
+            file=sys.stderr,
+            flush=True,
+        )
 
     if marker_version is not None:
         with open(os.path.join(venv_dir, _VENV_VERSION_MARKER), 'w', encoding='utf-8') as f:

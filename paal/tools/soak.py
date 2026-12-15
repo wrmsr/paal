@@ -400,7 +400,7 @@ def _child(module: str, mode: str, timeout_s: float, settings: Settings = Settin
     with tempfile.TemporaryDirectory(prefix='paal-soak-') as cwd:
         try:
             proc = subprocess.run(
-                [sys.executable, '-X', 'faulthandler', '-m', __spec__.name,
+                [sys.executable, '-X', 'faulthandler', '-m', __spec__.name,  # noqa
                  '--child', module, mode, json.dumps(settings)],
                 capture_output=True,
                 text=True,
