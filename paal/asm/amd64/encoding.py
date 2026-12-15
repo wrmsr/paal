@@ -97,7 +97,14 @@ class _Form(ta.NamedTuple):
     fixed_bytes: bytes
 
 
-def _extract_slots(enc: Amd64Encoding) -> tuple[bool, int, int, int, int, int]:
+def _extract_slots(enc: Amd64Encoding) -> tuple[
+    bool,
+    int,
+    int,
+    int,
+    int,
+    int,
+]:
     reg_i = -1
     rm_i = -1
     opcode_reg_i = -1

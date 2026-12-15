@@ -191,10 +191,22 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     def _movz_mov_ok(w: int) -> bool:
         return not (_field(w, 5, 16) == 0 and _field(w, 21, 2) != 0)
 
-    put(_spec('mov', 0xd2800000, _x(0), MovWideAliasField(64, negated=False), priority=10,
-              decode_when=_movz_mov_ok))
-    put(_spec('mov', 0x52800000, _w(0), MovWideAliasField(32, negated=False), priority=10,
-              decode_when=_movz_mov_ok))
+    put(_spec(
+        'mov',
+        0xd2800000,
+        _x(0),
+        MovWideAliasField(64, negated=False),
+        priority=10,
+        decode_when=_movz_mov_ok,
+    ))
+    put(_spec(
+        'mov',
+        0x52800000,
+        _w(0),
+        MovWideAliasField(32, negated=False),
+        priority=10,
+        decode_when=_movz_mov_ok,
+    ))
 
     # mov from movn: same gate, plus (32-bit) imm16 != 0xffff
     def _movn_mov_ok_64(w: int) -> bool:
@@ -203,15 +215,32 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     def _movn_mov_ok_32(w: int) -> bool:
         return _movz_mov_ok(w) and _field(w, 5, 16) != 0xffff
 
-    put(_spec('mov', 0x92800000, _x(0), MovWideAliasField(64, negated=True), priority=10,
-              decode_when=_movn_mov_ok_64))
-    put(_spec('mov', 0x12800000, _w(0), MovWideAliasField(32, negated=True), priority=10,
-              decode_when=_movn_mov_ok_32))
+    put(_spec(
+        'mov',
+        0x92800000,
+        _x(0),
+        MovWideAliasField(64, negated=True),
+        priority=10,
+        decode_when=_movn_mov_ok_64,
+    ))
+    put(_spec(
+        'mov',
+        0x12800000,
+        _w(0),
+        MovWideAliasField(32, negated=True),
+        priority=10,
+        decode_when=_movn_mov_ok_32,
+    ))
 
     # mov from orr-immediate with zr source: preferred unless a wide move could have encoded the value
-    put(_spec('mov', 0xb20003e0, _xsp(0), LogicalImmField(64), priority=9, decode_when=lambda w: (
-        not move_wide_preferred(_field(w, 10, 13), width=64)
-    )))
+    put(_spec(
+        'mov',
+        0xb20003e0,
+        _xsp(0),
+        LogicalImmField(64),
+        priority=9,
+        decode_when=lambda w: (not move_wide_preferred(_field(w, 10, 13), width=64)),
+    ))
     put(_spec('mov', 0x320003e0, _wsp(0), LogicalImmField(32), priority=9, decode_when=lambda w: (
         not move_wide_preferred(_field(w, 10, 12), width=32)
     )))

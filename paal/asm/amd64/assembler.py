@@ -44,7 +44,14 @@ _JCC_REL8, _JCC_REL32_B1 = _build_jcc_maps()
 class _BranchRelax(RelaxableItem):
     """A jmp/jcc to a fragment-local label: starts rel8, grows to rel32 if the target is out of reach."""
 
-    __slots__ = ('_target', '_is_jmp', '_short_op', '_long_op', '_long', '_size')
+    __slots__ = (
+        '_target',
+        '_is_jmp',
+        '_short_op',
+        '_long_op',
+        '_long',
+        '_size',
+    )
 
     def __init__(self, mnemonic: str, target: Label) -> None:
         self._target = target

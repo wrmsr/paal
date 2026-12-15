@@ -92,6 +92,12 @@ def format_amd64_instruction(inst: Amd64Instruction, *, dialect: AsmDialect = As
 
 
 def _is_indirect_branch(inst: Amd64Instruction) -> bool:
-    if inst.mnemonic not in ('callq', 'jmpq', 'jmp', 'callw', 'jmpw'):
+    if inst.mnemonic not in (
+            'callq',
+            'jmpq',
+            'jmp',
+            'callw',
+            'jmpw',
+    ):
         return False
     return len(inst.operands) == 1 and isinstance(inst.operands[0], (Amd64Register, Amd64Memory))

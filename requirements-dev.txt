@@ -1,6 +1,6 @@
 setuptools==84.2.1
 
-uv==0.13.5
+uv==0.13.15
 
 build==1.6.1
 wheel==0.48.0
