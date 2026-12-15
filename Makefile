@@ -242,6 +242,22 @@ package: venv
 		${PYTHON} -m build ; \
 	fi
 
+STAMP_DIST_DIR?=dist
+
+.PHONY: stamp-dist
+stamp-dist: venv
+	set -euo pipefail ; \
+	\
+	REV="$$(git rev-parse --verify HEAD)" ; \
+	DIRTY="$$(git status --porcelain --untracked-files=normal)" ; \
+	if [ -n "$$DIRTY" ] ; then \
+		REV="$$REV-dirty" ; \
+	fi ; \
+	\
+	${PYTHON} -m paal.tools.stamp_dist \
+		-d "${STAMP_DIST_DIR}" \
+		"paal.__about__:__revision__=$$REV"
+
 
 ### Docker Wheel
 
