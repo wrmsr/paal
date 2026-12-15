@@ -1,0 +1,1982 @@
+diff --git a/UPGRADING.md b/UPGRADING.md
+index 1f1cbf9..da9ad2b 100644
+--- a/UPGRADING.md
++++ b/UPGRADING.md
+@@ -78,6 +78,8 @@ Read **every line** of the diff for:
+      > `HAVE_COMPUTED_GOTOS` undefined). Wrap `conftest` (excluding `BIGenDianSyS`/`LiTTleEnDian`/`noonsees` probes),
+      > `FREEZE_MODULE_BOOTSTRAP`, and `HOSTRUNNER` in an ASLR-retry exec wrapper, and verify `grep -c "FATAL:
+      > ThreadSanitizer" config.log == 0` before running `make`.
++   - [ ] ASan `~/.pyenv/versions/X.Y.Zt-asan` + `.venv-asan` + `/tmp/paal-asan-run` overlay (see
++     [`paal/docs/110-asan-support.md`](paal/docs/110-asan-support.md)).
+    - [ ] On minor upgrades (or when cross-testing arm64): update `x/a64/` cross-compiled CPython.
+ 
+ 4. Recreate `.venv` from `X.Y.Zt-pgo-lto`:
+@@ -291,8 +293,8 @@ in typed MIR-compiled Python. Every `@mir_fn` and `@mir_inline` function in `paa
+ 
+ ## 9. Full Verification Matrix
+ 
+-Run every check below on the newly built **PGO+LTO** interpreter (and TSan interpreter) before declaring the upgrade
+-done:
++Run every check below on the newly built **PGO+LTO** interpreter (and TSan/ASan interpreters) before declaring the
++upgrade done:
+ 
+ - [ ] **Static checks:** `make fix && make check` (`flake8`, `ruff`, `mypy` — 0 issues).
+ - [ ] **Pin & `llpy` annotation checks:**
+@@ -333,10 +335,19 @@ done:
+     paal/mir/tests/test_tsan.py paal/tests/test_tsan.py paal/utils/tests/test_arena.py
+   ls -la /tmp/tsan_report* 2>/dev/null || echo "ZERO TSAN REPORTS"
+   ```
++- [ ] **ASan verification** (using `X.Y.Zt-asan` + `/tmp/paal-asan-run`, 0 ASan reports):
++  ```bash
++  cd /tmp/paal-asan-run
++  rm -f /tmp/asan_report*
++  ASAN_OPTIONS="detect_leaks=0:log_path=/tmp/asan_report" \
++    /work/git/.venv-asan/bin/python -m pytest -n 4 \
++    paal/mir/tests/test_asan.py paal/tests/test_asan.py paal/utils/tests/test_arena.py
++  ls -la /tmp/asan_report* 2>/dev/null || echo "ZERO ASAN REPORTS"
++  ```
+ - [ ] **Stdlib soak & cross-arch check:**
+   ```bash
+   ./python -m paal.tools.soak --jobs 8            # use --full on minor upgrades
+   ./python x/selfcompile.py --arch both --jobs 8  # cross-arch amd64 + arm64 sanity
+   ```
+-- [ ] **Confirm main `_rt` is clean non-TSan** (`get_build_info()['tsan'] is False`) and `ref/cpython` has a clean
+-  working tree (`git -C ref/cpython status -s` empty).
++- [ ] **Confirm main `_rt` is clean non-sanitizer** (`get_build_info()['tsan'] is False and get_build_info()['asan'] is
++  False`) and `ref/cpython` has a clean working tree (`git -C ref/cpython status -s` empty).
+diff --git a/paal/_rt.pyi b/paal/_rt.pyi
+index d5085c4..9505487 100644
+--- a/paal/_rt.pyi
++++ b/paal/_rt.pyi
+@@ -76,6 +76,7 @@ def code_arena_stats() -> dict[str, ta.Any]: ...
+ 
+ def get_build_info() -> dict[str, ta.Any]: ...
+ def get_tsan_addrs() -> dict[str, int] | None: ...
++def get_asan_addrs() -> dict[str, int] | None: ...
+ def get_long_layout() -> dict[str, int]: ...
+ def get_float_layout() -> dict[str, int]: ...
+ def get_type_layout() -> dict[str, int]: ...
+diff --git a/paal/_rt/arena.cc b/paal/_rt/arena.cc
+index 4485b7f..737463a 100644
+--- a/paal/_rt/arena.cc
++++ b/paal/_rt/arena.cc
+@@ -55,7 +55,26 @@ static inline size_t
+ align_obj_size(Py_ssize_t basicsize)
+ {
+     size_t sz = static_cast<size_t>(basicsize);
++#ifdef _Py_ADDRESS_SANITIZER
++    // Reserve at least one 16-byte poisoned right redzone after every arena object.
++    return (sz + PAAL_ARENA_OBJ_ALIGN + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
++#else
+     return (sz + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
++#endif
++}
++
++
++static inline void
++asan_poison_slab_payload(PaalArenaSlab *slab)
++{
++#ifdef _Py_ADDRESS_SANITIZER
++    __asan_poison_memory_region(
++        reinterpret_cast<char *>(slab) + PAAL_ARENA_HEADER_SIZE,
++        PAAL_ARENA_SLAB_SIZE - PAAL_ARENA_HEADER_SIZE
++    );
++#else
++    (void)slab;
++#endif
+ }
+ 
+ 
+@@ -190,6 +209,7 @@ static void
+ return_slab_to_cage(PaalArenaSlab *slab)
+ {
+     uint32_t idx = slab->slab_idx;
++    asan_poison_slab_payload(slab);
+     release_slab_pages(slab);
+     PyMutex_Lock(&g_cage_mutex);
+     return_slab_to_cage_locked(slab, idx);
+@@ -317,6 +337,7 @@ push_global_quarantine(PaalArenaSlab *slab)
+ static void
+ push_tls_ready_or_release(PaalArenaSlab *slab, PaalArenaTls *tls)
+ {
++    asan_poison_slab_payload(slab);
+     if (tls != nullptr && !tls->destroyed && tls->ready_count < kPerThreadReadyCap) {
+         slab->next = tls->ready_head;
+         tls->ready_head = slab;
+@@ -565,6 +586,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
+     if (__atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED) > 0) {
+         PaalArenaSlab *s = drain_global_quarantine_for_slab(true, true);
+         if (s != nullptr) {
++            asan_poison_slab_payload(s);
+             s->magic = PAAL_ARENA_SLAB_MAGIC;
+             __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
+             s->local_live = 1;
+@@ -623,6 +645,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
+         PyMutex_Unlock(&g_cage_mutex);
+     }
+ 
++    asan_poison_slab_payload(s);
+     s->magic = PAAL_ARENA_SLAB_MAGIC;
+     __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
+     s->local_live = 1;
+@@ -640,6 +663,9 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
+ static inline PyObject *
+ init_arena_object(void *mem, PyTypeObject *cls, size_t basicsize)
+ {
++#ifdef _Py_ADDRESS_SANITIZER
++    __asan_unpoison_memory_region(mem, basicsize);
++#endif
+     if (basicsize > sizeof(PyObject)) {
+         std::memset(reinterpret_cast<char *>(mem) + sizeof(PyObject), 0, basicsize - sizeof(PyObject));
+     }
+@@ -1531,6 +1557,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
+                         }
+                         paal_struct_clear_nogc_slots(obj, tp);
+                     }
++                    paal_asan_poison_obj_payload(obj, tp);
+                     PaalArenaSlab *slab = slab_from_ptr(obj);
+                     if (slab == run_slab && tp == run_tp) [[likely]] {
+                         ++run_count;
+diff --git a/paal/_rt/arena.hh b/paal/_rt/arena.hh
+index a801352..8f71486 100644
+--- a/paal/_rt/arena.hh
++++ b/paal/_rt/arena.hh
+@@ -4,6 +4,9 @@
+ 
+ #include <cstddef>
+ #include <cstdint>
++#ifdef _Py_ADDRESS_SANITIZER
++#include <sanitizer/asan_interface.h>
++#endif
+ 
+ #pragma GCC visibility push(hidden)
+ 
+@@ -72,6 +75,24 @@ size_t paal_arena_cage_size();
+ // Called by `paal_struct_dealloc_{pod,nogc,slow}` when `paal_arena_in_cage(self)` is true.
+ void paal_arena_obj_dealloc_finish(void *p);
+ 
++static inline void
++paal_asan_poison_obj_payload(PyObject *self, PyTypeObject *tp)
++{
++#ifdef _Py_ADDRESS_SANITIZER
++    size_t basicsize = static_cast<size_t>(tp->tp_basicsize);
++    if (basicsize > sizeof(PyObject)) {
++        size_t payload = ((basicsize - sizeof(PyObject)) + 7) & ~size_t(7);
++        __asan_poison_memory_region(
++            reinterpret_cast<char *>(self) + sizeof(PyObject),
++            payload
++        );
++    }
++#else
++    (void)self;
++    (void)tp;
++#endif
++}
++
+ static inline void
+ paal_arena_obj_dealloc_fast(void *p)
+ {
+diff --git a/paal/_rt/codememory.cc b/paal/_rt/codememory.cc
+index ea30805..7440977 100644
+--- a/paal/_rt/codememory.cc
++++ b/paal/_rt/codememory.cc
+@@ -137,10 +137,11 @@ paal_code_forced_write(void *addr, const void *data, size_t len)
+ 
+ 
+ // Where forced writes can be tried at all: /proc/self/mem is Linux's, and the probe needs a function to install.
+-// Everywhere else - macOS above all, and ThreadSanitizer builds (where kernel pwrite bypasses TSan's memory tracking) -
+-// the arena is the page-flipping fallback, and the probe's code is not compiled (an unused static function is an error
+-// under this extension's -Werror: it broke the darwin build once).
+-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(_Py_THREAD_SANITIZER)
++// Everywhere else - macOS above all, and ThreadSanitizer / AddressSanitizer builds (where kernel pwrite bypasses
++// sanitizer memory tracking) - the arena is the page-flipping fallback, and the probe's code is not compiled (an
++// unused static function is an error under this extension's -Werror: it broke the darwin build once).
++#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && \
++    !defined(_Py_THREAD_SANITIZER) && !defined(_Py_ADDRESS_SANITIZER)
+ #define PAAL_CODE_FORCED_WRITES 1
+ #else
+ #define PAAL_CODE_FORCED_WRITES 0
+diff --git a/paal/_rt/layout.cc b/paal/_rt/layout.cc
+index 0e86cea..1181796 100644
+--- a/paal/_rt/layout.cc
++++ b/paal/_rt/layout.cc
+@@ -6,7 +6,7 @@
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <string.h>
+-#ifdef _Py_THREAD_SANITIZER
++#if defined(_Py_THREAD_SANITIZER) || defined(_Py_ADDRESS_SANITIZER)
+ #include <dlfcn.h>
+ #endif
+ 
+@@ -114,8 +114,14 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
+     PyObject *tsan = Py_False;
+ #endif
+ 
++#ifdef _Py_ADDRESS_SANITIZER
++    PyObject *asan = Py_True;
++#else
++    PyObject *asan = Py_False;
++#endif
++
+     return Py_BuildValue(
+-        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O}",
++        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O,s:O}",
+         "python_version", Py_GetVersion(),
+         "python_platform", Py_GetPlatform(),
+         "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
+@@ -125,7 +131,8 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
+         "internal_api", "cpython-3.15",
+         "pinned_python_version", PAAL_PY_VERSION,
+         "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX),
+-        "tsan", tsan
++        "tsan", tsan,
++        "asan", asan
+     );
+ }
+ 
+@@ -199,6 +206,56 @@ paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
+ }
+ 
+ 
++PyObject *
++paal_rt_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
++{
++    if (paal_rt_get_state(module) == nullptr) {
++        return nullptr;
++    }
++
++#ifndef _Py_ADDRESS_SANITIZER
++    Py_RETURN_NONE;
++#else
++    static const struct {
++        const char *key;
++        const char *sym;
++    } kSyms[] = {
++        {"load1", "__asan_load1_noabort"},
++        {"loadN", "__asan_loadN_noabort"},
++        {"store1", "__asan_store1_noabort"},
++        {"storeN", "__asan_storeN_noabort"},
++        {"poison", "__asan_poison_memory_region"},
++        {"unpoison", "__asan_unpoison_memory_region"},
++    };
++    PyObject *dict = PyDict_New();
++    if (dict == nullptr) {
++        return nullptr;
++    }
++    for (const auto &entry : kSyms) {
++        void *addr = dlsym(RTLD_DEFAULT, entry.sym);
++        if (addr == nullptr) {
++            Py_DECREF(dict);
++            PyErr_Format(PyExc_RuntimeError, "ASan runtime symbol not found: %s", entry.sym);
++            return nullptr;
++        }
++        PyObject *v = PyLong_FromUnsignedLongLong(
++            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(addr)));
++        if (v == nullptr) {
++            Py_DECREF(dict);
++            return nullptr;
++        }
++        int rc = PyDict_SetItemString(dict, entry.key, v);
++        Py_DECREF(v);
++        if (rc < 0) {
++            Py_DECREF(dict);
++            return nullptr;
++        }
++    }
++    return dict;
++#endif
++}
++
++
+ // === Scalar & sentinel layouts ===
+ 
+ 
+diff --git a/paal/_rt/layout.hh b/paal/_rt/layout.hh
+index e3d96e3..45b8e68 100644
+--- a/paal/_rt/layout.hh
++++ b/paal/_rt/layout.hh
+@@ -13,6 +13,9 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args));
+ PyObject *
+ paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args));
+ 
++PyObject *
++paal_rt_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args));
++
+ PyObject *
+ paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args));
+ 
+diff --git a/paal/_rt/rt.cc b/paal/_rt/rt.cc
+index 5d1f6c3..cc3cecd 100644
+--- a/paal/_rt/rt.cc
++++ b/paal/_rt/rt.cc
+@@ -1631,6 +1631,12 @@ static PyMethodDef paal_rt_methods[] = {
+         METH_NOARGS,
+         PyDoc_STR("Return ThreadSanitizer runtime entry-point addresses when built with TSan, else None.")
+     },
++    {
++        "get_asan_addrs",
++        paal_rt_get_asan_addrs,
++        METH_NOARGS,
++        PyDoc_STR("Return AddressSanitizer runtime entry-point addresses when built with ASan, else None.")
++    },
+     {
+         "get_long_layout",
+         paal_rt_get_long_layout,
+diff --git a/paal/_rt/structs.cc b/paal/_rt/structs.cc
+index 5006c19..6f9e141 100644
+--- a/paal/_rt/structs.cc
++++ b/paal/_rt/structs.cc
+@@ -318,6 +318,7 @@ paal_struct_dealloc_slow(PyObject *self)
+         }
+     }
+     if (paal_arena_in_cage(self)) {
++        paal_asan_poison_obj_payload(self, tp);
+         paal_arena_obj_dealloc_finish(self);
+     } else {
+         tp->tp_free(self);
+@@ -336,6 +337,7 @@ paal_struct_dealloc_pod(PyObject *self)
+             }
+         }
+         if (paal_arena_in_cage(self)) {
++            paal_asan_poison_obj_payload(self, tp);
+             paal_arena_obj_dealloc_fast(self);
+         } else {
+             PyObject_Free(self);
+@@ -344,6 +346,7 @@ paal_struct_dealloc_pod(PyObject *self)
+         return;
+     }
+     if (paal_arena_in_cage(self)) {
++        paal_asan_poison_obj_payload(self, tp);
+         paal_arena_obj_dealloc_fast(self);
+     } else {
+         tp->tp_free(self);
+@@ -380,6 +383,7 @@ paal_struct_dealloc_nogc(PyObject *self)
+             paal_struct_clear_slots_slow(self, tp);
+         }
+         if (paal_arena_in_cage(self)) {
++            paal_asan_poison_obj_payload(self, tp);
+             paal_arena_obj_dealloc_fast(self);
+         } else {
+             PyObject_Free(self);
+diff --git a/paal/docs/110-asan-support.md b/paal/docs/110-asan-support.md
+new file mode 100644
+index 0000000..5ff111f
+--- /dev/null
++++ b/paal/docs/110-asan-support.md
+@@ -0,0 +1,140 @@
++# 110 - AddressSanitizer (ASan) Support for Free-Threaded PAAL
++
++> **Status:** Implemented and verified end-to-end across CPython 3.15.3t, `paal._rt` (including `Arena` redzoning and QSBR-safe poisoning), persistent Vault relocatable code, and all JIT-emitted machine code (HIR, `llpy`, `entries`, `rote`, and raw MIR). Zero runtime or compile-time overhead on normal non-ASan builds.
++
++## 1. Goal & Scope
++
++Without JIT-level instrumentation, AddressSanitizer only observes CPython and `paal._rt` C++ code, and **cannot detect out-of-bounds accesses, stack buffer overflows, or use-after-free bugs performed by JIT-generated machine code or inside PAAL's custom `Arena` slab allocator**. Adding full ASan support mirrors PAAL's TSan architecture (`paal/docs/107-tsan-support.md`) across four layers:
++
++1. An ASan-instrumented free-threaded CPython 3.15.3t interpreter (`--disable-gil --with-address-sanitizer --with-assertions`).
++2. An ASan-instrumented `paal._rt` C++ extension exposing the host `libasan` / `libclang_rt.asan` ABI hooks and integrating redzones + QSBR-safe shadow poisoning into `Arena` slabs and struct deallocation.
++3. A MIR instrumentation pass (`paal/mir/asan.py`) wired into `paal/mir/backend.py:assemble()` that instruments every JIT load, store, `CasB`, and start-block stack `Alloc` before QBE emission.
++4. Persistent Vault integration (`paal/hir/vault/{reloc,loader}.py`) so relocatable HIR bodies, frameless/unboxed entries, entry stubs, and `llpy` stubs are also ASan-instrumented, route ASan hooks through `$__pt` across ASLR, and exclude ASan shadow VMAs from `/proc/self/maps` pointer-leak auditing.
++
++---
++
++## 2. Architecture
++
++### 2.1 ASan CPython 3.15.3t Build & Allocator Semantics
++
++CPython 3.15.3t is built out-of-tree from the official 3.15.3 release sources with:
++
++```bash
++./configure --prefix="$HOME/.pyenv/versions/3.15.3t-asan" \
++  --disable-gil --with-address-sanitizer --with-assertions
++make -j8 && make install
++```
++
++`--with-pydebug` is intentionally omitted because `Py_REF_DEBUG` conflicts with PAAL's inline refcounting assumptions.
++
++Key runtime notes on free-threaded CPython 3.15.3t + ASan:
++- CPython intentionally leaves certain bootstrap globals unfreed on interpreter shutdown, so LeakSanitizer should be disabled when running CPython/pytest (`ASAN_OPTIONS=detect_leaks=0`).
++- Free-threaded CPython still uses mimalloc (`WITH_MIMALLOC` without `MI_TRACK_ASAN`) for Python objects because QSBR allows lock-free optimistic refcount reads on recently freed objects; all C/C++ heap allocations (`malloc`/`calloc`/`new`, `RawWords`, `ProfileStore`, `PaalCodeState`, `PaalDepBlock`, `PaalVirtPool`, etc.) go through ASan's redzoned, quarantined allocator, and `paal/_rt/arena.cc` provides its own QSBR-safe ASan redzoning and poisoning.
++- A separate venv (`/work/git/.venv-asan`, gitignored) and isolated overlay directory (`/tmp/paal-asan-run`, symlinking `pyproject.toml` and `paal/*` except the ASan-built `paal/_rt.cpython-315t-x86_64-linux-gnu.so`) keep the ASan extension strictly separate from `/work/git/paal/_rt*.so`.
++
++### 2.2 Build System & `paal._rt` Runtime Integration
++
++- **`setup.py`**: Replaced `_is_tsan_python()` with `_has_sanitizer(name)` (tokenizing comma-separated `-fsanitize=...` lists across `CFLAGS`/`BASECFLAGS`/`LDFLAGS`/`PY_CFLAGS`/`PY_LDFLAGS`). When `_ASAN` is True, automatically appends `['-fsanitize=address', '-fno-omit-frame-pointer']` to `extra_compile_args` and `['-fsanitize=address']` to `extra_link_args`.
++- **`paal/_rt/codememory.cc`**: Under `_Py_ADDRESS_SANITIZER`, disables `PAAL_CODE_FORCED_WRITES` (`/proc/self/mem` pwrite), matching `_Py_THREAD_SANITIZER` and macOS so JIT code pages use the standard RW->RX `mprotect` path.
++- **`paal/_rt/layout.{hh,cc}`, `paal/_rt/rt.cc`, `paal/_rt.pyi`**:
++  - `get_build_info()['asan'] -> bool` reports whether `_rt` was compiled with `_Py_ADDRESS_SANITIZER`.
++  - `get_asan_addrs() -> dict[str, int] | None` returns `None` on normal builds and resolves 6 ABI symbols via `dlsym(RTLD_DEFAULT, ...)` under `_Py_ADDRESS_SANITIZER`:
++    - `load1`: `__asan_load1_noabort`
++    - `loadN`: `__asan_loadN_noabort`
++    - `store1`: `__asan_store1_noabort`
++    - `storeN`: `__asan_storeN_noabort`
++    - `poison`: `__asan_poison_memory_region`
++    - `unpoison`: `__asan_unpoison_memory_region`
++  - Zero new `H(...)` helpers were added to `paal/_rt/helpers.cc` (count remains **29 <= 30**).
++
++### 2.3 `Arena` Redzoning & QSBR-Safe Shadow Poisoning
++
++Under `_Py_ADDRESS_SANITIZER` (compiling to zero instructions on non-ASan builds):
++
++- **`paal/_rt/arena.cc` & `paal/_rt/arena.hh`**:
++  - `align_obj_size()` adds a >=16-byte right redzone after every arena object (`(sz + 16 + 15) & ~15`), preserving 16-byte alignment.
++  - `asan_poison_slab_payload()` poisons the entire slab payload `[slab + 64, slab + 65536)` on fresh commit (`acquire_slab`), post-QSBR TLS ready/release (`push_tls_ready_or_release`), cage return (`return_slab_to_cage`), and global quarantine steal (`acquire_slab` step 2).
++  - `init_arena_object()` calls `__asan_unpoison_memory_region(mem, basicsize)` with exact byte-level precision so trailing padding and the 16-byte right redzone stay poisoned.
++  - `paal_asan_poison_obj_payload(self, tp)` poisons `[sizeof(PyObject), align_up(basicsize, 8))` immediately when an arena object is deallocated while leaving the 32-byte `PyObject_HEAD` unpoisoned until QSBR finishes. This catches immediate field use-after-free even while the slab is still alive, without false-positiving on free-threaded optimistic `_Py_TryIncrefCompare` / `ob_type` header reads before QSBR completion.
++- **`paal/_rt/structs.cc`**: Calls `paal_asan_poison_obj_payload()` in `paal_struct_dealloc_pod`, `paal_struct_dealloc_nogc`, `paal_struct_dealloc_slow`, and `paal_rt_arena_clear_list`.
++- **`paal/llpy/lib/containers.py`**: Gates `ll_arena_alloc_fast`'s inline bump-pointer path and `ll_close_sr_if_nofin`'s inline POD arena fast-dealloc path on compile-time `ASAN_ENABLED = bool(_rt.get_build_info()['asan'])`. Under ASan, JIT arena allocs delegate to `paal_arena_alloc_raw_slow` and POD deallocs fall through to `Py_DecRef` -> `paal_struct_dealloc_pod` so every JIT arena allocation and deallocation gets full redzoning and poisoning. On non-ASan builds, `llpy` folds the constant boolean away completely.
++
++### 2.4 MIR ASan Instrumentation Pass (`paal/mir/asan.py`)
++
++Wired into `paal/mir/backend.py:assemble(..., asan=...)` ahead of `instrument_tsan()` (complete no-op returning `fn` untouched on non-ASan builds):
++
++- **Load / Store / `CasB` checks:**
++  - 1-byte `Load` -> `__asan_load1_noabort(addr)`; 2/4/8-byte `Load` (plain and atomic, int and float) -> `__asan_loadN_noabort(addr, size)`.
++  - 1-byte `Store` -> `__asan_store1_noabort(addr)`; 2/4/8-byte `Store` -> `__asan_storeN_noabort(addr, size)`.
++  - `CasB` -> `__asan_store1_noabort(addr)` before the hardware CAS.
++  - **Empirical ABI finding (unaligned granule-straddling overflows):** Testing both GCC 13 `libasan.so` and Clang 18 `libclang_rt.asan` showed that `__asan_load{4,8}` and `__asan_store{4,8}` only check the shadow byte at `p`, silently missing unaligned accesses that cross an 8-byte shadow granule boundary into a redzone (e.g., an 8-byte load at `malloc(10) + 4` or a 4-byte store at `malloc(10) + 7`). Using `__asan_loadN_noabort` / `__asan_storeN_noabort` catches every aligned and unaligned overflow cleanly, and the `_noabort` variants respect both `ASAN_OPTIONS=halt_on_error=1` (default immediate exit) and `halt_on_error=0` (report and continue).
++- **Redzoned JIT stack `Alloc` frames:**
++  - All positive-size start-block `Alloc` instructions are packed into a single buffer separated by 16-byte left, inter-slot, and right poisoned redzones.
++  - **Empirical QBE stack alignment finding:** In `paal/qbe/amd64/emit.py` and `paal/qbe/arm64/emit.py`, an odd number of 4-byte `KW` spill slots makes QBE's `e.fn.slot` odd, leaving `O.alloc8` only 4-byte aligned rather than 8-byte aligned. To guarantee exact 8-byte ASan shadow granule alignment without ever poisoning an adjacent QBE spill slot, `instrument_asan` allocates `total_alloc + 8` and runtime-aligns `base = (raw + 7) & -8`, poisons `[base, base + total_alloc)`, defines each slot at `base + slot_off`, calls `__asan_unpoison_memory_region(slot_dst, slot_size)` (giving exact sub-granule right redzones even for non-8-multiple sizes such as `alloc8(4)`), and emits one `__asan_unpoison_memory_region(base, total_alloc)` before every `Ret`.
++- **Clean-heap isolation (`paal/hir/runtime/compiling.py`):** `warm_compiler()` warms both `_asan_addrs()` and `_tsan_addrs()` on the clean thread so cached address dicts never allocate in `paal-scratch` mimalloc segments.
++- **Cross-arch & performance properties:**
++  - Works identically on `amd64` and `arm64`, leaves QBE's private spill slots uninstrumented, and preserves `via_text=False == via_text=True` byte-for-byte.
++  - **Compile-time overhead:** Across all **352** registered `llpy` stubs on `amd64`, QBE + ASM assembly time goes from `8.29s` (`344,845 B`) to `12.07s` (`735,718 B`) — **1.46x** compile time and **2.13x** code size (linear, zero algorithmic blowup).
++
++### 2.5 Persistent Vault (`paal/hir/vault`) Integration & Bug Fixed
++
++Running `paal/tests/test_clean.py[vault]` under live ASan uncovered a real ASan incompatibility in `paal/hir/vault/reloc.py`:
++
++- **Bug found & fixed (`_read_proc_maps()` vs ASan shadow VMAs):** `_audit_surviving_constants()` reads `/proc/self/maps` to reject leaked Process-1 pointers. Under ASan on x86_64 Linux, `/proc/self/maps` includes a 256 MB LowShadow (`7fff7000-8fff7000 rw-p`, containing `1 << 31`), a 2 TB `PROT_NONE` ShadowGap (`8fff7000-2008fff7000 ---p`, containing `0xffffffff` and `1 << 32`), and a 14 TB HighShadow (`2008fff7000-10007fff8000 rw-p`, containing `1 << 40`). `_read_proc_maps()` previously included `---p` guard pages and ASan shadow VMAs, misclassifying process-independent masks like `0xffffffff` as `leaked_process_address` and blocking all Vault saves.
++- **Fix:** `_read_proc_maps()` now skips `PROT_NONE` (`---`) guard mappings on all builds and excludes ASan's LowShadow (via `__asan_get_shadow_mapping`, queried once at module import time on the clean heap) and multi-TB anonymous HighShadow VMAs while continuing to audit all real code, heap, mimalloc, and arena mappings.
++- **Relocatable ASan instrumentation:** `_rewrite_mir_with_patch_table()` runs `instrument_asan(fn)` when `asan_addrs()` is active, `_build_runtime_addr_map()` maps the 6 ASan helper symbols to `RuntimeAddrSlot('asan:<key>')`, and `paal/hir/vault/loader.py:_resolve_runtime_addr()` resolves them via `asan_addrs()`. Every Vault-compiled HIR body, frameless/unboxed entry, entry stub, and `llpy` stub is therefore ASan-instrumented and 100% cross-process relocatable across ASLR (with a separate epoch automatically guaranteed by hashing `_rt.so`).
++
++---
++
++## 3. Building & Running Under ASan
++
++To rebuild the isolated ASan `_rt` extension without touching `/work/git/paal/_rt*.so` (capped at 8 jobs):
++
++```bash
++PAAL_BUILD_JOBS=8 /work/git/.venv-asan/bin/python setup.py build_ext \
++  --build-lib /tmp/paal-asan-build/lib \
++  --build-temp /tmp/paal-asan-build/temp
++cp /tmp/paal-asan-build/lib/paal/_rt*.so /tmp/paal-asan-run/paal/
++```
++
++To run pytest under ASan (run from `/tmp/paal-asan-run` so pytest imports the ASan `_rt` binary, and set `log_path` so xdist output capture cannot hide any ASan reports):
++
++```bash
++cd /tmp/paal-asan-run
++rm -f /tmp/asan_report*
++ASAN_OPTIONS="detect_leaks=0:log_path=/tmp/asan_report" \
++  /work/git/.venv-asan/bin/python -m pytest -n 4 \
++  paal/mir/tests/test_asan.py paal/tests/test_asan.py
++ls -la /tmp/asan_report* 2>/dev/null || echo "ZERO ASAN REPORTS"
++```
++
++Verify `_rt.get_build_info()['asan']` is `True` before trusting an ASan run. Note that `paal/testing.py` automatically scales default wait timeouts (`wait_compiled`, `wait_jit_idle`, `settle_jit`, `drive_to_optimized`) by `4.0x` on ASan/TSan builds (`1.0x` on normal builds; explicit `timeout=...` callers unchanged) to accommodate sanitizer interpreter and compile-queue slowdown.
++
++---
++
++## 4. Tests & Verification
++
++### Permanent Test Coverage Added
++- **`paal/mir/tests/test_asan.py`**:
++  - Cross-arch (`amd64` + `arm64`, `fast=False/True`, `via_text=False == via_text=True`) tests for `instrument_asan` covering 1/2/4/8-byte plain and atomic int/float loads and stores, `CasB`, packed redzoned multi-`Alloc` frames, multi-`Ret` unpoisoning, and zero-`Alloc` functions.
++  - Non-ASan no-op verification (`instrument_asan(fn) is fn` and `assemble(fn, tsan=False) == assemble(fn, asan=False, tsan=False)`).
++  - Live ASan proof-of-life subprocess suite verifying 9 intentional bugs exit with `rc == 66` and the exact expected ASan report (`heap_oob_read` unaligned 8B straddle, `heap_oob_write` unaligned 4B straddle, `heap_uaf`, `casb_oob`, `stack_oob_right` sub-granule byte `+4` on `alloc8(4)`, `stack_oob_left` byte `-1`, `arena_oob`, `arena_uaf_immediate`, `arena_uaf_post_qsbr`), verifying `ASAN_OPTIONS=halt_on_error=0` reports and continues, and verifying valid heap + stack + atomic + `CasB` + `Arena` execution passes with 0 reports.
++- **`paal/tests/test_asan.py`**:
++  - 7 end-to-end tests running on both regular and ASan builds: `get_build_info()['asan']` + `CodeMemory` RW->RX fallback; HIR Tier-1/Tier-2, splicing, frameless, `DictLookupTuple2`, `CallLruCache`, `BisectInt`, `DepSet` invalidation, and deopts; `Arena` + `inline=True` structs + `dc.Soa[T]` + weakrefs + cross-thread escape + QSBR reclaim; containers + `array.array` + `bytearray` under 4-thread stress; generators, `yield from`, async coroutines, `hookless=True`, and `rote`; deep recursive JIT stack frame unpoisoning across normal returns and exception unwinds; and cross-process Vault relocatable save + ASLR reload roundtrip.
++
++### Verification Results (All Parallelism Capped at <= 8 vcores)
++- **Lint & Types (`fixdocstrings -j 8`, `flake8 -j 8`, `RAYON_NUM_THREADS=8 ruff check paal`, `mypy paal`):** **0 issues** across 758 source files.
++- **C++20 `-Wall -Wextra -Werror` Syntax Checks (`g++` and `clang++`):** Linux normal, Linux `-fsanitize=address`, Darwin `-U__linux__` normal, and Darwin `-U__linux__ -fsanitize=address` across all `paal/_rt/*.cc` — **all 6 configurations passed**.
++- **Invariants:** `paal/_rt/helpers.cc` `H(...)` count = **29** (<= 30); main `/work/git/paal/_rt*.so` confirmed clean non-sanitizer (`asan=False`, `tsan=False`); `test_independence.py` + `test_lazy_imports.py` — **18 passed**.
++- **Non-ASan Verification Matrix (`-n 8`):**
++  - `--skip-backends -n 8 paal`: **2,198 passed, 5 skipped, 1 xfailed, 214 subtests passed** (0 failures).
++  - `-n 8 paal/mir/tests`: **18 passed, 2 skipped**.
++  - `--hir-refs 8 -n 8 paal/hir/tests/test_escape.py paal/utils/tests/test_arena.py paal/tests/test_asan.py paal/mir/tests/test_asan.py`: **46 passed, 1 skipped**.
++  - `--hookless -n 8 paal/tests/{asan,tsan,lifecycle}.py`: **19 passed**.
++- **Live ASan Verification (`ASAN_OPTIONS="detect_leaks=0:log_path=..."`, ZERO ASan reports across all runs):**
++  - `paal/mir/tests/test_asan.py` + `paal/tests/test_asan.py` (including all 9 proof-of-life bug catches, `halt_on_error=0` continuation, valid ops, and Vault cross-process ASLR roundtrip): **11 passed, 0 ASan reports**.
++  - `paal/tests/test_clean.py -k vault`: **1 passed, 0 ASan reports, 0 scratch leaks, 0 freelist hits**.
++  - `paal/llpy/tests/test_llpy.py` (all 15 runtime tests): **15 passed, 0 ASan reports**.
++  - `--hookless` (`paal/tests/{asan,tsan,lifecycle}.py`): **18 passed, 0 ASan reports**.
++  - `paal/hir/tests/test_hookless.py`, `paal/hir/vault/tests/{test_unit,test_soundness}.py` (including `test_two_process_bit_identical_text` and `test_arm64_relocatable_compile_and_patch`), `paal/rote/tests/test_data_threads.py`, and `paal/hir/tests/test_generators.py`: **0 ASan reports** (only tests exceeding fixed subprocess/pytest wall-clock timeouts under ~5x ASan interpreter overhead timed out, with zero memory errors).
++  - Broad 18-suite live ASan sweep (`-n 8`, covering `mir`, `arena`, `clean`, `code_arena`, `lifecycle`, `escape`, `refcounts`, `deps`, `soa`, `m11_lockfree_and_pure`, `records`, `stores`, `arrays`, `generators`, `rote`, `tsan`, `asan`): **253 passed, 0 ASan reports** (followed by fixing the 1 vault bug and scaling default sanitizer timeouts so `test_clean[vault]`, `test_data_threads`, and `test_coroutines_match_the_interpreter` all pass).
+diff --git a/paal/hir/runtime/compiling.py b/paal/hir/runtime/compiling.py
+index 111979e..bf04da0 100644
+--- a/paal/hir/runtime/compiling.py
++++ b/paal/hir/runtime/compiling.py
+@@ -727,7 +727,9 @@ def warm_compiler(
+                     from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
+                     from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
+                     from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
++                    from ...mir.asan import asan_addrs as _asan_addrs  # noqa: PLC0415
+                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
++                    from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
+                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
+ 
+                     arch = get_native_target().arch
+@@ -738,6 +740,8 @@ def warm_compiler(
+                     _bytearray_layout()
+                     _lru_cache_layout()
+                     _get_resolve_stub()
++                    _asan_addrs()
++                    _tsan_addrs()
+                     _ensure_ll_loaded()
+                     codecs.lookup('ascii')
+                     codecs.lookup('utf-8')
+diff --git a/paal/hir/vault/loader.py b/paal/hir/vault/loader.py
+index 52757c0..fb60356 100644
+--- a/paal/hir/vault/loader.py
++++ b/paal/hir/vault/loader.py
+@@ -27,6 +27,7 @@ from ...asm.linking import Arm64Linker
+ from ...asm.relocations import Relocation
+ from ...cpy.conventions import DEOPT_SENTINEL
+ from ...cpy.layout import object_layout
++from ...mir.asan import asan_addrs
+ from ...sites.caches import GlobalCacheCells
+ from ...sites.caches import RecordCtor
+ from ...symbols import SymbolTable
+@@ -212,6 +213,13 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
+             raise LoadError(f'mod_const {mod_name}.{attr_name} is not int')
+         return (val + slot.arg) | slot.tag_or
+ 
++    if k.startswith('asan:'):
++        aname = k.split(':', 1)[1]
++        amap = asan_addrs()
++        if amap is None or aname not in amap:
++            raise LoadError(f'missing asan helper {aname!r}')
++        return int(amap[aname]) | slot.tag_or
++
+     raise LoadError(f'unknown RuntimeAddrSlot kind {k!r}')
+ 
+ 
+diff --git a/paal/hir/vault/reloc.py b/paal/hir/vault/reloc.py
+index 6b0a868..6c2ba7d 100644
+--- a/paal/hir/vault/reloc.py
++++ b/paal/hir/vault/reloc.py
+@@ -48,6 +48,8 @@ from ...bytecode.decoding import UnsupportedError
+ from ...cpy.conventions import DEOPT_SENTINEL
+ from ...cpy.layout import object_layout
+ from ...cpy.pipeline import legalize
++from ...mir.asan import asan_addrs
++from ...mir.asan import instrument_asan
+ from ...mir.nodes import Add
+ from ...mir.nodes import Alloc
+ from ...mir.nodes import Arg
+@@ -378,19 +380,52 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
+         m.setdefault(a | _OBJ.stackref_tag_refcnt,
+                      RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_refcnt))
+ 
++    # ASan MIR instrumentation runtime hooks (only present on ASan builds).
++    asan_map = asan_addrs()
++    if asan_map is not None:
++        for aname, aaddr in asan_map.items():
++            m.setdefault(aaddr, RuntimeAddrSlot(f'asan:{aname}'))
++
+     return m
+ 
+ 
++def _asan_shadow_offset() -> int | None:
++    if not _rt.get_build_info()['asan']:
++        return None
++    fn = getattr(ctypes.CDLL(None), '__asan_get_shadow_mapping', None)
++    if fn is None:
++        return None
++    fn.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
++    scale = ctypes.c_size_t()
++    offset = ctypes.c_size_t()
++    fn(ctypes.byref(scale), ctypes.byref(offset))
++    return int(offset.value)
++
++
++_ASAN_SHADOW_OFFSET = _asan_shadow_offset()
++
++
+ def _read_proc_maps() -> tuple[tuple[int, int], ...]:
+     """Read live virtual memory ranges from `/proc/self/maps` for fail-closed pointer-leak auditing."""
+ 
+     ranges: list[tuple[int, int]] = []
++    shadow_off = _ASAN_SHADOW_OFFSET
+     try:
+         with open('/proc/self/maps', encoding='ascii') as f:
+             for line in f:
+-                span = line.split(' ', 1)[0]
+-                lo_s, hi_s = span.split('-')
+-                ranges.append((int(lo_s, 16), int(hi_s, 16)))
++                parts = line.split(None, 5)
++                if len(parts) < 2 or parts[1].startswith('---'):
++                    continue
++                lo_s, hi_s = parts[0].split('-')
++                lo = int(lo_s, 16)
++                hi = int(hi_s, 16)
++                # Exclude ASan shadow mappings (low shadow containing `shadow_off` and multi-TB anonymous high shadow)
++                # so process-independent bitmasks (`1 << 31`, `1 << 40`, etc.) are not misclassified as leaked pointers.
++                if shadow_off is not None and len(parts) < 6 and (
++                        (lo <= shadow_off < hi) or (hi - lo) >= (1 << 36)
++                ):
++                    continue
++                ranges.append((lo, hi))
+     except OSError:
+         return ()
+ 
+@@ -2280,6 +2315,9 @@ def _rewrite_mir_with_patch_table(
+     then run the fail-closed constant auditor over every remaining `MirConst`.
+     """
+ 
++    if asan_addrs() is not None:
++        fn = instrument_asan(fn)
++
+     slots: list[PatchSlot] = []
+     slot_to_idx: dict[PatchSlot, int] = {}
+ 
+diff --git a/paal/llpy/lib/containers.py b/paal/llpy/lib/containers.py
+index 4f41b63..aba5189 100644
+--- a/paal/llpy/lib/containers.py
++++ b/paal/llpy/lib/containers.py
+@@ -8,6 +8,7 @@ import array
+ import ctypes
+ import sys
+ 
++from ... import _rt
+ from ...cpy.layout import array_layout
+ from ...utils import check
+ from ..compiler import StubRegistry
+@@ -132,6 +133,7 @@ ARENA_ALLOC_COUNT_OFF: int = LL['arena_alloc_count_offset']
+ ARENA_SLAB_LOCAL_LIVE_OFF: int = LL['arena_slab_local_live_offset']
+ ARENA_SLAB_OWNER_TID_OFF: int = LL['arena_slab_owner_tid_offset']
+ ARENA_ALLOC_SLOW_ADDR: int = LL['arena_alloc_slow_addr']
++ASAN_ENABLED: bool = bool(_rt.get_build_info()['asan'])
+ 
+ TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
+ TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
+@@ -1105,36 +1107,37 @@ def ll_arena_alloc_fast(tstate: ptr, arena: ptr, cls: ptr, basicsize: i64, tid:
+     and falls back to `paal_arena_alloc_raw_slow` on slab exhaustion, foreign thread, closed arena, or ref tracer.
+     """
+ 
+-    aligned: i64 = (basicsize + 15) & ~15
+-    if likely(
+-            aligned <= ARENA_MAX_OBJ_SIZE
+-            and load_u64(arena, ARENA_OWNER_TID_OFF) == tid
+-            and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
+-    ):
+-        cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
+-        lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
+-        if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
+-            store_ptr(arena, ARENA_CURSOR_OFF, cur + aligned)
+-            slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
+-            store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
+-            store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
+-            atomic_store_u64_relaxed(cur, 0, tid)
+-            atomic_store_u64_relaxed(cur, 8, u64(1) << 32)
+-            atomic_store_i64_relaxed(cur, 16, 0)
+-            store_ptr(cur, 24, cls)
+-            if likely((PyType(cls).tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)):
+-                rc_idx: u64 = u64(load_i64(cls, HEAPTYPE_UNIQUE_ID_OFF) - 1)
+-                if likely(rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))):
+-                    rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
+-                    store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) + 1)
+-                else:
+-                    cpy._PyObject_ThreadIncrefSlow(cls, rc_idx)  # noqa: SLF001
+-            p: ptr = cur + 32
+-            end: ptr = cur + basicsize
+-            while u64(p) < u64(end):
+-                store_i64(p, 0)
+-                p = p + 8
+-            return cur
++    if not ASAN_ENABLED:
++        aligned: i64 = (basicsize + 15) & ~15
++        if likely(
++                aligned <= ARENA_MAX_OBJ_SIZE
++                and load_u64(arena, ARENA_OWNER_TID_OFF) == tid
++                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
++        ):
++            cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
++            lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
++            if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
++                store_ptr(arena, ARENA_CURSOR_OFF, cur + aligned)
++                slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
++                store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
++                store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
++                atomic_store_u64_relaxed(cur, 0, tid)
++                atomic_store_u64_relaxed(cur, 8, u64(1) << 32)
++                atomic_store_i64_relaxed(cur, 16, 0)
++                store_ptr(cur, 24, cls)
++                if likely((PyType(cls).tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)):
++                    rc_idx: u64 = u64(load_i64(cls, HEAPTYPE_UNIQUE_ID_OFF) - 1)
++                    if likely(rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))):
++                        rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
++                        store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) + 1)
++                    else:
++                        cpy._PyObject_ThreadIncrefSlow(cls, rc_idx)  # noqa: SLF001
++                p: ptr = cur + 32
++                end: ptr = cur + basicsize
++                while u64(p) < u64(end):
++                    store_i64(p, 0)
++                    p = p + 8
++                return cur
+     return call_ptr(ptr(ARENA_ALLOC_SLOW_ADDR), ptr, (ptr, arena), (ptr, cls))
+ 
+ 
+@@ -1241,7 +1244,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
+         )
+         rc_has_slot: bool_ = rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))
+         if rc_has_slot or tp_loc == u32(IMMORTAL_LOCAL) or (tp_o.ob_tid == tid and tp_loc > u32(1)):
+-            if likely(
++            if not ASAN_ENABLED and likely(
+                     o.ob_tid == tid and local == u32(1)
+                     and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
+                     and load_ptr(REF_TRACER_FUNC_ADDR) == NULL
+diff --git a/paal/mir/asan.py b/paal/mir/asan.py
+new file mode 100644
+index 0000000..29df76d
+--- /dev/null
++++ b/paal/mir/asan.py
+@@ -0,0 +1,185 @@
++"""
++AddressSanitizer (ASan) MIR instrumentation pass.
++
++When running on an ASan-instrumented CPython + ``paal._rt`` build (``_rt.get_asan_addrs()`` is non-None), every MIR
++function lowered to machine code is rewritten right before QBE emission so ASan checks:
++
++- All loads (plain and atomic, 1/2/4/8 bytes, int and float) via ``__asan_load1_noabort`` (1 byte) and
++  ``__asan_loadN_noabort`` (2/4/8 bytes, catching both aligned and unaligned granule-straddling overflows).
++- All stores (plain and atomic, 1/2/4/8 bytes, int and float) via ``__asan_store1_noabort`` (1 byte) and
++  ``__asan_storeN_noabort`` (2/4/8 bytes).
++- Atomic byte compare-and-swap (``CasB``) via ``__asan_store1_noabort`` before the hardware CAS.
++- Start-block stack allocations (``Alloc``) packed into a single 8-byte-aligned stack buffer separated by 16-byte
++  poisoned ASan redzones, with exact byte-level unpoisoning per slot on entry and full-buffer unpoisoning before every
++  ``Ret`` so stack buffer overflows and underflows in JIT frames are caught without polluting subsequent frames.
++
++Because this runs on MIR before QBE, it works identically on amd64 and arm64, leaves QBE's private spill slots
++uninstrumented, preserves ``via_text=False == via_text=True``, respects ``ASAN_OPTIONS=halt_on_error={0,1}``, and is a
++complete no-op on normal non-ASan builds.
++"""
++import typing as ta
++
++from .. import _rt
++from .nodes import Add
++from .nodes import Alloc
++from .nodes import And
++from .nodes import Arg
++from .nodes import Block
++from .nodes import Call
++from .nodes import CasB
++from .nodes import Comment
++from .nodes import Const
++from .nodes import Function
++from .nodes import Inst
++from .nodes import Load
++from .nodes import Ret
++from .nodes import Store
++from .nodes import Temp
++from .nodes import Ty
++
++
++##
++
++
++# Two 8-byte ASan shadow granules before the first slot, between slots, and after the last slot.
++_STACK_REDZONE = 16
++
++_ASAN_UNSET: ta.Any = object()
++_ASAN_ADDRS_CACHE: ta.Any = _ASAN_UNSET
++
++
++def asan_addrs() -> ta.Mapping[str, int] | None:
++    global _ASAN_ADDRS_CACHE
++    if _ASAN_ADDRS_CACHE is _ASAN_UNSET:
++        _ASAN_ADDRS_CACHE = _rt.get_asan_addrs()
++    return _ASAN_ADDRS_CACHE
++
++
++def _load_size(inst: Load) -> int:
++    op = inst.op
++    if op in ('loadsb', 'loadub'):
++        return 1
++    if op in ('loadsh', 'loaduh'):
++        return 2
++    if op in ('loadsw', 'loaduw', 'loadw', 'loads'):
++        return 4
++    if op in ('loadl', 'loadd', 'ldarl'):
++        return 8
++    if op is None:
++        return 4 if inst.ty in (Ty.W, Ty.S) else 8
++    raise ValueError(f'unsupported Load op for ASan: {op!r}')
++
++
++def _store_size(inst: Store) -> int:
++    op = inst.op
++    if op in ('storeb', 'stlrb'):
++        return 1
++    if op == 'storeh':
++        return 2
++    if op in ('storew', 'stores'):
++        return 4
++    if op in ('storel', 'stored', 'stlrl'):
++        return 8
++    if op is None:
++        return 4 if inst.ty in (Ty.W, Ty.S) else 8
++    raise ValueError(f'unsupported Store op for ASan: {op!r}')
++
++
++def instrument_asan(
++        fn: Function,
++        addrs: ta.Mapping[str, int] | None = None,
++) -> Function:
++    """Return an ASan-instrumented copy of ``fn`` (or ``fn`` itself when ASan is disabled)."""
++
++    if addrs is None:
++        addrs = asan_addrs()
++    if addrs is None or not fn.blocks:
++        return fn
++
++    n_tmp = 0
++
++    def fresh() -> Temp:
++        nonlocal n_tmp
++        n_tmp += 1
++        return Temp(f'_asan{n_tmp}')
++
++    load1_fn = Const(addrs['load1'])
++    loadn_fn = Const(addrs['loadN'])
++    store1_fn = Const(addrs['store1'])
++    storen_fn = Const(addrs['storeN'])
++    poison_fn = Const(addrs['poison'])
++    unpoison_fn = Const(addrs['unpoison'])
++
++    # Pack all positive-size start-block Allocs into one 8-byte-aligned redzoned stack buffer.
++    slot_entries: list[tuple[Temp, int, int]] = []
++    total_alloc = 0
++    off = _STACK_REDZONE
++    for inst in fn.blocks[0].insts:
++        if isinstance(inst, Alloc) and inst.size > 0:
++            slot_entries.append((inst.dst, off, inst.size))
++            padded = (inst.size + 7) & ~7
++            off += padded + _STACK_REDZONE
++    if slot_entries:
++        total_alloc = off
++
++    stack_base: Temp | None = None
++    new_blocks: list[Block] = []
++    for b_idx, blk in enumerate(fn.blocks):
++        out: list[Inst] = []
++        setup_done = b_idx != 0 or not slot_entries
++
++        def emit_stack_setup() -> None:
++            nonlocal setup_done, stack_base
++            if not setup_done:
++                raw = fresh()
++                out.append(Alloc(raw, total_alloc + 8))
++                raw_plus = fresh()
++                out.append(Add(raw_plus, Ty.L, raw, Const(7)))
++                base = fresh()
++                out.append(And(base, Ty.L, raw_plus, Const(-8)))
++                out.append(Call(None, None, poison_fn, (Arg(Ty.L, base), Arg(Ty.L, Const(total_alloc)))))
++                for slot_dst, slot_off, slot_size in slot_entries:
++                    out.append(Add(slot_dst, Ty.L, base, Const(slot_off)))
++                    out.append(Call(None, None, unpoison_fn, (Arg(Ty.L, slot_dst), Arg(Ty.L, Const(slot_size)))))
++                stack_base = base
++                setup_done = True
++
++        for inst in blk.insts:
++            if b_idx == 0 and isinstance(inst, Alloc) and inst.size > 0:
++                continue
++
++            if not setup_done and not isinstance(inst, Comment):
++                emit_stack_setup()
++
++            if isinstance(inst, Load):
++                size = _load_size(inst)
++                if size == 1:
++                    out.append(Call(None, None, load1_fn, (Arg(Ty.L, inst.addr),)))
++                else:
++                    out.append(Call(None, None, loadn_fn, (Arg(Ty.L, inst.addr), Arg(Ty.L, Const(size)))))
++                out.append(inst)
++
++            elif isinstance(inst, Store):
++                size = _store_size(inst)
++                if size == 1:
++                    out.append(Call(None, None, store1_fn, (Arg(Ty.L, inst.addr),)))
++                else:
++                    out.append(Call(None, None, storen_fn, (Arg(Ty.L, inst.addr), Arg(Ty.L, Const(size)))))
++                out.append(inst)
++
++            elif isinstance(inst, CasB):
++                out.append(Call(None, None, store1_fn, (Arg(Ty.L, inst.addr),)))
++                out.append(inst)
++
++            else:
++                out.append(inst)
++
++        if not setup_done:
++            emit_stack_setup()
++
++        if stack_base is not None and isinstance(blk.term, Ret):
++            out.append(Call(None, None, unpoison_fn, (Arg(Ty.L, stack_base), Arg(Ty.L, Const(total_alloc)))))
++
++        new_blocks.append(Block(blk.label, out, blk.term, cold=blk.cold, loop=blk.loop))
++
++    return Function(fn.name, fn.ret, list(fn.params), new_blocks, meta=dict(fn.meta))
+diff --git a/paal/mir/backend.py b/paal/mir/backend.py
+index a3ae345..09fe231 100644
+--- a/paal/mir/backend.py
++++ b/paal/mir/backend.py
+@@ -18,6 +18,8 @@ import typing as ta
+ 
+ from .. import diag
+ from ..utils import check
++from .asan import asan_addrs
++from .asan import instrument_asan
+ from .nodes import Function
+ from .render import build_qbe_fn
+ from .render import render_function
+@@ -244,6 +246,7 @@ def assemble(
+         fast: bool = False,
+         check_abort: ta.Callable[[], None] | None = None,
+         tsan: bool | None = None,
++        asan: bool | None = None,
+ ) -> bytes:
+     """
+     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
+@@ -253,6 +256,11 @@ def assemble(
+     code is the same every way (docs/56, docs/57).
+     """
+ 
++    if asan is None:
++        asan = asan_addrs() is not None
++    if asan:
++        fn = instrument_asan(fn)
++
+     if tsan is None:
+         tsan = tsan_addrs() is not None
+     if tsan:
+diff --git a/paal/mir/tests/test_asan.py b/paal/mir/tests/test_asan.py
+new file mode 100644
+index 0000000..cedd4a9
+--- /dev/null
++++ b/paal/mir/tests/test_asan.py
+@@ -0,0 +1,403 @@
++"""
++AddressSanitizer (ASan) MIR instrumentation and runtime proof-of-life tests.
++
++Cross-arch lowering and `via_text` parity tests run on every build using synthetic `__asan_*` addresses. Runtime
++execution tests run when `_rt.get_build_info()['asan']` is True and verify end-to-end that ASan catches intentional
++JIT heap buffer overflows (including unaligned granule-straddling accesses), heap use-after-free, `CasB` OOB,
++JIT `Alloc` stack buffer overflows/underflows (including sub-granule right redzones), and `Arena` inter-object redzone
++overflows + immediate/post-QSBR use-after-free, while accepting valid JIT heap, stack, atomic, and arena code.
++"""
++import os
++import subprocess
++import sys
++
++import pytest
++
++from ... import _rt
++from ..asan import instrument_asan
++from ..backend import assemble
++from ..builder import FunctionBuilder
++from ..nodes import Alloc
++from ..nodes import Call
++from ..nodes import Const
++from ..nodes import Ty
++
++
++##
++
++
++_ASAN_KEYS = (
++    'load1',
++    'loadN',
++    'store1',
++    'storeN',
++    'poison',
++    'unpoison',
++)
++
++
++def _fake_addrs() -> dict[str, int]:
++    return {k: 0x20000 + i * 0x100 for i, k in enumerate(_ASAN_KEYS)}
++
++
++def _build_all_ops_fn() -> FunctionBuilder:
++    b = FunctionBuilder('asan_all_ops', ret=Ty.L, params=[(Ty.L, 'p'), (Ty.W, 'flag'), (Ty.D, 'dv')])
++    b.block('start')
++    slot_w = b.alloc8(4)
++    slot_q = b.alloc8(16)
++    p = b.param('p')
++    flag = b.param('flag')
++    dv = b.param('dv')
++
++    # Plain loads & stores of sizes 1, 2, 4, 8 (int and float)
++    b1 = b.load(p, ty=Ty.W, op='loadub')
++    h1 = b.load(p, ty=Ty.W, op='loaduh')
++    w1 = b.load(p, ty=Ty.L, op='loaduw')
++    l1 = b.load(p, ty=Ty.L)
++    d1 = b.load(p, ty=Ty.D)
++    s1 = b.load(p, ty=Ty.S, op='loads')
++    b.store(w1, slot_w, ty=Ty.W, op='storew')
++    b.store(b1, slot_q, ty=Ty.W, op='storeb')
++    b.store(h1, slot_q, ty=Ty.W, op='storeh')
++    b.store(l1, slot_q, ty=Ty.L)
++    b.store(d1, slot_q, ty=Ty.D)
++    b.store(s1, slot_q, ty=Ty.S, op='stores')
++
++    # Relaxed & acquire/release atomics of sizes 1, 2, 4, 8 (int and float)
++    ab = b.load(p, ty=Ty.W, op='loadub', atomic='relaxed')
++    ah = b.load(p, ty=Ty.W, op='loadsh', atomic='relaxed')
++    aw = b.load(p, ty=Ty.L, op='loadsw', atomic='relaxed')
++    al = b.load(p, ty=Ty.L, atomic='relaxed')
++    acq = b.load(p, ty=Ty.L, op='ldarl')
++    ad = b.load(p, ty=Ty.D, atomic='relaxed')
++    b.store(ab, p, ty=Ty.W, op='storeb', atomic='relaxed')
++    b.store(ah, p, ty=Ty.W, op='storeh', atomic='relaxed')
++    b.store(aw, p, ty=Ty.W, op='storew', atomic='relaxed')
++    b.store(al, p, ty=Ty.L, atomic='relaxed')
++    b.store(acq, p, ty=Ty.L, op='stlrl')
++    b.store(1, p, ty=Ty.W, op='stlrb')
++    b.store(dv, p, ty=Ty.D, atomic='relaxed')
++
++    # CasB
++    c0 = b.casb(p, 0, 1)
++    sw = b.load(slot_w, ty=Ty.L, op='loaduw')
++    acc = b.add(b.add(l1, acq), b.add(sw, b.cmp('cnew', c0, 0)))
++    b.jnz(flag, 'take_a', 'take_b')
++
++    b.block('take_a')
++    b.ret(b.add(acc, b.dtosi(ad)))
++
++    b.block('take_b')
++    b.ret(acc)
++    return b
++
++
++def test_asan_instrumentation_cross_arch_via_text() -> None:
++    addrs = _fake_addrs()
++    fn = _build_all_ops_fn().fn
++    inst_fn = instrument_asan(fn, addrs)
++
++    seen_targets: set[int] = set()
++    alloc_count = 0
++    poison_count = 0
++    unpoison_count = 0
++    for blk in inst_fn.blocks:
++        for inst in blk.insts:
++            if isinstance(inst, Alloc):
++                alloc_count += 1
++            elif isinstance(inst, Call) and isinstance(inst.fn, Const):
++                seen_targets.add(inst.fn.value)
++                if inst.fn.value == addrs['poison']:
++                    poison_count += 1
++                elif inst.fn.value == addrs['unpoison']:
++                    unpoison_count += 1
++
++    # Two start-block Allocs packed into 1 redzoned Alloc; 1 poison on entry; 2 slot unpoisons + 2 Ret unpoisons.
++    assert alloc_count == 1
++    assert poison_count == 1
++    assert unpoison_count == 4
++    for k in _ASAN_KEYS:
++        assert addrs[k] in seen_targets, k
++
++    for arch in ('amd64', 'arm64'):
++        for fast in (False, True):
++            c1 = assemble(inst_fn, arch=arch, via_text=False, fast=fast, asan=False, tsan=False)
++            c2 = assemble(inst_fn, arch=arch, via_text=True, fast=fast, asan=False, tsan=False)
++            assert c1 == c2 and len(c1) > 0, (arch, fast)
++
++
++def test_asan_instrumentation_no_allocs_omits_poison_unpoison() -> None:
++    addrs = _fake_addrs()
++    b = FunctionBuilder('asan_no_alloc', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    v = b.load(b.param('p'))
++    b.store(b.add(v, 1), b.param('p'))
++    b.ret(v)
++
++    inst_fn = instrument_asan(b.fn, addrs)
++    seen_targets = {
++        inst.fn.value
++        for blk in inst_fn.blocks
++        for inst in blk.insts
++        if isinstance(inst, Call) and isinstance(inst.fn, Const)
++    }
++    assert addrs['loadN'] in seen_targets
++    assert addrs['storeN'] in seen_targets
++    assert addrs['poison'] not in seen_targets
++    assert addrs['unpoison'] not in seen_targets
++
++    for arch in ('amd64', 'arm64'):
++        for fast in (False, True):
++            c1 = assemble(inst_fn, arch=arch, via_text=False, fast=fast, asan=False, tsan=False)
++            c2 = assemble(inst_fn, arch=arch, via_text=True, fast=fast, asan=False, tsan=False)
++            assert c1 == c2 and len(c1) > 0, (arch, fast)
++
++
++def test_non_asan_assemble_is_noop() -> None:
++    if _rt.get_build_info()['asan']:
++        addrs = _rt.get_asan_addrs()
++        assert addrs is not None
++        assert set(addrs) == set(_ASAN_KEYS)
++        assert all(v > 0 for v in addrs.values())
++        return
++
++    assert _rt.get_asan_addrs() is None
++    fn = _build_all_ops_fn().fn
++    assert instrument_asan(fn) is fn
++    for arch in ('amd64', 'arm64'):
++        assert assemble(fn, arch=arch, tsan=False) == assemble(fn, arch=arch, asan=False, tsan=False)
++
++
++_PROOF_OF_LIFE_SRC = """
++import ctypes as ct
++import gc
++import sys
++
++from paal import _rt
++from paal.mir.backend import assemble
++from paal.mir.builder import FunctionBuilder
++from paal.mir.nodes import Ty
++from paal.utils import dataclasses as dc
++from paal.utils.arena import Arena
++from paal.utils.arena import arena_reclaim
++
++assert _rt.get_build_info()['asan'], _rt.get_build_info()
++arch = _rt.get_build_info()['machine']
++mode = sys.argv[1]
++
++libc = ct.CDLL(None)
++libc.malloc.argtypes = [ct.c_size_t]
++libc.malloc.restype = ct.c_void_p
++libc.free.argtypes = [ct.c_void_p]
++libc.free.restype = None
++
++def _compile(fn):
++    code = assemble(fn, arch=arch)
++    mem = _rt.CodeMemory(len(code))
++    mem.write(0, code)
++    mem.make_executable()
++    return mem
++
++@dc.dataclass(slots=True)
++@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
++class _ArenaPod:
++    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
++    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
++
++if mode == 'heap_oob_read':
++    # Unaligned 8-byte load at buf + 4 on a 10-byte allocation (bytes 4..11 straddle 8B granule into redzone!)
++    b = FunctionBuilder('oob_r8', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.ret(b.load(b.add(b.param('p'), 4)))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
++    buf = libc.malloc(10)
++    fn(buf)
++    print('CONTINUED')
++    libc.free(buf)
++
++elif mode == 'heap_oob_write':
++    # Unaligned 4-byte store at buf + 7 on a 10-byte allocation (bytes 7..10 straddle into redzone!)
++    b = FunctionBuilder('oob_w4', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.store(42, b.add(b.param('p'), 7), ty=Ty.W, op='storew')
++    b.ret(0)
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
++    buf = libc.malloc(10)
++    fn(buf)
++    libc.free(buf)
++
++elif mode == 'heap_uaf':
++    b = FunctionBuilder('uaf_r8', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.ret(b.load(b.param('p')))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
++    buf = libc.malloc(32)
++    libc.free(buf)
++    fn(buf)
++
++elif mode == 'casb_oob':
++    b = FunctionBuilder('casb_oob', ret=Ty.W, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.ret(b.casb(b.add(b.param('p'), 10), 0, 1))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int32, ct.c_void_p)(mem.addr)
++    buf = libc.malloc(10)
++    fn(buf)
++    libc.free(buf)
++
++elif mode == 'stack_oob_right':
++    # Exact sub-granule right redzone: alloc8(4), read byte at offset +4!
++    b = FunctionBuilder('stk_r', ret=Ty.W, params=[])
++    b.block('start')
++    s = b.alloc8(4)
++    b.store(7, s, ty=Ty.W, op='storew')
++    b.ret(b.load(b.add(s, 4), ty=Ty.W, op='loadub'))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int32)(mem.addr)
++    fn()
++
++elif mode == 'stack_oob_left':
++    # Left redzone: alloc8(8), write byte at offset -1!
++    b = FunctionBuilder('stk_l', ret=Ty.L, params=[])
++    b.block('start')
++    s = b.alloc8(8)
++    b.store(1, b.add(s, -1), ty=Ty.W, op='storeb')
++    b.ret(0)
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64)(mem.addr)
++    fn()
++
++elif mode == 'arena_oob':
++    # Read 8 bytes past _ArenaPod basicsize into the 16-byte poisoned arena redzone.
++    b = FunctionBuilder('arena_r', ret=Ty.L, params=[(Ty.L, 'p'), (Ty.L, 'off')])
++    b.block('start')
++    b.ret(b.load(b.add(b.param('p'), b.param('off'))))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_int64)(mem.addr)
++    with Arena() as a:
++        obj = a.alloc(_ArenaPod, 11, 22)
++        fn(id(obj), _ArenaPod.__basicsize__)
++
++elif mode == 'arena_uaf_immediate':
++    # Immediate field UAF after dealloc while the slab itself is still held alive by a second object.
++    b = FunctionBuilder('arena_uaf1', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.ret(b.load(b.add(b.param('p'), 32)))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
++    with Arena() as a:
++        keep = a.alloc(_ArenaPod, 1, 2)
++        dead = a.alloc(_ArenaPod, 3, 4)
++        addr = id(dead)
++        del dead
++        fn(addr)
++        assert keep.a == 1
++
++elif mode == 'arena_uaf_post_qsbr':
++    # Post-QSBR UAF after arena close + reclaim poisons the entire slab payload including offset 0.
++    b = FunctionBuilder('arena_uaf2', ret=Ty.L, params=[(Ty.L, 'p')])
++    b.block('start')
++    b.ret(b.load(b.param('p')))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p)(mem.addr)
++    with Arena() as a:
++        obj = a.alloc(_ArenaPod, 5, 6)
++        addr = id(obj)
++        del obj
++    gc.collect()
++    arena_reclaim()
++    fn(addr)
++
++elif mode == 'valid':
++    # Valid heap (aligned + unaligned), atomic, CasB, repeated redzoned stack frames, and Arena objects.
++    b = FunctionBuilder('valid_ops', ret=Ty.L, params=[(Ty.L, 'p'), (Ty.L, 'lk')])
++    b.block('start')
++    s4 = b.alloc8(4)
++    s16 = b.alloc8(16)
++    p = b.param('p')
++    lk = b.param('lk')
++    b.store(0x12345678, s4, ty=Ty.W, op='storew')
++    b.store(0xCAFEBABE, s16)
++    b.store(0xDEADBEEF, b.add(s16, 8))
++    # Unaligned valid 8-byte read inside 10-byte buffer: bytes 2..9!
++    b.store(0x0102030405060708, b.add(p, 2))
++    v_heap = b.load(b.add(p, 2))
++    b.store(v_heap, b.add(p, 2), op='stlrl')
++    v_acq = b.load(b.add(p, 2), op='ldarl')
++    ok = b.casb(lk, 0, 1)
++    b.store(0, lk, ty=Ty.W, op='stlrb')
++    v_s4 = b.load(s4, ty=Ty.L, op='loaduw')
++    v_s16 = b.load(b.add(s16, 8))
++    b.ret(b.add(b.add(v_acq, v_s4), b.add(v_s16, b.cmp('ceqw', ok, 1))))
++    mem = _compile(b.fn)
++    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_void_p)(mem.addr)
++    buf = libc.malloc(10)
++    lk_buf = libc.malloc(1)
++    ct.memset(lk_buf, 0, 1)
++    for _ in range(200):
++        res = fn(buf, lk_buf)
++        assert res == 0x0102030405060708 + 0x12345678 + 0xDEADBEEF + 1, hex(res)
++    libc.free(buf)
++    libc.free(lk_buf)
++    with Arena() as a:
++        objs = [a.alloc(_ArenaPod, i, i * 2) for i in range(64)]
++        assert sum(o.a + o.b for o in objs) == sum(i * 3 for i in range(64))
++        objs.clear()
++    gc.collect()
++    arena_reclaim()
++    print('VALID_OK')
++"""
++
++
++def test_asan_runtime_proof_of_life() -> None:
++    if not _rt.get_build_info()['asan']:
++        pytest.skip('requires ASan-instrumented build')
++
++    pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(_rt.__file__)))
++    base_env = dict(os.environ)
++    base_env['PYTHONPATH'] = pkg_root
++
++    def run_mode(mode: str, asan_opts: str) -> subprocess.CompletedProcess[str]:
++        env = dict(base_env)
++        # Isolate subprocess ASAN_OPTIONS from any outer log_path so reports write cleanly to stderr.
++        env['ASAN_OPTIONS'] = asan_opts
++        return subprocess.run(  # noqa: S603
++            [sys.executable, '-c', _PROOF_OF_LIFE_SRC, mode],
++            cwd=pkg_root,
++            env=env,
++            capture_output=True,
++            text=True,
++            timeout=120,
++            check=False,
++        )
++
++    halt_opts = 'detect_leaks=0:halt_on_error=1:exitcode=66:symbolize=0'
++    cases = (
++        ('heap_oob_read', 'ERROR: AddressSanitizer: heap-buffer-overflow'),
++        ('heap_oob_write', 'ERROR: AddressSanitizer: heap-buffer-overflow'),
++        ('heap_uaf', 'ERROR: AddressSanitizer: heap-use-after-free'),
++        ('casb_oob', 'ERROR: AddressSanitizer: heap-buffer-overflow'),
++        ('stack_oob_right', 'ERROR: AddressSanitizer: use-after-poison'),
++        ('stack_oob_left', 'ERROR: AddressSanitizer: use-after-poison'),
++        ('arena_oob', 'ERROR: AddressSanitizer: use-after-poison'),
++        ('arena_uaf_immediate', 'ERROR: AddressSanitizer: use-after-poison'),
++        ('arena_uaf_post_qsbr', 'ERROR: AddressSanitizer: use-after-poison'),
++    )
++    for mode, expected in cases:
++        res = run_mode(mode, halt_opts)
++        assert res.returncode == 66, (mode, res.returncode, res.stderr[-1000:])
++        assert expected in res.stderr, (mode, res.stderr[-1000:])
++
++    # Verify `_noabort` honors `halt_on_error=0` (reports error and continues execution).
++    r_cont = run_mode('heap_oob_read', 'detect_leaks=0:halt_on_error=0:exitcode=66:symbolize=0')
++    assert 'ERROR: AddressSanitizer: heap-buffer-overflow' in r_cont.stderr, r_cont.stderr[-1000:]
++    assert 'CONTINUED' in r_cont.stdout, (r_cont.stdout, r_cont.stderr[-1000:])
++
++    # Verify valid JIT heap + stack + atomic + CasB + Arena execution passes with zero ASan reports.
++    r_ok = run_mode('valid', halt_opts)
++    assert r_ok.returncode == 0, (r_ok.returncode, r_ok.stdout, r_ok.stderr[-1000:])
++    assert 'VALID_OK' in r_ok.stdout
++    assert 'ERROR: AddressSanitizer' not in r_ok.stderr
+diff --git a/paal/testing.py b/paal/testing.py
+index 3e3f88b..1d67f30 100644
+--- a/paal/testing.py
++++ b/paal/testing.py
+@@ -21,10 +21,18 @@ from . import get_code_state
+ ##
+ 
+ 
++_BUILD_INFO = _rt.get_build_info()
++_SANITIZER_TIMEOUT_SCALE = 4.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 1.0
++
++
++def _default_timeout(timeout: float | None, base: float = 60.0) -> float:
++    return base * _SANITIZER_TIMEOUT_SCALE if timeout is None else timeout
++
++
+ def native_backend() -> bool:
+     """True when this arch has a baseline backend (arm64 / amd64); e2e tests skip otherwise."""
+ 
+-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
++    return _BUILD_INFO['machine'] in ('arm64', 'amd64')
+ 
+ 
+ def instrumented() -> bool:
+@@ -36,7 +44,7 @@ def instrumented() -> bool:
+     return any(mon.get_events(t) for t in range(6))  # the six reserved monitoring tool ids
+ 
+ 
+-def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
++def wait_compiled(fn: ta.Any, *, timeout: float | None = None) -> str:
+     """
+     Poll `fn`'s compile state until READY or FAILED, returning it. The default timeout is generous because the very
+     first compile in a process pays a one-time cold start (lazily importing the qbe/asm backend), and under
+@@ -45,7 +53,7 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
+     never gives up early.
+     """
+ 
+-    deadline = time.monotonic() + (math.inf if instrumented() else timeout)
++    deadline = time.monotonic() + (math.inf if instrumented() else _default_timeout(timeout))
+     state = get_code_state(fn)
+     while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
+         time.sleep(0.01)
+@@ -53,7 +61,7 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
+     return state['state']
+ 
+ 
+-def wait_jit_idle(*, timeout: float = 60.0) -> bool:
++def wait_jit_idle(*, timeout: float | None = None) -> bool:
+     """
+     Wait until the JIT thread has nothing queued and nothing in progress (seen twice in a row, so a request queued by
+     the poll loop's own first run is caught). For measurements: a compile running concurrently allocates heavily, and
+@@ -62,7 +70,7 @@ def wait_jit_idle(*, timeout: float = 60.0) -> bool:
+ 
+     from .runtime import is_runtime_idle  # deferred: the runtime module imports the compiler stack
+ 
+-    deadline = time.monotonic() + timeout
++    deadline = time.monotonic() + _default_timeout(timeout)
+     calm = 0
+     while time.monotonic() < deadline:
+         calm = calm + 1 if is_runtime_idle() else 0
+@@ -77,7 +85,7 @@ def settle_jit(
+         fns: ta.Iterable[ta.Any] = (),
+         *,
+         passes: int = 40,
+-        timeout: float = 60.0,
++        timeout: float | None = None,
+ ) -> bool:
+     """
+     Call `run` - a batch of the workload - until a whole batch leaves the JIT nothing to do: no compile was asked
+@@ -139,7 +147,11 @@ def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
+         shutdown()
+ 
+ 
+-def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: float = 60.0) -> ta.Mapping[str, ta.Any]:
++def drive_to_optimized(
++        fn: ta.Callable[..., ta.Any],
++        *args: ta.Any,
++        timeout: float | None = None,
++) -> ta.Mapping[str, ta.Any]:
+     """
+     Call fn(*args) until the active engine's optimized compile is attached; return its metadata.
+     Exceptions from fn are swallowed (a case may raise by design). Raises AssertionError on timeout.
+@@ -148,7 +160,7 @@ def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: flo
+     from .api import get_default_engine  # noqa: PLC0415
+     from .engines import DEFAULT_ENGINE  # noqa: PLC0415
+ 
+-    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, timeout)
++    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, _default_timeout(timeout))
+ 
+ 
+ def _drive_engine(
+diff --git a/paal/tests/test_asan.py b/paal/tests/test_asan.py
+new file mode 100644
+index 0000000..ed2d50d
+--- /dev/null
++++ b/paal/tests/test_asan.py
+@@ -0,0 +1,475 @@
++"""
++End-to-end AddressSanitizer (ASan) regression and memory-safety stress tests.
++
++Runs cleanly on both regular and ASan-instrumented builds, exercising:
++- `get_build_info()['asan']` & `CodeMemory` RW->RX fallback under ASan;
++- HIR Tier-1 profiling (`ProfileStore`/`RawWords`), Tier-2, frameless & `[UB]` entries, deep splicing, lazy callee
++  frames, `VirtualRecord`, virtual iterators/tuples/slices, `DictLookupTuple2`, `CallLruCache`, `BisectInt`, `PolyEq`,
++  `DepSet` watchers, and deopt storms;
++- `Arena` (C++ & JIT `AllocInstance ... arena`, `arena_clear_list`, POD + `no_gc` + weakrefs + cross-thread escape +
++  QSBR reclaim), `inline=True` dataclass fields, and `dc.Soa[T]` + `ArrayCache`;
++- Containers, strings, `bytearray`, `array.array` (incl. concurrent 4-thread stress);
++- Generators, `yield from`, sync `await`, `hookless=True`, `rote`, and deep recursive JIT stack frame unpoisoning.
++"""
++import array
++import asyncio
++import bisect
++import functools
++import gc
++import os
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++import typing as ta
++import weakref
++
++import pytest
++
++from .. import _rt
++from .. import get_compiled_metadata
++from ..testing import jit_session
++from ..testing import native_backend
++from ..utils import dataclasses as dc
++from ..utils.arena import Arena
++from ..utils.arena import arena_cage_stats
++from ..utils.arena import arena_clear_list
++from ..utils.arena import arena_reclaim
++
++
++##
++
++
++_ASAN = bool(_rt.get_build_info()['asan'])
++_G_BIAS = 3
++
++
++@dc.dataclass(frozen=True, slots=True)
++@dc.class_struct_options(no_gc=True, unboxed='auto')
++class _InlineLeaf:
++    x: int = 0
++    y: int = 0
++
++
++@dc.dataclass(slots=True)
++@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
++@dc.class_extra_options(soa=True)
++class _SoaRow:
++    tag: int = 0
++    weight: float = 0.0
++    leaf: _InlineLeaf = dc.field(default_factory=_InlineLeaf) | dc.field_extra_options(inline=True)
++    opt_leaf: _InlineLeaf | None = dc.field(default=None) | dc.field_extra_options(inline=True)
++    note: object = None
++
++
++@dc.dataclass(slots=True, weakref_slot=True)
++@dc.class_struct_options(no_gc=True, arena=True)
++class _WeakArenaRec:
++    val: int = 0
++    payload: object = None
++
++
++def _wait_ready(fn: ta.Any, timeout: float | None = None) -> dict[str, ta.Any] | None:
++    if timeout is None:
++        timeout = 180.0 if _ASAN else 90.0
++    co = fn.__code__
++    _rt.set_thread_disabled(True)
++    try:
++        deadline = time.monotonic() + timeout
++        while time.monotonic() < deadline:
++            st = _rt.get_code_state(co)
++            if st is not None and st['state'] == 'READY':
++                return st
++            time.sleep(0.02)
++        return _rt.get_code_state(co)
++    finally:
++        _rt.set_thread_disabled(False)
++
++
++def _drive_tier2(
++        fn: ta.Any,
++        step: ta.Callable[[int], ta.Any],
++        timeout: float | None = None,
++) -> ta.Mapping[str, ta.Any] | None:
++    if timeout is None:
++        timeout = 240.0 if _ASAN else 90.0
++    deadline = time.monotonic() + timeout
++    idx = 0
++    while time.monotonic() < deadline:
++        _rt.set_thread_disabled(True)
++        try:
++            md = get_compiled_metadata(fn)
++        finally:
++            _rt.set_thread_disabled(False)
++        if md is not None and md.get('kind') in ('hir', 'rote'):
++            return md
++        for _ in range(40):
++            step(idx)
++            idx += 1
++        time.sleep(0.02)
++    return get_compiled_metadata(fn)
++
++
++def _warm_stubs() -> None:
++    ns: dict[str, ta.Any] = {}
++    exec(compile('def _dummy(x):\n    return x + 1\n', '<asan-warm>', 'exec'), ns)  # noqa: S102
++    dummy = ns['_dummy']
++    for _ in range(15):
++        dummy(1)
++    _wait_ready(dummy)
++
++
++def _run_threads(n_threads: int, fn: ta.Callable[[int], None]) -> None:
++    errors: list[BaseException] = []
++
++    def wrap(tid: int) -> None:
++        try:
++            fn(tid)
++        except BaseException as e:  # noqa: BLE001
++            errors.append(e)
++
++    threads = [threading.Thread(target=wrap, args=(i,)) for i in range(n_threads)]
++    for t in threads:
++        t.start()
++    for t in threads:
++        t.join()
++    assert not errors, errors[:3]
++
++
++@pytest.fixture(autouse=True)
++def _native() -> None:
++    if not native_backend():
++        pytest.skip('no native backend for this arch')
++
++
++def test_asan_build_info_and_code_memory() -> None:
++    info = _rt.get_build_info()
++    assert isinstance(info['asan'], bool)
++    if info['asan']:
++        assert _rt.get_asan_addrs() is not None
++        mem = _rt.CodeMemory(64)
++        assert mem.addr > 0
++        stats = _rt.code_arena_stats()
++        assert stats['forced'] is False
++        del mem
++    else:
++        assert _rt.get_asan_addrs() is None
++
++
++def test_asan_hir_tiers_splicing_frameless_and_deopts() -> None:
++    @functools.cache
++    def cached_sq(x: int) -> int:
++        return x * x + 1
++
++    def leaf_add(a: int, b: int) -> int:
++        return a + b + _G_BIAS
++
++    def compute(
++            xs: list[int],
++            t: tuple[int, ...],
++            d2: dict[tuple[str, int], int],
++            fd: frozendict[str, int],
++            k: str,
++            n: int,
++    ) -> int:
++        tot = 0
++        for i in range(n):
++            tot += leaf_add(xs[i % len(xs)], i)
++        for v in t[1:4]:
++            tot += v
++        t_spliced = (*t[:2], n, *t[2:])
++        tot += len(t_spliced)
++        tot += d2.get((k, n & 3), 0)
++        tot += fd.get(k, 0)
++        tot += cached_sq(n & 15)
++        tot += bisect.bisect_left(xs, n)
++        return tot
++
++    xs = [1, 4, 9, 16, 25, 36]
++    tup = (10, 20, 30, 40, 50)
++    d2 = {(f'k{i}', i): i * 100 for i in range(4)}
++    fd = frozendict({f'k{i}': i * 7 for i in range(4)})
++
++    with jit_session(threshold=10, engine='hir', direct_entries=True):
++        _warm_stubs()
++        for i in range(15):
++            compute(xs, tup, d2, fd, f'k{i & 3}', i + 1)
++        assert _wait_ready(compute) is not None
++        md = _drive_tier2(compute, lambda i: compute(xs, tup, d2, fd, f'k{i & 3}', (i % 8) + 1))
++        assert md is not None and md.get('kind') == 'hir', md
++
++        expected = compute(xs, tup, d2, fd, 'k2', 6)
++        # Trigger global watch invalidation + polymorphic deopt storm cleanly.
++        global _G_BIAS
++        old_bias = _G_BIAS
++        try:
++            _G_BIAS = 11
++            assert compute(xs, tup, d2, fd, 'k2', 6) == expected + 6 * (11 - old_bias)
++        finally:
++            _G_BIAS = old_bias
++        assert compute(xs, tup, d2, fd, 'k2', 6) == expected
++
++
++def test_asan_arena_structs_inline_and_soa() -> None:
++    gc.collect()
++    arena_reclaim()
++
++    def build_and_sum(n: int, payload: object) -> int:
++        with Arena() as a:
++            rows: list[_SoaRow] = []
++            weaks: list[weakref.ref[_WeakArenaRec]] = []
++            for i in range(n):
++                opt = _InlineLeaf(i, i + 1) if (i & 1) == 0 else None
++                rows.append(a.alloc(_SoaRow, i, float(i) * 0.5, _InlineLeaf(i, i * 2), opt, payload))
++                w = a.alloc(_WeakArenaRec, i, payload)
++                weaks.append(weakref.ref(w))
++                del w
++            assert all(wr() is None for wr in weaks)
++            tot = 0
++            for r in rows:
++                tot += r.tag + r.leaf.x + r.leaf.y
++                if r.opt_leaf is not None:
++                    tot += r.opt_leaf.x
++            arena_clear_list(rows)
++            return tot
++
++    def soa_scan(soa: dc.Soa[_SoaRow], cb: ta.Callable[[int], int]) -> int:
++        tot = 0
++        for i in range(len(soa)):
++            v = soa[i]
++            val = v.tag + v.leaf.x
++            if (i & 7) == 3:
++                val = cb(val)
++            v.tag = val
++            tot += v.tag
++        return tot
++
++    def bump(x: int) -> int:
++        return x + 1
++
++    payload = ['asan-arena-payload']
++    soa = dc.Soa(_SoaRow)
++    for i in range(64):
++        soa.append(_SoaRow(i, float(i), _InlineLeaf(i, i + 1), _InlineLeaf(1, 2) if (i & 1) else None, payload))
++
++    with jit_session(threshold=10, engine='hir', direct_entries=True):
++        _warm_stubs()
++        for _ in range(15):
++            build_and_sum(16, payload)
++            soa_scan(soa, bump)
++        _drive_tier2(build_and_sum, lambda _: build_and_sum(16, payload))
++        _drive_tier2(soa_scan, lambda _: soa_scan(soa, bump))
++
++        assert build_and_sum(128, payload) > 0
++        assert soa_scan(soa, bump) > 0
++
++        # Cross-thread arena escape + QSBR reclamation under ASan.
++        escaped: list[_SoaRow] = []
++
++        def producer(_tid: int) -> None:
++            with Arena() as a:
++                for i in range(64):
++                    r = a.alloc(_SoaRow, i, 1.0, _InlineLeaf(i, 2), None, payload)
++                    if i % 8 == 0:
++                        escaped.append(r)
++            arena_reclaim()
++
++        _run_threads(3, producer)
++        assert sum(r.tag for r in escaped) >= 0
++        escaped.clear()
++
++    soa.clear()
++    gc.collect()
++    arena_reclaim()
++    assert arena_cage_stats()['slabs_in_use'] == 0
++
++
++def test_asan_containers_arrays_and_multithreaded_ops() -> None:
++    def array_and_bytes(arr: array.array, ba: bytearray, s: str, n: int) -> int:
++        tot = 0
++        for i in range(n):
++            v = arr[i]
++            arr[i] = v + 1
++            tot += v + ba[i % len(ba)] + ord(s[i % len(s)])
++        return tot
++
++    def container_mix(d: dict[str, int], st: set[int], lst: list[int], idx: int) -> int:
++        k = f'k{idx}'
++        v = d.get(k, 0)
++        d[k] = v + 1
++        st.add(idx)
++        in_s = idx in st
++        st.discard(idx + 100)
++        lst.append(idx)
++        popped = lst.pop()
++        return v + int(in_s) + popped + len(d)
++
++    iters = 40 if _ASAN else 120
++    with jit_session(threshold=10, engine='hir', direct_entries=True):
++        _warm_stubs()
++        for i in range(15):
++            array_and_bytes(array.array('i', range(16)), bytearray(range(16)), 'abcdef0123456789', 16)
++            container_mix({'k0': 1}, {1, 2}, [1, 2, 3], i & 7)
++        _drive_tier2(
++            array_and_bytes,
++            lambda _: array_and_bytes(array.array('i', range(16)), bytearray(range(16)), 'abcdef0123456789', 16),
++        )
++        _drive_tier2(container_mix, lambda i: container_mix({'k0': 1}, {1, 2}, [1, 2, 3], i & 7))
++
++        def worker(tid: int) -> None:
++            arr = array.array('i', range(32))
++            ba = bytearray(range(32))
++            d = {f'k{j}': j for j in range(16)}
++            st = set(range(16))
++            lst = [1, 2, 3, 4]
++            for i in range(iters):
++                assert array_and_bytes(arr, ba, 'hello_asan_world!', 32) > 0
++                assert container_mix(d, st, lst, (i + tid) & 15) >= 0
++                if i % 10 == 0:
++                    tmp = [1, 2, 3, 4]
++                    tmp.clear()
++
++        _run_threads(4, worker)
++
++
++def test_asan_generators_coroutines_hookless_and_rote() -> None:
++    def inner_gen(n: int) -> ta.Iterator[int]:
++        for i in range(n):
++            yield i * 3
++
++    def outer_gen(n: int) -> ta.Iterator[int]:
++        yield from inner_gen(n)
++
++    async def leaf_coro(x: int) -> int:
++        return x + 5
++
++    async def chain_coro(n: int) -> int:
++        tot = 0
++        for i in range(n):
++            tot += await leaf_coro(i)
++        return tot
++
++    def run_all(n: int) -> int:
++        return sum(outer_gen(n))
++
++    for kwargs in (
++            {'threshold': 10, 'engine': 'hir'},
++            {'threshold': 10, 'engine': 'hir', 'hookless': True},
++            {'threshold': 10, 'engine': 'rote'},
++    ):
++        with jit_session(**kwargs):
++            for _ in range(30):
++                assert run_all(12) == sum(i * 3 for i in range(12))
++            if not kwargs.get('hookless'):
++                async def _drive_async() -> int:
++                    acc = 0
++                    for _ in range(30):
++                        acc += await chain_coro(10)
++                    return acc
++
++                assert asyncio.run(_drive_async()) == 30 * sum(i + 5 for i in range(10))
++
++
++def test_asan_recursive_stack_unpoisoning() -> None:
++    """Verify JIT redzoned `Alloc` stack frames unpoison cleanly on both normal return and exception unwind."""
++
++    def rec_sum(n: int, arr: array.array, explode: bool) -> int:
++        if n <= 0:
++            if explode:
++                raise ValueError('unwind')
++            return arr[0]
++        # Touch loop + array + local slots to ensure the function allocates MIR `Alloc` slots on stack.
++        s = 0
++        for i in range(len(arr)):
++            s += arr[i]
++        return s + rec_sum(n - 1, arr, explode)
++
++    arr = array.array('i', [1, 2, 3, 4])
++    with jit_session(threshold=10, engine='hir', direct_entries=True):
++        _warm_stubs()
++        for _ in range(15):
++            assert rec_sum(5, arr, False) == 51
++        _drive_tier2(rec_sum, lambda _: rec_sum(5, arr, False))
++
++        # Deep recursion followed by exception unwind, then stack reuse by fresh calls.
++        depth = 80 if _ASAN else 150
++        assert rec_sum(depth, arr, False) == depth * 10 + 1
++        with pytest.raises(ValueError, match='unwind'):
++            rec_sum(depth, arr, True)
++        for _ in range(20):
++            assert rec_sum(20, arr, False) == 201
++
++
++_VAULT_ROUNDTRIP_SRC = """
++import sys, time
++import paal
++from paal.hir.vault.engine import CacheConfig, register_engine
++from paal.testing import wait_jit_idle
++
++cache_dir, phase = sys.argv[1], sys.argv[2]
++
++def _tri_sum(n):
++    s = 0
++    for i in range(n):
++        s += i * 3 + 1
++    return s
++
++def _dict_probe(d, keys):
++    tot = 0
++    for k in keys:
++        tot += d.get(k, 0)
++    return tot
++
++cfg = CacheConfig(cache_dir=cache_dir, single_pass=True)
++eng = register_engine(cfg, name='hir-asan-vault-test')
++paal.install(threshold=5, engine='hir-asan-vault-test', direct_entries=True)
++try:
++    d = {'a': 10, 'b': 20, 'c': 30}
++    keys = ('a', 'b', 'c', 'missing')
++    if phase == 'train':
++        deadline = time.monotonic() + 180.0
++        while time.monotonic() < deadline:
++            for _ in range(40):
++                assert _tri_sum(12) == 210
++                assert _dict_probe(d, keys) == 60
++            wait_jit_idle()
++            md1 = paal.get_compiled_metadata(_tri_sum)
++            md2 = paal.get_compiled_metadata(_dict_probe)
++            if md1 and md1.get('kind') == 'hir' and md2 and md2.get('kind') == 'hir':
++                break
++        assert eng.stats.saved >= 2, (eng.stats.snapshot(), eng._cache_errors)
++        assert not eng._cache_errors, eng._cache_errors
++        print('TRAIN_OK')
++    else:
++        assert eng.try_load_code(_tri_sum.__code__, (_tri_sum.__globals__, __builtins__.__dict__))
++        assert eng.try_load_code(_dict_probe.__code__, (_dict_probe.__globals__, __builtins__.__dict__))
++        assert _tri_sum(12) == 210
++        assert _dict_probe(d, keys) == 60
++        assert eng.stats.hits >= 2, eng.stats.snapshot()
++        print('RELOAD_OK')
++finally:
++    paal.shutdown()
++"""
++
++
++def test_asan_vault_relocatable_roundtrip() -> None:
++    """Verify vault relocatable save + cross-process ASLR reload with ASan `$__pt` instrumentation and map audit."""
++
++    pkg_root = os.path.dirname(os.path.dirname(os.path.abspath(_rt.__file__)))
++    env = dict(os.environ)
++    env['PYTHONPATH'] = pkg_root
++
++    with tempfile.TemporaryDirectory() as td:
++        for phase, marker in (('train', 'TRAIN_OK'), ('reload', 'RELOAD_OK')):
++            res = subprocess.run(  # noqa: S603
++                [sys.executable, '-W', 'ignore', '-c', _VAULT_ROUNDTRIP_SRC, td, phase],
++                cwd=pkg_root,
++                env=env,
++                capture_output=True,
++                text=True,
++                timeout=240,
++                check=False,
++            )
++            assert res.returncode == 0, (phase, res.returncode, res.stdout[-500:], res.stderr[-1500:])
++            assert marker in res.stdout, (phase, res.stdout[-500:], res.stderr[-1500:])
+diff --git a/setup.py b/setup.py
+index d7d918d..73c4229 100644
+--- a/setup.py
++++ b/setup.py
+@@ -13,7 +13,7 @@ _BUILD_JOBS_ENV_VAR = 'PAAL_BUILD_JOBS'
+ ##
+ 
+ 
+-def _is_tsan_python() -> bool:
++def _has_sanitizer(name: str) -> bool:
+     for var in (
+             'CFLAGS',
+             'BASECFLAGS',
+@@ -22,12 +22,15 @@ def _is_tsan_python() -> bool:
+             'PY_LDFLAGS',
+     ):
+         val = sysconfig.get_config_var(var)
+-        if isinstance(val, str) and '-fsanitize=thread' in val:
+-            return True
++        if isinstance(val, str):
++            for tok in val.split():
++                if tok.startswith('-fsanitize=') and name in tok[len('-fsanitize='):].split(','):
++                    return True
+     return False
+ 
+ 
+-_TSAN = _is_tsan_python()
++_TSAN = _has_sanitizer('thread')
++_ASAN = _has_sanitizer('address')
+ 
+ 
+ ##
+@@ -90,10 +93,12 @@ st.setup(
+                 '-Werror',
+                 '-Wno-unused-parameter',
+                 *(['-fsanitize=thread'] if _TSAN else []),
++                *(['-fsanitize=address', '-fno-omit-frame-pointer'] if _ASAN else []),
+             ],
+             extra_link_args=[
+                 '-fvisibility=hidden',
+                 *(['-fsanitize=thread'] if _TSAN else []),
++                *(['-fsanitize=address'] if _ASAN else []),
+                 *([
+                     '-bundle',
+                     '-undefined',
