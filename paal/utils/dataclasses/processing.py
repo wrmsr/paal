@@ -43,7 +43,6 @@ import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _DataclassParams,  # noqa
-    _FIELD,  # noqa
     _FIELDS,  # noqa
     _FIELD_INITVAR,  # noqa
     _HAS_DEFAULT_FACTORY,  # noqa

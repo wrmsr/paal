@@ -8,10 +8,6 @@ import dataclasses as dc
 import types
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _get_slots,  # noqa
-)
-
 from .. import check
 from .fields_ import field_modifier
 from .names import _STRUCT_OPTIONS_ATTR
