@@ -87,7 +87,12 @@ def families() -> ta.Mapping[str, Family]:
         ):
             continue
 
-        out[fam.name] = Family(fam.name, _opcode_of(fam.name), head.size - 1, tuple(m.name for m in fam.members))
+        out[fam.name] = Family(
+            fam.name,
+            _opcode_of(fam.name),
+            head.size - 1,
+            tuple(m.name for m in fam.members),
+        )
 
     return out
 
@@ -118,7 +123,13 @@ def forms() -> ta.Mapping[str, Form]:
                 else:  # (Flush, Label: nothing of an instruction's lowering)
                     pass
 
-            out[member.name] = Form(member.name, fam.name, _opcode_of(member.name), tuple(parts), member.size - 1)
+            out[member.name] = Form(
+                member.name,
+                fam.name,
+                _opcode_of(member.name),
+                tuple(parts),
+                member.size - 1,
+            )
 
     return out
 

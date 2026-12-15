@@ -518,4 +518,12 @@ def lower_site(
     b.jmp(done)
 
     b.block(done)
-    return env, SiteStats(instr.offset, family.name, tuple(f.name for f in forms), tuple(seen))
+    return (
+        env,
+        SiteStats(
+            instr.offset,
+            family.name,
+            tuple(f.name for f in forms),
+            tuple(seen),
+        ),
+    )

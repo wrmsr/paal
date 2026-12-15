@@ -246,21 +246,28 @@ class _Lowering:
     def _oparg(expr: OpargExpr, instr: DecodedInstr) -> int:
         if isinstance(expr, Oparg):
             return instr.oparg
+
         if isinstance(expr, OpargHi):
             return instr.oparg >> 4
+
         if isinstance(expr, OpargLo):
             return instr.oparg & 15
+
         raise TypeError(expr)
 
     def _operand(self, op: Operand, env: Env, instr: DecodedInstr) -> tuple[Ty, Value]:
         if isinstance(op, Ref):
             return (Ty.L, env[op.name])
+
         if isinstance(op, Frame):
             return (Ty.L, self._frame)
+
         if isinstance(op, Tstate):
             return (Ty.L, self._tstate)
+
         if isinstance(op, OpargExpr):
             return (Ty.W, Const(self._oparg(op, instr)))
+
         raise TypeError(op)
 
     @staticmethod
@@ -294,7 +301,11 @@ class _Lowering:
         self._enter()
 
         loop_ranges = [
-            (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
+            (i.target, i.offset)
+            for i in self._decoded.instrs
+            if i.target is not None
+            and i.target <= i.offset
+        ]
         for block in self._decoded.blocks:
             self._b.in_loop = any(lo <= block.offset <= hi for lo, hi in loop_ranges)
             self._block(block)
@@ -314,7 +325,9 @@ class _Lowering:
     def _enter(self) -> None:
         resumes = sorted(
             (block.instrs[-1].offset + _OBJ.codeunit_size, block.successors[0])
-            for block in self._decoded.blocks if block.instrs[-1].opinfo.control == 'yield')
+            for block in self._decoded.blocks
+            if block.instrs[-1].opinfo.control == 'yield'
+        )
         if not resumes:
             self._b.jmp(self._decoded.entry_label)
             return
@@ -388,10 +401,13 @@ class _Lowering:
 
     def _instr(self, instr: DecodedInstr) -> Env:
         oi = instr.opinfo
+
         if self._site_hook is not None and (hooked := self._site_hook(self, instr)) is not None:
             return hooked
+
         if oi.name == 'FORMAT_SIMPLE':
             return self._lower_format_simple(instr)
+
         if oi.name == 'LOAD_ATTR' and (instr.oparg & 1) and self._names is not None:
             return self._lower_load_method(instr, self._names[instr.oparg >> 1])
 
@@ -418,37 +434,52 @@ class _Lowering:
 
         if any(isinstance(i, DoCall) for i in oi.recipe):
             return self._lower_call(instr)
+
         if any(isinstance(i, DoCallKw) for i in oi.recipe):
             return self._lower_call(instr, kw=True)
+
         if any(isinstance(i, CallFunctionEx) for i in oi.recipe):
             return self._lower_call_function_ex(instr)
+
         build = next((i for i in oi.recipe if isinstance(i, BuildContainer)), None)
         if build is not None:
             return self._lower_build(instr, build)
+
         cmp_marker = next((i for i in oi.recipe if isinstance(i, CompareOp)), None)
         if cmp_marker is not None:
             return self._lower_compare(instr, cmp_marker)
+
         swap = next((i for i in oi.recipe if isinstance(i, SwapOp)), None)
         if swap is not None:
             return self._lower_swap(instr, swap)
+
         if any(isinstance(i, PushExcInfo) for i in oi.recipe):
             return self._lower_push_exc_info(instr)
+
         if any(isinstance(i, LoadSpecial) for i in oi.recipe):
             return self._lower_load_special(instr)
+
         if any(isinstance(i, WithExceptStart) for i in oi.recipe):
             return self._lower_with_except_start(instr)
+
         if any(isinstance(i, UnpackSequence) for i in oi.recipe):
             return self._lower_unpack(instr)
+
         if any(isinstance(i, SetFunctionAttribute) for i in oi.recipe):
             return self._lower_set_function_attribute(instr)
+
         if any(isinstance(i, EndSend) for i in oi.recipe):
             return self._lower_end_send(instr)
+
         if oi.name == 'LOAD_DEREF':
             return self._lower_load_deref(instr)
+
         if any(isinstance(i, EndAsyncFor) for i in oi.recipe):
             return self._lower_end_async_for(instr)
+
         if any(isinstance(i, CleanupThrow) for i in oi.recipe):
             raise UnsupportedError('unsupported_op', f'CLEANUP_THROW at {instr.offset} outside its deopt')
+
         return self._lower_generic(instr)
 
     # generators and coroutines

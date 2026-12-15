@@ -79,12 +79,16 @@ def census() -> None:
 
             missing.update(f for f in st.seen if not supported(forms[f]))
 
-    print(f'{codes} functions, {sites} sites: {fast} with a fast path ({100 * fast / max(1, sites):.0f}%), '
-          f'{unspecialized} the interpreter had not specialized, '
-          f'{sites - fast - unspecialized} specialized to something with no emitter')
-    print(f'{code_bytes:,} bytes of machine code ({code_bytes // max(1, sites):,} per site), '
-          f'{seconds:.1f} s compiling them ({1000 * seconds / max(1, sites):.1f} ms per site; each function\'s '
-          f'latest compile)')
+    print(
+        f'{codes} functions, {sites} sites: {fast} with a fast path ({100 * fast / max(1, sites):.0f}%), '
+        f'{unspecialized} the interpreter had not specialized, '
+        f'{sites - fast - unspecialized} specialized to something with no emitter',
+    )
+    print(
+        f'{code_bytes:,} bytes of machine code ({code_bytes // max(1, sites):,} per site), '
+        f'{seconds:.1f} s compiling them ({1000 * seconds / max(1, sites):.1f} ms per site; each function\'s '
+        f'latest compile)',
+    )
     print('\nby family (sites, with a fast path):')
     for name, (n, f) in sorted(by_family.items(), key=lambda kv: -kv[1][0]):
         print(f'  {name:18} {n:6} {f:6}  {100 * f / max(1, n):3.0f}%')

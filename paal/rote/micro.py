@@ -48,21 +48,28 @@ class P:
     @property
     def prop(self):
         return self.a
+
 class S:
     __slots__ = ('a',)
     def __init__(self):
         self.a = 1
+
 def f0():
     return 1
+
 def f1(x):
     return x
+
 def f2(x, y):
     return x
+
 def fk(x, *, k=1):
     return x
+
 def gen(n):
     for j in range(n):
         yield j
+
 G = 7
 o = P()
 s = S()
@@ -178,7 +185,7 @@ def _one(name: str, engine: str) -> dict[str, ta.Any]:
 
 def _child(name: str, engine: str) -> dict[str, ta.Any]:
     proc = subprocess.run(
-        [sys.executable, '-m', __spec__.name, '--child', name, engine],
+        [sys.executable, '-m', __spec__.name, '--child', name, engine],  # noqa
         stdout=subprocess.PIPE,
         check=False,
         text=True,
@@ -210,8 +217,10 @@ def main(argv: ta.Sequence[str]) -> None:
         raise SystemExit(__doc__)
     names = [n for n in CONSTRUCTS if not args or n == 'pass' or any(a in n for a in args)]
     print(interpreter_build())
-    print(f'{"construct":18} {"ceval":>9} {engine:>9} {"over":>8} {engine + "/ceval":>13}'
-          f'    (instructions an iteration; the loop itself, `pass`, taken off the rest)')
+    print(
+        f'{"construct":18} {"ceval":>9} {engine:>9} {"over":>8} {engine + "/ceval":>13}'
+        f'    (instructions an iteration; the loop itself, `pass`, taken off the rest)',
+    )
     print('-' * 62)
     with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
         rows = list(pool.map(lambda n: _child(n, engine), names))
@@ -233,8 +242,10 @@ def main(argv: ta.Sequence[str]) -> None:
 
     if total_c:
         print('-' * 62)
-        print(f'{"all but `pass`":18} {total_c:9.1f} {total_e:9.1f} {total_e - total_c:+8.1f} '
-              f'{total_e / total_c:12.2f}x')
+        print(
+            f'{"all but `pass`":18} {total_c:9.1f} {total_e:9.1f} {total_e - total_c:+8.1f} '
+            f'{total_e / total_c:12.2f}x',
+        )
 
 
 if __name__ == '__main__':

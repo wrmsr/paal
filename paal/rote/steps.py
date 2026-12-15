@@ -138,8 +138,10 @@ def main(argv: ta.Sequence[str]) -> None:
         return
 
     print(interpreter_build())
-    print(f'{"workload":16} {"ceval":>11} {engine:>11} {engine + "/ceval":>11}   {"generated":>10} {"libpython":>10} '
-          f'{"runtime":>10}')
+    print(
+        f'{"workload":16} {"ceval":>11} {engine:>11} {engine + "/ceval":>11}   {"generated":>10} {"libpython":>10} '
+        f'{"runtime":>10}',
+    )
     print('-' * 88)
     ratios = []
     with cf.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -150,8 +152,11 @@ def main(argv: ta.Sequence[str]) -> None:
 
             ratio = r['rote'] / r['ceval']
             ratios.append(ratio)
-            print(f'{r["name"]:16} {r["ceval"]:11d} {r["rote"]:11d} {ratio:10.2f}x   {r["generated"]:10d} '
-                  f'{r["python"]:10d} {r["rt"]:10d}', flush=True)
+            print(
+                f'{r["name"]:16} {r["ceval"]:11d} {r["rote"]:11d} {ratio:10.2f}x   {r["generated"]:10d} '
+                f'{r["python"]:10d} {r["rt"]:10d}',
+                flush=True,
+            )
 
     if ratios:
         geo = 1.0

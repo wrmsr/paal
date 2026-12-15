@@ -22,9 +22,6 @@ from .site import UOPS
 ##
 
 
-_PATH = os.path.join(os.path.dirname(__file__), '_pins.py')
-
-
 def current() -> dict[str, str]:
     return {name: dsl.uop_fingerprint(name) for name in sorted(UOPS)}
 
@@ -55,7 +52,7 @@ def write() -> None:
         '}',
         '',
     ]
-    with open(_PATH, 'w') as f:
+    with open(os.path.join(os.path.dirname(__file__), '_pins.py'), 'w') as f:
         f.write('\n'.join(lines))
 
 

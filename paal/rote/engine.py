@@ -114,4 +114,11 @@ class RoteEngine:
         ta.cast('dict[str, ta.Any]', compiled.metadata)['seconds'] = time.perf_counter() - began
         runtime.engine_compiled(code, compiled.metadata)
         # (the recompile counter not armed: the code arms it)
-        _rt.attach_code(code, compiled.mem, 0, compiled.metadata, 0, runtime.runs_under_monitoring(code))
+        _rt.attach_code(
+            code,
+            compiled.mem,
+            0,
+            compiled.metadata,
+            0,
+            runtime.runs_under_monitoring(code),
+        )

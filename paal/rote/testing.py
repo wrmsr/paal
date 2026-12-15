@@ -36,7 +36,13 @@ def same(got: ta.Sequence[Outcome], want: ta.Sequence[Outcome]) -> bool:
     def alike(a: ta.Any, b: ta.Any) -> bool:
         return type(a) is type(b) and (a == b or repr(a) == repr(b))
 
-    return len(got) == len(want) and all(g.raised == w.raised and alike(g.value, w.value) for g, w in zip(got, want))
+    return (
+        len(got) == len(want) and
+        all(
+            g.raised == w.raised and alike(g.value, w.value)
+            for g, w in zip(got, want)
+        )
+    )
 
 
 def warm(fn: ta.Callable[..., ta.Any], argsets: ta.Sequence[ta.Sequence[ta.Any]], *, rounds: int = 40) -> None:

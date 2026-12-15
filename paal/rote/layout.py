@@ -30,7 +30,12 @@ class _Layout:
             raise AttributeError(f'no layout entry {name!r}') from None
 
 
-L = _Layout(_rt.get_object_layout(), _rt.get_rote_layout(), _rt.get_long_layout(), _rt.get_float_layout())
+L = _Layout(
+    _rt.get_object_layout(),
+    _rt.get_rote_layout(),
+    _rt.get_long_layout(),
+    _rt.get_float_layout(),
+)
 
 # the singletons a specialized instruction compares against, by address (immortal: an address is the object)
 TRUE: int = id(True)
