@@ -6,7 +6,7 @@ import types
 import typing as ta
 
 from .. import internals as dci
-from ..names import _GENERATED_ATTR
+from ..names import GENERATED_ATTR
 
 
 ##
@@ -146,5 +146,5 @@ def _post_add_slots(
     # Fix the class reference in the __annotate__ method
     init = getattr(newcls, '__init__', None)
     if (init_annotate := getattr(init, '__annotate__', None)) is not None:
-        if getattr(init_annotate, _GENERATED_ATTR, False):
+        if getattr(init_annotate, GENERATED_ATTR, False):
             dci.update_func_cell_for__class__(init_annotate, cls, newcls)

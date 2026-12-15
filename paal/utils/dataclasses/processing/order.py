@@ -4,7 +4,7 @@ import typing as ta
 
 from ...cached import cached_nullary
 from ..inline.inline import render_inline_tuple_expr
-from .base import AspectProcessor
+from .base import ProcessingAspect
 from .codegen import FuncSrc
 from .codegen import GenFunc
 
@@ -12,7 +12,7 @@ from .codegen import GenFunc
 ##
 
 
-class OrderProcessor(AspectProcessor):
+class OrderProcessor(ProcessingAspect):
     @cached_nullary
     def order_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.compare]
@@ -53,7 +53,7 @@ class OrderProcessor(AspectProcessor):
             ],
         )
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         if not self._ctx.params.order:
             return None
 
@@ -74,6 +74,6 @@ class OrderProcessor(AspectProcessor):
                 overwrite_error='Consider using functools.total_ordering',
             ))
 
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             funcs=funcs,
         )

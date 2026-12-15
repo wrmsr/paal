@@ -4,14 +4,14 @@ import typing as ta
 
 from ...cached import cached_nullary
 from .. import internals as dci
-from ..names import _BUILTIN_TYPE_ERROR_LOCAL
-from ..names import _BUILTIN_TYPE_LOCAL
-from ..names import _DEFAULT_VALUE_LOCAL_PREFIX
-from ..names import _HAS_DEFAULT_VALUE_FACTORY_LOCAL
-from ..names import _INLINE_VAL_ATTR_PREFIX
-from ..names import _OBJECT_SETATTR_LOCAL
-from ..names import _SELF_LOCAL
-from .base import AspectProcessor
+from ..names import BUILTIN_TYPE_ERROR_LOCAL
+from ..names import BUILTIN_TYPE_LOCAL
+from ..names import DEFAULT_VALUE_LOCAL_PREFIX
+from ..names import HAS_DEFAULT_VALUE_FACTORY_LOCAL
+from ..names import INLINE_VAL_ATTR_PREFIX
+from ..names import OBJECT_SETATTR_LOCAL
+from ..names import SELF_LOCAL
+from .base import ProcessingAspect
 from .codegen import FuncSrc
 from .codegen import GenFunc
 
@@ -22,7 +22,7 @@ T = ta.TypeVar('T')
 ##
 
 
-class InitProcessor(AspectProcessor):
+class InitProcessor(ProcessingAspect):
     class _FieldInit(ta.NamedTuple):
         f: dc.Field
         value: str | None
@@ -32,7 +32,7 @@ class InitProcessor(AspectProcessor):
         # Return the text of the line in the body of __init__ that will initialize this field.
 
         value: str | None
-        default_name = f'__{_DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
+        default_name = f'__{DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
         fn_locals: dict[str, ta.Any] | None = None
         if f.default_factory is not dc.MISSING:
             if f.init:
@@ -40,7 +40,7 @@ class InitProcessor(AspectProcessor):
                 fn_locals = {default_name: f.default_factory}
                 value = (
                     f'{default_name}() '
-                    f'if {f.name} is {_HAS_DEFAULT_VALUE_FACTORY_LOCAL} '
+                    f'if {f.name} is {HAS_DEFAULT_VALUE_FACTORY_LOCAL} '
                     f'else {f.name}'
                 )
 
@@ -98,7 +98,7 @@ class InitProcessor(AspectProcessor):
     @cached_nullary
     def _self_name(self) -> str:
         # The name to use for the "self" param in __init__. Use "self" if possible.
-        return _SELF_LOCAL if 'self' in self._ctx.fields_by_name() else 'self'
+        return SELF_LOCAL if 'self' in self._ctx.fields_by_name() else 'self'
 
     def _field_assign(
             self,
@@ -111,7 +111,7 @@ class InitProcessor(AspectProcessor):
         #
         # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
         if self._ctx._params.frozen:
-            return f'{indent}{_OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
+            return f'{indent}{OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
         return f'{indent}{self._self_name()}.{name} = {value}'
 
     def _init_param(self, f: dc.Field) -> str:
@@ -123,11 +123,11 @@ class InitProcessor(AspectProcessor):
 
         elif f.default is not dc.MISSING:
             # There's a default, this will be the name that's used to look it up.
-            default = f'=__{_DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
+            default = f'=__{DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
 
         elif f.default_factory is not dc.MISSING:
             # There's a factory function. Set a marker.
-            default = f'={_HAS_DEFAULT_VALUE_FACTORY_LOCAL}'
+            default = f'={HAS_DEFAULT_VALUE_FACTORY_LOCAL}'
 
         return f'{f.name}{default}'  # noqa
 
@@ -144,7 +144,7 @@ class InitProcessor(AspectProcessor):
                     if fi_value == fi.f.name:
                         val_var = fi.f.name
                     else:
-                        val_var = f'__{_INLINE_VAL_ATTR_PREFIX}__{fi.f.name}__'
+                        val_var = f'__{INLINE_VAL_ATTR_PREFIX}__{fi.f.name}__'
                         body_lines.append(f'        {val_var} = {fi_value}')
                     if ip.nullable:
                         present_slot = ip.present_slot
@@ -155,11 +155,11 @@ class InitProcessor(AspectProcessor):
                         for leaf in ip.leaf_slots:
                             body_lines.append(self._field_assign(leaf.slot_name, leaf.zero_expr, indent='            '))
                         body_lines.append('        else:')
-                        body_lines.append(f'            if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
+                        body_lines.append(f'            if {BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
                         body_lines.append(
-                            f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                            f'                raise {BUILTIN_TYPE_ERROR_LOCAL}('
                             f'f"expected {{{ip.cls_local}.__qualname__}} or None, '
-                            f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
+                            f'got {{{BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
                             f')',
                         )
                         body_lines.append(self._field_assign(present_slot, 'True', indent='            '))
@@ -168,11 +168,11 @@ class InitProcessor(AspectProcessor):
                                 leaf.slot_name, f'{val_var}.{leaf.source_attr}', indent='            ',
                             ))
                     else:
-                        body_lines.append(f'        if {_BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
+                        body_lines.append(f'        if {BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
                         body_lines.append(
-                            f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                            f'            raise {BUILTIN_TYPE_ERROR_LOCAL}('
                             f'f"expected {{{ip.cls_local}.__qualname__}}, '
-                            f'got {{{_BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
+                            f'got {{{BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
                             f')',
                         )
                         for leaf in ip.leaf_slots:
@@ -225,7 +225,7 @@ class InitProcessor(AspectProcessor):
 
     #
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         if not self._ctx.params.init:
             return None
 
@@ -235,14 +235,14 @@ class InitProcessor(AspectProcessor):
         self._check_defaults()
 
         fn_locals: dict[str, ta.Any] = {
-            _HAS_DEFAULT_VALUE_FACTORY_LOCAL: dci.HAS_DEFAULT_FACTORY,
-            _OBJECT_SETATTR_LOCAL: object.__setattr__,
+            HAS_DEFAULT_VALUE_FACTORY_LOCAL: dci.HAS_DEFAULT_FACTORY,
+            OBJECT_SETATTR_LOCAL: object.__setattr__,
         }
 
         inline_plans = self._ctx.inline_plans()
         if inline_plans:
-            fn_locals[_BUILTIN_TYPE_LOCAL] = type
-            fn_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
+            fn_locals[BUILTIN_TYPE_LOCAL] = type
+            fn_locals[BUILTIN_TYPE_ERROR_LOCAL] = TypeError
         for fi in self._field_inits():
             if fi_fn_locals := fi.fn_locals:
                 fn_locals.update(fi_fn_locals)
@@ -251,7 +251,7 @@ class InitProcessor(AspectProcessor):
 
         annotation_flds = [f.name for f in flds if f.init]
 
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             funcs=[
                 GenFunc(
                     '__init__',

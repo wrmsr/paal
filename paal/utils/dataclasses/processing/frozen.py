@@ -2,7 +2,7 @@
 import dataclasses as dc
 
 from ...cached import cached_nullary
-from .base import AspectProcessor
+from .base import ProcessingAspect
 from .codegen import FuncSrc
 from .codegen import GenFunc
 
@@ -10,7 +10,7 @@ from .codegen import GenFunc
 ##
 
 
-class FrozenProcessor(AspectProcessor):
+class FrozenProcessor(ProcessingAspect):
     @cached_nullary
     def _condition(self) -> str:
         flds = self._ctx.instance_fields()
@@ -40,7 +40,7 @@ class FrozenProcessor(AspectProcessor):
             ],
         )
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         if not self._ctx.params.frozen:
             return None
 
@@ -57,7 +57,7 @@ class FrozenProcessor(AspectProcessor):
             'frozen_field_names': frozenset([*(f.name for f in flds), *inline_slots]),
         }
 
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             funcs=[
                 GenFunc(
                     '__setattr__',

@@ -8,10 +8,10 @@ from .. import internals as dci
 from ..fields_ import build_field_names
 from ..inline.inline import InlineProcessor
 from ..misc import replace
-from ..names import _FIELD_NAMES_ATTR
-from ..names import _INLINE_PLANS_ATTR
+from ..names import FIELD_NAMES_ATTR
+from ..names import INLINE_PLANS_ATTR
 from ..soa.soa import SoaProcessor
-from .base import AspectProcessor
+from .base import ProcessingAspect
 from .codegen import CodeBuilder
 from .codegen import GenDef
 from .context import ProcessingContext
@@ -32,7 +32,7 @@ T = ta.TypeVar('T')
 ##
 
 
-ASPECT_PROCESSORS: ta.Sequence[ta.Callable[[ProcessingContext], AspectProcessor]] = [
+ASPECT_PROCESSORS: ta.Sequence[ta.Callable[[ProcessingContext], ProcessingAspect]] = [
     InlineProcessor,
     InitProcessor,
     ReprProcessor,
@@ -119,7 +119,7 @@ class ClassProcessor:
     def _rebuild_for_slots(
             self,
             cls: type,
-            aprs: ta.Sequence[AspectProcessor._ProcessResult],
+            aprs: ta.Sequence[ProcessingAspect._ProcessResult],
     ) -> type:
         ctx = self._ctx
         params = ctx.params
@@ -181,7 +181,7 @@ class ClassProcessor:
 
         inline_plans = self._ctx.inline_plans()
         if inline_plans:
-            setattr(cls, _INLINE_PLANS_ATTR, inline_plans)
+            setattr(cls, INLINE_PLANS_ATTR, inline_plans)
 
         ##
         # Aspects
@@ -228,7 +228,7 @@ class ClassProcessor:
             match_args = tuple(f.name for f in ctx.fields_in_init_order().std_init_fields)
             dci.set_new_attribute(cls, '__match_args__', match_args)
 
-        setattr(cls, _FIELD_NAMES_ATTR, build_field_names(cls))
+        setattr(cls, FIELD_NAMES_ATTR, build_field_names(cls))
 
         # Rebuild class if necessary.
         ret_cls = cls

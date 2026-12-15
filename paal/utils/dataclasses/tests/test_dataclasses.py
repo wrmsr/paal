@@ -5,7 +5,7 @@ import unittest
 import pytest
 
 from ... import dataclasses as dc
-from ..names import _CACHED_HASH_ATTR
+from ..names import CACHED_HASH_ATTR
 
 
 ##
@@ -511,10 +511,10 @@ def test_cached_hash_new(slots):
         y: int
 
     foo = Foo(1, 2)
-    assert not hasattr(foo, _CACHED_HASH_ATTR)
+    assert not hasattr(foo, CACHED_HASH_ATTR)
     h = hash(foo)
     assert h == hash(Foo(1, 2))
-    assert getattr(foo, _CACHED_HASH_ATTR) == h
+    assert getattr(foo, CACHED_HASH_ATTR) == h
 
 
 def test_cached_hash_structs_and_inheritance():
@@ -587,76 +587,76 @@ def test_cached_hash_structs_and_inheritance():
     assert not gc.is_tracked(PodCached(1, 2))
 
     p = PodCached(10, 20)
-    assert not hasattr(p, _CACHED_HASH_ATTR)
+    assert not hasattr(p, CACHED_HASH_ATTR)
     h = hash(p)
     assert h == hash((10, 20))
-    assert getattr(p, _CACHED_HASH_ATTR) == h
+    assert getattr(p, CACHED_HASH_ATTR) == h
     assert hash(p) == h
     assert p.__hash__() == h
 
     with _rt.Arena() as a:
         pa = a.alloc(PodCached, 10, 20)
-        assert not hasattr(pa, _CACHED_HASH_ATTR)
+        assert not hasattr(pa, CACHED_HASH_ATTR)
         assert hash(pa) == h
-        assert getattr(pa, _CACHED_HASH_ATTR) == h
+        assert getattr(pa, CACHED_HASH_ATTR) == h
 
     o = ObjCached('abc')
-    assert not hasattr(o, _CACHED_HASH_ATTR)
+    assert not hasattr(o, CACHED_HASH_ATTR)
     assert hash(o) == hash(('abc',))
-    assert getattr(o, _CACHED_HASH_ATTR) == hash(('abc',))
+    assert getattr(o, CACHED_HASH_ATTR) == hash(('abc',))
 
     ee = ExplicitEqCached(42)
-    assert not hasattr(ee, _CACHED_HASH_ATTR)
+    assert not hasattr(ee, CACHED_HASH_ATTR)
     assert hash(ee) == hash((42,))
-    assert getattr(ee, _CACHED_HASH_ATTR) == hash((42,))
+    assert getattr(ee, CACHED_HASH_ATTR) == hash((42,))
 
     so = StrOnlyAutoUnboxed('hello')
-    assert not hasattr(so, _CACHED_HASH_ATTR)
+    assert not hasattr(so, CACHED_HASH_ATTR)
     assert hash(so) == hash(('hello',))
-    assert getattr(so, _CACHED_HASH_ATTR) == hash(('hello',))
+    assert getattr(so, CACHED_HASH_ATTR) == hash(('hello',))
 
     ifc = InitFalseCached(7)
-    assert not hasattr(ifc, _CACHED_HASH_ATTR)
+    assert not hasattr(ifc, CACHED_HASH_ATTR)
     assert hash(ifc) == hash((7,))
-    assert getattr(ifc, _CACHED_HASH_ATTR) == hash((7,))
+    assert getattr(ifc, CACHED_HASH_ATTR) == hash((7,))
 
     # Subclass reuses base's cached-hash slot rather than duplicating it.
     assert SubCached.__basicsize__ == PodCached.__basicsize__ + 8
     sc = SubCached(1, 2, 3)
-    assert not hasattr(sc, _CACHED_HASH_ATTR)
+    assert not hasattr(sc, CACHED_HASH_ATTR)
     assert hash(sc) == hash((1, 2, 3))
-    assert getattr(sc, _CACHED_HASH_ATTR) == hash((1, 2, 3))
+    assert getattr(sc, CACHED_HASH_ATTR) == hash((1, 2, 3))
 
     su = SubUncached(1, 2, 3)
-    assert not hasattr(su, _CACHED_HASH_ATTR)
+    assert not hasattr(su, CACHED_HASH_ATTR)
     assert hash(su) == hash((1, 2, 3))
-    assert not hasattr(su, _CACHED_HASH_ATTR)
+    assert not hasattr(su, CACHED_HASH_ATTR)
 
     si = SubInheritHash(1, 2, 3)
-    assert not hasattr(si, _CACHED_HASH_ATTR)
+    assert not hasattr(si, CACHED_HASH_ATTR)
     assert hash(si) == hash((1, 2))
-    assert getattr(si, _CACHED_HASH_ATTR) == hash((1, 2))
+    assert getattr(si, CACHED_HASH_ATTR) == hash((1, 2))
 
     class PlainSub(PodCached):
         pass
 
     ps = PlainSub(5, 6)
-    assert not hasattr(ps, _CACHED_HASH_ATTR)
+    assert not hasattr(ps, CACHED_HASH_ATTR)
     assert hash(ps) == hash((5, 6))
-    assert getattr(ps, _CACHED_HASH_ATTR) == hash((5, 6))
+    assert getattr(ps, CACHED_HASH_ATTR) == hash((5, 6))
 
     e = EmptyCached()
-    assert not hasattr(e, _CACHED_HASH_ATTR)
+    assert not hasattr(e, CACHED_HASH_ATTR)
     assert hash(e) == hash(())
-    assert getattr(e, _CACHED_HASH_ATTR) == hash(())
+    assert getattr(e, CACHED_HASH_ATTR) == hash(())
 
     # copy / deepcopy / replace
     p2 = copy.copy(p)
-    assert p2 == p and not hasattr(p2, _CACHED_HASH_ATTR) and hash(p2) == h
+    assert p2 == p and not hasattr(p2, CACHED_HASH_ATTR) and hash(p2) == h
     p3 = copy.deepcopy(p)
-    assert p3 == p and not hasattr(p3, _CACHED_HASH_ATTR) and hash(p3) == h
+    assert p3 == p and not hasattr(p3, CACHED_HASH_ATTR) and hash(p3) == h
     p4 = dc.replace(p, y=99)
-    assert not hasattr(p4, _CACHED_HASH_ATTR) and hash(p4) == hash((10, 99))
+    assert not hasattr(p4, CACHED_HASH_ATTR) and hash(p4) == hash((10, 99))
 
     # Edge case: hash values of 0 and -1 (which Python normalizes to -2).
     class HashZero:
@@ -684,24 +684,24 @@ def test_cached_hash_structs_and_inheritance():
     DirectEdgeHash.__paal_compute_hash__ = lambda self: self.val  # type: ignore[attr-defined]
     try:
         z0 = DirectEdgeHash(0)
-        assert not hasattr(z0, _CACHED_HASH_ATTR)
+        assert not hasattr(z0, CACHED_HASH_ATTR)
         assert hash(z0) == 0
-        assert getattr(z0, _CACHED_HASH_ATTR) == 0
+        assert getattr(z0, CACHED_HASH_ATTR) == 0
         assert hash(z0) == 0
 
         zm1 = DirectEdgeHash(-1)
-        assert not hasattr(zm1, _CACHED_HASH_ATTR)
+        assert not hasattr(zm1, CACHED_HASH_ATTR)
         assert hash(zm1) == -2
-        assert getattr(zm1, _CACHED_HASH_ATTR) == -2
+        assert getattr(zm1, CACHED_HASH_ATTR) == -2
         assert hash(zm1) == -2
 
         zm2 = DirectEdgeHash(-2)
         assert hash(zm2) == -2
-        assert getattr(zm2, _CACHED_HASH_ATTR) == -2
+        assert getattr(zm2, CACHED_HASH_ATTR) == -2
 
         zhuge = DirectEdgeHash(1 << 100)
         assert hash(zhuge) == hash(1 << 100)
-        assert getattr(zhuge, _CACHED_HASH_ATTR) == hash(1 << 100)
+        assert getattr(zhuge, CACHED_HASH_ATTR) == hash(1 << 100)
     finally:
         DirectEdgeHash.__paal_compute_hash__ = orig_compute  # type: ignore[attr-defined]
 

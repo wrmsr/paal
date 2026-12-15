@@ -3,7 +3,7 @@ import dataclasses as dc
 import typing as ta
 
 from ...cached import cached_nullary
-from .base import AspectProcessor
+from .base import ProcessingAspect
 from .codegen import FuncSrc
 from .codegen import GenFunc
 
@@ -11,7 +11,7 @@ from .codegen import GenFunc
 ##
 
 
-class EqProcessor(AspectProcessor):
+class EqProcessor(ProcessingAspect):
     @cached_nullary
     def cmp_fields(self) -> ta.Sequence[dc.Field]:
         return [f for f in self._ctx.instance_fields() if f.compare]
@@ -52,12 +52,12 @@ class EqProcessor(AspectProcessor):
             ],
         )
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         if not self._ctx.params.eq:
             return None
 
         # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             funcs=[
                 GenFunc(
                     '__eq__',

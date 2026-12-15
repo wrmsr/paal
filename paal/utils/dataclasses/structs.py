@@ -9,7 +9,7 @@ import typing as ta
 
 from .. import check
 from .fields_ import field_modifier
-from .names import _STRUCT_OPTIONS_ATTR
+from .names import STRUCT_OPTIONS_ATTR
 from .unboxed import UNBOXED_TYPES
 from .unboxed import UnboxedType
 
@@ -53,8 +53,8 @@ def class_struct_options(
 ) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, _STRUCT_OPTIONS_ATTR, {
-            **cls.__dict__.get(_STRUCT_OPTIONS_ATTR, {}),
+        setattr(cls, STRUCT_OPTIONS_ATTR, {
+            **cls.__dict__.get(STRUCT_OPTIONS_ATTR, {}),
             **{k: v for k, v in (
                 ('no_gc', no_gc),
                 ('arena', arena),
@@ -74,8 +74,8 @@ def field_struct_options(
     def inner(f: dc.Field) -> dc.Field:
         f.metadata = types.MappingProxyType({
             **f.metadata,
-            _STRUCT_OPTIONS_ATTR: {
-                **f.metadata.get(_STRUCT_OPTIONS_ATTR, {}),
+            STRUCT_OPTIONS_ATTR: {
+                **f.metadata.get(STRUCT_OPTIONS_ATTR, {}),
                 **{k: v for k, v in (
                     ('unboxed', unboxed),
                 ) if v is not None},
@@ -90,11 +90,11 @@ def field_struct_options(
 
 
 def get_class_struct_options(cls: type) -> ClassStructOptions:
-    raw = cls.__dict__.get(_STRUCT_OPTIONS_ATTR)
+    raw = cls.__dict__.get(STRUCT_OPTIONS_ATTR)
     if raw is None:
         return ClassStructOptions()
     if not isinstance(raw, ta.Mapping):
-        raise TypeError(f'{cls.__name__}: {_STRUCT_OPTIONS_ATTR} must be a mapping')
+        raise TypeError(f'{cls.__name__}: {STRUCT_OPTIONS_ATTR} must be a mapping')
     return ClassStructOptions(**raw)
 
 
@@ -102,11 +102,11 @@ def get_field_struct_options(cls: type, f: dc.Field) -> FieldStructOptions:
     if not f.metadata:
         return FieldStructOptions()
     try:
-        raw = f.metadata[_STRUCT_OPTIONS_ATTR]
+        raw = f.metadata[STRUCT_OPTIONS_ATTR]
     except (KeyError, AttributeError, TypeError):
         return FieldStructOptions()
     if raw is None:
         return FieldStructOptions()
     if not isinstance(raw, ta.Mapping):
-        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{_STRUCT_OPTIONS_ATTR!r}] must be a mapping')
+        raise TypeError(f'{cls.__name__}.{f.name}: metadata[{STRUCT_OPTIONS_ATTR!r}] must be a mapping')
     return FieldStructOptions(**raw)

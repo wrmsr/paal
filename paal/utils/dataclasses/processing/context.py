@@ -8,7 +8,7 @@ from ...cached import cached_nullary
 from .. import internals as dci
 from ..extras import ClassExtraOptions
 from ..extras import get_class_extra_options
-from ..names import _CACHED_HASH_ATTR
+from ..names import CACHED_HASH_ATTR
 
 
 if ta.TYPE_CHECKING:
@@ -205,5 +205,5 @@ class ProcessingContext:
 
         return (
             self.struct_plan() is not None and
-            _CACHED_HASH_ATTR not in get_inherited_slots(self._cls)
+            CACHED_HASH_ATTR not in get_inherited_slots(self._cls)
         )

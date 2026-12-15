@@ -9,7 +9,7 @@ import typing as ta
 
 from ..check import check
 from .fields_ import field_modifier
-from .names import _EXTRA_OPTIONS_ATTR
+from .names import EXTRA_OPTIONS_ATTR
 
 
 T = ta.TypeVar('T')
@@ -67,8 +67,8 @@ def class_extra_options(
 ) -> ta.Callable[[T], T]:
     def inner(cls):
         check.isinstance(cls, type)
-        setattr(cls, _EXTRA_OPTIONS_ATTR, dc.replace(
-            cls.__dict__.get(_EXTRA_OPTIONS_ATTR, ClassExtraOptions()),
+        setattr(cls, EXTRA_OPTIONS_ATTR, dc.replace(
+            cls.__dict__.get(EXTRA_OPTIONS_ATTR, ClassExtraOptions()),
             **{k: v for k, v in (
                 ('cache_hash', cache_hash),
                 ('soa', soa),
@@ -110,7 +110,7 @@ def field_extra_options(
 
 
 def get_class_extra_options(cls: type) -> ClassExtraOptions:
-    return cls.__dict__.get(_EXTRA_OPTIONS_ATTR, ClassExtraOptions())
+    return cls.__dict__.get(EXTRA_OPTIONS_ATTR, ClassExtraOptions())
 
 
 def get_field_extra_options(cls: type, f: dc.Field) -> FieldExtraOptions:

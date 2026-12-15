@@ -4,11 +4,11 @@ import dataclasses as dc
 from .. import internals as dci
 from ..fields_ import make_field
 from ..inline.inline import render_inline_tuple_expr
-from ..names import _CACHED_HASH_ATTR
-from ..names import _COMPUTE_HASH_ATTR
-from ..names import _OBJECT_SETATTR_LOCAL
+from ..names import CACHED_HASH_ATTR
+from ..names import COMPUTE_HASH_ATTR
+from ..names import OBJECT_SETATTR_LOCAL
 from ..structs import field_struct_options
-from .base import AspectProcessor
+from .base import ProcessingAspect
 from .codegen import FuncSrc
 from .codegen import GenFunc
 
@@ -16,7 +16,7 @@ from .codegen import GenFunc
 ##
 
 
-class HashProcessor(AspectProcessor):
+class HashProcessor(ProcessingAspect):
     def _build_src(self, *, use_struct_cache: bool = False) -> FuncSrc:
         flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
         inline_plans = self._ctx.inline_plans()
@@ -34,13 +34,13 @@ class HashProcessor(AspectProcessor):
         elif self._ctx.class_extra_options().cache_hash and not use_struct_cache:
             body = [
                 f'        try:',
-                f'            return self.{_CACHED_HASH_ATTR}',
+                f'            return self.{CACHED_HASH_ATTR}',
                 f'        except AttributeError:',
                 f'            pass',
                 f'        h = hash((',
                 *[f'            {expr},' for expr in hash_exprs],
                 f'        ))',
-                f'        {_OBJECT_SETATTR_LOCAL}(self, {_CACHED_HASH_ATTR!r}, h)',
+                f'        {OBJECT_SETATTR_LOCAL}(self, {CACHED_HASH_ATTR!r}, h)',
                 f'        return h',
             ]
 
@@ -56,7 +56,7 @@ class HashProcessor(AspectProcessor):
             body,
         )
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         ctx = self._ctx
         cls = ctx._cls
         params = ctx._params
@@ -97,12 +97,12 @@ class HashProcessor(AspectProcessor):
         use_cache = bool(ctx.class_extra_options().cache_hash)
         if use_cache and ctx.use_struct_cache_hash():
             funcs.append(GenFunc(
-                _COMPUTE_HASH_ATTR,
+                COMPUTE_HASH_ATTR,
                 lambda: self._build_src(use_struct_cache=True),
                 unconditional_add=True,
             ))
 
-            return AspectProcessor._ProcessResult(
+            return ProcessingAspect._ProcessResult(
                 funcs=funcs,
                 use_struct_cache_hash=True,
             )
@@ -110,15 +110,15 @@ class HashProcessor(AspectProcessor):
         funcs.append(GenFunc(
             '__hash__',
             self._build_src,
-            locals={_OBJECT_SETATTR_LOCAL: object.__setattr__} if use_cache else None,
+            locals={OBJECT_SETATTR_LOCAL: object.__setattr__} if use_cache else None,
             unconditional_add=True,
         ))
 
         cls.__hash__ = None  # type: ignore
 
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             funcs=funcs,
             extra_slots=(
-                [field_struct_options(unboxed=False)(make_field(_CACHED_HASH_ATTR, int))] if use_cache else None
+                [field_struct_options(unboxed=False)(make_field(CACHED_HASH_ATTR, int))] if use_cache else None
             ),
         )

@@ -17,16 +17,16 @@ from ...reflect import is_optional_alias
 from .. import internals as dci
 from ..extras import get_field_extra_options
 from ..fields_ import make_field
-from ..names import _BUILTIN_TYPE_ERROR_LOCAL
-from ..names import _BUILTIN_TYPE_LOCAL
-from ..names import _COMPUTE_HASH_ATTR
-from ..names import _GENERATED_ATTR
-from ..names import _HAS_INLINE_ATTR_PREFIX
-from ..names import _INLINE_CLS_ATTR_PREFIX
-from ..names import _INLINE_PLANS_ATTR
-from ..names import _INLINE_SLOT_ATTR_PREFIX
-from ..names import _OBJECT_SETATTR_LOCAL
-from ..processing.base import AspectProcessor
+from ..names import BUILTIN_TYPE_ERROR_LOCAL
+from ..names import BUILTIN_TYPE_LOCAL
+from ..names import COMPUTE_HASH_ATTR
+from ..names import GENERATED_ATTR
+from ..names import HAS_INLINE_ATTR_PREFIX
+from ..names import INLINE_CLS_ATTR_PREFIX
+from ..names import INLINE_PLANS_ATTR
+from ..names import INLINE_SLOT_ATTR_PREFIX
+from ..names import OBJECT_SETATTR_LOCAL
+from ..processing.base import ProcessingAspect
 from ..processing.codegen import FuncSrc
 from ..processing.codegen import GenFunc
 from ..processing.slots import get_inherited_slots
@@ -57,16 +57,16 @@ _ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
 
 def _inline_slot_name(parts: ta.Sequence[str]) -> str:
     # Starts and ends with `__` so Python never applies class-private name mangling even inside an AOT class body.
-    return f'__{_INLINE_SLOT_ATTR_PREFIX}__{"__".join(parts)}__'
+    return f'__{INLINE_SLOT_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _inline_present_slot_name(parts: ta.Sequence[str]) -> str:
     # Disjoint prefix from `_inline_slot_name` so a target field named `present` can never collide.
-    return f'__{_HAS_INLINE_ATTR_PREFIX}__{"__".join(parts)}__'
+    return f'__{HAS_INLINE_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _inline_cls_local(parts: ta.Sequence[str]) -> str:
-    return f'__{_INLINE_CLS_ATTR_PREFIX}__{"__".join(parts)}__'
+    return f'__{INLINE_CLS_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _make_present_field(slot_name: str) -> dc.Field:
@@ -138,10 +138,10 @@ class InlineFieldPlan:
 def _is_generated_fn(fn: ta.Any) -> bool:
     if fn is None:
         return False
-    if getattr(fn, _GENERATED_ATTR, False):
+    if getattr(fn, GENERATED_ATTR, False):
         return True
     ann = getattr(fn, '__annotate__', None)
-    return bool(ann is not None and getattr(ann, _GENERATED_ATTR, False))
+    return bool(ann is not None and getattr(ann, GENERATED_ATTR, False))
 
 
 def _is_generated_init(cls: type) -> bool:
@@ -175,7 +175,7 @@ def _has_default_hash(cls: type) -> bool:
     params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.eq or not params.frozen:
         return False
-    compute = cls.__dict__.get(_COMPUTE_HASH_ATTR)
+    compute = cls.__dict__.get(COMPUTE_HASH_ATTR)
     if compute is not None and _is_generated_fn(compute):
         return True
     hash_fn = cls.__dict__.get('__hash__')
@@ -306,7 +306,7 @@ def _build_inline_plan(
         kw_names = {tf.name for tf in kw_flds}
         ordered_init = [*std_flds, *kw_flds]
 
-        t_inline_plans: ta.Mapping[str, InlineFieldPlan] = getattr(tcls, _INLINE_PLANS_ATTR, {})
+        t_inline_plans: ta.Mapping[str, InlineFieldPlan] = getattr(tcls, INLINE_PLANS_ATTR, {})
 
         ctor_args: list[_InlineCtorArg] = []
         eq_ok = _has_default_eq(tcls)
@@ -443,7 +443,7 @@ def plan_inline_fields(
 
     inherited: dict[str, InlineFieldPlan] = {}
     for base in cls.__mro__[-1:0:-1]:
-        base_plans = getattr(base, _INLINE_PLANS_ATTR, None)
+        base_plans = getattr(base, INLINE_PLANS_ATTR, None)
         if base_plans:
             for name, bp in base_plans.items():
                 inherited[name] = dc.replace(bp, own=False)
@@ -600,7 +600,7 @@ def render_inline_tuple_expr(
 ##
 
 
-class InlineProcessor(AspectProcessor):
+class InlineProcessor(ProcessingAspect):
     def _build_getter_src(self, plan: InlineFieldPlan) -> FuncSrc:
         ctor_lines = render_inline_ctor_expr(plan.ctor_node, 'self', '        ')
         ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
@@ -631,11 +631,11 @@ class InlineProcessor(AspectProcessor):
                 f'            self.{present_slot} = False',
                 *[f'            self.{leaf.slot_name} = {leaf.zero_expr}' for leaf in plan.leaf_slots],
                 '        else:',
-                f'            if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                f'            if {BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
                 (
-                    f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'                raise {BUILTIN_TYPE_ERROR_LOCAL}('
                     f'f"expected {{{plan.cls_local}.__qualname__}} or None, '
-                    f'got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f'got {{{BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
                     f')'
                 ),
                 f'            self.{present_slot} = True',
@@ -643,10 +643,10 @@ class InlineProcessor(AspectProcessor):
             ]
         else:
             body = [
-                f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                f'        if {BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
                 (
-                    f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f'            raise {BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
                     f')'
                 ),
                 *[f'        self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
@@ -683,12 +683,12 @@ class InlineProcessor(AspectProcessor):
             body = ['        pass']
         else:
             body = [
-                f'        {_OBJECT_SETATTR_LOCAL}(self, {s!r}, state[{i}])'
+                f'        {OBJECT_SETATTR_LOCAL}(self, {s!r}, state[{i}])'
                 for i, s in enumerate(slots)
             ]
         return FuncSrc(('self', 'state'), body)
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         all_plans = self._ctx.inline_plans()
         if not all_plans:
             return None
@@ -699,8 +699,8 @@ class InlineProcessor(AspectProcessor):
             if ip.own:
                 ip_locals: dict[str, ta.Any] = dict(ip.cls_locals)
                 if not frozen:
-                    ip_locals[_BUILTIN_TYPE_LOCAL] = type
-                    ip_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
+                    ip_locals[BUILTIN_TYPE_LOCAL] = type
+                    ip_locals[BUILTIN_TYPE_ERROR_LOCAL] = TypeError
                 funcs.append(GenFunc(
                     ip.field_name,
                     lambda ip=ip: self._build_getter_src(ip),  # type: ignore[misc]
@@ -718,9 +718,9 @@ class InlineProcessor(AspectProcessor):
             funcs.append(GenFunc(
                 '__setstate__',
                 lambda phys_slots=phys_slots: self._build_setstate_src(phys_slots),  # type: ignore[misc]
-                locals={_OBJECT_SETATTR_LOCAL: object.__setattr__},
+                locals={OBJECT_SETATTR_LOCAL: object.__setattr__},
             ))
 
         if not funcs:
             return None
-        return AspectProcessor._ProcessResult(funcs=funcs)
+        return ProcessingAspect._ProcessResult(funcs=funcs)

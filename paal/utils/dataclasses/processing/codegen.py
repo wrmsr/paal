@@ -9,7 +9,7 @@ import types
 import typing as ta
 
 from .. import internals as dci
-from ..names import _GENERATED_ATTR
+from ..names import GENERATED_ATTR
 
 
 ##
@@ -253,22 +253,22 @@ class CodeBuilder:
                 if isinstance(mval, property):
                     if mval.fget is not None:
                         mval.fget.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                        setattr(mval.fget, _GENERATED_ATTR, True)
+                        setattr(mval.fget, GENERATED_ATTR, True)
 
                     if mval.fset is not None:
                         mval.fset.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                        setattr(mval.fset, _GENERATED_ATTR, True)
+                        setattr(mval.fset, GENERATED_ATTR, True)
 
                 elif isinstance(mval, types.FunctionType):
                     mval.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                    setattr(mval, _GENERATED_ATTR, True)
+                    setattr(mval, GENERATED_ATTR, True)
 
                 elif (
                         isinstance(mval, (classmethod, staticmethod)) and
                         isinstance(mval.__func__, types.FunctionType)
                 ):
                     mval.__func__.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                    setattr(mval.__func__, _GENERATED_ATTR, True)
+                    setattr(mval.__func__, GENERATED_ATTR, True)
 
             if item.post_process is not None:
                 cf_cls = item.post_process(cls, cf_cls)
@@ -278,15 +278,15 @@ class CodeBuilder:
             if isinstance(cf_obj, property):
                 if cf_obj.fget is not None:
                     cf_obj.fget.__qualname__ = f'{cls.__qualname__}.{item.name}'
-                    setattr(cf_obj.fget, _GENERATED_ATTR, True)
+                    setattr(cf_obj.fget, GENERATED_ATTR, True)
 
                 if cf_obj.fset is not None:
                     cf_obj.fset.__qualname__ = f'{cls.__qualname__}.{item.name}'
-                    setattr(cf_obj.fset, _GENERATED_ATTR, True)
+                    setattr(cf_obj.fset, GENERATED_ATTR, True)
 
             else:
                 cf_obj.__qualname__ = f'{cls.__qualname__}.{cf_obj.__name__}'
-                setattr(cf_obj, _GENERATED_ATTR, True)
+                setattr(cf_obj, GENERATED_ATTR, True)
 
                 if item.annotation_fields is not None:
                     return_type = item.return_type

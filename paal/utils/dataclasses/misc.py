@@ -4,7 +4,7 @@ import typing as ta
 
 from . import internals as dci
 from .fields_ import _field_names
-from .names import _SOA_CLS_ATTR
+from .names import SOA_CLS_ATTR
 
 
 T = ta.TypeVar('T')
@@ -20,7 +20,7 @@ def replace(obj: T, /, **changes: ta.Any) -> T:
         raise TypeError('replace() should be called on dataclass instances')
 
     cls = type(obj)
-    target_cls = getattr(cls, _SOA_CLS_ATTR, cls)
+    target_cls = getattr(cls, SOA_CLS_ATTR, cls)
     fns = _field_names(cls)
     if fns.no_init:
         for name in changes:

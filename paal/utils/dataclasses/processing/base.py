@@ -9,7 +9,7 @@ from .context import ProcessingContext
 ##
 
 
-class AspectProcessor:
+class ProcessingAspect:
     def __init__(self, ctx: ProcessingContext) -> None:
         super().__init__()
 

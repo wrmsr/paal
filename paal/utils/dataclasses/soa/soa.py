@@ -28,30 +28,30 @@ from ..inline.inline import InlineFieldPlan
 from ..inline.inline import render_inline_ctor_expr
 from ..inline.inline import render_inline_tuple_expr
 from ..misc import replace
-from ..names import _FIELD_NAMES_ATTR
-from ..names import _GENERATED_ATTR
-from ..names import _SOA_ARRAY_LOCAL
-from ..names import _SOA_BASE_LOCAL
-from ..names import _SOA_BOOL_LOCAL
-from ..names import _SOA_CLS_ATTR
-from ..names import _SOA_CLS_LOCAL
-from ..names import _SOA_DEEPCOPY_LOCAL
-from ..names import _SOA_EMPTY_ATTR_PREFIX
-from ..names import _SOA_FROZEN_ERROR_LOCAL
-from ..names import _SOA_INDEX_ERROR_LOCAL
-from ..names import _SOA_INT_LOCAL
-from ..names import _SOA_OBJ_NEW_LOCAL
-from ..names import _SOA_OBJ_SETATTR_LOCAL
-from ..names import _SOA_RECURSIVE_REPR_LOCAL
-from ..names import _SOA_REPLACE_LOCAL
-from ..names import _SOA_SLICE_LOCAL
-from ..names import _SOA_SLOT_NAMES_ATTR
-from ..names import _SOA_STORAGE_ATTR
-from ..names import _SOA_TYPE_ERROR_LOCAL
-from ..names import _SOA_TYPE_LOCAL
-from ..names import _SOA_UNPICKLE_LOCAL
-from ..names import _SOA_VIEW_ATTR
-from ..processing.base import AspectProcessor
+from ..names import FIELD_NAMES_ATTR
+from ..names import GENERATED_ATTR
+from ..names import SOA_ARRAY_LOCAL
+from ..names import SOA_BASE_LOCAL
+from ..names import SOA_BOOL_LOCAL
+from ..names import SOA_CLS_ATTR
+from ..names import SOA_CLS_LOCAL
+from ..names import SOA_DEEPCOPY_LOCAL
+from ..names import SOA_EMPTY_ATTR_PREFIX
+from ..names import SOA_FROZEN_ERROR_LOCAL
+from ..names import SOA_INDEX_ERROR_LOCAL
+from ..names import SOA_INT_LOCAL
+from ..names import SOA_OBJ_NEW_LOCAL
+from ..names import SOA_OBJ_SETATTR_LOCAL
+from ..names import SOA_RECURSIVE_REPR_LOCAL
+from ..names import SOA_REPLACE_LOCAL
+from ..names import SOA_SLICE_LOCAL
+from ..names import SOA_SLOT_NAMES_ATTR
+from ..names import SOA_STORAGE_ATTR
+from ..names import SOA_TYPE_ERROR_LOCAL
+from ..names import SOA_TYPE_LOCAL
+from ..names import SOA_UNPICKLE_LOCAL
+from ..names import SOA_VIEW_ATTR
+from ..processing.base import ProcessingAspect
 from ..processing.codegen import ClassSrc
 from ..processing.codegen import FuncSrc
 from ..processing.codegen import GenClass
@@ -164,8 +164,8 @@ class Soa(ta.Generic[T]):
             if cls is Soa:
                 if type(row_cls) is not type and not isinstance(row_cls, type):
                     raise TypeError('Soa() requires a dataclass type with class_extra_options(soa=True)')
-                storage_cls = getattr(row_cls, _SOA_STORAGE_ATTR, None)
-                if storage_cls is None or getattr(storage_cls, _SOA_CLS_ATTR, None) is not row_cls:
+                storage_cls = getattr(row_cls, SOA_STORAGE_ATTR, None)
+                if storage_cls is None or getattr(storage_cls, SOA_CLS_ATTR, None) is not row_cls:
                     raise TypeError(f'{row_cls.__qualname__} is not configured with class_extra_options(soa=True)')
                 inst = _OBJECT_NEW(storage_cls)
                 inst._init_columns()
@@ -176,7 +176,7 @@ class Soa(ta.Generic[T]):
 
 
 def _unpickle_soa(row_cls: type[T], cols_state: tuple[ta.Any, ...]) -> Soa[T]:
-    storage_cls = row_cls.__dict__.get(_SOA_STORAGE_ATTR)
+    storage_cls = row_cls.__dict__.get(SOA_STORAGE_ATTR)
     if storage_cls is None:
         raise TypeError(f'{row_cls.__qualname__} is not configured with class_extra_options(soa=True)')
     inst = object.__new__(storage_cls)
@@ -186,12 +186,12 @@ def _unpickle_soa(row_cls: type[T], cols_state: tuple[ta.Any, ...]) -> Soa[T]:
 
 def _deepcopy_view(view: ta.Any, memo: dict[int, ta.Any]) -> ta.Any:
     cls = type(view)
-    target_cls = getattr(cls, _SOA_CLS_ATTR, cls)
+    target_cls = getattr(cls, SOA_CLS_ATTR, cls)
     obj = object.__new__(target_cls)
     memo[id(view)] = obj
-    storage_cls = target_cls.__dict__.get(_SOA_STORAGE_ATTR)
+    storage_cls = target_cls.__dict__.get(SOA_STORAGE_ATTR)
     if storage_cls is not None:
-        slot_names: tuple[tuple[str, str, bool], ...] = getattr(storage_cls, _SOA_SLOT_NAMES_ATTR, ())
+        slot_names: tuple[tuple[str, str, bool], ...] = getattr(storage_cls, SOA_SLOT_NAMES_ATTR, ())
         soa = view._soa
         idx = view._idx
         for sname, cname, is_bool in slot_names:
@@ -320,7 +320,7 @@ def _copy_user_methods_to_view(real_cls: type, view_cls: type) -> None:
             if name in view_cls.__dict__:
                 continue
 
-            if getattr(val, _GENERATED_ATTR, False):
+            if getattr(val, GENERATED_ATTR, False):
                 continue
 
             if isinstance(val, types.FunctionType):
@@ -331,15 +331,15 @@ def _copy_user_methods_to_view(real_cls: type, view_cls: type) -> None:
 
             elif isinstance(val, (classmethod, staticmethod)):
                 fn = val.__func__
-                if isinstance(fn, types.FunctionType) and not getattr(fn, _GENERATED_ATTR, False):
+                if isinstance(fn, types.FunctionType) and not getattr(fn, GENERATED_ATTR, False):
                     if fn.__code__.co_freevars and '__class__' in fn.__code__.co_freevars:
                         continue
                     setattr(view_cls, name, val)
 
             elif isinstance(val, property):
                 if (
-                        (val.fget is not None and getattr(val.fget, _GENERATED_ATTR, False)) or
-                        (val.fset is not None and getattr(val.fset, _GENERATED_ATTR, False))
+                        (val.fget is not None and getattr(val.fget, GENERATED_ATTR, False)) or
+                        (val.fset is not None and getattr(val.fset, GENERATED_ATTR, False))
                 ):
                     continue
                 setattr(view_cls, name, val)
@@ -348,7 +348,7 @@ def _copy_user_methods_to_view(real_cls: type, view_cls: type) -> None:
 ##
 
 
-class SoaProcessor(AspectProcessor):
+class SoaProcessor(ProcessingAspect):
     def _build_view_class(
             self,
             cols: tuple[_SoaCol, ...],
@@ -362,17 +362,17 @@ class SoaProcessor(AspectProcessor):
         frozen = params.frozen
 
         view_locals: dict[str, ta.Any] = {
-            _SOA_CLS_LOCAL: cls,
-            _SOA_TYPE_LOCAL: type,
-            _SOA_TYPE_ERROR_LOCAL: TypeError,
-            _SOA_REPLACE_LOCAL: replace,
-            _SOA_DEEPCOPY_LOCAL: _deepcopy_view,
+            SOA_CLS_LOCAL: cls,
+            SOA_TYPE_LOCAL: type,
+            SOA_TYPE_ERROR_LOCAL: TypeError,
+            SOA_REPLACE_LOCAL: replace,
+            SOA_DEEPCOPY_LOCAL: _deepcopy_view,
         }
         if frozen:
-            view_locals[_SOA_OBJ_SETATTR_LOCAL] = object.__setattr__
-            view_locals[_SOA_FROZEN_ERROR_LOCAL] = dc.FrozenInstanceError
+            view_locals[SOA_OBJ_SETATTR_LOCAL] = object.__setattr__
+            view_locals[SOA_FROZEN_ERROR_LOCAL] = dc.FrozenInstanceError
         if any(c.is_bool for c in cols):
-            view_locals[_SOA_BOOL_LOCAL] = bool
+            view_locals[SOA_BOOL_LOCAL] = bool
         for ip_item in inline_plans.values():
             view_locals.update(ip_item.cls_locals)
 
@@ -381,8 +381,8 @@ class SoaProcessor(AspectProcessor):
         # __init__
         if frozen:
             init_body = [
-                f'        {_SOA_OBJ_SETATTR_LOCAL}(self, "_soa", _soa)',
-                f'        {_SOA_OBJ_SETATTR_LOCAL}(self, "_idx", _idx)',
+                f'        {SOA_OBJ_SETATTR_LOCAL}(self, "_soa", _soa)',
+                f'        {SOA_OBJ_SETATTR_LOCAL}(self, "_idx", _idx)',
             ]
         else:
             init_body = [
@@ -408,10 +408,10 @@ class SoaProcessor(AspectProcessor):
                 if not frozen:
                     if col.is_bool:
                         setter_body = [
-                            f'        if {_SOA_TYPE_LOCAL}(value) is not {_SOA_BOOL_LOCAL}:',
+                            f'        if {SOA_TYPE_LOCAL}(value) is not {SOA_BOOL_LOCAL}:',
                             (
-                                f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                                f'f"attribute value type must be bool, got {{{_SOA_TYPE_LOCAL}(value).__name__}}"'
+                                f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                                f'f"attribute value type must be bool, got {{{SOA_TYPE_LOCAL}(value).__name__}}"'
                                 f')'
                             ),
                             f'        self._soa.{col.col_attr}[self._idx] = 1 if value else 0',
@@ -427,27 +427,27 @@ class SoaProcessor(AspectProcessor):
                 '__setattr__',
                 FuncSrc(
                     ('self', 'name', 'value'),
-                    [f'        raise {_SOA_FROZEN_ERROR_LOCAL}(f"cannot assign to field {{name!r}}")'],
+                    [f'        raise {SOA_FROZEN_ERROR_LOCAL}(f"cannot assign to field {{name!r}}")'],
                 ),
             ))
             view_funcs.append(GenFunc(
                 '__delattr__',
                 FuncSrc(
                     ('self', 'name'),
-                    [f'        raise {_SOA_FROZEN_ERROR_LOCAL}(f"cannot delete field {{name!r}}")'],
+                    [f'        raise {SOA_FROZEN_ERROR_LOCAL}(f"cannot delete field {{name!r}}")'],
                 ),
             ))
 
         # __repr__
         if params.repr:
             repr_flds = [f for f in flds if f.repr]
-            view_locals[_SOA_RECURSIVE_REPR_LOCAL] = reprlib.recursive_repr
+            view_locals[SOA_RECURSIVE_REPR_LOCAL] = reprlib.recursive_repr
             if not repr_flds:
-                repr_body = [f'        return f"{{{_SOA_CLS_LOCAL}.__qualname__}}()"']
+                repr_body = [f'        return f"{{{SOA_CLS_LOCAL}.__qualname__}}()"']
             else:
                 repr_body = [
                     '        return (',
-                    f'            f"{{{_SOA_CLS_LOCAL}.__qualname__}}("',
+                    f'            f"{{{SOA_CLS_LOCAL}.__qualname__}}("',
                     *[
                         f'            f"{f.name}={{self.{f.name}!r}}{", " if i < len(repr_flds) - 1 else ""}"'
                         for i, f in enumerate(repr_flds)
@@ -457,7 +457,7 @@ class SoaProcessor(AspectProcessor):
                 ]
             view_funcs.append(GenFunc(
                 '__repr__',
-                FuncSrc(('self',), repr_body, decorator=f'@{_SOA_RECURSIVE_REPR_LOCAL}()'),
+                FuncSrc(('self',), repr_body, decorator=f'@{SOA_RECURSIVE_REPR_LOCAL}()'),
             ))
 
         # __eq__ (accepts both view and owning dataclass!)
@@ -482,7 +482,7 @@ class SoaProcessor(AspectProcessor):
                         '        if self is other:',
                         '            return True',
                         '        ocls = other.__class__',
-                        f'        if ocls is self.__class__ or ocls is {_SOA_CLS_LOCAL}:',
+                        f'        if ocls is self.__class__ or ocls is {SOA_CLS_LOCAL}:',
                         *eq_cmp,
                         '        return NotImplemented',
                     ],
@@ -514,7 +514,7 @@ class SoaProcessor(AspectProcessor):
                         ('self', 'other'),
                         [
                             '        ocls = other.__class__',
-                            f'        if ocls is self.__class__ or ocls is {_SOA_CLS_LOCAL}:',
+                            f'        if ocls is self.__class__ or ocls is {SOA_CLS_LOCAL}:',
                             *ord_lines,
                             '        return NotImplemented',
                         ],
@@ -557,15 +557,15 @@ class SoaProcessor(AspectProcessor):
         # __copy__ / __deepcopy__ -> produce real owning dataclass instance!
         view_funcs.append(GenFunc(
             '__copy__',
-            FuncSrc(('self',), [f'        return {_SOA_REPLACE_LOCAL}(self)']),
+            FuncSrc(('self',), [f'        return {SOA_REPLACE_LOCAL}(self)']),
         ))
         view_funcs.append(GenFunc(
             '__deepcopy__',
-            FuncSrc(('self', 'memo'), [f'        return {_SOA_DEEPCOPY_LOCAL}(self, memo)']),
+            FuncSrc(('self', 'memo'), [f'        return {SOA_DEEPCOPY_LOCAL}(self, memo)']),
         ))
 
         return GenClass(
-            _SOA_VIEW_ATTR,
+            SOA_VIEW_ATTR,
             ClassSrc(
                 body=view_body,
                 funcs=view_funcs,
@@ -613,11 +613,11 @@ class SoaProcessor(AspectProcessor):
                     for leaf in plan.leaf_slots
                 ],
                 '        else:',
-                f'            if {_SOA_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                f'            if {SOA_TYPE_LOCAL}(value) is not {plan.cls_local}:',
                 (
-                    f'                raise {_SOA_TYPE_ERROR_LOCAL}('
+                    f'                raise {SOA_TYPE_ERROR_LOCAL}('
                     f'f"expected {{{plan.cls_local}.__qualname__}} or None, '
-                    f'got {{{_SOA_TYPE_LOCAL}(value).__qualname__}}"'
+                    f'got {{{SOA_TYPE_LOCAL}(value).__qualname__}}"'
                     f')'
                 ),
                 f'            self._soa.{pcol.col_attr}[self._idx] = 1',
@@ -629,10 +629,10 @@ class SoaProcessor(AspectProcessor):
             ]
         else:
             body = [
-                f'        if {_SOA_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                f'        if {SOA_TYPE_LOCAL}(value) is not {plan.cls_local}:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_SOA_TYPE_LOCAL}(value).__qualname__}}"'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{SOA_TYPE_LOCAL}(value).__qualname__}}"'
                     f')'
                 ),
                 *[
@@ -647,23 +647,23 @@ class SoaProcessor(AspectProcessor):
         cls = self._ctx.cls
 
         storage_locals: dict[str, ta.Any] = {
-            _SOA_BASE_LOCAL: Soa,
-            _SOA_CLS_LOCAL: cls,
-            _SOA_ARRAY_LOCAL: array.array,
-            _SOA_OBJ_NEW_LOCAL: object.__new__,
-            _SOA_OBJ_SETATTR_LOCAL: object.__setattr__,
-            _SOA_TYPE_LOCAL: type,
-            _SOA_INT_LOCAL: int,
-            _SOA_SLICE_LOCAL: slice,
-            _SOA_TYPE_ERROR_LOCAL: TypeError,
-            _SOA_INDEX_ERROR_LOCAL: IndexError,
-            _SOA_UNPICKLE_LOCAL: _unpickle_soa,
+            SOA_BASE_LOCAL: Soa,
+            SOA_CLS_LOCAL: cls,
+            SOA_ARRAY_LOCAL: array.array,
+            SOA_OBJ_NEW_LOCAL: object.__new__,
+            SOA_OBJ_SETATTR_LOCAL: object.__setattr__,
+            SOA_TYPE_LOCAL: type,
+            SOA_INT_LOCAL: int,
+            SOA_SLICE_LOCAL: slice,
+            SOA_TYPE_ERROR_LOCAL: TypeError,
+            SOA_INDEX_ERROR_LOCAL: IndexError,
+            SOA_UNPICKLE_LOCAL: _unpickle_soa,
         }
 
         empty_locals: dict[str, str] = {}
         for c in cols:
             if c.typecode is not None and c.typecode not in empty_locals:
-                ename = f'__{_SOA_EMPTY_ATTR_PREFIX}_{c.typecode}__'
+                ename = f'__{SOA_EMPTY_ATTR_PREFIX}_{c.typecode}__'
                 empty_locals[c.typecode] = ename
                 storage_locals[ename] = array.array(c.typecode)
 
@@ -711,14 +711,14 @@ class SoaProcessor(AspectProcessor):
             FuncSrc(
                 ('self', 'idx'),
                 [
-                    f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL}:',
+                    f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_INT_LOCAL}:',
                     f'            n = {len_expr}',
                     '            if idx < 0:',
                     '                idx += n',
                     '            if idx >= 0:',
                     '                if idx < n:',
-                    f'                    return {_SOA_VIEW_ATTR}(self, idx)',
-                    f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
+                    f'                    return {SOA_VIEW_ATTR}(self, idx)',
+                    f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
                     '        return self._getitem_slow(idx)',
                 ],
             ),
@@ -727,29 +727,29 @@ class SoaProcessor(AspectProcessor):
         # _getitem_slow (slices, int subclasses like IntEnum/bool, and TypeError)
         if not cols:
             getitem_slow_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_SLICE_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_SLICE_LOCAL}:',
                 '            start, stop, step = idx.indices(self._len)',
-                f'            out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'            out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 '            out._len = len(range(start, stop, step))',
                 '            return out',
-                f'        if isinstance(idx, {_SOA_INT_LOCAL}):',
+                f'        if isinstance(idx, {SOA_INT_LOCAL}):',
                 '            return self[int(idx)]',
                 (
-                    f'        raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
+                    f'        raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"Soa indices must be integers or slices, not {{{SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
             ]
         else:
             getitem_slow_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_SLICE_LOCAL}:',
-                f'            out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_SLICE_LOCAL}:',
+                f'            out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 *[f'            out.{c.col_attr} = self.{c.col_attr}[idx]' for c in cols],
                 '            return out',
-                f'        if isinstance(idx, {_SOA_INT_LOCAL}):',
+                f'        if isinstance(idx, {SOA_INT_LOCAL}):',
                 '            return self[int(idx)]',
                 (
-                    f'        raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
+                    f'        raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"Soa indices must be integers or slices, not {{{SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
             ]
         funcs.append(GenFunc('_getitem_slow', FuncSrc(('self', 'idx'), getitem_slow_body)))
@@ -757,24 +757,24 @@ class SoaProcessor(AspectProcessor):
         # __setitem__ (fast non-negative int + real cls path; negative/view/slice/errors outlined to _setitem_slow!)
         if not cols:
             setitem_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL} and 0 <= idx < self._len:',
-                f'            vcls = {_SOA_TYPE_LOCAL}(value)',
-                f'            if vcls is {_SOA_CLS_LOCAL} or vcls is {_SOA_VIEW_ATTR}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_INT_LOCAL} and 0 <= idx < self._len:',
+                f'            vcls = {SOA_TYPE_LOCAL}(value)',
+                f'            if vcls is {SOA_CLS_LOCAL} or vcls is {SOA_VIEW_ATTR}:',
                 '                return',
                 '        self._setitem_slow(idx, value)',
             ]
             setitem_slow_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_INT_LOCAL}:',
                 '            n = self._len',
                 '            if idx < 0:',
                 '                idx += n',
                 '            if idx < 0 or idx >= n:',
-                f'                raise {_SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
-                f'            vcls = {_SOA_TYPE_LOCAL}(value)',
-                f'            if vcls is not {_SOA_CLS_LOCAL} and vcls is not {_SOA_VIEW_ATTR}:',
+                f'                raise {SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
+                f'            vcls = {SOA_TYPE_LOCAL}(value)',
+                f'            if vcls is not {SOA_CLS_LOCAL} and vcls is not {SOA_VIEW_ATTR}:',
                 (
-                    f'                raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{vcls.__qualname__}}")'
+                    f'                raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{vcls.__qualname__}}")'
                 ),
                 '            return',
                 '        self._set_slice(idx, value)',
@@ -784,8 +784,8 @@ class SoaProcessor(AspectProcessor):
         else:
             setitem_body = [
                 (
-                    f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL} '
-                    f'and {_SOA_TYPE_LOCAL}(value) is {_SOA_CLS_LOCAL}:'
+                    f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_INT_LOCAL} '
+                    f'and {SOA_TYPE_LOCAL}(value) is {SOA_CLS_LOCAL}:'
                 ),
                 f'            if 0 <= idx < {len_expr}:',
                 *[
@@ -796,21 +796,21 @@ class SoaProcessor(AspectProcessor):
                 '        self._setitem_slow(idx, value)',
             ]
             setitem_slow_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is not {_SOA_INT_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is not {SOA_INT_LOCAL}:',
                 '            self._set_slice(idx, value)',
                 '            return',
                 f'        n = {len_expr}',
                 '        if idx < 0:',
                 '            idx += n',
                 '        if idx < 0 or idx >= n:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
-                f'        vcls = {_SOA_TYPE_LOCAL}(value)',
-                f'        if vcls is {_SOA_CLS_LOCAL}:',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
+                f'        vcls = {SOA_TYPE_LOCAL}(value)',
+                f'        if vcls is {SOA_CLS_LOCAL}:',
                 *[
                     f'            self.{c.col_attr}[idx] = {c.encode_expr(f"value.{c.slot_name}")}'
                     for c in cols
                 ],
-                f'        elif vcls is {_SOA_VIEW_ATTR}:',
+                f'        elif vcls is {SOA_VIEW_ATTR}:',
                 '            src = value._soa',
                 '            si = value._idx',
                 *[
@@ -819,8 +819,8 @@ class SoaProcessor(AspectProcessor):
                 ],
                 '        else:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{vcls.__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{vcls.__qualname__}}")'
                 ),
             ]
             funcs.append(GenFunc('__setitem__', FuncSrc(('self', 'idx', 'value'), setitem_body)))
@@ -829,16 +829,16 @@ class SoaProcessor(AspectProcessor):
         # _set_slice
         if not cols:
             set_slice_body = [
-                f'        if isinstance(idx, {_SOA_INT_LOCAL}):',
+                f'        if isinstance(idx, {SOA_INT_LOCAL}):',
                 '            self[int(idx)] = value',
                 '            return',
-                f'        if {_SOA_TYPE_LOCAL}(idx) is not {_SOA_SLICE_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is not {SOA_SLICE_LOCAL}:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"Soa indices must be integers or slices, not {{{SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
                 '        if value.__class__ is not self.__class__:',
-                '            tmp = ' + f'{_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                '            tmp = ' + f'{SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 '            tmp._init_columns()',
                 '            tmp.extend(value)',
                 '            value = tmp',
@@ -848,16 +848,16 @@ class SoaProcessor(AspectProcessor):
             ]
         else:
             set_slice_body = [
-                f'        if isinstance(idx, {_SOA_INT_LOCAL}):',
+                f'        if isinstance(idx, {SOA_INT_LOCAL}):',
                 '            self[int(idx)] = value',
                 '            return',
-                f'        if {_SOA_TYPE_LOCAL}(idx) is not {_SOA_SLICE_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is not {SOA_SLICE_LOCAL}:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"Soa indices must be integers or slices, not {{{SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
                 '        if value.__class__ is not self.__class__:',
-                f'            tmp = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'            tmp = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 '            tmp._init_columns()',
                 '            tmp.extend(value)',
                 '            value = tmp',
@@ -868,21 +868,21 @@ class SoaProcessor(AspectProcessor):
         # __delitem__
         if not cols:
             delitem_body = [
-                f'        if {_SOA_TYPE_LOCAL}(idx) is {_SOA_INT_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(idx) is {SOA_INT_LOCAL}:',
                 '            n = self._len',
                 '            if idx < 0:',
                 '                idx += n',
                 '            if idx < 0 or idx >= n:',
-                f'                raise {_SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
+                f'                raise {SOA_INDEX_ERROR_LOCAL}("Soa assignment index out of range")',
                 '            self._len = n - 1',
-                f'        elif {_SOA_TYPE_LOCAL}(idx) is {_SOA_SLICE_LOCAL}:',
+                f'        elif {SOA_TYPE_LOCAL}(idx) is {SOA_SLICE_LOCAL}:',
                 '            dummy = [None] * self._len',
                 '            del dummy[idx]',
                 '            self._len = len(dummy)',
                 '        else:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"Soa indices must be integers or slices, not {{{_SOA_TYPE_LOCAL}(idx).__name__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"Soa indices must be integers or slices, not {{{SOA_TYPE_LOCAL}(idx).__name__}}")'
                 ),
             ]
         else:
@@ -894,18 +894,18 @@ class SoaProcessor(AspectProcessor):
         # append (view path outlined to _append_view so both paths stay small and splice cleanly in HIR!)
         if not cols:
             append_body = [
-                f'        icls = {_SOA_TYPE_LOCAL}(item)',
-                f'        if icls is not {_SOA_CLS_LOCAL} and icls is not {_SOA_VIEW_ATTR}:',
+                f'        icls = {SOA_TYPE_LOCAL}(item)',
+                f'        if icls is not {SOA_CLS_LOCAL} and icls is not {SOA_VIEW_ATTR}:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
                 ),
                 '        self._len += 1',
             ]
             funcs.append(GenFunc('append', FuncSrc(('self', 'item'), append_body)))
         else:
             append_body = [
-                f'        if {_SOA_TYPE_LOCAL}(item) is {_SOA_CLS_LOCAL}:',
+                f'        if {SOA_TYPE_LOCAL}(item) is {SOA_CLS_LOCAL}:',
                 *[
                     f'            self.{c.col_attr}.append({c.encode_expr(f"item.{c.slot_name}")})'
                     for c in cols
@@ -914,7 +914,7 @@ class SoaProcessor(AspectProcessor):
                 '        self._append_slow(item)',
             ]
             append_slow_body = [
-                f'        if {_SOA_TYPE_LOCAL}(item) is {_SOA_VIEW_ATTR}:',
+                f'        if {SOA_TYPE_LOCAL}(item) is {SOA_VIEW_ATTR}:',
                 '            src = item._soa',
                 '            si = item._idx',
                 *[
@@ -923,8 +923,8 @@ class SoaProcessor(AspectProcessor):
                 ],
                 '            return',
                 (
-                    f'        raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{{_SOA_TYPE_LOCAL}(item).__qualname__}}")'
+                    f'        raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{{SOA_TYPE_LOCAL}(item).__qualname__}}")'
                 ),
             ]
             funcs.append(GenFunc('append', FuncSrc(('self', 'item'), append_body)))
@@ -952,23 +952,23 @@ class SoaProcessor(AspectProcessor):
         # insert
         if not cols:
             insert_body = [
-                f'        icls = {_SOA_TYPE_LOCAL}(item)',
-                f'        if icls is not {_SOA_CLS_LOCAL} and icls is not {_SOA_VIEW_ATTR}:',
+                f'        icls = {SOA_TYPE_LOCAL}(item)',
+                f'        if icls is not {SOA_CLS_LOCAL} and icls is not {SOA_VIEW_ATTR}:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
                 ),
                 '        self._len += 1',
             ]
         else:
             insert_body = [
-                f'        icls = {_SOA_TYPE_LOCAL}(item)',
-                f'        if icls is {_SOA_CLS_LOCAL}:',
+                f'        icls = {SOA_TYPE_LOCAL}(item)',
+                f'        if icls is {SOA_CLS_LOCAL}:',
                 *[
                     f'            self.{c.col_attr}.insert(idx, {c.encode_expr(f"item.{c.slot_name}")})'
                     for c in cols
                 ],
-                f'        elif icls is {_SOA_VIEW_ATTR}:',
+                f'        elif icls is {SOA_VIEW_ATTR}:',
                 '            src = item._soa',
                 '            si = item._idx',
                 *[
@@ -977,8 +977,8 @@ class SoaProcessor(AspectProcessor):
                 ],
                 '        else:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{_SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{SOA_CLS_LOCAL}.__qualname__}}, got {{icls.__qualname__}}")'
                 ),
             ]
         funcs.append(GenFunc('insert', FuncSrc(('self', 'idx', 'item'), insert_body)))
@@ -990,8 +990,8 @@ class SoaProcessor(AspectProcessor):
                 '        if idx < 0:',
                 '            idx += n',
                 '        if idx < 0 or idx >= n:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
-                f'        return {_SOA_OBJ_NEW_LOCAL}({_SOA_CLS_LOCAL})',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
+                f'        return {SOA_OBJ_NEW_LOCAL}({SOA_CLS_LOCAL})',
             ]
         else:
             mat_body = [
@@ -999,10 +999,10 @@ class SoaProcessor(AspectProcessor):
                 '        if idx < 0:',
                 '            idx += n',
                 '        if idx < 0 or idx >= n:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
-                f'        obj = {_SOA_OBJ_NEW_LOCAL}({_SOA_CLS_LOCAL})',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa index out of range")',
+                f'        obj = {SOA_OBJ_NEW_LOCAL}({SOA_CLS_LOCAL})',
                 *[
-                    f'        {_SOA_OBJ_SETATTR_LOCAL}(obj, {c.slot_name!r}, {c.read_expr("self", "idx")})'
+                    f'        {SOA_OBJ_SETATTR_LOCAL}(obj, {c.slot_name!r}, {c.read_expr("self", "idx")})'
                     for c in cols
                 ],
                 '        return obj',
@@ -1014,23 +1014,23 @@ class SoaProcessor(AspectProcessor):
             pop_body = [
                 '        n = self._len',
                 '        if n == 0:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("pop from empty Soa")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("pop from empty Soa")',
                 '        if idx < 0:',
                 '            idx += n',
                 '        if idx < 0 or idx >= n:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("pop index out of range")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("pop index out of range")',
                 '        self._len = n - 1',
-                f'        return {_SOA_OBJ_NEW_LOCAL}({_SOA_CLS_LOCAL})',
+                f'        return {SOA_OBJ_NEW_LOCAL}({SOA_CLS_LOCAL})',
             ]
         else:
             pop_body = [
                 f'        n = {len_expr}',
                 '        if n == 0:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("pop from empty Soa")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("pop from empty Soa")',
                 '        if idx < 0:',
                 '            idx += n',
                 '        if idx < 0 or idx >= n:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("pop index out of range")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("pop index out of range")',
                 '        res = self.materialize(idx)',
                 *[f'        self.{c.col_attr}.pop(idx)' for c in cols],
                 '        return res',
@@ -1054,13 +1054,13 @@ class SoaProcessor(AspectProcessor):
         # copy
         if not cols:
             copy_body = [
-                f'        out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'        out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 '        out._len = self._len',
                 '        return out',
             ]
         else:
             copy_body = [
-                f'        out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'        out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 *[
                     (
                         f'        out.{c.col_attr} = self.{c.col_attr}[:]'
@@ -1092,22 +1092,22 @@ class SoaProcessor(AspectProcessor):
             rep_rev_body = [
                 '        if src.__class__ is not self.__class__:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected Soa({{{_SOA_CLS_LOCAL}.__qualname__}}), got {{{_SOA_TYPE_LOCAL}(src).__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected Soa({{{SOA_CLS_LOCAL}.__qualname__}}), got {{{SOA_TYPE_LOCAL}(src).__qualname__}}")'
                 ),
                 '        if n < 0 or n > src._len:',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa slice length out of range")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa slice length out of range")',
                 '        self._len = n',
             ]
         else:
             rep_rev_body = [
                 '        if src.__class__ is not self.__class__:',
                 (
-                    f'            raise {_SOA_TYPE_ERROR_LOCAL}('
-                    f'f"expected Soa({{{_SOA_CLS_LOCAL}.__qualname__}}), got {{{_SOA_TYPE_LOCAL}(src).__qualname__}}")'
+                    f'            raise {SOA_TYPE_ERROR_LOCAL}('
+                    f'f"expected Soa({{{SOA_CLS_LOCAL}.__qualname__}}), got {{{SOA_TYPE_LOCAL}(src).__qualname__}}")'
                 ),
                 f'        if n < 0 or n > len(src.{cols[0].col_attr}):',
-                f'            raise {_SOA_INDEX_ERROR_LOCAL}("Soa slice length out of range")',
+                f'            raise {SOA_INDEX_ERROR_LOCAL}("Soa slice length out of range")',
                 '        if n == 0:',
                 *[f'            self.{c.col_attr}.clear()' for c in cols],
                 '            return',
@@ -1152,7 +1152,7 @@ class SoaProcessor(AspectProcessor):
             add_body = [
                 '        if other.__class__ is not self.__class__:',
                 '            return NotImplemented',
-                f'        out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'        out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 '        out._len = self._len + other._len',
                 '        return out',
             ]
@@ -1160,7 +1160,7 @@ class SoaProcessor(AspectProcessor):
             add_body = [
                 '        if other.__class__ is not self.__class__:',
                 '            return NotImplemented',
-                f'        out = {_SOA_OBJ_NEW_LOCAL}(self.__class__)',
+                f'        out = {SOA_OBJ_NEW_LOCAL}(self.__class__)',
                 *[f'        out.{c.col_attr} = self.{c.col_attr} + other.{c.col_attr}' for c in cols],
                 '        return out',
             ]
@@ -1181,7 +1181,7 @@ class SoaProcessor(AspectProcessor):
                 ('self',),
                 [
                     f'        for i in range({len_expr}):',
-                    f'            yield {_SOA_VIEW_ATTR}(self, i)',
+                    f'            yield {SOA_VIEW_ATTR}(self, i)',
                 ],
             ),
         ))
@@ -1191,7 +1191,7 @@ class SoaProcessor(AspectProcessor):
                 ('self',),
                 [
                     f'        for i in range({len_expr} - 1, -1, -1):',
-                    f'            yield {_SOA_VIEW_ATTR}(self, i)',
+                    f'            yield {SOA_VIEW_ATTR}(self, i)',
                 ],
             ),
         ))
@@ -1225,7 +1225,7 @@ class SoaProcessor(AspectProcessor):
                 ('self',),
                 [
                     f'        items = ", ".join(repr(self[i]) for i in range({len_expr}))',
-                    f'        return f"Soa({{{_SOA_CLS_LOCAL}.__qualname__}}, [{{items}}])"',
+                    f'        return f"Soa({{{SOA_CLS_LOCAL}.__qualname__}}, [{{items}}])"',
                 ],
             ),
         ))
@@ -1247,13 +1247,13 @@ class SoaProcessor(AspectProcessor):
         funcs.append(GenFunc('__setstate__', FuncSrc(('self', 'state'), setstate_body)))
         funcs.append(GenFunc(
             '__reduce__',
-            FuncSrc(('self',), [f'        return ({_SOA_UNPICKLE_LOCAL}, ({_SOA_CLS_LOCAL}, self.__getstate__()))']),
+            FuncSrc(('self',), [f'        return ({SOA_UNPICKLE_LOCAL}, ({SOA_CLS_LOCAL}, self.__getstate__()))']),
         ))
 
         return GenClass(
-            _SOA_STORAGE_ATTR,
+            SOA_STORAGE_ATTR,
             ClassSrc(
-                bases=(_SOA_BASE_LOCAL,),
+                bases=(SOA_BASE_LOCAL,),
                 body=storage_body,
                 funcs=funcs,
             ),
@@ -1261,7 +1261,7 @@ class SoaProcessor(AspectProcessor):
             unconditional_add=True,
         )
 
-    def process(self) -> AspectProcessor._ProcessResult | None:
+    def process(self) -> ProcessingAspect._ProcessResult | None:
         if not self._ctx.class_extra_options().soa:
             return None
 
@@ -1275,13 +1275,13 @@ class SoaProcessor(AspectProcessor):
         storage_gen = self._build_storage_class(cols)
 
         def post_rebuild(ret_cls: type) -> None:
-            orig_view_cls: type = getattr(ret_cls, _SOA_VIEW_ATTR)
-            storage_cls: type = getattr(ret_cls, _SOA_STORAGE_ATTR)
+            orig_view_cls: type = getattr(ret_cls, SOA_VIEW_ATTR)
+            storage_cls: type = getattr(ret_cls, SOA_STORAGE_ATTR)
 
             view_cls = orig_view_cls
             if use_nogc_view:
                 view_cls = _make_soa_view_struct(orig_view_cls)
-                setattr(ret_cls, _SOA_VIEW_ATTR, view_cls)
+                setattr(ret_cls, SOA_VIEW_ATTR, view_cls)
 
             repl: dict[int, ta.Any] = {}
             if ret_cls is not orig_cls:
@@ -1296,19 +1296,19 @@ class SoaProcessor(AspectProcessor):
             # `dc.is_dataclass`, `dc.asdict`, `dc.astuple`, `dc.replace` -> returns an instance of `ret_cls`).
             setattr(view_cls, dci.FIELDS, getattr(ret_cls, dci.FIELDS))
             setattr(view_cls, dci.PARAMS, getattr(ret_cls, dci.PARAMS))
-            setattr(view_cls, _FIELD_NAMES_ATTR, getattr(ret_cls, _FIELD_NAMES_ATTR))
-            setattr(view_cls, _SOA_CLS_ATTR, ret_cls)
+            setattr(view_cls, FIELD_NAMES_ATTR, getattr(ret_cls, FIELD_NAMES_ATTR))
+            setattr(view_cls, SOA_CLS_ATTR, ret_cls)
             setattr(view_cls, '__replace__', replace)
             if hasattr(ret_cls, '__match_args__'):
                 setattr(view_cls, '__match_args__', getattr(ret_cls, '__match_args__'))
 
-            setattr(storage_cls, _SOA_CLS_ATTR, ret_cls)
-            setattr(storage_cls, _SOA_VIEW_ATTR, view_cls)
-            setattr(storage_cls, _SOA_SLOT_NAMES_ATTR, slot_meta)
+            setattr(storage_cls, SOA_CLS_ATTR, ret_cls)
+            setattr(storage_cls, SOA_VIEW_ATTR, view_cls)
+            setattr(storage_cls, SOA_SLOT_NAMES_ATTR, slot_meta)
 
             _copy_user_methods_to_view(ret_cls, view_cls)
 
-        return AspectProcessor._ProcessResult(
+        return ProcessingAspect._ProcessResult(
             classes=[view_gen, storage_gen],
             post_rebuild=post_rebuild,
         )

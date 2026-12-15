@@ -24,7 +24,7 @@ We evaluated three Structure-of-Arrays (SoA) designs and intentionally chose **O
 To support generating full classes cleanly — and remain directly amenable to future AOT / build-time dataclass codegen — `paal/utils/dataclasses/processing.py` was refactored into shared codegen primitives:
 
 - **`paal/utils/dataclasses/codegen.py`**: `FuncSrc`, `GenFunc` (renamed from `_Func`), `GenClass` (generates indented class bodies with `__slots__`, methods, properties, and class attributes), and builder helpers shared by `processing.py`, `inline.py`, and `soa.py`.
-- **`paal/utils/dataclasses/context.py`**: `CodegenContext` and `AspectProcessor` hook architecture so complex features like `Soa` live cleanly in their own module (`soa.py`) as a first-class aspect processor.
+- **`paal/utils/dataclasses/context.py`**: `CodegenContext` and `ProcessingAspect` hook architecture so complex features like `Soa` live cleanly in their own module (`soa.py`) as a first-class aspect processor.
 - **`paal/utils/dataclasses/extras.py`**: Added `soa: bool | None = None` to `ClassExtraOptions` (`@dc.class_extra_options(soa=True)`).
 
 ### 2.2 `dc.Soa[T]` Storage & View Generation (`paal/utils/dataclasses/soa.py`)

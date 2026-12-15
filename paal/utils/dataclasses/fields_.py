@@ -3,7 +3,7 @@ import typing as ta
 
 from .. import check
 from . import internals as dci
-from .names import _FIELD_NAMES_ATTR
+from .names import FIELD_NAMES_ATTR
 
 
 T = ta.TypeVar('T')
@@ -51,7 +51,7 @@ def build_field_names(cls: type) -> _FieldNames:
 
 def _field_names(cls: type) -> _FieldNames:
     try:
-        return getattr(cls, _FIELD_NAMES_ATTR)
+        return getattr(cls, FIELD_NAMES_ATTR)
     except AttributeError:
         return build_field_names(cls)
 
