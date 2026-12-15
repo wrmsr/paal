@@ -9,6 +9,7 @@ import typing as ta
 
 from ..check import check
 from .fields_ import field_modifier
+from .names import _EXTRA_OPTIONS_ATTR
 
 
 T = ta.TypeVar('T')
@@ -53,9 +54,6 @@ class FieldExtraOptions:
 
 
 ##
-
-
-_EXTRA_OPTIONS_ATTR = '__paal_dataclass_extra__'
 
 
 def class_extra_options(

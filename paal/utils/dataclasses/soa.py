@@ -46,6 +46,24 @@ from .misc import _SOA_CLS_ATTR
 from .misc import replace
 from .structs import _infer_auto_unboxed
 from .structs import get_field_struct_options
+from .names import _SOA_VIEW_ATTR
+from .names import _SOA_STORAGE_ATTR
+from .names import _SOA_CLS_LOCAL
+from .names import _SOA_ARRAY_LOCAL
+from .names import _SOA_BASE_LOCAL
+from .names import _SOA_OBJ_NEW_LOCAL
+from .names import _SOA_OBJ_SETATTR_LOCAL
+from .names import _SOA_TYPE_LOCAL
+from .names import _SOA_INT_LOCAL
+from .names import _SOA_BOOL_LOCAL
+from .names import _SOA_SLICE_LOCAL
+from .names import _SOA_TYPE_ERROR_LOCAL
+from .names import _SOA_INDEX_ERROR_LOCAL
+from .names import _SOA_FROZEN_ERROR_LOCAL
+from .names import _SOA_RECURSIVE_REPR_LOCAL
+from .names import _SOA_REPLACE_LOCAL
+from .names import _SOA_DEEPCOPY_LOCAL
+from .names import _SOA_UNPICKLE_LOCAL
 
 
 T = ta.TypeVar('T')
@@ -54,25 +72,6 @@ T = ta.TypeVar('T')
 ##
 
 
-_SOA_VIEW_ATTR = '__dataclass_soa_view__'
-_SOA_STORAGE_ATTR = '__dataclass_soa_storage__'
-
-_SOA_CLS_LOCAL = '__dataclass_soa_cls__'
-_SOA_ARRAY_LOCAL = '__dataclass_soa_array__'
-_SOA_BASE_LOCAL = '__dataclass_soa_base__'
-_SOA_OBJ_NEW_LOCAL = '__dataclass_soa_obj_new__'
-_SOA_OBJ_SETATTR_LOCAL = '__dataclass_soa_obj_setattr__'
-_SOA_TYPE_LOCAL = '__dataclass_soa_type__'
-_SOA_INT_LOCAL = '__dataclass_soa_int__'
-_SOA_BOOL_LOCAL = '__dataclass_soa_bool__'
-_SOA_SLICE_LOCAL = '__dataclass_soa_slice__'
-_SOA_TYPE_ERROR_LOCAL = '__dataclass_soa_TypeError__'
-_SOA_INDEX_ERROR_LOCAL = '__dataclass_soa_IndexError__'
-_SOA_FROZEN_ERROR_LOCAL = '__dataclass_soa_FrozenInstanceError__'
-_SOA_RECURSIVE_REPR_LOCAL = '__dataclass_soa_recursive_repr__'
-_SOA_REPLACE_LOCAL = '__dataclass_soa_replace__'
-_SOA_DEEPCOPY_LOCAL = '__dataclass_soa_deepcopy__'
-_SOA_UNPICKLE_LOCAL = '__dataclass_soa_unpickle__'
 _OBJECT_NEW = object.__new__
 
 

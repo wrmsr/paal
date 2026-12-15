@@ -9,6 +9,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from .. import check
+from .names import _FIELD_NAMES_ATTR
 
 
 T = ta.TypeVar('T')
@@ -52,9 +53,6 @@ def _build_field_names(cls: type) -> _FieldNames:
         no_init=frozenset(no_init),
         all=tuple(all_names),
     )
-
-
-_FIELD_NAMES_ATTR = '__paal_dataclass_field_names__'
 
 
 def _field_names(cls: type) -> _FieldNames:

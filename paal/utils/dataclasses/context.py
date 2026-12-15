@@ -16,6 +16,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
+from .names import _CACHED_HASH_ATTR
 from .codegen import _GenClass
 from .codegen import _GenFunc
 from .extras import ClassExtraOptions
@@ -30,9 +31,6 @@ from .structs import get_class_struct_options
 
 
 ##
-
-
-_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
 
 
 class _ClassProcessingContext:

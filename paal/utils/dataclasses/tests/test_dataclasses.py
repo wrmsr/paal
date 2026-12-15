@@ -5,7 +5,7 @@ import unittest
 import pytest
 
 from ... import dataclasses as dc
-from ..context import _CACHED_HASH_ATTR
+from ..names import _CACHED_HASH_ATTR
 
 
 ##

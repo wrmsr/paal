@@ -68,7 +68,7 @@ from .codegen import _CodeBuilder
 from .codegen import _FuncSrc
 from .codegen import _GenDef
 from .codegen import _GenFunc
-from .context import _CACHED_HASH_ATTR
+from .names import _CACHED_HASH_ATTR
 from .context import _AspectProcessor
 from .context import _ClassProcessingContext
 from .fields_ import _FIELD_NAMES_ATTR
@@ -84,26 +84,20 @@ from .soa import _SoaProcessor
 from .structs import _make_struct_class
 from .structs import _plan_struct
 from .structs import field_struct_options
+from .names import _SELF_LOCAL
+from .names import _DEFAULT_VALUE_LOCAL_PREFIX
+from .names import _HAS_DEFAULT_VALUE_FACTORY_LOCAL
+from .names import _OBJECT_SETATTR_LOCAL
+from .names import _BUILTIN_TYPE_LOCAL
+from .names import _BUILTIN_TYPE_ERROR_LOCAL
+from .names import _RECURSIVE_REPR_LOCAL
+from .names import _COMPUTE_HASH_ATTR
 
 
 T = ta.TypeVar('T')
 
 
 ##
-
-
-_SELF_LOCAL = '__dataclass_self__'
-
-_DEFAULT_VALUE_LOCAL_PREFIX = 'dataclass_dflt'
-_HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
-
-_OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
-_BUILTIN_TYPE_LOCAL = '__dataclass_builtins_type__'
-_BUILTIN_TYPE_ERROR_LOCAL = '__dataclass_builtins_TypeError__'
-
-_RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
-
-_COMPUTE_HASH_ATTR = '__paal_compute_hash__'
 
 
 class _InitProcessor(_AspectProcessor):

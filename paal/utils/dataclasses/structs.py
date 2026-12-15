@@ -21,6 +21,7 @@ from .unboxed import UNBOXED_TYPES
 from .unboxed import UnboxedType
 from .unboxed import _UNBOXED_MEMBER_ALIGNS
 from .unboxed import _infer_auto_unboxed
+from .names import _STRUCT_OPTIONS_ATTR
 
 
 T = ta.TypeVar('T')
@@ -52,9 +53,6 @@ class FieldStructOptions:
 
 
 ##
-
-
-_STRUCT_OPTIONS_ATTR = '__paal_struct__'
 
 
 def class_struct_options(

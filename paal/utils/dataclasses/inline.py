@@ -32,18 +32,15 @@ from .structs import _infer_auto_unboxed
 from .structs import field_struct_options
 from .structs import get_class_struct_options
 from .structs import get_field_struct_options
+from .names import _INLINE_PLANS_ATTR
+from .names import _GENERATED_ATTR
+from .names import _COMPUTE_HASH_ATTR
+from .names import _INLINE_SLOT_ATTR_PREFIX
+from .names import _HAS_INLINE_ATTR_PREFIX
+from .names import _INLINE_CLS_ATTR_PREFIX
 
 
 ##
-
-
-_INLINE_PLANS_ATTR = '__paal_dataclass_inline_plans__'
-_GENERATED_ATTR = '__generated_by_dataclasses__'
-_COMPUTE_HASH_ATTR = '__paal_compute_hash__'
-
-_INLINE_SLOT_ATTR_PREFIX = 'dataclass_inline'
-_HAS_INLINE_ATTR_PREFIX = 'dataclass_has_inline'
-_INLINE_CLS_ATTR_PREFIX = 'dataclass_inline_cls'
 
 
 _ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
