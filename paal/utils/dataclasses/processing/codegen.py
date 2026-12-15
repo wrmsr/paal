@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001 I001
 """
 Code generation primitives (`_GenFunc`, `_GenClass`, `_FuncBuilder`) for dataclass aspect processors.
 
@@ -9,11 +8,7 @@ import dataclasses as dc
 import types
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _make_annotate_function,  # noqa
-    _set_new_attribute,  # noqa
-)
-
+from .. import internals as dci
 from ..names import _GENERATED_ATTR
 
 
@@ -288,7 +283,7 @@ class _CodeBuilder:
                     return_type = item.return_type
                     if return_type is NO_RETURN_TYPE:
                         return_type = dc.MISSING
-                    annotate_fn = _make_annotate_function(cls, item.name, item.annotation_fields, return_type)
+                    annotate_fn = dci.make_annotate_function(cls, item.name, item.annotation_fields, return_type)
                     cf_obj.__annotate__ = annotate_fn
 
         else:
@@ -298,7 +293,7 @@ class _CodeBuilder:
             setattr(cls, item.name, cf_obj)
 
         else:
-            already_exists = _set_new_attribute(cls, item.name, cf_obj)
+            already_exists = dci.set_new_attribute(cls, item.name, cf_obj)
 
             # See if it's an error to overwrite this particular attribute.
             if already_exists and (msg_extra := item.overwrite_error):

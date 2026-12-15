@@ -1,21 +1,11 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 """Shared processing context and `_AspectProcessor` base class for dataclass aspect processors."""
 import annotationlib
 import dataclasses as dc
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _DataclassParams,  # noqa
-    _FIELD,  # noqa
-    _FIELDS,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _fields_in_init_order,  # noqa
-    _get_field,  # noqa
-    _get_type_from_annotation,  # noqa
-    _is_kw_only,  # noqa
-)
-
 from ...cached import cached_nullary
+from .. import internals as dci
 from ..extras import ClassExtraOptions
 from ..extras import get_class_extra_options
 from ..names import _CACHED_HASH_ATTR
@@ -34,7 +24,7 @@ class _ProcessingContext:
     def __init__(
             self,
             cls: type,
-            params: _DataclassParams,
+            params: dci.DataclassParams,
     ) -> None:
         super().__init__()
 
@@ -46,7 +36,7 @@ class _ProcessingContext:
         return self._cls
 
     @property
-    def params(self) -> _DataclassParams:
+    def params(self) -> dci.DataclassParams:
         return self._params
 
     @cached_nullary
@@ -69,7 +59,7 @@ class _ProcessingContext:
         # which is found first.
         fields: dict[str, dc.Field] = {}
         for b in self._cls.__mro__[-1:0:-1]:
-            base_flds = getattr(b, _FIELDS, None)
+            base_flds = getattr(b, dci.FIELDS, None)
             if base_flds is not None:
                 for f in base_flds.values():
                     fields[f.name] = f
@@ -92,10 +82,10 @@ class _ProcessingContext:
         for name, ty in cls_annotations.items():
             # See if this is a marker to change the value of kw_only.
             if isinstance(ty, str):
-                a_type_annotation = _get_type_from_annotation(ty, cls)
+                a_type_annotation = dci.get_type_from_annotation(ty, cls)
             else:
                 a_type_annotation = ty
-            if _is_kw_only(a_type_annotation, dc):
+            if dci.is_kw_only(a_type_annotation, dc):
                 # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
                 if kw_only_seen:
                     raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
@@ -103,7 +93,7 @@ class _ProcessingContext:
                 kw_only = True
             else:
                 # Otherwise it's a field of some type.
-                cls_flds.append(_get_field(cls, name, ty, kw_only))
+                cls_flds.append(dci.get_field(cls, name, ty, kw_only))
 
         for f in cls_flds:
             fields[f.name] = f
@@ -137,7 +127,7 @@ class _ProcessingContext:
         return [
             f
             for f in self.fields_by_name().values()
-            if f._field_type is _FIELD  # type: ignore[attr-defined]
+            if f._field_type is dci.FIELD  # type: ignore[attr-defined]
         ]
 
     @cached_nullary
@@ -147,7 +137,7 @@ class _ProcessingContext:
         return [
             f
             for f in self.all_fields()
-            if f._field_type in (_FIELD, _FIELD_INITVAR)  # type: ignore[attr-defined]
+            if f._field_type in (dci.FIELD, dci.FIELD_INITVAR)  # type: ignore[attr-defined]
         ]
 
     class FieldsInInitOrder(ta.NamedTuple):
@@ -156,7 +146,7 @@ class _ProcessingContext:
 
     @cached_nullary
     def fields_in_init_order(self) -> FieldsInInitOrder:
-        (std_init_flds, kw_only_init_flds) = _fields_in_init_order(self.all_init_fields())
+        (std_init_flds, kw_only_init_flds) = dci.fields_in_init_order(self.all_init_fields())
         return _ProcessingContext.FieldsInInitOrder(
             std_init_flds,
             kw_only_init_flds,

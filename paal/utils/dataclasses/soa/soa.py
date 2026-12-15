@@ -1,4 +1,4 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 """
 Pure-Python Structure-of-Arrays (SoA) dataclass container (`Soa[T]`) and aspect processor (`_SoaProcessor`).
 
@@ -23,14 +23,7 @@ import reprlib
 import types
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELDS,  # noqa
-    _PARAMS,  # noqa
-    _hash_action,  # noqa
-    _hash_add,  # noqa
-    _hash_set_none,  # noqa
-)
-
+from .. import internals as dci
 from ..inline.inline import _InlineFieldPlan
 from ..inline.inline import render_ctor_expr
 from ..inline.inline import render_tuple_expr
@@ -531,7 +524,7 @@ class _SoaProcessor(_AspectProcessor):
         # __hash__ (mirrors _HashProcessor decision on cls)
         class_hash = cls.__dict__.get('__hash__', dc.MISSING)
         has_explicit_hash = not (class_hash is dc.MISSING or (class_hash is None and '__eq__' in cls.__dict__))
-        hash_action = _hash_action[
+        hash_action = dci.hash_action[
             bool(params.unsafe_hash),
             bool(params.eq),
             bool(params.frozen),
@@ -541,9 +534,9 @@ class _SoaProcessor(_AspectProcessor):
             '__final__ = True',
             "__slots__ = ('_soa', '_idx')",
         ]
-        if hash_action is _hash_set_none:
+        if hash_action is dci.hash_set_none:
             view_body.append('__hash__ = None')
-        elif hash_action is _hash_add:
+        elif hash_action is dci.hash_add:
             hash_flds = [f for f in flds if (f.compare if f.hash is None else f.hash)]
             hash_exprs: list[str] = []
             for f in hash_flds:
@@ -1301,8 +1294,8 @@ class _SoaProcessor(_AspectProcessor):
 
             # Attach dataclass introspection metadata so `view` works with `dc` utilities (`dc.fields`,
             # `dc.is_dataclass`, `dc.asdict`, `dc.astuple`, `dc.replace` -> returns an instance of `ret_cls`).
-            setattr(view_cls, _FIELDS, getattr(ret_cls, _FIELDS))
-            setattr(view_cls, _PARAMS, getattr(ret_cls, _PARAMS))
+            setattr(view_cls, dci.FIELDS, getattr(ret_cls, dci.FIELDS))
+            setattr(view_cls, dci.PARAMS, getattr(ret_cls, dci.PARAMS))
             setattr(view_cls, _FIELD_NAMES_ATTR, getattr(ret_cls, _FIELD_NAMES_ATTR))
             setattr(view_cls, _SOA_CLS_ATTR, ret_cls)
             setattr(view_cls, '__replace__', replace)

@@ -1,23 +1,9 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 import dataclasses as dc
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _DataclassParams,  # noqa
-    _FIELDS,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _HAS_DEFAULT_FACTORY,  # noqa
-    _PARAMS,  # noqa
-    _POST_INIT_NAME,  # noqa
-    _auto_docstring,  # noqa
-    _hash_action,  # noqa
-    _hash_add,  # noqa
-    _hash_exception,  # noqa
-    _hash_set_none,  # noqa
-    _set_new_attribute,  # noqa
-)
-
 from ...cached import cached_nullary
+from .. import internals as dci
 from ..names import _BUILTIN_TYPE_ERROR_LOCAL
 from ..names import _BUILTIN_TYPE_LOCAL
 from ..names import _DEFAULT_VALUE_LOCAL_PREFIX
@@ -91,7 +77,7 @@ class _InitProcessor(_AspectProcessor):
                     return None
 
         # Signify that we're not going to actually do the assignment statement for InitVars.
-        if f._field_type is _FIELD_INITVAR:  # type: ignore[attr-defined]
+        if f._field_type is dci.FIELD_INITVAR:  # type: ignore[attr-defined]
             value = None
 
         # Now, actually generate the field assignment.
@@ -195,13 +181,13 @@ class _InitProcessor(_AspectProcessor):
                     body_lines.append(self._field_assign(fi.f.name, fi_value))
 
         # Does this class have a post-init function?
-        if hasattr(self._ctx._cls, _POST_INIT_NAME):
+        if hasattr(self._ctx._cls, dci.POST_INIT_NAME):
             params_str = ', '.join(
                 f.name
                 for f in flds
-                if f._field_type is _FIELD_INITVAR  # type: ignore[attr-defined]
+                if f._field_type is dci.FIELD_INITVAR  # type: ignore[attr-defined]
             )
-            body_lines.append(f'        {self._self_name()}.{_POST_INIT_NAME}({params_str})')
+            body_lines.append(f'        {self._self_name()}.{dci.POST_INIT_NAME}({params_str})')
 
         # If no body lines, use 'pass'.
         if not body_lines:
@@ -246,7 +232,7 @@ class _InitProcessor(_AspectProcessor):
         self._check_defaults()
 
         fn_locals: dict[str, ta.Any] = {
-            _HAS_DEFAULT_VALUE_FACTORY_LOCAL: _HAS_DEFAULT_FACTORY,
+            _HAS_DEFAULT_VALUE_FACTORY_LOCAL: dci.HAS_DEFAULT_FACTORY,
             _OBJECT_SETATTR_LOCAL: object.__setattr__,
         }
 

@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001 I001
 """
 Options involving memory layout / allocation, *possibly* later intended for use outside of this codebase.
 

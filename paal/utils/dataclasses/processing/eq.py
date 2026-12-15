@@ -1,4 +1,4 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 import dataclasses as dc
 import typing as ta
 

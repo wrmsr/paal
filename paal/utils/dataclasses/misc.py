@@ -1,13 +1,8 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 import dataclasses as dc
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELDS,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _is_dataclass_instance,  # noqa
-)
-
+from . import internals as dci
 from .fields_ import _field_names
 from .names import _SOA_CLS_ATTR
 
@@ -21,7 +16,7 @@ T = ta.TypeVar('T')
 def replace(obj: T, /, **changes: ta.Any) -> T:
     """`dataclasses.replace`: a new object of the same class (or owning dataclass for SoA views), fields changed."""
 
-    if not _is_dataclass_instance(obj):
+    if not dci.is_dataclass_instance(obj):
         raise TypeError('replace() should be called on dataclass instances')
 
     cls = type(obj)
@@ -34,7 +29,7 @@ def replace(obj: T, /, **changes: ta.Any) -> T:
     for name in fns.init:
         if name not in changes:
             f = cls.__dataclass_fields__[name]  # type: ignore[attr-defined]
-            if f._field_type is _FIELD_INITVAR and f.default is dc.MISSING:
+            if f._field_type is dci.FIELD_INITVAR and f.default is dc.MISSING:
                 raise TypeError(f'InitVar {name!r} must be specified with replace()')
             changes[name] = getattr(obj, name)
     return target_cls(**changes)
@@ -63,7 +58,7 @@ def shallow_asdict(o: ta.Any) -> dict[str, ta.Any]:
 def is_immediate_dataclass(cls: type) -> bool:
     if not isinstance(cls, type):
         raise TypeError(cls)
-    return _FIELDS in cls.__dict__
+    return dci.FIELDS in cls.__dict__
 
 
 ##

@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001 I001
 import builtins
 import dataclasses as dc
 import sys

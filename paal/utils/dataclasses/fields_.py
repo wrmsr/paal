@@ -1,13 +1,8 @@
-# ruff: noqa: SLF001 I001
 import dataclasses as dc
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELDS,  # noqa
-    _FIELD_CLASSVAR,  # noqa
-)
-
 from .. import check
+from . import internals as dci
 from .names import _FIELD_NAMES_ATTR
 
 
@@ -19,7 +14,7 @@ T = ta.TypeVar('T')
 
 def fields_by_name(class_or_instance: ta.Any) -> ta.Mapping[str, dc.Field]:
     try:
-        return getattr(class_or_instance, _FIELDS)
+        return getattr(class_or_instance, dci.FIELDS)
     except AttributeError:
         raise TypeError('must be called with a dataclass type or instance') from None
 
@@ -42,7 +37,7 @@ def _build_field_names(cls: type) -> _FieldNames:
 
     for f in cls.__dataclass_fields__.values():  # type: ignore[attr-defined]
         kind = f._field_type  # noqa: SLF001
-        if kind is _FIELD_CLASSVAR:
+        if kind is dci.FIELD_CLASSVAR:
             continue
         (init if f.init else no_init).append(f.name)
         all_names.append(f.name)

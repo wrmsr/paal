@@ -1,21 +1,6 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 import dataclasses as dc
 import typing as ta
-
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _DataclassParams,  # noqa
-    _FIELDS,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _HAS_DEFAULT_FACTORY,  # noqa
-    _PARAMS,  # noqa
-    _POST_INIT_NAME,  # noqa
-    _auto_docstring,  # noqa
-    _hash_action,  # noqa
-    _hash_add,  # noqa
-    _hash_exception,  # noqa
-    _hash_set_none,  # noqa
-    _set_new_attribute,  # noqa
-)
 
 from ...cached import cached_nullary
 from ..inline.inline import render_tuple_expr

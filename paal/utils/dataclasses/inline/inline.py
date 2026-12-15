@@ -1,4 +1,4 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 """
 Pure-Python inline value-field planning for `field_extra_options(inline=True)`.
 
@@ -12,19 +12,9 @@ import dataclasses as dc
 import sys
 import typing as ta
 
-from .. import internals as dci
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _DataclassParams,  # noqa
-    _FIELD,  # noqa
-    _FIELDS,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _PARAMS,  # noqa
-    _POST_INIT_NAME,  # noqa
-    _fields_in_init_order,  # noqa
-)
-
 from ...reflect import get_optional_alias_arg
 from ...reflect import is_optional_alias
+from .. import internals as dci
 from ..extras import get_field_extra_options
 from ..fields_ import make_field
 from ..names import _BUILTIN_TYPE_ERROR_LOCAL
@@ -155,7 +145,7 @@ def _is_generated_fn(fn: ta.Any) -> bool:
 
 
 def _is_generated_init(cls: type) -> bool:
-    params = getattr(cls, _PARAMS, None)
+    params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.init:
         return False
     init = cls.__dict__.get('__init__')
@@ -165,7 +155,7 @@ def _is_generated_init(cls: type) -> bool:
 
 
 def _has_default_eq(cls: type) -> bool:
-    params = getattr(cls, _PARAMS, None)
+    params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.eq:
         return False
     eq_fn = cls.__dict__.get('__eq__')
@@ -175,14 +165,14 @@ def _has_default_eq(cls: type) -> bool:
 
 
 def _has_default_order(cls: type) -> bool:
-    params = getattr(cls, _PARAMS, None)
+    params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.order or not params.eq:
         return False
     return all(_is_generated_fn(cls.__dict__.get(m)) for m in ('__lt__', '__le__', '__gt__', '__ge__'))
 
 
 def _has_default_hash(cls: type) -> bool:
-    params = getattr(cls, _PARAMS, None)
+    params = getattr(cls, dci.PARAMS, None)
     if params is None or not params.eq or not params.frozen:
         return False
     compute = cls.__dict__.get(_COMPUTE_HASH_ATTR)
@@ -226,7 +216,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
             f'{owner_cls.__name__}.{field_name}: inline target must be a concrete dataclass type, got {target!r}',
         )
 
-    params = getattr(target, _PARAMS, None)
+    params = getattr(target, dci.PARAMS, None)
     if params is None:
         raise TypeError(f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} has no dataclass params')
     if not params.frozen:
@@ -238,7 +228,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must have slots=True and no __dict__',
         )
 
-    if hasattr(target, _POST_INIT_NAME):
+    if hasattr(target, dci.POST_INIT_NAME):
         raise TypeError(
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must not define __post_init__',
         )
@@ -247,13 +237,13 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must use default generated __init__',
         )
 
-    target_fields = getattr(target, _FIELDS)
+    target_fields = getattr(target, dci.FIELDS)
     for tf in target_fields.values():
-        if tf._field_type is _FIELD_INITVAR:
+        if tf._field_type is dci.FIELD_INITVAR:
             raise TypeError(
                 f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must not have InitVar {tf.name!r}',
             )
-        if tf._field_type is _FIELD and not tf.init:
+        if tf._field_type is dci.FIELD and not tf.init:
             raise TypeError(
                 f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} '
                 f'field {tf.name!r} must have init=True',
@@ -306,9 +296,13 @@ def _build_inline_plan(
                 zero_expr='False',
             ))
 
-        t_fields_map: ta.Mapping[str, dc.Field] = getattr(tcls, _FIELDS)
-        t_inst_fields = [tf for tf in t_fields_map.values() if tf._field_type is _FIELD]  # type: ignore[attr-defined]
-        std_flds, kw_flds = _fields_in_init_order(t_inst_fields)
+        t_fields_map: ta.Mapping[str, dc.Field] = getattr(tcls, dci.FIELDS)
+        t_inst_fields = [
+            tf
+            for tf in t_fields_map.values()
+            if tf._field_type is dci.FIELD  # type: ignore[attr-defined]
+        ]
+        std_flds, kw_flds = dci.fields_in_init_order(t_inst_fields)
         kw_names = {tf.name for tf in kw_flds}
         ordered_init = [*std_flds, *kw_flds]
 

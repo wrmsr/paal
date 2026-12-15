@@ -1,17 +1,10 @@
-# ruff: noqa: SLF001 I001
+# ruff: noqa: SLF001
 import abc
 import sys
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _DataclassParams,  # noqa
-    _FIELDS,  # noqa
-    _PARAMS,  # noqa
-    _auto_docstring,  # noqa
-    _set_new_attribute,  # noqa
-)
-
 from ...cached import cached_nullary
+from .. import internals as dci
 from ..fields_ import _build_field_names
 from ..inline.inline import _InlineProcessor
 from ..misc import replace
@@ -83,18 +76,18 @@ class _ClassProcessor:
         # or any of them are frozen.
         any_frozen_base = False
         # By default `all_frozen_bases` is `None` to represent a case, where some dataclasses does not have any bases
-        # with `_FIELDS`
+        # with `dci.FIELDS`
         all_frozen_bases: bool | None = None
         has_dataclass_bases = False
 
         for b in self._ctx.cls.__mro__[-1:0:-1]:
             # Only process classes that have been processed by our decorator. That is, they have a _FIELDS attribute.
-            base_flds = getattr(b, _FIELDS, None)
+            base_flds = getattr(b, dci.FIELDS, None)
             if base_flds is not None:
                 has_dataclass_bases = True
                 if all_frozen_bases is None:
                     all_frozen_bases = True
-                current_frozen = getattr(b, _PARAMS).frozen
+                current_frozen = getattr(b, dci.PARAMS).frozen
                 all_frozen_bases = all_frozen_bases and current_frozen
                 any_frozen_base = any_frozen_base or current_frozen
 
@@ -168,11 +161,11 @@ class _ClassProcessor:
 
         self._check_frozen()
 
-        setattr(cls, _PARAMS, params)
+        setattr(cls, dci.PARAMS, params)
 
         # Remember all of the fields on our class (including bases). This also marks this class as being a dataclass.
         fields_by_name = self._ctx.fields_by_name()
-        setattr(cls, _FIELDS, fields_by_name)
+        setattr(cls, dci.FIELDS, fields_by_name)
 
         inline_plans = self._ctx.inline_plans()
         if inline_plans:
@@ -235,16 +228,16 @@ class _ClassProcessor:
         ##
         # Postprocessing
 
-        _set_new_attribute(cls, '__replace__', replace)
+        dci.set_new_attribute(cls, '__replace__', replace)
 
         if not getattr(cls, '__doc__'):
             # Create a class doc-string lazily via descriptor protocol.
-            cls.__doc__ = _auto_docstring
+            cls.__doc__ = dci.auto_docstring
 
         if params.match_args:
             # I could probably compute this once.
             match_args = tuple(f.name for f in ctx.fields_in_init_order().std_init_fields)
-            _set_new_attribute(cls, '__match_args__', match_args)
+            dci.set_new_attribute(cls, '__match_args__', match_args)
 
         setattr(cls, _FIELD_NAMES_ATTR, _build_field_names(cls))
 
@@ -297,7 +290,7 @@ def dataclass(
     def wrap(cls):
         return _ClassProcessor(_ProcessingContext(
             cls,
-            _DataclassParams(
+            dci.DataclassParams(
                 init,
                 repr,
                 eq,

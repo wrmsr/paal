@@ -1,4 +1,3 @@
-# ruff: noqa: SLF001 I001
 import annotationlib
 import dataclasses as dc
 import inspect
@@ -6,15 +5,7 @@ import itertools
 import types
 import typing as ta
 
-from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELDS,  # noqa
-    _create_slots,  # noqa
-    _dataclass_getstate,  # noqa
-    _dataclass_setstate,  # noqa
-    _get_slots,  # noqa
-    _update_func_cell_for__class__,  # noqa
-)
-
+from .. import internals as dci
 from ..names import _GENERATED_ATTR
 
 
@@ -22,7 +13,7 @@ from ..names import _GENERATED_ATTR
 
 
 def _get_inherited_slots(cls: type) -> set[str]:
-    return set(itertools.chain.from_iterable(map(_get_slots, cls.__mro__[1:-1])))
+    return set(itertools.chain.from_iterable(map(dci.get_slots, cls.__mro__[1:-1])))
 
 
 class _PreAddSlots(ta.NamedTuple):
@@ -78,7 +69,7 @@ def _add_slots(
     fields_dict = {f.name: f for f in slot_fields}
     field_names = tuple(fields_dict)
 
-    cls_dict['__slots__'] = _create_slots(
+    cls_dict['__slots__'] = dci.create_slots(
         fields_dict,
         inherited_slots,
         field_names,
@@ -112,9 +103,9 @@ def _post_add_slots(
 
     if is_frozen:
         if '__getstate__' not in cls_dict:
-            setattr(newcls, '__getstate__', _dataclass_getstate)
+            setattr(newcls, '__getstate__', dci.dataclass_getstate)
         if '__setstate__' not in cls_dict:
-            setattr(newcls, '__setstate__', _dataclass_setstate)
+            setattr(newcls, '__setstate__', dci.dataclass_setstate)
 
     # Fix up any closures which reference __class__.  This is used to fix zero argument super so that it points to the
     # correct class (the newly created one, which we're returning) and not the original class.  We can break out of this
@@ -128,13 +119,13 @@ def _post_add_slots(
             member = inspect.unwrap(member)
 
         if isinstance(member, types.FunctionType):
-            if _update_func_cell_for__class__(member, cls, newcls):
+            if dci.update_func_cell_for__class__(member, cls, newcls):
                 break
         elif isinstance(member, property):
             if (
-                    _update_func_cell_for__class__(member.fget, cls, newcls) or
-                    _update_func_cell_for__class__(member.fset, cls, newcls) or
-                    _update_func_cell_for__class__(member.fdel, cls, newcls)
+                    dci.update_func_cell_for__class__(member.fget, cls, newcls) or
+                    dci.update_func_cell_for__class__(member.fset, cls, newcls) or
+                    dci.update_func_cell_for__class__(member.fdel, cls, newcls)
             ):
                 break
 
@@ -144,7 +135,7 @@ def _post_add_slots(
     )
 
     # Fix references in dataclass Fields
-    for f in getattr(newcls, _FIELDS).values():
+    for f in getattr(newcls, dci.FIELDS).values():
         try:
             ann = newcls_ann[f.name]
         except KeyError:
@@ -156,4 +147,4 @@ def _post_add_slots(
     init = getattr(newcls, '__init__', None)
     if (init_annotate := getattr(init, '__annotate__', None)) is not None:
         if getattr(init_annotate, _GENERATED_ATTR, False):
-            _update_func_cell_for__class__(init_annotate, cls, newcls)
+            dci.update_func_cell_for__class__(init_annotate, cls, newcls)
