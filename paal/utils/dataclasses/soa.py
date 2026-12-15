@@ -653,17 +653,21 @@ class _SoaProcessor(_AspectProcessor):
                 storage_locals[ename] = array.array(c.typecode)
 
         if not cols:
-            slots_lit = "('_len',)"
+            slots_lines = ["__slots__ = ('_len',)"]
             len_expr = 'self._len'
             bool_expr = 'self._len != 0'
         else:
-            slots_lit = '(' + ', '.join(repr(c.col_attr) for c in cols) + ',)'
+            slots_lines = [
+                '__slots__ = (',
+                *[f'    {c.col_attr!r},' for c in cols],
+                ')',
+            ]
             len_expr = f'len(self.{cols[0].col_attr})'
             bool_expr = f'bool(self.{cols[0].col_attr})'
 
         storage_body = [
             '__final__ = True',
-            f'__slots__ = {slots_lit}',
+            *slots_lines,
         ]
         funcs: list[_GenFunc] = []
 

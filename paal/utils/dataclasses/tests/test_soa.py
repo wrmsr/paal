@@ -43,7 +43,17 @@ class _SoaRow:
     tag: _SoaTag | None = dc.field(default=None) | dc.field_extra_options(inline=True)
 
     def copy(self) -> _SoaRow:
-        return _SoaRow(self.a, self.b, self.big, self.flag, self.score, self.name, self.payload, self.sym, self.tag)
+        return _SoaRow(
+            self.a,
+            self.b,
+            self.big,
+            self.flag,
+            self.score,
+            self.name,
+            self.payload,
+            self.sym,
+            self.tag,
+        )
 
     def set_ab(self, a: int, b: int) -> None:
         self.a = a
