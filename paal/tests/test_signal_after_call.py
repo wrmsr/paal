@@ -19,11 +19,11 @@ from ..testing import wait_jit_idle
 
 
 _SRC = """
-import ctypes
+import ctypes as ct
 import signal
 
 
-RAISE = getattr(ctypes.CDLL(None), 'raise')  # libc's: the signal is pending when the call returns, and not handled
+RAISE = getattr(ct.CDLL(None), 'raise')  # libc's: the signal is pending when the call returns, and not handled
 
 
 class Hit(Exception):

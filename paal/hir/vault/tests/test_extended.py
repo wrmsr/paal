@@ -728,7 +728,7 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
     """)
 
     runner = textwrap.dedent("""
-        import ctypes, json, sys, time
+        import ctypes as ct, json, sys, time
         import paal, paal.runtime
         from paal import _rt
         from paal.hir.vault import CacheConfig, code_key_hex, register_engine, preload_modules
@@ -769,8 +769,8 @@ def test_inline_keys_preseed_st_head_and_worker_lease() -> None:
                 del_calls_before = ik_mod.DEL_CALLS
                 preload = preload_modules(eng, ('ik_mod',), workers=4, warm_dataclasses=True)
                 ll = _rt.get_ll_layout()
-                ih = ctypes.c_uint64.from_address(ll['interp_threads_head_addr']).value
-                sh = ctypes.c_uint64.from_address(ll['st_head_addr']).value
+                ih = ct.c_uint64.from_address(ll['interp_threads_head_addr']).value
+                sh = ct.c_uint64.from_address(ll['st_head_addr']).value
                 md_sub = paal.get_compiled_metadata(ik_mod.drive_sub.__code__) or {}
                 md_tr = paal.get_compiled_metadata(ik_mod.drive_trailing.__code__) or {}
                 md_del = paal.get_compiled_metadata(ik_mod.drive_del.__code__) or {}

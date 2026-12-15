@@ -180,7 +180,7 @@ def test_non_tsan_assemble_is_noop() -> None:
 
 
 _PROOF_OF_LIFE_SRC = """
-import ctypes
+import ctypes as ct
 import sys
 import threading
 
@@ -218,9 +218,9 @@ if mode == 'racy':
     b.block('done')
     b.ret(0)
     mem = _compile(b.fn)
-    fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_int64)(mem.addr)
-    cell = ctypes.c_uint64(0)
-    addr = ctypes.addressof(cell)
+    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_int64)(mem.addr)
+    cell = ct.c_uint64(0)
+    addr = ct.addressof(cell)
     barrier = threading.Barrier(2)
     def run():
         barrier.wait()
@@ -254,11 +254,11 @@ elif mode == 'spinlock':
     b.block('done')
     b.ret(0)
     mem = _compile(b.fn)
-    fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64)(mem.addr)
-    lk = ctypes.c_uint8(0)
-    cell = ctypes.c_uint64(0)
-    lk_addr = ctypes.addressof(lk)
-    cell_addr = ctypes.addressof(cell)
+    fn = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_void_p, ct.c_int64)(mem.addr)
+    lk = ct.c_uint8(0)
+    cell = ct.c_uint64(0)
+    lk_addr = ct.addressof(lk)
+    cell_addr = ct.addressof(cell)
     barrier = threading.Barrier(2)
     def run():
         barrier.wait()
@@ -286,13 +286,13 @@ elif mode == 'handoff':
     bc.block('read')
     bc.ret(bc.load(bc.param('data')))
     mp, mc = _compile(bp.fn), _compile(bc.fn)
-    fpub = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p)(mp.addr)
-    fsub = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p)(mc.addr)
-    data = ctypes.c_uint64(0)
-    flag = ctypes.c_uint64(0)
+    fpub = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_void_p)(mp.addr)
+    fsub = ct.CFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_void_p)(mc.addr)
+    data = ct.c_uint64(0)
+    flag = ct.c_uint64(0)
     got = []
-    t1 = threading.Thread(target=lambda: fpub(ctypes.addressof(data), ctypes.addressof(flag)))
-    t2 = threading.Thread(target=lambda: got.append(fsub(ctypes.addressof(data), ctypes.addressof(flag))))
+    t1 = threading.Thread(target=lambda: fpub(ct.addressof(data), ct.addressof(flag)))
+    t2 = threading.Thread(target=lambda: got.append(fsub(ct.addressof(data), ct.addressof(flag))))
     t1.start()
     t2.start()
     t1.join()
