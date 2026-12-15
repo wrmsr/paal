@@ -22,6 +22,9 @@ from .structs import RelocationInfo
 from .structs import Section64
 
 
+##
+
+
 _ARCH: ta.Mapping[int, Arch] = {
     consts.CPU_TYPE_X86_64: Arch.AMD64,
     consts.CPU_TYPE_ARM64: Arch.ARM64,
@@ -128,7 +131,11 @@ class MachoReader:
 
         read_sections = [
             ReadMachoSection(
-                s.sectname, s.segname, s.addr, s.size, s.flags,
+                s.sectname,
+                s.segname,
+                s.addr,
+                s.size,
+                s.flags,
                 b'' if (s.flags & 0xff) == consts.S_ZEROFILL else data[s.offset:s.offset + s.size],
             )
             for s in sections
@@ -152,8 +159,12 @@ class MachoReader:
             defined = (nl.n_type & consts.N_TYPE) == consts.N_SECT
             binding = SymbolBinding.GLOBAL if nl.n_type & consts.N_EXT else SymbolBinding.LOCAL
             out.append(ReadMachoSymbol(
-                name=name, binding=binding,
-                kind=SymbolKind.NONE, section_index=nl.n_sect, value=nl.n_value, defined=defined,
+                name=name,
+                binding=binding,
+                kind=SymbolKind.NONE,
+                section_index=nl.n_sect,
+                value=nl.n_value,
+                defined=defined,
             ))
         return out, names
 
@@ -172,8 +183,13 @@ class MachoReader:
                 ri = RelocationInfo.unpack_from(data, s.reloff + i * RELOC_SIZE)
                 symbol = sym_names[ri.r_symbolnum] if ri.r_extern else None
                 relocs.append(ReadMachoRelocation(
-                    address=ri.r_address, symbol=symbol, macho_type=ri.r_type, pcrel=ri.r_pcrel,
-                    length=ri.r_length, extern=ri.r_extern, value=ri.r_symbolnum,
+                    address=ri.r_address,
+                    symbol=symbol,
+                    macho_type=ri.r_type,
+                    pcrel=ri.r_pcrel,
+                    length=ri.r_length,
+                    extern=ri.r_extern,
+                    value=ri.r_symbolnum,
                 ))
             out[s.sectname] = relocs
         return out

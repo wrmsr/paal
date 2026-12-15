@@ -101,7 +101,15 @@ class MachoWriter:
 
         patched_data = self._build_relocations(module, module_sections, secs, sym_index)
 
-        return self._assemble(secs, vmsize, filesize, patched_data, nlists, dysym, strtab)
+        return self._assemble(
+            secs,
+            vmsize,
+            filesize,
+            patched_data,
+            nlists,
+            dysym,
+            strtab,
+        )
 
     def _lay_out_sections(
             self,
@@ -171,7 +179,14 @@ class MachoWriter:
             sym_index[n] = len(nlists)
             nlists.append(Nlist64(add_str(n), consts.N_UNDF | consts.N_EXT, 0, 0, 0))
 
-        dysym = DysymtabCommand(0, iextdef, iextdef, iundef - iextdef, iundef, len(nlists) - iundef)
+        dysym = DysymtabCommand(
+            0,
+            iextdef,
+            iextdef,
+            iundef - iextdef,
+            iundef,
+            len(nlists) - iundef,
+        )
         return nlists, sym_index, dysym, bytes(strtab)
 
     def _build_relocations(
@@ -207,16 +222,34 @@ class MachoWriter:
                     field_addr = section_addr[sec.kind] + r.offset
                     in_place = target_addr - field_addr + r.addend
                     data[r.offset:r.offset + 4] = (in_place & 0xffffffff).to_bytes(4, 'little')
-                    relocs.append(RelocationInfo(r.offset, section_index[target_kind], spec.pcrel, spec.length,
-                                                 0, spec.macho_type))
+                    relocs.append(RelocationInfo(
+                        r.offset,
+                        section_index[target_kind],
+                        spec.pcrel,
+                        spec.length,
+                        0,
+                        spec.macho_type,
+                    ))
                     continue
 
                 if self._target.addend_in_place:
                     self._patch_inplace(data, r.offset, r.kind, r.addend, spec)
                 elif r.addend != 0:
-                    relocs.append(RelocationInfo(r.offset, r.addend & 0xffffff, 0, spec.length,
-                                                 0, consts.ARM64_RELOC_ADDEND))
-                relocs.append(RelocationInfo(r.offset, sym_index[name], spec.pcrel, spec.length, 1, spec.macho_type))
+                    relocs.append(RelocationInfo(
+                        r.offset,
+                        r.addend & 0xffffff,
+                        0,
+                        spec.length,
+                        0, consts.ARM64_RELOC_ADDEND,
+                    ))
+                relocs.append(RelocationInfo(
+                    r.offset,
+                    sym_index[name],
+                    spec.pcrel,
+                    spec.length,
+                    1,
+                    spec.macho_type,
+                ))
             sec.relocs = relocs
             patched[sec.kind] = bytes(data)
         return patched
@@ -224,8 +257,11 @@ class MachoWriter:
     def _local_atom_targets(self, module: Module) -> dict[str, tuple[SectionKind, int]]:
         out: dict[str, tuple[SectionKind, int]] = {}
         for name, sym in module.symbols.items():
-            if (name.startswith('L') and sym.binding is SymbolBinding.LOCAL
-                    and isinstance(sym.defn, SectionSymbolDef)):
+            if (
+                    name.startswith('L') and
+                    sym.binding is SymbolBinding.LOCAL and
+                    isinstance(sym.defn, SectionSymbolDef)
+            ):
                 out[name] = (sym.defn.section.kind, sym.defn.offset)
         return out
 
@@ -269,19 +305,37 @@ class MachoWriter:
         str_off = sym_off + len(nlists) * NLIST_SIZE
 
         # load commands
-        seg = SegmentCommand64(nsects=nsects, vmaddr=0, vmsize=vmsize, fileoff=data_start, filesize=filesize)
+        seg = SegmentCommand64(
+            nsects=nsects,
+            vmaddr=0,
+            vmsize=vmsize,
+            fileoff=data_start,
+            filesize=filesize,
+        )
         section_cmds = [
             Section64(
-                *_SECT_SEG_NAMES[s.kind], s.addr, s.size,
-                0 if s.kind.is_zerofill else data_start + s.addr, s.align_log2,
-                s.reloff, len(s.relocs), _section_flags(s.kind),
+                *_SECT_SEG_NAMES[s.kind],
+                s.addr,
+                s.size,
+                0 if s.kind.is_zerofill else data_start + s.addr,
+                s.align_log2,
+                s.reloff,
+                len(s.relocs),
+                _section_flags(s.kind),
             )
             for s in secs
         ]
         build = BuildVersionCommand(consts.PLATFORM_MACOS, self._minos)
         symtab = SymtabCommand(sym_off, len(nlists), str_off, len(strtab))
 
-        header = MachHeader(self._target.cputype, self._target.cpusubtype, consts.MH_OBJECT, 4, sizeofcmds, 0)
+        header = MachHeader(
+            self._target.cputype,
+            self._target.cpusubtype,
+            consts.MH_OBJECT,
+            4,
+            sizeofcmds,
+            0,
+        )
 
         out = bytearray()
         out += header.pack()

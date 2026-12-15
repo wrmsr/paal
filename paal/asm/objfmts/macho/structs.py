@@ -42,15 +42,37 @@ class MachHeader:
     flags: int
 
     def pack(self) -> bytes:
-        return _HEADER.pack(consts.MH_MAGIC_64, self.cputype, self.cpusubtype, self.filetype,
-                            self.ncmds, self.sizeofcmds, self.flags, 0)
+        return _HEADER.pack(
+            consts.MH_MAGIC_64,
+            self.cputype,
+            self.cpusubtype,
+            self.filetype,
+            self.ncmds,
+            self.sizeofcmds,
+            self.flags,
+            0,
+        )
 
     @classmethod
     def unpack(cls, data: bytes) -> MachHeader:
-        magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags, _res = _HEADER.unpack_from(data, 0)
+        (
+            magic,
+            cputype,
+            cpusubtype,
+            filetype,
+            ncmds,
+            sizeofcmds, flags, _res,
+        ) = _HEADER.unpack_from(data, 0)
         if magic != consts.MH_MAGIC_64:
             raise ValueError('not a 64-bit Mach-O')
-        return cls(cputype, cpusubtype, filetype, ncmds, sizeofcmds, flags)
+        return cls(
+            cputype,
+            cpusubtype,
+            filetype,
+            ncmds,
+            sizeofcmds,
+            flags,
+        )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -67,14 +89,48 @@ class Section64:
     flags: int
 
     def pack(self) -> bytes:
-        return _SECTION.pack(_fixed16(self.sectname), _fixed16(self.segname), self.addr, self.size,
-                             self.offset, self.align, self.reloff, self.nreloc, self.flags, 0, 0, 0)
+        return _SECTION.pack(
+            _fixed16(self.sectname),
+            _fixed16(self.segname),
+            self.addr,
+            self.size,
+            self.offset,
+            self.align,
+            self.reloff,
+            self.nreloc,
+            self.flags,
+            0,
+            0,
+            0,
+        )
 
     @classmethod
     def unpack_from(cls, data: bytes, off: int) -> Section64:
-        (sectname, segname, addr, size, offset, align, reloff, nreloc, flags,
-         _r1, _r2, _r3) = _SECTION.unpack_from(data, off)
-        return cls(_cstr(sectname), _cstr(segname), addr, size, offset, align, reloff, nreloc, flags)
+        (
+            sectname,
+            segname,
+            addr,
+            size,
+            offset,
+            align,
+            reloff,
+            nreloc,
+            flags,
+            _r1,
+            _r2,
+            _r3,
+        ) = _SECTION.unpack_from(data, off)
+        return cls(
+            _cstr(sectname),
+            _cstr(segname),
+            addr,
+            size,
+            offset,
+            align,
+            reloff,
+            nreloc,
+            flags,
+        )
 
 
 def _cstr(b: bytes) -> str:
@@ -98,8 +154,19 @@ class SegmentCommand64:
         return SEGMENT_SIZE + self.nsects * SECTION_SIZE
 
     def pack(self) -> bytes:
-        return _SEGMENT.pack(consts.LC_SEGMENT_64, self.cmdsize, _fixed16(''), self.vmaddr, self.vmsize,
-                             self.fileoff, self.filesize, self.maxprot, self.initprot, self.nsects, self.flags)
+        return _SEGMENT.pack(
+            consts.LC_SEGMENT_64,
+            self.cmdsize,
+            _fixed16(''),
+            self.vmaddr,
+            self.vmsize,
+            self.fileoff,
+            self.filesize,
+            self.maxprot,
+            self.initprot,
+            self.nsects,
+            self.flags,
+        )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -110,8 +177,14 @@ class BuildVersionCommand:
     sdk: int = 0
 
     def pack(self) -> bytes:
-        return _BUILD_VERSION.pack(consts.LC_BUILD_VERSION, _BUILD_VERSION.size, self.platform, self.minos,
-                                   self.sdk, 0)
+        return _BUILD_VERSION.pack(
+            consts.LC_BUILD_VERSION,
+            _BUILD_VERSION.size,
+            self.platform,
+            self.minos,
+            self.sdk,
+            0,
+        )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -123,7 +196,14 @@ class SymtabCommand:
     strsize: int
 
     def pack(self) -> bytes:
-        return _SYMTAB.pack(consts.LC_SYMTAB, _SYMTAB.size, self.symoff, self.nsyms, self.stroff, self.strsize)
+        return _SYMTAB.pack(
+            consts.LC_SYMTAB,
+            _SYMTAB.size,
+            self.symoff,
+            self.nsyms,
+            self.stroff,
+            self.strsize,
+        )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -139,9 +219,26 @@ class DysymtabCommand:
     def pack(self) -> bytes:
         # 6 index fields followed by 12 zeroed toc/modtab/extref/indirect/reloc fields
         return _DYSYMTAB.pack(
-            consts.LC_DYSYMTAB, _DYSYMTAB.size,
-            self.ilocalsym, self.nlocalsym, self.iextdefsym, self.nextdefsym, self.iundefsym, self.nundefsym,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            consts.LC_DYSYMTAB,
+            _DYSYMTAB.size,
+            self.ilocalsym,
+            self.nlocalsym,
+            self.iextdefsym,
+            self.nextdefsym,
+            self.iundefsym,
+            self.nundefsym,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         )
 
 
@@ -155,7 +252,13 @@ class Nlist64:
     n_value: int
 
     def pack(self) -> bytes:
-        return _NLIST.pack(self.n_strx, self.n_type, self.n_sect, self.n_desc, self.n_value)
+        return _NLIST.pack(
+            self.n_strx,
+            self.n_type,
+            self.n_sect,
+            self.n_desc,
+            self.n_value,
+        )
 
     @classmethod
     def unpack_from(cls, data: bytes, off: int) -> Nlist64:
@@ -173,11 +276,23 @@ class RelocationInfo:
     r_type: int
 
     def pack(self) -> bytes:
-        word = ((self.r_symbolnum & 0xffffff) | (self.r_pcrel << 24) | (self.r_length << 25)
-                | (self.r_extern << 27) | (self.r_type << 28))
+        word = (
+            (self.r_symbolnum & 0xffffff) |
+            (self.r_pcrel << 24) |
+            (self.r_length << 25) |
+            (self.r_extern << 27) |
+            (self.r_type << 28)
+        )
         return _RELOC.pack(self.r_address, word)
 
     @classmethod
     def unpack_from(cls, data: bytes, off: int) -> RelocationInfo:
         r_address, word = _RELOC.unpack_from(data, off)
-        return cls(r_address, word & 0xffffff, (word >> 24) & 1, (word >> 25) & 3, (word >> 27) & 1, (word >> 28) & 0xf)
+        return cls(
+            r_address,
+            word & 0xffffff,
+            (word >> 24) & 1,
+            (word >> 25) & 3,
+            (word >> 27) & 1,
+            (word >> 28) & 0xf,
+        )

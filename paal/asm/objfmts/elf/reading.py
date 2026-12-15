@@ -21,6 +21,9 @@ from .structs import Elf64Symbol
 from .structs import read_string
 
 
+##
+
+
 _MACHINE_ARCH: ta.Mapping[int, Arch] = {
     consts.EM_X86_64: Arch.AMD64,
     consts.EM_AARCH64: Arch.ARM64,

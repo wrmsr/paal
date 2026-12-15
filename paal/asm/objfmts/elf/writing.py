@@ -109,18 +109,36 @@ class ElfWriter:
         for k in present:
             sec = sections[k]
             blobs.append(_Blob(
-                _SECTION_NAMES[k], consts.SHT_NOBITS if k.is_zerofill else consts.SHT_PROGBITS, _SECTION_FLAGS[k],
-                b'' if k.is_zerofill else sec.data, max(1, sec.alignment),
+                _SECTION_NAMES[k],
+                consts.SHT_NOBITS if k.is_zerofill else consts.SHT_PROGBITS,
+                _SECTION_FLAGS[k],
+                b'' if k.is_zerofill else sec.data,
+                max(1, sec.alignment),
                 size_override=sec.size if k.is_zerofill else None,
             ))
-        blobs.append(_Blob('.symtab', consts.SHT_SYMTAB, 0, b''.join(s.pack() for s in syms), 8,
-                           entsize=24, link=strtab_index, info=self._first_global(syms)))
+        blobs.append(_Blob(
+            '.symtab',
+            consts.SHT_SYMTAB,
+            0,
+            b''.join(s.pack() for s in syms),
+            8,
+            entsize=24,
+            link=strtab_index,
+            info=self._first_global(syms),
+        ))
         blobs.append(_Blob('.strtab', consts.SHT_STRTAB, 0, strtab.bytes(), 1))
         for k in reloc_present:
             relas = self._build_relas(sections[k], sym_index)
-            blobs.append(_Blob(f'.rela{_SECTION_NAMES[k]}', consts.SHT_RELA, consts.SHF_INFO_LINK,
-                               b''.join(r.pack() for r in relas), 8, entsize=24,
-                               link=symtab_index, info=alloc_index[k]))
+            blobs.append(_Blob(
+                f'.rela{_SECTION_NAMES[k]}',
+                consts.SHT_RELA,
+                consts.SHF_INFO_LINK,
+                b''.join(r.pack() for r in relas),
+                8,
+                entsize=24,
+                link=symtab_index,
+                info=alloc_index[k],
+            ))
         blobs.append(_Blob('.note.GNU-stack', consts.SHT_PROGBITS, 0, b'', 1))
 
         return self._assemble(blobs, shstrtab_index)
@@ -175,11 +193,23 @@ class ElfWriter:
         stype = _SYMBOL_TYPES[s.kind]
         name = strtab.add(s.name)
         if isinstance(s.defn, SectionSymbolDef):
-            return Elf64Symbol(name, consts.st_info(binding, stype), 0, alloc_index[s.defn.section.kind],
-                               s.defn.offset, s.size)
+            return Elf64Symbol(
+                name,
+                consts.st_info(binding, stype),
+                0,
+                alloc_index[s.defn.section.kind],
+                s.defn.offset,
+                s.size,
+            )
         if isinstance(s.defn, CommonSymbolDef):
-            return Elf64Symbol(name, consts.st_info(consts.STB_GLOBAL, consts.STT_OBJECT), 0, consts.SHN_COMMON,
-                               s.defn.alignment, s.defn.size)
+            return Elf64Symbol(
+                name,
+                consts.st_info(consts.STB_GLOBAL, consts.STT_OBJECT),
+                0,
+                consts.SHN_COMMON,
+                s.defn.alignment,
+                s.defn.size,
+            )
         raise TypeError(s.defn)
 
     def _first_global(self, syms: ta.Sequence[Elf64Symbol]) -> int:
@@ -236,16 +266,29 @@ class ElfWriter:
         for b, noff, blob_off in zip(blobs, name_offs[1:-1], blob_offsets):
             size = b.size_override if b.size_override is not None else len(b.data)
             shdrs.append(Elf64SectionHeader(
-                sh_name=noff, sh_type=b.sh_type, sh_flags=b.flags, sh_offset=blob_off, sh_size=size,
-                sh_link=b.link, sh_info=b.info, sh_addralign=b.addralign, sh_entsize=b.entsize,
+                sh_name=noff,
+                sh_type=b.sh_type,
+                sh_flags=b.flags,
+                sh_offset=blob_off,
+                sh_size=size,
+                sh_link=b.link,
+                sh_info=b.info,
+                sh_addralign=b.addralign,
+                sh_entsize=b.entsize,
             ))
         shdrs.append(Elf64SectionHeader(
-            sh_name=name_offs[-1], sh_type=consts.SHT_STRTAB, sh_offset=shstr_offset, sh_size=len(shstr_bytes),
+            sh_name=name_offs[-1],
+            sh_type=consts.SHT_STRTAB,
+            sh_offset=shstr_offset,
+            sh_size=len(shstr_bytes),
             sh_addralign=1,
         ))
 
         header = Elf64Header(
-            e_type=consts.ET_REL, e_machine=self._target.machine, e_shoff=shoff, e_shnum=len(shdrs),
+            e_type=consts.ET_REL,
+            e_machine=self._target.machine,
+            e_shoff=shoff,
+            e_shnum=len(shdrs),
             e_shstrndx=shstrtab_index,
         )
         check.state(shstrtab_index == len(shdrs) - 1)

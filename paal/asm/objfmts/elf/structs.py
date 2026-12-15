@@ -34,19 +34,54 @@ class Elf64Header:
     def pack(self) -> bytes:
         ident = consts.ELFMAG + bytes([consts.ELFCLASS64, consts.ELFDATA2LSB, consts.EV_CURRENT, 0, 0]) + bytes(7)
         return _EHDR.pack(
-            ident, self.e_type, self.e_machine, consts.EV_CURRENT, self.e_entry, self.e_phoff, self.e_shoff,
-            self.e_flags, EHDR_SIZE, 0, 0, SHDR_SIZE, self.e_shnum, self.e_shstrndx,
+            ident,
+            self.e_type,
+            self.e_machine,
+            consts.EV_CURRENT,
+            self.e_entry,
+            self.e_phoff,
+            self.e_shoff,
+            self.e_flags,
+            EHDR_SIZE,
+            0,
+            0,
+            SHDR_SIZE,
+            self.e_shnum,
+            self.e_shstrndx,
         )
 
     @classmethod
     def unpack(cls, data: bytes) -> Elf64Header:
         if len(data) < EHDR_SIZE or not data.startswith(consts.ELFMAG):
             raise ValueError('not an ELF64 file')
-        (ident, e_type, e_machine, _ev, e_entry, e_phoff, e_shoff, e_flags,
-         _ehsize, _phentsize, _phnum, _shentsize, e_shnum, e_shstrndx) = _EHDR.unpack(data[:EHDR_SIZE])
+        (
+            ident,
+            e_type,
+            e_machine,
+            _ev,
+            e_entry,
+            e_phoff,
+            e_shoff,
+            e_flags,
+            _ehsize,
+            _phentsize,
+            _phnum,
+            _shentsize,
+            e_shnum,
+            e_shstrndx,
+        ) = _EHDR.unpack(data[:EHDR_SIZE])
         if ident[4] != consts.ELFCLASS64:
             raise ValueError('not a 64-bit ELF file')
-        return cls(e_type, e_machine, e_shoff, e_shnum, e_shstrndx, e_entry, e_phoff, e_flags)
+        return cls(
+            e_type,
+            e_machine,
+            e_shoff,
+            e_shnum,
+            e_shstrndx,
+            e_entry,
+            e_phoff,
+            e_flags,
+        )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -65,8 +100,16 @@ class Elf64SectionHeader:
 
     def pack(self) -> bytes:
         return _SHDR.pack(
-            self.sh_name, self.sh_type, self.sh_flags, self.sh_addr, self.sh_offset, self.sh_size,
-            self.sh_link, self.sh_info, self.sh_addralign, self.sh_entsize,
+            self.sh_name,
+            self.sh_type,
+            self.sh_flags,
+            self.sh_addr,
+            self.sh_offset,
+            self.sh_size,
+            self.sh_link,
+            self.sh_info,
+            self.sh_addralign,
+            self.sh_entsize,
         )
 
     @classmethod
@@ -85,7 +128,14 @@ class Elf64Symbol:
     st_size: int
 
     def pack(self) -> bytes:
-        return _SYM.pack(self.st_name, self.st_info, self.st_other, self.st_shndx, self.st_value, self.st_size)
+        return _SYM.pack(
+            self.st_name,
+            self.st_info,
+            self.st_other,
+            self.st_shndx,
+            self.st_value,
+            self.st_size,
+        )
 
     @classmethod
     def unpack_from(cls, data: bytes, off: int) -> Elf64Symbol:
@@ -100,7 +150,11 @@ class Elf64Rela:
     r_addend: int
 
     def pack(self) -> bytes:
-        return _RELA.pack(self.r_offset, self.r_info, self.r_addend)
+        return _RELA.pack(
+            self.r_offset,
+            self.r_info,
+            self.r_addend,
+        )
 
     @classmethod
     def unpack_from(cls, data: bytes, off: int) -> Elf64Rela:

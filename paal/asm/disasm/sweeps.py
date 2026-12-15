@@ -38,11 +38,36 @@ class DecodedInstruction:
 
 
 _AMD64_BRANCHES: ta.AbstractSet[str] = frozenset([
-    'jmp', 'callq', *(f'j{p}' for p in ('o', 'no', 'b', 'ae', 'e', 'ne', 'be', 'a', 's', 'ns', 'p', 'np',
-                                        'l', 'ge', 'le', 'g')),
+    'jmp',
+    'callq',
+    *(f'j{p}' for p in (
+        'o',
+        'no',
+        'b',
+        'ae',
+        'e',
+        'ne',
+        'be',
+        'a',
+        's',
+        'ns',
+        'p',
+        'np',
+        'l',
+        'ge',
+        'le',
+        'g',
+    )),
 ])
 
-_ARM64_BRANCH_PREFIXES = ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz')
+_ARM64_BRANCH_PREFIXES = (
+    'b',
+    'bl',
+    'cbz',
+    'cbnz',
+    'tbz',
+    'tbnz',
+)
 
 
 def _amd64_branch_target(inst: ta.Any, address: int, length: int) -> int | None:

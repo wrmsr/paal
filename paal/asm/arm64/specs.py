@@ -241,9 +241,14 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
         priority=9,
         decode_when=lambda w: (not move_wide_preferred(_field(w, 10, 13), width=64)),
     ))
-    put(_spec('mov', 0x320003e0, _wsp(0), LogicalImmField(32), priority=9, decode_when=lambda w: (
-        not move_wide_preferred(_field(w, 10, 12), width=32)
-    )))
+    put(_spec(
+        'mov',
+        0x320003e0,
+        _wsp(0),
+        LogicalImmField(32),
+        priority=9,
+        decode_when=lambda w: (not move_wide_preferred(_field(w, 10, 12), width=32)),
+    ))
 
     put(_spec('movz', 0xd2800000, _x(0), MovImmField(64)))
     put(_spec('movz', 0x52800000, _w(0), MovImmField(32)))
@@ -263,20 +268,55 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
     put(_spec('asr', 0x1ac02800, _w(0), _w(5), _w(16)))
 
     # immediate forms (ubfm/sbfm aliases)
-    put(_spec('lsl', 0xd3400000, _x(0), _x(5), ShiftAmountField(64), priority=10, decode_when=lambda w: (
-        _field(w, 16, 6) == _field(w, 10, 6) + 1
-    )))
-    put(_spec('lsl', 0x53000000, _w(0), _w(5), ShiftAmountField(32), priority=10, decode_when=lambda w: (
-        _field(w, 16, 6) < 32 and _field(w, 10, 6) < 32 and _field(w, 16, 6) == _field(w, 10, 6) + 1
-    )))
+    put(_spec(
+        'lsl',
+        0xd3400000,
+        _x(0),
+        _x(5),
+        ShiftAmountField(64),
+        priority=10,
+        decode_when=lambda w: (_field(w, 16, 6) == _field(w, 10, 6) + 1),
+    ))
+    put(_spec(
+        'lsl',
+        0x53000000,
+        _w(0),
+        _w(5),
+        ShiftAmountField(32),
+        priority=10,
+        decode_when=lambda w: (
+            _field(w, 16, 6) < 32 and
+            _field(w, 10, 6) < 32 and
+            _field(w, 16, 6) == _field(w, 10, 6) + 1
+        ),
+    ))
     put(_spec('lsr', 0xd340fc00, _x(0), _x(5), ImmField(16, 6), priority=10))
-    put(_spec('lsr', 0x53007c00, _w(0), _w(5), ImmField(16, 6, limit=32), priority=10, decode_when=lambda w: (
-        _field(w, 16, 6) < 32
-    )))
-    put(_spec('asr', 0x9340fc00, _x(0), _x(5), ImmField(16, 6), priority=10))
-    put(_spec('asr', 0x13007c00, _w(0), _w(5), ImmField(16, 6, limit=32), priority=10, decode_when=lambda w: (
-        _field(w, 16, 6) < 32
-    )))
+    put(_spec(
+        'lsr',
+        0x53007c00,
+        _w(0),
+        _w(5),
+        ImmField(16, 6, limit=32),
+        priority=10,
+        decode_when=lambda w: (_field(w, 16, 6) < 32),
+    ))
+    put(_spec(
+        'asr',
+        0x9340fc00,
+        _x(0),
+        _x(5),
+        ImmField(16, 6),
+        priority=10,
+    ))
+    put(_spec(
+        'asr',
+        0x13007c00,
+        _w(0),
+        _w(5),
+        ImmField(16, 6, limit=32),
+        priority=10,
+        decode_when=lambda w: (_field(w, 16, 6) < 32),
+    ))
 
     # extensions (sbfm/ubfm aliases with pinned immr/imms)
 
@@ -305,12 +345,22 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     put(_spec('csel', 0x9a800000, _x(0), _x(5), _x(16), CondField(12)))
     put(_spec('csel', 0x1a800000, _w(0), _w(5), _w(16), CondField(12)))
-    put(_spec('cset', 0x9a9f07e0, _x(0), CondField(12, invert=True), priority=10, decode_when=lambda w: (
-        _field(w, 12, 4) < 14
-    )))
-    put(_spec('cset', 0x1a9f07e0, _w(0), CondField(12, invert=True), priority=10, decode_when=lambda w: (
-        _field(w, 12, 4) < 14
-    )))
+    put(_spec(
+        'cset',
+        0x9a9f07e0,
+        _x(0),
+        CondField(12, invert=True),
+        priority=10,
+        decode_when=lambda w: (_field(w, 12, 4) < 14),
+    ))
+    put(_spec(
+        'cset',
+        0x1a9f07e0,
+        _w(0),
+        CondField(12, invert=True),
+        priority=10,
+        decode_when=lambda w: (_field(w, 12, 4) < 14),
+    ))
 
     # branches
 
@@ -428,9 +478,11 @@ def _build_specs() -> tuple[Arm64InstructionSpec, ...]:  # noqa: PLR0915
 
     # LSE atomics (compare-and-swap, swap, atomic-add) - the acquire-release ordered forms plus the relaxed bases.
     # operand order is (Rs at bit 16, Rt at bit 0, [Xn] base); the 64-bit form sets the size bit.
-    for mn, base32 in (('cas', 0x88a07c00), ('casal', 0x88e0fc00),
-                       ('swp', 0xb8208000), ('swpal', 0xb8e08000),
-                       ('ldadd', 0xb8200000), ('ldaddal', 0xb8e00000)):
+    for mn, base32 in (
+            ('cas', 0x88a07c00), ('casal', 0x88e0fc00),
+            ('swp', 0xb8208000), ('swpal', 0xb8e08000),
+            ('ldadd', 0xb8200000), ('ldaddal', 0xb8e00000),
+    ):
         put(_spec(mn, base32, _w(16), _w(0), MemBaseField()))
         put(_spec(mn, base32 | 0x40000000, _x(16), _x(0), MemBaseField()))
 
