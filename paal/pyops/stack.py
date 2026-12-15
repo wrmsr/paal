@@ -23,11 +23,8 @@ PRINT_STACKS = False
 
 def maybe_parenthesize(sym: str) -> str:
     """
-    Add parentheses around a string if it contains an operator
-       and is not already parenthesized.
-
-    An exception is made for '*' which is common and harmless
-    in the context where the symbolic size is used.
+    Add parentheses around a string if it contains an operator and is not already parenthesized. An exception is made
+    for '*' which is common and harmless in the context where the symbolic size is used.
     """
 
     if sym.startswith('(') and sym.endswith(')'):
@@ -48,10 +45,9 @@ def var_size(var: StackItem) -> str:
 @dc.dataclass(slots=True)
 class PointerOffset:
     """
-    The offset of a pointer from the reference pointer
-    The 'reference pointer' is the address of the physical stack pointer
-    at the start of the code section, as if each code section started with
-    `const PyStackRef *reference = stack_pointer`
+    The offset of a pointer from the reference pointer The 'reference pointer' is the address of the physical stack
+    pointer at the start of the code section, as if each code section started with `const PyStackRef *reference =
+    stack_pointer`
     """
 
     numeric: int
@@ -301,7 +297,7 @@ class Stack:
         return Local.from_memory(var, self.base_offset)
 
     def clear(self, out: CWriter) -> None:
-        "Flush to memory and clear variables stack"
+        """Flush to memory and clear variables stack"""
 
         self.flush(out)
         self.variables = []

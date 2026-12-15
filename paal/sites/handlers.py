@@ -30,7 +30,14 @@ _UNSEEING = frozenset({
 })
 
 # BINARY_OP opargs for exact-int arithmetic that cannot raise TypeError/ZeroDivisionError: +, *, -, +=, *=, -=
-_PURE_INT_BINOPS = frozenset({0, 5, 10, 13, 18, 23})
+_PURE_INT_BINOPS = frozenset({
+    0,
+    5,
+    10,
+    13,
+    18,
+    23,
+})
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -60,24 +67,37 @@ def handler_unseen_info(
     entry = next((b for b in decoded.blocks if b.offset == handler.target), None)
     if entry is None or len(entry.instrs) != 4:
         return None
+
     push, load, match, branch = entry.instrs
-    if (push.opinfo.name, load.opinfo.name, match.opinfo.name, branch.opinfo.name) != (
-            'PUSH_EXC_INFO', 'LOAD_GLOBAL', 'CHECK_EXC_MATCH', 'POP_JUMP_IF_FALSE'):
+    if (
+            push.opinfo.name,
+            load.opinfo.name,
+            match.opinfo.name,
+            branch.opinfo.name,
+    ) != (
+            'PUSH_EXC_INFO',
+            'LOAD_GLOBAL',
+            'CHECK_EXC_MATCH',
+            'POP_JUMP_IF_FALSE',
+    ):
         return None
 
     if (load.oparg & 1) or co_names[load.oparg >> 1] != exc_name:
         return None
+
     off = nxt.get(branch.offset)
     while off is not None and by_offset[off].opinfo.name == 'NOT_TAKEN':
         off = nxt.get(off)
     if off is None or by_offset[off].opinfo.name != 'POP_TOP':
         return None
     off = nxt.get(off)
+
     globals_read: list[str] = []
     int_locals: list[int] = []
     scalar_locals: list[int] = []
     # Abstract stack of pure-int provenance for BINARY_OP operands: 'int_const', ('int_local', idx), or None.
     astack: list[object] = []
+
     while off is not None:
         ins = by_offset[off]
         opname = ins.opinfo.name
@@ -150,6 +170,7 @@ def handler_unseen_info(
 
     if off is None or by_offset[off].opinfo.name != 'POP_EXCEPT':
         return None
+
     return HandlerLandingInfo(
         globals_read=tuple(globals_read),
         int_locals=tuple(int_locals),

@@ -198,12 +198,14 @@ def _fs_step(
         if state.get(key) != (False, args):
             state[key] = (True, args)
         return  # (never emitted here: made at an observer, or dropped)
+
     if isinstance(inst, Call):
         if state:
             if out is not None:
                 for key, (held, args) in state.items():
                     if held:
                         out.append(key[0](None, args))
+
             handed0: Value | None = None
             handed_set: set[Value] | None = None
             for a in inst.args:
@@ -215,6 +217,7 @@ def _fs_step(
                         if handed_set is None:
                             handed_set = {handed0}
                         handed_set.add(fr)
+
             fr_fn = within.get(inst.fn)
             if fr_fn is not None:
                 if handed0 is None or handed0 == fr_fn:
@@ -223,10 +226,12 @@ def _fs_step(
                     if handed_set is None:
                         handed_set = {handed0}
                     handed_set.add(fr_fn)
+
             if handed0 is None:
                 for key, (held, args) in state.items():
                     if held:
                         state[key] = (False, args)
+
             elif handed_set is None:
                 for key in list(state):
                     if key[1] == handed0:
@@ -235,6 +240,7 @@ def _fs_step(
                         st_v = state[key]
                         if st_v[0]:
                             state[key] = (False, st_v[1])
+
             else:
                 for key in list(state):
                     if key[1] in handed_set:
@@ -243,9 +249,11 @@ def _fs_step(
                         st_v = state[key]
                         if st_v[0]:
                             state[key] = (False, st_v[1])
+
     elif isinstance(inst, Store):
         if state and isinstance(inst.addr, Temp) and inst.addr in raw:
             state.pop(raw[inst.addr], None)
+
     elif isinstance(inst, Load):
         if state and isinstance(inst.addr, Temp):
             key_r = raw.get(inst.addr)
@@ -255,6 +263,7 @@ def _fs_step(
                     if out is not None:
                         out.append(key_r[0](None, st_r[1]))
                     state[key_r] = (False, st_r[1])
+
     elif isinstance(inst, Macro):
         if inst.observes_frame:  # (a runtime op not yet expanded: it may do anything a call may)
             if state:
@@ -263,6 +272,7 @@ def _fs_step(
                         if held:
                             out.append(key[0](None, args))
                 state.clear()
+
     if out is not None:
         out.append(inst)
 
@@ -315,6 +325,7 @@ def _sink_single_frame(  # noqa: C901
     grew = True
     while grew:
         grew = False
+
         for inst in cands:
             if isinstance(inst, Add):
                 dst = inst.dst
@@ -327,11 +338,13 @@ def _sink_single_frame(  # noqa: C901
                         elif rv == ip_off:
                             raw_ip.add(dst)
                     grew = True
+
             elif isinstance(inst, Copy):
                 dst = inst.dst
                 if dst not in within and inst.src in within:
                     within.add(dst)
                     grew = True
+
             elif isinstance(inst, Phi):
                 dst = inst.dst
                 if dst not in within:
@@ -346,13 +359,16 @@ def _sink_single_frame(  # noqa: C901
     label_to_id: dict[str, int] = {blocks[i].label: i for i in range(nb)}
     preds: list[list[int]] = [[] for _ in range(nb)]
     succs_by_id: list[tuple[int, ...]] = [()] * nb
+
     for bi in range(nb):
         term = blocks[bi].term
+
         if isinstance(term, Jmp):
             ti = label_to_id.get(term.target)
             if ti is not None:
                 succs_by_id[bi] = (ti,)
                 preds[ti].append(bi)
+
         elif isinstance(term, Jnz):
             t1 = term.if_true
             t2 = term.if_false
@@ -417,6 +433,7 @@ def _sink_single_frame(  # noqa: C901
     changed = True
     while changed:
         changed = False
+
         for bi in order:
             if bi == 0:
                 sp_s = 0
@@ -426,6 +443,7 @@ def _sink_single_frame(  # noqa: C901
                 ip_o = 0
                 ip_b: Value | None = None
                 ip_a: tuple[Value, ...] = ()
+
             else:
                 ps = preds[bi]
                 first_k = True
@@ -436,9 +454,11 @@ def _sink_single_frame(  # noqa: C901
                 ip_o = 0
                 ip_b = None
                 ip_a = ()
+
                 for p in ps:
                     if not has_exit[p]:
                         continue
+
                     if first_k:
                         sp_s = ex_sp_s[p]
                         sp_d = ex_sp_d[p]
@@ -448,6 +468,7 @@ def _sink_single_frame(  # noqa: C901
                         ip_b = ex_ip_b[p]
                         ip_a = ex_ip_a[p]
                         first_k = False
+
                     else:
                         if sp_s:
                             ps_s = ex_sp_s[p]
@@ -456,6 +477,7 @@ def _sink_single_frame(  # noqa: C901
                                 sp_a = ()
                             elif ps_s == 2:
                                 sp_s = 2
+
                         if ip_s:
                             pi_s = ex_ip_s[p]
                             if not pi_s or ex_ip_o[p] != ip_o:
@@ -472,11 +494,11 @@ def _sink_single_frame(  # noqa: C901
                                     ip_s = 2
 
             en_diff = (
-                not has_exit[bi]
-                or en_sp_s[bi] != sp_s
-                or en_ip_s[bi] != ip_s
-                or (sp_s != 0 and en_sp_d[bi] != sp_d)
-                or (ip_s != 0 and en_ip_o[bi] != ip_o)
+                not has_exit[bi] or
+                en_sp_s[bi] != sp_s or
+                en_ip_s[bi] != ip_s or
+                (sp_s != 0 and en_sp_d[bi] != sp_d) or
+                (ip_s != 0 and en_ip_o[bi] != ip_o)
             )
             if not en_diff and ip_s:
                 eb = en_ip_b[bi]
@@ -501,6 +523,7 @@ def _sink_single_frame(  # noqa: C901
                             sp_d = nd
                             sp_a = args
                             sp_s = 2
+
                     elif isinstance(inst, SetInstrPtr):
                         args = inst.args
                         nb_v = args[1]
@@ -510,6 +533,7 @@ def _sink_single_frame(  # noqa: C901
                             ip_b = nb_v
                             ip_a = args
                             ip_s = 2
+
                     elif isinstance(inst, Call):
                         if sp_s or ip_s:
                             handed = inst.fn in within
@@ -529,6 +553,7 @@ def _sink_single_frame(  # noqa: C901
                                     sp_s = 1
                                 if ip_s == 2:
                                     ip_s = 1
+
                     elif isinstance(inst, Store):
                         if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                             if inst.addr in raw_sp:
@@ -538,12 +563,14 @@ def _sink_single_frame(  # noqa: C901
                                 ip_b = None
                                 ip_a = ()
                                 ip_s = 0
+
                     elif isinstance(inst, Load):
                         if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
                             if sp_s == 2 and inst.addr in raw_sp:
                                 sp_s = 1
                             elif ip_s == 2 and inst.addr in raw_ip:
                                 ip_s = 1
+
                     elif isinstance(inst, Macro):
                         if inst.observes_frame:
                             sp_a = ()
@@ -561,11 +588,11 @@ def _sink_single_frame(  # noqa: C901
                     ip_s = 0
 
                 ex_diff = (
-                    not has_exit[bi]
-                    or ex_sp_s[bi] != sp_s
-                    or ex_ip_s[bi] != ip_s
-                    or (sp_s != 0 and ex_sp_d[bi] != sp_d)
-                    or (ip_s != 0 and ex_ip_o[bi] != ip_o)
+                    not has_exit[bi] or
+                    ex_sp_s[bi] != sp_s or
+                    ex_ip_s[bi] != ip_s or
+                    (sp_s != 0 and ex_sp_d[bi] != sp_d) or
+                    (ip_s != 0 and ex_ip_o[bi] != ip_o)
                 )
                 if not ex_diff and ip_s:
                     xb = ex_ip_b[bi]
@@ -597,6 +624,7 @@ def _sink_single_frame(  # noqa: C901
         ip_b = en_ip_b[bi]
         ip_a = en_ip_a[bi]
         out: list[Inst] = []
+
         for inst in blk.insts:
             if isinstance(inst, SetStackTop):
                 args = inst.args
@@ -606,6 +634,7 @@ def _sink_single_frame(  # noqa: C901
                     sp_a = args
                     sp_s = 2
                 continue
+
             if isinstance(inst, SetInstrPtr):
                 args = inst.args
                 nb_v = args[1]
@@ -616,6 +645,7 @@ def _sink_single_frame(  # noqa: C901
                     ip_a = args
                     ip_s = 2
                 continue
+
             if isinstance(inst, Call):
                 if sp_s or ip_s:
                     if sp_s == 2:
@@ -639,6 +669,7 @@ def _sink_single_frame(  # noqa: C901
                             sp_s = 1
                         if ip_s == 2:
                             ip_s = 1
+
             elif isinstance(inst, Store):
                 if (sp_s or ip_s) and isinstance(inst.addr, Temp):
                     if inst.addr in raw_sp:
@@ -648,6 +679,7 @@ def _sink_single_frame(  # noqa: C901
                         ip_b = None
                         ip_a = ()
                         ip_s = 0
+
             elif isinstance(inst, Load):
                 if (sp_s == 2 or ip_s == 2) and isinstance(inst.addr, Temp):
                     if sp_s == 2 and inst.addr in raw_sp:
@@ -656,6 +688,7 @@ def _sink_single_frame(  # noqa: C901
                     elif ip_s == 2 and inst.addr in raw_ip:
                         out.append(ar.alloc(SetInstrPtr, None, ip_a))
                         ip_s = 1
+
             elif isinstance(inst, Macro):
                 if inst.observes_frame:
                     if sp_s == 2:
@@ -667,6 +700,7 @@ def _sink_single_frame(  # noqa: C901
                     ip_b = None
                     ip_a = ()
                     ip_s = 0
+
             out.append(inst)
 
         term = blk.term
@@ -691,6 +725,7 @@ def _sink_single_frame(  # noqa: C901
                         or (en_ip_b[si0] is not ip_b and en_ip_b[si0] != ip_b)
                 ):
                     out.append(ar.alloc(SetInstrPtr, None, ip_a))
+
             else:
                 # Jnz with 2 distinct reachable targets
                 si0 = sc[0]
@@ -760,6 +795,7 @@ def _sink_single_frame(  # noqa: C901
                             via.label if term.if_true == s_lbl else term.if_true,
                             via.label if term.if_false == s_lbl else term.if_false,
                         )
+
         blk.insts = out
 
     if edge_by_target:
@@ -828,6 +864,7 @@ def sink_frame_stores(fn: Function) -> int:
     cands: list[Inst] = []
     before = 0
     const_fs = True
+
     for blk in fn.blocks:
         for inst in blk.insts:
             if isinstance(inst, SetStackTop):
@@ -846,11 +883,13 @@ def sink_frame_stores(fn: Function) -> int:
         return 0
     if len(frames) == 1 and const_fs:
         return _sink_single_frame(fn, next(iter(frames)), cands, before, sp_off, ip_off)
+
     # ... and every temp that is a frame or an address in one: frame + k, and copies and phis of those
     within: dict[Value, Value] = {f: f for f in frames}
     grew = True
     while grew:
         grew = False
+
         for inst in cands:
             if isinstance(inst, Add):
                 dst = inst.dst
@@ -863,11 +902,13 @@ def sink_frame_stores(fn: Function) -> int:
                         elif rv == ip_off:
                             raw[dst] = (SetInstrPtr, inst.lhs)
                     grew = True
+
             elif isinstance(inst, Copy):
                 dst = inst.dst
                 if dst not in within and inst.src in within:
                     within[dst] = within[inst.src]
                     grew = True
+
             elif isinstance(inst, Phi):
                 dst = inst.dst
                 if dst not in within:
@@ -887,6 +928,7 @@ def sink_frame_stores(fn: Function) -> int:
             ps = preds.get(succ)
             if ps is not None:
                 ps.append(b.label)
+
     entry = fn.blocks[0].label
     # reverse postorder from the entry (what is not reached keeps its eager stores, minus nothing)
     order: list[str] = []
@@ -951,6 +993,7 @@ def sink_frame_stores(fn: Function) -> int:
         _fs_leave(blk, state, out)
         term = blk.term
         succs = [s for s in succs_by_label[label] if s in enters]
+
         # what each edge must make: held back here, and not held back (as the same value) where the edge goes
         if succs and state:
             owed: list[list[Inst]] = []
@@ -961,6 +1004,7 @@ def sink_frame_stores(fn: Function) -> int:
                     if held and es.get(key) != (True, args):
                         ow.append(key[0](None, args))
                 owed.append(ow)
+
             all_nonempty = True
             all_same = True
             ow0 = owed[0]
@@ -969,8 +1013,10 @@ def sink_frame_stores(fn: Function) -> int:
                     all_nonempty = False
                 if ow != ow0:
                     all_same = False
+
             if all_nonempty and all_same:
                 out.extend(ow0)
+
             else:
                 ns = len(succs)
                 for si in range(ns):
@@ -984,7 +1030,11 @@ def sink_frame_stores(fn: Function) -> int:
                     n += 1
                     ar = fn.arena
                     via = ar.alloc(
-                        Block, f'{label}.fs{n}', list(ow), ar.alloc(Jmp, s), cold=by_label[s].cold or blk.cold,
+                        Block,
+                        f'{label}.fs{n}',
+                        list(ow),
+                        ar.alloc(Jmp, s),
+                        cold=by_label[s].cold or blk.cold,
                     )
                     eb_list = edge_by_target.get(s)
                     if eb_list is None:
@@ -1000,7 +1050,9 @@ def sink_frame_stores(fn: Function) -> int:
                         via.label if term.if_true == s else term.if_true,
                         via.label if term.if_false == s else term.if_false,
                     )
+
         blk.insts = out
+
     if edge_by_target:
         ar = fn.arena
         # an edge's block sits just before its target (layout only), and the target's phis name it as their source
@@ -1021,6 +1073,7 @@ def sink_frame_stores(fn: Function) -> int:
                 else:
                     new_insts.append(i)
             blk.insts = new_insts
+
     after = 0
     for b in fn.blocks:
         for i in b.insts:
@@ -1135,12 +1188,15 @@ def forward_frame_slots(fn: Function) -> int:
                     break
                 other = exit_facts[p]
                 known = {k: v for k, v in known.items() if other.get(k) == v}
+
         out: list[Inst] = []
         for inst in blk.insts:
             if isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in addr and inst.ty is Ty.L:
                 known[addr[inst.addr]] = inst.val
+
             elif isinstance(inst, Store) and isinstance(inst.addr, Temp) and inst.addr in addr:
                 known.pop(addr[inst.addr], None)
+
             elif (
                     isinstance(inst, Load) and inst.op is None and inst.ty is Ty.L and
                     isinstance(inst.addr, Temp) and addr.get(inst.addr) in known
@@ -1148,6 +1204,7 @@ def forward_frame_slots(fn: Function) -> int:
                 out.append(fn.arena.alloc(Copy, inst.dst, Ty.L, known[addr[inst.addr]]))
                 forwarded += 1
                 continue
+
             elif isinstance(inst, Call) or (isinstance(inst, Macro) and inst.observes_frame):
                 args = [a.val for a in inst.args] if isinstance(inst, Call) else list(inst.args)
                 if isinstance(inst, Call) and inst.fn not in locals_only and frame_handed_over([*args, inst.fn]):
@@ -1155,9 +1212,12 @@ def forward_frame_slots(fn: Function) -> int:
                 else:
                     # arbitrary code can rebind a local through f_locals; operand-stack and private slots are safe
                     known = {k: v for k, v in known.items() if k[0] != lp or k[1] // 8 >= nlocals}
+
             out.append(inst)
+
         blk.insts = out
         exit_facts[blk.label] = known
+
     return forwarded
 
 

@@ -40,7 +40,12 @@ _RELOC_OPERATORS: ta.Mapping[str, SymbolRefModifier] = {
     'got_lo12': SymbolRefModifier.GOT_PAGEOFF,
 }
 
-_TLS_OPERATORS = ('tprel', 'tlsdesc', 'gottprel', 'dtprel')
+_TLS_OPERATORS = (
+    'tprel',
+    'tlsdesc',
+    'gottprel',
+    'dtprel',
+)
 
 
 def _parse_reloc_operator(tok: str) -> SymbolRef:
@@ -80,7 +85,11 @@ _AT_OPERATORS: ta.Mapping[str, SymbolRefModifier] = {
     'gotpageoff': SymbolRefModifier.GOT_PAGEOFF,
 }
 
-_AT_TLS_OPERATORS = ('tlvppage', 'tlvppageoff', 'gotpage_off')
+_AT_TLS_OPERATORS = (
+    'tlvppage',
+    'tlvppageoff',
+    'gotpage_off',
+)
 
 
 def _parse_symbol(tok: str) -> SymbolRef:

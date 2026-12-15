@@ -299,28 +299,39 @@ def tokenize(src: str, line: int = 1, filename: str = '') -> ta.Iterator[Token]:
         start, end = m.span()
         macro_body = ''
         text = m.group(0)
+
         if text in keywords:
             kind = keywords[text]
+
         elif text in annotations:
             kind = ANNOTATION
+
         elif letter.match(text):
             kind = IDENTIFIER
+
         elif text == '...':
             kind = ELLIPSIS
+
         elif text == '.':
             kind = PERIOD
+
         elif text[0] in '0123456789.':
             kind = NUMBER
+
         elif text[0] == '"':
             kind = STRING
+
         elif text in opmap:
             kind = opmap[text]
+
         elif text == '\n':
             linestart = start
             line += 1
             kind = '\n'
+
         elif text[0] == "'":
             kind = CHARACTER
+
         elif text[0] == '#':
             macro_body = text[1:].strip()
             if macro_body.startswith('if'):
@@ -331,8 +342,10 @@ def tokenize(src: str, line: int = 1, filename: str = '') -> ta.Iterator[Token]:
                 kind = CMACRO_ENDIF
             else:
                 kind = CMACRO_OTHER
+
         elif text[0] == '/' and text[1] in '/*':
             kind = COMMENT
+
         else:
             lineend = src.find('\n', start)
             if lineend == -1:
@@ -344,17 +357,20 @@ def tokenize(src: str, line: int = 1, filename: str = '') -> ta.Iterator[Token]:
                 start - linestart + 1,
                 src[linestart:lineend],
             )
+
         if kind == COMMENT:
             begin = line, start - linestart
             newlines = text.count('\n')
             if newlines:
                 linestart = start + text.rfind('\n')
                 line += newlines
+
         else:
             begin = line, start - linestart
             if macro_body:
                 linestart = end
                 line += 1
+
         if kind != '\n':
             yield Token(
                 filename, kind, text, begin, (line, start - linestart + len(text)),

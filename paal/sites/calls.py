@@ -65,24 +65,35 @@ def plan_known_calls(
     # entered, and its address baked.
     out: dict[int, KnownCall] = {}
     keep: list[object] = []
+
     for instr in decoded.instrs:
         if instr.opinfo.name != 'CALL' or instr.offset in skip:
             continue
+
         rc = callees.get(instr.offset)
         if rc is None:
             continue
+
         code = rc.code
         if (code.co_flags & 0x0D) != 0x01 or code.co_kwonlyargcount:  # CO_OPTIMIZED, no CO_VARARGS/CO_VARKEYWORDS
             continue
+
         expected_self = code.co_argcount - instr.oparg
         if expected_self < 0:
             continue  # (more arguments than parameters: the general call's TypeError)
         if expected_self > 1:
             expected_self = -1  # trailing parameters left to their defaults, whichever way the self slot is (docs/55)
+
         addr = _rt.code_state_addr(code)
         if not addr:
             continue
-        out[instr.offset] = KnownCall(id(code), addr, expected_self, bool(code.co_flags & 0x2A0))
+
+        out[instr.offset] = KnownCall(
+            id(code),
+            addr,
+            expected_self,
+            bool(code.co_flags & 0x2A0),
+        )
         keep.append(code)
 
     return out, keep
@@ -94,12 +105,15 @@ def plan_builtin_calls(decoded: DecodedCode, fb: Readout) -> tuple[dict[int, Bui
     readout = fb.readout()
     out: dict[int, BuiltinCall] = {}
     keep: list[object] = []
+
     for instr in decoded.instrs:
         if instr.opinfo.name != 'CALL':
             continue
+
         site = readout.get(instr.offset)
         if site is None or site.op not in CALLEE_OPS or not site.operands:
             continue
+
         callee = site.operands[0]
         fn = callee.builtin
         if fn is builtins.isinstance and instr.oparg == 2:
@@ -135,16 +149,22 @@ def _class_call_kind(callee: TypeFeedback, nargs: int) -> str | None:
     # weakref.ref called with none
     if not callee.is_monomorphic or callee.type is None:
         return None
+
     if callee.instance:
         return 'weakref_call' if callee.type is weakref.ref and nargs == 0 else None
+
     if nargs != 1:
         return None
+
     if callee.type is type:
         return 'type1'
+
     if callee.type is bool:
         return 'bool1'
+
     if callee.type is weakref.ref:
         return 'weakref_new'
+
     return None
 
 
@@ -266,22 +286,28 @@ def plan_dunder_calls(
     out: dict[int, MethodCacheEntry] = {}
     keep: list[object] = []
     readout = fb.readout()
+
     for instr in decoded.instrs:
         if instr.opinfo.name != 'CALL' or instr.offset in skip:
             continue
+
         site = readout.get(instr.offset)
         if site is None or not site.operands:
             continue
+
         callee = site.operands[0]
         if not callee.is_monomorphic or not callee.instance or callee.type is None:
             continue
+
         tp = callee.type
         func = next((k.__dict__['__call__'] for k in tp.__mro__ if '__call__' in k.__dict__), None)
         if type(func) is not types.FunctionType:
             continue  # (a slot wrapper, a staticmethod, another callable: the generic call keeps those)
+
         version = _rt.type_version(tp)
         if not version:
             continue
+
         out[instr.offset] = MethodCacheEntry(id(tp), version, id(func))
         keep += [tp, func]
 

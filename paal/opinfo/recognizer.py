@@ -357,17 +357,21 @@ class _Recognizer:
         call = _match_call(base)
         if call is not None:
             fn, args = call
+
             if xor is not None and fn != 'Py_Is' and fn not in _DIRECT_INT_LEAVES:
                 raise _FailError('unexpected-xor', fn)
+
             if fn in _STACKREF_VALUE_OPS and len(args) == 1:
                 self._value_op(fn, args[0], name)
                 return
+
             if fn == 'GETLOCAL' and len(args) == 1:
                 oe2 = _oparg_expr(args[0], self._env)
                 if oe2 is None:
                     raise _FailError('getlocal-index', ' '.join(txt))
                 self._emit(LoadLocal(index=oe2, out=name))
                 return
+
             if fn == 'GETITEM' and len(args) == 2 and _texts(args[0]) in (['FRAME_CO_CONSTS'], ['FRAME_CO_NAMES']):
                 oe3 = _oparg_expr(args[1], self._env)
                 if oe3 is None:
@@ -375,20 +379,24 @@ class _Recognizer:
                 shim = 'paal_frame_const' if _texts(args[0]) == ['FRAME_CO_CONSTS'] else 'paal_frame_name'
                 self._emit(LeafCall(sym=shim, args=(Frame(), oe3), out=name))
                 return
+
             if fn in _DIRECT_LEAVES:
                 # call the exported CPython symbol directly; paal.symbols resolves its address at compile time
                 self._emit(LeafCall(sym=fn, args=tuple(self._operand(a) for a in args), out=name))
                 return
+
             if fn == 'Py_Is' and len(args) == 2:
                 self._emit(Identity(left=self._operand_ref(args[0]), right=self._operand_ref(args[1]), out=name))
                 if xor is not None:
                     self._env.inverts[name] = xor
                 return
+
             if fn in _DIRECT_INT_LEAVES:
                 self._emit(LeafCallInt(sym=fn, args=tuple(self._operand(a) for a in args), out=name))
                 if xor is not None:
                     self._env.inverts[name] = xor
                 return
+
             raise _FailError('unknown-call', fn)
 
         table = _match_table_call(base)

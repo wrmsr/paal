@@ -53,9 +53,42 @@ class TextBackend(Abstract):
 
 
 _AMD64_BRANCHES: ta.AbstractSet[str] = frozenset([
-    'callq', 'call', 'jmp', 'jmpq',
-    *(f'j{p}' for p in ('o', 'no', 'b', 'ae', 'e', 'ne', 'be', 'a', 's', 'ns', 'p', 'np', 'l', 'ge', 'le', 'g',
-                        'c', 'nae', 'nb', 'nc', 'z', 'nz', 'na', 'nbe', 'pe', 'po', 'nge', 'nl', 'ng', 'nle')),
+    'callq',
+    'call',
+    'jmp',
+    'jmpq',
+    *(f'j{p}' for p in (
+        'o',
+        'no',
+        'b',
+        'ae',
+        'e',
+        'ne',
+        'be',
+        'a',
+        's',
+        'ns',
+        'p',
+        'np',
+        'l',
+        'ge',
+        'le',
+        'g',
+        'c',
+        'nae',
+        'nb',
+        'nc',
+        'z',
+        'nz',
+        'na',
+        'nbe',
+        'pe',
+        'po',
+        'nge',
+        'nl',
+        'ng',
+        'nle',
+    )),
 ])
 
 # the conditional jumps that relax (jmp + j<cc>); a call is always rel32
@@ -69,8 +102,16 @@ _AMD64_TRUNCATING_MOV_MASKS: ta.Mapping[str, int] = {
     'movl': 0xffffffff,
 }
 
-_WIDTH_SUFFIX: ta.Mapping[int, str] = {8: 'b', 16: 'w', 32: 'l', 64: 'q'}
-_CVT_WIDTH_SUFFIX: ta.Mapping[int, str] = {32: 'l', 64: 'q'}
+_WIDTH_SUFFIX: ta.Mapping[int, str] = {
+    8: 'b',
+    16: 'w',
+    32: 'l',
+    64: 'q',
+}
+_CVT_WIDTH_SUFFIX: ta.Mapping[int, str] = {
+    32: 'l',
+    64: 'q',
+}
 
 
 class Amd64TextBackend(TextBackend):
@@ -115,10 +156,26 @@ class Amd64TextBackend(TextBackend):
                 operands = [o0 & mask, o1]
                 o0 = operands[0]
             if t0 is Amd64Memory and o0.base is RIP and type(o0.disp) is SymbolRef:
-                if self._try_emit_rip_label(buffer, mnemonic, operands, 0, o0.disp, same_section_label, lock=lock):
+                if self._try_emit_rip_label(
+                        buffer,
+                        mnemonic,
+                        operands,
+                        0,
+                        o0.disp,
+                        same_section_label,
+                        lock=lock,
+                ):
                     return
             elif t1 is Amd64Memory and o1.base is RIP and type(o1.disp) is SymbolRef:
-                if self._try_emit_rip_label(buffer, mnemonic, operands, 1, o1.disp, same_section_label, lock=lock):
+                if self._try_emit_rip_label(
+                        buffer,
+                        mnemonic,
+                        operands,
+                        1,
+                        o1.disp,
+                        same_section_label,
+                        lock=lock,
+                ):
                     return
             buffer.put(*encode_amd64(mnemonic, operands, lock=lock))
             return
@@ -138,7 +195,15 @@ class Amd64TextBackend(TextBackend):
                 o0 = operands[0]
                 t0 = type(o0)
             if t0 is Amd64Memory and o0.base is RIP and type(o0.disp) is SymbolRef:
-                if self._try_emit_rip_label(buffer, mnemonic, operands, 0, o0.disp, same_section_label, lock=lock):
+                if self._try_emit_rip_label(
+                        buffer,
+                        mnemonic,
+                        operands,
+                        0,
+                        o0.disp,
+                        same_section_label,
+                        lock=lock,
+                ):
                     return
         elif n > 2:
             for o in operands:
@@ -150,7 +215,13 @@ class Amd64TextBackend(TextBackend):
             for idx, op in enumerate(operands):
                 if type(op) is Amd64Memory and op.base is RIP and type(op.disp) is SymbolRef:
                     if self._try_emit_rip_label(
-                            buffer, mnemonic, operands, idx, op.disp, same_section_label, lock=lock,
+                            buffer,
+                            mnemonic,
+                            operands,
+                            idx,
+                            op.disp,
+                            same_section_label,
+                            lock=lock,
                     ):
                         return
 
@@ -227,15 +298,34 @@ class Amd64TextBackend(TextBackend):
 
 
 # the arm64 branch mnemonics whose final operand is a (label or symbol) target
-_ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = {f'b{c.name.lower()}': f'b.{c.name.lower()}' for c in Arm64Condition}
+_ARM64_BRANCH_ALIASES: ta.Mapping[str, str] = {
+    f'b{c.name.lower()}': f'b.{c.name.lower()}' for c in Arm64Condition
+}
 
 _ARM64_LABEL_BRANCHES: ta.AbstractSet[str] = frozenset([
-    'b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz', 'ldr', *(f'b.{c.name.lower()}' for c in Arm64Condition),
+    'b',
+    'bl',
+    'cbz',
+    'cbnz',
+    'tbz',
+    'tbnz',
+    'ldr',
+    *(f'b.{c.name.lower()}' for c in Arm64Condition),
 ])
 
 # mnemonics whose trailing operand is a condition code
 _ARM64_CONDITION_MNEMONICS: ta.AbstractSet[str] = frozenset([
-    'cset', 'csetm', 'csel', 'csinc', 'csinv', 'csneg', 'cinc', 'cinv', 'cneg', 'ccmp', 'ccmn',
+    'cset',
+    'csetm',
+    'csel',
+    'csinc',
+    'csinv',
+    'csneg',
+    'cinc',
+    'cinv',
+    'cneg',
+    'ccmp',
+    'ccmn',
 ])
 
 
