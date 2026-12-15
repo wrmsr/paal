@@ -51,7 +51,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _update_func_cell_for__class__,  # noqa
 )
 
-from .names import _GENERATED_ATTR
+from ..names import _GENERATED_ATTR
 
 
 ##

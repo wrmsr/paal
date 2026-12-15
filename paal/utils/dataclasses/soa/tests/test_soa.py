@@ -8,7 +8,7 @@ import weakref
 
 import pytest
 
-from ... import dataclasses as dc
+from .... import dataclasses as dc
 
 
 ##

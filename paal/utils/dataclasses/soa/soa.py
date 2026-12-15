@@ -31,41 +31,41 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _hash_set_none,  # noqa
 )
 
-from .codegen import _ClassSrc
-from .codegen import _FuncSrc
-from .codegen import _GenClass
-from .codegen import _GenFunc
-from .context import _AspectProcessor
-from .context import _ClassProcessingContext
-from .inline import _InlineFieldPlan
-from .inline import render_ctor_expr
-from .inline import render_tuple_expr
-from .misc import replace
-from .names import _FIELD_NAMES_ATTR
-from .names import _GENERATED_ATTR
-from .names import _SOA_ARRAY_LOCAL
-from .names import _SOA_BASE_LOCAL
-from .names import _SOA_BOOL_LOCAL
-from .names import _SOA_CLS_ATTR
-from .names import _SOA_CLS_LOCAL
-from .names import _SOA_DEEPCOPY_LOCAL
-from .names import _SOA_EMPTY_ATTR_PREFIX
-from .names import _SOA_FROZEN_ERROR_LOCAL
-from .names import _SOA_INDEX_ERROR_LOCAL
-from .names import _SOA_INT_LOCAL
-from .names import _SOA_OBJ_NEW_LOCAL
-from .names import _SOA_OBJ_SETATTR_LOCAL
-from .names import _SOA_RECURSIVE_REPR_LOCAL
-from .names import _SOA_REPLACE_LOCAL
-from .names import _SOA_SLICE_LOCAL
-from .names import _SOA_SLOT_NAMES_ATTR
-from .names import _SOA_STORAGE_ATTR
-from .names import _SOA_TYPE_ERROR_LOCAL
-from .names import _SOA_TYPE_LOCAL
-from .names import _SOA_UNPICKLE_LOCAL
-from .names import _SOA_VIEW_ATTR
-from .structs import _infer_auto_unboxed
-from .structs import get_field_struct_options
+from ..inline.inline import _InlineFieldPlan
+from ..inline.inline import render_ctor_expr
+from ..inline.inline import render_tuple_expr
+from ..misc import replace
+from ..names import _FIELD_NAMES_ATTR
+from ..names import _GENERATED_ATTR
+from ..names import _SOA_ARRAY_LOCAL
+from ..names import _SOA_BASE_LOCAL
+from ..names import _SOA_BOOL_LOCAL
+from ..names import _SOA_CLS_ATTR
+from ..names import _SOA_CLS_LOCAL
+from ..names import _SOA_DEEPCOPY_LOCAL
+from ..names import _SOA_EMPTY_ATTR_PREFIX
+from ..names import _SOA_FROZEN_ERROR_LOCAL
+from ..names import _SOA_INDEX_ERROR_LOCAL
+from ..names import _SOA_INT_LOCAL
+from ..names import _SOA_OBJ_NEW_LOCAL
+from ..names import _SOA_OBJ_SETATTR_LOCAL
+from ..names import _SOA_RECURSIVE_REPR_LOCAL
+from ..names import _SOA_REPLACE_LOCAL
+from ..names import _SOA_SLICE_LOCAL
+from ..names import _SOA_SLOT_NAMES_ATTR
+from ..names import _SOA_STORAGE_ATTR
+from ..names import _SOA_TYPE_ERROR_LOCAL
+from ..names import _SOA_TYPE_LOCAL
+from ..names import _SOA_UNPICKLE_LOCAL
+from ..names import _SOA_VIEW_ATTR
+from ..processing.base import _AspectProcessor
+from ..processing.codegen import _ClassSrc
+from ..processing.codegen import _FuncSrc
+from ..processing.codegen import _GenClass
+from ..processing.codegen import _GenFunc
+from ..processing.context import _ClassProcessingContext
+from ..structs import get_field_struct_options
+from ..unboxed import _infer_auto_unboxed
 
 
 T = ta.TypeVar('T')
@@ -282,7 +282,7 @@ def _rebind_closure_cells(target_cls: type, replacements: ta.Mapping[int, ta.Any
 def _make_soa_view_struct(view_cls: type) -> type:
     """Rebuild a SoA view class as a `no_gc=True` struct with `('_soa', 'obj')` and unboxed `('_idx', 'i64')`."""
 
-    from ... import _rt  # noqa: PLC0415
+    from .... import _rt  # noqa: PLC0415
 
     cls_dict = dict(view_cls.__dict__)
     cls_dict.pop('__slots__', None)

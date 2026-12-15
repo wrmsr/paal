@@ -82,11 +82,11 @@ from .misc import (  # noqa
     dataclass_descriptor_method,
 )
 
-from .processing import (  # noqa
+from .processing.processing import (  # noqa
     dataclass as _dataclass,
 )
 
-from .soa import (  # noqa
+from .soa.soa import (  # noqa
     Soa,
 )
 

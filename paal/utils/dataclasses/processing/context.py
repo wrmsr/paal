@@ -15,17 +15,15 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _is_kw_only,  # noqa
 )
 
-from ..cached import cached_nullary
-from .codegen import _GenClass
-from .codegen import _GenFunc
-from .extras import ClassExtraOptions
-from .extras import get_class_extra_options
-from .names import _CACHED_HASH_ATTR
+from ...cached import cached_nullary
+from ..extras import ClassExtraOptions
+from ..extras import get_class_extra_options
+from ..names import _CACHED_HASH_ATTR
 
 
 if ta.TYPE_CHECKING:
-    from .inline import _InlineFieldPlan
-    from .structs import ClassStructOptions
+    from ..inline.inline import _InlineFieldPlan
+    from ..structs import ClassStructOptions
     from .structs import _StructPlan
 
 
@@ -57,7 +55,7 @@ class _ClassProcessingContext:
 
     @cached_nullary
     def class_struct_options(self) -> ClassStructOptions:
-        from .structs import get_class_struct_options
+        from ..structs import get_class_struct_options
 
         return get_class_struct_options(self._cls)
 
@@ -169,7 +167,7 @@ class _ClassProcessingContext:
 
     @cached_nullary
     def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
-        from .inline import plan_inline_fields
+        from ..inline.inline import plan_inline_fields
 
         return plan_inline_fields(self._cls, self._params, self.instance_fields())
 
@@ -219,21 +217,3 @@ class _ClassProcessingContext:
             self.struct_plan() is not None and
             _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
         )
-
-
-class _AspectProcessor:
-    def __init__(self, ctx: _ClassProcessingContext) -> None:
-        super().__init__()
-
-        self._ctx = ctx
-
-    @dc.dataclass(frozen=True, kw_only=True)
-    class _ProcessResult:
-        funcs: ta.Sequence[_GenFunc] | None = None
-        classes: ta.Sequence[_GenClass] | None = None
-        extra_slots: ta.Sequence[dc.Field] | None = None
-        use_struct_cache_hash: bool = False
-        post_rebuild: ta.Callable[[type], None] | None = None
-
-    def process(self) -> _ProcessResult | None:
-        raise NotImplementedError

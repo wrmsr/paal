@@ -522,7 +522,7 @@ def test_cached_hash_structs_and_inheritance():
     import gc
     import threading
 
-    from paal import _rt
+    from .... import _rt
 
     @dc.dataclass(frozen=True, slots=True)
     @dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')

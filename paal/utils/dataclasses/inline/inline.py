@@ -22,28 +22,28 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _fields_in_init_order,  # noqa
 )
 
-from ..reflect import get_optional_alias_arg
-from ..reflect import is_optional_alias
-from .codegen import _FuncSrc
-from .codegen import _GenFunc
-from .context import _AspectProcessor
-from .extras import get_field_extra_options
-from .fields_ import make_field
-from .names import _BUILTIN_TYPE_ERROR_LOCAL
-from .names import _BUILTIN_TYPE_LOCAL
-from .names import _COMPUTE_HASH_ATTR
-from .names import _GENERATED_ATTR
-from .names import _HAS_INLINE_ATTR_PREFIX
-from .names import _INLINE_CLS_ATTR_PREFIX
-from .names import _INLINE_PLANS_ATTR
-from .names import _INLINE_SLOT_ATTR_PREFIX
-from .names import _OBJECT_SETATTR_LOCAL
-from .slots import _get_inherited_slots
-from .structs import UnboxedType
-from .structs import _infer_auto_unboxed
-from .structs import field_struct_options
-from .structs import get_class_struct_options
-from .structs import get_field_struct_options
+from ...reflect import get_optional_alias_arg
+from ...reflect import is_optional_alias
+from ..extras import get_field_extra_options
+from ..fields_ import make_field
+from ..names import _BUILTIN_TYPE_ERROR_LOCAL
+from ..names import _BUILTIN_TYPE_LOCAL
+from ..names import _COMPUTE_HASH_ATTR
+from ..names import _GENERATED_ATTR
+from ..names import _HAS_INLINE_ATTR_PREFIX
+from ..names import _INLINE_CLS_ATTR_PREFIX
+from ..names import _INLINE_PLANS_ATTR
+from ..names import _INLINE_SLOT_ATTR_PREFIX
+from ..names import _OBJECT_SETATTR_LOCAL
+from ..processing.base import _AspectProcessor
+from ..processing.codegen import _FuncSrc
+from ..processing.codegen import _GenFunc
+from ..processing.slots import _get_inherited_slots
+from ..structs import field_struct_options
+from ..structs import get_class_struct_options
+from ..structs import get_field_struct_options
+from ..unboxed import UnboxedType
+from ..unboxed import _infer_auto_unboxed
 
 
 ##

@@ -56,35 +56,35 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _set_new_attribute,  # noqa
 )
 
-from ..cached import cached_nullary
+from ...cached import cached_nullary
+from ..fields_ import _build_field_names
+from ..fields_ import make_field
+from ..inline.inline import _InlineProcessor
+from ..inline.inline import render_tuple_expr
+from ..misc import replace
+from ..names import _BUILTIN_TYPE_ERROR_LOCAL
+from ..names import _BUILTIN_TYPE_LOCAL
+from ..names import _CACHED_HASH_ATTR
+from ..names import _COMPUTE_HASH_ATTR
+from ..names import _DEFAULT_VALUE_LOCAL_PREFIX
+from ..names import _FIELD_NAMES_ATTR
+from ..names import _HAS_DEFAULT_VALUE_FACTORY_LOCAL
+from ..names import _INLINE_PLANS_ATTR
+from ..names import _INLINE_VAL_ATTR_PREFIX
+from ..names import _OBJECT_SETATTR_LOCAL
+from ..names import _RECURSIVE_REPR_LOCAL
+from ..names import _SELF_LOCAL
+from ..soa.soa import _SoaProcessor
+from ..structs import field_struct_options
+from .base import _AspectProcessor
 from .codegen import _CodeBuilder
 from .codegen import _FuncSrc
 from .codegen import _GenDef
 from .codegen import _GenFunc
-from .context import _AspectProcessor
 from .context import _ClassProcessingContext
-from .fields_ import _build_field_names
-from .fields_ import make_field
-from .inline import _InlineProcessor
-from .inline import render_tuple_expr
-from .misc import replace
-from .names import _BUILTIN_TYPE_ERROR_LOCAL
-from .names import _BUILTIN_TYPE_LOCAL
-from .names import _CACHED_HASH_ATTR
-from .names import _COMPUTE_HASH_ATTR
-from .names import _DEFAULT_VALUE_LOCAL_PREFIX
-from .names import _FIELD_NAMES_ATTR
-from .names import _HAS_DEFAULT_VALUE_FACTORY_LOCAL
-from .names import _INLINE_PLANS_ATTR
-from .names import _INLINE_VAL_ATTR_PREFIX
-from .names import _OBJECT_SETATTR_LOCAL
-from .names import _RECURSIVE_REPR_LOCAL
-from .names import _SELF_LOCAL
 from .slots import _add_slots
-from .soa import _SoaProcessor
 from .structs import _make_struct_class
 from .structs import _plan_struct
-from .structs import field_struct_options
 
 
 T = ta.TypeVar('T')
