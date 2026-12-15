@@ -52,7 +52,10 @@ class _EqProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult:
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        if not self._ctx.params.eq:
+            return None
+
         # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
         return _AspectProcessor._ProcessResult(
             funcs=[

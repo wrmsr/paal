@@ -225,7 +225,10 @@ class _InitProcessor(_AspectProcessor):
 
     #
 
-    def process(self) -> _AspectProcessor._ProcessResult:
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        if not self._ctx.params.init:
+            return None
+
         # fields contains both real fields and InitVar pseudo-fields.
         flds = self._ctx.all_init_fields()
 

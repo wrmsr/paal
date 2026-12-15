@@ -40,7 +40,10 @@ class _FrozenProcessor(_AspectProcessor):
             ],
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult:
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        if not self._ctx.params.frozen:
+            return None
+
         flds = self._ctx.instance_fields()
         inline_slots = [
             slot_name

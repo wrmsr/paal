@@ -39,7 +39,10 @@ class _ReprProcessor(_AspectProcessor):
             decorator=f'@{_RECURSIVE_REPR_LOCAL}()',
         )
 
-    def process(self) -> _AspectProcessor._ProcessResult:
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        if not self._ctx.params.repr:
+            return None
+
         return _AspectProcessor._ProcessResult(
             funcs=[
                 _GenFunc(

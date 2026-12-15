@@ -32,6 +32,18 @@ T = ta.TypeVar('T')
 ##
 
 
+_ASPECT_PROCESSORS: ta.Sequence[ta.Callable[[_ProcessingContext], _AspectProcessor]] = [
+    _InlineProcessor,
+    _InitProcessor,
+    _ReprProcessor,
+    _EqProcessor,
+    _OrderProcessor,
+    _FrozenProcessor,
+    _HashProcessor,
+    _SoaProcessor,
+]
+
+
 class _ClassProcessor:
     def __init__(self, ctx: _ProcessingContext) -> None:
         super().__init__()
@@ -174,30 +186,7 @@ class _ClassProcessor:
         ##
         # Aspects
 
-        aps: list[_AspectProcessor] = []
-
-        if inline_plans:
-            aps.append(_InlineProcessor(ctx))
-
-        if params.init:
-            aps.append(_InitProcessor(ctx))
-
-        if params.repr:
-            aps.append(_ReprProcessor(ctx))
-
-        if params.eq:
-            aps.append(_EqProcessor(ctx))
-
-        if params.order:
-            aps.append(_OrderProcessor(ctx))
-
-        if params.frozen:
-            aps.append(_FrozenProcessor(ctx))
-
-        aps.append(_HashProcessor(ctx))
-
-        if ctx.class_extra_options().soa:
-            aps.append(_SoaProcessor(ctx))
+        aps = [apc(ctx) for apc in _ASPECT_PROCESSORS]
 
         aprs = [
             apr
