@@ -29,7 +29,7 @@ jobs:
 
       - name: 'Run CI'
         run: >
-          PYTEST_JUNIT_XML_PATH=/github/workspace/test-results.xml
+          PYTEST_JUNIT_XML_PATH='${{ github.workspace }}/test-results.xml'
           make ci
 
       - name: 'Report JUnit results'
