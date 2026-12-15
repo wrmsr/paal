@@ -256,7 +256,7 @@ stamp-dist: venv
 	\
 	${PYTHON} -m paal.tools.stamp_dist \
 		-d "${STAMP_DIST_DIR}" \
-		"paal.__about__:__revision__=$$REV"
+		'paal.__about__:__revision__=$$REV'
 
 
 ### Docker Wheel
