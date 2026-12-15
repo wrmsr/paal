@@ -1,4 +1,5 @@
 import functools
+import threading
 import typing as ta
 
 
@@ -10,20 +11,22 @@ CallableT = ta.TypeVar('CallableT', bound=ta.Callable)
 ##
 
 
+_MISSING = sentinel('_MISSING')
+
+
 class _AbstractBareCachedNullary:
     __slots__ = (
         '_fn',
         '_value',
-        '_missing',
     )
 
     def __init__(self, fn):
         super().__init__()
 
         self._fn = fn
-        self._value = self._missing = object()
+        self._value: ta.Any = _MISSING
 
-    def __call__(self, *args, **kwargs):  # noqa
+    def __call__(self):  # noqa
         raise TypeError
 
     def __get__(self, instance, owner=None):  # noqa
@@ -44,8 +47,8 @@ class _AbstractCachedNullary(_AbstractBareCachedNullary):
 
 
 class _BareCachedNullary(_AbstractBareCachedNullary):
-    def __call__(self, *args, **kwargs):  # noqa
-        if self._value is self._missing:
+    def __call__(self):  # noqa
+        if self._value is _MISSING:
             self._value = self._fn()
         return self._value
 
@@ -77,9 +80,46 @@ def static_init(fn: CallableT) -> CallableT:
 ##
 
 
+class _LockedBareCachedNullary(_AbstractBareCachedNullary):
+    __slots__ = ('_lock',)
+
+    def __init__(self, fn):
+        super().__init__(fn)
+
+        self._lock = threading.RLock()
+
+    def __call__(self):  # noqa
+        if (value := self._value) is not _MISSING:
+            return value
+        with self._lock:
+            if (value := self._value) is not _MISSING:
+                return value
+            value = self._fn()
+            self._value = value
+            return value
+
+
+def locked_bare_cached_nullary(fn: CallableT) -> CallableT:
+    return _LockedBareCachedNullary(fn)  # type: ignore
+
+
+#
+
+
+class _LockedCachedNullary(_LockedBareCachedNullary, _AbstractCachedNullary):
+    pass
+
+
+def locked_cached_nullary(fn: CallableT) -> CallableT:
+    return _LockedCachedNullary(fn)  # type: ignore
+
+
+##
+
+
 class _AsyncBareCachedNullary(_AbstractBareCachedNullary):
-    async def __call__(self, *args, **kwargs):
-        if self._value is self._missing:
+    async def __call__(self):
+        if self._value is _MISSING:
             self._value = await self._fn()
         return self._value
 
