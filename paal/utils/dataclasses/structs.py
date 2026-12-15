@@ -14,6 +14,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 
 from .. import check
 from .fields_ import field_modifier
+from .names import _STRUCT_OPTIONS_ATTR
 from .slots import _get_inherited_slots
 from .slots import _post_add_slots
 from .slots import _pre_add_slots
@@ -21,7 +22,6 @@ from .unboxed import UNBOXED_TYPES
 from .unboxed import UnboxedType
 from .unboxed import _UNBOXED_MEMBER_ALIGNS
 from .unboxed import _infer_auto_unboxed
-from .names import _STRUCT_OPTIONS_ATTR
 
 
 T = ta.TypeVar('T')

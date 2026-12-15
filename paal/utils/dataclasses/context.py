@@ -16,11 +16,11 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .names import _CACHED_HASH_ATTR
 from .codegen import _GenClass
 from .codegen import _GenFunc
 from .extras import ClassExtraOptions
 from .extras import get_class_extra_options
+from .names import _CACHED_HASH_ATTR
 
 
 if ta.TYPE_CHECKING:
