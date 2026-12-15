@@ -156,6 +156,11 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
+from ..ir.ops import StructCheckOffset
+from ..ir.ops import StructPack
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackByteArray
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
@@ -264,6 +269,11 @@ _BORROWING_OPS = (
     BytesSlice,
     BytesSliceToInt,
     BytesToInt,
+    StructPack,
+    StructPackInto,
+    StructCheckOffset,
+    StructUnpackBytes,
+    StructUnpackByteArray,
     TupleEqual,
     Tuple2Eq,
     TupleCompare,
@@ -377,6 +387,7 @@ _FRESH_OWNED_OPS = (
     StrConcat,
     StrRepeat,
     StrSlice,
+    StructPack,
     SwapLocal,
     ListToTuple,
     TupleConcat,
@@ -771,6 +782,7 @@ class OptimizeRefcounts(Pass):
                     StrSlice,
                     BytesConcat,
                     BytesSlice,
+                    StructPack,
                     ByteArraySlice,
                     IntBitop,
                     IntArithObj,

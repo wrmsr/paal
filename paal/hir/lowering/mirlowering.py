@@ -116,9 +116,11 @@ from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import Resumed
+from ..ir.ops import StoreField
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
@@ -272,6 +274,7 @@ _CAN_LEAVE = (
     LoadField,
     LoadMember,
     StoreMember,
+    StructUnpackBytes,
     GuardFunction,
     BoolOf,
     GuardIs,
@@ -441,7 +444,7 @@ class Lowerer(Emitter):
         self._leave_labels: dict[ta.Any, str] = {}
         self._leave_off_home: Temp | None = None
         self._shared_leave_bodies: dict[ta.Any, str] = {}
-        self._virt_cache: dict[VirtualRecord, MirValue] | None = None
+        self._virt_cache: dict[VirtualRecord | VirtualTuple, MirValue] | None = None
 
         # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
         # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
@@ -1835,91 +1838,116 @@ class Lowerer(Emitter):
         if isinstance(v, VirtualRecord):
             if self._virt_cache is not None and v in self._virt_cache:
                 return b.sr_dup(self._virt_cache[v])
-            ctor = v.ctor
-            if ctor is None:
-                cls_t = check.not_none(v.type)
-                cls_ptr = MirConst(id(cls_t))
-                tp_alloc = b.load(MirConst(id(cls_t) + _LL['type_alloc_offset']), ty=Ty.L)
-                made = check.not_none(b.call(tp_alloc, [(Ty.L, cls_ptr), (Ty.L, MirConst(0))], ty=Ty.L))
+
+            def _materialize_vr_body(fargs: ta.Sequence[Value]) -> MirValue:
+                ctor = v.ctor
+                if ctor is None:
+                    cls_t = check.not_none(v.type)
+                    cls_ptr = MirConst(id(cls_t))
+                    tp_alloc = b.load(MirConst(id(cls_t) + _LL['type_alloc_offset']), ty=Ty.L)
+                    made = check.not_none(b.call(tp_alloc, [(Ty.L, cls_ptr), (Ty.L, MirConst(0))], ty=Ty.L))
+                    ok = self._cont(cold=cold)
+                    b.jnz_nonnull(made, ok, self._out_of_memory())
+                    b.block(ok, cold=cold)
+                    for (off, kind, _), a in zip(v.alloc_stores, fargs, strict=True):
+                        addr = b.add(made, off)
+                        if kind == 'obj':
+                            ptr: MirValue
+                            if a.rep in (Rep.INT, Rep.FLOAT):
+                                ptr = self._box(self._val(a), a.rep)
+                            elif a.rep is Rep.BOOL:
+                                ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
+                            elif isinstance(a, (VirtualRecord, VirtualTuple)):
+                                ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
+                            elif isinstance(a, (Const, BoxBool)):
+                                ptr = b.sr_as_obj_steal(self._val(a))
+                            else:
+                                ptr = self._obj(a)
+                                b.incref(ptr)
+                            b.store(ptr, addr, ty=Ty.L)
+                        elif kind == 'bool':
+                            b.store(self._val(a), addr, ty=Ty.W, op='storeb')
+                        elif kind == 'f64':
+                            b.store(self._val(a), addr, ty=Ty.D)
+                        elif kind == 'f32':
+                            b.store(b.truncd(self._val(a)), addr, ty=Ty.S)
+                        elif kind in ('i64', 'u64'):
+                            b.store(self._val(a), addr, ty=Ty.L)
+                        elif kind in ('i8', 'u8'):
+                            b.store(self._val(a), addr, ty=Ty.W, op='storeb')
+                        elif kind in ('i16', 'u16'):
+                            b.store(self._val(a), addr, ty=Ty.W, op='storeh')
+                        elif kind in ('i32', 'u32'):
+                            b.store(self._val(a), addr, ty=Ty.W)
+                        else:
+                            raise ValueError(f'unknown alloc_store kind: {kind!r}')
+                    return b.sr_steal(made)
+
+                callee = self._obj(v.args[0])
+                scratch = self.scratch
+                boxed_temps: list[MirValue] = []
+                vr_srs: list[MirValue] = []
+                for a in fargs:
+                    vr_sr: MirValue
+                    if a.rep in (Rep.INT, Rep.FLOAT):
+                        vr_sr = b.sr_steal(self._box(self._val(a), a.rep))
+                        boxed_temps.append(vr_sr)
+
+                    elif a.rep is Rep.BOOL:
+                        vr_sr = self._bool_ref(self._val(a))
+
+                    elif isinstance(a, (VirtualRecord, VirtualTuple)):
+                        vr_sr = self._materialize_virtual(a)
+                        boxed_temps.append(vr_sr)
+
+                    elif isinstance(a, (Const, Null, BoxBool)):
+                        vr_sr = self._val(a)
+
+                    else:
+                        vr_sr = b.sr_borrow(self._val(a))
+
+                    vr_srs.append(vr_sr)
+
+                for k, vr_sr in enumerate(vr_srs):
+                    b.store(vr_sr, b.add(scratch, 8 * k), ty=Ty.L)
+                made = check.not_none(b.call(
+                    self.helper('ll_alloc_dataclass_unchecked'),
+                    [(Ty.L, self._tstate), (Ty.L, callee), (Ty.L, scratch),
+                     (Ty.L, MirConst(ctor.nfields)), (Ty.L, MirConst(ctor.stores_addr))],
+                    ty=Ty.L,
+                ))
+                for t in boxed_temps:
+                    b.sr_close(t)
                 ok = self._cont(cold=cold)
                 b.jnz_nonnull(made, ok, self._out_of_memory())
                 b.block(ok, cold=cold)
-                for (off, kind, _), a in zip(v.alloc_stores, v.args[1:], strict=True):
-                    addr = b.add(made, off)
-                    if kind == 'obj':
-                        ptr: MirValue
-                        if a.rep in (Rep.INT, Rep.FLOAT):
-                            ptr = self._box(self._val(a), a.rep)
-                        elif a.rep is Rep.BOOL:
-                            ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
-                        elif isinstance(a, VirtualRecord):
-                            ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
-                        elif isinstance(a, (Const, BoxBool)):
-                            ptr = b.sr_as_obj_steal(self._val(a))
-                        else:
-                            ptr = self._obj(a)
-                            b.incref(ptr)
-                        b.store(ptr, addr, ty=Ty.L)
-                    elif kind == 'bool':
-                        b.store(self._val(a), addr, ty=Ty.W, op='storeb')
-                    elif kind == 'f64':
-                        b.store(self._val(a), addr, ty=Ty.D)
-                    elif kind == 'f32':
-                        b.store(b.truncd(self._val(a)), addr, ty=Ty.S)
-                    elif kind in ('i64', 'u64'):
-                        b.store(self._val(a), addr, ty=Ty.L)
-                    elif kind in ('i8', 'u8'):
-                        b.store(self._val(a), addr, ty=Ty.W, op='storeb')
-                    elif kind in ('i16', 'u16'):
-                        b.store(self._val(a), addr, ty=Ty.W, op='storeh')
-                    elif kind in ('i32', 'u32'):
-                        b.store(self._val(a), addr, ty=Ty.W)
-                    else:
-                        raise ValueError(f'unknown alloc_store kind: {kind!r}')
-                res = b.sr_steal(made)
-                if self._virt_cache is not None:
-                    self._virt_cache[v] = res
-                return res
+                return b.sr_steal(made)
 
-            callee = self._obj(v.args[0])
-            scratch = self.scratch
-            boxed_temps: list[MirValue] = []
-            vr_srs: list[MirValue] = []
-            for a in v.args[1:]:
-                vr_sr: MirValue
-                if a.rep in (Rep.INT, Rep.FLOAT):
-                    vr_sr = b.sr_steal(self._box(self._val(a), a.rep))
-                    boxed_temps.append(vr_sr)
-
-                elif a.rep is Rep.BOOL:
-                    vr_sr = self._bool_ref(self._val(a))
-
-                elif isinstance(a, VirtualRecord):
-                    vr_sr = self._materialize_virtual(a)
-                    boxed_temps.append(vr_sr)
-
-                elif isinstance(a, (Const, Null, BoxBool)):
-                    vr_sr = self._val(a)
-
-                else:
-                    vr_sr = b.sr_borrow(self._val(a))
-
-                vr_srs.append(vr_sr)
-
-            for k, vr_sr in enumerate(vr_srs):
-                b.store(vr_sr, b.add(scratch, 8 * k), ty=Ty.L)
-            made = check.not_none(b.call(
-                self.helper('ll_alloc_dataclass_unchecked'),
-                [(Ty.L, self._tstate), (Ty.L, callee), (Ty.L, scratch),
-                 (Ty.L, MirConst(ctor.nfields)), (Ty.L, MirConst(ctor.stores_addr))],
-                ty=Ty.L,
-            ))
-            for t in boxed_temps:
-                b.sr_close(t)
-            ok = self._cont(cold=cold)
-            b.jnz_nonnull(made, ok, self._out_of_memory())
-            b.block(ok, cold=cold)
-            res = b.sr_steal(made)
+            res: MirValue
+            if v.nullable:
+                is_none_val = self._val(v.args[1])
+                b_none_lbl = self._cont(cold=cold)
+                b_mat_lbl = self._cont(cold=cold)
+                b_join_lbl = self._cont(cold=cold)
+                b.jnz(is_none_val, b_none_lbl, b_mat_lbl)
+                b.block(b_none_lbl, cold=cold)
+                none_sr = self._pinned(None)
+                b.jmp(b_join_lbl)
+                b.block(b_mat_lbl, cold=cold)
+                saved_vc = self._virt_cache
+                self._virt_cache = None
+                try:
+                    made_sr = _materialize_vr_body(v.args[2:])
+                finally:
+                    self._virt_cache = saved_vc
+                mat_end_lbl = check.not_none(b.cur_block).label
+                b.jmp(b_join_lbl)
+                b.block(b_join_lbl, cold=cold)
+                res_t = b.tmp()
+                b.emit(MirPhi(res_t, Ty.L, ((b_none_lbl, none_sr), (mat_end_lbl, made_sr))))
+                res = res_t
+            else:
+                res = _materialize_vr_body(v.args[1:])
             if self._virt_cache is not None:
                 self._virt_cache[v] = res
             return res
@@ -1942,6 +1970,8 @@ class Lowerer(Emitter):
             b.block(ok, cold=cold)
             return b.sr_steal(made)
 
+        if self._virt_cache is not None and v in self._virt_cache:
+            return b.sr_dup(self._virt_cache[v])
         n = len(v.args)
         if n == 0:
             return self._pinned(())
@@ -1955,7 +1985,7 @@ class Lowerer(Emitter):
             elif a.rep is Rep.BOOL:
                 sr = self._bool_ref(self._val(a))
 
-            elif isinstance(a, VirtualRecord):
+            elif isinstance(a, (VirtualRecord, VirtualTuple)):
                 sr = self._materialize_virtual(a)
 
             elif isinstance(a, (Const, Null, BoxBool)):
@@ -1973,7 +2003,10 @@ class Lowerer(Emitter):
         ok = self._cont(cold=cold)
         b.jnz_nonnull(made, ok, self._out_of_memory())
         b.block(ok, cold=cold)
-        return b.sr_steal(made)
+        res_vt = b.sr_steal(made)
+        if self._virt_cache is not None:
+            self._virt_cache[v] = res_vt
+        return res_vt
 
     def _frame_form(self, entry: StackEntry, objects: ta.Mapping[int, MirValue] | None = None) -> MirValue:
         """
@@ -2206,7 +2239,7 @@ class Lowerer(Emitter):
     def _materialize_vr(
             self,
             index: int,
-            vr: VirtualRecord,
+            vr: VirtualRecord | VirtualTuple,
             live: MirValue | None = None,
     ) -> MirValue:
         b = self._b
@@ -2242,7 +2275,7 @@ class Lowerer(Emitter):
         out: dict[int, MirValue] = {}
         for index, v in state.pending:
             need = index in borrowed
-            if isinstance(v, VirtualRecord):
+            if isinstance(v, (VirtualRecord, VirtualTuple)):
                 ref = self._materialize_vr(
                     index,
                     v,
@@ -2698,7 +2731,9 @@ class Lowerer(Emitter):
                 op.state is not None and can_leave and
                 not (isinstance(op, FloatBinary) and op.op not in ('div', 'pow')) and
                 not (isinstance(op, IntBinary) and (op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked)) and
-                not (isinstance(op, IntAbs) and not op.checked)
+                not (isinstance(op, IntAbs) and not op.checked) and
+                not (isinstance(op, StoreField) and op.fresh) and
+                not (isinstance(op, StoreMember) and not op.checked)
         ):
             forced = self.leaves == self._force_leave
             if forced and not isinstance(op, Release):
@@ -2766,7 +2801,7 @@ class Lowerer(Emitter):
                 out = self._unbox_int(op)
 
         elif isinstance(op, MaterializeLocal):
-            if isinstance(op.args[0], VirtualRecord):
+            if isinstance(op.args[0], (VirtualRecord, VirtualTuple)):
                 out = self._materialize_vr(
                     op.index,
                     op.args[0],

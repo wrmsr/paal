@@ -96,6 +96,8 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
+from ..ir.ops import StructPack
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import TupleConcat
@@ -184,6 +186,7 @@ _NEVER_NONE_OPS = (
     StrSlice,
     BytesConcat,
     BytesSlice,
+    StructPack,
     ByteArraySlice,
     ListToTuple,
     TupleConcat,
@@ -244,6 +247,7 @@ _DEAD_PURE = (
     RangeIdx,
     ArrayBuf,
     ArrayLen,
+    StructUnpackBytes,
 )
 
 

@@ -526,7 +526,12 @@ paal_hir_finish_pushed(
             PyCodeObject *code = _PyFrame_GetCode(f);
             f->instr_ptr = paal_frame_bytecode(f, code) + off / static_cast<int>(sizeof(_Py_CODEUNIT));
         }
-        (void)paal_rt_frame_on_thread_bytecode(tstate, f);
+        if (!paal_rt_frame_ensure_thread_bytecode(tstate, f)) {
+            if (result != nullptr && result != PAAL_HIR_NO_RESULT) {
+                Py_DECREF(result);
+            }
+            result = nullptr;
+        }
         paal_rt_leave_recursive_py(tstate);
         tstate->current_frame = prev;
         result = _PyEval_EvalFrameDefault(tstate, f, result == nullptr ? 1 : 0);

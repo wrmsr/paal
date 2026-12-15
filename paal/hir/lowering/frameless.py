@@ -113,6 +113,8 @@ from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
@@ -190,6 +192,7 @@ _IMPURE_CORO_OPS: tuple[type[Op], ...] = (
     ArrayAppendInt,
     ArrayPopInt,
     StoreByteArrayItem,
+    StructPackInto,
     ListAppend,
     ListExtend,
     ByteArrayExtend,
@@ -396,7 +399,7 @@ def _op_never_leaves(op: Op) -> bool:
     return (
         isinstance(op, (ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)) or
         (isinstance(op, StoreField) and op.fresh) or
-        (isinstance(op, (LoadMember, StoreMember)) and op.state is None) or
+        (isinstance(op, (LoadMember, StoreMember, StructUnpackBytes)) and op.state is None) or
         (isinstance(op, (IntBinary, IntAbs)) and not op.checked)
     )
 

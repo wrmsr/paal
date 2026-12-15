@@ -15,6 +15,7 @@ from ...sites.caches import RecordCtor
 from ...utils import dataclasses as dc
 from .reps import Rep
 from .states import FrameState
+from .structs import StructPlan
 from .values import Value
 
 
@@ -1336,6 +1337,123 @@ class BytesSliceToInt(Op):
     def attrs(self) -> str:
         en = 'big' if self.big_endian else 'little'
         return f'{en} mask={self.none_mask}' if self.none_mask else en
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class StructPack(Op):
+    """
+    Specialized constant-format `struct.pack` / `Struct.pack`: validates and packs scalar fields (`args[0..k-1]`)
+    into a stack buffer and returns a fresh exact `bytes` object via `PyBytes_FromStringAndSize`. Leaves through
+    `state` on range/type/float-overflow error. Runs no Python.
+    """
+
+    plan: StructPlan
+    checked_mask: int = 0xFF
+    rep: Rep | None = Rep.REF
+    type: type | None = bytes
+
+    LEAVES = True
+    SCRATCH = 9  # 64B packed byte buffer + 8B scalar unbox slot
+
+    def attrs(self) -> str:
+        fs = ','.join(f'{">" if f.big_endian else "<"}{f.kind}@{f.offset}' for f in self.plan.fields)
+        return f'{self.plan.size}B [{fs}]' + (' unchecked' if self.checked_mask == 0 else '')
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class StructPackInto(Op):
+    """
+    Specialized constant-format `struct.pack_into` / `Struct.pack_into` into exact `bytearray` `args[0]` at
+    `Rep.INT` offset `args[1]` with scalar field values `args[2..k+1]`. Packs into a stack buffer first (zero
+    mutation on range/type error), then writes atomically under the free-threaded `bytearray` lock. Runs no Python.
+    """
+
+    plan: StructPlan
+    checked_mask: int = 0xFF
+    non_neg: bool = False
+    rep: Rep | None = None
+
+    LEAVES = True
+    SCRATCH = 9  # 64B packed byte buffer + 8B scalar unbox slot
+
+    def attrs(self) -> str:
+        fs = ','.join(f'{">" if f.big_endian else "<"}{f.kind}@{f.offset}' for f in self.plan.fields)
+        uc = ' unchecked' if self.checked_mask == 0 else ''
+        nn = ' >=0' if self.non_neg else ''
+        return f'{self.plan.size}B [{fs}]{uc}{nn}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class StructCheckOffset(Op):
+    """
+    Validate exact `bytes` `args[0]` length and `Rep.INT` offset `args[1]` for a `size`-byte struct unpack
+    (`exact=True`: requires `len(buf) == size` and returns `0`; `exact=False`: adjusts negative offset and checks
+    `0 <= off <= len(buf) - size`). Leaves through `state` on out-of-bounds. Runs no Python.
+    """
+
+    size: int
+    exact: bool = False
+    non_neg: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+
+    def attrs(self) -> str:
+        ex = ' exact' if self.exact else ''
+        nn = ' >=0' if self.non_neg else ''
+        return f'{self.size}B{ex}{nn}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class StructUnpackBytes(Op):
+    """
+    Lock-free scalar read of one field (`kind` at `+offset`, optional big-endian byte swap) from exact immutable
+    `bytes` `args[0]` at validated non-negative offset `args[1]` (produced by `StructCheckOffset`). Only `'i64'`
+    and `'u64'` can leave through `state` (when outside signed 59-bit `Rep.INT`). Runs no Python.
+    """
+
+    offset: int
+    kind: str
+    big_endian: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+
+    def attrs(self) -> str:
+        en = '>' if self.big_endian else '<'
+        return f'{en}{self.kind}@{self.offset}'
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class StructUnpackByteArray(Op):
+    """
+    Free-threaded single-field scalar unpack from exact `bytearray` `args[0]` at `Rep.INT` offset `args[1]`
+    (`total_size` bounds-checked atomically under the `bytearray` lock, reading `kind` at `+offset`). Leaves
+    through `state` on out-of-bounds or >59-bit `i64`/`u64`. Runs no Python.
+    """
+
+    total_size: int
+    offset: int
+    kind: str
+    big_endian: bool = False
+    exact: bool = False
+    non_neg: bool = False
+    rep: Rep | None = Rep.INT
+
+    ARG_REPS = (Rep.REF, Rep.INT)
+    LEAVES = True
+    SCRATCH = 1  # 8B scalar output slot
+
+    def attrs(self) -> str:
+        en = '>' if self.big_endian else '<'
+        ex = ' exact' if self.exact else ''
+        return f'{self.total_size}B {en}{self.kind}@{self.offset}{ex}'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -3070,12 +3188,14 @@ class VirtualRecord(Op):
     ctor: RecordCtor | None = None
     alloc_stores: tuple[tuple[int, str, str], ...] = ()
     owned_mask: int = 0
+    nullable: bool = False  # If True, `args = [cls_const, is_none_bool, f0, ...]` -> cold path returns None if is_none
     rep: Rep | None = Rep.REF
 
     SCRATCH = 8
 
     def attrs(self) -> str:
-        return class_name(self.type) if self.type is not None else 'record'
+        nm = class_name(self.type) if self.type is not None else 'record'
+        return f'{nm}?' if self.nullable else nm
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

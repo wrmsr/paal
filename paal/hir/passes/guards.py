@@ -166,6 +166,11 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
+from ..ir.ops import StructCheckOffset
+from ..ir.ops import StructPack
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackByteArray
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import Tuple2Eq
@@ -273,6 +278,11 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     BytesSlice,
     BytesSliceToInt,
     BytesToInt,
+    StructPack,
+    StructPackInto,
+    StructCheckOffset,
+    StructUnpackBytes,
+    StructUnpackByteArray,
     TupleEqual,
     Tuple2Eq,
     TupleCompare,
@@ -451,6 +461,7 @@ _DEFINITELY_NON_NULL = (
     StrRepeat,
     BytesConcat,
     BytesSlice,
+    StructPack,
     ByteArraySlice,
     ListSlice,
     ListRepeat,
@@ -485,6 +496,11 @@ _NON_ESCAPING_USES = (
     LoadField,
     LoadMember,
     StoreMember,
+    StructPack,
+    StructPackInto,
+    StructCheckOffset,
+    StructUnpackBytes,
+    StructUnpackByteArray,
     Close,
 )
 

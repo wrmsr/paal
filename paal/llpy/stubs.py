@@ -32,10 +32,12 @@ def ensure_loaded() -> StubRegistry:
             from .lib import mappings  # noqa: PLC0415
             from .lib import runtime  # noqa: PLC0415
             from .lib import seqs  # noqa: PLC0415
+            from .lib import structs  # noqa: PLC0415
             from .lib import typechecks  # noqa: PLC0415
 
             ints.register(STUBS)
             seqs.register(STUBS)
+            structs.register(STUBS)
             containers.register(STUBS)
             mappings.register(STUBS)
             runtime.register(STUBS)

@@ -134,7 +134,7 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
         drive(return_point, [(1, 2), ([1], [2])])
         g_rp = graph_of(return_point)
         assert g_rp.count('fresh') == 3, g_rp
-        spliced_blk = g_rp.split('; spliced', 1)[1].split('; after call', 1)[0]
+        spliced_blk = g_rp.split('; spliced', 1)[1].split('; after call', 1)[0] if '; spliced' in g_rp else g_rp
         assert 'Release' not in spliced_blk, g_rp
 
         drive(make_branch, [(5, False), (5, True)])

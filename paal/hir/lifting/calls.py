@@ -37,6 +37,9 @@ from ...sites.caches import BuiltinCall
 from ...sites.caches import KnownCall
 from ...sites.calls import _abc_shortcut
 from ...utils import dataclasses as dc
+from ..ir.ops import MEMBER_FLOAT_KINDS
+from ..ir.ops import MEMBER_INT_KINDS
+from ..ir.ops import MEMBER_LOAD_LEAVES
 from ..ir.ops import MEMBER_STORE_LEAVES
 from ..ir.ops import UNBOXED_RET_INT
 from ..ir.ops import AbcToken
@@ -45,6 +48,8 @@ from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayPopInt
 from ..ir.ops import BisectInt
 from ..ir.ops import BoolNot
+from ..ir.ops import BoolOf
+from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxInt
 from ..ir.ops import BuildEmptyDict
@@ -62,6 +67,7 @@ from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import CTarget
 from ..ir.ops import DeleteField
@@ -106,6 +112,11 @@ from ..ir.ops import SetDiscard
 from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
+from ..ir.ops import StructCheckOffset
+from ..ir.ops import StructPack
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackByteArray
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import Truth
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxInt
@@ -119,6 +130,7 @@ from ..ir.ops import is_s59_int
 from ..ir.ops import unpack_unboxed_sig
 from ..ir.reps import Rep
 from ..ir.states import FrameState
+from ..ir.structs import parse_struct_format
 from ..ir.values import Value
 from ..profiling.kinds.callees import Callee
 from ..profiling.kinds.callees import Callees
@@ -580,6 +592,7 @@ def _build_pure_bound_ml_map() -> dict[int, tuple[object, CTarget]]:
         re.Match.groups,
         re.Match.groupdict,
         struct.Struct.pack,
+        struct.Struct.pack_into,
         struct.Struct.unpack,
         struct.Struct.unpack_from,
         str.encode,
@@ -901,6 +914,16 @@ def _pure_c_info(
             return (False, bytes, g)
         return None
 
+    if obj is struct.pack_into:
+        pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
+        if (
+                n >= 3 and
+                (g := _chk([(0, (str, bytes)), (1, (bytearray,)), (2, (int,)), *((i, pack_t) for i in range(3, n))]))
+                is not None
+        ):
+            return (True, _NONE_TYPE, g)
+        return None
+
     if obj is struct.unpack:
         if n == 2 and (g := _chk(((0, (str, bytes)), (1, (bytes, bytearray))))) is not None:
             return (False, tuple, g)
@@ -921,6 +944,16 @@ def _pure_c_info(
         pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
         if (g := _chk([(i, pack_t) for i in range(n)])) is not None:
             return (False, bytes, g)
+        return None
+
+    if obj is struct.Struct.pack_into or (
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is struct.Struct and
+            getattr(obj, '__name__', None) == 'pack_into'
+    ):
+        pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
+        if n >= 2 and (g := _chk([(0, (bytearray,)), (1, (int,)), *((i, pack_t) for i in range(2, n))])) is not None:
+            return (True, _NONE_TYPE, g)
         return None
 
     if obj is struct.Struct.unpack or (
@@ -2611,6 +2644,16 @@ class CallRules:
             return False
         # (asked before the frame is put in order for the call: what is known of the receiver's type holds up to it)
         callee, receiver = lf.settle(n_in), lf.settle(n_in - 1)
+
+        # Constant-format `struct.{pack,pack_into,unpack,unpack_from}` / `Struct.{...}` lowered directly to scalar
+        # HIR ops + `VirtualTuple` (zero `_struct` C call, zero `BoxInt`, zero 1-tuple allocation on `unpack(...)[0]`).
+        if (
+                speculate and not lf.observed and isinstance(callee, Const) and
+                (lf.inline is None or lf.inline.resumed is not None) and
+                self._struct_call(instr, callee, receiver)
+        ):
+            return True
+
         target = None if many else self._c_target(callee, receiver, nargs)
 
         # Pure non-callback C calls (e.g. array.array, list.pop, StringIO.write, str.startswith,
@@ -3134,6 +3177,348 @@ class CallRules:
         if lf.inline is None:
             lf.emit(self._l.arena.alloc(CheckBreaker, instr=instr, state=lf.frame_state(then)))
         lf.ran_python(then, defer_frame_guard=fl_keep_locals and isinstance(op, CallKnown))
+        return True
+
+    def _struct_call(self, instr: DecodedInstr, callee: Const, receiver: Value) -> bool:
+        """
+        Specialize constant-format `struct.{pack,pack_into,unpack,unpack_from}` and `Struct.{...}` calls into
+        direct scalar HIR ops (`StructPack`, `StructPackInto`, `StructCheckOffset` + `StructUnpackBytes`,
+        `StructUnpackByteArray`) wrapped in `VirtualTuple` for `unpack`/`unpack_from`.
+        """
+
+        lf = self._l
+        st = lf.state
+        nargs = instr.oparg
+        n_in = nargs + 2
+        base_idx = len(st.stack) - n_in
+        arg_entries = st.stack[base_idx + 2:] if nargs else []
+
+        obj = callee.obj
+        op_kind: str
+        fmt_obj: object
+        arg_start: int
+
+        if isinstance(receiver, Null) and obj in (
+                struct.pack,
+                struct.pack_into,
+                struct.unpack,
+                struct.unpack_from,
+        ):
+            if nargs < 1 or not isinstance(arg_entries[0].value, Const):
+                return False
+            op_kind = obj.__name__
+            fmt_obj = arg_entries[0].value.obj
+            arg_start = 1
+
+        elif (
+                isinstance(receiver, Null) and
+                (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+                type(getattr(obj, '__self__', None)) is struct.Struct
+        ):
+            bname = getattr(obj, '__name__', '')
+            if bname not in ('pack', 'pack_into', 'unpack', 'unpack_from'):
+                return False
+            op_kind = bname
+            fmt_obj = obj.__self__.format
+            arg_start = 0
+
+        elif (
+                isinstance(receiver, Const) and type(receiver.obj) is struct.Struct and
+                obj in (
+                    struct.Struct.pack,
+                    struct.Struct.pack_into,
+                    struct.Struct.unpack,
+                    struct.Struct.unpack_from,
+                )
+        ):
+            op_kind = obj.__name__
+            fmt_obj = receiver.obj.format
+            arg_start = 0
+
+        elif (
+                isinstance(receiver, Null) and
+                obj in (
+                    struct.Struct.pack,
+                    struct.Struct.pack_into,
+                    struct.Struct.unpack,
+                    struct.Struct.unpack_from,
+                ) and
+                nargs >= 1 and isinstance(arg_entries[0].value, Const) and
+                type(arg_entries[0].value.obj) is struct.Struct
+        ):
+            op_kind = obj.__name__
+            fmt_obj = arg_entries[0].value.obj.format
+            arg_start = 1
+
+        else:
+            return False
+
+        plan = parse_struct_format(fmt_obj)
+        if plan is None:
+            return False
+
+        vals = arg_entries[arg_start:]
+        virt_types = (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)
+
+        def _can_int_arg(e: Entry, *, allow_wide_ref: bool = False) -> bool:
+            v = e.value
+            if isinstance(v, virt_types):
+                return False
+            if v.rep in (Rep.INT, Rep.BOOL):
+                return True
+            if v.rep is not Rep.REF:
+                return False
+            if isinstance(v, Const):
+                return type(v.obj) is int and (allow_wide_ref or is_s59_int(v.obj))
+            kt = lf.known_type(v)
+            return kt in (None, int)
+
+        def _can_field_arg(e: Entry, fkind: str) -> bool:
+            v = e.value
+            if isinstance(v, virt_types):
+                return False
+            if fkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
+                return _can_int_arg(e, allow_wide_ref=False)
+            if fkind in ('i64', 'u64'):
+                return _can_int_arg(e, allow_wide_ref=True)
+            if fkind in ('f32', 'f64'):
+                if v.rep in (Rep.FLOAT, Rep.INT):
+                    return True
+                if v.rep is not Rep.REF:
+                    return False
+                if isinstance(v, Const):
+                    if type(v.obj) is float:
+                        return True
+                    if type(v.obj) is int:
+                        try:
+                            float(v.obj)
+                        except OverflowError:
+                            return False
+                        return True
+                    return False
+                kt = lf.known_type(v)
+                return kt in (None, float, int)
+            # bool ('?')
+            if v.rep in (Rep.BOOL, Rep.INT):
+                return True
+            if v.rep is Rep.REF:
+                return (isinstance(v, Const) and type(v.obj) is bool) or lf.known_type(v) is bool
+            return False
+
+        def _prep_int(e: Entry, state: FrameState) -> Value:
+            v = e.value
+            if v.rep is Rep.INT:
+                return v
+            if v.rep is Rep.BOOL:
+                return lf.emit(self._l.arena.alloc(BoolToInt, args=[v]))
+            return lf.int_of(e, state)
+
+        def _prep_field(e: Entry, fkind: str, state: FrameState) -> Value:
+            v = e.value
+            if fkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
+                return _prep_int(e, state)
+            if fkind in ('i64', 'u64'):
+                if v.rep is Rep.INT:
+                    return v
+                if v.rep is Rep.BOOL:
+                    return lf.emit(self._l.arena.alloc(BoolToInt, args=[v]))
+                if isinstance(v, Const) and is_s59_int(v.obj):
+                    return lf.emit(self._l.arena.alloc(ConstInt, value=v.obj))
+                # Keep wide/unknown REF int as Rep.REF so full 64-bit values never deopt on 59-bit UnboxInt.
+                return v
+            if fkind in ('f32', 'f64'):
+                if v.rep is Rep.FLOAT:
+                    return v
+                if v.rep is Rep.INT:
+                    return lf.emit(self._l.arena.alloc(IntToFloat, args=[v], exact=False))
+                if isinstance(v, Const) and type(v.obj) is int:
+                    fobj = float(v.obj)
+                    lf.pin(fobj)
+                    return lf.emit(self._l.arena.alloc(ConstFloat, obj=fobj))
+                kt = lf.known_type(v)
+                return lf.number_val(e, kt if kt in (float, int) else None, state)
+            # bool ('?')
+            if v.rep is Rep.BOOL:
+                return v
+            if v.rep is Rep.INT:
+                return lf.emit(self._l.arena.alloc(
+                    IntCompare, cond='ne', args=[v, lf.emit(self._l.arena.alloc(ConstInt, value=0))],
+                ))
+            if isinstance(v, Const) and type(v.obj) is bool:
+                return lf.emit(self._l.arena.alloc(ConstBool, value=v.obj))
+            return lf.emit(self._l.arena.alloc(BoolOf, args=[v], state=state))
+
+        state = lf.frame_state(instr)
+        window = list(st.stack[base_idx:])
+
+        if op_kind == 'pack':
+            if len(vals) != len(plan.fields):
+                return False
+            if not all(_can_field_arg(e, f.kind) for e, f in zip(vals, plan.fields)):
+                return False
+            prepared = [_prep_field(e, f.kind, state) for e, f in zip(vals, plan.fields)]
+            res = lf.emit(self._l.arena.alloc(
+                StructPack,
+                plan=plan,
+                checked_mask=(1 << len(plan.fields)) - 1,
+                args=prepared,
+                state=state,
+            ))
+            del st.stack[base_idx:]
+            st.stack.append(Entry(res, owned=True))
+            rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
+            if rels:
+                lf.release(instr, rels)
+            return True
+
+        if op_kind == 'pack_into':
+            if len(vals) != 2 + len(plan.fields):
+                return False
+            buf_e, off_e = vals[0], vals[1]
+            fvals = vals[2:]
+            if buf_e.value.rep is not Rep.REF or buf_e.local is not None or isinstance(buf_e.value, virt_types):
+                return False
+            buf_kt = lf.known_type(buf_e.value)
+            if buf_kt is not None and buf_kt is not bytearray:
+                return False
+            if buf_kt is None:
+                if not lf.speculates:
+                    return False
+                obs = self._observed_call_args(instr.offset, nargs)
+                if arg_start < len(obs) and obs[arg_start] is not None:
+                    seen_b = obs[arg_start]
+                    if seen_b is not None and (seen_b.types != 1 or seen_b.cls is not bytearray):
+                        return False
+            if not _can_int_arg(off_e) or not all(_can_field_arg(e, f.kind) for e, f in zip(fvals, plan.fields)):
+                return False
+            if buf_kt is not bytearray:
+                ba_ver = _rt.type_version(bytearray)
+                if not ba_ver:
+                    return False
+                lf.guard_type(buf_e.value, bytearray, ba_ver, state)
+            off_v = _prep_int(off_e, state)
+            non_neg = isinstance(off_v, ConstInt) and off_v.value >= 0
+            prepared = [_prep_field(e, f.kind, state) for e, f in zip(fvals, plan.fields)]
+            lf.emit(self._l.arena.alloc(
+                StructPackInto,
+                plan=plan,
+                checked_mask=(1 << len(plan.fields)) - 1,
+                non_neg=non_neg,
+                args=[buf_e.value, off_v, *prepared],
+                state=state,
+            ))
+            if lf.inline is not None:
+                lf.inline.done = True
+            del st.stack[base_idx:]
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=None, type=type(None))), owned=False))
+            rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
+            if rels:
+                lf.release(instr, rels)
+            return True
+
+        # unpack / unpack_from
+        exact = op_kind == 'unpack'
+        u_off_e: Entry | None
+        if exact:
+            if len(vals) != 1:
+                return False
+            buf_e, u_off_e = vals[0], None
+        else:
+            if len(vals) not in (1, 2):
+                return False
+            buf_e = vals[0]
+            u_off_e = vals[1] if len(vals) == 2 else None
+
+        if buf_e.value.rep is not Rep.REF or buf_e.local is not None or isinstance(buf_e.value, virt_types):
+            return False
+        if u_off_e is not None and not _can_int_arg(u_off_e):
+            return False
+
+        buf_cls = lf.known_type(buf_e.value)
+        if buf_cls is None:
+            if not lf.speculates:
+                return False
+            obs = self._observed_call_args(instr.offset, nargs)
+            seen_buf = obs[arg_start] if arg_start < len(obs) else None
+            if seen_buf is not None:
+                if seen_buf.types != 1 or seen_buf.cls not in (bytes, bytearray):
+                    return False
+                buf_cls = seen_buf.cls
+            elif arg_start == 1 and lf.profile.read(Callees, instr.offset) is not None:
+                # `Callees` only records `arg0_cls` (`fmt`/`Struct`), never `arg1` (`buf`).
+                buf_cls = bytes
+            else:
+                return False
+
+        if buf_cls not in (bytes, bytearray):
+            return False
+        if buf_cls is bytearray and len(plan.fields) != 1:
+            return False
+
+        if lf.known_type(buf_e.value) is not buf_cls:
+            bver = _rt.type_version(buf_cls)
+            if not bver:
+                return False
+            lf.guard_type(buf_e.value, buf_cls, bver, state)
+
+        off_v = (
+            lf.emit(self._l.arena.alloc(ConstInt, value=0))
+            if u_off_e is None else _prep_int(u_off_e, state)
+        )
+        non_neg = u_off_e is None or (isinstance(off_v, ConstInt) and off_v.value >= 0)
+
+        field_vals: list[Value] = []
+        if buf_cls is bytes:
+            eff_off = lf.emit(self._l.arena.alloc(
+                StructCheckOffset,
+                size=plan.size,
+                exact=exact,
+                non_neg=non_neg,
+                args=[buf_e.value, off_v],
+                state=state,
+            ))
+            for f in plan.fields:
+                f_rep = (
+                    Rep.INT if f.kind in MEMBER_INT_KINDS
+                    else Rep.FLOAT if f.kind in MEMBER_FLOAT_KINDS
+                    else Rep.BOOL
+                )
+                f_state = state if f.kind in MEMBER_LOAD_LEAVES else None
+                field_vals.append(lf.emit(self._l.arena.alloc(
+                    StructUnpackBytes,
+                    offset=f.offset,
+                    kind=f.kind,
+                    big_endian=f.big_endian,
+                    rep=f_rep,
+                    args=[buf_e.value, eff_off],
+                    state=f_state,
+                )))
+        else:
+            f0 = plan.fields[0]
+            f_rep = (
+                Rep.INT if f0.kind in MEMBER_INT_KINDS
+                else Rep.FLOAT if f0.kind in MEMBER_FLOAT_KINDS
+                else Rep.BOOL
+            )
+            field_vals.append(lf.emit(self._l.arena.alloc(
+                StructUnpackByteArray,
+                total_size=plan.size,
+                offset=f0.offset,
+                kind=f0.kind,
+                big_endian=f0.big_endian,
+                exact=exact,
+                non_neg=non_neg,
+                rep=f_rep,
+                args=[buf_e.value, off_v],
+                state=state,
+            )))
+
+        vt = lf.emit(self._l.arena.alloc(VirtualTuple, args=field_vals))
+        del st.stack[base_idx:]
+        st.stack.append(Entry(vt, owned=False))
+        rels = [e.value for e in window if e.owned and e.value.rep is Rep.REF]
+        if rels:
+            lf.release(instr, rels)
         return True
 
     def _observed_call_args(

@@ -55,6 +55,11 @@ from ..ir.ops import RangeIdx
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreMember
 from ..ir.ops import StrOrdItem
+from ..ir.ops import StructCheckOffset
+from ..ir.ops import StructPack
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackByteArray
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualRangeIter
 from ..ir.reps import Rep
@@ -607,6 +612,48 @@ class AnalyzeIntRanges(Pass):
 
                 elif isinstance(op, LoadMember) and op.rep is Rep.INT:
                     new_r = _MEMBER_RANGES.get(op.kind, _TOP)
+
+                elif isinstance(op, StructCheckOffset):
+                    if not op.non_neg and not op.exact:
+                        olo, _ = _get_r(op.args[1], cur, def_range)
+                        if olo >= 0:
+                            op.non_neg = True
+                            changed = True
+                    new_r = (0, 0) if op.exact else (0, _S59_MAX)
+
+                elif isinstance(op, StructUnpackBytes):
+                    if op.rep is Rep.INT:
+                        new_r = _MEMBER_RANGES.get(op.kind, _TOP)
+
+                elif isinstance(op, StructUnpackByteArray):
+                    if not op.non_neg and not op.exact:
+                        olo, _ = _get_r(op.args[1], cur, def_range)
+                        if olo >= 0:
+                            op.non_neg = True
+                            changed = True
+                    if op.rep is Rep.INT:
+                        new_r = _MEMBER_RANGES.get(op.kind, _TOP)
+
+                elif isinstance(op, (StructPack, StructPackInto)):
+                    if isinstance(op, StructPackInto) and not op.non_neg:
+                        olo, _ = _get_r(op.args[1], cur, def_range)
+                        if olo >= 0:
+                            op.non_neg = True
+                            changed = True
+                    fargs = op.args[2:] if isinstance(op, StructPackInto) else op.args
+                    mask = op.checked_mask
+                    for fi, (sf, fa) in enumerate(zip(op.plan.fields, fargs)):
+                        if not ((mask >> fi) & 1) or fa.rep is not Rep.INT:
+                            continue
+                        if sf.kind == 'i64':
+                            mask &= ~(1 << fi)
+                        elif (mr := _MEMBER_RANGES.get(sf.kind)) is not None:
+                            vlo, vhi = _get_r(fa, cur, def_range)
+                            if mr[0] <= vlo and vhi <= mr[1]:
+                                mask &= ~(1 << fi)
+                    if mask != op.checked_mask:
+                        op.checked_mask = mask
+                        changed = True
 
                 elif isinstance(op, UnboxInt) and not op.maybe_null:
                     src = op.args[0]

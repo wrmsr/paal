@@ -112,6 +112,7 @@ from ..ir.ops import StrConcat
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
+from ..ir.ops import StructPack
 from ..ir.ops import SwapLocal
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleItem
@@ -127,6 +128,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
@@ -198,6 +200,7 @@ _FRESH_OWNED_OPS = (
     StrConcat,
     StrRepeat,
     StrSlice,
+    StructPack,
     SwapLocal,
     ListToTuple,
     TupleConcat,
@@ -621,7 +624,7 @@ class ForwardLoads(Pass):
                     continue
                 wb, wj, sf = wlist[0]
                 iv = _strip_dup(sf.args[1])
-                if isinstance(iv, (Null, VirtualRecord)) or iv.rep is not Rep.REF:
+                if isinstance(iv, (Null, VirtualRecord, VirtualTuple)) or iv.rep is not Rep.REF:
                     continue
                 if not _is_always_alive(iv):
                     if iv in killed_vals:

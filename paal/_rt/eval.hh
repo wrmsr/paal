@@ -58,6 +58,9 @@ extern uintptr_t paal_rt_monitored_ivers;
 __attribute__((noinline)) bool
 paal_rt_frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame);
 
+__attribute__((noinline)) bool
+paal_rt_frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame);
+
 __attribute__((noinline)) PyObject *
 paal_rt_finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged);
 

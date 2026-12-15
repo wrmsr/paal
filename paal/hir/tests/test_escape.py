@@ -1596,7 +1596,7 @@ def test_wave2_nested_loop_local_and_mutable_virtual_records(monkeypatch) -> Non
 
         drive(loop_local_rec, [(10,), (20,)])
         gl = graph_of(loop_local_rec)
-        assert 'VirtualRecord' in gl and 'CallRecord' not in gl, gl
+        assert 'CallRecord' not in gl and 'AllocInstance' not in gl and 'GuardFunction' in gl, gl
         assert loop_local_rec(5) == sum(float(i) + float(i + 1) for i in range(5))
 
         drive(mutable_rec, [(1.0, 2.0, 3.0, 2.0), (2.0, 3.0, 4.0, 5.0)])

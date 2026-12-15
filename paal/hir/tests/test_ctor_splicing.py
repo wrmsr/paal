@@ -181,10 +181,10 @@ def _ns() -> dict:
 def test_ctor_splicing_and_top_level_dict_shapes() -> None:
     ns = _ns()
     with hir_session():
-        # 1. 0-arg object.__init__ -> AllocInstance, zero Call.
+        # 1. 0-arg object.__init__ -> AllocInstance (or fully scalar-replaced VirtualRecord), zero Call.
         drive(ns['make_empty'], [()])
         g_e = graph_of(ns['make_empty'])
-        assert 'AllocInstance Empty' in g_e and 'Call' not in g_e, g_e
+        assert ('AllocInstance Empty' in g_e or 'VirtualRecord Empty' in g_e) and 'Call' not in g_e, g_e
 
         # 2. Subclass with super().__init__(), default args, kwonly defaults, BuildList -> spliced!
         drive(ns['make_child_pos'], [(3,)])
@@ -225,10 +225,13 @@ def test_ctor_splicing_and_top_level_dict_shapes() -> None:
         g_td = graph_of(ns['try_dict_get'])
         assert 'DictItem or land in ' in g_td, g_td
 
-        # 8. Storing a VirtualTuple (`*args`) to an attribute inside a spliced __init__ materializes cleanly!
+        # 8. Storing a VirtualTuple (`*args`) to an attribute inside a spliced __init__ scalar-replaces
+        #    `VarArgsBox` away and materializes only the returned `BuildTuple 2`!
         drive(ns['make_varargs_box'], [(1, 2)])
         g_vb = graph_of(ns['make_varargs_box'])
-        assert 'AllocInstance VarArgsBox' in g_vb and 'BuildTuple 2' in g_vb, g_vb
+        assert 'GuardFunction VarArgsBox.__init__' in g_vb and 'Call' not in g_vb, g_vb
+        assert 'AllocInstance VarArgsBox' not in g_vb and 'BuildTuple 2' in g_vb, g_vb
+        assert ns['make_varargs_box'](1, 2) == (1, 2)
 
 
 def test_ctor_splicing_matches_interpreter_and_refs(monkeypatch) -> None:

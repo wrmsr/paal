@@ -1553,7 +1553,7 @@ def test_no_gc_unboxed_dataclass_jit_ctor_splice_frameless_and_concurrency() -> 
         assert (get_compiled_metadata(step_counter) or {}).get('frameless_offset') is not None
 
         g_vp = graph_of(virtual_pair)
-        assert 'VirtualRecord _TestNoGcPair' in g_vp and 'CallRecord' not in g_vp, g_vp
+        assert 'CallRecord' not in g_vp and 'AllocInstance' not in g_vp, g_vp
 
         # 4-thread free-threaded stress constructing & mutating no_gc unboxed dataclasses.
         errs: list[BaseException] = []

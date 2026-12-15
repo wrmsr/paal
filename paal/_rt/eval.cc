@@ -59,6 +59,37 @@ paal_rt_frame_to_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *fra
 }
 
 
+// Switch `frame` to the current thread's TLBC copy, allocating one via _PyCode_GetTLBC when this thread has never
+// executed RESUME on `code` (mid-function resumes from frameless/spliced deopts or cross-thread generator resumes
+// cannot wait for RESUME!). Preserves any active exception on `tstate`.
+__attribute__((noinline)) bool
+paal_rt_frame_ensure_thread_bytecode(PyThreadState *tstate, _PyInterpreterFrame *frame)
+{
+    if (frame->tlbc_index == reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index) {
+        return true;
+    }
+    if (paal_rt_frame_to_thread_bytecode(tstate, frame)) {
+        return true;
+    }
+    PyCodeObject *code = _PyFrame_GetCode(frame);
+    ptrdiff_t off = frame->instr_ptr - paal_frame_bytecode(frame, code);
+    PyObject *saved_exc = PyErr_GetRaisedException();
+    _Py_CODEUNIT *bytecode = _PyCode_GetTLBC(code);
+    if (bytecode == nullptr) {
+        if (saved_exc != nullptr) {
+            PyErr_SetRaisedException(saved_exc);
+        }
+        return false;
+    }
+    if (saved_exc != nullptr) {
+        PyErr_SetRaisedException(saved_exc);
+    }
+    frame->tlbc_index = reinterpret_cast<_PyThreadStateImpl *>(tstate)->tlbc_index;
+    frame->instr_ptr = bytecode + off;
+    return true;
+}
+
+
 // (out of line where any frame may be the one: the hook's path, most of whose frames are not generators')
 __attribute__((noinline)) PyObject *
 paal_rt_finish_yield(PyThreadState *tstate, _PyInterpreterFrame *frame, PyObject *tagged)
@@ -126,8 +157,9 @@ paal_rt_resume_in_interpreter(PyThreadState *tstate, _PyInterpreterFrame *frame,
     // evaluator pushes a C-stack entry frame at entry whose `previous` captures tstate->current_frame, and it
     // restores current_frame FROM that capture when the frame it ran returns or unwinds - so leaving `frame`
     // current here would have ceval restore current_frame to the very frame it just cleared and popped.
+    int throwflag = paal_rt_frame_ensure_thread_bytecode(tstate, frame) ? 0 : 1;
     tstate->current_frame = frame->previous;
-    return _PyEval_EvalFrameDefault(tstate, frame, 0);
+    return _PyEval_EvalFrameDefault(tstate, frame, throwflag);
 }
 
 

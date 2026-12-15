@@ -78,6 +78,11 @@ from .ops import StoreDictItem
 from .ops import StoreLocal
 from .ops import StoreMember
 from .ops import StrConcat
+from .ops import StructCheckOffset
+from .ops import StructPack
+from .ops import StructPackInto
+from .ops import StructUnpackByteArray
+from .ops import StructUnpackBytes
 from .ops import SwapLocal
 from .ops import TupleSplice
 from .ops import UnboxFloat
@@ -247,7 +252,7 @@ def verify(graph: Graph) -> None:
                         VirtualSetIter,
                         VirtualRangeIter,
                 )):
-                    if isinstance(a, VirtualRecord) and (
+                    if isinstance(a, (VirtualRecord, VirtualTuple)) and (
                             (isinstance(op, VirtualRecord) and ai >= 1) or
                             isinstance(op, VirtualTuple) or
                             (isinstance(op, MaterializeLocal) and ai == 0)
@@ -278,10 +283,11 @@ def verify(graph: Graph) -> None:
 
             if isinstance(op, MaterializeLocal) and (
                     len(op.args) not in (1, 2) or (
-                        op.args[0].rep not in _NUMBER_REPS and not isinstance(op.args[0], VirtualRecord)
+                        op.args[0].rep not in _NUMBER_REPS and
+                        not isinstance(op.args[0], (VirtualRecord, VirtualTuple))
                     ) or
                     (len(op.args) == 2 and op.args[1].rep is not Rep.BOOL)):
-                raise VerifyError(f'{what} takes a machine number or VirtualRecord, and a flag at most')
+                raise VerifyError(f'{what} takes a machine number or VirtualRecord/VirtualTuple, and a flag at most')
 
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
@@ -395,6 +401,54 @@ def verify(graph: Graph) -> None:
                     raise VerifyError(f'{what} defines a value ({op.rep})')
                 if op.kind in MEMBER_STORE_LEAVES and op.checked and op.state is None:
                     raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
+
+            if isinstance(op, (StructPack, StructPackInto)):
+                nfields = len(op.plan.fields)
+                if op.plan.size <= 0 or nfields == 0:
+                    raise VerifyError(f'{what} has invalid plan {op.plan!r}')
+                if isinstance(op, StructPackInto):
+                    if len(op.args) != 2 + nfields or op.args[0].rep is not Rep.REF or op.args[1].rep is not Rep.INT:
+                        raise VerifyError(f'{what} takes (REF, INT, {nfields} fields), has {[a.rep for a in op.args]}')
+                    if op.rep is not None:
+                        raise VerifyError(f'{what} defines a value ({op.rep})')
+                    fargs = op.args[2:]
+                else:
+                    if len(op.args) != nfields:
+                        raise VerifyError(f'{what} takes {nfields} field args, has {len(op.args)}')
+                    fargs = op.args
+                for f, a in zip(op.plan.fields, fargs):
+                    if f.kind in ('i64', 'u64'):
+                        if a.rep not in (Rep.INT, Rep.REF):
+                            raise VerifyError(f'{what} ({f.kind}) takes INT|REF, has {a.rep}')
+                    elif f.kind in MEMBER_INT_KINDS:
+                        if a.rep is not Rep.INT:
+                            raise VerifyError(f'{what} ({f.kind}) takes INT, has {a.rep}')
+                    elif f.kind in MEMBER_FLOAT_KINDS:
+                        if a.rep is not Rep.FLOAT:
+                            raise VerifyError(f'{what} ({f.kind}) takes FLOAT, has {a.rep}')
+                    elif f.kind == 'bool':
+                        if a.rep is not Rep.BOOL:
+                            raise VerifyError(f'{what} (bool) takes BOOL, has {a.rep}')
+                    else:
+                        raise VerifyError(f'{what} has invalid field kind {f.kind!r}')
+
+            if isinstance(op, StructCheckOffset) and op.size <= 0:
+                raise VerifyError(f'{what} has invalid size {op.size}')
+
+            if isinstance(op, (StructUnpackBytes, StructUnpackByteArray)):
+                if op.kind not in MEMBER_KINDS:
+                    raise VerifyError(f'{what} has invalid kind {op.kind!r}')
+                want_srep = (
+                    Rep.INT if op.kind in MEMBER_INT_KINDS
+                    else Rep.FLOAT if op.kind in MEMBER_FLOAT_KINDS
+                    else Rep.BOOL
+                )
+                if op.rep is not want_srep:
+                    raise VerifyError(f'{what} ({op.kind}) has rep {op.rep}, expected {want_srep}')
+                if isinstance(op, StructUnpackBytes) and op.kind in MEMBER_LOAD_LEAVES and op.state is None:
+                    raise VerifyError(f'{what} ({op.kind}) can leave and has no frame state')
+                if isinstance(op, StructUnpackByteArray) and op.total_size <= 0:
+                    raise VerifyError(f'{what} has invalid total_size {op.total_size}')
 
             if isinstance(op, ArrayBuf) and op.lock_slot < -1:
                 raise VerifyError(f'{what} has invalid lock_slot {op.lock_slot}')
@@ -518,7 +572,7 @@ def _check_exact(state: ta.Any, what: str, *, pending: bool = False) -> None:
         raise VerifyError(f'{what} runs on a frame with pending locals')
 
     for _, v in state.pending:
-        if (v.rep is Rep.REF and not isinstance(v, VirtualRecord)) or v.rep is Rep.BOOL:
+        if (v.rep is Rep.REF and not isinstance(v, (VirtualRecord, VirtualTuple))) or v.rep is Rep.BOOL:
             raise VerifyError(f'{what}: a pending local is {v.name}, a {v.rep}')
 
 

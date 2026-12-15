@@ -303,6 +303,18 @@ class FunctionBuilder:
         self._emit(self._arena.alloc(Conv, d, Ty.D, 'cast', src))
         return d
 
+    def bits32(self, src: Value) -> Temp:
+        # an IEEE single's bit pattern as a 32-bit int (QBE cast)
+        d = self.tmp()
+        self._emit(self._arena.alloc(Conv, d, Ty.W, 'cast', src))
+        return d
+
+    def from_bits32(self, src: Value) -> Temp:
+        # a 32-bit integer bit pattern as an IEEE single (QBE cast)
+        d = self.tmp()
+        self._emit(self._arena.alloc(Conv, d, Ty.S, 'cast', src))
+        return d
+
     def extuw(self, src: Value | int) -> Temp:
         # zero-extend a 32-bit word (`Ty.W`, e.g. Rep.BOOL 0/1) to a 64-bit integer (`Ty.L`, QBE extuw)
         d = self.tmp()

@@ -412,6 +412,8 @@ def _known_process_independent_imms() -> frozenset[int]:
     vals: set[int] = {
         0x110000,
         0x10FFFF,
+        0x00FF_00FF,           # 32/64-bit byte-swap mask (paal/hir/lowering/builtins.py)
+        0x7F80_0000,           # IEEE-754 float32 infinity exponent mask (StructPack f32 overflow check)
         0x7FFF_FFFF_FFFF_FFFF,
         0x7FEF_FFFF_FFFF_FFFF,
         0x7FF0_0000_0000_0000,

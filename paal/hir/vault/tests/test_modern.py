@@ -8,6 +8,7 @@ Tests verifying `paal/hir/vault` against modern `paal` features:
 """
 import json
 import os
+import struct
 import tempfile
 import textwrap
 
@@ -2200,3 +2201,123 @@ def test_array_cache_cached_cross_process() -> None:
         assert not v2['errors'], v2
         assert v2['from_cache'] is False, v2
         assert v2['res_hot'] == exp_hot and v2['res_resize'] == exp_resize, v2
+
+
+def test_struct_ops_cross_process_vault() -> None:
+    """
+    Verify cross-process Vault save & reload for all constant-format `struct` HIR ops (`StructPack`,
+    `StructPackInto`, `StructCheckOffset`, `StructUnpackBytes`, `StructUnpackByteArray`), including big-endian
+    byte-swaps (`0x00FF_00FF`), `f32` overflow checks (`0x7F80_0000`), wide 64-bit `u64`, bound `Struct` methods,
+    and module-global `Const(Struct)` objects.
+    """
+
+    mod_src = textwrap.dedent("""
+        import struct
+
+        _ST_BE = struct.Struct('>BQfd?')
+        _PACK_BE = _ST_BE.pack
+        _UNPACK_BE = _ST_BE.unpack
+        _ST_U32 = struct.Struct('<I')
+        _PACK_U32_INTO = _ST_U32.pack_into
+        _UNPACK_U32_FROM = _ST_U32.unpack_from
+
+        def pack_be(tag, q, f, d, flag):
+            return _PACK_BE(tag, q, f, d, flag)
+
+        def pack_struct_attr(x):
+            return _ST_U32.pack(x)
+
+        def unpack_be(raw):
+            tag, q, f, d, flag = _UNPACK_BE(raw)
+            return tag + q + int(flag) + int(f * 4.0) + int(d * 4.0)
+
+        def patch_ba(buf, off, delta):
+            w = _UNPACK_U32_FROM(buf, off)[0]
+            _PACK_U32_INTO(buf, off, (w + delta) & 0xFFFFFFFF)
+            return _UNPACK_U32_FROM(buf, off)[0]
+    """)
+
+    runner = textwrap.dedent("""
+        import json, struct, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import struct_ops_mod as m
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_struct_ops')
+        paal.install(threshold=2, engine='hir_cache_struct_ops', direct_entries=True)
+        try:
+            sample_raw = struct.pack('>BQfd?', 7, 123456, 1.5, -2.25, True)
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
+                m.pack_be(7, (1 << 63) + 5, 1.5, -2.25, True)
+                m.pack_struct_attr(0x12345678)
+                m.unpack_be(sample_raw)
+                ba = bytearray(b'\\x01\\x00\\x00\\x00\\x02\\x00\\x00\\x00')
+                m.patch_ba(ba, 4, 10)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            fns = (m.pack_be, m.pack_struct_attr, m.unpack_be, m.patch_ba)
+            mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
+            hot_deopts = sum(_rt.get_code_state(f.__code__).get('deopts', 0) for f in fns)
+
+            out_pack = m.pack_be(3, (1 << 63) + 9, -0.5, 3.25, False).hex()
+            out_attr = m.pack_struct_attr(0xDEADBEEF).hex()
+            out_unpack = m.unpack_be(sample_raw)
+            ba2 = bytearray(struct.pack('<II', 100, 200))
+            out_patch = m.patch_ba(ba2, 4, 55)
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'out_pack': out_pack,
+            'out_attr': out_attr,
+            'out_unpack': out_unpack,
+            'out_patch': out_patch,
+            'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        with open(f'{mod_dir}/struct_ops_mod.py', 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        want_pack = struct.pack('>BQfd?', 3, (1 << 63) + 9, -0.5, 3.25, False).hex()
+        want_attr = struct.pack('<I', 0xDEADBEEF).hex()
+        want_unpack = 7 + 123456 + 1 + int(1.5 * 4.0) + int(-2.25 * 4.0)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['out_pack'] == want_pack, tr
+        assert tr['out_attr'] == want_attr, tr
+        assert tr['out_unpack'] == want_unpack, tr
+        assert tr['out_patch'] == 255, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert all(rl['from_cache'].values()), rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['out_pack'] == want_pack, rl
+        assert rl['out_attr'] == want_attr, rl
+        assert rl['out_unpack'] == want_unpack, rl
+        assert rl['out_patch'] == 255, rl

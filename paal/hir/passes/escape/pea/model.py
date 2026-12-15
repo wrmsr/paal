@@ -1,0 +1,388 @@
+"""
+Core data model for CFG-wide Partial Escape Analysis (`pea`).
+
+Designed around an extensible `ObjectDesc` hierarchy:
+- `AllocDesc`: heap instances from `AllocInstance` (slotted classes, `no_gc` structs, `PyMemberDef`, `SoaView`).
+- `RecordDesc`: dataclass instances from pure `CallRecord` (both frozen and mutable).
+- `TupleDesc`: fixed-length tuples from `BuildTuple`.
+
+Future mutable container descriptors (e.g., `BuildList`, `BuildEmptyDict`) plug directly into `ObjectDesc` without
+altering the analysis or commit engines.
+"""
+import dataclasses
+import typing as ta
+
+from ..... import _rt
+from .....bytecode.decoding import DecodedInstr
+from .....sites.caches import RecordCtor
+from ....ir.graphs import Block
+from ....ir.ops import AllocInstance
+from ....ir.ops import BoxBool
+from ....ir.ops import BoxFloat
+from ....ir.ops import BoxInt
+from ....ir.ops import BuildTuple
+from ....ir.ops import CallRecord
+from ....ir.ops import Const
+from ....ir.ops import ConstInt
+from ....ir.ops import Op
+from ....ir.reps import Rep
+from ....ir.values import Value
+from ..common import is_nofin_cls
+
+
+##
+
+
+VId: ta.TypeAlias = int
+
+# Field key formats:
+# - AllocDesc object slot:  ('f', offset)
+# - AllocDesc primitive:    ('m', offset, kind)
+# - RecordDesc field:       ('r', field_idx)
+# - TupleDesc element:      ('t', elem_idx)
+FieldKey: ta.TypeAlias = tuple[ta.Any, ...]
+
+
+@dataclasses.dataclass(slots=True)
+class FieldSlot:
+    """
+    Abstract contents of one field/element inside a virtual object.
+
+    `val`: SSA value holding the field contents (possibly unboxed `INT`/`FLOAT`/`BOOL` unwrapped from a `Box*`).
+    `vid`: if non-None, this field holds a nested reference to virtual object `vid`.
+    `owned`: True if the virtual object owns a reference to `val` (for `Rep.REF` non-const, non-virtual values).
+    `needs_dup`: True if commit must emit `Dup(val)` (unless stolen from an immediately-following `Close`) when
+        capturing this slot's value.
+    `stolen_from_alloc`: True if ownership was already transferred from the original allocation op (e.g. `BuildTuple`
+        with `owned[i]=True`).
+    `boxed_from`: original `BoxInt`/`BoxFloat`/`BoxBool` op that was unwrapped to produce scalar `val`, if any.
+    `meta`: descriptor-specific metadata (e.g. `(attr, slot_flag)` for `AllocDesc` fields or `attr` for members).
+    """
+
+    val: Value
+    vid: VId | None = None
+    owned: bool = False
+    needs_dup: bool = False
+    stolen_from_alloc: bool = False
+    boxed_from: Op | None = None
+    meta: ta.Any = None
+
+    def clone(self) -> FieldSlot:
+        return FieldSlot(
+            val=self.val,
+            vid=self.vid,
+            owned=self.owned,
+            needs_dup=self.needs_dup,
+            stolen_from_alloc=self.stolen_from_alloc,
+            boxed_from=self.boxed_from,
+            meta=self.meta,
+        )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ObjectDesc:
+    """Abstract descriptor for one virtualizable allocation kind."""
+
+    cls: type
+    alloc_op: Op
+    alloc_block: Block
+
+    @property
+    def version(self) -> int:
+        return 0
+
+    @property
+    def fixed_keys(self) -> tuple[FieldKey, ...] | None:
+        return None
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        raise NotImplementedError
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class AllocDesc(ObjectDesc):
+    """Descriptor for `AllocInstance(cls, version)` (no arena arg, no `__del__`, no `__weakref__`)."""
+
+    type_version: int
+    instr: DecodedInstr
+
+    @property
+    def version(self) -> int:
+        return self.type_version
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        return ('alloc', self.cls, self.type_version)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecordDesc(ObjectDesc):
+    """Descriptor for pure `CallRecord(ctor=RecordCtor(kind='dataclass'))`."""
+
+    ctor: RecordCtor
+    cls_val: Value
+    null_val: Value
+    init_fn: ta.Any
+    init_ver: int
+    cell_obj: ta.Any
+    cell_want: ta.Any
+    offset_to_idx: ta.Mapping[int, int]
+    nfields: int
+
+    @property
+    def version(self) -> int:
+        return self.ctor.version
+
+    @property
+    def fixed_keys(self) -> tuple[FieldKey, ...]:
+        return tuple(('r', k) for k in range(self.nfields))
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        return ('record', self.cls, self.ctor.version, self.nfields)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TupleDesc(ObjectDesc):
+    """Descriptor for `BuildTuple` of fixed arity `size`."""
+
+    size: int
+
+    @property
+    def fixed_keys(self) -> tuple[FieldKey, ...]:
+        return tuple(('t', k) for k in range(self.size))
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        return ('tuple', self.size)
+
+
+def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
+    """Return an `ObjectDesc` if `op` is a virtualizable allocation site, else `None`."""
+
+    if isinstance(op, AllocInstance):
+        if op.args or not is_nofin_cls(op.cls):
+            return None
+        return AllocDesc(
+            cls=op.cls,
+            alloc_op=op,
+            alloc_block=blk,
+            type_version=op.version,
+            instr=op.instr,
+        )
+
+    if isinstance(op, CallRecord) and op.pure:
+        ctor = op.ctor
+        if (
+                ctor.kind != 'dataclass' or ctor.meta_addr != 0 or
+                ctor.init_fn is None or not (1 <= ctor.nfields <= 8) or
+                len(ctor.field_map) != ctor.nfields or len(op.args) != 2 + ctor.nfields or
+                op.state is None or not isinstance(op.args[0], Const) or
+                not isinstance(op.args[0].obj, type) or id(op.args[0].obj) != ctor.type_addr or
+                not isinstance(op.args[1], Value)
+        ):
+            return None
+        cls = op.args[0].obj
+        if not is_nofin_cls(cls):
+            return None
+        init_fn = ctor.init_fn
+        init_ver = _rt.code_version(init_fn.__code__)
+        if not init_ver:
+            return None
+        cell_obj: ta.Any = None
+        cell_want: ta.Any = None
+        if ctor.cell_addr:
+            cell_raw = ctor.cell_addr & ~1
+            cell_want = object.__setattr__ if (ctor.cell_addr & 1) else object
+            for c in (init_fn.__closure__ or ()):
+                if id(c) == cell_raw:
+                    cell_obj = c
+                    break
+            if cell_obj is None:
+                return None
+            try:
+                if cell_obj.cell_contents is not cell_want:
+                    return None
+            except ValueError:
+                return None
+        offset_to_idx = dict(ctor.field_map)
+        if len(offset_to_idx) != ctor.nfields:
+            return None
+        return RecordDesc(
+            cls=cls,
+            alloc_op=op,
+            alloc_block=blk,
+            ctor=ctor,
+            cls_val=op.args[0],
+            null_val=op.args[1],
+            init_fn=init_fn,
+            init_ver=init_ver,
+            cell_obj=cell_obj,
+            cell_want=cell_want,
+            offset_to_idx=offset_to_idx,
+            nfields=ctor.nfields,
+        )
+
+    if isinstance(op, BuildTuple):
+        if len(op.args) > 16:
+            return None
+        return TupleDesc(
+            cls=tuple,
+            alloc_op=op,
+            alloc_block=blk,
+            size=len(op.args),
+        )
+
+    return None
+
+
+def make_field_slot(
+        arg: Value,
+        aliases: ta.Mapping[Value, VId],
+        *,
+        stolen_from_alloc: bool = False,
+        meta: ta.Any = None,
+) -> FieldSlot:
+    """Construct a `FieldSlot` for a value stored into a virtual object, unwrapping scalar boxes."""
+
+    if arg in aliases:
+        return FieldSlot(
+            val=arg,
+            vid=aliases[arg],
+            owned=False,
+            stolen_from_alloc=stolen_from_alloc,
+            meta=meta,
+        )
+    if isinstance(arg, (BoxInt, BoxFloat, BoxBool)):
+        return FieldSlot(
+            val=arg.args[0],
+            owned=False,
+            stolen_from_alloc=stolen_from_alloc,
+            boxed_from=arg,
+            meta=meta,
+        )
+    if arg.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) or isinstance(arg, (Const, ConstInt)):
+        return FieldSlot(val=arg, owned=False, meta=meta)
+    if stolen_from_alloc:
+        return FieldSlot(val=arg, owned=True, stolen_from_alloc=True, meta=meta)
+    return FieldSlot(val=arg, owned=True, needs_dup=True, meta=meta)
+
+
+@dataclasses.dataclass(slots=True)
+class ObjState:
+    """
+    Lattice state of one tracked object `vid` at a program point:
+    - `kind == 'virtual'`: not materialized yet; `fields` holds current SSA contents.
+    - `kind == 'half_virtual'`: materialized on some incoming CFG paths (`mat_val` on those edges), still virtual on
+      others; `fields` holds merged SSA contents so read-only uses after the merge need ZERO hot-path materialization!
+    - `kind == 'escaped'`: materialized on all paths reaching this point (`mat_val` is the heap SSA value); `fields`
+      remains non-None if no clobbering op has mutated the escaped object's fields since materialization.
+    """
+
+    vid: VId
+    desc: ObjectDesc
+    kind: ta.Literal['virtual', 'half_virtual', 'escaped']
+    fields: dict[FieldKey, FieldSlot] | None
+    mat_val: Value | None = None
+    # For `half_virtual`: blocks/edges where `vid` is still virtual vs already materialized
+    # (used if a later op writes or escapes a `half_virtual` object).
+    merge_block: Block | None = None
+    edge_states: dict[Block, tuple[ta.Literal['virtual', 'escaped'], Value | None, dict[FieldKey, FieldSlot] | None]] | None = None  # noqa: E501
+    # For `AllocDesc`: whether we are still inside a clean, rewindable pre-init/ctor-init window.
+    init_rewind_clean: bool = False
+    # True if this object has been externally mutated or cannot be read virtually.
+    clobbered: bool = False
+
+    def clone(self) -> ObjState:
+        return ObjState(
+            vid=self.vid,
+            desc=self.desc,
+            kind=self.kind,
+            fields={k: s.clone() for k, s in self.fields.items()} if self.fields is not None else None,
+            mat_val=self.mat_val,
+            merge_block=self.merge_block,
+            edge_states=dict(self.edge_states) if self.edge_states is not None else None,
+            init_rewind_clean=self.init_rewind_clean,
+            clobbered=self.clobbered,
+        )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class NullableEntry:
+    """
+    Tagged union `None | Virtual(vid)` created at a CFG merge of `Const(None)` and `Virtual(vid)`.
+    `is_none` is a `Rep.BOOL` SSA value (`True` when `None`, `False` when `Virtual(vid)`).
+    """
+
+    is_none: Value
+    vid: VId
+    none_val: Value
+    merge_block: Block
+
+
+@dataclasses.dataclass(slots=True)
+class LocalBinding:
+    """Abstract binding of frame local `index`."""
+
+    vid: VId | None = None
+    nullable: NullableEntry | None = None
+    live_flag: Value | None = None
+    store_op: Op | None = None
+
+    def clone(self) -> LocalBinding:
+        return LocalBinding(
+            vid=self.vid,
+            nullable=self.nullable,
+            live_flag=self.live_flag,
+            store_op=self.store_op,
+        )
+
+
+@dataclasses.dataclass(slots=True)
+class VirtualState:
+    """Per-program-point abstract state for the forward RPO analysis."""
+
+    objects: dict[VId, ObjState] = dataclasses.field(default_factory=dict)
+    aliases: dict[Value, VId] = dataclasses.field(default_factory=dict)
+    nullables: dict[Value, NullableEntry] = dataclasses.field(default_factory=dict)
+    locals_: dict[int, LocalBinding] = dataclasses.field(default_factory=dict)
+    # Locals whose real frame slot may currently hold a live non-virtual Python object.
+    slot_has_real: set[int] = dataclasses.field(default_factory=set)
+    # Scalar values unwrapped from `LoadField` of an unboxed virtual field (for direct `Unbox*` folding):
+    # maps `LoadField`/`TupleItem` -> `(raw_scalar, owning_vid)`.
+    unboxed_loads: dict[Value, tuple[Value, VId]] = dataclasses.field(default_factory=dict)
+    # Known constant/unboxed values produced by folded ops (e.g. `IsNone` -> `is_none` bool):
+    # maps `orig_op` -> `(folded_val, owning_vid)`.
+    folded_vals: dict[Value, tuple[Value, VId]] = dataclasses.field(default_factory=dict)
+    # Underlying field value for folded REF reads (for no-finalizer provenance tracking without rewriting uses).
+    read_origin: dict[Value, Value] = dataclasses.field(default_factory=dict)
+    # Folded `SwapLocal` / `StoreField(keeps=True)` ops whose old value was NULL/virtual (strip Close/Release
+    # without ever aliasing the live object or triggering `release_dtors`!).
+    null_markers: dict[Value, VId] = dataclasses.field(default_factory=dict)
+
+    def clone(self) -> VirtualState:
+        return VirtualState(
+            objects={vid: st.clone() for vid, st in self.objects.items()},
+            aliases=dict(self.aliases),
+            nullables=dict(self.nullables),
+            locals_={idx: lb.clone() for idx, lb in self.locals_.items()},
+            slot_has_real=set(self.slot_has_real),
+            unboxed_loads=dict(self.unboxed_loads),
+            folded_vals=dict(self.folded_vals),
+            read_origin=dict(self.read_origin),
+            null_markers=dict(self.null_markers),
+        )
+
+    def resolve_vid(self, v: Value) -> VId | None:
+        return self.aliases.get(v)
+
+    def is_virtual(self, v: Value) -> bool:
+        vid = self.aliases.get(v)
+        if vid is None:
+            return False
+        ost = self.objects.get(vid)
+        return ost is not None and ost.kind == 'virtual'
+
+    def is_readable_virtual(self, v: Value) -> bool:
+        vid = self.aliases.get(v)
+        if vid is None:
+            return False
+        ost = self.objects.get(vid)
+        return ost is not None and ost.kind in ('virtual', 'half_virtual') and ost.fields is not None

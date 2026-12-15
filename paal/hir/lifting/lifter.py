@@ -33,6 +33,7 @@ What the walk keeps true:
 import array as _array
 import ctypes
 import opcode
+import struct
 import sys
 import types
 import typing as ta
@@ -4638,9 +4639,10 @@ class Lifter(Lifting):
             len(found) <= 128 and
             all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in found)
         )
+        const_struct = type(found) is struct.Struct
         if (
                 self._watched and
-                (is_definition(found) or const_range or const_ascii_frozenset) and
+                (is_definition(found) or const_range or const_ascii_frozenset or const_struct) and
                 type(globals_) is dict and
                 type(builtins_) is dict and
                 _rt.global_watch_available()
@@ -5618,8 +5620,8 @@ class Lifter(Lifting):
 
         elif control == 'return':
             entry = self._state.stack.pop()
-            if entry.local is not None:
-                entry = self._boxed(entry)  # (the local's own object, as the interpreter returns it)
+            if entry.local is not None or isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                entry = self._boxed(entry)  # (the local's or virtual's own object, as the interpreter returns it)
             term = self._arena.alloc(Return, value=entry.value, owned=entry.owned)
 
         elif control == 'branch':
@@ -5954,7 +5956,10 @@ class Lifter(Lifting):
         close_on_hot: Value | None = None
         cold_way: int | None = None
         pre_state: FrameState | None = None
-        if name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF):
+        if (
+                name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF) and
+                not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
             # What these two pop is True or False itself: the compiler puts a TO_BOOL before them unless the
             # instruction before makes one of the two (a comparison, `in`, `is`, `not`), and the interpreter's own
             # test is which of the two objects it is. So is this one, whatever is known of the value's type; and
@@ -5968,7 +5973,10 @@ class Lifter(Lifting):
             st.stack.pop()
             cond = top.value if top.value.rep is Rep.BOOL else self._emit(self._arena.alloc(IsTrue, args=[top.value]))
 
-        elif name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF:
+        elif (
+                name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and
+                not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        ):
             # Which object it is, asked; then the reference given up. None is nobody's to count: only on the way
             # where the value is something else is there anything to give up - there, on that edge, where it is a
             # reference of the stack's own to an object whose release may run something.

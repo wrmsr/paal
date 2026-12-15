@@ -172,6 +172,11 @@ from ..ir.ops import StrEqual
 from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
+from ..ir.ops import StructCheckOffset
+from ..ir.ops import StructPack
+from ..ir.ops import StructPackInto
+from ..ir.ops import StructUnpackByteArray
+from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
 from ..ir.ops import TupleConcat
@@ -190,6 +195,7 @@ from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
 from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
@@ -244,6 +250,7 @@ _NON_NULL_DEFS = (
     StrConcat,
     StrRepeat,
     StrSlice,
+    StructPack,
     ByteArraySlice,
     ListToTuple,
     TupleConcat,
@@ -277,6 +284,10 @@ _PROVES_NON_NULL_ARG0 = (
     ByteArrayItem,
     StoreByteArrayItem,
     ByteArraySlice,
+    StructPackInto,
+    StructCheckOffset,
+    StructUnpackBytes,
+    StructUnpackByteArray,
     ListToTuple,
     TupleSlice,
     TupleConcat,
@@ -366,6 +377,11 @@ _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
     BytesSlice,
     BytesSliceToInt,
     BytesToInt,
+    StructPack,
+    StructPackInto,
+    StructCheckOffset,
+    StructUnpackBytes,
+    StructUnpackByteArray,
     Contains,
     ContainsDictInt,
     ContainsListInt,
@@ -2810,6 +2826,8 @@ def _find_cond_array_field_uses(
 
 _ARRAY_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     ByteArrayExtend,
+    StructPackInto,
+    StructUnpackByteArray,
     Compare,
     Contains,
     CallC,
@@ -3522,7 +3540,7 @@ def _acache_commit_loop(
             return not op.pure
         if isinstance(op, StoreField):
             return op.offset in cached_field_offs or not is_non_clobbering(op)
-        if isinstance(op, (DeleteField, ByteArrayExtend, *_ARRAY_MUT_OPS)):
+        if isinstance(op, (DeleteField, ByteArrayExtend, StructPackInto, StructUnpackByteArray, *_ARRAY_MUT_OPS)):
             return True
         return not is_non_clobbering(op)
 
@@ -3980,7 +3998,7 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                 continue
 
             raw = m.args[0]
-            if raw.rep not in (Rep.INT, Rep.FLOAT) and not isinstance(raw, VirtualRecord):
+            if raw.rep not in (Rep.INT, Rep.FLOAT) and not isinstance(raw, (VirtualRecord, VirtualTuple)):
                 i_m -= 1
                 continue
             live = m.args[1] if len(m.args) == 2 else None
@@ -3989,7 +4007,7 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                 continue
             idx = m.index
             vr_refs: set[Value] = (
-                {a for a in raw.args if a.rep is Rep.REF} if isinstance(raw, VirtualRecord) else set()
+                {a for a in raw.args if a.rep is Rep.REF} if isinstance(raw, (VirtualRecord, VirtualTuple)) else set()
             )
             vr_ref_locals: set[int] = {a.index for a in vr_refs if isinstance(a, LoadLocal)}
 
