@@ -511,18 +511,29 @@ def plan_inline_fields(
 ##
 
 
-def render_ctor_expr(node: _InlineCtorNode, self_name: str, indent: str) -> list[str]:
+def render_ctor_expr(
+        node: _InlineCtorNode,
+        self_name: str,
+        indent: str,
+        *,
+        slot_expr: ta.Callable[[str], str] | None = None,
+) -> list[str]:
     """Render a clean, readable constructor call for an inline property getter."""
+
+    def _slot(name: str) -> str:
+        return slot_expr(name) if slot_expr is not None else f'{self_name}.{name}'
 
     if node.present_slot is not None:
         if not node.args:
-            return [f'{indent}({node.cls_local}() if {self_name}.{node.present_slot} else None)']
+            return [f'{indent}({node.cls_local}() if {_slot(node.present_slot)} else None)']
         inner_indent = indent + '    '
-        ctor_lines = render_ctor_expr(dc.replace(node, present_slot=None), self_name, inner_indent)
+        ctor_lines = render_ctor_expr(
+            dc.replace(node, present_slot=None), self_name, inner_indent, slot_expr=slot_expr,
+        )
         return [
             f'{indent}(',
             *ctor_lines,
-            f'{inner_indent}if {self_name}.{node.present_slot}',
+            f'{inner_indent}if {_slot(node.present_slot)}',
             f'{inner_indent}else None',
             f'{indent})',
         ]
@@ -534,26 +545,36 @@ def render_ctor_expr(node: _InlineCtorNode, self_name: str, indent: str) -> list
     for arg in node.args:
         prefix = f'{arg.name}=' if arg.kw_only else ''
         if arg.nested is not None:
-            sub_lines = render_ctor_expr(arg.nested, self_name, inner_indent)
+            sub_lines = render_ctor_expr(arg.nested, self_name, inner_indent, slot_expr=slot_expr)
             if prefix:
                 sub_lines[0] = f'{inner_indent}{prefix}{sub_lines[0].lstrip()}'
             sub_lines[-1] = f'{sub_lines[-1]},'
             lines.extend(sub_lines)
         else:
-            lines.append(f'{inner_indent}{prefix}{self_name}.{arg.slot_name},')
+            if arg.slot_name is None:
+                raise TypeError(f'inline ctor arg {arg.name!r} missing slot_name')
+            lines.append(f'{inner_indent}{prefix}{_slot(arg.slot_name)},')
     lines.append(f'{indent})')
     return lines
 
 
-def render_tuple_expr(node: _InlineTupleNode, obj_name: str) -> str:
+def render_tuple_expr(
+        node: _InlineTupleNode,
+        obj_name: str,
+        *,
+        slot_expr: ta.Callable[[str], str] | None = None,
+) -> str:
     """Render a clean inline tuple expression for flat `__hash__` / ordering."""
+
+    def _slot(name: str) -> str:
+        return slot_expr(name) if slot_expr is not None else f'{obj_name}.{name}'
 
     parts: list[str] = []
     for item in node.items:
         if isinstance(item, _InlineTupleNode):
-            parts.append(render_tuple_expr(item, obj_name))
+            parts.append(render_tuple_expr(item, obj_name, slot_expr=slot_expr))
         else:
-            parts.append(f'{obj_name}.{item}')
+            parts.append(_slot(item))
     if not parts:
         tup = '()'
     elif len(parts) == 1:
@@ -561,5 +582,5 @@ def render_tuple_expr(node: _InlineTupleNode, obj_name: str) -> str:
     else:
         tup = f'({", ".join(parts)})'
     if node.present_slot is not None:
-        return f'({tup} if {obj_name}.{node.present_slot} else None)'
+        return f'({tup} if {_slot(node.present_slot)} else None)'
     return tup

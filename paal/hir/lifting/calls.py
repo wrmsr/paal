@@ -132,6 +132,7 @@ from .builtins import is_pure_key_cls
 from .builtins import is_pure_or_tuple_key_cls
 from .plans import CallPlans
 from .plans import plan_delete_via_object
+from .plans import plan_dunder_method
 from .plans import plan_member_store
 from .rules import Lifting
 from .tracking import IMMUTABLE_TYPES
@@ -1247,6 +1248,27 @@ class CallRules:
         if nargs == 0 and self._l.profile.called_instance(instr.offset) is weakref.ref:
             return self._weakref_get(instr)
 
+        # Unboxed machine numbers (`Rep.INT`/`Rep.FLOAT`/`Rep.BOOL`) always carry exact immutable Python types
+        # (`int`/`float`/`bool`), so `type(x)` and plain `isinstance(x, C)` fold directly without boxing or callouts.
+        if nargs == 1 and st.stack[-1].value.rep in NUMBERS:
+            if isinstance(callee, Const) and callee.obj is type:
+                return self._type_of(instr)
+            if (
+                    not isinstance(callee, Const) and callee.rep is Rep.REF and
+                    st.stack[-3].local is None and self._l.profile.called_class(instr.offset) is type
+            ):
+                held_t = st.stack[-3]
+                self._l.emit(self._l.arena.alloc(GuardIs, args=[callee], obj=type, state=self._l.frame_state(instr)))
+                return self._type_of(instr, held_t)
+
+        if (
+                nargs == 2 and isinstance(callee, Const) and callee.obj is isinstance and
+                st.stack[-2].value.rep in NUMBERS and
+                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None
+        ):
+            if self._is_instance(instr):
+                return True
+
         if any(e.value.rep is not Rep.REF or e.local is not None for e in st.stack[len(st.stack) - nargs:]):
             return False  # (a machine number has no object to ask: the call makes one)
 
@@ -2203,15 +2225,30 @@ class CallRules:
 
         cls = lf.known_type(x.value)
         kind = _len_kind(cls)
-        if kind is None and lf.inline is None and not lf.observed:
-            cal = lf.profile.read(Callees, instr.offset)
-            arg_cls = cal.arg0_cls if cal is not None else None
-            arg_kind = _len_kind(arg_cls)
-            if arg_cls is not None and arg_kind is not None:
-                ver = _rt.type_version(arg_cls)
-                if ver:
-                    lf.guard_type(x.value, arg_cls, ver, lf.frame_state(instr))
-                    kind = arg_kind
+        target_cls = cls
+        if kind is None and not lf.observed:
+            if target_cls is None:
+                cal = lf.profile.read(Callees, instr.offset)
+                target_cls = cal.arg0_cls if cal is not None else None
+            if target_cls is not None:
+                arg_kind = _len_kind(target_cls)
+                if arg_kind is not None:
+                    ver = _rt.type_version(target_cls)
+                    if ver:
+                        lf.guard_type(x.value, target_cls, ver, lf.frame_state(instr))
+                        kind = arg_kind
+                elif lf.speculates and lf.can_call_out(instr):
+                    dunder = plan_dunder_method(target_cls, '__len__')
+                    if dunder is not None and lf.splice(
+                            instr,
+                            dunder.func,
+                            1,
+                            3,
+                            guard_self=(x.value, target_cls, dunder.version),
+                            require_nonneg_int=True,
+                    ):
+                        lf.pin(target_cls)
+                        return True
 
         if kind is None and lf.inline is None:
             return False  # (at top level, let CallBuiltin len keep its profiled plan when type is unknown)
@@ -2226,6 +2263,21 @@ class CallRules:
         lf = self._l
         st = lf.state
         x = st.stack[-1]
+        if x.value.rep is Rep.INT:
+            num_cls: type | None = int
+        elif x.value.rep is Rep.FLOAT:
+            num_cls = float
+        elif x.value.rep is Rep.BOOL:
+            num_cls = bool
+        else:
+            num_cls = None
+        if num_cls is not None:
+            del st.stack[-3:]
+            st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=num_cls, type=type))))
+            if callee is not None and callee.owned:
+                lf.emit(self._l.arena.alloc(Close, args=[callee.value]))
+            return True
+
         if isinstance(x.value, VirtualTuple):
             del st.stack[-3:]
             st.stack.append(Entry(lf.emit(self._l.arena.alloc(Const, obj=tuple, type=type))))
@@ -2408,6 +2460,9 @@ class CallRules:
                             [e.value for e in (obj, cls) if e.owned and e.value.rep is Rep.REF],
                         )
                         return True
+
+        if st.stack[-2].value.rep is not Rep.REF:
+            return False
 
         if lf.inline is not None:
             # In a body with no frame nothing may run: the answer where it is to be had without (the type itself,
@@ -2866,7 +2921,7 @@ class CallRules:
                     isinstance(callee, Const) and
                     (type(callee.obj) is not types.FunctionType or id(callee.obj.__code__) != known.code_addr)
                 ) and
-                _rt.state_frameless_status(known.state_addr) == 1
+                _rt.state_frameless_status(known.state_addr) != -1
         ):
             fl_keep_locals = True
             cand_ub_pre = lf.state_unboxed_sig(known.state_addr)

@@ -515,6 +515,7 @@ def _call(e: Emitter, op: Call) -> MirValue | None:
     ok = e.cont()
     b.jnz_nonnull(res, ok, e.raised(op.instr, state, taken=n_in))
     b.block(ok)
+    _check_pending_frame_obj(e, op, state, n_in, res, taken=True, cold=False)
     return _result(e, op, state, n_in, b.sr_steal(res), lent=False)
 
 

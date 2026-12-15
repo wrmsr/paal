@@ -23,6 +23,7 @@ ReprFn: ta.TypeAlias = ta.Callable[[ta.Any], str | None]
 @dc.dataclass(frozen=True, kw_only=True)
 class ClassExtraOptions:
     cache_hash: bool | None = None
+    soa: bool | None = None
 
     repr_id: bool | None = None
     terse_repr: bool | None = None
@@ -30,6 +31,7 @@ class ClassExtraOptions:
 
     def __post_init__(self) -> None:
         check.isinstance(self.cache_hash, (bool, None))
+        check.isinstance(self.soa, (bool, None))
 
         check.isinstance(self.repr_id, (bool, None))
         check.isinstance(self.terse_repr, (bool, None))
@@ -59,6 +61,7 @@ _EXTRA_OPTIONS_ATTR = '__paal_dataclass_extra__'
 def class_extra_options(
         *,
         cache_hash: bool | None = None,
+        soa: bool | None = None,
 
         repr_id: bool | None = None,
         terse_repr: bool | None = None,
@@ -70,6 +73,7 @@ def class_extra_options(
             cls.__dict__.get(_EXTRA_OPTIONS_ATTR, ClassExtraOptions()),
             **{k: v for k, v in (
                 ('cache_hash', cache_hash),
+                ('soa', soa),
                 ('repr_id', repr_id),
                 ('terse_repr', terse_repr),
                 ('default_repr_fn', default_repr_fn),

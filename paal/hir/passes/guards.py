@@ -12,6 +12,7 @@ Two sound analyses:
    Valid across blocks only along paths with no clobbering op or terminator (using a strict allowlist of
    non-clobbering pure ops). Eliminates repeated guards exposed by wider inlining and CFG splicing.
 """
+import sys
 import typing as ta
 
 from ..ir.graphs import Block
@@ -25,6 +26,8 @@ from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
+from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
@@ -286,6 +289,8 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     Item,
     BytesItem,
     ArrayBuf,
+    ArrayCacheLoad,
+    ArrayCacheSuspend,
     ArrayLen,
     ArrayUnlock,
     ArrayDoubleItem,
@@ -552,6 +557,41 @@ class EliminateGuards(Pass):
             added_imm: list[Value] = []
             added_unbox: list[tuple[type, Value]] = []
             added_nn: list[Value] = []
+
+            # Infer immutable exact types on REF phis whose incoming values all agree via `.type`, `Const`, or
+            # dominating `seen_imm_cls` (e.g. `phicls` returning `Phi(param_t, BoxInt)` where `param_t` was
+            # `UnboxInt`-ed in a dominator).
+            for phi in b.phis:
+                if phi.rep is not Rep.REF or phi.type is not None or not phi.incoming:
+                    continue
+                inferred_p: type | None = None
+                ok_p = True
+                for inc in phi.incoming:
+                    if inc is phi:
+                        continue
+                    sv_p = _strip_dup(inc)
+                    vt_p: type | None
+                    if sv_p.type is not None:
+                        vt_p = sv_p.type
+                    elif isinstance(sv_p, Const):
+                        vt_p = type(sv_p.obj)
+                    else:
+                        vt_p = seen_imm_cls.get(sv_p)
+                    if vt_p not in IMMUTABLE_TYPES:
+                        ok_p = False
+                        break
+                    if inferred_p is None:
+                        inferred_p = vt_p
+                    elif inferred_p is not vt_p:
+                        ok_p = False
+                        break
+                if ok_p and inferred_p is not None:
+                    phi.type = inferred_p
+                    if phi not in seen_imm_cls:
+                        seen_imm_cls[phi] = inferred_p
+                        added_imm.append(phi)
+                    changed = True
+
             kept: list[Op] = []
             for op in b.ops:
                 if isinstance(op, GuardNonNull):
@@ -592,9 +632,24 @@ class EliminateGuards(Pass):
                         changed = True
                         continue
 
-                elif isinstance(op, UnboxIntIndex) and op.cls is int:
+                elif isinstance(op, TypeOf):
                     arg = _strip_dup(op.args[0])
-                    if arg not in seen_imm_cls:
+                    known_cls = arg.type if arg.type in IMMUTABLE_TYPES else seen_imm_cls.get(arg)
+                    if known_cls is not None and getattr(sys, '_is_immortal', lambda _o: False)(known_cls):
+                        graph.pins.append(known_cls)
+                        folded = ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=known_cls, type=type)))
+                        kept.append(folded)
+                        repl[op] = folded
+                        changed = True
+                        continue
+
+                elif isinstance(op, UnboxIntIndex):
+                    arg = _strip_dup(op.args[0])
+                    if (op.cls is None or op.cls is int) and (prev := seen_unbox.get((UnboxInt, arg))) is not None:
+                        repl[op] = prev
+                        changed = True
+                        continue
+                    if op.cls is int and arg not in seen_imm_cls:
                         seen_imm_cls[arg] = int
                         added_imm.append(arg)
 

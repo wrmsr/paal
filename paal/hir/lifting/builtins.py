@@ -737,8 +737,19 @@ class BuiltinRules:
                 kind not in ITEMS and lf.can_call_out(instr)
         ):
             dunder = plan_dunder_method(kind, '__getitem__')
+            idx_cls = lf.taken_for(index, seen[1])
+            guard_other = (
+                (idx_cls, iver)
+                if idx_cls is not None and index.value.rep is Rep.REF and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+                lf.known_type(index.value) is None and (iver := _rt.type_version(idx_cls))
+                else None
+            )
             if dunder is not None and lf.splice(
-                    instr, dunder.func, 2, 2, guard_self=(container.value, kind, dunder.version)):
+                    instr, dunder.func, 2, 2,
+                    guard_self=(container.value, kind, dunder.version),
+                    guard_other=guard_other,
+            ):
                 lf.pin(kind)
                 return True
 
@@ -1316,9 +1327,19 @@ class BuiltinRules:
 
         if kind is not None and kind not in (dict, list, bytearray, _ARRAY_TYPE) and lf.can_call_out(instr):
             dunder = plan_dunder_method(kind, '__setitem__')
+            idx_cls = lf.taken_for(index, seen[2])
+            guard_other = (
+                (idx_cls, iver)
+                if idx_cls is not None and index.value.rep is Rep.REF and
+                not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
+                lf.known_type(index.value) is None and (iver := _rt.type_version(idx_cls))
+                else None
+            )
             if dunder is not None and lf.splice(
                     instr, dunder.func, 3, 3, rotate_setitem=True, discard_result=True,
-                    guard_self=(container.value, kind, dunder.version)):
+                    guard_self=(container.value, kind, dunder.version),
+                    guard_other=guard_other,
+            ):
                 lf.pin(kind)
                 return True
 

@@ -1698,12 +1698,14 @@ class ArrayBuf(Op):
     """
     Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded (or locked via
     `lock_slot >= 0`) and matching `typecode` (`'d'` or `'i'`), else `0`. Pure within a non-clobbering loop that
-    cannot resize the array.
+    cannot resize the array. When `check_type` is True, also verifies `ob_type == array.array` (returning `0` on
+    mismatch with zero deopt).
     """
 
     typecode: str
     fmt: str = ''
     lock_slot: int = -1
+    check_type: bool = False
     rep: Rep | None = Rep.INT
 
     ARG_REPS = (Rep.REF,)
@@ -1714,6 +1716,8 @@ class ArrayBuf(Op):
             parts.append(f'fmt={self.fmt!r}')
         if self.lock_slot >= 0:
             parts.append(f'lock={self.lock_slot}')
+        if self.check_type:
+            parts.append('check_type')
         return ' '.join(parts)
 
 
@@ -1729,6 +1733,43 @@ class ArrayUnlock(Op):
 
     def attrs(self) -> str:
         return str(self.slot)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class ArrayCacheLoad(Op):
+    """
+    Populate/refresh reloadable stack-resident `ArrayCache` slots (`{buf, eff_len, locked_arr}`) for loops that
+    contain clobbering ops (calls/generics/leaves). `args` are the distinct owner/array `Rep.REF` operands;
+    `owner_classes[i]` is the expected slotted class for `args[i]` (or `None` when `args[i]` is a direct
+    `array.array`); each `specs` entry is `(cache_slot, arg_idx, field_off, tc_ord)` (`field_off == -1` for direct
+    `array.array`). Never raises or deopts; mismatches store `(0, 0)` so consumers fall back cleanly.
+    """
+
+    owner_classes: tuple[type | None, ...]
+    specs: tuple[tuple[int, int, int, int], ...]
+    rep: Rep | None = None
+
+    def attrs(self) -> str:
+        return ' '.join(f's{s}=a{a}{f"+{off}" if off >= 0 else ""}:{chr(tc)}' for s, a, off, tc in self.specs)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class ArrayCacheSuspend(Op):
+    """
+    Release any MT-locked `ArrayCache` slots in `[lo .. lo + count - 1]` before a clobbering op or on loop exit.
+    In ST mode (`cache_buf->any_locked == 0`), executes a single predicted-not-taken branch with zero calls.
+    """
+
+    lo: int
+    count: int
+    rep: Rep | None = None
+
+    ARG_REPS = ()
+
+    def attrs(self) -> str:
+        return f'{self.lo}+{self.count}'
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1749,14 +1790,27 @@ class ArrayLen(Op):
 class ArrayDoubleItem(Op):
     """
     `args[0][args[1]]` for `array.array('d')` and a machine int: returns the element as an unboxed `Rep.FLOAT` via an
-    inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`), falling back to
-    `paal_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds. Runs no Python.
+    inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable `cache_slot`),
+    falling back to `paal_array_get_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    Runs no Python.
     """
 
+    check_type: bool = False
+    cache_slot: int = -1
+    field_off: int = -1
+    owner_cls: type | None = None
     rep: Rep | None = Rep.FLOAT
 
     LEAVES = True
     SCRATCH = 1
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if self.check_type:
+            parts.append('check_type')
+        if self.cache_slot >= 0:
+            parts.append(f'cache={self.cache_slot}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1764,11 +1818,24 @@ class ArrayDoubleItem(Op):
 class StoreArrayDouble(Op):
     """
     `args[0][args[1]] = args[2]` for `array.array('d')`, a machine int, and an unboxed `Rep.FLOAT`: writes via an
-    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`), falling back to
-    `paal_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
+    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
+    falling back to `paal_array_set_double` on multi-threaded access, non-'d' format, negative index, or out-of-bounds.
     """
 
+    check_type: bool = False
+    cache_slot: int = -1
+    field_off: int = -1
+    owner_cls: type | None = None
+
     LEAVES = True
+
+    def attrs(self) -> str:
+        parts: list[str] = []
+        if self.check_type:
+            parts.append('check_type')
+        if self.cache_slot >= 0:
+            parts.append(f'cache={self.cache_slot}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1776,18 +1843,29 @@ class StoreArrayDouble(Op):
 class ArrayIntItem(Op):
     """
     `args[0][args[1]]` for integer `array.array` and a machine int: returns the element as an unboxed compact
-    `Rep.INT` via an inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len` for `'i'`),
-    falling back to `paal_array_get_int` on multi-threaded access, other formats, overflow, or out-of-bounds.
+    `Rep.INT` via an inline single-threaded fast path (or loop-hoisted `args[2]=buf, args[3]=eff_len`, or reloadable
+    `cache_slot`), falling back to `paal_array_get_int` on multi-threaded access, other formats, overflow, or OOB.
     """
 
     fmt: str = ''
+    check_type: bool = False
+    cache_slot: int = -1
+    field_off: int = -1
+    owner_cls: type | None = None
     rep: Rep | None = Rep.INT
 
     LEAVES = True
     SCRATCH = 1
 
     def attrs(self) -> str:
-        return f'fmt={self.fmt!r}' if self.fmt else ''
+        parts: list[str] = []
+        if self.fmt:
+            parts.append(f'fmt={self.fmt!r}')
+        if self.check_type:
+            parts.append('check_type')
+        if self.cache_slot >= 0:
+            parts.append(f'cache={self.cache_slot}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
@@ -1795,18 +1873,29 @@ class ArrayIntItem(Op):
 class StoreArrayInt(Op):
     """
     `args[0][args[1]] = args[2]` for integer (or `'d'`) `array.array`, a machine int, and a machine int: writes via an
-    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len` for `'i'/'q'/'I'/'B'`), falling
-    back to `paal_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
+    inline single-threaded fast path (or loop-hoisted `args[3]=buf, args[4]=eff_len`, or reloadable `cache_slot`),
+    falling back to `paal_array_set_int` on multi-threaded access, other formats, range overflow, or out-of-bounds.
     `val_fits` bitmask (set by `AnalyzeIntRanges`): 1 = fits u8, 2 = fits u32, 4 = fits i32.
     """
 
     fmt: str = ''
     val_fits: int = 0
+    check_type: bool = False
+    cache_slot: int = -1
+    field_off: int = -1
+    owner_cls: type | None = None
 
     LEAVES = True
 
     def attrs(self) -> str:
-        return f'fmt={self.fmt!r}' if self.fmt else ''
+        parts: list[str] = []
+        if self.fmt:
+            parts.append(f'fmt={self.fmt!r}')
+        if self.check_type:
+            parts.append('check_type')
+        if self.cache_slot >= 0:
+            parts.append(f'cache={self.cache_slot}')
+        return ' '.join(parts)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

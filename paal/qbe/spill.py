@@ -29,6 +29,7 @@ from .types import Blk
 from .types import BSet
 from .types import Fn
 from .types import Ins
+from .types import Mem
 from .types import R
 from .types import Ref
 from .types import Tmp
@@ -518,6 +519,167 @@ class _Spill:
                 if self._tmp[t].slot == -1:
                     u.set(t)
 
+    def _spill_blk_out(self, b: Blk, u: BSet, v: BSet, w: BSet, need_buf: array.array) -> None:
+        # 1. find temporaries in registers at the end of the block (put them in v)
+        t_ = self._ctx.T
+        s1 = b.s1
+        s2 = b.s2
+        hd: Blk | None = None
+        if s1 is not None and s1.id <= b.id:
+            hd = s1
+        if s2 is not None and s2.id <= b.id and (hd is None or s2.id >= hd.id):
+            hd = s2
+
+        if hd is not None:
+            # back-edge
+            v.zero()
+            hd.gen.r |= t_.rglob  # don't spill registers
+            gmask = self._gmask
+            freg = self._freg
+            fset = self._fset
+            has_f = self._has_f
+            for k in range(2):
+                n = t_.ngpr if k == 0 else t_.nfpr
+                u.copy(b.out)
+                if k == 0:
+                    u.r &= gmask
+                    if has_f and u.s:
+                        u.s.diff_update_bitset(fset)
+                else:
+                    u.r &= freg
+                    if u.s:
+                        if has_f:
+                            u.s.inter_update_bitset(fset)
+                        else:
+                            u.s.clear()
+                w.copy(u)
+                u.inter(hd.gen)
+                w.diff(hd.gen)
+                if u.count() < n:
+                    j = w.count()  # live through
+                    l = hd.nlive0 if k == 0 else hd.nlive1
+                    self._limit(w, n - (l - j), None)
+                    u.union(w)
+                else:
+                    self._limit(u, n, None)
+
+                v.union(u)
+
+        elif s1 is not None:
+            # avoid reloading temporaries in the middle of loops; at a hot/cold branch protect the hot
+            # successor's register set rather than intersecting with the cold pad
+            v.zero()
+            liveon(w, b, s1)
+            self._merge(v, b, w, s1)
+            if s2 is not None:
+                liveon(u, b, s2)
+                self._merge(v, b, u, s2)
+                c1 = s1.name.endswith('.cold')
+                c2 = s2.name.endswith('.cold')
+                if not b.name.endswith('.cold') and c1 != c2:
+                    if c1:
+                        w.copy(u)
+                else:
+                    w.inter(u)
+
+            self._limit2(v, 0, 0, w)
+
+        else:
+            v.copy(b.out)
+            if rtype(b.jmp.arg) == RCALL:
+                v.r |= nn(t_.retregs)(b.jmp.arg, None)
+
+        if rtype(b.jmp.arg) == RTMP:
+            t = ref_val(b.jmp.arg)
+            check(kbase(self._tmp[t].cls) == 0)
+            v.set(t)
+            self._limit2(v, 0, 0, None)
+            if not v.has(t):
+                b.jmp.arg = self._slot(t)
+
+        # (live out of the block and not in a register: in a slot - which most of them have by now)
+        bouts = b.out.s
+        if bouts:
+            n_need = bouts.diff_bitset_into(v.s, self._slotted, need_buf, TMP0)
+            if n_need:
+                for k_need in range(n_need):
+                    self._slot(need_buf[k_need])
+
+        b.out.copy(v)
+
+    def _spill_ins_slow(
+            self,
+            i: Ins,
+            keep_to: bool,
+            dead_to: bool,
+            lvarg0: bool,
+            lvarg1: bool,
+            u: BSet,
+            v: BSet,
+            w: BSet,
+            mem: list[Mem],
+    ) -> None:
+        # Slow path: register pressure may exceed target limit (or `keep_to` reserves `tv`).
+        a0 = i.arg0
+        a1 = i.arg1
+        rt0 = ref_type(a0)
+        rt1 = ref_type(a1)
+        tv = ref_val(i.to)
+        w.zero()
+        if keep_to or dead_to:
+            w.set(tv)
+        j = nn(self._ctx.T.memargs)(i.op)
+        if rt0 == RMEM:
+            j -= 1
+        if rt1 == RMEM:
+            j -= 1
+        if rt0 == RMEM:
+            m = mem[ref_val(a0)]
+            mb = m.base
+            if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                w.set(ref_val(mb))
+            mi = m.index
+            if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                w.set(ref_val(mi))
+        elif rt0 == RTMP and ref_val(a0) != 0:
+            if j <= 0:
+                w.set(ref_val(a0))
+            j -= 1
+        if rt1 == RMEM:
+            m = mem[ref_val(a1)]
+            mb = m.base
+            if ref_type(mb) == RTMP and ref_val(mb) != 0:
+                w.set(ref_val(mb))
+            mi = m.index
+            if ref_type(mi) == RTMP and ref_val(mi) != 0:
+                w.set(ref_val(mi))
+        elif rt1 == RTMP and ref_val(a1) != 0:
+            if j <= 0:
+                w.set(ref_val(a1))
+            j -= 1
+
+        u.copy(v)
+        self._limit2(v, 0, 0, w)
+        if keep_to:
+            v.clr(tv)
+            u.clr(tv)
+        if rt0 == RTMP and ref_val(a0) != 0:
+            t = ref_val(a0)
+            if not v.has(t):
+                # do not reload if the argument is dead
+                if not lvarg0:
+                    u.clr(t)
+                i.arg0 = self._slot(t)
+        if rt1 == RTMP and ref_val(a1) != 0:
+            t = ref_val(a1)
+            if not v.has(t):
+                # do not reload if the argument is dead
+                if not lvarg1:
+                    u.clr(t)
+                i.arg1 = self._slot(t)
+
+        self._reloads(u, v)
+
     def spill(self, fn: Fn) -> None:
         """
         Spill code insertion; requires spill costs, rpo, liveness.
@@ -590,95 +752,13 @@ class _Spill:
                 nu_pos[jv] = len(b.ins)
                 nu_stamp[jv] = nu_cur
             # invariant: all blocks with bigger rpo got their in,out updated.
-
-            # 1. find temporaries in registers at the end of the block (put them in v)
-            s1 = b.s1
-            s2 = b.s2
-            hd: Blk | None = None
-            if s1 is not None and s1.id <= b.id:
-                hd = s1
-            if s2 is not None and s2.id <= b.id and (hd is None or s2.id >= hd.id):
-                hd = s2
-
-            if hd is not None:
-                # back-edge
-                v.zero()
-                hd.gen.r |= t_.rglob  # don't spill registers
-                for k in range(2):
-                    n = t_.ngpr if k == 0 else t_.nfpr
-                    u.copy(b.out)
-                    if k == 0:
-                        u.r &= gmask
-                        if has_f and u.s:
-                            u.s.diff_update_bitset(fset)
-                    else:
-                        u.r &= freg
-                        if u.s:
-                            if has_f:
-                                u.s.inter_update_bitset(fset)
-                            else:
-                                u.s.clear()
-                    w.copy(u)
-                    u.inter(hd.gen)
-                    w.diff(hd.gen)
-                    if u.count() < n:
-                        j = w.count()  # live through
-                        l = hd.nlive0 if k == 0 else hd.nlive1
-                        self._limit(w, n - (l - j), None)
-                        u.union(w)
-                    else:
-                        self._limit(u, n, None)
-
-                    v.union(u)
-
-            elif s1 is not None:
-                # avoid reloading temporaries in the middle of loops; at a hot/cold branch protect the hot
-                # successor's register set rather than intersecting with the cold pad
-                v.zero()
-                liveon(w, b, s1)
-                self._merge(v, b, w, s1)
-                if s2 is not None:
-                    liveon(u, b, s2)
-                    self._merge(v, b, u, s2)
-                    c1 = s1.name.endswith('.cold')
-                    c2 = s2.name.endswith('.cold')
-                    if not b.name.endswith('.cold') and c1 != c2:
-                        if c1:
-                            w.copy(u)
-                    else:
-                        w.inter(u)
-
-                self._limit2(v, 0, 0, w)
-
-            else:
-                v.copy(b.out)
-                if rtype(b.jmp.arg) == RCALL:
-                    v.r |= nn(t_.retregs)(b.jmp.arg, None)
-
-            if rtype(b.jmp.arg) == RTMP:
-                t = ref_val(b.jmp.arg)
-                check(kbase(self._tmp[t].cls) == 0)
-                v.set(t)
-                self._limit2(v, 0, 0, None)
-                if not v.has(t):
-                    b.jmp.arg = self._slot(t)
-
-            # (live out of the block and not in a register: in a slot - which most of them have by now)
-            bouts = b.out.s
-            if bouts:
-                n_need = bouts.diff_bitset_into(v.s, self._slotted, need_buf, TMP0)
-                if n_need:
-                    for k_need in range(n_need):
-                        self._slot(need_buf[k_need])
-
-            b.out.copy(v)
+            self._spill_blk_out(b, u, v, w, need_buf)
 
             # 2. process the block instructions
             ctx = self._ctx
             ctx.curi = 0
             ins = b.ins
             mem = fn.mem
-            memargs = nn(t_.memargs)
             copy = O.copy
             idx = len(ins)
             while idx != 0:
@@ -765,61 +845,7 @@ class _Spill:
                         v.set(t)
 
                 if keep_to or v.r.bit_count() + len(v.s) > fast_lim:
-                    # Slow path: register pressure may exceed target limit (or `keep_to` reserves `tv`).
-                    w.zero()
-                    if keep_to or dead_to:
-                        w.set(tv)
-                    j = memargs(i.op)
-                    if rt0 == RMEM:
-                        j -= 1
-                    if rt1 == RMEM:
-                        j -= 1
-                    if rt0 == RMEM:
-                        m = mem[ref_val(a0)]
-                        mb = m.base
-                        if ref_type(mb) == RTMP and ref_val(mb) != 0:
-                            w.set(ref_val(mb))
-                        mi = m.index
-                        if ref_type(mi) == RTMP and ref_val(mi) != 0:
-                            w.set(ref_val(mi))
-                    elif rt0 == RTMP and ref_val(a0) != 0:
-                        if j <= 0:
-                            w.set(ref_val(a0))
-                        j -= 1
-                    if rt1 == RMEM:
-                        m = mem[ref_val(a1)]
-                        mb = m.base
-                        if ref_type(mb) == RTMP and ref_val(mb) != 0:
-                            w.set(ref_val(mb))
-                        mi = m.index
-                        if ref_type(mi) == RTMP and ref_val(mi) != 0:
-                            w.set(ref_val(mi))
-                    elif rt1 == RTMP and ref_val(a1) != 0:
-                        if j <= 0:
-                            w.set(ref_val(a1))
-                        j -= 1
-
-                    u.copy(v)
-                    self._limit2(v, 0, 0, w)
-                    if keep_to:
-                        v.clr(tv)
-                        u.clr(tv)
-                    if rt0 == RTMP and ref_val(a0) != 0:
-                        t = ref_val(a0)
-                        if not v.has(t):
-                            # do not reload if the argument is dead
-                            if not lvarg0:
-                                u.clr(t)
-                            i.arg0 = self._slot(t)
-                    if rt1 == RTMP and ref_val(a1) != 0:
-                        t = ref_val(a1)
-                        if not v.has(t):
-                            # do not reload if the argument is dead
-                            if not lvarg1:
-                                u.clr(t)
-                            i.arg1 = self._slot(t)
-
-                    self._reloads(u, v)
+                    self._spill_ins_slow(i, keep_to, dead_to, lvarg0, lvarg1, u, v, w, mem)
                 if tv != 0:
                     self._store(to, self._tmp[tv].slot)
                     if tv >= TMP0:

@@ -318,6 +318,9 @@ class AttributeRules:
                 return True
             if poly is not None:
                 return self._polymorphic(instr, owner, name, poly)
+            hint_cls = lf.hint_type(v)
+            if hint_cls is not None:
+                return self._off_instance(instr, owner, name, hint_cls)
             return False
 
         if (
@@ -1355,7 +1358,10 @@ class AttributeRules:
             poly = lf.profile.receiver_types(instr.offset)
             if poly is not None:
                 return self._polymorphic_store(instr, owner, poly)
-            return False
+            hint_cls = lf.hint_type(owner.value)
+            if hint_cls is None:
+                return False
+            cls = hint_cls
 
         return self._store_for(instr, cls)
 

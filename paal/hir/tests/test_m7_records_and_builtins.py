@@ -122,6 +122,10 @@ def make_om_default(a):
     return (f.a, f.b)
 
 
+def return_om_default(a):
+    return OmFrozenDefault(a)
+
+
 def make_om_slots(a, b):
     f = OmFrozenSlots(a, b)
     return (f.a, f.b)
@@ -130,6 +134,10 @@ def make_om_slots(a, b):
 def make_om_slots_default(a):
     f = OmFrozenSlots(a)
     return (f.a, f.b)
+
+
+def return_om_slots_default(a):
+    return OmFrozenSlots(a)
 
 
 def top_object_setattr(o, v):
@@ -216,16 +224,27 @@ def test_m7_ir_shapes() -> None:
         g_of = graph_of(ns['make_om_frozen'])
         assert 'CallRecord' not in g_of and 'GuardCell' in g_of and 'GuardFunction ' in g_of, g_of
 
-        # 2. Frozen omcore dataclass with default arg -> AllocInstance + spliced __init__ using StoreField!
+        # 2. Non-escaping frozen omcore dataclass with default arg -> scalar-replaced (zero AllocInstance);
+        #    escaping frozen omcore dataclass with default arg -> AllocInstance + spliced __init__ using StoreField!
         drive(ns['make_om_default'], [(7,)])
         g_od = graph_of(ns['make_om_default'])
-        assert 'AllocInstance OmFrozenDefault' in g_od and 'StoreField' in g_od, g_od
+        assert 'AllocInstance' not in g_od and 'GuardCell' in g_od and 'GuardFunction ' in g_od, g_od
         assert 'Call ' not in g_od and 'CallC' not in g_od, g_od
+
+        drive(ns['return_om_default'], [(7,)])
+        g_rod = graph_of(ns['return_om_default'])
+        assert 'AllocInstance OmFrozenDefault' in g_rod and 'StoreField' in g_rod, g_rod
+        assert 'Call ' not in g_rod and 'CallC' not in g_rod, g_rod
 
         drive(ns['make_om_slots_default'], [(7,)])
         g_os = graph_of(ns['make_om_slots_default'])
-        assert 'AllocInstance OmFrozenSlots' in g_os and 'StoreField' in g_os, g_os
+        assert 'AllocInstance' not in g_os and 'GuardCell' in g_os and 'GuardFunction ' in g_os, g_os
         assert 'Call ' not in g_os and 'CallC' not in g_os, g_os
+
+        drive(ns['return_om_slots_default'], [(7,)])
+        g_ros = graph_of(ns['return_om_slots_default'])
+        assert 'AllocInstance OmFrozenSlots' in g_ros and 'StoreField' in g_ros, g_ros
+        assert 'Call ' not in g_ros and 'CallC' not in g_ros, g_ros
 
         # 3. Pure DictGet both top-level and inside spliced bodies!
         drive(ns['use_dict_get_spliced'], [({'a': 10}, 'a', 0), ({'a': 10}, 'b', 5)])

@@ -16,6 +16,7 @@ from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ...utils import dataclasses as dc
 from ..ir.graphs import ForIter
+from ..ir.graphs import Leave
 from ..ir.ops import BoxBool
 from ..ir.ops import Call
 from ..ir.ops import CallGetter
@@ -110,7 +111,27 @@ class CalleeResumer:
             b.block(lbl, cold=True)
             result = b.load(check.not_none(lo.resumed_home), ty=Ty.L)
             raised = lo.cont(cold=True)
-            b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
+            if (
+                    lo.frameless is None and state.pending and
+                    not isinstance(outermost.resumed.term, Leave) and
+                    call.opinfo.pushes(call.oparg) in (0, 1)
+            ):
+                ret_chk = lo.cont(cold=True)
+                fo_leave = lo.cont(cold=True)
+                b.jnz_nonnull(result, ret_chk, raised)
+                b.block(ret_chk, cold=True)
+                frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                b.jnz_nonnull(frame_obj, fo_leave, lo.label(outermost.resumed))
+                b.block(fo_leave, cold=True)
+                if call.opinfo.pushes(call.oparg) == 1:
+                    lo.emit_leave_after_op(
+                        call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
+                    )
+                else:
+                    b.sr_xclose(b.sr_steal(result))
+                    lo.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
+            else:
+                b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
             b.block(raised, cold=True)
             seen_vr: set[int] = set()
             for _, v in state.pending:
@@ -144,7 +165,7 @@ class CalleeResumer:
                         v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
                     b.sr_xclose(lo.val(v))
 
-            b.jmp(lo.raised(call, state, taken=window))
+            b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
 
     def _own(self, v: Value) -> MirValue:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
@@ -373,7 +394,16 @@ class CalleeResumer:
                 for entry in state.stack[:base]
                 if type(entry.value).__name__ == 'VirtualTupleIter'
             )
-            key = (outermost.resumed.number, call.offset, window, len(state.stack), owned_win, owned_below, vti_below)
+            key = (
+                outermost.resumed.number,
+                call.offset,
+                window,
+                len(state.stack),
+                owned_win,
+                owned_below,
+                vti_below,
+                tuple((idx, v.number) for idx, v in state.pending),
+            )
             existing = self._shared_exits.get(key)
             if existing is None:
                 lbl = lo.cont(cold=True)
@@ -420,8 +450,26 @@ class CalleeResumer:
                     v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
                 b.sr_xclose(lo.val(v))
 
-        b.jmp(lo.raised(call, state, taken=window))
+        b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
         b.block(returned, cold=True)
+        if (
+                lo.frameless is None and state.pending and
+                not isinstance(outermost.resumed.term, Leave) and
+                call.opinfo.pushes(call.oparg) in (0, 1)
+        ):
+            fo_leave = lo.cont(cold=True)
+            fo_ok = lo.cont(cold=True)
+            frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
+            b.block(fo_leave, cold=True)
+            if call.opinfo.pushes(call.oparg) == 1:
+                lo.emit_leave_after_op(
+                    call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
+                )
+            else:
+                b.sr_xclose(b.sr_steal(result))
+                lo.emit_leave_after_op(call, state, window, (), taken=False, drops_closed=True)
+            b.block(fo_ok, cold=True)
         for form in made:
             b.sr_close(form)  # (the stack's machine numbers stay machine numbers, where the code goes on)
         b.store(result, check.not_none(lo.resumed_home), ty=Ty.L)

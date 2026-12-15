@@ -61,6 +61,7 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
     if (
             instr.opinfo.name == 'GET_AWAITABLE' and
             state.callee is None and
+            not state.pending and
             not op.observed and
             len(op.args) == 1 and
             len(op.gives_up) == 1 and
@@ -112,6 +113,13 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
                 b.store(b.sr_null(), e.stack_slot(depth), ty=Ty.L)
                 b.sr_close(e.val(op.args[at]))
             e.consumed(state, op.pops, popped=not op.observed)
+            if e.frameless is None and state.pending:
+                fo_ok, fo_leave = e.cont(), e.cont(cold=True)
+                frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+                b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
+                b.block(fo_leave, cold=True)
+                e.emit_leave_after_op(instr, state, op.pops, (ref, b.sr_null()), taken=True)
+                b.block(fo_ok)
             if op.observed:
                 base = len(state.stack) - op.pops
                 e.left(base, op, ref)
@@ -201,6 +209,19 @@ def _leaf(e: Emitter, op: Leaf) -> MirValue | None:
 
         # what it took is no longer the frame's; what the recipe passes through stays where it is
         e.consumed(state, op.pops, popped=not op.observed)
+        if e.frameless is None and state.pending:
+            fo_ok, fo_leave = e.cont(), e.cont(cold=True)
+            frame_obj = b.load(b.add(e.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+            b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
+            b.block(fo_leave, cold=True)
+            if op.rep is None:
+                res_forms: tuple[MirValue, ...] = ()
+            elif op.rep is Rep.BOOL:
+                res_forms = (e.bool_ref(check.not_none(result)),)
+            else:
+                res_forms = (check.not_none(result),)
+            e.emit_leave_after_op(instr, state, op.pops, res_forms, taken=True)
+            b.block(fo_ok)
         if op.rep is None:
             if op.observed:
                 e.set_sp(len(state.stack) - op.pops)

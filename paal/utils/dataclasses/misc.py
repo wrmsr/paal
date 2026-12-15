@@ -19,13 +19,17 @@ T = ta.TypeVar('T')
 ##
 
 
+_SOA_CLS_ATTR = '__dataclass_soa_cls__'
+
+
 def replace(obj: T, /, **changes: ta.Any) -> T:
-    """`dataclasses.replace`: a new object of the same class, the named fields changed."""
+    """`dataclasses.replace`: a new object of the same class (or owning dataclass for SoA views), fields changed."""
 
     if not _is_dataclass_instance(obj):
         raise TypeError('replace() should be called on dataclass instances')
 
     cls = type(obj)
+    target_cls = getattr(cls, _SOA_CLS_ATTR, cls)
     fns = _field_names(cls)
     if fns.no_init:
         for name in changes:
@@ -37,7 +41,7 @@ def replace(obj: T, /, **changes: ta.Any) -> T:
             if f._field_type is _FIELD_INITVAR and f.default is dc.MISSING:
                 raise TypeError(f'InitVar {name!r} must be specified with replace()')
             changes[name] = getattr(obj, name)
-    return cls(**changes)
+    return target_cls(**changes)
 
 
 def replace_(obj: T, /, **changes: ta.Any) -> T:

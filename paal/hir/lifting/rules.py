@@ -125,6 +125,12 @@ class Lifting(Abstract):
         raise NotImplementedError
 
     @abc.abstractmethod
+    def hint_type(self, v: Value) -> type | None:
+        """Speculative class hint for `v` from prior guards/allocs (never trusted without emitting `GuardType`)."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
     def taken_for(self, entry: Entry, profiled: type | None) -> type | None:
         """What to take an operand for: what it is known to be here, else what the profile has seen it be."""
 
@@ -228,6 +234,7 @@ class Lifting(Abstract):
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
     ) -> bool:
         """
         The body of `func` in place of `instr`, where it is one to splice in: `instr` takes the top `window`

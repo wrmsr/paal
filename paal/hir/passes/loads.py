@@ -60,7 +60,10 @@ from ..ir.ops import FloatToInt
 from ..ir.ops import FloatTrig
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
+from ..ir.ops import GuardIs
+from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntAbs
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
@@ -69,6 +72,8 @@ from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
 from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
+from ..ir.ops import IsNone
+from ..ir.ops import IsSame
 from ..ir.ops import Item
 from ..ir.ops import IterItem
 from ..ir.ops import Length
@@ -88,6 +93,7 @@ from ..ir.ops import LoadTypeName
 from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
+from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
@@ -118,6 +124,7 @@ from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
@@ -423,10 +430,366 @@ class ForwardLoads(Pass):
         if graph.observed:
             return False
         order = graph.reachable()
-        changed = self._cse_immutable_lengths(graph, order)
+        changed = self._forward_nonescaping_write_once(graph, order)
+        if self._cse_immutable_lengths(graph, order):
+            changed = True
         if self._forward_mutable(graph, order):
             changed = True
         return changed
+
+    @staticmethod
+    def _forward_nonescaping_write_once(graph: Graph, order: list[Block]) -> bool:
+        """
+        Dominator-aware write-once field & member forwarding for fresh `AllocInstance` objects before they escape:
+        when an `AllocInstance` has a single `StoreField(inst, +off, val)` or `StoreMember(inst, +off, val)` with no
+        other writes/deletes to that field/member on `inst`, and along every path from allocation to a dominated
+        `LoadField`/`LoadMember` `inst` has neither escaped to external code nor been exposed through `f_locals`
+        without an intervening `GuardNoFrameObject`, forward `LoadField -> Dup(val)` (sound since `inst` itself holds
+        a live strong reference to `val` at the load) and `LoadMember -> val`.
+        """
+
+        allocs: list[tuple[Block, int, AllocInstance]] = []
+        loaded_locals: set[int] = set()
+        swap_locals: dict[int, list[SwapLocal]] = {}
+        arg_uses: dict[Value, list[tuple[Block, int, Op]]] = {}
+        phi_used: set[Value] = set()
+        term_used: set[Value] = set()
+        killed_vals: set[Value] = set()
+        written_locals: set[int] = set()
+        local_write_cnt: dict[int, int] = {}
+        val_store_locals: dict[Value, set[int]] = {}
+        has_local_mut_gen = False
+
+        for b in order:
+            for phi in b.phis:
+                for iv in phi.incoming:
+                    phi_used.add(iv)
+            for j, op in enumerate(b.ops):
+                if isinstance(op, AllocInstance):
+                    allocs.append((b, j, op))
+                elif isinstance(op, LoadLocal):
+                    loaded_locals.add(op.index)
+                elif isinstance(op, SwapLocal):
+                    swap_locals.setdefault(op.index, []).append(op)
+                    written_locals.add(op.index)
+                    local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
+                    val_store_locals.setdefault(op.args[0], set()).add(op.index)
+                elif isinstance(op, StoreLocal):
+                    written_locals.add(op.index)
+                    local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
+                    val_store_locals.setdefault(op.args[0], set()).add(op.index)
+                elif isinstance(op, MaterializeLocal):
+                    written_locals.add(op.index)
+                    local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
+                elif isinstance(op, Generic) and op.instr.opinfo.name in (
+                        'DELETE_FAST', 'STORE_FAST', 'STORE_FAST_MAYBE_NULL',
+                        'STORE_FAST_STORE_FAST', 'LOAD_FAST_AND_CLEAR',
+                ):
+                    has_local_mut_gen = True
+
+                # Track every SSA ref whose owned lifetime ends anywhere in the graph so we never emit
+                # `Dup(iv)` after `iv` was closed, released, or stolen.
+                if isinstance(op, Close) and op.args:
+                    killed_vals.add(op.args[0])
+                elif isinstance(op, Release):
+                    for a in op.args:
+                        killed_vals.add(a)
+                elif isinstance(op, (StoreField, ListAppend, SetFuncAttr)) and op.owned and len(op.args) >= 2:
+                    killed_vals.add(op.args[1])
+                elif isinstance(op, (StoreListInt, StoreDictItem)) and op.owned and len(op.args) >= 3:
+                    killed_vals.add(op.args[2])
+                elif isinstance(op, (BuildTuple, BuildList)):
+                    for a, is_own in zip(op.args, op.owned):
+                        if is_own:
+                            killed_vals.add(a)
+                elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and op.args:
+                    killed_vals.add(op.args[0])
+                elif isinstance(op, VirtualTupleIter):
+                    for a in op.args:
+                        killed_vals.add(a)
+
+                for a in op.args:
+                    arg_uses.setdefault(a, []).append((b, j, op))
+            if b.term is not None:
+                for tv in b.term.operands():
+                    term_used.add(tv)
+
+        if not allocs:
+            return False
+
+        idom = dominators(order)
+        index = {b: i for i, b in enumerate(order)}
+
+        def _dom(a: Block, b: Block) -> bool:
+            cur: Block | None = b
+            while cur is not None:
+                if cur is a:
+                    return True
+                cur = idom.get(cur)
+            return False
+
+        # Safe non-escaping read/guard/local/release ops for an `AllocInstance` alias.
+        safe_read_ops = (
+            LoadField, LoadMember, GuardType, GuardUnshadowed, GuardIs, IsNone, IsSame, TypeOf,
+            Close, Release, Dup,
+        )
+
+        # Map each candidate `(b_use, lf/lm)` -> replacement `('field', src) | ('member', src)`.
+        field_fwd: dict[LoadField, Value] = {}
+        member_fwd: dict[LoadMember, Value] = {}
+
+        for b_alloc, j_alloc, inst in allocs:
+            # Collect transitive `Dup(inst)` aliases.
+            aliases: set[Value] = {inst}
+            work: list[Value] = [inst]
+            while work:
+                cur_v = work.pop()
+                for _, _, uop in arg_uses.get(cur_v, ()):
+                    if isinstance(uop, Dup) and uop not in aliases:
+                        aliases.add(uop)
+                        work.append(uop)
+
+            # Classify every op using any alias of `inst`.
+            field_writes: dict[tuple[int, bool], list[tuple[Block, int, StoreField]]] = {}
+            member_writes: dict[tuple[int, str], list[tuple[Block, int, StoreMember]]] = {}
+            field_reads: list[tuple[Block, int, LoadField]] = []
+            member_reads: list[tuple[Block, int, LoadMember]] = []
+            escape_ops: set[Op] = set()
+            local_store_ops: set[Op] = set()
+            stored_locals: set[int] = set()
+            cant_local = False
+
+            if any(a in phi_used or a in term_used for a in aliases):
+                # Alias crosses a phi or terminator (e.g. Return/Yield); treat terminators as escaping if used there,
+                # skip phi-merged instances conservatively.
+                if any(a in phi_used for a in aliases):
+                    continue
+
+            for a in aliases:
+                for ub, uj, uop in arg_uses.get(a, ()):
+                    if isinstance(uop, StoreField) and uop.args[0] in aliases and uop.args[1] not in aliases:
+                        field_writes.setdefault((uop.offset, uop.slot), []).append((ub, uj, uop))
+                    elif isinstance(uop, StoreMember) and uop.args[0] in aliases and uop.args[1] not in aliases:
+                        member_writes.setdefault((uop.offset, uop.kind), []).append((ub, uj, uop))
+                    elif isinstance(uop, LoadField) and uop.args[0] in aliases:
+                        if (
+                                uop.valid_offset == 0 and
+                                uop.landing is None and
+                                not uop.cold_attr and
+                                not uop.keys_version and
+                                not uop.has_default
+                        ):
+                            field_reads.append((ub, uj, uop))
+                    elif isinstance(uop, LoadMember) and uop.args[0] in aliases:
+                        member_reads.append((ub, uj, uop))
+                    elif isinstance(uop, (StoreLocal, SwapLocal)) and uop.args[0] in aliases:
+                        local_store_ops.add(uop)
+                        stored_locals.add(uop.index)
+                        if uop.index in loaded_locals:
+                            cant_local = True
+                    elif isinstance(uop, safe_read_ops):
+                        pass
+                    else:
+                        escape_ops.add(uop)
+
+            if not field_reads and not member_reads:
+                continue
+
+            # If any SwapLocal on a local holding `inst` exposes the old value to non-Close/Release ops, mark escaped.
+            if stored_locals and not cant_local:
+                for li in stored_locals:
+                    for sw in swap_locals.get(li, ()):
+                        if sw in phi_used or sw in term_used:
+                            cant_local = True
+                            break
+                        for _, _, suop in arg_uses.get(sw, ()):
+                            if not isinstance(suop, (Close, Release)):
+                                cant_local = True
+                                break
+                        if cant_local:
+                            break
+                    if cant_local:
+                        break
+            if cant_local:
+                escape_ops.update(local_store_ops)
+                local_store_ops.clear()
+
+            # Single-write fields and members.
+            single_fields: dict[tuple[int, bool], tuple[Block, int, Value]] = {}
+            for fkey, wlist in field_writes.items():
+                if len(wlist) != 1:
+                    continue
+                wb, wj, sf = wlist[0]
+                iv = _strip_dup(sf.args[1])
+                if isinstance(iv, (Null, VirtualRecord)) or iv.rep is not Rep.REF:
+                    continue
+                if not _is_always_alive(iv):
+                    if iv in killed_vals:
+                        continue
+                    if isinstance(iv, LoadLocal):
+                        if has_local_mut_gen or iv.index in written_locals:
+                            continue
+                    else:
+                        slocs = val_store_locals.get(iv)
+                        if not slocs or has_local_mut_gen or any(local_write_cnt.get(li, 0) > 1 for li in slocs):
+                            continue
+                single_fields[fkey] = (wb, wj, iv)
+
+            single_members: dict[tuple[int, str], tuple[Block, int, Value]] = {}
+            for mkey, mwlist in member_writes.items():
+                if len(mwlist) != 1 or mkey[1] == 'f32':
+                    continue
+                wb, wj, sm = mwlist[0]
+                # Ensure no other StoreMember overlaps this byte span.
+                lo_b = mkey[0]
+                hi_b = lo_b + MEMBER_BYTE_SIZES[mkey[1]]
+                if any(
+                        ok != mkey and ok[0] < hi_b and lo_b < ok[0] + MEMBER_BYTE_SIZES[ok[1]]
+                        for ok in member_writes
+                ):
+                    continue
+                single_members[mkey] = (wb, wj, sm.args[1])
+
+            if not single_fields and not single_members:
+                continue
+
+            # Filter reads to those dominated by their single write.
+            dom_freads = [
+                (rb, rj, lf, single_fields[(lf.offset, True)][2])
+                for rb, rj, lf in field_reads
+                if (lf.offset, True) in single_fields
+                and (
+                    (single_fields[(lf.offset, True)][0] is rb and single_fields[(lf.offset, True)][1] < rj)
+                    or (
+                        single_fields[(lf.offset, True)][0] is not rb
+                        and _dom(single_fields[(lf.offset, True)][0], rb)
+                    )
+                )
+            ]
+            dom_mreads = [
+                (rb, rj, lm, single_members[(lm.offset, lm.kind)][2])
+                for rb, rj, lm in member_reads
+                if (lm.offset, lm.kind) in single_members
+                and (
+                    (single_members[(lm.offset, lm.kind)][0] is rb and single_members[(lm.offset, lm.kind)][1] < rj)
+                    or (
+                        single_members[(lm.offset, lm.kind)][0] is not rb
+                        and _dom(single_members[(lm.offset, lm.kind)][0], rb)
+                    )
+                )
+            ]
+            if not dom_freads and not dom_mreads:
+                continue
+
+            # Forward 3-bit dataflow over blocks dominated by `b_alloc`:
+            #   bit 0: `escaped` (an escaping op executed since `b_alloc[j_alloc]`)
+            #   bit 1: `in_local` (`inst` has been stored into a frame local)
+            #   bit 2: `frame_dirty` (clobber ran while `in_local` without an intervening `GuardNoFrameObject`)
+            dom_blocks = [b for b in order if _dom(b_alloc, b)]
+            dom_set = set(dom_blocks)
+            out_bits: dict[Block, int] = {b: 0 for b in dom_blocks}
+            in_bits: dict[Block, int] = {b: 0 for b in dom_blocks}
+            landing_bits: dict[Block, int] = {}
+
+            def _step_op(bits: int, op: Op) -> int:
+                if op is inst:
+                    return 0
+                if op in escape_ops:
+                    bits |= 1
+                if op in local_store_ops:
+                    bits |= 2
+                if isinstance(op, GuardNoFrameObject):
+                    bits &= ~4
+                elif (
+                        (bits & 2) and
+                        not is_non_clobbering(op) and
+                        not (isinstance(op, Release) and op.quiet and not op.observed)
+                ):
+                    bits |= 4
+                return bits
+
+            fp_changed = True
+            while fp_changed:
+                fp_changed = False
+                for b in dom_blocks:
+                    if b is b_alloc:
+                        ib = 0
+                    else:
+                        ib = landing_bits.get(b, 0)
+                        for p in b.preds:
+                            if p in dom_set:
+                                ib |= out_bits[p]
+                    in_bits[b] = ib
+                    cur = ib
+                    start_j = j_alloc + 1 if b is b_alloc else 0
+                    for j in range(start_j, len(b.ops)):
+                        op_j = b.ops[j]
+                        cur = _step_op(cur, op_j)
+                        land = getattr(op_j, 'landing', None)
+                        if land is not None and land.entry in dom_set:
+                            le = land.entry
+                            prev_lb = landing_bits.get(le, 0)
+                            if (prev_lb | cur) != prev_lb:
+                                landing_bits[le] = prev_lb | cur
+                                fp_changed = True
+                    if not isinstance(b.term, NON_CLOBBERING_TERMS) and (cur & 2):
+                        cur |= 4
+                    if cur != out_bits[b]:
+                        out_bits[b] = cur
+                        fp_changed = True
+
+            # Record safe forwards where `(bits & 5) == 0` (neither escaped nor frame_dirty).
+            f_by_blk: dict[Block, dict[int, tuple[LoadField, Value]]] = {}
+            for rb, rj, lf, iv in dom_freads:
+                f_by_blk.setdefault(rb, {})[rj] = (lf, iv)
+            m_by_blk: dict[Block, dict[int, tuple[LoadMember, Value]]] = {}
+            for rb, rj, lm, mv in dom_mreads:
+                m_by_blk.setdefault(rb, {})[rj] = (lm, mv)
+
+            for rb in sorted(set(f_by_blk) | set(m_by_blk), key=lambda blk: index[blk]):
+                cur = 0 if rb is b_alloc else in_bits[rb]
+                start_j = j_alloc + 1 if rb is b_alloc else 0
+                fb = f_by_blk.get(rb)
+                mb = m_by_blk.get(rb)
+                for j in range(start_j, len(rb.ops)):
+                    if (cur & 5) == 0:
+                        if fb is not None and j in fb:
+                            lf_r, iv_r = fb[j]
+                            if lf_r not in field_fwd:
+                                field_fwd[lf_r] = iv_r
+                        if mb is not None and j in mb:
+                            lm_r, mv_r = mb[j]
+                            if lm_r not in member_fwd:
+                                member_fwd[lm_r] = mv_r
+                    cur = _step_op(cur, rb.ops[j])
+
+        if not field_fwd and not member_fwd:
+            return False
+
+        repl: dict[Value, Value] = {}
+        for b in order:
+            if not any(op in field_fwd or op in member_fwd for op in b.ops):
+                continue
+            kept: list[Op] = []
+            for op in b.ops:
+                if isinstance(op, LoadField) and (src := field_fwd.get(op)) is not None:
+                    while src in repl:
+                        src = repl[src]
+                    dup = ta.cast(Op, graph.add(graph.arena.alloc(Dup, args=[src], type=op.type or src.type)))
+                    kept.append(dup)
+                    repl[op] = dup
+                elif isinstance(op, LoadMember) and (msrc := member_fwd.get(op)) is not None:
+                    while msrc in repl:
+                        msrc = repl[msrc]
+                    repl[op] = msrc
+                else:
+                    kept.append(op)
+            b.ops = kept
+
+        if repl:
+            graph.replace(repl)
+            return True
+        return False
 
     @staticmethod
     def _cse_immutable_lengths(graph: Graph, order: list[Block]) -> bool:
@@ -533,6 +896,17 @@ class ForwardLoads(Pass):
     @staticmethod
     def _forward_mutable(graph: Graph, order: list[Block]) -> bool:
         in_graph = set(order)
+        # Map each non-LoadLocal REF value stored into a single local slot to that slot index (or -2 if multiple).
+        val_local: dict[Value, int] = {}
+        for ob in order:
+            for oop in ob.ops:
+                if isinstance(oop, (StoreLocal, SwapLocal)):
+                    sv = oop.args[0]
+                    prev_li = val_local.get(sv)
+                    if prev_li is None:
+                        val_local[sv] = oop.index
+                    elif prev_li != oop.index:
+                        val_local[sv] = -2
         out_state: dict[Block, _BlockState] = {}
         repl: dict[Value, Value] = {}
         changed = False
@@ -748,7 +1122,7 @@ class ForwardLoads(Pass):
                 # 2. Update liveness and mutable maps for all other ops
                 kept.append(op)
 
-                if not is_non_clobbering(op):
+                if not is_non_clobbering(op) and not (isinstance(op, Release) and op.quiet and not op.observed):
                     alive.clear()
                     fields.clear()
                     globs.clear()
@@ -787,6 +1161,13 @@ class ForwardLoads(Pass):
                     val = op.args[1]
                     if op.owned:
                         _kill_val(alive, val)
+                    elif not _is_alive(val, alive):
+                        if isinstance(val, LoadLocal):
+                            alive[val] = val.index
+                        elif isinstance(val, _FRESH_OWNED_OPS):
+                            li_v = val_local.get(val, -1)
+                            if li_v >= -1:
+                                alive[val] = li_v
                     fkey_st = (_strip_dup(op.args[0]), off, op.slot)
                     if _is_alive(val, alive):
                         fields[fkey_st] = (val, True, 0)
@@ -811,7 +1192,8 @@ class ForwardLoads(Pass):
                     _kill_val(alive, op.args[0])
 
                 elif isinstance(op, Release):
-                    _kill_val(alive, op.args[0])
+                    for a in op.args:
+                        _kill_val(alive, a)
 
                 elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
                     _kill_val(alive, op.args[0])

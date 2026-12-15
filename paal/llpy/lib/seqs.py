@@ -33,6 +33,8 @@ from ..types import atomic_load_i64_relaxed
 from ..types import atomic_load_ptr_acquire
 from ..types import atomic_load_ptr_relaxed
 from ..types import atomic_load_u8_relaxed
+from ..types import atomic_load_u32_relaxed
+from ..types import atomic_load_u64_relaxed
 from ..types import atomic_store_i64_relaxed
 from ..types import atomic_store_ptr_release
 from ..types import bool_
@@ -118,6 +120,9 @@ FROZENSET_TYPE_ADDR: int = LL['frozenset_type_addr']
 MEMORYVIEW_TYPE_ADDR: int = LL['memoryview_type_addr']
 
 OB_MUTEX_OFF: int = LL['ob_mutex_offset']
+OB_TID_OFF: int = OBJ.ob_tid_offset
+OB_REF_LOCAL_OFF: int = OBJ.ob_ref_local_offset
+OB_REF_SHARED_OFF: int = OBJ.ob_ref_shared_offset
 CS_SIZE: int = LL['critical_section_size']
 GC_BITS_SHARED: int = OBJ.gc_bits_shared
 IMMORTAL_LOCAL: int = OBJ.immortal_refcnt_local
@@ -2654,6 +2659,86 @@ def ll_bisect_int(seq: ptr, x: i64, is_right: i32, tid: u64) -> i64:
     return lo
 
 
+# cpy: Python/lock.c:PyMutex_Lock, Include/cpython/pylock.h:_PyMutex_Lock
+@mir_fn
+def ll_lock_array_slot(
+        arr: ptr,
+        tid: u64,
+        slots: ptr,
+        count: i64,
+        slot: i64,
+        cache_buf: ptr,
+        cache_count: i64,
+) -> i32:
+    """
+    Multi-threaded slow path for loop-scoped `ArrayBuf`:
+    - Return 1 without locking if `arr` is thread-unique or already held in `slots[0..count-1]` or `cache_buf`.
+    - Otherwise try non-blocking `mutex_trylock(arr)`; on success store `slots[slot] = arr` and return 1.
+    - Return 0 on contention.
+    """
+
+    if (
+            atomic_load_u64_relaxed(arr, OB_TID_OFF) == tid and
+            atomic_load_u32_relaxed(arr, OB_REF_LOCAL_OFF) == u32(1) and
+            atomic_load_u64_relaxed(arr, OB_REF_SHARED_OFF) == u64(0)
+    ):
+        return i32(1)
+    j: i64 = 0
+    while j < count:
+        if load_ptr(slots, j << 3) == arr:
+            return i32(1)
+        j += 1
+    k: i64 = 0
+    while k < cache_count:
+        raw_c: ptr = load_ptr(cache_buf + 8 + k * 24, 16)
+        if raw_c != NULL and (u64(raw_c) & ~u64(1)) == u64(arr) and (u64(raw_c) & u64(1)) != u64(0):
+            return i32(1)
+        k += 1
+    if mutex_trylock(arr):
+        store_ptr(slots, slot << 3, arr)
+        return i32(1)
+    return i32(0)
+
+
+# cpy: Python/lock.c:PyMutex_Lock, Include/cpython/pylock.h:_PyMutex_Lock
+@mir_fn
+def ll_acquire_array_inline(
+        arr: ptr,
+        tid: u64,
+        slots: ptr,
+        count: i64,
+        cache_buf: ptr,
+        cache_count: i64,
+) -> i32:
+    """
+    Multi-threaded slow path for single-op unhoisted array access:
+    - Return 0 (no unlock needed) if `arr` is thread-unique or already held in `slots[0..count-1]` or `cache_buf`.
+    - Return 1 (caller must unlock) if `mutex_trylock(arr)` succeeded.
+    - Return -1 on contention.
+    """
+
+    if (
+            atomic_load_u64_relaxed(arr, OB_TID_OFF) == tid and
+            atomic_load_u32_relaxed(arr, OB_REF_LOCAL_OFF) == u32(1) and
+            atomic_load_u64_relaxed(arr, OB_REF_SHARED_OFF) == u64(0)
+    ):
+        return i32(0)
+    j: i64 = 0
+    while j < count:
+        if load_ptr(slots, j << 3) == arr:
+            return i32(0)
+        j += 1
+    k: i64 = 0
+    while k < cache_count:
+        raw_c: ptr = load_ptr(cache_buf + 8 + k * 24, 16)
+        if raw_c != NULL and (u64(raw_c) & ~u64(1)) == u64(arr) and (u64(raw_c) & u64(1)) != u64(0):
+            return i32(0)
+        k += 1
+    if mutex_trylock(arr):
+        return i32(1)
+    return i32(-1)
+
+
 # cpy: Python/lock.c:PyMutex_Unlock, Include/cpython/pylock.h:_PyMutex_Unlock
 @mir_fn
 def ll_unlock_array_slots(slots: ptr, n: i64) -> None:
@@ -2666,6 +2751,294 @@ def ll_unlock_array_slots(slots: ptr, n: i64) -> None:
             store_ptr(slots, i << 3, NULL)
             mutex_unlock(arr)
         i -= 1
+
+
+# cpy: Python/lock.c:PyMutex_Unlock, Include/cpython/pylock.h:_PyMutex_Unlock
+@mir_fn
+def ll_array_cache_clear(cache_buf: ptr, lo: i64, count: i64, tid: u64) -> None:
+    """
+    Clear reloadable `ArrayCache` slots `[lo .. lo + count - 1]` in `cache_buf`:
+    - Pass 1 unlocks every mutex-locked `array.array` (bit 0 set on `locked_arr`) while all refs stay alive.
+    - Pass 2 zeroes `(buf, eff_len, locked_arr)`, decrements `cache_buf->any_locked`, and decrefs each owned ref.
+    """
+
+    i: i64 = lo + count - 1
+    while i >= lo:
+        ent: ptr = cache_buf + 8 + i * 24
+        raw: ptr = load_ptr(ent, 16)
+        if raw != NULL and (u64(raw) & u64(1)) != u64(0):
+            mutex_unlock(ptr(u64(raw) & ~u64(1)))
+        i -= 1
+
+    i = lo + count - 1
+    while i >= lo:
+        ent2: ptr = cache_buf + 8 + i * 24
+        raw2: ptr = load_ptr(ent2, 16)
+        store_ptr(ent2, 0, NULL)
+        store_i64(ent2, 8, 0)
+        if raw2 != NULL:
+            store_ptr(ent2, 16, NULL)
+            store_i64(cache_buf, 0, load_i64(cache_buf, 0) - 1)
+            decref(ptr(u64(raw2) & ~u64(1)), tid)
+        i -= 1
+
+
+# cpy: Modules/arraymodule.c:array_item, Python/lock.c:PyMutex_Lock, Include/cpython/pylock.h:_PyMutex_Lock
+@mir_fn
+def ll_array_cache_load_batch(
+        cache_buf: ptr,
+        total_slots: i64,
+        specs_buf: ptr,
+        n_specs: i64,
+        tstate: ptr,
+        tid: u64,
+) -> None:
+    """
+    Populate `n_specs` reloadable `ArrayCache` entries in `cache_buf` from `specs_buf` (`[owner, owner_cls, packed]`
+    per 24-byte entry where `packed = slot | (tc << 8) | (field_off << 16)`). Never raises or deopts; sets
+    `(buf=NULL, eff_len=0)` on any mismatch or MT contention so consumers take their cold fallback cleanly.
+    """
+
+    if ARR_VALID == 0 or n_specs <= 0:
+        return
+
+    # Defensive: if any target slot still holds a locked/owned MT ref, clear the target slot span first.
+    if unlikely(load_i64(cache_buf, 0) != 0):
+        min_s: i64 = total_slots
+        max_s: i64 = -1
+        has_stale: i32 = 0
+        k: i64 = 0
+        while k < n_specs:
+            pk: i64 = load_i64(specs_buf + k * 24, 16)
+            sk: i64 = pk & 0xFF
+            if sk < min_s:
+                min_s = sk
+            if sk > max_s:
+                max_s = sk
+            if load_ptr(cache_buf + 8 + sk * 24, 16) != NULL:
+                has_stale = 1
+            k += 1
+        if has_stale != 0 and max_s >= min_s:
+            stub_call(ll_array_cache_clear, cache_buf, min_s, max_s - min_s + 1, tid)
+
+    st: ptr = atomic_load_ptr_acquire(ST_HEAD_ADDR)
+    is_st: bool_ = (
+        st != NULL and
+        atomic_load_ptr_relaxed(load_ptr(tstate, TSTATE_INTERP_OFF), INTERP_THREADS_HEAD_OFF) == st
+    )
+
+    if likely(is_st):
+        i: i64 = 0
+        while i < n_specs:
+            ent: ptr = specs_buf + i * 24
+            owner: ptr = load_ptr(ent, 0)
+            owner_cls: ptr = load_ptr(ent, 8)
+            packed: i64 = load_i64(ent, 16)
+            slot: i64 = packed & 0xFF
+            want_tc: u8 = u8((packed >> 8) & 0xFF)
+            field_off: i64 = packed >> 16
+            dst: ptr = cache_buf + 8 + slot * 24
+            arr: ptr = owner
+            if field_off >= 0:
+                if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
+                    store_ptr(dst, 0, NULL)
+                    store_i64(dst, 8, 0)
+                    i += 1
+                    continue
+                arr = load_ptr(owner, field_off)
+            if likely(arr != NULL) and likely(PyObj(arr).ob_type == ARRAY_TYPE_ADDR):
+                tc: u8 = load_u8(load_ptr(arr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+                if likely(tc == want_tc or (SIZEOF_LONG == 8 and want_tc == u8(CH_q) and tc == u8(CH_l))):
+                    buf: ptr = load_ptr(arr, ARR_ITEM_OFF)
+                    if likely(buf != NULL):
+                        store_ptr(dst, 0, buf)
+                        store_i64(dst, 8, load_i64(arr, ARR_SIZE_OFF))
+                        i += 1
+                        continue
+            store_ptr(dst, 0, NULL)
+            store_i64(dst, 8, 0)
+            i += 1
+        return
+
+    # Multi-threaded path: acquire owned ref + deduplicated `ob_mutex` per target `array.array`.
+    mi: i64 = 0
+    while mi < n_specs:
+        ment: ptr = specs_buf + mi * 24
+        mowner: ptr = load_ptr(ment, 0)
+        mowner_cls: ptr = load_ptr(ment, 8)
+        mpacked: i64 = load_i64(ment, 16)
+        mslot: i64 = mpacked & 0xFF
+        mwant_tc: u8 = u8((mpacked >> 8) & 0xFF)
+        mfield_off: i64 = mpacked >> 16
+        mdst: ptr = cache_buf + 8 + mslot * 24
+        marr: ptr = NULL
+        if mfield_off >= 0:
+            if mowner != NULL and PyObj(mowner).ob_type == mowner_cls:
+                mslot_addr: ptr = mowner + mfield_off
+                mv: ptr = atomic_load_ptr_acquire(mslot_addr)
+                if mv != NULL:
+                    marr = sr_try_new_compare_strong(mslot_addr, mv, tid)
+        elif mowner != NULL:
+            marr = mowner
+            incref(marr, tid)
+
+        if marr == NULL:
+            store_ptr(mdst, 0, NULL)
+            store_i64(mdst, 8, 0)
+            mi += 1
+            continue
+
+        if PyObj(marr).ob_type != ARRAY_TYPE_ADDR:
+            decref(marr, tid)
+            store_ptr(mdst, 0, NULL)
+            store_i64(mdst, 8, 0)
+            mi += 1
+            continue
+
+        mtc: u8 = load_u8(load_ptr(marr, ARR_DESCR_OFF), ARR_DESCR_TC_OFF)
+        if not (mtc == mwant_tc or (SIZEOF_LONG == 8 and mwant_tc == u8(CH_q) and mtc == u8(CH_l))):
+            decref(marr, tid)
+            store_ptr(mdst, 0, NULL)
+            store_i64(mdst, 8, 0)
+            mi += 1
+            continue
+
+        already: i32 = 0
+        mj: i64 = 0
+        while mj < total_slots:
+            r_j: ptr = load_ptr(cache_buf + 8 + mj * 24, 16)
+            if r_j != NULL and (u64(r_j) & ~u64(1)) == u64(marr) and (u64(r_j) & u64(1)) != u64(0):
+                already = 1
+                break
+            mj += 1
+
+        mraw: ptr = NULL
+        if already != 0:
+            mraw = marr
+        elif mutex_trylock(marr):
+            mraw = ptr(u64(marr) | u64(1))
+        else:
+            decref(marr, tid)
+            store_ptr(mdst, 0, NULL)
+            store_i64(mdst, 8, 0)
+            mi += 1
+            continue
+
+        mbuf: ptr = load_ptr(marr, ARR_ITEM_OFF)
+        mn: i64 = load_i64(marr, ARR_SIZE_OFF)
+        if mbuf != NULL:
+            store_ptr(mdst, 0, mbuf)
+            store_i64(mdst, 8, mn)
+        else:
+            store_ptr(mdst, 0, NULL)
+            store_i64(mdst, 8, 0)
+        store_ptr(mdst, 16, mraw)
+        store_i64(cache_buf, 0, load_i64(cache_buf, 0) + 1)
+        mi += 1
+
+
+# cpy: Modules/arraymodule.c:array_item
+@mir_fn
+def ll_array_cache_slow_get_int(
+        owner: ptr,
+        field_off: i64,
+        owner_cls: ptr,
+        idx: i64,
+        out: ptr,
+        tid: u64,
+) -> i32:
+    if field_off < 0:
+        return stub_call(paal_array_get_int, owner, idx, out)
+    if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
+        return i32(0)
+    slot_addr: ptr = owner + field_off
+    v: ptr = atomic_load_ptr_acquire(slot_addr)
+    if unlikely(v == NULL):
+        return i32(0)
+    arr: ptr = sr_try_new_compare_strong(slot_addr, v, tid)
+    if unlikely(arr == NULL):
+        return i32(0)
+    ok: i32 = stub_call(paal_array_get_int, arr, idx, out)
+    decref(arr, tid)
+    return ok
+
+
+# cpy: Modules/arraymodule.c:array_ass_subscr
+@mir_fn
+def ll_array_cache_slow_set_int(
+        owner: ptr,
+        field_off: i64,
+        owner_cls: ptr,
+        idx: i64,
+        val: i64,
+        tid: u64,
+) -> i32:
+    if field_off < 0:
+        return stub_call(paal_array_set_int, owner, idx, val)
+    if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
+        return i32(0)
+    slot_addr: ptr = owner + field_off
+    v: ptr = atomic_load_ptr_acquire(slot_addr)
+    if unlikely(v == NULL):
+        return i32(0)
+    arr: ptr = sr_try_new_compare_strong(slot_addr, v, tid)
+    if unlikely(arr == NULL):
+        return i32(0)
+    ok: i32 = stub_call(paal_array_set_int, arr, idx, val)
+    decref(arr, tid)
+    return ok
+
+
+# cpy: Modules/arraymodule.c:array_item
+@mir_fn
+def ll_array_cache_slow_get_double(
+        owner: ptr,
+        field_off: i64,
+        owner_cls: ptr,
+        idx: i64,
+        out: ptr,
+        tid: u64,
+) -> i32:
+    if field_off < 0:
+        return stub_call(paal_array_get_double, owner, idx, out)
+    if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
+        return i32(0)
+    slot_addr: ptr = owner + field_off
+    v: ptr = atomic_load_ptr_acquire(slot_addr)
+    if unlikely(v == NULL):
+        return i32(0)
+    arr: ptr = sr_try_new_compare_strong(slot_addr, v, tid)
+    if unlikely(arr == NULL):
+        return i32(0)
+    ok: i32 = stub_call(paal_array_get_double, arr, idx, out)
+    decref(arr, tid)
+    return ok
+
+
+# cpy: Modules/arraymodule.c:array_ass_subscr
+@mir_fn
+def ll_array_cache_slow_set_double(
+        owner: ptr,
+        field_off: i64,
+        owner_cls: ptr,
+        idx: i64,
+        val: f64,
+        tid: u64,
+) -> i32:
+    if field_off < 0:
+        return stub_call(paal_array_set_double, owner, idx, val)
+    if unlikely(owner == NULL or PyObj(owner).ob_type != owner_cls):
+        return i32(0)
+    slot_addr: ptr = owner + field_off
+    v: ptr = atomic_load_ptr_acquire(slot_addr)
+    if unlikely(v == NULL):
+        return i32(0)
+    arr: ptr = sr_try_new_compare_strong(slot_addr, v, tid)
+    if unlikely(arr == NULL):
+        return i32(0)
+    ok: i32 = stub_call(paal_array_set_double, arr, idx, val)
+    decref(arr, tid)
+    return ok
 
 
 # cpy: Objects/call.c:PyObject_CallOneArg
@@ -2749,7 +3122,15 @@ def register(reg: StubRegistry) -> None:
     reg.register('ll_array_append_int', ll_array_append_int)
     reg.register('ll_array_pop_int', ll_array_pop_int)
     reg.register('ll_array_viter_next_int', ll_array_viter_next_int)
+    reg.register('ll_lock_array_slot', ll_lock_array_slot)
+    reg.register('ll_acquire_array_inline', ll_acquire_array_inline)
     reg.register('ll_unlock_array_slots', ll_unlock_array_slots)
+    reg.register('ll_array_cache_clear', ll_array_cache_clear)
+    reg.register('ll_array_cache_load_batch', ll_array_cache_load_batch)
+    reg.register('ll_array_cache_slow_get_int', ll_array_cache_slow_get_int)
+    reg.register('ll_array_cache_slow_set_int', ll_array_cache_slow_set_int)
+    reg.register('ll_array_cache_slow_get_double', ll_array_cache_slow_get_double)
+    reg.register('ll_array_cache_slow_set_double', ll_array_cache_slow_set_double)
     reg.register('paal_type_call1', paal_type_call1)
     reg.register('paal_type_call2', paal_type_call2)
     reg.register('paal_type_call3', paal_type_call3)

@@ -98,6 +98,9 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Leave
 from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
+from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ArrayDoubleItem
+from ..ir.ops import ArrayIntItem
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallBuiltin
@@ -142,6 +145,8 @@ from ..ir.ops import MakeGen1
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
+from ..ir.ops import StoreArrayDouble
+from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreField
 from ..ir.ops import StoreMember
 from ..ir.ops import UnboxInt
@@ -601,6 +606,21 @@ def _seed_reloc_pins_and_hints(
 
             elif isinstance(op, GuardCFunction) and op.func is not None:
                 pins_by_id.setdefault(id(op.func), op.func)
+
+            elif isinstance(op, ArrayCacheLoad):
+                for oc in op.owner_classes:
+                    if oc is not None:
+                        pins_by_id.setdefault(id(oc), oc)
+                        if oc not in pins_types:
+                            pins_types.append(oc)
+
+            elif (
+                    isinstance(op, (ArrayIntItem, StoreArrayInt, ArrayDoubleItem, StoreArrayDouble))
+                    and op.owner_cls is not None
+            ):
+                pins_by_id.setdefault(id(op.owner_cls), op.owner_cls)
+                if op.owner_cls not in pins_types:
+                    pins_types.append(op.owner_cls)
 
     # Pass 1a: Seed functions & spliced callees FIRST so private/synthetic `fn.__globals__` dicts are already in
     # `sym._hints` before `GuardGlobal`/`ReadGlobal` look up their dicts!
@@ -1510,6 +1530,32 @@ def _analyze_graph(
                 add_pin(cal_ref)
                 add_val(ImmutableVectorcallCheck(cal_ref))
                 addr_map.setdefault(op.vectorcall, ImmutableVectorcallSlot(cal_ref))
+
+            elif isinstance(op, ArrayCacheLoad):
+                for oc in op.owner_classes:
+                    if oc is not None:
+                        add_pin(register_obj(oc))
+                for slot, aidx, field_off, tc_ord in op.specs:
+                    packed = (slot & 0xFF) | ((tc_ord & 0xFF) << 8) | (field_off << 16)
+                    op_extra_imms.add(packed)
+                    op_extra_imms.add(wrap64(packed))
+                    if field_off >= 0:
+                        oc = op.owner_classes[aidx] if 0 <= aidx < len(op.owner_classes) else None
+                        _validate_field_read_common(
+                            op, field_off, 0, '', '', False, None,
+                            code, oc, graph_candidate_names, register_obj, add_pin, add_val,
+                            err_prefix='array_cache_load',
+                        )
+
+            elif isinstance(op, (ArrayIntItem, StoreArrayInt, ArrayDoubleItem, StoreArrayDouble)):
+                if op.cache_slot >= 0 and op.owner_cls is not None:
+                    add_pin(register_obj(op.owner_cls))
+                    if op.field_off >= 0:
+                        _validate_field_read_common(
+                            op, op.field_off, 0, '', '', False, None,
+                            code, op.owner_cls, graph_candidate_names, register_obj, add_pin, add_val,
+                            err_prefix='array_cache_op',
+                        )
 
             elif isinstance(op, Leaf):
                 # Register any `LeafCallTable` entries (`helpers[table] + idx * 8`).

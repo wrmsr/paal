@@ -29,6 +29,8 @@ from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
+from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
@@ -271,6 +273,8 @@ _BORROWING_OPS = (
     Item,
     BytesItem,
     ArrayBuf,
+    ArrayCacheLoad,
+    ArrayCacheSuspend,
     ArrayLen,
     ArrayUnlock,
     ArrayDoubleItem,
@@ -925,6 +929,38 @@ class OptimizeRefcounts(Pass):
                 continue
 
             added: list[Value] = []
+            if len(b.preds) == 1 and isinstance(b.preds[0].term, Branch):
+                br = b.preds[0].term
+                if br.then is b and br.orelse is not b:
+                    cond = br.cond
+                    if isinstance(cond, IsNone):
+                        for arg in (cond.args[0], _strip_dup(cond.args[0])):
+                            if arg not in cur_pure:
+                                cur_pure.add(arg)
+                                added.append(arg)
+                    elif isinstance(cond, IsSame):
+                        c_pair: tuple[Value, Const] | None = None
+                        if isinstance(cond.args[1], Const):
+                            c_pair = (cond.args[0], cond.args[1])
+                        elif isinstance(cond.args[0], Const):
+                            c_pair = (cond.args[1], cond.args[0])
+                        if c_pair is not None:
+                            s_arg, s_const = c_pair
+                            if type(s_const.obj) in NO_FINALIZER or _is_immortal(s_const.obj):
+                                for arg in (s_arg, _strip_dup(s_arg)):
+                                    if arg not in cur_pure:
+                                        cur_pure.add(arg)
+                                        added.append(arg)
+                            s_base = _strip_dup(s_arg)
+                            if (
+                                    isinstance(s_base, TypeOf) and
+                                    isinstance(s_const.obj, type) and
+                                    s_const.obj in NO_FINALIZER
+                            ):
+                                for arg in (s_base.args[0], _strip_dup(s_base.args[0])):
+                                    if arg not in cur_pure:
+                                        cur_pure.add(arg)
+                                        added.append(arg)
             for op in b.ops:
                 if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in cur_pure:
                     store_pure_before.add(op)
@@ -1064,6 +1100,48 @@ class OptimizeRefcounts(Pass):
 
             added_imm: list[Value] = []
             added_pure: list[Value] = []
+            if len(b.preds) == 1 and isinstance(b.preds[0].term, Branch):
+                br = b.preds[0].term
+                if br.then is b and br.orelse is not b:
+                    cond = br.cond
+                    if isinstance(cond, IsNone):
+                        for arg in (cond.args[0], _strip_dup(cond.args[0])):
+                            if arg not in immortal and arg not in dom_immortal:
+                                dom_immortal.add(arg)
+                                added_imm.append(arg)
+                            if arg not in pure_dtor and arg not in dom_pure:
+                                dom_pure.add(arg)
+                                added_pure.append(arg)
+                    elif isinstance(cond, IsSame):
+                        c_pair2: tuple[Value, Const] | None = None
+                        if isinstance(cond.args[1], Const):
+                            c_pair2 = (cond.args[0], cond.args[1])
+                        elif isinstance(cond.args[0], Const):
+                            c_pair2 = (cond.args[1], cond.args[0])
+                        if c_pair2 is not None:
+                            s_arg, s_const = c_pair2
+                            if _is_immortal(s_const.obj):
+                                for arg in (s_arg, _strip_dup(s_arg)):
+                                    if arg not in immortal and arg not in dom_immortal:
+                                        dom_immortal.add(arg)
+                                        added_imm.append(arg)
+                            if type(s_const.obj) in NO_FINALIZER or _is_immortal(s_const.obj):
+                                for arg in (s_arg, _strip_dup(s_arg)):
+                                    if arg not in pure_dtor and arg not in dom_pure:
+                                        dom_pure.add(arg)
+                                        added_pure.append(arg)
+                            s_base = _strip_dup(s_arg)
+                            if isinstance(s_base, TypeOf) and isinstance(s_const.obj, type):
+                                if s_const.obj in _IMMORTAL_TYPES:
+                                    for arg in (s_base.args[0], _strip_dup(s_base.args[0])):
+                                        if arg not in immortal and arg not in dom_immortal:
+                                            dom_immortal.add(arg)
+                                            added_imm.append(arg)
+                                if s_const.obj in NO_FINALIZER:
+                                    for arg in (s_base.args[0], _strip_dup(s_base.args[0])):
+                                        if arg not in pure_dtor and arg not in dom_pure:
+                                            dom_pure.add(arg)
+                                            added_pure.append(arg)
             kept: list[Op] = []
             for op in b.ops:
                 if isinstance(op, GuardIs):
@@ -1245,6 +1323,21 @@ class OptimizeRefcounts(Pass):
             CallC,
         )
 
+        def _is_clean_for_iter(term: ta.Any) -> bool:
+            return (
+                isinstance(term, ForIter) and
+                term.state.callee is None and
+                len(term.state.stack) >= 2 and (
+                    isinstance(term.state.stack[-2].value, (
+                        VirtualRangeIter, VirtualSeqIter, VirtualEnumIter,
+                        VirtualDictIter, VirtualSetIter,
+                    )) or (
+                        isinstance(it_l := term.state.stack[-2].value, GetIter) and
+                        it_l.kind in (range, list, tuple, str, bytes)
+                    )
+                )
+            )
+
         has_generic = False
         has_list_mut = False
         has_dict_mut = False
@@ -1253,7 +1346,7 @@ class OptimizeRefcounts(Pass):
         for b in order:
             if isinstance(b.term, (Leave, Raise)):
                 continue
-            if not isinstance(b.term, NON_CLOBBERING_TERMS):
+            if not isinstance(b.term, NON_CLOBBERING_TERMS) and not _is_clean_for_iter(b.term):
                 has_generic = has_list_mut = has_dict_mut = has_delete_field = True
             for op in b.ops:
                 if isinstance(op, Generic) or (
@@ -1278,6 +1371,24 @@ class OptimizeRefcounts(Pass):
 
                 elif isinstance(op, MaterializeLocal):
                     bad_locals.add(op.index)
+
+                elif isinstance(op, CopyFreeVars):
+                    for ci in range(op.base, op.base + op.count):
+                        bad_locals.add(ci)
+
+                elif isinstance(op, Generic):
+                    gname = op.instr.opinfo.name
+                    if gname in ('DELETE_FAST', 'LOAD_FAST_AND_CLEAR', 'STORE_FAST', 'MAKE_CELL'):
+                        bad_locals.add(op.instr.oparg)
+                    elif gname in ('STORE_FAST_LOAD_FAST', 'STORE_FAST_STORE_FAST'):
+                        bad_locals.add(op.instr.oparg >> 4)
+                        if gname == 'STORE_FAST_STORE_FAST':
+                            bad_locals.add(op.instr.oparg & 15)
+
+        entry_const_locals: dict[Value, int] = {}
+        for idx, bvals in writes_by_local.items():
+            if idx not in bad_locals and len(bvals) == 1 and bvals[0][0] is order[0]:
+                entry_const_locals[bvals[0][1]] = idx
 
         def is_backed_write_val(
                 v: Value,
@@ -1499,17 +1610,25 @@ class OptimizeRefcounts(Pass):
                         for lb in loop_body:
                             loop_backed_locals.setdefault(lb, set()).add(idx)
 
+        def _is_any_mut(tag: ta.Any) -> bool:
+            return tag == 'any_mut' or (isinstance(tag, tuple) and tag[0] == 'local_mut')
+
         def kill_owner(backed: dict[Value, tuple[ta.Any, Value | None]], dead: Value) -> None:
             dead_base = _strip_dup(dead)
             dead_info = backed.pop(dead, None)
-            reparent_own: tuple[bool, Value | None] = (False, None)
+            reparent_own: tuple[bool, Value | None, ta.Any] = (False, None, 'any_mut')
             if dead_info is not None:
                 dtag, down = dead_info
                 if (
                         dtag in ('tuple', 'list', 'dict', 'global', 'any_mut') or
-                        (isinstance(dtag, tuple) and dtag[0] == 'field')
+                        (isinstance(dtag, tuple) and dtag[0] in ('field', 'local', 'local_mut'))
                 ):
-                    reparent_own = (True, down)
+                    rtag: ta.Any = (
+                        ('local_mut', dtag[1])
+                        if (isinstance(dtag, tuple) and dtag[0] in ('local', 'local_mut'))
+                        else 'any_mut'
+                    )
+                    reparent_own = (True, down, rtag)
 
             stale = [
                 k for k, (_, own) in backed.items()
@@ -1517,14 +1636,17 @@ class OptimizeRefcounts(Pass):
             ]
             for k in stale:
                 if reparent_own[0]:
-                    backed[k] = ('any_mut', reparent_own[1])
+                    backed[k] = (reparent_own[2], reparent_own[1])
                 else:
                     del backed[k]
 
         def kill_local_owners(backed: dict[Value, tuple[ta.Any, Value | None]], idx: int) -> None:
             stale = [
                 k for k, (tag, own) in backed.items()
-                if tag == ('local', idx) or (isinstance(own, (LoadLocal, MaterializeLocal)) and own.index == idx)
+                if (
+                    tag in (('local', idx), ('local_mut', idx)) or
+                    (isinstance(own, (LoadLocal, MaterializeLocal)) and own.index == idx)
+                )
             ]
             for k in stale:
                 del backed[k]
@@ -1578,6 +1700,20 @@ class OptimizeRefcounts(Pass):
 
             for op in b.ops:
                 if isinstance(op, Release):
+                    dup_arg_backed = (
+                        op.state is not None and op.state.callee is None and
+                        isinstance(op.args[0], Dup) and (
+                            (
+                                isinstance(dsrc := op.args[0].args[0], LoadLocal) and
+                                dsrc.index < graph.argcount and
+                                dsrc.index not in bad_locals and
+                                dsrc.index not in writes_by_local
+                            ) or (
+                                b is not order[0] and
+                                op.args[0].args[0] in entry_const_locals
+                            )
+                        )
+                    )
                     if (
                             not op.observed and not op.quiet and
                             op.state is not None and
@@ -1585,7 +1721,8 @@ class OptimizeRefcounts(Pass):
                             op.state.instr.offset not in despec and
                             op.state.instr.resume_offset not in despec and (
                                 is_scalar(op.args[0]) or
-                                (op.state.callee is None and op.args[0] in backed)
+                                dup_arg_backed or
+                                op.args[0] in backed
                             )
                     ):
                         op.quiet = True
@@ -1638,6 +1775,9 @@ class OptimizeRefcounts(Pass):
                 elif isinstance(op, ReadGlobal):
                     backed[op] = ('global', None)
 
+                elif isinstance(op, TypeOf):
+                    backed[op] = ('any_mut', op.args[0])
+
                 elif isinstance(op, Dup):
                     src = op.args[0]
                     if isinstance(src, (LoadLocal, MaterializeLocal)):
@@ -1648,6 +1788,12 @@ class OptimizeRefcounts(Pass):
 
                     elif src in backed:
                         backed[op] = (backed[src][0], src)
+
+                    elif isinstance(
+                            src,
+                            (Phi, AllocInstance, CallRecord, BuildTuple, BuildList, BuildEmptyDict, BuildEmptySet),
+                    ):
+                        backed[op] = ('any_mut', src)
 
                 elif isinstance(op, Close):
                     kill_owner(backed, op.args[0])
@@ -1670,30 +1816,33 @@ class OptimizeRefcounts(Pass):
                         backed[op] = ('overwritten_backed_local', None)
 
                 elif isinstance(op, StoreField):
-                    off = op.offset
-                    stale = [k for k, (tag, _) in backed.items() if tag in (('field', off), 'any_mut')]
-                    for k in stale:
-                        del backed[k]
+                    if not op.fresh:
+                        off = op.offset
+                        stale = [k for k, (tag, _) in backed.items() if tag == ('field', off) or _is_any_mut(tag)]
+                        for k in stale:
+                            del backed[k]
                     if op.owned:
                         kill_owner(backed, op.args[1])
-                    fkey = (_strip_dup(op.args[0]), off)
-                    if op.keeps and not op.fresh and op.rep is Rep.REF and (is_scalar(op.args[1]) or fkey in sfields):
-                        backed[op] = ('overwritten_scalar', None)
-                    sfields = {k for k in sfields if k[1] != off}
-                    if is_scalar(op.args[1]):
-                        sfields.add(fkey)
+                    if not op.fresh:
+                        off = op.offset
+                        fkey = (_strip_dup(op.args[0]), off)
+                        if op.keeps and op.rep is Rep.REF and (is_scalar(op.args[1]) or fkey in sfields):
+                            backed[op] = ('overwritten_scalar', None)
+                        sfields = {k for k in sfields if k[1] != off}
+                        if is_scalar(op.args[1]):
+                            sfields.add(fkey)
 
                 elif isinstance(op, DeleteField):
                     stale = [
                         k for k, (tag, _) in backed.items()
-                        if tag == 'any_mut' or (isinstance(tag, tuple) and tag[0] == 'field')
+                        if _is_any_mut(tag) or (isinstance(tag, tuple) and tag[0] == 'field')
                     ]
                     for k in stale:
                         del backed[k]
                     sfields.clear()
 
                 elif isinstance(op, StoreListInt):
-                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'any_mut')]
+                    stale = [k for k, (tag, _) in backed.items() if tag == 'list' or _is_any_mut(tag)]
                     for k in stale:
                         del backed[k]
                     if op.owned:
@@ -1702,12 +1851,12 @@ class OptimizeRefcounts(Pass):
                         backed[op] = ('overwritten_scalar', None)
 
                 elif isinstance(op, StoreListSlice):
-                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'any_mut')]
+                    stale = [k for k, (tag, _) in backed.items() if tag == 'list' or _is_any_mut(tag)]
                     for k in stale:
                         del backed[k]
 
                 elif isinstance(op, StoreDictItem):
-                    stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
+                    stale = [k for k, (tag, _) in backed.items() if tag == 'dict' or _is_any_mut(tag)]
                     for k in stale:
                         del backed[k]
                     if op.owned:
@@ -1720,12 +1869,12 @@ class OptimizeRefcounts(Pass):
                         backed[op] = ('overwritten_scalar', None)
 
                 elif isinstance(op, DictPop):
-                    stale = [k for k, (tag, _) in backed.items() if tag in ('dict', 'any_mut')]
+                    stale = [k for k, (tag, _) in backed.items() if tag == 'dict' or _is_any_mut(tag)]
                     for k in stale:
                         del backed[k]
 
                 elif isinstance(op, CallC):
-                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'dict', 'any_mut')]
+                    stale = [k for k, (tag, _) in backed.items() if tag in ('list', 'dict') or _is_any_mut(tag)]
                     for k in stale:
                         del backed[k]
 

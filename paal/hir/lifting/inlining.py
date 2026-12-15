@@ -115,6 +115,31 @@ _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
     types.GeneratorType: 'generator',
 }
 
+
+def _phi_preserves_type(val: Value, root: Phi, want_cls: type) -> bool:
+    seen: set[Value] = set()
+    work: list[Value] = [val]
+    while work:
+        cur = work.pop()
+        while isinstance(cur, _ops.Dup):
+            cur = cur.args[0]
+        if cur is root or cur.type is want_cls or cur in seen:
+            continue
+        seen.add(cur)
+        if isinstance(cur, Phi) and cur.incoming:
+            work.extend(cur.incoming)
+        else:
+            return False
+    return True
+
+
+_ITER_ELEM_TYPES: ta.Mapping[type, type] = {
+    type(iter(range(0))): int,
+    type(iter(b'')): int,
+    type(iter(bytearray())): int,
+    type(iter('')): str,
+}
+
 _COMPACT_LIMIT = 1 << 59
 _METHOD_FUNC = object_layout().method_func_offset
 _METHOD_SELF = object_layout().method_self_offset
@@ -229,6 +254,27 @@ _PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
 )
 _MAX_BOUND_PARAMS = 16
 
+# Zero-cost constants, ref bookkeeping, and guards that fold away or emit <=1 instruction after optimization;
+# excluded when measuring effective lifted ops for caller splice budgets and tiny-inline classification.
+_BOOKKEEPING_INLINE_OPS: tuple[type[_ops.Op], ...] = (
+    _ops.Const,
+    _ops.ConstInt,
+    _ops.ConstFloat,
+    _ops.ConstBool,
+    _ops.Null,
+    _ops.Dup,
+    _ops.Close,
+    _ops.GuardCell,
+    _ops.GuardClassVersion,
+    _ops.GuardFunction,
+    _ops.GuardGlobal,
+    _ops.GuardUnshadowed,
+    _ops.GuardNoDict,
+    _ops.GuardType,
+    _ops.GuardVersionSet,
+    _ops.GuardIs,
+)
+
 _MAX_INLINE_DEPTH = 4
 _MAX_INLINE_INSTRS = 84
 _MAX_INLINE_INSTRS_WRAPPER = 130
@@ -236,6 +282,7 @@ _MAX_INLINE_SOFT_INSTRS = 48
 _MAX_INLINE_LIFTED_OPS = 85
 _TINY_INLINE_INSTRS = 18
 _TINY_INLINE_LIFTED_OPS = 20
+_TINY_INLINE_EFF_OPS = 14
 _MAX_TOTAL_SPLICED_OPS_STRAIGHT = 400
 _MAX_TOTAL_SPLICED_OPS_LOOP = 1600
 
@@ -1000,7 +1047,7 @@ class Inliner:
             self._lf.direct_entries and
             then is not None and
             0 <= total_params <= 7 and
-            _rt.state_frameless_status(state_addr) == 1
+            _rt.state_frameless_status(state_addr) != -1
         )
         self._lf.call_out(skip_top=window if explicit_args is not None else 0, keep_locals=fl_keep_locals)
         inst: Value | None = None
@@ -2646,6 +2693,7 @@ class Inliner:
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
     ) -> bool:
         return self._lf.call_splice_function(
             instr,
@@ -2660,6 +2708,7 @@ class Inliner:
             guard_prop=guard_prop,
             guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            require_nonneg_int=require_nonneg_int,
         )
 
     def _get_callee_plans(
@@ -2696,6 +2745,7 @@ class Inliner:
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
             varargs_tuple: Value | None = None,
     ) -> bool:
         """
@@ -3070,7 +3120,10 @@ class Inliner:
             body_cur = self._lf.cur
             body_ops_mark = len(body_cur.ops)
             body_blocks_mark = len(self._lf.graph.blocks)
-            cfg_loop_callouts, cfg_mono = self._splice_cfg(order, exits, outer_in_loop=ctx.in_loop)
+            only_raises_blks: set[Block] = set()
+            cfg_loop_callouts, cfg_mono = self._splice_cfg(
+                order, exits, outer_in_loop=ctx.in_loop, only_raises_blks=only_raises_blks,
+            )
             if not exits:
                 raise NotInlinedError('no way through it returns')
 
@@ -3111,6 +3164,79 @@ class Inliner:
                     if vtype is None or vtype is type(NotImplemented):
                         raise NotInlinedError('dunder binop may return NotImplemented')
 
+            if require_nonneg_int:
+                has_side_effect = any(w.held.ran_python or w.held.done for w in exits) or any(
+                    isinstance(b.term, Leave) and b.term.state is not None and
+                    b.term.state.callee is not None and b.term.state.callee.done
+                    for b in self._lf.graph.blocks[blocks_mark:]
+                )
+                saved_cur = self._lf.cur
+                try:
+                    for wi, way in enumerate(exits):
+                        val = way.result.value
+                        if isinstance(val, Length):
+                            continue
+                        if isinstance(val, ConstInt):
+                            if val.value < 0:
+                                raise NotInlinedError('dunder __len__ returns negative int')
+                            continue
+                        if isinstance(val, Const):
+                            if type(val.obj) is int and 0 <= val.obj < (1 << 59) and not way.result.owned:
+                                self._lf.cur = way.block
+                                ci = self._lf.emit_at(self._lf.arena.alloc(ConstInt, value=val.obj))
+                                exits[wi] = _Exit(way.block, way.state, way.held, Entry(ci))
+                                continue
+                            raise NotInlinedError('dunder __len__ returns invalid const')
+                        if has_side_effect:
+                            raise NotInlinedError('side-effecting __len__ needs nonneg check')
+                        way_leftovers = tuple(
+                            v for v in (
+                                *way.held.deferred,
+                                *(way.state.locals[i] for i in sorted(way.held.owned_locals)),
+                            )
+                            if isinstance(v, Value) and v.rep is Rep.REF
+                        )
+                        self._lf.cur = way.block
+                        if val.rep is Rep.REF:
+                            pre_drops = (
+                                *call_state.drops,
+                                *way_leftovers,
+                                *((val,) if way.result.owned else ()),
+                            )
+                            unboxed = self._lf.emit_at(self._lf.arena.alloc(
+                                UnboxInt,
+                                args=[val],
+                                state=dc.replace(call_state, drops=pre_drops),
+                            ))
+                            if way.result.owned:
+                                self._lf.emit_at(self._lf.arena.alloc(Close, args=[val]))
+                            int_val: Value = unboxed
+                        elif val.rep is Rep.INT:
+                            int_val = val
+                        else:
+                            raise NotInlinedError('dunder __len__ returns non-int')
+
+                        zero = self._lf.emit_at(self._lf.arena.alloc(ConstInt, value=0))
+                        is_neg = self._lf.emit_at(self._lf.arena.alloc(IntCompare, cond='lt', args=[int_val, zero]))
+                        bail_blk = self._lf.graph.new_block('len_neg')
+                        ok_blk = self._lf.graph.new_block('len_ok')
+                        bail_blk.preds = [way.block]
+                        ok_blk.preds = [way.block]
+                        bail_blk.loop = ok_blk.loop = way.block.loop
+                        bail_blk.term = self._lf.arena.alloc(
+                            Leave,
+                            state=dc.replace(call_state, drops=(*call_state.drops, *way_leftovers)),
+                        )
+                        way.block.term = self._lf.arena.alloc(
+                            Branch,
+                            cond=is_neg,
+                            then=bail_blk,
+                            orelse=ok_blk,
+                        )
+                        exits[wi] = _Exit(ok_blk, way.state, way.held, Entry(int_val))
+                finally:
+                    self._lf.cur = saved_cur
+
             if unprofiled_callee:
                 # Callee has not profiled yet: if lifting with `EmptyProfile` left any speculative Leave trap,
                 # unspecialized loop, or generic op that a profile could specialize (`Leaf`/`Generic`/`Compare` of a
@@ -3136,6 +3262,12 @@ class Inliner:
                     raise NotInlinedError('unprofiled callee needs profile')
 
             lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
+            eff_ops = sum(
+                1
+                for b in self._lf.graph.blocks[blocks_mark:]
+                for op in b.ops
+                if not isinstance(op, _BOOKKEEPING_INLINE_OPS)
+            )
             if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
                 raise NotInlinedError('body too large after folding')
 
@@ -3144,7 +3276,8 @@ class Inliner:
                 if (
                         self._spliced_ops >= budget and
                         raw_instrs > _TINY_INLINE_INSTRS and
-                        lifted_ops > _TINY_INLINE_LIFTED_OPS
+                        lifted_ops > _TINY_INLINE_LIFTED_OPS and
+                        eff_ops > _TINY_INLINE_EFF_OPS
                 ):
                     raise NotInlinedError('caller splice budget exceeded')
 
@@ -3190,6 +3323,12 @@ class Inliner:
 
                     elif max_co > max_cond:
                         raise NotInlinedError('too many call-outs')
+            else:
+                _, _, max_cond, max_loop, _ = self._lf.inlining_limits()
+                if cfg_loop_callouts > max_loop:
+                    raise NotInlinedError('nested loop call-outs')
+                if max(w.held.callouts for w in exits) > max_cond:
+                    raise NotInlinedError('nested too many call-outs')
         except (NotInlinedError, HirUnsupportedError):
             if unprofiled_callee:
                 self._lf.graph.held_back += 1  # (the callee has not run compiled yet: a later compile may splice it)
@@ -3222,7 +3361,9 @@ class Inliner:
         self._lf.graph.pins += [func, code, *callee_kept]
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
         if resumed_at is not None:
-            self._try_drop_pure_leaf_resumed(resumed_at, raw_instrs, decoded, exits, ctx, ctor_inst)
+            self._try_drop_pure_leaf_resumed(
+                resumed_at, raw_instrs, eff_ops, decoded, exits, ctx, ctor_inst, only_raises_blks,
+            )
         if resumed_at is not None and not self._resumes_at(resumed_at):
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
             start.term = self._lf.arena.alloc(Jump, target=check.not_none(start.term).successors()[0])
@@ -3406,48 +3547,130 @@ class Inliner:
             self,
             resumed_at: Block,
             raw_instrs: int,
+            eff_ops: int,
             decoded: DecodedCode,
             exits: ta.Sequence[_Exit],
             ctx: Inline,
             ctor_inst: Value | None,
+            only_raises_blks: set[Block],
     ) -> None:
         """
-        For tiny pure leaf splices (zero side effects, zero exception handlers, zero call-outs, zero
-        `Leave`/`Raise`/`ForIter`/loops), convert any pure guard/read/arith `op.state` from a `CalleeFrame` resume
-        into a direct caller-side abort (`callee=None`, preserving `op.state.drops`). When all references to
-        `resumed_at` are stripped, the caller omits the entire `Resumed` block, `CheckBreaker`, `ran_python_at`
-        type-fact barrier, and join-block overhead.
+        For tiny pure leaf/constructor splices (zero side effects, zero exception handlers, zero call-outs, zero
+        loops/speculative cold branches), convert any pure guard/read/arith/fresh-alloc `op.state` and non-speculative
+        `_only_raises` `Leave.state` from a `CalleeFrame` resume into a direct caller-side abort (`callee=None`,
+        preserving `state.drops`). When all references to `resumed_at` are stripped, the caller omits the entire
+        `Resumed` block, `CheckBreaker`, `ran_python_at` type-fact barrier, and join-block overhead.
         """
 
-        if raw_instrs > 16 or ctor_inst is not None or ctx.quiet or ctx.counting:
+        if (
+                (raw_instrs > 16 and eff_ops > _TINY_INLINE_EFF_OPS) or
+                ctor_inst is not None or ctx.quiet or ctx.counting
+        ):
             return
         if any(i.handler is not None for i in decoded.instrs):
             return
-        if any(w.held.ran_python or w.held.done or w.held.callouts > 0 for w in exits):
+        if any(w.held.ran_python or w.held.callouts > 0 for w in exits):
             return
-        to_strip: list[_ops.Op] = []
-        for b in self._lf.graph.blocks[resumed_at.number:]:
-            term = b.term
-            if isinstance(term, Raise):
-                return
-            if isinstance(term, (Leave, ForIter)):
-                tst = term.state
-                if tst is not None and tst.callee is not None and tst.callee.resumed is resumed_at:
-                    return
+        local_allocs: set[Value] = set()
+        written_slots: set[tuple[Value, int]] = set()
+        ext_mut_ops: set[_ops.Op] = set()
+        to_strip_ops: list[_ops.Op] = []
+        to_strip_leaves: list[Leave] = []
+        blocks = self._lf.graph.blocks[resumed_at.number:]
+        for b in blocks:
             for op in b.ops:
                 if isinstance(op, BackEdge):
                     return
+                if isinstance(op, _ops.AllocInstance):
+                    cls_a = op.cls
+                    if cls_a.__weakrefoffset__ != 0 or any('__del__' in base.__dict__ for base in cls_a.__mro__):
+                        return
+                    local_allocs.add(op)
+                elif (
+                        isinstance(op, _ops.StoreField) and op.slot and
+                        op.args[0] in local_allocs and op.args[1] not in local_allocs and
+                        (op.args[0], op.offset) not in written_slots
+                ):
+                    written_slots.add((op.args[0], op.offset))
+                elif isinstance(op, (_ops.StoreArrayInt, _ops.StoreArrayDouble)):
+                    ext_mut_ops.add(op)
+                elif isinstance(op, _ops.StoreMember):
+                    if op.args[0] not in local_allocs:
+                        ext_mut_ops.add(op)
+                elif not (
+                        isinstance(op, _PURE_LEAF_ABORT_OPS) or
+                        (
+                            isinstance(op, _ops.LoadField) and
+                            op.landing is None and not op.cold_attr and not op.keys_version
+                        ) or
+                        (isinstance(op, _ops.Length) and op.kind is not None)
+                ):
+                    return
                 st = op.state
                 if st is not None and st.callee is not None and st.callee.resumed is resumed_at:
-                    if not isinstance(op, _PURE_LEAF_ABORT_OPS):
+                    if any(
+                            cf.done or (
+                                cf.ctor_inst is not None and
+                                (cf.ctor_inst not in local_allocs or cf.ctor_inst not in st.drops)
+                            )
+                            for cf in st.callee.chain()
+                    ):
                         return
-                    if any(cf.done or cf.ctor_inst is not None for cf in st.callee.chain()):
+                    to_strip_ops.append(op)
+            term = b.term
+            if isinstance(term, Raise):
+                return
+            if isinstance(term, ForIter):
+                tst = term.state
+                if tst is not None and tst.callee is not None and tst.callee.resumed is resumed_at:
+                    return
+            elif isinstance(term, Leave):
+                tst = term.state
+                if tst is not None and tst.callee is not None and tst.callee.resumed is resumed_at:
+                    if b not in only_raises_blks:
                         return
-                    to_strip.append(op)
+                    if any(
+                            cf.done or (
+                                cf.ctor_inst is not None and
+                                (cf.ctor_inst not in local_allocs or cf.ctor_inst not in tst.drops)
+                            )
+                            for cf in tst.callee.chain()
+                    ):
+                        return
+                    to_strip_leaves.append(term)
+        if ext_mut_ops:
+            # Atomic-on-deopt primitive stores (`StoreArrayInt`/`StoreArrayDouble`/`StoreMember`) validate bounds and
+            # range BEFORE writing memory, so aborting to the caller call is sound iff each path executes at most one
+            # such store and zero deopting ops/leaves can follow it.
+            blk_set = set(blocks)
+            mutated_in: set[Block] = set()
+            changed = True
+            while changed:
+                changed = False
+                for b in blocks:
+                    mutated = b in mutated_in
+                    for op in b.ops:
+                        if mutated:
+                            if op in ext_mut_ops or op.state is not None:
+                                return
+                        elif op in ext_mut_ops:
+                            mutated = True
+                    term = b.term
+                    if mutated:
+                        if isinstance(term, (Leave, Raise, ForIter)):
+                            return
+                        if term is not None:
+                            for succ in term.successors():
+                                if succ in blk_set and succ not in mutated_in:
+                                    mutated_in.add(succ)
+                                    changed = True
         ar = self._lf.arena
-        for op in to_strip:
+        for op in to_strip_ops:
             st = check.not_none(op.state)
             op.state = ar.alloc(FrameState, st.instr, st.stack, st.pending, st.live, st.drops, None)
+        for lv in to_strip_leaves:
+            st = check.not_none(lv.state)
+            lv.state = ar.alloc(FrameState, st.instr, st.stack, st.pending, st.live, st.drops, None)
 
     def _resumes_at(self, block: Block) -> bool:
         """Whether any frame state made so far says the interpreter may finish a callee and go on at `block`."""
@@ -3705,6 +3928,7 @@ class Inliner:
             exits: list[_Exit],
             *,
             outer_in_loop: bool,
+            only_raises_blks: set[Block] | None = None,
     ) -> tuple[int, bool]:
         """
         Lift a spliced body's CFG in reverse postorder into the caller's graph. Shared tails meet at SSA joins
@@ -3738,6 +3962,7 @@ class Inliner:
 
         entry_states: dict[str, tuple[State, Inline]] = {}
         joins: dict[str, _BodyJoin] = {}
+        typed_body_phis: dict[Phi, type] = {}
         live_blocks: set[str] = set()
         max_loop_co = 0
         any_mono = False
@@ -3946,11 +4171,37 @@ class Inliner:
                     st.locals.append(phi)
 
                 else:
-                    phi = join.local_phis[index] = phi_of(Rep.REF)
-                    st.locals.append(phi)
-                    ctx.owned_locals.add(index)
-                    if any(unbound_flags):
-                        ctx.maybe_unbound.add(index)
+                    unboxed_rep: Rep | None = None
+                    if not looping and all_bound and not any(owned_flags):
+                        for v_c in vals:
+                            if isinstance(v_c, Value) and v_c.rep in NUMBERS:
+                                cand_rep = v_c.rep
+                                if all(
+                                        isinstance(v_a, Value) and (
+                                            v_a.rep is cand_rep or
+                                            (cand_rep is Rep.INT and (
+                                                v_a in a_a.state.ints or
+                                                (isinstance(v_a, Const) and type(v_a.obj) is int and
+                                                 -_COMPACT_LIMIT < v_a.obj < _COMPACT_LIMIT)
+                                            )) or
+                                            (cand_rep is Rep.FLOAT and (
+                                                v_a in a_a.state.floats or
+                                                (isinstance(v_a, Const) and type(v_a.obj) is float)
+                                            ))
+                                        )
+                                        for a_a, v_a in zip(join.arrivals, vals)
+                                ):
+                                    unboxed_rep = cand_rep
+                                break
+                    if unboxed_rep is not None:
+                        phi = join.local_phis[index] = phi_of(unboxed_rep)
+                        st.locals.append(phi)
+                    else:
+                        phi = join.local_phis[index] = phi_of(Rep.REF)
+                        st.locals.append(phi)
+                        ctx.owned_locals.add(index)
+                        if any(unbound_flags):
+                            ctx.maybe_unbound.add(index)
 
             join.entry_locals = list(st.locals)
             join.opened = True
@@ -3992,6 +4243,8 @@ class Inliner:
 
             if self._only_raises(by_label, block):
                 self._lf.cur.term = self._lf.arena.alloc(Leave, state=self._lf.frame_state(block.instrs[0]))
+                if only_raises_blks is not None:
+                    only_raises_blks.add(self._lf.cur)
                 continue
 
             block_live = block.label in live_blocks
@@ -4077,14 +4330,35 @@ class Inliner:
                     elif isinstance(it_v, Phi) and it_v.incoming and (in_t := it_v.incoming[0].type) is not None:
                         kind = _ITER_LOOP_KINDS.get(in_t)
 
+                elem_cls: type | None = None
+                it_v_f = st.stack[-2].value
+                it_cls_f = it_v_f.type
+                if (
+                        it_cls_f is None and isinstance(it_v_f, Phi) and
+                        it_v_f in source.phis and
+                        block.label in loop_members and
+                        it_v_f.incoming and
+                        (cand_f := it_v_f.incoming[0].type) is not None and
+                        cand_f in _ITER_ELEM_TYPES and
+                        all(inc.type is cand_f for inc in it_v_f.incoming)
+                ):
+                    it_cls_f = cand_f
+                    typed_body_phis[it_v_f] = cand_f
+                if it_cls_f is not None:
+                    elem_cls = _ITER_ELEM_TYPES.get(it_cls_f)
+
                 exhausted_label, body_label = block.successors
                 body_state = st.copy()
                 body_edge_blk = self._lf.graph.new_block('for body')
                 body_edge_blk.preds = [source]
                 body_edge_blk.loop = source.loop
-                body_state.stack.append(Entry(self._lf.emit_at(self._lf.arena.alloc(
-                    IterItem,
-                ), block=body_edge_blk), owned=True))
+                item_v_f = self._lf.emit_at(
+                    self._lf.arena.alloc(IterItem, type=elem_cls),
+                    block=body_edge_blk,
+                )
+                body_state.stack.append(Entry(item_v_f, owned=True))
+                if elem_cls is not None and (ever_f := _rt.type_version(elem_cls)):
+                    body_state.types[item_v_f] = TypeFact(elem_cls, ever_f)
                 body_edge_blk.term = self._lf.arena.alloc(
                     Jump,
                     target=body_edge(body_edge_blk, body_label, body_state, ctx, two_way=False))
@@ -4120,6 +4394,8 @@ class Inliner:
                         ways = (fall, taken)
                     if resumable and not isinstance(top.value, (Const, ConstBool)):
                         cold_way = self._lf.cold_branch_way(last, ways[0], ways[1], by_label, in_inline=True)
+                        if cold_way is not None and self._only_raises(by_label, by_label[ways[cold_way]]):
+                            cold_way = None
                         if cold_way is not None:
                             pre_state = self._lf.frame_state(last)
                     st.stack.pop()
@@ -4232,5 +4508,9 @@ class Inliner:
                 if not resumable:
                     raise NotInlinedError(last.opinfo.name)
                 self._lf.cur.term = self._lf.arena.alloc(Leave, state=self._lf.frame_state(last))
+
+        for phi_t, want_cls_t in typed_body_phis.items():
+            if not phi_t.incoming or not all(_phi_preserves_type(inc, phi_t, want_cls_t) for inc in phi_t.incoming):
+                raise NotInlinedError('body loop stack phi changed type')
 
         return max_loop_co, any_mono

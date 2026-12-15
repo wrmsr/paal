@@ -58,7 +58,9 @@ class _Rec:
     b: int
 
 
-def _wait_ready(fn: ta.Any, timeout: float = 90.0) -> dict[str, ta.Any] | None:
+def _wait_ready(fn: ta.Any, timeout: float | None = None) -> dict[str, ta.Any] | None:
+    if timeout is None:
+        timeout = 180.0 if _TSAN else 90.0
     co = fn.__code__
     _rt.set_thread_disabled(True)
     try:
@@ -76,8 +78,10 @@ def _wait_ready(fn: ta.Any, timeout: float = 90.0) -> dict[str, ta.Any] | None:
 def _drive_tier2(
         fn: ta.Any,
         step: ta.Callable[[int], ta.Any],
-        timeout: float = 90.0,
+        timeout: float | None = None,
 ) -> ta.Mapping[str, ta.Any] | None:
+    if timeout is None:
+        timeout = 240.0 if _TSAN else 90.0
     deadline = time.monotonic() + timeout
     idx = 0
     while time.monotonic() < deadline:
@@ -597,5 +601,127 @@ def test_tsan_concurrent_frameless_list_clear_and_sparse_bitset() -> None:
                 # Thread-local `SparseBitIntSet` reading shared read-only `shared_src`/`shared_sub`:
                 assert sparse_step(local_s, shared_src, shared_sub, 100 + ((i + tid) % 200)) >= 1
             assert len(_pin) == 1
+
+        _run_threads(4, worker)
+
+
+def test_tsan_concurrent_array_cache() -> None:
+    """
+    TSan stress for clobber-aware `ArrayCache`: exercises `ll_array_cache_load_batch`, `ll_array_cache_clear`,
+    `ll_array_cache_slow_*` (negative index + OOB `IndexError`), cold-call array resize, and nested outer
+    `ArrayCache` + inner `ArrayBuf` under 4 concurrent threads (`st_head == 0`).
+    """
+
+    class Holder:
+        __slots__ = ('a',)
+
+        def __init__(self, a: array.array) -> None:
+            self.a = a
+
+        def get(self, idx: int) -> int:
+            return self.a[idx]
+
+        def set(self, idx: int, val: int) -> None:
+            self.a[idx] = val
+
+    def cold_bump(v: int) -> int:
+        return v + 1
+
+    def cold_bump2(v: int) -> int:
+        return v + 2
+
+    def cached_holder_and_direct(h: Holder, b: array.array, n: int, cb: ta.Callable[[int], int], trig: int) -> int:
+        tot = 0
+        for i in range(n):
+            v = h.get(i) + b[i]
+            if (i & 7) == trig:
+                v = cb(v)
+            h.set(i, v)
+            tot += h.get(i)
+        return tot
+
+    def cached_nested(a: array.array, b: array.array, n: int, cb: ta.Callable[[int], int], trig: int) -> int:
+        tot = 0
+        for i in range(n):
+            if (i & 3) == trig:
+                tot += cb(a[i])
+            s = 0
+            for j in range(len(b)):
+                s += b[j]
+            tot += a[i] + s
+        return tot
+
+    def cached_neg_and_oob(a: array.array, idxs: list[int], cb: ta.Callable[[int], int], trig: int) -> int:
+        tot = 0
+        for k in range(len(idxs)):
+            if (k & 3) == trig:
+                tot += cb(k)
+            idx = idxs[k]
+            tot += a[idx]
+        return tot
+
+    shared_ro = array.array('i', range(1, 33))
+    iters = 80 if _TSAN else 250
+    with jit_session(threshold=10, engine='hir', direct_entries=True):
+        _warm_stubs()
+        for k_w in range(15):
+            cb_w = cold_bump if (k_w & 1) == 0 else cold_bump2
+            cached_holder_and_direct(Holder(array.array('i', range(16))), shared_ro, 16, cb_w, 7)
+            cached_nested(array.array('i', range(8)), shared_ro, 8, cb_w, 3)
+            cached_neg_and_oob(shared_ro, [0, 1, 2, 3, 4, 5, 6, 7], cb_w, 3)
+        _drive_tier2(
+            cached_holder_and_direct,
+            lambda i: cached_holder_and_direct(
+                Holder(array.array('i', range(16))), shared_ro, 16, cold_bump if (i & 1) == 0 else cold_bump2, 7,
+            ),
+        )
+        _drive_tier2(
+            cached_nested,
+            lambda i: cached_nested(
+                array.array('i', range(8)), shared_ro, 8, cold_bump if (i & 1) == 0 else cold_bump2, 3,
+            ),
+        )
+        _drive_tier2(
+            cached_neg_and_oob,
+            lambda i: cached_neg_and_oob(
+                shared_ro, [0, 1, 2, 3, 4, 5, 6, 7], cold_bump if (i & 1) == 0 else cold_bump2, 3,
+            ),
+        )
+
+        def worker(tid: int) -> None:
+            local_a = array.array('i', range(16))
+            local_h = Holder(local_a)
+            local_b = array.array('i', range(8))
+            _pin = (local_a, local_h, local_b)
+            for i in range(iters):
+                # Reset local_a and exercise hot + cold-call + mid-loop resize under MT `ArrayCache`:
+                if i % 15 == 0:
+                    grow_a = array.array('i', range(12))
+                    grow_h = Holder(grow_a)
+
+                    def _grow_cb(v: int, _arr: array.array = grow_a) -> int:
+                        _arr.extend([7] * 32)
+                        return v + 2
+
+                    assert cached_holder_and_direct(grow_h, shared_ro, 12, _grow_cb, 4) > 0
+                else:
+                    for k in range(16):
+                        local_a[k] = k
+                    res = cached_holder_and_direct(local_h, shared_ro, 16, cold_bump, 5 if (i & 1) else -1)
+                    assert res == sum(k + (k + 1) for k in range(16)) + (2 if (i & 1) else 0)
+
+                # Outer `ArrayCache` + inner `ArrayBuf` (both disjoint and aliased):
+                assert cached_nested(local_b, shared_ro, 8, cold_bump, 3 if (i % 4 == 0) else -1) > 0
+                assert cached_nested(local_b, local_b, 8, cold_bump, 2 if (i % 6 == 0) else -1) > 0
+
+                # Negative index slow path & OOB IndexError cleanup (`ll_array_cache_slow_get` + unlock):
+                assert cached_neg_and_oob(shared_ro, [0, -1, 2, -2], cold_bump, 1) == 1 + 32 + 3 + 31 + 2
+                if i % 8 == 0:
+                    try:
+                        cached_neg_and_oob(shared_ro, [0, 99, 1], cold_bump, -1)
+                        raise AssertionError('expected IndexError')
+                    except IndexError:
+                        pass
+            assert len(_pin) == 3
 
         _run_threads(4, worker)

@@ -93,6 +93,10 @@ from .processing import (  # noqa
     dataclass as _dataclass,
 )
 
+from .soa import (  # noqa
+    Soa,
+)
+
 from .structs import (  # noqa
     ClassStructOptions,
     FieldStructOptions,

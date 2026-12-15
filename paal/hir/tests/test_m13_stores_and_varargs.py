@@ -91,6 +91,9 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
         p = _Point(x, y)
         return (p.x, p.y, p.tag)
 
+    def return_point(x: object, y: object) -> _Point:
+        return _Point(x, y)
+
     def make_branch(x: int, overwrite: bool) -> tuple[int, int]:
         obj = _BranchInit(x, overwrite)
         return (obj.a, obj.b)
@@ -122,12 +125,17 @@ def test_top_level_store_keeps_and_fresh_ctor_stores() -> None:
     check(make_frozen_direct, [(1, 2), ([1], [2])])
 
     with hir_session(direct_entries=True):
+        # Non-escaping `_Point` is completely scalar-replaced (zero `AllocInstance`).
         drive(make_point, [(1, 2), ([1], [2])])
         g_mp = graph_of(make_point)
-        assert g_mp.count('fresh') == 3, g_mp
-        # All 3 StoreField Releases inside the spliced __init__ block are pruned.
-        spliced_blk = g_mp.split('; spliced', 1)[1].split('; after call', 1)[0]
-        assert 'Release' not in spliced_blk, g_mp
+        assert 'AllocInstance' not in g_mp and 'GuardFunction _Point.__init__' in g_mp, g_mp
+
+        # Escaping `_Point` uses lock-free `StoreField fresh` with all 3 Releases inside the spliced __init__ pruned.
+        drive(return_point, [(1, 2), ([1], [2])])
+        g_rp = graph_of(return_point)
+        assert g_rp.count('fresh') == 3, g_rp
+        spliced_blk = g_rp.split('; spliced', 1)[1].split('; after call', 1)[0]
+        assert 'Release' not in spliced_blk, g_rp
 
         drive(make_branch, [(5, False), (5, True)])
         g_mb = graph_of(make_branch)

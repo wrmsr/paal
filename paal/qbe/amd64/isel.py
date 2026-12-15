@@ -756,213 +756,28 @@ class _Amd64Isel:
         # the paths below emit is checked for one, at the end.)
         ctx = self._ctx
         i0 = ctx.curi
-        k = i.cls
         if kind == _SDIV:
-            if kbase(k) == 1:
-                # (a float division: QBE's `if (KBASE(k) == 1) goto Emit`)
-                self._emit_table(i, fn)
+            if not self._sel_div(i, fn):
                 return
-
-            if i.op in (O.div, O.udiv):
-                r0, r1 = TMP(RAX), TMP(RDX)
-            else:
-                r0, r1 = TMP(RDX), TMP(RAX)
-
-            emit(ctx, O.copy, k, i.to, r0, R)
-            emit(ctx, O.copy, k, R, r1, R)
-            if ref_type(i.arg1) == RCON:
-                # immediates not allowed for divisions in x86
-                r0 = new_tmp(ctx, 'isel', k, fn)
-            else:
-                r0 = i.arg1
-
-            if fn.tmp[ref_val(r0)].slot != -1:
-                err(ctx, f'unlikely argument %{fn.tmp[ref_val(r0)].name} in {optab[i.op].name}')
-
-            if i.op in (O.div, O.rem):
-                emit(ctx, O.xidiv, k, R, r0, R)
-                emit(ctx, O.sign, k, TMP(RDX), TMP(RAX), R)
-            else:
-                emit(ctx, O.xdiv, k, R, r0, R)
-                emit(ctx, O.copy, k, TMP(RDX), CON_Z, R)
-
-            emit(ctx, O.copy, k, TMP(RAX), i.arg0, R)
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, k, fn)
-            if ref_type(i.arg1) == RCON:
-                emit(ctx, O.copy, k, r0, i.arg1, R)
-
         elif kind == _SCASB:
-            check(ref_type(i.arg1) == RCON and fn.con[ref_val(i.arg1)].type == CBITS)
-            packed = fn.con[ref_val(i.arg1)].bits
-            exp = packed & 0xFF
-            des = (packed >> 8) & 0xFF
-            addr_m = self._seladdr(i.arg0, tn, fn)
-            r_des = new_tmp(ctx, 'cas', KW, fn)
-            emit(ctx, O.flagieq, KW, i.to, R, R)
-            emit(ctx, O.copy, KW, R, TMP(RAX), R)
-            emit(ctx, O.xcasb, KW, R, addr_m, r_des)
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, KL, fn)
-            emit(ctx, O.copy, KW, TMP(RAX), get_con(exp, fn), R)
-            emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
-
+            self._sel_casb(i, tn, fn)
         elif kind == _SSHIFT:
-            r0 = i.arg1
-            if ref_type(r0) == RCON:
-                c = fn.con[ref_val(r0)]
-                if c.type == CBITS and type(c.bits) is int:
-                    mask = 63 if k == KL else 31
-                    n = c.bits & mask
-                    if n == 0:
-                        i.op = O.copy
-                        i.arg1 = R
-                    elif n != c.bits:
-                        i.arg1 = get_con(n, fn)
-                    self._emit_table(i, fn)
-                    return
-
-            if ref_type(r0) == RTMP and fn.tmp[ref_val(r0)].slot != -1:
-                err(ctx, f'unlikely argument %{fn.tmp[ref_val(r0)].name} in {optab[i.op].name}')
-            i.arg1 = TMP(RCX)
-            emit(ctx, O.copy, KW, R, TMP(RCX), R)
-            self._emiti(i)
-            emit(ctx, O.copy, KW, TMP(RCX), r0, R)
-            self._fixarg_at(i, 0, argcls(i, 0), fn)
-
+            if not self._sel_shift(i, fn):
+                return
         elif kind == _SUWTOF:
             r0 = new_tmp(ctx, 'utof', KL, fn)
-            emit(ctx, O.sltof, k, i.to, r0, R)
+            emit(ctx, O.sltof, i.cls, i.to, r0, R)
             emit(ctx, O.extuw, KL, r0, i.arg0, R)
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, k, fn)
-
+            self._fixarg_at(ctx.insb[ctx.curi], 0, i.cls, fn)
         elif kind == _SULTOF:
-            # %mask =l and %arg.0, 1
-            # %isbig =l shr %arg.0, 63
-            # %divided =l shr %arg.0, %isbig
-            # %or =l or %mask, %divided
-            # %float =d sltof %or
-            # %cast =l cast %float
-            # %addend =l shl %isbig, 52
-            # %sum =l add %cast, %addend
-            # %result =d cast %sum
-            r0 = new_tmp(ctx, 'utof', k, fn)
-            if k == KS:
-                kc, sh = KW, 23
-            else:
-                kc, sh = KL, 52
-
-            tmps = (
-                [new_tmp(ctx, 'utof', KL, fn) for _ in range(4)] +
-                [new_tmp(ctx, 'utof', kc, fn) for _ in range(3)]
-            )
-            emit(ctx, O.cast, k, i.to, tmps[6], R)
-            emit(ctx, O.add, kc, tmps[6], tmps[4], tmps[5])
-            emit(ctx, O.shl, kc, tmps[5], tmps[1], get_con(sh, fn))
-            emit(ctx, O.cast, kc, tmps[4], r0, R)
-            emit(ctx, O.sltof, k, r0, tmps[3], R)
-            emit(ctx, O.or_, KL, tmps[3], tmps[0], tmps[2])
-            emit(ctx, O.shr, KL, tmps[2], i.arg0, tmps[1])
-            i2 = ctx.insb[ctx.curi]
-            ctx.curi += 1
-            self._sel(i2, tn, fn)
-            emit(ctx, O.shr, KL, tmps[1], i.arg0, get_con(63, fn))
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, KL, fn)
-            emit(ctx, O.and_, KL, tmps[0], i.arg0, get_con(1, fn))
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, KL, fn)
-
+            self._sel_ultof(i, tn, fn)
         elif kind == _SFTOU:
-            if i.op == O.stoui:
-                i.op = O.stosi
-                kc = KS
-                tmp4 = get_con(0xDF000000, fn)
-            else:
-                i.op = O.dtosi
-                kc = KD
-                tmp4 = get_con(0xC3E0000000000000, fn)
-
-            if k == KW:
-                r0 = new_tmp(ctx, 'ftou', KL, fn)
-                emit(ctx, O.copy, KW, i.to, r0, R)
-                i.cls = KL
-                i.to = r0
-                self._emit_table(i, fn)
+            if not self._sel_ftou(i, fn):
                 return
-
-            # %try0 =l {s,d}tosi %fp
-            # %mask =l sar %try0, 63
-            #
-            #    mask is all ones if the first try was oob, all zeroes o.w.
-            #
-            # %fps ={s,d} sub %fp, (1<<63)
-            # %try1 =l {s,d}tosi %fps
-            #
-            # %tmp =l and %mask, %try1
-            # %res =l or %tmp, %try0
-            r0 = new_tmp(ctx, 'ftou', kc, fn)
-            tmps = [new_tmp(ctx, 'ftou', KL, fn) for _ in range(4)]
-            emit(ctx, O.or_, KL, i.to, tmps[0], tmps[3])
-            emit(ctx, O.and_, KL, tmps[3], tmps[2], tmps[1])
-            emit(ctx, i.op, KL, tmps[2], r0, R)
-            emit(ctx, O.add, kc, r0, tmp4, i.arg0)
-            i1 = ctx.insb[ctx.curi]  # _fixarg() can change curi
-            self._fixarg_at(i1, 0, kc, fn)
-            self._fixarg_at(i1, 1, kc, fn)
-            emit(ctx, O.sar, KL, tmps[1], tmps[0], get_con(63, fn))
-            emit(ctx, i.op, KL, tmps[0], i.arg0, R)
-            cur = ctx.insb[ctx.curi]
-            self._fixarg_at(cur, 0, KL, fn)
-
         elif kind == _SALLOC:
             salloc(ctx, i.to, i.arg0, fn)
-
         elif kind == _SCMP:
-            _, kc, x = ISCMP[i.op]
-            if x == NCMPI + CFEQ:
-                # zf is set when operands are unordered, so we may have to check pf
-                r0 = new_tmp(ctx, 'isel', KW, fn)
-                r1 = new_tmp(ctx, 'isel', KW, fn)
-                emit(ctx, O.and_, KW, i.to, r0, r1)
-                emit(ctx, O.flagfo, k, r1, R, R)
-                i.to = r0
-
-            elif x == NCMPI + CFNE:
-                r0 = new_tmp(ctx, 'isel', KW, fn)
-                r1 = new_tmp(ctx, 'isel', KW, fn)
-                emit(ctx, O.or_, KW, i.to, r0, r1)
-                emit(ctx, O.flagfuo, k, r1, R, R)
-                i.to = r0
-
-            if b is not None and x in (CIEQ, CINE) and kc in (KW, KL):
-                other = i.arg0 if req(i.arg1, CON_Z) else (i.arg1 if req(i.arg0, CON_Z) else R)
-                if not req(other, R):
-                    emit(ctx, O.flagieq + x, k, i.to, R, R)
-                    if (
-                            self._try_sel_and_test(b, other, kc, x, idx, idx, tn, fn)
-                            or self._try_sel_byte_zero(b, other, x, idx, tn, fn)
-                    ):
-                        # Validate no fast local left, as at bottom of _sel
-                        insb = ctx.insb
-                        p = i0
-                        while p > ctx.curi:
-                            p -= 1
-                            a0, a1 = insb[p].arg0, insb[p].arg1
-                            if ref_type(a0) == RTMP and tmp[ref_val(a0)].slot != -1:
-                                check(False)
-                            if ref_type(a1) == RTMP and tmp[ref_val(a1)].slot != -1:
-                                check(False)
-                        return
-                    ctx.curi += 1
-
-            swap = self._cmpswap(i.arg0, x)
-            if swap:
-                x = cmpop(x)
-            emit(ctx, O.flagieq + x, k, i.to, R, R)
-            self._selcmp(i.arg0, i.arg1, kc, swap, fn, b, idx, tn)
-
+            self._sel_cmp(i, tn, fn, b, idx)
         else:
             die(f'unknown instruction {optab[i.op].name}')
 
@@ -975,6 +790,201 @@ class _Amd64Isel:
                 check(False)
             if ref_type(a1) == RTMP and tmp[ref_val(a1)].slot != -1:
                 check(False)
+
+    def _sel_div(self, i: Ins, fn: Fn) -> bool:
+        ctx = self._ctx
+        k = i.cls
+        if kbase(k) == 1:
+            # (a float division: QBE's `if (KBASE(k) == 1) goto Emit`)
+            self._emit_table(i, fn)
+            return False
+
+        if i.op in (O.div, O.udiv):
+            r0, r1 = TMP(RAX), TMP(RDX)
+        else:
+            r0, r1 = TMP(RDX), TMP(RAX)
+
+        emit(ctx, O.copy, k, i.to, r0, R)
+        emit(ctx, O.copy, k, R, r1, R)
+        if ref_type(i.arg1) == RCON:
+            # immediates not allowed for divisions in x86
+            r0 = new_tmp(ctx, 'isel', k, fn)
+        else:
+            r0 = i.arg1
+
+        if fn.tmp[ref_val(r0)].slot != -1:
+            err(ctx, f'unlikely argument %{fn.tmp[ref_val(r0)].name} in {optab[i.op].name}')
+
+        if i.op in (O.div, O.rem):
+            emit(ctx, O.xidiv, k, R, r0, R)
+            emit(ctx, O.sign, k, TMP(RDX), TMP(RAX), R)
+        else:
+            emit(ctx, O.xdiv, k, R, r0, R)
+            emit(ctx, O.copy, k, TMP(RDX), CON_Z, R)
+
+        emit(ctx, O.copy, k, TMP(RAX), i.arg0, R)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, k, fn)
+        if ref_type(i.arg1) == RCON:
+            emit(ctx, O.copy, k, r0, i.arg1, R)
+        return True
+
+    def _sel_casb(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn) -> None:
+        ctx = self._ctx
+        check(ref_type(i.arg1) == RCON and fn.con[ref_val(i.arg1)].type == CBITS)
+        packed = fn.con[ref_val(i.arg1)].bits
+        exp = packed & 0xFF
+        des = (packed >> 8) & 0xFF
+        addr_m = self._seladdr(i.arg0, tn, fn)
+        r_des = new_tmp(ctx, 'cas', KW, fn)
+        emit(ctx, O.flagieq, KW, i.to, R, R)
+        emit(ctx, O.copy, KW, R, TMP(RAX), R)
+        emit(ctx, O.xcasb, KW, R, addr_m, r_des)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+        emit(ctx, O.copy, KW, TMP(RAX), get_con(exp, fn), R)
+        emit(ctx, O.copy, KW, r_des, get_con(des, fn), R)
+
+    def _sel_shift(self, i: Ins, fn: Fn) -> bool:
+        ctx = self._ctx
+        k = i.cls
+        r0 = i.arg1
+        if ref_type(r0) == RCON:
+            c = fn.con[ref_val(r0)]
+            if c.type == CBITS and type(c.bits) is int:
+                mask = 63 if k == KL else 31
+                n = c.bits & mask
+                if n == 0:
+                    i.op = O.copy
+                    i.arg1 = R
+                elif n != c.bits:
+                    i.arg1 = get_con(n, fn)
+                self._emit_table(i, fn)
+                return False
+
+        if ref_type(r0) == RTMP and fn.tmp[ref_val(r0)].slot != -1:
+            err(ctx, f'unlikely argument %{fn.tmp[ref_val(r0)].name} in {optab[i.op].name}')
+        i.arg1 = TMP(RCX)
+        emit(ctx, O.copy, KW, R, TMP(RCX), R)
+        self._emiti(i)
+        emit(ctx, O.copy, KW, TMP(RCX), r0, R)
+        self._fixarg_at(i, 0, argcls(i, 0), fn)
+        return True
+
+    def _sel_ultof(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn) -> None:
+        # %mask =l and %arg.0, 1
+        # %isbig =l shr %arg.0, 63
+        # %divided =l shr %arg.0, %isbig
+        # %or =l or %mask, %divided
+        # %float =d sltof %or
+        # %cast =l cast %float
+        # %addend =l shl %isbig, 52
+        # %sum =l add %cast, %addend
+        # %result =d cast %sum
+        ctx = self._ctx
+        k = i.cls
+        r0 = new_tmp(ctx, 'utof', k, fn)
+        if k == KS:
+            kc, sh = KW, 23
+        else:
+            kc, sh = KL, 52
+
+        tmps = (
+            [new_tmp(ctx, 'utof', KL, fn) for _ in range(4)] +
+            [new_tmp(ctx, 'utof', kc, fn) for _ in range(3)]
+        )
+        emit(ctx, O.cast, k, i.to, tmps[6], R)
+        emit(ctx, O.add, kc, tmps[6], tmps[4], tmps[5])
+        emit(ctx, O.shl, kc, tmps[5], tmps[1], get_con(sh, fn))
+        emit(ctx, O.cast, kc, tmps[4], r0, R)
+        emit(ctx, O.sltof, k, r0, tmps[3], R)
+        emit(ctx, O.or_, KL, tmps[3], tmps[0], tmps[2])
+        emit(ctx, O.shr, KL, tmps[2], i.arg0, tmps[1])
+        i2 = ctx.insb[ctx.curi]
+        ctx.curi += 1
+        self._sel(i2, tn, fn)
+        emit(ctx, O.shr, KL, tmps[1], i.arg0, get_con(63, fn))
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+        emit(ctx, O.and_, KL, tmps[0], i.arg0, get_con(1, fn))
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+
+    def _sel_ftou(self, i: Ins, fn: Fn) -> bool:
+        ctx = self._ctx
+        k = i.cls
+        if i.op == O.stoui:
+            i.op = O.stosi
+            kc = KS
+            tmp4 = get_con(0xDF000000, fn)
+        else:
+            i.op = O.dtosi
+            kc = KD
+            tmp4 = get_con(0xC3E0000000000000, fn)
+
+        if k == KW:
+            r0 = new_tmp(ctx, 'ftou', KL, fn)
+            emit(ctx, O.copy, KW, i.to, r0, R)
+            i.cls = KL
+            i.to = r0
+            self._emit_table(i, fn)
+            return False
+
+        # %try0 =l {s,d}tosi %fp
+        # %mask =l sar %try0, 63
+        #
+        #    mask is all ones if the first try was oob, all zeroes o.w.
+        #
+        # %fps ={s,d} sub %fp, (1<<63)
+        # %try1 =l {s,d}tosi %fps
+        #
+        # %tmp =l and %mask, %try1
+        # %res =l or %tmp, %try0
+        r0 = new_tmp(ctx, 'ftou', kc, fn)
+        tmps = [new_tmp(ctx, 'ftou', KL, fn) for _ in range(4)]
+        emit(ctx, O.or_, KL, i.to, tmps[0], tmps[3])
+        emit(ctx, O.and_, KL, tmps[3], tmps[2], tmps[1])
+        emit(ctx, i.op, KL, tmps[2], r0, R)
+        emit(ctx, O.add, kc, r0, tmp4, i.arg0)
+        i1 = ctx.insb[ctx.curi]  # _fixarg() can change curi
+        self._fixarg_at(i1, 0, kc, fn)
+        self._fixarg_at(i1, 1, kc, fn)
+        emit(ctx, O.sar, KL, tmps[1], tmps[0], get_con(63, fn))
+        emit(ctx, i.op, KL, tmps[0], i.arg0, R)
+        self._fixarg_at(ctx.insb[ctx.curi], 0, KL, fn)
+        return True
+
+    def _sel_cmp(self, i: Ins, tn: ta.Mapping[int, Num], fn: Fn, b: Blk | None, idx: int) -> None:
+        ctx = self._ctx
+        k = i.cls
+        _, kc, x = ISCMP[i.op]
+        if x == NCMPI + CFEQ:
+            # zf is set when operands are unordered, so we may have to check pf
+            r0 = new_tmp(ctx, 'isel', KW, fn)
+            r1 = new_tmp(ctx, 'isel', KW, fn)
+            emit(ctx, O.and_, KW, i.to, r0, r1)
+            emit(ctx, O.flagfo, k, r1, R, R)
+            i.to = r0
+
+        elif x == NCMPI + CFNE:
+            r0 = new_tmp(ctx, 'isel', KW, fn)
+            r1 = new_tmp(ctx, 'isel', KW, fn)
+            emit(ctx, O.or_, KW, i.to, r0, r1)
+            emit(ctx, O.flagfuo, k, r1, R, R)
+            i.to = r0
+
+        if b is not None and x in (CIEQ, CINE) and kc in (KW, KL):
+            other = i.arg0 if req(i.arg1, CON_Z) else (i.arg1 if req(i.arg0, CON_Z) else R)
+            if not req(other, R):
+                emit(ctx, O.flagieq + x, k, i.to, R, R)
+                if (
+                        self._try_sel_and_test(b, other, kc, x, idx, idx, tn, fn)
+                        or self._try_sel_byte_zero(b, other, x, idx, tn, fn)
+                ):
+                    return
+                ctx.curi += 1
+
+        swap = self._cmpswap(i.arg0, x)
+        if swap:
+            x = cmpop(x)
+        emit(ctx, O.flagieq + x, k, i.to, R, R)
+        self._selcmp(i.arg0, i.arg1, kc, swap, fn, b, idx, tn)
 
     def _emiti(self, i: Ins) -> None:
         # util.emiti without the copy, for an instruction _sel was given

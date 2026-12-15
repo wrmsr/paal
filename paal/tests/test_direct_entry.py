@@ -22,9 +22,35 @@ from ..testing import wait_compiled
 
 _SRC = """
 def callee(x):
-    if x > 3:
-        return x - 1
-    return x + 1
+    # Kept above the inlining instruction cap so `caller` pushes a real direct-call entry rather than splicing.
+    t = x
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    t = t + 1
+    t = t - 1
+    if t > 3:
+        return t - 1
+    return t + 1
 
 def caller(n):
     s = 0

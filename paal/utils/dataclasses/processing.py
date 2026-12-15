@@ -36,7 +36,6 @@
 # 8. By copying, installing or otherwise using Python, Licensee agrees to be bound by the terms and conditions of this
 # License Agreement.
 import abc
-import annotationlib
 import dataclasses as dc
 import reprlib
 import sys
@@ -46,7 +45,6 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _HAS_DEFAULT_FACTORY,  # noqa
 
     _FIELD,  # noqa
-    _FIELD_CLASSVAR,  # noqa
     _FIELD_INITVAR,  # noqa
 
     _FIELDS,  # noqa
@@ -54,12 +52,6 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _POST_INIT_NAME,  # noqa
 
     _DataclassParams,  # noqa
-
-    _fields_in_init_order,  # noqa
-    _make_annotate_function,  # noqa
-    _is_kw_only,  # noqa
-    _get_type_from_annotation,  # noqa
-    _get_field,  # noqa
 
     _set_new_attribute,  # noqa
 
@@ -72,192 +64,29 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .extras import ClassExtraOptions
-from .extras import get_class_extra_options
+from .codegen import _FuncBuilder
+from .codegen import _FuncSrc
+from .codegen import _GenDef
+from .codegen import _GenFunc
+from .context import _CACHED_HASH_ATTR
+from .context import _AspectProcessor
+from .context import _ClassProcessingContext
 from .fields_ import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .fields_ import make_field
-from .inline import _GENERATED_ATTR
 from .inline import _INLINE_PLANS_ATTR
 from .inline import _InlineFieldPlan
-from .inline import plan_inline_fields
 from .inline import render_ctor_expr
 from .inline import render_tuple_expr
 from .misc import replace
 from .slots import _add_slots
-from .slots import _get_inherited_slots
-from .structs import ClassStructOptions
-from .structs import _StructPlan
+from .soa import _SoaProcessor
 from .structs import _make_struct_class
 from .structs import _plan_struct
 from .structs import field_struct_options
-from .structs import get_class_struct_options
 
 
 T = ta.TypeVar('T')
-
-
-##
-
-
-@dc.dataclass(frozen=True)
-class _FuncSrc:
-    params: ta.Sequence[str]
-    body: ta.Sequence[str]
-
-    _: dc.KW_ONLY
-
-    decorator: str | None = None
-
-
-NO_RETURN_TYPE = sentinel('NO_RETURN_TYPE')
-
-
-@dc.dataclass(frozen=True)
-class _Func:
-    name: str
-    src: _FuncSrc | ta.Callable[[], _FuncSrc]
-
-    _: dc.KW_ONLY
-
-    locals: ta.Mapping[str, ta.Any] | None = None  # noqa
-    return_type: ta.Any = NO_RETURN_TYPE
-    overwrite_error: bool | str = False
-    unconditional_add: bool = False
-    annotation_fields: ta.Sequence[str] | None = None
-    setter_src: _FuncSrc | ta.Callable[[], _FuncSrc] | None = None
-
-
-class _FuncBuilder:
-    def __init__(
-            self,
-            globals: dict[str, ta.Any],  # noqa
-            fns: ta.Sequence[_Func],
-    ) -> None:  # noqa
-        super().__init__()
-
-        self._globals = globals
-        self._fns = list(fns)
-
-    def _build_txt(self, fn_locals: dict[str, ta.Any]) -> str:
-        # txt is the entire function we're going to execute, including the bodies of the functions we're defining.
-        # Here's a greatly simplified version:
-        #
-        # def __create_fn__():
-        #     def __init__(self, x, y):
-        #         self.x = x
-        #         self.y = y
-        #
-        #     @recursive_repr
-        #     def __repr__(self):
-        #         return f"cls(x={self.x!r},y={self.y!r})"
-        #
-        #     return (
-        #         __init__,
-        #         __repr__,
-        #     )
-
-        src: list[str] = []
-
-        # The locals they use.
-        if not fn_locals:
-            src.append('def __create_fn__():')
-        else:
-            src.extend([
-                'def __create_fn__(',
-                *[f'    {n},' for n in fn_locals],
-                '):',
-            ])
-
-        for i, fn in enumerate(self._fns):
-            fn_src = fn.src
-            if not isinstance(fn_src, _FuncSrc):
-                fn_src = fn_src()
-
-            if i:
-                src.append('')
-
-            self._append_fn_src(src, fn.name, fn_src)
-
-            if fn.setter_src is not None:
-                setter_src = fn.setter_src
-                if not isinstance(setter_src, _FuncSrc):
-                    setter_src = setter_src()
-                src.append('')
-                self._append_fn_src(src, fn.name, setter_src)
-
-        # The names of all of the functions, used for the return value of the outer function.  Need to handle the
-        # 0-tuple specially.
-        if not self._fns:
-            src.append('    return ()')
-        else:
-            src.extend([
-                '',
-                '    return (',
-                *[f'        {fn.name},' for fn in self._fns],
-                '    )',
-            ])
-
-        return '\n'.join(src)
-
-    @staticmethod
-    def _append_fn_src(src: list[str], name: str, fn_src: _FuncSrc) -> None:
-        if fn_src.decorator:
-            src.append(f'    {fn_src.decorator}')
-
-        if len(fn_src.params) < 2:
-            src.append(f'    def {name}({", ".join(fn_src.params)}):')
-        else:
-            src.extend([
-                f'    def {name}(',
-                *[f'        {p},' for p in fn_src.params],
-                '    ):',
-            ])
-
-        # Compute the text of the entire function, add it to the text we're generating.
-        src.extend(fn_src.body)
-
-    def add_fns_to_class(self, cls: type) -> None:
-        fn_locals: dict[str, ta.Any] = {**(fn.locals or {}) for fn in self._fns}
-
-        txt = self._build_txt(fn_locals)
-
-        ns: dict[str, ta.Any] = {}
-        exec(txt, self._globals, ns)
-        cf_fns = ns['__create_fn__'](**fn_locals)
-
-        # Now that we've generated the functions, assign them into cls.
-        for fn, cf_fn in zip(self._fns, cf_fns):
-            if isinstance(cf_fn, property):
-                if cf_fn.fget is not None:
-                    cf_fn.fget.__qualname__ = f'{cls.__qualname__}.{fn.name}'
-                    setattr(cf_fn.fget, _GENERATED_ATTR, True)
-                if cf_fn.fset is not None:
-                    cf_fn.fset.__qualname__ = f'{cls.__qualname__}.{fn.name}'
-                    setattr(cf_fn.fset, _GENERATED_ATTR, True)
-            else:
-                cf_fn.__qualname__ = f'{cls.__qualname__}.{cf_fn.__name__}'
-                setattr(cf_fn, _GENERATED_ATTR, True)
-
-                if fn.annotation_fields is not None:
-                    return_type = fn.return_type
-                    if return_type is NO_RETURN_TYPE:
-                        return_type = dc.MISSING
-                    annotate_fn = _make_annotate_function(cls, fn.name, fn.annotation_fields, return_type)
-                    cf_fn.__annotate__ = annotate_fn
-
-            if fn.unconditional_add:
-                setattr(cls, fn.name, cf_fn)
-            else:
-                already_exists = _set_new_attribute(cls, fn.name, cf_fn)
-
-                # See if it's an error to overwrite this particular function.
-                if already_exists and (msg_extra := fn.overwrite_error):
-                    error_msg = f'Cannot overwrite attribute {fn.name} in class {cls.__name__}'
-                    if msg_extra is not True:
-                        error_msg = f'{error_msg} {msg_extra}'
-
-                    raise TypeError(error_msg)
 
 
 ##
@@ -274,189 +103,7 @@ _BUILTIN_TYPE_ERROR_LOCAL = '__dataclass_builtins_TypeError__'
 
 _RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 
-_CACHED_HASH_ATTR = '__dataclass_cached_hash__'
 _COMPUTE_HASH_ATTR = '__paal_compute_hash__'
-
-
-class _ClassProcessingContext:
-    def __init__(
-            self,
-            cls: type,
-            params: _DataclassParams,
-    ) -> None:
-        super().__init__()
-
-        self._cls = cls
-        self._params = params
-
-    @property
-    def cls(self) -> type:
-        return self._cls
-
-    @property
-    def params(self) -> _DataclassParams:
-        return self._params
-
-    @cached_nullary
-    def class_extra_options(self) -> ClassExtraOptions:
-        return get_class_extra_options(self._cls)
-
-    @cached_nullary
-    def class_struct_options(self) -> ClassStructOptions:
-        return get_class_struct_options(self._cls)
-
-    @cached_nullary
-    def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
-        return plan_inline_fields(self._cls, self._params, self.instance_fields())
-
-    def slot_fields(self) -> list[dc.Field]:
-        plans = self.inline_plans()
-        out: list[dc.Field] = []
-        for f in self.instance_fields():
-            if (ip := plans.get(f.name)) is not None:
-                if ip.own:
-                    out.extend(ip.all_slot_fields())
-            else:
-                out.append(f)
-        return out
-
-    @cached_nullary
-    def struct_plan(self) -> _StructPlan | None:
-        if not self._params.slots:
-            return None
-        cso = self.class_struct_options()
-        return _plan_struct(
-            self._cls,
-            self.slot_fields(),
-            no_gc=cso.no_gc or False,
-            unboxed=cso.unboxed,
-        )
-
-    @cached_nullary
-    def use_struct_cache_hash(self) -> bool:
-        return (
-            self.struct_plan() is not None and
-            _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
-        )
-
-    ##
-    # Fields
-
-    @cached_nullary
-    def fields_by_name(self) -> ta.Mapping[str, dc.Field]:
-        # Now that dicts retain insertion order, there's no reason to use an ordered dict. I am leveraging that ordering
-        # here, because derived class fields overwrite base class fields, but the order is defined by the base class,
-        # which is found first.
-        fields: dict[str, dc.Field] = {}
-        for b in self._cls.__mro__[-1:0:-1]:
-            base_flds = getattr(b, _FIELDS, None)
-            if base_flds is not None:
-                for f in base_flds.values():
-                    fields[f.name] = f
-
-        # Annotations defined specifically in this class (not in base classes).
-        #
-        # Fields are found from cls_annotations, which is guaranteed to be ordered. Default values are from class
-        # attributes, if a field has a default. If the default value is a Field(), then it contains additional info
-        # beyond (and possibly including) the actual default value. Pseudo-fields ClassVars and InitVars are included,
-        # despite the fact that they're not real fields. That's dealt with later.
-        cls = self._cls
-        cls_annotations = annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF)
-
-        # Now find fields in our class. While doing so, validate some things, and set the default values (as class
-        # attributes) where we can.
-        cls_flds: list[dc.Field] = []
-        # Get a reference to this module for the _is_kw_only() test.
-        kw_only = self._params.kw_only
-        kw_only_seen = False
-        for name, ty in cls_annotations.items():
-            # See if this is a marker to change the value of kw_only.
-            if isinstance(ty, str):
-                a_type_annotation = _get_type_from_annotation(ty, cls)
-            else:
-                a_type_annotation = ty
-            if _is_kw_only(a_type_annotation, dc):
-                # Switch the default to kw_only=True, and ignore this annotation: it's not a real field.
-                if kw_only_seen:
-                    raise TypeError(f'{name!r} is KW_ONLY, but KW_ONLY has already been specified')
-                kw_only_seen = True
-                kw_only = True
-            else:
-                # Otherwise it's a field of some type.
-                cls_flds.append(_get_field(cls, name, ty, kw_only))
-
-        for f in cls_flds:
-            fields[f.name] = f
-
-            # If the class attribute (which is the default value for this field) exists and is of type 'Field', replace
-            # it with the real default. This is so that normal class introspection sees a real default value, not a
-            # Field.
-            if isinstance(getattr(cls, f.name, None), dc.Field):
-                if f.default is dc.MISSING:
-                    # If there's no default, delete the class attribute. This happens if we specify field(repr=False),
-                    # for example (that is, we specified a field object, but no default value). Also if we're using a
-                    # default factory. The class attribute should not be set at all in the post-processed class.
-                    delattr(cls, f.name)
-                else:
-                    setattr(cls, f.name, f.default)
-
-        # Do we have any Field members that don't also have annotations?
-        for name, value in cls.__dict__.items():
-            if isinstance(value, dc.Field) and name not in cls_annotations:
-                raise TypeError(f'{name!r} is a field but has no type annotation')
-
-        return fields
-
-    @cached_nullary
-    def all_fields(self) -> ta.Sequence[dc.Field]:
-        return list(self.fields_by_name().values())
-
-    @cached_nullary
-    def instance_fields(self) -> ta.Sequence[dc.Field]:
-        # Get the fields as a list, and include only real fields.
-        return [
-            f
-            for f in self.fields_by_name().values()
-            if f._field_type is _FIELD  # type: ignore[attr-defined]
-        ]
-
-    @cached_nullary
-    def all_init_fields(self) -> ta.Sequence[dc.Field]:
-        # Include InitVars and regular fields (so, not ClassVars). This is initialized here, outside of the "if init:"
-        # test, because std_init_fields is used with match_args, below.
-        return [
-            f
-            for f in self.all_fields()
-            if f._field_type in (_FIELD, _FIELD_INITVAR)  # type: ignore[attr-defined]
-        ]
-
-    class FieldsInInitOrder(ta.NamedTuple):
-        std_init_fields: ta.Sequence[dc.Field]
-        kw_only_init_fields: ta.Sequence[dc.Field]
-
-    @cached_nullary
-    def fields_in_init_order(self) -> FieldsInInitOrder:
-        (std_init_flds, kw_only_init_flds) = _fields_in_init_order(self.all_init_fields())
-        return _ClassProcessingContext.FieldsInInitOrder(
-            std_init_flds,
-            kw_only_init_flds,
-        )
-
-
-class _AspectProcessor:
-    def __init__(self, ctx: _ClassProcessingContext) -> None:
-        super().__init__()
-
-        self._ctx = ctx
-
-    @dc.dataclass(frozen=True, kw_only=True)
-    class _ProcessResult:
-        funcs: ta.Sequence[_Func] | None = None
-        extra_slots: ta.Sequence[dc.Field] | None = None
-        use_struct_cache_hash: bool = False
-
-    def process(self) -> _ProcessResult | None:
-        raise NotImplementedError
 
 
 class _InitProcessor(_AspectProcessor):
@@ -687,7 +334,7 @@ class _InitProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=[
-                _Func(
+                _GenFunc(
                     '__init__',
                     self._build_src,
                     locals=fn_locals,
@@ -744,14 +391,14 @@ class _FrozenProcessor(_AspectProcessor):
 
         return _AspectProcessor._ProcessResult(
             funcs=[
-                _Func(
+                _GenFunc(
                     '__setattr__',
                     self._build_setattr_src,
                     locals=fn_locals,
                     overwrite_error=True,
                 ),
 
-                _Func(
+                _GenFunc(
                     '__delattr__',
                     self._build_delattr_src,
                     locals=fn_locals,
@@ -790,7 +437,7 @@ class _ReprProcessor(_AspectProcessor):
     def process(self) -> _AspectProcessor._ProcessResult:
         return _AspectProcessor._ProcessResult(
             funcs=[
-                _Func(
+                _GenFunc(
                     '__repr__',
                     self._build_src,
                     locals={_RECURSIVE_REPR_LOCAL: reprlib.recursive_repr},
@@ -844,7 +491,7 @@ class _EqProcessor(_AspectProcessor):
         # Create __eq__ method. There's no need for a __ne__ method, since python will call __eq__ and negate it.
         return _AspectProcessor._ProcessResult(
             funcs=[
-                _Func(
+                _GenFunc(
                     '__eq__',
                     self._build_src,
                 ),
@@ -894,7 +541,7 @@ class _OrderProcessor(_AspectProcessor):
         )
 
     def process(self) -> _AspectProcessor._ProcessResult:
-        funcs: list[_Func] = []
+        funcs: list[_GenFunc] = []
 
         # Create and set the ordering methods.
         for name, op, zv in [
@@ -905,7 +552,7 @@ class _OrderProcessor(_AspectProcessor):
         ]:
             # Create a comparison function. If the fields in the object are named 'x' and 'y', then self_tuple is the
             # string '(self.x,self.y)' and other_tuple is the string '(other.x,other.y)'.
-            funcs.append(_Func(
+            funcs.append(_GenFunc(
                 name,
                 (lambda op, zv: self._build_src(op, zv))(op, zv),  # noqa
                 overwrite_error='Consider using functools.total_ordering',
@@ -975,7 +622,7 @@ class _HashProcessor(_AspectProcessor):
             has_explicit_hash,
         ]
 
-        funcs: list[_Func] = []
+        funcs: list[_GenFunc] = []
 
         if not hash_action:
             return None
@@ -996,7 +643,7 @@ class _HashProcessor(_AspectProcessor):
 
         use_cache = bool(ctx.class_extra_options().cache_hash)
         if use_cache and ctx.use_struct_cache_hash():
-            funcs.append(_Func(
+            funcs.append(_GenFunc(
                 _COMPUTE_HASH_ATTR,
                 lambda: self._build_src(use_struct_cache=True),
                 unconditional_add=True,
@@ -1007,7 +654,7 @@ class _HashProcessor(_AspectProcessor):
                 use_struct_cache_hash=True,
             )
 
-        funcs.append(_Func(
+        funcs.append(_GenFunc(
             '__hash__',
             self._build_src,
             locals={_OBJECT_SETATTR_LOCAL: object.__setattr__} if use_cache else None,
@@ -1118,14 +765,14 @@ class _InlineProcessor(_AspectProcessor):
             return None
 
         frozen = self._ctx.params.frozen
-        funcs: list[_Func] = []
+        funcs: list[_GenFunc] = []
         for ip in all_plans.values():
             if ip.own:
                 ip_locals: dict[str, ta.Any] = dict(ip.cls_locals)
                 if not frozen:
                     ip_locals[_BUILTIN_TYPE_LOCAL] = type
                     ip_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
-                funcs.append(_Func(
+                funcs.append(_GenFunc(
                     ip.field_name,
                     lambda ip=ip: self._build_getter_src(ip),  # type: ignore[misc]
                     setter_src=None if frozen else (lambda ip=ip: self._build_setter_src(ip)),  # type: ignore[misc]
@@ -1135,11 +782,11 @@ class _InlineProcessor(_AspectProcessor):
 
         if frozen:
             phys_slots = self._all_physical_slot_names()
-            funcs.append(_Func(
+            funcs.append(_GenFunc(
                 '__getstate__',
                 lambda phys_slots=phys_slots: self._build_getstate_src(phys_slots),  # type: ignore[misc]
             ))
-            funcs.append(_Func(
+            funcs.append(_GenFunc(
                 '__setstate__',
                 lambda phys_slots=phys_slots: self._build_setstate_src(phys_slots),  # type: ignore[misc]
                 locals={_OBJECT_SETATTR_LOCAL: object.__setattr__},
@@ -1180,6 +827,10 @@ class _ClassProcessor:
             raise TypeError(f'{cls.__name__}: arena requires slots=True')
         if cso.arena and not cso.no_gc:
             raise TypeError(f'{cls.__name__}: arena requires no_gc=True')
+
+        cea = self._ctx.class_extra_options()
+        if cea.soa and not params.slots:
+            raise TypeError(f'{cls.__name__}: soa requires slots=True')
 
         # Validate inline fields up front so errors fail fast even when init=False.
         self._ctx.inline_plans()
@@ -1310,6 +961,9 @@ class _ClassProcessor:
 
         aps.append(_HashProcessor(ctx))
 
+        if ctx.class_extra_options().soa:
+            aps.append(_SoaProcessor(ctx))
+
         aprs = [
             apr
             for ap in aps
@@ -1323,10 +977,17 @@ class _ClassProcessor:
             # dataclass won't be fully introspectable (w.r.t. typing.get_type_hints) but will still function correctly.
             fn_globals = {}
 
-        # Generate the methods and add them to the class.
+        # Generate the methods and classes and add them to the class.
+        gen_defs: list[_GenDef] = []
+        for apr in aprs:
+            if apr.funcs:
+                gen_defs.extend(apr.funcs)
+            if apr.classes:
+                gen_defs.extend(apr.classes)
+
         _FuncBuilder(
             fn_globals,
-            [*(apr.funcs or ()) for apr in aprs],
+            gen_defs,
         ).add_fns_to_class(cls)
 
         ##
@@ -1350,6 +1011,10 @@ class _ClassProcessor:
 
         if params.slots:
             ret_cls = self._rebuild_for_slots(cls, aprs)
+
+        for apr in aprs:
+            if apr.post_rebuild is not None:
+                apr.post_rebuild(ret_cls)
 
         abc.update_abstractmethods(ret_cls)
 

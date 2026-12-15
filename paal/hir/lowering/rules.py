@@ -238,6 +238,32 @@ class Emitter(Abstract):
 
         raise NotImplementedError
 
+    @property
+    @abc.abstractmethod
+    def array_cache_count(self) -> int:
+        """Number of reloadable stack-resident `ArrayCache` slots allocated for this compile."""
+
+        raise NotImplementedError
+
+    @property
+    @abc.abstractmethod
+    def array_cache_buf(self) -> Temp:
+        """Base pointer of the stack-resident `ArrayCache` buffer (`8 + count * 24` bytes)."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def array_cache_slot(self, slot: int) -> MirValue:
+        """Address of reloadable `ArrayCache` entry `slot` (`{buf, eff_len, locked_arr}`)."""
+
+        raise NotImplementedError
+
+    @abc.abstractmethod
+    def emit_clear_array_cache(self, lo: int, count: int) -> None:
+        """Release any MT-locked `ArrayCache` slots in `[lo .. lo + count - 1]` (zero calls when ST)."""
+
+        raise NotImplementedError
+
     @abc.abstractmethod
     def emit_unlock_array_slot(self, slot: int) -> None:
         """Release `ob_mutex` and clear `array_lock_slot(slot)` if currently non-zero."""
@@ -327,6 +353,8 @@ class Emitter(Abstract):
             taken: int = 0,
             traceback: bool = True,
             restored: bool = False,
+            vrs_closed: bool = False,
+            drops_closed: bool = False,
     ) -> str:
         """
         The label to go to when `instr` has raised - the exception set, the frame as `call_out` left it: this
@@ -399,6 +427,25 @@ class Emitter(Abstract):
 
     def forget_from(self, depth: int) -> None:
         """Drop frame-slot residency tracking for operand-stack slots at or above `depth`."""
+
+        raise NotImplementedError
+
+    def emit_leave_after_op(
+            self,
+            instr: DecodedInstr,
+            state: FrameState,
+            n_in: int,
+            res_forms: ta.Sequence[MirValue],
+            *,
+            taken: bool = False,
+            generic_done: bool = False,
+            drops_closed: bool = False,
+    ) -> None:
+        """
+        Cold interpreter hand-off right after a side-effecting op (`Call`, `Leaf`, `Generic`) completed with
+        `state.pending` kept live and `frame->frame_obj != NULL`: pushes `res_forms` (unless `generic_done` where
+        the generic lowering already populated the frame stack), advances `instr_ptr`, and returns `DEOPT_SENTINEL`.
+        """
 
         raise NotImplementedError
 

@@ -31,6 +31,7 @@ What the walk keeps true:
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
 import array as _array
+import ctypes
 import opcode
 import sys
 import types
@@ -67,6 +68,7 @@ from ..ir.graphs import Return
 from ..ir.graphs import Send
 from ..ir.graphs import Term
 from ..ir.graphs import Yield
+from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolNot
@@ -183,6 +185,7 @@ from .leaves import LeafRules
 from .plans import NO_CALL_PLANS
 from .plans import CallPlans
 from .plans import plan_dunder_method
+from .plans import plan_property
 from .rules import Lifting
 from .tracking import IMMUTABLE_TYPES
 from .tracking import NO_FINALIZER
@@ -221,9 +224,37 @@ _ITER_LOOP_KINDS: ta.Mapping[type, str] = {
     types.GeneratorType: 'generator',
 }
 
+# Exact element type unconditionally yielded by a built-in C iterator (never a subclass).
+_ITER_ELEM_TYPES: ta.Mapping[type, type] = {
+    type(iter(range(0))): int,
+    type(iter(b'')): int,
+    type(iter(bytearray())): int,
+    type(iter('')): str,
+}
+
+
+def _phi_preserves_type(val: Value, root: Phi, want_cls: type) -> bool:
+    """Whether `val` is guaranteed to equal `root` or carry exact `want_cls` through any `Dup`/diamond `Phi`s."""
+
+    seen: set[Value] = set()
+    work: list[Value] = [val]
+    while work:
+        cur = work.pop()
+        while isinstance(cur, Dup):
+            cur = cur.args[0]
+        if cur is root or cur.type is want_cls or cur in seen:
+            continue
+        seen.add(cur)
+        if isinstance(cur, Phi) and cur.incoming:
+            work.extend(cur.incoming)
+        else:
+            return False
+    return True
+
 
 _CODEUNIT = object_layout().codeunit_size
 _CELL_REF = object_layout().cell_ref_offset
+_LEN_ML: int = ctypes.c_void_p.from_address(id(len) + object_layout().cfunction_ml_offset).value or 0
 _HAS_DEFAULT_FACTORY: object = getattr(dc, '_HAS_DEFAULT_FACTORY')
 
 _CO_VARARGS = 0x04
@@ -519,6 +550,7 @@ class Lifter(Lifting):
         self._local_funcs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = {}
         self._local_genexprs: dict[Value, tuple[types.CodeType, tuple[Value, ...] | None]] = {}
         self._range_args: dict[Value, tuple[Value, Value, Value]] = {}
+        self._hint_types: dict[Value, type | None] = {}
 
         # the globals and builtins the code runs with, where there is one such pair to name: read at compile time
         # for what a global is, which the compiled code then asks again (a guard) each time it relies on it
@@ -571,6 +603,7 @@ class Lifter(Lifting):
         self._blocks: dict[str, Block] = {}
         self._preds: dict[str, int] = {}
         self._phi_home: dict[Phi, str] = {}  # a phi -> the block it is of (its label)
+        self._typed_loop_phis: dict[Phi, type] = {}  # loop stack phi -> expected exact iterator type
         self._entry_states: dict[str, State] = {}
         self._joins: dict[str, _Join] = {}
 
@@ -579,6 +612,7 @@ class Lifter(Lifting):
         self._loops: dict[str, dict[int, Rep | None]] = {}
         self._loop_unprofiled_ints: dict[str, set[int]] = {}
         self._loop_members: dict[str, frozenset[str]] = {}
+        self._loop_reentered: set[str] = set()
         self._loop_number_locals: frozenset[int] = frozenset()
         self._cur: Block = None  # type: ignore[assignment]
         self._state: State = None  # type: ignore[assignment]
@@ -894,6 +928,7 @@ class Lifter(Lifting):
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
             varargs_tuple: Value | None = None,
     ) -> bool:
         return self._splice_function(
@@ -915,6 +950,7 @@ class Lifter(Lifting):
             guard_prop=guard_prop,
             guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            require_nonneg_int=require_nonneg_int,
             varargs_tuple=varargs_tuple,
         )
 
@@ -937,6 +973,13 @@ class Lifter(Lifting):
     def known_type(self, v: Value) -> type | None:
         fact = self._state.types.get(v)
         return fact.cls if fact is not None else v.type
+
+    def hint_type(self, v: Value) -> type | None:
+        if not self._speculates or self._observed:
+            return None
+        if isinstance(v, AllocInstance):
+            return v.cls
+        return self._hint_types.get(v)
 
     def taken_for(self, entry: Entry, profiled: type | None) -> type | None:
         return self._guess(entry, profiled)
@@ -1447,45 +1490,97 @@ class Lifter(Lifting):
         post.reverse()
         return post
 
-    @staticmethod
-    def _code_returns_int(code: types.CodeType) -> bool:
-        """True for tiny pure functions whose every RETURN_VALUE is immediately fed by an int op or int literal."""
+    def _code_returns_rep(self, code: types.CodeType) -> Rep | None:
+        """
+        Return `Rep.INT` or `Rep.FLOAT` for tiny pure functions whose every `RETURN_VALUE` is immediately fed by a
+        uniform primitive int/float op, literal, unboxed `PyMemberDef`, `len(...)`, or profiled `array.array` subscript.
+        """
 
         if len(code_bytes(code)) > 96:
-            return False
+            return None
         try:
             dec = decode(code, refuse_instrumented=True)
         except UnsupportedError:
-            return False
+            return None
+        cprof = self._profiles(code) if self._profiles is not None else None
+        c_big: ta.Container[int] = getattr(cprof, 'big_ints', ()) if cprof is not None else ()
+        c_despec: ta.Container[int] = getattr(cprof, 'despecialized', ()) if cprof is not None else ()
         instrs = sorted(dec.instrs, key=lambda i: i.offset)
-        found_ret = False
+        out: Rep | None = None
         for idx, ins in enumerate(instrs):
             if ins.opinfo.name != 'RETURN_VALUE':
                 continue
-            found_ret = True
             if idx == 0:
-                return False
+                return None
             p = instrs[idx - 1]
             pn = p.opinfo.name
+            rep: Rep | None = None
             if pn == 'LOAD_SMALL_INT':
-                continue
-            if pn == 'LOAD_CONST':
+                rep = Rep.INT
+            elif pn == 'LOAD_CONST':
                 c = code.co_consts[p.oparg]
                 if type(c) is int and -_COMPACT_LIMIT < c < _COMPACT_LIMIT:
-                    continue
-                return False
-            if pn == 'BINARY_OP':
-                if _INT_ONLY_OPS.get(p.oparg) in ('and', 'or', 'xor', 'lshift', 'rshift', 'floordiv', 'mod'):
-                    continue
-                if _ARITH.get(p.oparg) in ('add', 'sub') and idx >= 2:
-                    pp = instrs[idx - 2]
-                    if pp.opinfo.name == 'LOAD_SMALL_INT':
-                        continue
-                    if pp.opinfo.name == 'LOAD_CONST' and type(code.co_consts[pp.oparg]) is int:
-                        continue
-                return False
-            return False
-        return found_ret
+                    rep = Rep.INT
+                elif type(c) is float:
+                    rep = Rep.FLOAT
+            elif pn == 'LOAD_ATTR' and not (p.oparg & 1) and cprof is not None and p.offset not in c_despec:
+                recv = cprof.read(Receivers, p.offset)
+                if recv is not None and recv.one is not None:
+                    pm = _rt.plan_member_attr(recv.one, sys.intern(code.co_names[p.oparg >> 1]))
+                    if pm is not None:
+                        mkind = pm[2]
+                        if mkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
+                            rep = Rep.INT
+                        elif mkind in ('f32', 'f64'):
+                            rep = Rep.FLOAT
+            elif pn == 'CALL' and cprof is not None and p.offset not in c_despec:
+                cal = cprof.read(Callees, p.offset)
+                if cal is not None and cal.kind == 'builtin' and cal.addr == _LEN_ML:
+                    rep = Rep.INT
+            elif pn == 'BINARY_OP':
+                if p.oparg == SUBSCR:
+                    if (
+                            cprof is not None and
+                            p.offset not in c_big and
+                            p.offset not in c_despec and
+                            not cprof.operand_big_int(p.offset)
+                    ):
+                        seen = cprof.operand_types(p.offset)
+                        if seen is not None and len(seen) == 2 and seen[0] is _array.array and seen[1] is int:
+                            elem = cprof.operand_array_elem(p.offset)
+                            if elem is int:
+                                rep = Rep.INT
+                            elif elem is float:
+                                rep = Rep.FLOAT
+                elif _INT_ONLY_OPS.get(p.oparg) in ('and', 'or', 'xor', 'lshift', 'rshift', 'floordiv', 'mod'):
+                    if cprof is None or (p.offset not in c_big and not cprof.operand_big_int(p.offset)):
+                        rep = Rep.INT
+                elif (aop := _ARITH.get(p.oparg)) is not None:
+                    if aop in ('add', 'sub') and idx >= 2:
+                        pp = instrs[idx - 2]
+                        if pp.opinfo.name == 'LOAD_SMALL_INT':
+                            rep = Rep.INT
+                        elif pp.opinfo.name == 'LOAD_CONST' and type(code.co_consts[pp.oparg]) is int:
+                            rep = Rep.INT
+                    if (
+                            rep is None and cprof is not None and
+                            p.offset not in c_big and
+                            p.offset not in c_despec and
+                            not cprof.operand_big_int(p.offset)
+                    ):
+                        seen = cprof.operand_types(p.offset)
+                        if seen is not None and len(seen) == 2 and set(seen) <= {int, float}:
+                            if float in seen or aop == 'div':
+                                rep = Rep.FLOAT
+                            elif aop in _INT_ARITH:
+                                rep = Rep.INT
+            if rep is None:
+                return None
+            if out is None:
+                out = rep
+            elif out is not rep:
+                return None
+        return out
 
     def _number_fed(self, store: DecodedInstr) -> Rep | None:
         """What kind of machine number the instruction laid out before a store leaves, going by the profile."""
@@ -1525,13 +1620,17 @@ class Lifter(Lifting):
         if pname == 'LOAD_ATTR' and not (prev.oparg & 1):
             recv = self._profile.read(Receivers, prev.offset)
             if recv is not None and recv.one is not None:
-                pm = _rt.plan_member_attr(recv.one, sys.intern(self._code.co_names[prev.oparg >> 1]))
+                attr_name = sys.intern(self._code.co_names[prev.oparg >> 1])
+                pm = _rt.plan_member_attr(recv.one, attr_name)
                 if pm is not None:
                     mkind = pm[2]
                     if mkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
                         return Rep.INT
                     if mkind in ('f32', 'f64'):
                         return Rep.FLOAT
+                prop = plan_property(recv.one, attr_name)
+                if prop is not None:
+                    return self._code_returns_rep(prop.getter.__code__)
             return None
 
         if pname == 'CALL':
@@ -1540,8 +1639,7 @@ class Lifter(Lifting):
                 return Rep.INT
             cal = self._profile.read(Callees, prev.offset)
             if cal is not None and cal.kind == 'function' and cal.code is not None:
-                if self._code_returns_int(cal.code):
-                    return Rep.INT
+                return self._code_returns_rep(cal.code)
             return None
 
         if pname != 'BINARY_OP':
@@ -1725,6 +1823,7 @@ class Lifter(Lifting):
                 # block is no longer the one way in, and what was known before the loop is not known where it is
                 # come back into. No local is taken to be on the way back what it was on the way in: each is a
                 # phi, or read from the frame.
+                self._loop_reentered.add(header)
                 for index in range(self._nlocalsplus):
                     found.setdefault(index, None)
 
@@ -4408,6 +4507,10 @@ class Lifter(Lifting):
             return
         self._emit(self._arena.alloc(GuardType, args=[v], cls=cls, version=version, state=state))
         st.types[v] = TypeFact(cls, version)
+        if v not in self._hint_types:
+            self._hint_types[v] = cls
+        elif self._hint_types[v] is not cls:
+            self._hint_types[v] = None
         self._graph.pins.append(cls)
 
     def _load_deref(self, instr: DecodedInstr) -> bool:
@@ -4693,6 +4796,7 @@ class Lifter(Lifting):
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
     ) -> bool:
         return self._inliner.splice(
             instr,
@@ -4707,6 +4811,7 @@ class Lifter(Lifting):
             guard_prop=guard_prop,
             guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            require_nonneg_int=require_nonneg_int,
         )
 
     def _splice_function(
@@ -4730,6 +4835,7 @@ class Lifter(Lifting):
             guard_prop: tuple[object, int, int, int, object] | None = None,
             guard_is: tuple[Value, object] | None = None,
             forbid_not_implemented: bool = False,
+            require_nonneg_int: bool = False,
             varargs_tuple: Value | None = None,
     ) -> bool:
         return self._inliner.splice_function(
@@ -4751,6 +4857,7 @@ class Lifter(Lifting):
             guard_prop=guard_prop,
             guard_is=guard_is,
             forbid_not_implemented=forbid_not_implemented,
+            require_nonneg_int=require_nonneg_int,
             varargs_tuple=varargs_tuple,
         )
 
@@ -6052,10 +6159,31 @@ class Lifter(Lifting):
             body_state.stack[-1] = Entry(self._emit(self._arena.alloc(
                 LoadStack, depth=len(st.stack) - 1,
             ), block=body_edge), owned=True)
-        body_state.stack.append(Entry(
-            self._emit(self._arena.alloc(LoadStack, depth=len(st.stack), non_null=True), block=body_edge),
-            owned=True,
-        ))
+        elem_cls: type | None = None
+        if not self._observed and len(st.stack) >= 2:
+            it_v = st.stack[-2].value
+            it_cls = it_v.type
+            if (
+                    it_cls is None and isinstance(it_v, Phi) and
+                    self._phi_home.get(it_v) == block.label and
+                    block.label in self._loop_members and
+                    block.label not in self._loop_reentered and
+                    it_v.incoming and
+                    (cand := it_v.incoming[0].type) is not None and
+                    cand in _ITER_ELEM_TYPES and
+                    all(inc.type is cand for inc in it_v.incoming)
+            ):
+                it_cls = cand
+                self._typed_loop_phis[it_v] = cand
+            if it_cls is not None:
+                elem_cls = _ITER_ELEM_TYPES.get(it_cls)
+        item_v = self._emit(
+            self._arena.alloc(LoadStack, depth=len(st.stack), non_null=True, type=elem_cls),
+            block=body_edge,
+        )
+        body_state.stack.append(Entry(item_v, owned=True))
+        if elem_cls is not None and (ever := _rt.type_version(elem_cls)):
+            body_state.types[item_v] = TypeFact(elem_cls, ever)
         if self._observed:
             self._forget(block=body_edge, state=body_state)
         body_edge.term = self._arena.alloc(Jump, target=self._edge(body_edge, body_label, body_state, two_way=False))
@@ -6228,6 +6356,9 @@ class Lifter(Lifting):
             if self._check_abort is not None:
                 self._check_abort()
             self._block(block)
+        for phi, want_cls in self._typed_loop_phis.items():
+            if not phi.incoming or not all(_phi_preserves_type(inc, phi, want_cls) for inc in phi.incoming):
+                raise HirUnsupportedError('join', f'loop stack phi {phi.name} changed type')
         return graph
 
     def dispose(self) -> None:
@@ -6245,6 +6376,8 @@ class Lifter(Lifting):
         self._entry_states.clear()
         self._blocks.clear()
         self._phi_home.clear()
+        self._typed_loop_phis.clear()
+        self._loop_reentered.clear()
         self._sites.clear()
 
     def dispose_graph(self) -> None:

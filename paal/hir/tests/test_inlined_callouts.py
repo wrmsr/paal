@@ -220,7 +220,11 @@ def test_in_body_callouts_are_actually_spliced(monkeypatch) -> None:
 
         drive(ns['run_kw'], [(w(3), 4)])
         g_kw = graph_of(ns['run_kw'])
-        assert ' in call_kw@' in g_kw and 'kw' in g_kw, g_kw
+        assert (
+            'GuardFunction Wrapper.call_kw' in g_kw and
+            'GuardFunction kw_target' in g_kw and
+            'CallKnown' not in g_kw
+        ), g_kw
 
         drive(ns['run_deep'], [(da(db(1)), 3)])
         g_deep = graph_of(ns['run_deep'])
@@ -443,7 +447,8 @@ def run_param_bool(x, n):
         drive(ns['run_prop'], [lambda: (cache(),)])
         assert ' in read_val@' in graph_of(ns['run_prop']) and 'CallGetter' in graph_of(ns['run_prop'])
         drive(ns['run_param_bool'], [(5, 1), (5, -1)])
-        assert ' in param_write_body@' in graph_of(ns['run_param_bool'])
+        g_pb = graph_of(ns['run_param_bool'])
+        assert 'GuardFunction param_write_body' in g_pb and 'CallKnown' not in g_pb, g_pb
 
 
 def test_pure_builtin_ops_in_bodies_and_hash_collision_soundness(monkeypatch) -> None:
@@ -576,7 +581,7 @@ def use_len(xs):
 
         drive(ns['use_len'], [([1, 2],)])
         g_len = graph_of(ns['use_len'])
-        assert ' in len_in_body@' in g_len and 'Length' in g_len, g_len
+        assert 'GuardFunction len_in_body' in g_len and 'Length' in g_len and 'CallKnown' not in g_len, g_len
 
 
 def test_recursion_error_in_spliced_callout() -> None:

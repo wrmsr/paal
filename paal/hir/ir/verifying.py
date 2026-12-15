@@ -4,6 +4,7 @@ down as a wrong value (docs/51).
 """
 import typing as ta
 
+from ...opinfo.intrinsics import StoreLocal as IntrinsicStoreLocal
 from .graphs import Block
 from .graphs import Branch
 from .graphs import ForIter
@@ -22,6 +23,8 @@ from .ops import MEMBER_LOAD_LEAVES
 from .ops import MEMBER_STORE_LEAVES
 from .ops import AllocInstance
 from .ops import ArrayBuf
+from .ops import ArrayCacheLoad
+from .ops import ArrayCacheSuspend
 from .ops import ArrayDoubleItem
 from .ops import ArrayIntItem
 from .ops import ArrayUnlock
@@ -245,7 +248,9 @@ def verify(graph: Graph) -> None:
                         VirtualRangeIter,
                 )):
                     if isinstance(a, VirtualRecord) and (
-                            (isinstance(op, VirtualRecord) and ai >= 1) or isinstance(op, VirtualTuple)
+                            (isinstance(op, VirtualRecord) and ai >= 1) or
+                            isinstance(op, VirtualTuple) or
+                            (isinstance(op, MaterializeLocal) and ai == 0)
                     ):
                         continue
 
@@ -272,9 +277,11 @@ def verify(graph: Graph) -> None:
                         raise VerifyError(f'{what} takes a {rep}, has {a.name}, a {a.rep}')
 
             if isinstance(op, MaterializeLocal) and (
-                    len(op.args) not in (1, 2) or op.args[0].rep not in _NUMBER_REPS or
+                    len(op.args) not in (1, 2) or (
+                        op.args[0].rep not in _NUMBER_REPS and not isinstance(op.args[0], VirtualRecord)
+                    ) or
                     (len(op.args) == 2 and op.args[1].rep is not Rep.BOOL)):
-                raise VerifyError(f'{what} takes a machine number, and a flag at most')
+                raise VerifyError(f'{what} takes a machine number or VirtualRecord, and a flag at most')
 
             if (isinstance(op, _NEEDS_STATE) or op.LEAVES) and op.state is None:
                 raise VerifyError(f'{what} can leave and has no frame state')
@@ -396,6 +403,24 @@ def verify(graph: Graph) -> None:
                 if op.slot < 0 or op.args or op.rep is not None:
                     raise VerifyError(f'{what} has invalid ArrayUnlock (slot={op.slot}, args={op.args}, rep={op.rep})')
 
+            if isinstance(op, ArrayCacheLoad):
+                if (
+                        op.rep is not None or
+                        len(op.owner_classes) != len(op.args) or
+                        any(a.rep is not Rep.REF for a in op.args) or
+                        not op.specs or
+                        any(
+                            s < 0 or a_idx < 0 or a_idx >= len(op.args) or
+                            (off >= 0 and op.owner_classes[a_idx] is None)
+                            for s, a_idx, off, _ in op.specs
+                        )
+                ):
+                    raise VerifyError(f'{what} has invalid ArrayCacheLoad')
+
+            if isinstance(op, ArrayCacheSuspend):
+                if op.lo < 0 or op.count <= 0 or op.args or op.rep is not None:
+                    raise VerifyError(f'{what} has invalid ArrayCacheSuspend (lo={op.lo}, count={op.count})')
+
             if isinstance(op, (ArrayDoubleItem, ArrayIntItem)):
                 want_a = (Rep.REF, Rep.INT) if len(op.args) == 2 else (Rep.REF, Rep.INT, Rep.INT, Rep.INT)
                 if len(op.args) not in (2, 4) or any(a.rep is not r for a, r in zip(op.args, want_a)):
@@ -431,7 +456,13 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} has no frame state')
 
             if isinstance(op, Generic):
-                _check_exact(op.state, what, pending=op.instr.opinfo.name == 'JUMP_BACKWARD')
+                pending_ok = op.instr.opinfo.name == 'JUMP_BACKWARD' or (
+                    op.instr.opinfo.control == 'next' and
+                    op.state is not None and
+                    op.state.callee is None and
+                    not any(isinstance(s, IntrinsicStoreLocal) for s in op.instr.opinfo.recipe)
+                )
+                _check_exact(op.state, what, pending=pending_ok)
 
         term = b.term
         end = len(b.ops) + 1

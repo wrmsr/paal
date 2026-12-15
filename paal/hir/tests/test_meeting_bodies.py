@@ -127,11 +127,8 @@ def test_a_body_with_a_loop_is_spliced_and_a_parameter_stored_to_is_the_interpre
         assert md['kind'] == 'hir', md
         g_loop = graph_of(use_loop)
         assert 'GuardFunction' in g_loop and 'BackEdge' in g_loop and ' in loop@' in g_loop, g_loop
-        # `clamp` assigns to its parameter on two of its three ways - a body's arguments are the caller's values,
-        # not locals of its own. The way that does not is spliced; the others go on in the interpreter, in
-        # `clamp`, from the store (docs/79).
-        # (on code of its own: the cases above have run `use_clamp` down those other ways, each time counted against
-        # its call site - a storm in the making, which makes the call a call)
+        # `clamp` assigns to its parameter on two of its three ways; all three ways are spliced inline via local phi
+        # and, because `clamp` is a pure leaf, its `Resumed` frame is dropped (any deopt aborts to the caller call).
         fresh = types.FunctionType(use_clamp.__code__.replace(), use_clamp.__globals__, use_clamp.__name__)
         for x in (5, 15, 50) * 8:
             _S.clamp(x)  # (the body's own profile, before its caller is compiled)
@@ -139,4 +136,9 @@ def test_a_body_with_a_loop_is_spliced_and_a_parameter_stored_to_is_the_interpre
         md = drive(fresh, [(_S, 5), (_S, 15), (_S, 50)])
         assert md['kind'] == 'hir', md
         graph = graph_of(fresh)
-        assert 'CallKnown' not in graph and ' in clamp@' in graph and 'Resumed' in graph, graph
+        assert (
+            'CallKnown' not in graph and
+            'GuardFunction Span.clamp' in graph and
+            'spliced' in graph and
+            'Resumed' not in graph
+        ), graph

@@ -55,6 +55,8 @@ from ..ir.ops import UNBOXED_RET_INT
 from ..ir.ops import UNBOXED_RET_OBJ
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
+from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayPopInt
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BoxBool
@@ -392,7 +394,7 @@ def _op_never_leaves(op: Op) -> bool:
     """True for ops whose frameless lowering never leaves or consults `op.state`."""
 
     return (
-        isinstance(op, ArrayUnlock) or
+        isinstance(op, (ArrayUnlock, ArrayCacheLoad, ArrayCacheSuspend)) or
         (isinstance(op, StoreField) and op.fresh) or
         (isinstance(op, (LoadMember, StoreMember)) and op.state is None) or
         (isinstance(op, (IntBinary, IntAbs)) and not op.checked)

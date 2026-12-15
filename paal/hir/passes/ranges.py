@@ -488,12 +488,27 @@ class AnalyzeIntRanges(Pass):
 
         def_range: dict[Value, tuple[int, int]] = {}
         phi_block: dict[Phi, Block] = {phi: b for b in order for phi in b.phis}
+        # Symbolic strict/non-strict inequalities from `RangeIdx` against its `VirtualRangeIter` bounds.
+        sym_lt: dict[Value, set[Value]] = {}
+        sym_ge: dict[Value, set[Value]] = {}
+        sym_gt: dict[Value, set[Value]] = {}
+        sym_le: dict[Value, set[Value]] = {}
+        dead_edges: set[tuple[Block, Block]] = set()
         repl: dict[Value, Value] = {}
         changed = False
 
         work: list[tuple[Block, dict[Value, tuple[int, int]]]] = [(graph.entry, {})]
         while work:
             block, env = work.pop()
+
+            if block is not graph.entry and block.preds and all((p, block) in dead_edges for p in block.preds):
+                for succ in block.successors():
+                    dead_edges.add((block, succ))
+                ch_list = children[block]
+                if ch_list:
+                    for child in reversed(ch_list):
+                        work.append((child, env))
+                continue
 
             # Narrow single-predecessor branch edges from `idom[block] -> block`.
             local_env: dict[Value, tuple[int, int]] | None = None
@@ -519,15 +534,43 @@ class AnalyzeIntRanges(Pass):
 
             cur = env if local_env is None else local_env
 
+            is_dag_merge = bool(block.phis) and not any(dominates(idom, block, p) for p in block.preds)
             for phi in block.phis:
                 if phi.rep is Rep.INT:
-                    pr = _phi_range(block, phi, idom, def_range, cur)
+                    live_in: list[Value] | None = None
+                    if is_dag_merge and len(phi.incoming) == len(block.preds):
+                        live_in = [v for p, v in zip(block.preds, phi.incoming) if (p, block) not in dead_edges]
+                    if live_in and len(live_in) < len(phi.incoming):
+                        lo = _S59_MAX
+                        hi = _S59_MIN
+                        for lv in live_in:
+                            r_lv = _get_r(lv, cur, def_range)
+                            if r_lv[0] < lo:
+                                lo = r_lv[0]
+                            if r_lv[1] > hi:
+                                hi = r_lv[1]
+                        pr = (lo, hi) if lo <= hi else _TOP
+                    else:
+                        pr = _phi_range(block, phi, idom, def_range, cur)
                     def_range[phi] = pr
                     if pr != _TOP:
                         if local_env is None:
                             local_env = dict(env)
                             cur = local_env
                         cur[phi] = pr
+                    if live_in:
+                        for sym_map in (sym_lt, sym_ge, sym_gt, sym_le):
+                            first_s = sym_map.get(live_in[0])
+                            if first_s:
+                                inter = set(first_s)
+                                for lv in live_in[1:]:
+                                    other_s = sym_map.get(lv)
+                                    if not other_s:
+                                        inter.clear()
+                                        break
+                                    inter &= other_s
+                                if inter:
+                                    sym_map[phi] = inter
 
             new_ops: list[Op] = []
             for op in block.ops:
@@ -590,6 +633,12 @@ class AnalyzeIntRanges(Pass):
                                 rr = _clamp(s_lo, e_hi - 1)
                             elif st_hi <= -1 and e_lo + 1 <= s_hi:
                                 rr = _clamp(e_lo + 1, s_hi)
+                            if st_lo >= 1:
+                                sym_ge.setdefault(op, set()).add(vri.args[0])
+                                sym_lt.setdefault(op, set()).add(vri.args[1])
+                            elif st_hi <= -1:
+                                sym_le.setdefault(op, set()).add(vri.args[0])
+                                sym_gt.setdefault(op, set()).add(vri.args[1])
                     new_r = rr
 
                 elif isinstance(op, IntAbs):
@@ -619,6 +668,22 @@ class AnalyzeIntRanges(Pass):
                 elif isinstance(op, IntCompare):
                     va, vb = op.args[0], op.args[1]
                     const_b = _eval_compare(op.cond, va, _get_r(va, cur, def_range), vb, _get_r(vb, cur, def_range))
+                    if const_b is None:
+                        cnd = op.cond
+                        if vb in sym_lt.get(va, ()) or va in sym_gt.get(vb, ()):
+                            const_b = cnd in ('lt', 'le', 'ne')
+                        elif va in sym_lt.get(vb, ()) or vb in sym_gt.get(va, ()):
+                            const_b = cnd in ('gt', 'ge', 'ne')
+                        elif vb in sym_ge.get(va, ()) or va in sym_le.get(vb, ()):
+                            if cnd == 'ge':
+                                const_b = True
+                            elif cnd == 'lt':
+                                const_b = False
+                        elif va in sym_ge.get(vb, ()) or vb in sym_le.get(va, ()):
+                            if cnd == 'le':
+                                const_b = True
+                            elif cnd == 'gt':
+                                const_b = False
                     if const_b is not None:
                         cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=const_b)))
                         new_ops.append(cb)
@@ -663,6 +728,17 @@ class AnalyzeIntRanges(Pass):
                 new_ops.append(op)
 
             block.ops = new_ops
+
+            bterm = block.term
+            if isinstance(bterm, Branch) and bterm.then is not bterm.orelse:
+                cv: Value = repl.get(bterm.cond, bterm.cond)
+                neg = False
+                while isinstance(cv, BoolNot):
+                    cv = repl.get(cv.args[0], cv.args[0])
+                    neg = not neg
+                if isinstance(cv, ConstBool):
+                    eff_true = (not cv.value) if neg else cv.value
+                    dead_edges.add((block, bterm.orelse if eff_true else bterm.then))
 
             ch_list = children[block]
             if ch_list:

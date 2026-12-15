@@ -420,6 +420,11 @@ def test_unprofiled_callee_does_not_self_starve_waiting() -> None:
         assert md_pure is not None and md_pure.get('kind') == 'hir', md_pure
         assert md_pure.get('held_back', 0) == 0, md_pure
         assert get_compiled_metadata(_StarvePureGetter.get_v) is None
-        assert ' in get_v@' in graph_of(pure_caller), graph_of(pure_caller)
+        g_pure = graph_of(pure_caller)
+        assert (
+            'GuardFunction _StarvePureGetter.get_v' in g_pure and
+            'LoadField' in g_pure and
+            'CallKnown' not in g_pure
+        ), g_pure
         assert pure_caller([g0], True) == 42
     gc.collect()

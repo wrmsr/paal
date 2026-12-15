@@ -46,6 +46,8 @@ from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayAppendInt
 from ..ir.ops import ArrayBuf
+from ..ir.ops import ArrayCacheLoad
+from ..ir.ops import ArrayCacheSuspend
 from ..ir.ops import ArrayDoubleItem
 from ..ir.ops import ArrayIntItem
 from ..ir.ops import ArrayLen
@@ -2087,7 +2089,7 @@ def _emit_array_uncontended(
     st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
     b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, chk_uniq)
     b.block(chk_hd)
-    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), ok_lbl, chk_uniq)
     b.block(chk_uniq)
     tid = b.load(b.add(arr, _OBJ.ob_tid_offset), ty=Ty.L, atomic='relaxed')
@@ -2100,9 +2102,23 @@ def _emit_array_uncontended(
     b.jnz(b.cmp('ceql', sh, 0, ty=Ty.W), ok_lbl, fail_lbl)
 
 
-def _emit_array_slow_guard(e: Emitter, state: FrameState) -> None:
-    """If any loop-scoped array lock is currently held, leave/resume cleanly instead of calling blocking C helpers."""
+def _emit_array_slow_guard(
+        e: Emitter,
+        state: FrameState,
+        arr: MirValue | None = None,
+        *,
+        check_type: bool = False,
+) -> None:
+    """
+    Validate `ob_type == array.array` when `check_type` is set (leaving cleanly on mismatch), and if any
+    loop-scoped array lock is currently held, leave/resume cleanly instead of calling blocking C helpers.
+    """
 
+    if check_type and arr is not None:
+        tp = e.b.load(e.b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(e.b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
+    if e.array_cache_count > 0:
+        e.emit_clear_array_cache(0, e.array_cache_count)
     if e.array_lock_count <= 0:
         return
     b = e.b
@@ -2153,6 +2169,37 @@ def _emit_array_acquire_inline(
         _emit_array_uncontended(e, arr, body_lbl, slow_lbl)
         b.block(body_lbl)
         return None
+
+    if e.can_resolve_helper('ll_acquire_array_inline'):
+        chk_hd, try_lock, unlocked_ok, body_lbl = e.cont(), e.cont(cold=True), e.cont(), e.cont()
+        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
+        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, try_lock)
+        b.block(chk_hd)
+        hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), unlocked_ok, try_lock)
+        b.block(try_lock, cold=True)
+        slots_ptr = e.array_lock_slot(0) if e.array_lock_count > 0 else MirConst(0)
+        cbuf_ptr: MirValue = e.array_cache_buf if e.array_cache_count > 0 else MirConst(0)
+        rc = check.not_none(b.call(
+            e.helper('ll_acquire_array_inline'),
+            [
+                (Ty.L, arr),
+                (Ty.L, e.tid),
+                (Ty.L, slots_ptr),
+                (Ty.L, MirConst(e.array_lock_count)),
+                (Ty.L, cbuf_ptr),
+                (Ty.L, MirConst(e.array_cache_count)),
+            ],
+            ty=Ty.W,
+        ))
+        b.jnz(b.cmp('csgew', rc, 0, ty=Ty.W), body_lbl, slow_lbl)
+        b.block(unlocked_ok)
+        z0 = b.copy(0, ty=Ty.W)
+        b.jmp(body_lbl)
+        b.block(body_lbl)
+        did_lock = b.tmp()
+        b.emit(MirPhi(did_lock, Ty.W, ((unlocked_ok, z0), (try_lock, rc))))
+        return did_lock
 
     try_lock, unlocked_ok, locked_ok, body_lbl = e.cont(), e.cont(), e.cont(), e.cont()
     _emit_array_uncontended(e, arr, unlocked_ok, try_lock)
@@ -2219,6 +2266,31 @@ def _emit_array_buf_guard(
         _emit_array_uncontended(e, arr, ok_lbl, fail_lbl)
         return False
 
+    if e.can_resolve_helper('ll_lock_array_slot'):
+        chk_hd, try_lock = e.cont(), e.cont(cold=True)
+        st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
+        b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, try_lock)
+        b.block(chk_hd)
+        hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
+        b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), ok_lbl, try_lock)
+        b.block(try_lock, cold=True)
+        cbuf_ptr: MirValue = e.array_cache_buf if e.array_cache_count > 0 else MirConst(0)
+        got = check.not_none(b.call(
+            e.helper('ll_lock_array_slot'),
+            [
+                (Ty.L, arr),
+                (Ty.L, e.tid),
+                (Ty.L, e.array_lock_slot(0)),
+                (Ty.L, MirConst(e.array_lock_count)),
+                (Ty.L, MirConst(lock_slot)),
+                (Ty.L, cbuf_ptr),
+                (Ty.L, MirConst(e.array_cache_count)),
+            ],
+            ty=Ty.W,
+        ))
+        b.jnz(got, ok_lbl, fail_lbl)
+        return True
+
     try_lock, got_lock = e.cont(), e.cont()
     _emit_array_uncontended(e, arr, ok_lbl, try_lock)
     b.block(try_lock)
@@ -2240,6 +2312,41 @@ def _array_unlock(e: Emitter, op: ArrayUnlock) -> MirValue | None:
     return None
 
 
+@lowers(ArrayCacheLoad)
+def _array_cache_load(e: Emitter, op: ArrayCacheLoad) -> MirValue | None:
+    if not _ARR.valid or e.array_cache_count <= 0 or not e.can_resolve_helper('ll_array_cache_load_batch'):
+        return None
+    b = e.b
+    scratch = e.scratch
+    objs = [e.obj(a) for a in op.args]
+    cls_vals: list[MirValue] = [b.copy(id(oc)) if oc is not None else MirConst(0) for oc in op.owner_classes]
+    for i, (slot, arg_idx, field_off, tc_ord) in enumerate(op.specs):
+        packed = (slot & 0xFF) | ((tc_ord & 0xFF) << 8) | (field_off << 16)
+        base = i * 24
+        b.store(objs[arg_idx], scratch if base == 0 else b.add(scratch, base), ty=Ty.L)
+        b.store(cls_vals[arg_idx], b.add(scratch, base + 8), ty=Ty.L)
+        b.store(MirConst(packed), b.add(scratch, base + 16), ty=Ty.L)
+    b.call(
+        e.helper('ll_array_cache_load_batch'),
+        [
+            (Ty.L, e.array_cache_buf),
+            (Ty.L, MirConst(e.array_cache_count)),
+            (Ty.L, scratch),
+            (Ty.L, MirConst(len(op.specs))),
+            (Ty.L, e.tstate),
+            (Ty.L, e.tid),
+        ],
+        ty=None,
+    )
+    return None
+
+
+@lowers(ArrayCacheSuspend)
+def _array_cache_suspend(e: Emitter, op: ArrayCacheSuspend) -> MirValue | None:
+    e.emit_clear_array_cache(op.lo, op.count)
+    return None
+
+
 @lowers(ArrayBuf)
 def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
     b = e.b
@@ -2247,26 +2354,42 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
         return b.copy(0)
 
     arr = e.obj(op.args[0])
+    fail_unlocked: str | None = None
+    if op.check_type:
+        type_ok = e.cont()
+        fail_unlocked = e.cont(cold=True)
+        tp = b.load(b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        b.jnz(b.cmp('ceql', tp, id(array.array), ty=Ty.W), type_ok, fail_unlocked)
+        b.block(type_ok)
+
     if op.typecode == 'i' and op.fmt in ('i', 'I', 'q', 'B') and (op.fmt != 'q' or _ARR.sizeof_c_long_long == 8):
-        # Single-format specialized `ArrayBuf`: verify exact typecode once in preheader, return untagged `ob_item`.
-        chk_tc, ok_lbl, tag_ok, fail_lbl, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
-        use_lock = _emit_array_buf_guard(e, arr, op.lock_slot, chk_tc, fail_lbl)
-        b.block(chk_tc)
-        _emit_array_tc_match(e, arr, op.fmt, ok_lbl, fail_lbl)
+        # Single-format specialized `ArrayBuf`: verify immutable typecode before locking, then load `ob_item`.
+        if fail_unlocked is None:
+            fail_unlocked = e.cont(cold=True)
+        lock_lbl, ok_lbl, fail_locked, done = e.cont(), e.cont(), e.cont(cold=True), e.cont()
+        _emit_array_tc_match(e, arr, op.fmt, lock_lbl, fail_unlocked)
+        b.block(lock_lbl)
+        use_lock = _emit_array_buf_guard(e, arr, op.lock_slot, ok_lbl, fail_unlocked)
         b.block(ok_lbl)
         buf = b.load(b.add(arr, _ARR.ob_item_offset), ty=Ty.L)
-        b.jnz_nonnull(buf, tag_ok, fail_lbl)
-        b.block(tag_ok)
-        b.jmp(done)
-        b.block(fail_lbl, cold=True)
+        b.jnz_nonnull(buf, done, fail_locked if use_lock else fail_unlocked)
         if use_lock:
-            e.emit_unlock_array_slot(op.lock_slot)
+            b.block(fail_locked, cold=True)
+            if e.can_resolve_helper('ll_unlock_array_slots'):
+                b.call(
+                    e.helper('ll_unlock_array_slots'),
+                    [(Ty.L, e.array_lock_slot(op.lock_slot)), (Ty.L, MirConst(1))],
+                    ty=None,
+                )
+            else:
+                e.emit_unlock_array_slot(op.lock_slot)
+            b.jmp(fail_unlocked)
+        b.block(fail_unlocked, cold=True)
         zero = b.copy(0)
-        fail_end = check.not_none(b.cur_block).label
         b.jmp(done)
         b.block(done)
         out = b.tmp()
-        b.emit(MirPhi(out, Ty.L, ((tag_ok, buf), (fail_end, zero))))
+        b.emit(MirPhi(out, Ty.L, ((ok_lbl, buf), (fail_unlocked, zero))))
         return out
 
     if op.typecode == 'i' and _ARR.sizeof_c_long_long == 8:
@@ -2326,13 +2449,17 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
         zero = b.copy(0)
         fail_end = check.not_none(b.cur_block).label
         b.jmp(done)
+        phi_in_i: list[tuple[str, MirValue]] = [
+            (tag_i, buf_i), (tag_q, buf_q), (tag_u32, buf_u32), (tag_u8, buf_u8), (fail_end, zero),
+        ]
+        if fail_unlocked is not None:
+            b.block(fail_unlocked, cold=True)
+            zero_u = b.copy(0)
+            b.jmp(done)
+            phi_in_i.append((fail_unlocked, zero_u))
         b.block(done)
         out = b.tmp()
-        b.emit(MirPhi(
-            out,
-            Ty.L,
-            ((tag_i, buf_i), (tag_q, buf_q), (tag_u32, buf_u32), (tag_u8, buf_u8), (fail_end, zero)),
-        ))
+        b.emit(MirPhi(out, Ty.L, tuple(phi_in_i)))
         return out
 
     chk_tc, ok_lbl, tag_ok, fail_lbl, done = e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont()
@@ -2352,9 +2479,15 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
     zero = b.copy(0)
     fail_end = check.not_none(b.cur_block).label
     b.jmp(done)
+    phi_in_d: list[tuple[str, MirValue]] = [(tag_ok, buf), (fail_end, zero)]
+    if fail_unlocked is not None:
+        b.block(fail_unlocked, cold=True)
+        zero_u = b.copy(0)
+        b.jmp(done)
+        phi_in_d.append((fail_unlocked, zero_u))
     b.block(done)
     out = b.tmp()
-    b.emit(MirPhi(out, Ty.L, ((tag_ok, buf), (fail_end, zero))))
+    b.emit(MirPhi(out, Ty.L, tuple(phi_in_d)))
     return out
 
 
@@ -2387,6 +2520,35 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
     idx = e.val(op.args[1])
     state = check.not_none(op.state)
 
+    if (
+            _ARR.valid and op.cache_slot >= 0 and op.cache_slot < e.array_cache_count and
+            e.can_resolve_helper('ll_array_cache_slow_get_double')
+    ):
+        slot_p = e.array_cache_slot(op.cache_slot)
+        cbuf = b.load(slot_p, ty=Ty.L)
+        ceff_len = b.load(b.add(slot_p, 8), ty=Ty.L)
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        fval = b.load(b.add(cbuf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
+        cls_v: MirValue = b.copy(id(op.owner_cls)) if op.owner_cls is not None else MirConst(0)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_cache_slow_get_double'),
+            [(Ty.L, arr), (Ty.L, MirConst(op.field_off)), (Ty.L, cls_v), (Ty.L, idx), (Ty.L, e.scratch), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.D)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.D, ((fast, fval), (slow_blk, sval))))
+        return out
+
     if _ARR.valid and len(op.args) == 4:
         buf = e.val(op.args[2])
         eff_len = e.val(op.args[3])
@@ -2396,7 +2558,7 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         fval = b.load(b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_array_slow_guard(e, state)
+        _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2410,6 +2572,10 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
         out = b.tmp()
         b.emit(MirPhi(out, Ty.D, ((fast, fval), (slow_blk, sval))))
         return out
+
+    if op.check_type:
+        tp = b.load(b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
     if _ARR.valid:
         chk_b, fast, ok_done, fail_unlock, slow, done = (
@@ -2462,6 +2628,31 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
     val = e.val(op.args[2])
     state = check.not_none(op.state)
 
+    if (
+            _ARR.valid and op.cache_slot >= 0 and op.cache_slot < e.array_cache_count and
+            e.can_resolve_helper('ll_array_cache_slow_set_double')
+    ):
+        slot_p = e.array_cache_slot(op.cache_slot)
+        cbuf = b.load(slot_p, ty=Ty.L)
+        ceff_len = b.load(b.add(slot_p, 8), ty=Ty.L)
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        b.store(val, b.add(cbuf, b.shl(idx, 3)), ty=Ty.D)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
+        cls_v: MirValue = b.copy(id(op.owner_cls)) if op.owner_cls is not None else MirConst(0)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_cache_slow_set_double'),
+            [(Ty.L, arr), (Ty.L, MirConst(op.field_off)), (Ty.L, cls_v), (Ty.L, idx), (Ty.D, val), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
     if _ARR.valid and len(op.args) == 5:
         buf = e.val(op.args[3])
         eff_len = e.val(op.args[4])
@@ -2471,7 +2662,7 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.D)
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_array_slow_guard(e, state)
+        _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_double'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.D, val)],
@@ -2481,6 +2672,10 @@ def _store_array_double(e: Emitter, op: StoreArrayDouble) -> MirValue | None:
         b.jmp(done)
         b.block(done)
         return None
+
+    if op.check_type:
+        tp = b.load(b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
     if _ARR.valid:
         chk_b, fast, fail_unlock, slow, done = e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont()
@@ -2525,6 +2720,50 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
     state = check.not_none(op.state)
     fmt = op.fmt if op.fmt in ('i', 'I', 'q', 'B') and (op.fmt != 'q' or _ARR.sizeof_c_long_long == 8) else ''
 
+    if (
+            _ARR.valid and _ARR.sizeof_c_int == 4 and op.cache_slot >= 0 and
+            op.cache_slot < e.array_cache_count and fmt and
+            e.can_resolve_helper('ll_array_cache_slow_get_int')
+    ):
+        slot_p = e.array_cache_slot(op.cache_slot)
+        cbuf = b.load(slot_p, ty=Ty.L)
+        ceff_len = b.load(b.add(slot_p, 8), ty=Ty.L)
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+        b.block(fast)
+        if fmt == 'I':
+            ival = b.load(b.add(cbuf, b.shl(idx, 2)), ty=Ty.L, op='loaduw')
+            b.jmp(done)
+        elif fmt == 'i':
+            ival = b.load(b.add(cbuf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
+            b.jmp(done)
+        elif fmt == 'B':
+            ival = b.load(b.add(cbuf, idx), ty=Ty.L, op='loadub')
+            b.jmp(done)
+        else:  # 'q'
+            ival = b.load(b.add(cbuf, b.shl(idx, 3)), ty=Ty.L)
+            b.jnz(
+                b.cmp('ceql', b.sar(b.shl(ival, 4, ty=Ty.L), 4, ty=Ty.L), ival, ty=Ty.W),
+                done,
+                slow,
+            )
+        b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
+        cls_v: MirValue = b.copy(id(op.owner_cls)) if op.owner_cls is not None else MirConst(0)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_cache_slow_get_int'),
+            [(Ty.L, arr), (Ty.L, MirConst(op.field_off)), (Ty.L, cls_v), (Ty.L, idx), (Ty.L, e.scratch), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        sval = b.load(e.scratch, ty=Ty.L)
+        slow_blk = check.not_none(b.cur_block).label
+        b.jmp(done)
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((fast, ival), (slow_blk, sval))))
+        return out
+
     if _ARR.valid and _ARR.sizeof_c_int == 4 and len(op.args) == 4:
         buf = e.val(op.args[2])
         eff_len = e.val(op.args[3])
@@ -2549,7 +2788,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
                     slow,
                 )
             b.block(slow, cold=True)
-            _emit_array_slow_guard(e, state)
+            _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2601,7 +2840,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
-            _emit_array_slow_guard(e, state)
+            _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
             ok = check.not_none(b.call(
                 e.helper('paal_array_get_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2626,7 +2865,7 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         ival = b.load(b.add(buf, b.shl(idx, 2)), ty=Ty.L, op='loadsw')
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_array_slow_guard(e, state)
+        _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
         ok = check.not_none(b.call(
             e.helper('paal_array_get_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, e.scratch)],
@@ -2640,6 +2879,10 @@ def _array_int_item(e: Emitter, op: ArrayIntItem) -> MirValue | None:
         out = b.tmp()
         b.emit(MirPhi(out, Ty.L, ((fast, ival), (slow_blk, sval))))
         return out
+
+    if op.check_type:
+        tp = b.load(b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
     if _ARR.valid and _ARR.sizeof_c_int == 4:
         if fmt:
@@ -2823,6 +3066,63 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
     fits_u32 = bool(op.val_fits & 2)
     fits_i32 = bool(op.val_fits & 4)
 
+    if (
+            _ARR.valid and _ARR.sizeof_c_int == 4 and op.cache_slot >= 0 and
+            op.cache_slot < e.array_cache_count and fmt and
+            e.can_resolve_helper('ll_array_cache_slow_set_int')
+    ):
+        slot_p = e.array_cache_slot(op.cache_slot)
+        cbuf = b.load(slot_p, ty=Ty.L)
+        ceff_len = b.load(b.add(slot_p, 8), ty=Ty.L)
+        fast, slow, done = e.cont(), e.cont(cold=True), e.cont()
+        if fmt == 'I':
+            if fits_u32:
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+            else:
+                chk_r = e.cont()
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), chk_r, slow)
+                b.block(chk_r)
+                b.jnz(b.cmp('cultl', val, 0x100000000, ty=Ty.W), fast, slow)
+            b.block(fast)
+            b.store(val, b.add(cbuf, b.shl(idx, 2)), ty=Ty.W)
+        elif fmt == 'i':
+            if fits_i32:
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+            else:
+                chk_r = e.cont()
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), chk_r, slow)
+                b.block(chk_r)
+                b.jnz(b.cmp('cultl', b.add(val, 0x80000000), 0x100000000, ty=Ty.W), fast, slow)
+            b.block(fast)
+            b.store(val, b.add(cbuf, b.shl(idx, 2)), ty=Ty.W)
+        elif fmt == 'B':
+            if fits_u8:
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+            else:
+                chk_r = e.cont()
+                b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), chk_r, slow)
+                b.block(chk_r)
+                b.jnz(b.cmp('cultl', val, 256, ty=Ty.W), fast, slow)
+            b.block(fast)
+            b.store(val, b.add(cbuf, idx), ty=Ty.W, op='storeb')
+        else:  # 'q'
+            b.jnz(b.cmp('cultl', idx, ceff_len, ty=Ty.W), fast, slow)
+            b.block(fast)
+            b.store(val, b.add(cbuf, b.shl(idx, 3)), ty=Ty.L)
+        b.jmp(done)
+        b.block(slow, cold=True)
+        _emit_array_slow_guard(e, state)
+        cls_v: MirValue = b.copy(id(op.owner_cls)) if op.owner_cls is not None else MirConst(0)
+        ok = check.not_none(b.call(
+            e.helper('ll_array_cache_slow_set_int'),
+            [(Ty.L, arr), (Ty.L, MirConst(op.field_off)), (Ty.L, cls_v), (Ty.L, idx), (Ty.L, val), (Ty.L, e.tid)],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done)
+        b.block(done)
+        return None
+
     if _ARR.valid and _ARR.sizeof_c_int == 4 and len(op.args) == 5:
         buf = e.val(op.args[3])
         eff_len = e.val(op.args[4])
@@ -2864,7 +3164,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
                 b.store(val, b.add(buf, b.shl(idx, 3)), ty=Ty.L)
             b.jmp(done)
             b.block(slow, cold=True)
-            _emit_array_slow_guard(e, state)
+            _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2921,7 +3221,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
             b.jmp(done)
 
             b.block(slow, cold=True)
-            _emit_array_slow_guard(e, state)
+            _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
             ok = check.not_none(b.call(
                 e.helper('paal_array_set_int'),
                 [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2940,7 +3240,7 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         b.store(val, b.add(buf, b.shl(idx, 2)), ty=Ty.W)
         b.jmp(done)
         b.block(slow, cold=True)
-        _emit_array_slow_guard(e, state)
+        _emit_array_slow_guard(e, state, arr, check_type=op.check_type)
         ok = check.not_none(b.call(
             e.helper('paal_array_set_int'),
             [(Ty.L, arr), (Ty.L, idx), (Ty.L, val)],
@@ -2950,6 +3250,10 @@ def _store_array_int(e: Emitter, op: StoreArrayInt) -> MirValue | None:
         b.jmp(done)
         b.block(done)
         return None
+
+    if op.check_type:
+        tp = b.load(b.add(arr, _OBJ.ob_type_offset), ty=Ty.L)
+        e.must(b.cmp('ceql', tp, id(array.array), ty=Ty.W), state)
 
     if _ARR.valid and _ARR.sizeof_c_int == 4:
         if fmt:
@@ -4074,7 +4378,7 @@ def _unpack_list(e: Emitter, op: UnpackList) -> MirValue | None:
     st = b.load(MirConst(_LL['st_head_addr']), ty=Ty.L, op='ldarl')
     b.jnz(b.cmp('cnel', st, 0, ty=Ty.W), chk_hd, slow)
     b.block(chk_hd)
-    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L)
+    hd = b.load(MirConst(_LL['interp_threads_head_addr']), ty=Ty.L, atomic='relaxed')
     b.jnz(b.cmp('ceql', hd, st, ty=Ty.W), fast, slow)
     b.block(fast)
     sz = b.load(b.add(lst, _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')

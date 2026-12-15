@@ -1877,3 +1877,326 @@ def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> 
         assert not v2['errors'], v2
         assert not v2['from_cache']['copy_null_sym'], v2
         assert v2['sink_s'] == ['Sym', 2, 5] and v2['sink_n'] is None, v2
+
+
+def test_soa_views_and_len_dunder_cached_cross_process() -> None:
+    """
+    `dc.Soa[T]` (`@dc.class_extra_options(soa=True)`) views, hoisted `ArrayBuf` loops, spliced `__len__`,
+    and nested inline `Sym` fields survive cross-process Vault save/reload with zero deopts, and invalidate
+    cleanly when the underlying dataclass field layout changes.
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        from paal.utils import dataclasses as dc
+
+        @dc.dataclass(frozen=True, slots=True)
+        @dc.class_struct_options(no_gc=True, unboxed=True)
+        class Sym:
+            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+
+        SYM0 = Sym()
+
+        @dc.dataclass(slots=True)
+        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+        @dc.class_extra_options(soa=True)
+        class Row:
+            op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            arg0: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
+            sym: Sym = dc.field(default=SYM0) | dc.field_extra_options(inline=True)
+
+        def make_rows(n):
+            s = dc.Soa(Row)
+            for k in range(n):
+                s.append(Row(k & 31, k + 1, Sym(k & 3, k * 2)))
+            return s
+
+        def sum_rows(rows):
+            tot = 0
+            for idx in range(len(rows)):
+                r = rows[idx]
+                s = r.sym
+                tot += r.op + r.arg0 + s.type + s.id
+            return tot
+
+        def bump_rows(rows):
+            for idx in range(len(rows)):
+                r = rows[idx]
+                r.op = r.op + 1
+            return len(rows)
+    """)
+
+    mod_src_v2_width = mod_src_v1.replace(
+        "op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
+        "op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+    )
+
+    mod_src_v3_layout = mod_src_v1.replace(
+        'class Row:\n    op:',
+        (
+            'class Row:\n'
+            "    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')\n"
+            '    op:'
+        ),
+    ).replace(
+        'Row(k & 31, k + 1, Sym(k & 3, k * 2))',
+        'Row(0, k & 31, k + 1, Sym(k & 3, k * 2))',
+    )
+
+    runner = textwrap.dedent("""\
+        import json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import soa_vault_mod as m
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_soa')
+        paal.install(threshold=2, engine='hir_cache_soa', direct_entries=True)
+        try:
+            rows = m.make_rows(32)
+            rounds = 24 if phase != 'reload' else 8
+            for _ in range(rounds):
+                m.sum_rows(rows)
+                m.bump_rows(rows)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            fns = (m.sum_rows, m.bump_rows)
+            mds = {f.__name__: (paal.get_compiled_metadata(f.__code__) or {}) for f in fns}
+            hot_deopts = sum(_rt.get_code_state(f.__code__).get('deopts', 0) for f in fns)
+
+            fresh = m.make_rows(10)
+            s0 = m.sum_rows(fresh)
+            n0 = m.bump_rows(fresh)
+            s1 = m.sum_rows(fresh)
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            's0': s0,
+            'n0': n0,
+            's1': s1,
+            'from_cache': {k: bool(v.get('from_disk_cache')) for k, v in mds.items()},
+            'frameless': {k: (v.get('frameless_offset') is not None) for k, v in mds.items()},
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/soa_vault_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        exp_s0 = sum((k & 31) + (k + 1) + (k & 3) + (k * 2) for k in range(10))
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert all(tr['frameless'].values()), tr
+        assert tr['s0'] == exp_s0 and tr['n0'] == 10 and tr['s1'] == exp_s0 + 10, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert all(rl['from_cache'].values()), rl
+        assert all(rl['frameless'].values()), rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['s0'] == exp_s0 and rl['n0'] == 10 and rl['s1'] == exp_s0 + 10, rl
+
+        # Changing column element width ('i32' -> 'i64') keeps identical slot layout; runtime `ArrayBuf`
+        # typecode guard handles the mismatch cleanly without wrong results or errors.
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2_width)
+        v2 = run('v2_width')
+        assert not v2['errors'], v2
+        assert v2['s0'] == exp_s0 and v2['n0'] == 10 and v2['s1'] == exp_s0 + 10, v2
+
+        # Adding a field shifts `__dataclass_soa_storage__` column slot offsets -> must invalidate Vault entries.
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v3_layout)
+        v3 = run('v3_layout')
+        assert not v3['errors'], v3
+        assert not v3['from_cache']['sum_rows'], v3
+        assert not v3['from_cache']['bump_rows'], v3
+        assert v3['s0'] == exp_s0 and v3['n0'] == 10 and v3['s1'] == exp_s0 + 10, v3
+
+
+def test_array_cache_cached_cross_process() -> None:
+    """
+    Cross-process vault round-trip for clobber-aware `ArrayCacheLoad` / `ArrayCacheSuspend` (both slotted `owner_cls`
+    relocation and direct `array.array` in loops with cold Python calls):
+    - Process 1 trains & saves `ArrayCacheLoad`-bearing code (`owner_cls` relocated via class symbol).
+    - Process 2 reloads from vault with `from_cache=True`, `hot_deopts == 0`, and exact behavior even when the cold
+      callback resizes the array mid-loop.
+    - Process 3 shifts the holder's `__slots__` layout -> vault fails closed cleanly (`from_cache=False`, 0 errors).
+    """
+
+    mod_src_v1 = textwrap.dedent("""\
+        import array
+
+        class Holder:
+            __slots__ = ('z',)
+            def __init__(self, a: array.array) -> None:
+                self.z = a
+            def get(self, idx: int) -> int:
+                return self.z[idx]
+            def set(self, idx: int, val: int) -> None:
+                self.z[idx] = val
+
+        def cold_cb(v: int) -> int:
+            return v + 3
+
+        def cold_cb2(v: int) -> int:
+            return v + 5
+
+        def cache_kernel(h: Holder, direct: array.array, n: int, cb, trig: int) -> int:
+            tot = 0
+            for i in range(n):
+                v = h.get(i) + direct[i]
+                if (i & 15) == trig:
+                    v = cb(v)
+                h.set(i, v)
+                direct[i] = direct[i] + 1
+                tot += h.get(i)
+            return tot
+    """)
+
+    mod_src_v2_layout = mod_src_v1.replace(
+        "__slots__ = ('z',)",
+        "__slots__ = ('a', 'z')",
+    ).replace(
+        '        self.z = a',
+        '        self.a = 0\n        self.z = a',
+    )
+
+    runner = textwrap.dedent("""\
+        import array, json, sys
+        sys.path.insert(0, sys.argv[1])
+        cache_dir, phase = sys.argv[2], sys.argv[3]
+
+        import acache_vault_mod as m
+        import paal
+        from paal import _rt
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase == 'reload'))
+        eng = register_engine(cfg, name='hir_cache_acache')
+        paal.install(threshold=2, engine='hir_cache_acache', direct_entries=True)
+        try:
+            rounds = 24 if phase != 'reload' else 8
+            for r_i in range(rounds):
+                h = m.Holder(array.array('i', range(32)))
+                d = array.array('i', range(32))
+                m.cache_kernel(h, d, 32, m.cold_cb if (r_i & 1) == 0 else m.cold_cb2, 15)
+                assert wait_jit_idle(timeout=120.0 * float(__import__("os").environ.get("A64_PATIENCE", "1.0")))
+
+            md = paal.get_compiled_metadata(m.cache_kernel.__code__) or {}
+            st = _rt.get_code_state(m.cache_kernel.__code__)
+            hot_deopts = st.get('deopts', 0)
+
+            # Verify hot path AND mid-loop resize callback on reloaded code!
+            h1 = m.Holder(array.array('i', range(10)))
+            d1 = array.array('i', range(10))
+            res_hot = m.cache_kernel(h1, d1, 10, m.cold_cb, -1)
+
+            h2 = m.Holder(array.array('i', range(10)))
+            d2 = array.array('i', range(10))
+            def _resize_cb(v: int) -> int:
+                h2.z.extend([50] * 64)
+                d2.extend([60] * 64)
+                h2.z[9] = 100
+                return v + 7
+            res_resize = m.cache_kernel(h2, d2, 10, _resize_cb, 3)
+            errs = list(eng._cache_errors)
+        finally:
+            paal.shutdown()
+
+        print('JSON_RESULT:' + json.dumps({
+            'res_hot': res_hot,
+            'res_resize': res_resize,
+            'from_cache': bool(md.get('from_disk_cache')),
+            'tier': md.get('tier'),
+            'hot_deopts': hot_deopts,
+            'errors': errs,
+        }))
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = f'{d}/mod'
+        cache_dir = f'{d}/cache'
+        os.makedirs(mod_dir)
+        mod_path = f'{mod_dir}/acache_vault_mod.py'
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v1)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        exp_hot = sum(2 * i for i in range(10))
+        # At i=3: v = 6 + 7 = 13 (+7); at i=9: h2.a[9] was overwritten to 100 instead of 9 (+91).
+        exp_resize = exp_hot + 7 + 91
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['tier'] == 'optimizing', tr
+        assert tr['res_hot'] == exp_hot and tr['res_resize'] == exp_resize, tr
+        # Confirm the saved `.pcc` vault artifact actually serialized `ll_array_cache_load_batch` + `Holder` relocs!
+        from ..artifact import ArtifactFormatError  # noqa: PLC0415
+        from ..artifact import decode_variants  # noqa: PLC0415
+        reloc_dump = []
+        for root, _dirs, files in os.walk(cache_dir):
+            for fn in files:
+                if fn.endswith('.pcc'):
+                    with open(os.path.join(root, fn), 'rb') as fp:
+                        raw = fp.read()
+                    try:
+                        arts = decode_variants(raw)
+                    except ArtifactFormatError:
+                        continue
+                    for art in arts:
+                        reloc_dump.append(repr(art))
+        joined = '\n'.join(reloc_dump)
+        assert 'll_array_cache_load_batch' in joined, f'ArrayCacheLoad was not emitted/cached:\n{joined[:800]}'
+        assert 'Holder' in joined, f'Holder owner_cls relocation missing from vault cache:\n{joined[:800]}'
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        assert rl['from_cache'] is True, rl
+        assert rl['hot_deopts'] == 0, rl
+        assert rl['res_hot'] == exp_hot and rl['res_resize'] == exp_resize, rl
+
+        # Shifting Holder.__slots__ changes slot offset for `h.z` (+32 -> +40) -> must invalidate Vault entry cleanly.
+        with open(mod_path, 'w', encoding='utf-8') as f:
+            f.write(mod_src_v2_layout)
+        pycache = f'{mod_dir}/__pycache__'
+        if os.path.isdir(pycache):
+            for fn in os.listdir(pycache):
+                os.unlink(f'{pycache}/{fn}')
+        v2 = run('v2_layout')
+        assert not v2['errors'], v2
+        assert v2['from_cache'] is False, v2
+        assert v2['res_hot'] == exp_hot and v2['res_resize'] == exp_resize, v2

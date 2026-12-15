@@ -424,8 +424,18 @@ def tagged(s, x):
     with hir_session():
         drive(use, [(scale(3), 2)])
         graph = graph_of(use)
-        # (all three calls - including the keyword call - are spliced, with defaults as constants)
-        assert graph.count('GuardFunction') == 3 and 'Const 1  <int>' in graph, graph
+        # (all three calls - including the keyword call - are spliced, with defaults as constants;
+        # pure leaf splicing lets EliminateGuards deduplicate the three identical GuardFunction Scale.by guards,
+        # FoldConstants lower the default `1` to `ConstInt 1`, and CSE deduplicate `x * self.k` across all three calls)
+        assert (
+            'GuardFunction Scale.by' in graph
+            and 'Call' not in graph
+            and ('ConstInt 1' in graph or 'Const 1  <int>' in graph)
+            and ('ConstInt 10' in graph or 'Const 10  <int>' in graph)
+            and ('ConstInt 2' in graph or 'Const 2  <int>' in graph)
+            and 1 <= graph.count('IntBinary mul') <= 3
+            and graph.count('IntBinary add') == 5
+        ), graph
         assert use(scale(3), 2) == 7 + 16 + 8
         # the defaults assigned: the function is not the one the bodies were made from
         scale.by.__defaults__ = (100, None)

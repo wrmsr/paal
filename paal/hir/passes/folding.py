@@ -101,6 +101,7 @@ from ..ir.ops import Truth
 from ..ir.ops import TupleConcat
 from ..ir.ops import TupleSlice
 from ..ir.ops import TupleSplice
+from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
@@ -655,6 +656,48 @@ class FoldConstants(Pass):
             graph.replace(repl)
             repl.clear()
 
+        # 1b. Infer immutable exact types on REF phis whose incoming values all agree (unlocks `TypeOf` /
+        # `IsTypeVersion` / `GuardType` folding and subsequent Phi unboxing in loops like `phicls`).
+        phi_types: dict[Phi, type] = {}
+        while True:
+            t_changed = False
+            for b in order:
+                for phi in b.phis:
+                    if phi.rep is not Rep.REF or phi.type is not None or phi in phi_types or not phi.incoming:
+                        continue
+                    inferred: type | None = None
+                    ok = True
+                    for v in phi.incoming:
+                        if v is phi:
+                            continue
+                        sv = _strip_dup(v)
+                        vt: type | None
+                        if sv.type is not None:
+                            vt = sv.type
+                        elif isinstance(sv, Const):
+                            vt = type(sv.obj)
+                        elif isinstance(sv, Phi):
+                            vt = phi_types.get(sv)
+                        else:
+                            vt = None
+                        if vt not in IMMUTABLE_TYPES:
+                            ok = False
+                            break
+                        if inferred is None:
+                            inferred = vt
+                        elif inferred is not vt:
+                            ok = False
+                            break
+                    if ok and inferred is not None:
+                        phi_types[phi] = inferred
+                        t_changed = True
+            if not t_changed:
+                break
+        if phi_types:
+            for phi, pt in phi_types.items():
+                phi.type = pt
+            changed = True
+
         # 2. Fold pure constant/identity ops in place
         for b in order:
             new_ops: list[Op] = []
@@ -739,6 +782,14 @@ class FoldConstants(Pass):
 
                     elif a.type in IMMUTABLE_TYPES:
                         folded = graph.add(graph.arena.alloc(ConstBool, value=(a.type is op.cls)))
+                        new_ops.append(ta.cast(Op, folded))
+
+                elif isinstance(op, TypeOf):
+                    a = _strip_dup(op.args[0])
+                    t_of = a.type if a.type is not None else (type(a.obj) if isinstance(a, Const) else None)
+                    if t_of in IMMUTABLE_TYPES and _is_immortal(t_of):
+                        graph.pins.append(t_of)
+                        folded = graph.add(graph.arena.alloc(Const, obj=t_of, type=type))
                         new_ops.append(ta.cast(Op, folded))
 
                 elif isinstance(op, BoolOf):
