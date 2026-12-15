@@ -4,6 +4,7 @@ import typing as ta
 import pytest
 
 from ..abstract import Abstract
+from ..abstract import is_abstract
 
 
 T = ta.TypeVar('T')
@@ -40,7 +41,7 @@ def test_abstract2():
     class O(Abstract):
         pass
 
-    # assert is_abstract(O)
+    assert is_abstract(O)
 
     with pytest.raises(TypeError):
         O()
@@ -50,7 +51,7 @@ def test_abstract2():
         def f(self):
             pass
 
-    # assert is_abstract(A)
+    assert is_abstract(A)
 
     with pytest.raises(TypeError):
         A()  # type: ignore

@@ -10,8 +10,8 @@ import sys
 import typing as ta
 
 from ..utils import dataclasses as dc
-from ..utils.collections import BitIntSet
-from ..utils.collections import SparseBitIntSet
+from ..utils.collections.bitset import BitIntSet
+from ..utils.collections.bitset import SparseBitIntSet
 from .check import check
 from .check import nn
 from .ops import O

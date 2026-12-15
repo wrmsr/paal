@@ -27,14 +27,11 @@ import pathlib
 
 import pytest
 
+from .tests.pytest import plugins as ptp
+
 
 def pytest_addhooks(pluginmanager):
-    try:
-        from omcore.testing.pytest import plugins as ptp
-    except ImportError:
-        pass
-    else:
-        ptp.add_hooks(pluginmanager)
+    ptp.add_hooks(pluginmanager)
 
 
 _PAAL = pathlib.Path(__file__).resolve().parent
@@ -51,19 +48,43 @@ def _env(name: str) -> bool:
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     group = parser.getgroup('paal')
-    group.addoption('--skip-backends', action='store_true', help='skip the qbe and asm test suites')
-    group.addoption('--skip-qbe', action='store_true', help='skip the qbe test suite')
-    group.addoption('--skip-asm', action='store_true', help='skip the asm test suite')
-    group.addoption('--engine', default=None, help='run the JIT tests under this engine (paal.engines)')
     group.addoption(
-        '--hookless', action='store_true',
-        help='... installed with no eval-frame hook (paal.hookless), where the engine can be: --engine hir')
+        '--skip-backends',
+        action='store_true',
+        help='skip the qbe and asm test suites',
+    )
+    group.addoption(
+        '--skip-qbe',
+        action='store_true',
+        help='skip the qbe test suite',
+    )
+    group.addoption(
+        '--skip-asm',
+        action='store_true',
+        help='skip the asm test suite',
+    )
+    group.addoption(
+        '--engine',
+        default=None,
+        help='run the JIT tests under this engine (paal.engines)',
+    )
+    group.addoption(
+        '--hookless',
+        action='store_true',
+        help='... installed with no eval-frame hook (paal.hookless), where the engine can be: --engine hir',
+    )
     parser.addoption(
-        '--direct-entries', action='store_true',
-        help='... with direct entries for compiled functions (docs/80), where the engine has them: --engine hir')
+        '--direct-entries',
+        action='store_true',
+        help='... with direct entries for compiled functions (docs/80), where the engine has them: --engine hir',
+    )
     group.addoption(
-        '--hir-refs', type=int, default=0, metavar='N',
-        help="paal/hir/tests: hold every checked path's reference counts to the interpreter's over N calls")
+        '--hir-refs',
+        type=int,
+        default=0,
+        metavar='N',
+        help="paal/hir/tests: hold every checked path's reference counts to the interpreter's over N calls",
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -16,12 +16,12 @@ from ....hir.runtime.compiling import CompileReport
 from ....hir.testing import check
 from ....hir.testing import drive
 from ....hir.testing import hir_session
-from .. import BitIntSet
-from .. import HashIntSet
-from .. import IntIntMap
-from .. import IntList
-from .. import IntMap
-from .. import SparseBitIntSet
+from ..bitset import BitIntSet
+from ..bitset import SparseBitIntSet
+from ..hashset import HashIntSet
+from ..intlist import IntList
+from ..intmap import IntIntMap
+from ..intmap import IntMap
 
 
 ##

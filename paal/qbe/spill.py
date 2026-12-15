@@ -8,7 +8,7 @@ Replaces in/out liveness with "in registers at block borders" sets.
 import array
 import sys
 
-from ..utils.collections import BitIntSet
+from ..utils.collections.bitset import BitIntSet
 from . import dump
 from .bits import MASK64
 from .bits import wrap32

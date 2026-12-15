@@ -184,6 +184,30 @@ class Abstract:
 ##
 
 
+def is_abstract_class(obj: ta.Any) -> bool:
+    if bool(getattr(obj, _ABSTRACT_METHODS_ATTR, [])):
+        return True
+
+    if isinstance(obj, type):
+        if Abstract in obj.__bases__:
+            return True
+
+        if (
+                Abstract in obj.__mro__ and
+                getattr(obj.__dict__.get(_FORCE_ABSTRACT_ATTR, None), _IS_ABSTRACT_METHOD_ATTR, False)
+        ):
+            return True
+
+    return False
+
+
+def is_abstract(obj: ta.Any) -> bool:
+    return is_abstract_method(obj) or is_abstract_class(obj)
+
+
+##
+
+
 class NotInstantiable(Abstract):
     __slots__ = ()
 

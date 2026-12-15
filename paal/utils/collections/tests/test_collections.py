@@ -6,12 +6,12 @@ import typing as ta
 
 import pytest
 
-from .. import BitIntSet
-from .. import HashIntSet
-from .. import IntIntMap
-from .. import IntList
-from .. import IntMap
-from .. import SparseBitIntSet
+from ..bitset import BitIntSet
+from ..bitset import SparseBitIntSet
+from ..hashset import HashIntSet
+from ..intlist import IntList
+from ..intmap import IntIntMap
+from ..intmap import IntMap
 
 
 ##
