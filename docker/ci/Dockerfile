@@ -49,12 +49,16 @@ RUN ( \
 
 WORKDIR /paal
 
-COPY \
-  Makefile \
-  requirements-dev.txt \
+COPY requirements-dev.txt /paal/
+RUN ( \
+  PYTHON="$("$HOME/.local/bin/uv" python find "$PYTHON_VERSION")" && \
+  "$PYTHON" -m venv /tmp/.venv-deps && \
 \
-  /paal/
-RUN make _ci-build
+  /tmp/.venv-deps/bin/python -m pip install $(grep '^uv==' requirements-dev.txt) && \
+  /tmp/.venv-deps/bin/python -m uv pip install -r requirements-dev.txt && \
+\
+  rm -rf /tmp/.venv-deps \
+)
 
 
 ##

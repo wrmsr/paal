@@ -24,4 +24,5 @@ pytest-xdist==3.8.0
 ruff==0.17.6
 setuptools==84.2.1
 typing_extensions==4.16.0
+uv==0.13.15
 wheel==0.48.0

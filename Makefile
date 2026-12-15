@@ -206,7 +206,10 @@ ci: ci-build
 	docker run -t --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
 
 .PHONY: _ci
-_ci: build
+_ci: check build _ci-test
+
+.PHONY: _ci-test
+_ci-test:
 	if [ ! -z "${PYTEST_JUNIT_XML_PATH}" ] && [ -f "${PYTEST_JUNIT_XML_PATH}" ] ; then \
 		rm "${PYTEST_JUNIT_XML_PATH}" ; \
 	fi ; \
