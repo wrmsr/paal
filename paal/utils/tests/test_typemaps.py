@@ -1,126 +1,133 @@
-# ruff: noqa: PT009
-import unittest
+import pytest
 
 from ..typemaps import DynamicTypeMap
 from ..typemaps import TypeMap
 
 
-class TestTypeMap(unittest.TestCase):
-    def test_basic_get_and_indexing(self):
-        class A:
-            pass
-
-        class B(A):
-            pass
-
-        class C:
-            pass
-
-        a = A()
-        b = B()
-        c = C()
-
-        tm = TypeMap([a, b, c])
-
-        # length, iteration, and items order
-        self.assertEqual(len(tm), 3)
-        self.assertEqual(list(iter(tm)), [a, b, c])
-        self.assertEqual(list(tm.items), [a, b, c])
-
-        # exact type lookups
-        self.assertIs(tm.get(A), a)
-        self.assertIs(tm[A], a)
-        self.assertIs(tm.get(B), b)
-        self.assertIs(tm[B], b)
-        self.assertIs(tm.get(C), c)
-        self.assertIs(tm[C], c)
-
-        # get_any with single base and with tuple of bases
-        any_a = tm.get_any(A)
-        self.assertEqual(tuple(any_a), (a, b))
-        # cached result identity should be stable
-        self.assertIs(tm.get_any(A), any_a)
-
-        any_ac = tm.get_any((A, C))
-        self.assertEqual(tuple(any_ac), (a, b, c))
-        # cached result identity should be stable
-        self.assertIs(tm.get_any((A, C)), any_ac)
-
-    def test_duplicate_type_raises(self):
-        # Same runtime type twice should raise
-        with self.assertRaises(ValueError):
-            TypeMap([1, 2])
-
-    def test_of_helper(self):
-        class A:
-            pass
-
-        a = A()
-        lst = [a]
-
-        tm1 = TypeMap.of(lst)
-        self.assertIsInstance(tm1, TypeMap)
-
-        tm2 = TypeMap.of(tm1)
-        self.assertIs(tm2, tm1)
+##
 
 
-class TestDynamicTypeMap(unittest.TestCase):
-    def test_basic_and_cache(self):
-        class A:
-            pass
+def test_type_map_basic_get_and_indexing():
+    class A:
+        pass
 
-        class B(A):
-            pass
+    class B(A):
+        pass
 
-        class C:
-            pass
+    class C:
+        pass
 
-        a1 = A()
-        b1 = B()
-        c1 = C()
-        b2 = B()
-        a2 = A()
+    a = A()
+    b = B()
+    c = C()
 
-        dtm = DynamicTypeMap([a1, b1, c1, b2, a2])
+    tm = TypeMap([a, b, c])
 
-        # Query by base class A picks A and all subclasses B, preserving order
-        got_a = dtm[A]
-        self.assertEqual(got_a, [a1, b1, b2, a2])
-        # Cache identity should be reused for same key
-        self.assertIs(dtm[A], got_a)
+    # length, iteration, and items order
+    assert len(tm) == 3
+    assert list(iter(tm)) == [a, b, c]
+    assert list(tm.items) == [a, b, c]
 
-        # Query by subclass B
-        got_b = dtm[B]
-        self.assertEqual(got_b, [b1, b2])
-        self.assertIs(dtm[B], got_b)
+    # exact type lookups
+    assert tm.get(A) is a
+    assert tm[A] is a
+    assert tm.get(B) is b
+    assert tm[B] is b
+    assert tm.get(C) is c
+    assert tm[C] is c
 
-        # Query by unrelated C
-        got_c = dtm[C]
-        self.assertEqual(got_c, [c1])
-        self.assertIs(dtm[C], got_c)
+    # get_any with single base and with tuple of bases
+    any_a = tm.get_any(A)
+    assert tuple(any_a) == (a, b)
+    # cached result identity should be stable
+    assert tm.get_any(A) is any_a
 
-    def test_weak_cache_flag(self):
-        class A:
-            pass
+    any_ac = tm.get_any((A, C))
+    assert tuple(any_ac) == (a, b, c)
+    # cached result identity should be stable
+    assert tm.get_any((A, C)) is any_ac
 
-        a = A()
-        dtm = DynamicTypeMap([a], weak=True)
-        self.assertTrue(dtm.is_weak)
 
-        got = dtm[A]
-        self.assertEqual(got, [a])
-        # Identity should be stable across repeated lookups while the key is alive
-        self.assertIs(dtm[A], got)
+def test_type_map_duplicate_type_raises():
+    # Same runtime type twice should raise
+    with pytest.raises(ValueError):  # noqa: PT011
+        TypeMap([1, 2])
 
-    def test_contains(self):
-        class A:
-            pass
 
-        class B:
-            pass
+def test_type_map_of_helper():
+    class A:
+        pass
 
-        tm = TypeMap([A()])
+    a = A()
+    lst = [a]
 
-        self.assertIn(A, tm)
-        self.assertNotIn(B, tm)
+    tm1 = TypeMap.of(lst)
+    assert isinstance(tm1, TypeMap)
+
+    tm2 = TypeMap.of(tm1)
+    assert tm2 is tm1
+
+
+def test_type_map_contains():
+    class A:
+        pass
+
+    class B:
+        pass
+
+    tm: TypeMap[object] = TypeMap([A()])
+
+    assert A in tm
+    assert B not in tm
+
+
+##
+
+
+def test_dynamic_type_map_basic_and_cache():
+    class A:
+        pass
+
+    class B(A):
+        pass
+
+    class C:
+        pass
+
+    a1 = A()
+    b1 = B()
+    c1 = C()
+    b2 = B()
+    a2 = A()
+
+    dtm = DynamicTypeMap([a1, b1, c1, b2, a2])
+
+    # Query by base class A picks A and all subclasses B, preserving order
+    got_a = dtm[A]
+    assert got_a == [a1, b1, b2, a2]
+    # Cache identity should be reused for same key
+    assert dtm[A] is got_a
+
+    # Query by subclass B
+    got_b = dtm[B]
+    assert got_b == [b1, b2]
+    assert dtm[B] is got_b
+
+    # Query by unrelated C
+    got_c = dtm[C]
+    assert got_c == [c1]
+    assert dtm[C] is got_c
+
+
+def test_dynamic_type_map_weak_cache_flag():
+    class A:
+        pass
+
+    a = A()
+    dtm = DynamicTypeMap([a], weak=True)
+    assert dtm.is_weak
+
+    got = dtm[A]
+    assert got == [a]
+    # Identity should be stable across repeated lookups while the key is alive
+    assert dtm[A] is got

@@ -1,9 +1,11 @@
-# ruff: noqa: UP006 UP007 UP037 UP043 UP045 PT009 PT027 SLF001
+# ruff: noqa: UP006 UP007 UP037 UP043 UP045 PT011 PT012
 import asyncio
 import contextlib
+import functools
 import threading
 import typing as ta
-import unittest
+
+import pytest
 
 from ..contextmanagers import AsyncClosingManager
 from ..contextmanagers import AsyncExitStacked
@@ -15,6 +17,18 @@ from ..contextmanagers import defer
 
 
 ##
+
+
+def _run_async(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        return asyncio.run(fn(*args, **kwargs))
+
+    return inner
+
+
+def _state(es: ta.Any) -> str:
+    return es._exit_stacked_state
 
 
 class CmTracker:
@@ -29,7 +43,7 @@ class CmTracker:
         self.exited = True
 
 
-class TestExitStacked(unittest.TestCase):
+class TestExitStacked:
     def test_exit(self):
         class Foo(ExitStacked):
             def __init__(self):
@@ -41,12 +55,12 @@ class TestExitStacked(unittest.TestCase):
                 raise RuntimeError('barf')
 
         foo = Foo()
-        with self.assertRaises(RuntimeError):  # noqa
+        with pytest.raises(RuntimeError):  # noqa
             with foo:
                 pass
 
-        self.assertTrue(foo.t.entered)
-        self.assertTrue(foo.t.exited)
+        assert foo.t.entered
+        assert foo.t.exited
 
 
 ##
@@ -153,16 +167,16 @@ class _LockedEs(_Es):
             yield
 
 
-class TestExitStackedLifecycle(unittest.TestCase):
+class TestExitStackedLifecycle:
     def test_initial_state_is_new(self):
         es = _Es()
-        self.assertEqual(es._exit_stacked_state, 'new')
-        self.assertIsNone(es._exit_stack)
+        assert es._exit_stacked_state == 'new'
+        assert es._exit_stack is None
 
     def test_enter_returns_self(self):
         es = _Es()
         with es as v:
-            self.assertIs(v, es)
+            assert v is es
 
     def test_states_through_normal_lifecycle(self):
         seen = []
@@ -174,29 +188,29 @@ class TestExitStackedLifecycle(unittest.TestCase):
         with es:
             seen.append(('body', es._exit_stacked_state))
         seen.append(('after', es._exit_stacked_state))
-        self.assertEqual(seen, [
+        assert seen == [
             ('before', 'new'),
             ('in _enter_contexts', 'entering'),
             ('body', 'entered'),
             ('in _exit_contexts', 'exiting'),
             ('after', 'exited'),
-        ])
+        ]
 
     def test_state_property_is_read_only(self):
         es = _Es()
-        with self.assertRaises(AttributeError):
+        with pytest.raises(AttributeError):
             es._exit_stacked_state = 'entered'  # type: ignore
 
     def test_state_is_per_instance(self):
         a, b = _Es(), _Es()
         with a:
-            self.assertEqual(a._exit_stacked_state, 'entered')
-            self.assertEqual(b._exit_stacked_state, 'new')
-        self.assertEqual(b._exit_stacked_state, 'new')
+            assert _state(a) == 'entered'
+            assert _state(b) == 'new'
+        assert _state(b) == 'new'
         with b:
             pass
-        self.assertEqual(a._exit_stacked_state, 'exited')
-        self.assertEqual(b._exit_stacked_state, 'exited')
+        assert _state(a) == 'exited'
+        assert _state(b) == 'exited'
 
     def test_subclass_dunder_state_name_does_not_collide(self):
         # The base's private attr is name-mangled, so a subclass using the same spelling gets its own attribute.
@@ -208,17 +222,17 @@ class TestExitStackedLifecycle(unittest.TestCase):
 
         es = Es()
         with es:
-            self.assertEqual(es._exit_stacked_state, 'entered')
-            self.assertEqual(es.mine(), 'mine')
+            assert es._exit_stacked_state == 'entered'
+            assert es.mine() == 'mine'
 
 
-class TestExitStackedContexts(unittest.TestCase):
+class TestExitStackedContexts:
     def test_enter_context_returns_cm_value(self):
         log: list = []
         got = []
         es = _Es(on_enter=lambda s: got.append(s._enter_context(_Cm(log, 'a', value=420))))
         with es:
-            self.assertEqual(got, [420])
+            assert got == [420]
 
     def test_contexts_unwound_lifo_after_exit_contexts(self):
         log: list = []
@@ -231,7 +245,7 @@ class TestExitStackedContexts(unittest.TestCase):
         es = _Es(on_enter=on_enter, on_exit=lambda s: log.append(('_exit_contexts',)))
         with es:
             log.append(('body',))
-        self.assertEqual(log, [
+        assert log == [
             ('enter', 'a'),
             ('enter', 'b'),
             ('enter', 'c'),
@@ -240,21 +254,21 @@ class TestExitStackedContexts(unittest.TestCase):
             ('exit', 'c', None),
             ('exit', 'b', None),
             ('exit', 'a', None),
-        ])
+        ]
 
     def test_enter_context_from_body_is_unwound(self):
         log: list = []
         with _Es() as es:
-            self.assertEqual(es._enter_context(_Cm(log, 'a', value='v')), 'v')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+            assert es._enter_context(_Cm(log, 'a', value='v')) == 'v'
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_enter_context_before_enter_raises(self):
         log: list = []
         es = _Es()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es._enter_context(_Cm(log, 'a'))
-        self.assertEqual(log, [])
-        self.assertEqual(es._exit_stacked_state, 'new')
+        assert log == []
+        assert es._exit_stacked_state == 'new'
 
     def test_enter_context_after_exit_raises(self):
         # The stack has already been unwound; anything pushed onto it now would never be exited.
@@ -262,9 +276,9 @@ class TestExitStackedContexts(unittest.TestCase):
         es = _Es()
         with es:
             pass
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es._enter_context(_Cm(log, 'late'))
-        self.assertEqual(log, [])
+        assert log == []
 
     def test_enter_context_after_failed_enter_raises(self):
         log: list = []
@@ -273,38 +287,38 @@ class TestExitStackedContexts(unittest.TestCase):
             raise ValueError
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             with es:
                 pass
-        self.assertEqual(es._exit_stacked_state, 'error')
-        with self.assertRaises(RuntimeError):
+        assert es._exit_stacked_state == 'error'
+        with pytest.raises(RuntimeError):
             es._enter_context(_Cm(log, 'late'))
-        self.assertEqual(log, [])
+        assert log == []
 
 
-class TestExitStackedReentry(unittest.TestCase):
+class TestExitStackedReentry:
     def test_nested_reenter_raises_and_preserves_state(self):
         log: list = []
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')))
         with es:
-            with self.assertRaises(RuntimeError) as cm:
+            with pytest.raises(RuntimeError) as exc_info:
                 with es:
-                    self.fail('nested body must not run')
-            self.assertIn("'entered'", str(cm.exception))
-            self.assertEqual(es._exit_stacked_state, 'entered')
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+                    pytest.fail('nested body must not run')
+            assert "'entered'" in str(exc_info.value)
+            assert _state(es) == 'entered'
+        assert _state(es) == 'exited'
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_reenter_after_exit_raises(self):
         log: list = []
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')))
         with es:
             pass
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             with es:
-                self.fail('body must not run')
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+                pytest.fail('body must not run')
+        assert es._exit_stacked_state == 'exited'
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_reenter_after_failed_enter_raises(self):
         calls = []
@@ -314,18 +328,18 @@ class TestExitStackedReentry(unittest.TestCase):
             raise ValueError
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             es.__enter__()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es.__enter__()
-        self.assertEqual(calls, [1])
-        self.assertEqual(es._exit_stacked_state, 'error')
+        assert calls == [1]
+        assert es._exit_stacked_state == 'error'
 
     def test_exit_without_enter_raises(self):
-        es = _Es(on_exit=lambda s: self.fail('_exit_contexts must not run'))
-        with self.assertRaises(RuntimeError):
+        es = _Es(on_exit=lambda s: pytest.fail('_exit_contexts must not run'))
+        with pytest.raises(RuntimeError):
             es.__exit__(None, None, None)
-        self.assertEqual(es._exit_stacked_state, 'new')
+        assert es._exit_stacked_state == 'new'
 
     def test_double_exit_raises_and_does_not_rerun(self):
         log: list = []
@@ -335,13 +349,13 @@ class TestExitStackedReentry(unittest.TestCase):
         )
         es.__enter__()
         es.__exit__(None, None, None)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es.__exit__(None, None, None)
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('_exit_contexts',), ('exit', 'a', None)])
+        assert es._exit_stacked_state == 'exited'
+        assert log == [('enter', 'a'), ('_exit_contexts',), ('exit', 'a', None)]
 
 
-class TestExitStackedErrors(unittest.TestCase):
+class TestExitStackedErrors:
     def test_enter_contexts_failure_unwinds_and_sets_error(self):
         log: list = []
 
@@ -350,17 +364,17 @@ class TestExitStackedErrors(unittest.TestCase):
             s._enter_context(_Cm(log, 'b'))
             raise ValueError('boom')
 
-        es = _Es(on_enter=on_enter, on_exit=lambda s: self.fail('_exit_contexts must not run'))
-        with self.assertRaisesRegex(ValueError, 'boom'):
+        es = _Es(on_enter=on_enter, on_exit=lambda s: pytest.fail('_exit_contexts must not run'))
+        with pytest.raises(ValueError, match='boom'):
             with es:
-                self.fail('body must not run')
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [
+                pytest.fail('body must not run')
+        assert es._exit_stacked_state == 'error'
+        assert log == [
             ('enter', 'a'),
             ('enter', 'b'),
             ('exit', 'b', ValueError),
             ('exit', 'a', ValueError),
-        ])
+        ]
 
     def test_nested_cm_enter_failure_unwinds_earlier_ones(self):
         log: list = []
@@ -370,11 +384,11 @@ class TestExitStackedErrors(unittest.TestCase):
             s._enter_context(_Cm(log, 'b', enter_exc=KeyError('b')))
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(KeyError):
+        with pytest.raises(KeyError):
             es.__enter__()
-        self.assertEqual(es._exit_stacked_state, 'error')
+        assert es._exit_stacked_state == 'error'
         # 'b' never finished entering so is never exited.
-        self.assertEqual(log, [('enter', 'a'), ('enter', 'b'), ('exit', 'a', KeyError)])
+        assert log == [('enter', 'a'), ('enter', 'b'), ('exit', 'a', KeyError)]
 
     def test_enter_contexts_base_exception_unwinds(self):
         log: list = []
@@ -384,10 +398,10 @@ class TestExitStackedErrors(unittest.TestCase):
             raise KeyboardInterrupt
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(KeyboardInterrupt):
+        with pytest.raises(KeyboardInterrupt):
             es.__enter__()
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', KeyboardInterrupt)])
+        assert es._exit_stacked_state == 'error'
+        assert log == [('enter', 'a'), ('exit', 'a', KeyboardInterrupt)]
 
     def test_enter_contexts_failure_suppressed_by_nested_cm_still_raises(self):
         # Even if a nested cm 'suppresses' the init error, __enter__ must not succeed.
@@ -398,9 +412,9 @@ class TestExitStackedErrors(unittest.TestCase):
             raise ValueError
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             es.__enter__()
-        self.assertEqual(es._exit_stacked_state, 'error')
+        assert es._exit_stacked_state == 'error'
 
     def test_exit_contexts_failure_unwinds_and_sets_error(self):
         log: list = []
@@ -409,11 +423,11 @@ class TestExitStackedErrors(unittest.TestCase):
             raise ValueError('exit boom')
 
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')), on_exit=on_exit)
-        with self.assertRaisesRegex(ValueError, 'exit boom'):
+        with pytest.raises(ValueError, match='exit boom'):
             with es:
                 pass
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', ValueError)])
+        assert es._exit_stacked_state == 'error'
+        assert log == [('enter', 'a'), ('exit', 'a', ValueError)]
 
     def test_exit_contexts_failure_chains_body_exception(self):
         log: list = []
@@ -422,30 +436,30 @@ class TestExitStackedErrors(unittest.TestCase):
             raise KeyError('exit')
 
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')), on_exit=on_exit)
-        with self.assertRaises(KeyError) as cm:
+        with pytest.raises(KeyError) as exc_info:
             with es:
                 raise ValueError('body')
-        self.assertIsInstance(cm.exception.__context__, ValueError)
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', KeyError)])
+        assert isinstance(exc_info.value.__context__, ValueError)
+        assert es._exit_stacked_state == 'error'
+        assert log == [('enter', 'a'), ('exit', 'a', KeyError)]
 
     def test_body_exception_propagates_and_state_is_exited(self):
         # A failure in the with-body is the caller's error, not the object's - it still exits cleanly.
         log: list = []
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')))
-        with self.assertRaisesRegex(ValueError, 'body'):
+        with pytest.raises(ValueError, match='body'):
             with es:
                 raise ValueError('body')
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', ValueError)])
+        assert es._exit_stacked_state == 'exited'
+        assert log == [('enter', 'a'), ('exit', 'a', ValueError)]
 
     def test_body_exception_suppressed_by_nested_cm(self):
         log: list = []
         es = _Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a', suppress=True)))
         with es:
             raise ValueError('swallowed')
-        self.assertEqual(es._exit_stacked_state, 'exited')  # type: ignore  # noqa
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', ValueError)])  # noqa
+        assert es._exit_stacked_state == 'exited'  # type: ignore  # noqa
+        assert log == [('enter', 'a'), ('exit', 'a', ValueError)]  # noqa
 
     def test_exit_returns_suppression_flag(self):
         log: list = []
@@ -454,11 +468,12 @@ class TestExitStackedErrors(unittest.TestCase):
         try:
             raise ValueError
         except ValueError as e:
-            self.assertTrue(es.__exit__(type(e), e, e.__traceback__))
+            suppressed = es.__exit__(type(e), e, e.__traceback__)
+        assert suppressed
 
         es2 = _Es()
         es2.__enter__()
-        self.assertFalse(es2.__exit__(None, None, None))
+        assert not es2.__exit__(None, None, None)
 
     def test_nested_cm_exit_failure_propagates_and_sets_error(self):
         log: list = []
@@ -468,15 +483,15 @@ class TestExitStackedErrors(unittest.TestCase):
             s._enter_context(_Cm(log, 'b', exit_exc=KeyError('b exit')))
 
         es = _Es(on_enter=on_enter)
-        with self.assertRaises(KeyError):
+        with pytest.raises(KeyError):
             with es:
                 pass
-        self.assertEqual(es._exit_stacked_state, 'error')
+        assert es._exit_stacked_state == 'error'
         # 'a' still gets exited, and sees the failure from 'b'.
-        self.assertEqual(log, [('enter', 'a'), ('enter', 'b'), ('exit', 'b', None), ('exit', 'a', KeyError)])
+        assert log == [('enter', 'a'), ('enter', 'b'), ('exit', 'b', None), ('exit', 'a', KeyError)]
 
 
-class TestExitStackedInitWrapper(unittest.TestCase):
+class TestExitStackedInitWrapper:
     def test_wrapper_wraps_enter_and_has_no_stack(self):
         log: list = []
 
@@ -490,12 +505,12 @@ class TestExitStackedInitWrapper(unittest.TestCase):
         es = Es(on_enter=lambda s: log.append(('_enter_contexts',)))
         with es:
             log.append(('body',))
-        self.assertEqual(log, [
+        assert log == [
             ('wrapper before', True),
             ('_enter_contexts',),
             ('wrapper after',),
             ('body',),
-        ])
+        ]
 
     def test_wrapper_not_used_on_exit(self):
         calls = []
@@ -508,7 +523,7 @@ class TestExitStackedInitWrapper(unittest.TestCase):
 
         with Es():
             pass
-        self.assertEqual(calls, [1])
+        assert calls == [1]
 
     def test_wrapper_failure_before_yield_leaves_object_usable(self):
         # e.g. a lock acquire timing out: nothing was entered, so the object should not be bricked.
@@ -523,16 +538,16 @@ class TestExitStackedInitWrapper(unittest.TestCase):
 
         log: list = []
         es = Es(on_enter=lambda s: s._enter_context(_Cm(log, 'a')))
-        with self.assertRaises(TimeoutError):
+        with pytest.raises(TimeoutError):
             es.__enter__()
-        self.assertEqual(es._exit_stacked_state, 'new')
-        self.assertEqual(log, [])
+        assert _state(es) == 'new'
+        assert log == []
 
         es.fail = False
         with es:
             pass
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+        assert _state(es) == 'exited'
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_wrapper_swallowing_init_error_does_not_report_entered(self):
         class Es(_Es):
@@ -550,18 +565,18 @@ class TestExitStackedInitWrapper(unittest.TestCase):
             raise ValueError
 
         es = Es(on_enter=on_enter)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             with es:
-                self.fail('body must not run against an already-unwound stack')
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', ValueError)])
+                pytest.fail('body must not run against an already-unwound stack')
+        assert es._exit_stacked_state == 'error'
+        assert log == [('enter', 'a'), ('exit', 'a', ValueError)]
 
     def test_locked_enter_exit(self):
         log: list = []
         es = _LockedEs(on_enter=lambda s: s._enter_context(_Cm(log, 'a')))
         with es:
-            self.assertFalse(es.lock.locked())
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+            assert not es.lock.locked()
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_racing_enter_does_not_clobber_winner(self):
         # Deterministically simulates a thread switch landing between a racer's 'new' state check and its state write.
@@ -592,7 +607,7 @@ class TestExitStackedInitWrapper(unittest.TestCase):
         racer = threading.Thread(target=race)
         racer.start()
         try:
-            self.assertTrue(racer_checked.wait(5.))
+            assert racer_checked.wait(5.)
             try:
                 outcomes['main'] = es.__enter__()
             except RuntimeError as e:
@@ -600,19 +615,19 @@ class TestExitStackedInitWrapper(unittest.TestCase):
         finally:
             winner_entered.set()
             racer.join(5.)
-        self.assertFalse(racer.is_alive())
+        assert not racer.is_alive()
 
         winners = [k for k, v in outcomes.items() if v is es]
         losers = [k for k, v in outcomes.items() if isinstance(v, RuntimeError)]
-        self.assertEqual(len(winners), 1, outcomes)
-        self.assertEqual(len(losers), 1, outcomes)
+        assert len(winners) == 1, outcomes
+        assert len(losers) == 1, outcomes
 
         # The loser's failed attempt must not have touched the winner's state...
-        self.assertEqual(es._exit_stacked_state, 'entered')
+        assert _state(es) == 'entered'
         # ...so the winner can still exit and unwind its contexts.
         es.__exit__(None, None, None)
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('enter', 'a'), ('exit', 'a', None)])
+        assert _state(es) == 'exited'
+        assert log == [('enter', 'a'), ('exit', 'a', None)]
 
     def test_concurrent_enters_exactly_one_wins(self):
         n = 8
@@ -637,18 +652,18 @@ class TestExitStackedInitWrapper(unittest.TestCase):
         for t in threads:
             t.join(5.)
 
-        self.assertEqual(sum(1 for r in results if r is es), 1)
-        self.assertEqual(sum(1 for r in results if isinstance(r, RuntimeError)), n - 1)
-        self.assertEqual(log, [('enter', 'a')])
+        assert sum(1 for r in results if r is es) == 1
+        assert sum(1 for r in results if isinstance(r, RuntimeError)) == n - 1
+        assert log == [('enter', 'a')]
 
 
-class TestExitStackedSubclassChecks(unittest.TestCase):
+class TestExitStackedSubclassChecks:
     def test_mixin_overriding_enter_rejected(self):
         class M:
             def __enter__(self):
                 return self
 
-        with self.assertRaisesRegex(TypeError, '__enter__'):
+        with pytest.raises(TypeError, match='__enter__'):
             class Bad(M, ExitStacked):  # type: ignore  # noqa
                 pass
 
@@ -657,7 +672,7 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
             def __exit__(self, et, e, tb):
                 return None
 
-        with self.assertRaisesRegex(TypeError, '__exit__'):
+        with pytest.raises(TypeError, match='__exit__'):
             class Bad(M, ExitStacked):  # type: ignore  # noqa
                 pass
 
@@ -666,7 +681,7 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
             def __enter__(self):
                 return self
 
-        with self.assertRaises(TypeError):
+        with pytest.raises(TypeError):
             class Bad(ExitStacked, M):  # noqa
                 pass
 
@@ -675,7 +690,7 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
             def __enter__(self):  # type: ignore
                 return self
 
-        with self.assertRaises(TypeError):
+        with pytest.raises(TypeError):
             class Bad(Overrides):  # noqa
                 pass
 
@@ -691,8 +706,8 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
             pass
 
         with B() as b:
-            self.assertEqual(b.helper(), 'helped')
-            self.assertEqual(b._exit_stacked_state, 'entered')
+            assert b.helper() == 'helped'
+            assert b._exit_stacked_state == 'entered'
 
     def test_init_subclass_kwargs_forwarded(self):
         seen = {}
@@ -705,7 +720,7 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
         class Child(Base, tag='x'):  # noqa
             pass
 
-        self.assertEqual(seen, {'Child': 'x'})
+        assert seen == {'Child': 'x'}
 
     def test_async_and_sync_override_checks_are_independent(self):
         class M:
@@ -719,7 +734,7 @@ class TestExitStackedSubclassChecks(unittest.TestCase):
         class Ok(M, AsyncExitStacked):
             pass
 
-        self.assertTrue(issubclass(Ok, AsyncExitStacked))
+        assert issubclass(Ok, AsyncExitStacked)
 
 
 ##
@@ -744,15 +759,17 @@ class _AEs(AsyncExitStacked):
             await self.on_exit(self)
 
 
-class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
+class TestAsyncExitStacked:
+    @_run_async
     async def test_initial_state_and_enter_returns_self(self):
         es = _AEs()
-        self.assertEqual(es._exit_stacked_state, 'new')
+        assert _state(es) == 'new'
         async with es as v:
-            self.assertIs(v, es)
-            self.assertEqual(es._exit_stacked_state, 'entered')
-        self.assertEqual(es._exit_stacked_state, 'exited')
+            assert v is es
+            assert _state(es) == 'entered'
+        assert _state(es) == 'exited'
 
+    @_run_async
     async def test_states_through_normal_lifecycle(self):
         seen = []
 
@@ -764,8 +781,9 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
 
         async with _AEs(on_enter, on_exit):
             pass
-        self.assertEqual(seen, [('enter', 'entering'), ('exit', 'exiting')])
+        assert seen == [('enter', 'entering'), ('exit', 'exiting')]
 
+    @_run_async
     async def test_mixed_sync_and_async_contexts_unwound_lifo(self):
         log: list = []
         got = []
@@ -780,8 +798,8 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
 
         async with _AEs(on_enter, on_exit):
             log.append(('body',))
-        self.assertEqual(got, [1, 2, 3])
-        self.assertEqual(log, [
+        assert got == [1, 2, 3]
+        assert log == [
             ('aenter', 'a'),
             ('enter', 's'),
             ('aenter', 'b'),
@@ -790,28 +808,31 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             ('aexit', 'b', None),
             ('exit', 's', None),
             ('aexit', 'a', None),
-        ])
+        ]
 
+    @_run_async
     async def test_enter_contexts_outside_lifecycle_raise(self):
         log: list = []
         es = _AEs()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es._enter_context(_Cm(log, 'x'))
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es._enter_async_context(_ACm(log, 'y'))
-        self.assertEqual(log, [])
+        assert log == []
 
+    @_run_async
     async def test_enter_contexts_after_exit_raise(self):
         log: list = []
         es = _AEs()
         async with es:
             pass
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             es._enter_context(_Cm(log, 'late'))
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es._enter_async_context(_ACm(log, 'late'))
-        self.assertEqual(log, [])
+        assert log == []
 
+    @_run_async
     async def test_enter_failure_unwinds_and_sets_error(self):
         log: list = []
 
@@ -821,17 +842,18 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             raise ValueError('boom')
 
         es = _AEs(on_enter)
-        with self.assertRaisesRegex(ValueError, 'boom'):
+        with pytest.raises(ValueError, match='boom'):
             async with es:
-                self.fail('body must not run')
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [
+                pytest.fail('body must not run')
+        assert es._exit_stacked_state == 'error'
+        assert log == [
             ('aenter', 'a'),
             ('enter', 's'),
             ('exit', 's', ValueError),
             ('aexit', 'a', ValueError),
-        ])
+        ]
 
+    @_run_async
     async def test_exit_failure_unwinds_and_sets_error(self):
         log: list = []
 
@@ -842,12 +864,13 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             raise ValueError('exit boom')
 
         es = _AEs(on_enter, on_exit)
-        with self.assertRaisesRegex(ValueError, 'exit boom'):
+        with pytest.raises(ValueError, match='exit boom'):
             async with es:
                 pass
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('aenter', 'a'), ('aexit', 'a', ValueError)])
+        assert es._exit_stacked_state == 'error'
+        assert log == [('aenter', 'a'), ('aexit', 'a', ValueError)]
 
+    @_run_async
     async def test_body_exception_propagates_and_state_is_exited(self):
         log: list = []
 
@@ -855,12 +878,13 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             await s._enter_async_context(_ACm(log, 'a'))
 
         es = _AEs(on_enter)
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             async with es:
                 raise ValueError
-        self.assertEqual(es._exit_stacked_state, 'exited')
-        self.assertEqual(log, [('aenter', 'a'), ('aexit', 'a', ValueError)])
+        assert es._exit_stacked_state == 'exited'
+        assert log == [('aenter', 'a'), ('aexit', 'a', ValueError)]
 
+    @_run_async
     async def test_body_exception_suppressed_by_nested_cm(self):
         log: list = []
 
@@ -870,27 +894,30 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
         es = _AEs(on_enter)
         async with es:
             raise ValueError
-        self.assertEqual(es._exit_stacked_state, 'exited')  # type: ignore
+        assert es._exit_stacked_state == 'exited'  # type: ignore
 
+    @_run_async
     async def test_reenter_and_double_exit_raise(self):
         es = _AEs()
         async with es:
-            with self.assertRaises(RuntimeError):
+            with pytest.raises(RuntimeError):
                 async with es:
-                    self.fail('nested body must not run')
-            self.assertEqual(es._exit_stacked_state, 'entered')
-        with self.assertRaises(RuntimeError):
+                    pytest.fail('nested body must not run')
+            assert es._exit_stacked_state == 'entered'
+        with pytest.raises(RuntimeError):
             await es.__aexit__(None, None, None)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es.__aenter__()
-        self.assertEqual(es._exit_stacked_state, 'exited')
+        assert es._exit_stacked_state == 'exited'
 
+    @_run_async
     async def test_exit_without_enter_raises(self):
         es = _AEs()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es.__aexit__(None, None, None)
-        self.assertEqual(es._exit_stacked_state, 'new')
+        assert es._exit_stacked_state == 'new'
 
+    @_run_async
     async def test_cancel_during_enter_unwinds_and_sets_error(self):
         log: list = []
         started = asyncio.Event()
@@ -905,11 +932,12 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
         task = asyncio.ensure_future(es.__aenter__())
         await started.wait()
         task.cancel()
-        with self.assertRaises(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await task
-        self.assertEqual(es._exit_stacked_state, 'error')
-        self.assertEqual(log, [('aenter', 'a'), ('aexit', 'a', asyncio.CancelledError)])
+        assert es._exit_stacked_state == 'error'
+        assert log == [('aenter', 'a'), ('aexit', 'a', asyncio.CancelledError)]
 
+    @_run_async
     async def test_concurrent_task_enter_while_entering_raises(self):
         # Two tasks racing on one instance: the second sees 'entering' and fails without disturbing the first.
         log: list = []
@@ -924,17 +952,18 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
         es = _AEs(on_enter)
         first = asyncio.ensure_future(es.__aenter__())
         await started.wait()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es.__aenter__()
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             await es.__aexit__(None, None, None)
-        self.assertEqual(es._exit_stacked_state, 'entering')
+        assert _state(es) == 'entering'
         go.set()
-        self.assertIs(await first, es)
-        self.assertEqual(es._exit_stacked_state, 'entered')
+        assert await first is es
+        assert _state(es) == 'entered'
         await es.__aexit__(None, None, None)
-        self.assertEqual(log, [('aenter', 'a'), ('aexit', 'a', None)])
+        assert log == [('aenter', 'a'), ('aexit', 'a', None)]
 
+    @_run_async
     async def test_init_wrapper_wraps_enter_only(self):
         log: list = []
 
@@ -951,13 +980,14 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
 
         async with Es(on_enter):
             log.append(('body',))
-        self.assertEqual(log, [
+        assert log == [
             ('wrapper before', True),
             ('_async_enter_contexts',),
             ('wrapper after',),
             ('body',),
-        ])
+        ]
 
+    @_run_async
     async def test_init_wrapper_with_asyncio_lock_serializes(self):
         lock = asyncio.Lock()
         log: list = []
@@ -972,9 +1002,10 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             log.append(('enter', lock.locked()))
 
         async with Es(on_enter):
-            self.assertFalse(lock.locked())
-        self.assertEqual(log, [('enter', True)])
+            assert not lock.locked()
+        assert log == [('enter', True)]
 
+    @_run_async
     async def test_init_wrapper_failure_before_yield_leaves_object_usable(self):
         class Es(_AEs):
             fail = True
@@ -986,14 +1017,15 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
                 yield
 
         es = Es()
-        with self.assertRaises(TimeoutError):
+        with pytest.raises(TimeoutError):
             await es.__aenter__()
-        self.assertEqual(es._exit_stacked_state, 'new')
+        assert es._exit_stacked_state == 'new'
         es.fail = False
         async with es:
             pass
-        self.assertEqual(es._exit_stacked_state, 'exited')
+        assert es._exit_stacked_state == 'exited'
 
+    @_run_async
     async def test_init_wrapper_swallowing_init_error_does_not_report_entered(self):
         class Es(_AEs):
             @contextlib.asynccontextmanager
@@ -1007,17 +1039,17 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             raise ValueError
 
         es = Es(on_enter)
-        with self.assertRaises(RuntimeError):
+        with pytest.raises(RuntimeError):
             async with es:
-                self.fail('body must not run')
-        self.assertEqual(es._exit_stacked_state, 'error')
+                pytest.fail('body must not run')
+        assert es._exit_stacked_state == 'error'
 
     def test_mixin_overriding_aenter_rejected(self):
         class M:
             async def __aenter__(self):
                 return self
 
-        with self.assertRaisesRegex(TypeError, '__aenter__'):
+        with pytest.raises(TypeError, match='__aenter__'):
             class Bad(M, AsyncExitStacked):  # type: ignore  # noqa
                 pass
 
@@ -1026,7 +1058,7 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, et, e, tb):
                 return None
 
-        with self.assertRaisesRegex(TypeError, '__aexit__'):
+        with pytest.raises(TypeError, match='__aexit__'):
             class Bad(M, AsyncExitStacked):  # type: ignore  # noqa
                 pass
 
@@ -1034,12 +1066,12 @@ class TestAsyncExitStacked(unittest.IsolatedAsyncioTestCase):
 ##
 
 
-class TestDefer(unittest.TestCase):
+class TestDefer:
     def test_runs_on_exit(self):
         calls = []
         with defer(lambda: calls.append('done')):
-            self.assertEqual(calls, [])
-        self.assertEqual(calls, ['done'])
+            assert calls == []
+        assert calls == ['done']
 
     def test_passes_args_and_kwargs(self):
         calls = []
@@ -1049,7 +1081,7 @@ class TestDefer(unittest.TestCase):
 
         with defer(fn, 1, 2, x=3):
             pass
-        self.assertEqual(calls, [((1, 2), {'x': 3})])
+        assert calls == [((1, 2), {'x': 3})]
 
     def test_yields_bound_callable(self):
         calls = []
@@ -1059,40 +1091,41 @@ class TestDefer(unittest.TestCase):
 
         with defer(fn, 'v') as f:
             f()
-        self.assertEqual(calls, ['v', 'v'])
+        assert calls == ['v', 'v']
 
     def test_yields_fn_itself_without_args(self):
         def fn():
             pass
 
         with defer(fn) as f:
-            self.assertIs(f, fn)
+            assert f is fn
 
     def test_runs_on_exception_and_propagates(self):
         calls = []
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             with defer(lambda: calls.append(1)):
                 raise ValueError
-        self.assertEqual(calls, [1])
+        assert calls == [1]
 
     def test_lifo_when_nested(self):
         calls = []  # type: ignore
         with defer(calls.append, 'outer'):
             with defer(calls.append, 'inner'):
                 pass
-        self.assertEqual(calls, ['inner', 'outer'])
+        assert calls == ['inner', 'outer']
 
     def test_deferred_exception_chains_body_exception(self):
         def fail():
             raise KeyError
 
-        with self.assertRaises(KeyError) as cm:
+        with pytest.raises(KeyError) as exc_info:
             with defer(fail):
                 raise ValueError
-        self.assertIsInstance(cm.exception.__context__, ValueError)
+        assert isinstance(exc_info.value.__context__, ValueError)
 
 
-class TestADefer(unittest.IsolatedAsyncioTestCase):
+class TestADefer:
+    @_run_async
     async def test_awaits_on_exit(self):
         calls = []
 
@@ -1100,31 +1133,33 @@ class TestADefer(unittest.IsolatedAsyncioTestCase):
             calls.append('done')
 
         async with adefer(fn()):
-            self.assertEqual(calls, [])
-        self.assertEqual(calls, ['done'])
+            assert calls == []
+        assert calls == ['done']
 
+    @_run_async
     async def test_awaits_on_exception_and_propagates(self):
         calls = []
 
         async def fn():
             calls.append('done')
 
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             async with adefer(fn()):
                 raise ValueError
-        self.assertEqual(calls, ['done'])
+        assert calls == ['done']
 
+    @_run_async
     async def test_accepts_future(self):
-        fut = asyncio.get_event_loop().create_future()
+        fut = asyncio.get_running_loop().create_future()
         fut.set_result(5)
         async with adefer(fut) as f:
-            self.assertIs(f, fut)
+            assert f is fut
 
 
 ##
 
 
-class TestAttrSetting(unittest.TestCase):
+class TestAttrSetting:
     def test_sets_and_restores_existing_instance_attr(self):
         class C:
             pass
@@ -1132,9 +1167,9 @@ class TestAttrSetting(unittest.TestCase):
         c = C()
         c.x = 1  # type: ignore
         with attr_setting(c, 'x', 2) as orig:
-            self.assertEqual(orig, 1)
-            self.assertEqual(c.x, 2)  # type: ignore
-        self.assertEqual(c.x, 1)  # type: ignore
+            assert orig == 1
+            assert c.x == 2  # type: ignore
+        assert c.x == 1  # type: ignore
 
     def test_deletes_when_previously_absent(self):
         class C:
@@ -1142,9 +1177,9 @@ class TestAttrSetting(unittest.TestCase):
 
         c = C()
         with attr_setting(c, 'x', 2) as orig:
-            self.assertIsNone(orig)
-            self.assertEqual(c.x, 2)  # type: ignore
-        self.assertFalse(hasattr(c, 'x'))
+            assert orig is None
+            assert c.x == 2  # type: ignore
+        assert not hasattr(c, 'x')
 
     def test_yields_default_when_absent(self):
         class C:
@@ -1152,7 +1187,7 @@ class TestAttrSetting(unittest.TestCase):
 
         sentinel_obj = object()
         with attr_setting(C(), 'x', 2, default=sentinel_obj) as orig:
-            self.assertIs(orig, sentinel_obj)
+            assert orig is sentinel_obj
 
     def test_restores_on_exception(self):
         class C:
@@ -1160,20 +1195,20 @@ class TestAttrSetting(unittest.TestCase):
 
         c = C()
         c.x = 1  # type: ignore
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             with attr_setting(c, 'x', 2):
                 raise ValueError
-        self.assertEqual(c.x, 1)  # type: ignore
+        assert c.x == 1  # type: ignore
 
     def test_deletes_on_exception_when_previously_absent(self):
         class C:
             pass
 
         c = C()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             with attr_setting(c, 'x', 2):
                 raise ValueError
-        self.assertFalse(hasattr(c, 'x'))
+        assert not hasattr(c, 'x')
 
     def test_nested(self):
         class C:
@@ -1181,9 +1216,9 @@ class TestAttrSetting(unittest.TestCase):
 
         with attr_setting(C, 'x', 1):
             with attr_setting(C, 'x', 2):
-                self.assertEqual(C.x, 2)
-            self.assertEqual(C.x, 1)
-        self.assertEqual(C.x, 0)
+                assert C.x == 2
+            assert C.x == 1
+        assert C.x == 0
 
     def test_restores_none_value(self):
         class C:
@@ -1192,11 +1227,11 @@ class TestAttrSetting(unittest.TestCase):
         c = C()
         c.x = None  # type: ignore
         with attr_setting(c, 'x', 2, default='dflt') as orig:
-            self.assertIsNone(orig)
-        self.assertTrue(hasattr(c, 'x'))
-        self.assertIsNone(c.x)  # type: ignore
+            assert orig is None
+        assert hasattr(c, 'x')
+        assert c.x is None
 
-    @unittest.expectedFailure
+    @pytest.mark.xfail
     def test_class_attr_not_materialized_on_instance(self):
         # Known issue: getattr() sees the class attribute, so on exit it's written back onto the *instance*, leaving a
         # shadowing instance attr that no longer tracks the class.
@@ -1206,7 +1241,7 @@ class TestAttrSetting(unittest.TestCase):
         c = C()
         with attr_setting(c, 'x', 2):
             pass
-        self.assertNotIn('x', vars(c))
+        assert 'x' not in vars(c)
 
 
 ##
@@ -1221,24 +1256,27 @@ class _AClosable:
         self.closed += 1
 
 
-class TestAClosing(unittest.IsolatedAsyncioTestCase):
-    async def test_alias(self):
-        self.assertIs(aclosing, AsyncClosingManager)
+class TestAClosing:
+    def test_alias(self):
+        assert aclosing is AsyncClosingManager
 
+    @_run_async
     async def test_returns_thing_and_closes(self):
         t = _AClosable()
         async with aclosing(t) as v:
-            self.assertIs(v, t)
-            self.assertEqual(t.closed, 0)
-        self.assertEqual(t.closed, 1)
+            assert v is t
+            assert t.closed == 0
+        assert t.closed == 1
 
+    @_run_async
     async def test_closes_on_exception_and_propagates(self):
         t = _AClosable()
-        with self.assertRaises(ValueError):
+        with pytest.raises(ValueError):
             async with aclosing(t):
                 raise ValueError
-        self.assertEqual(t.closed, 1)
+        assert t.closed == 1
 
+    @_run_async
     async def test_closes_async_generator_early(self):
         log: list = []
 
@@ -1253,4 +1291,4 @@ class TestAClosing(unittest.IsolatedAsyncioTestCase):
             async for i in g:
                 if i == 2:
                     break
-        self.assertEqual(log, ['finalized'])
+        assert log == ['finalized']

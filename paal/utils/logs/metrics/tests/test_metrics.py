@@ -1,5 +1,3 @@
-import unittest
-
 from ..base import LoggerMetric
 from ..base import LoggerMetricCollector
 from ..standard import TimeoutLoggerMetric
@@ -13,7 +11,6 @@ class PrintingLoggerMetricCollector(LoggerMetricCollector):
         print(f'{type(m).__name__}: {m.value}')
 
 
-class TestMetrics(unittest.TestCase):
-    def test_metrics(self):
-        pml = PrintingLoggerMetricCollector()
-        pml.metric(TimeoutLoggerMetric())
+def test_metrics():
+    pml = PrintingLoggerMetricCollector()
+    pml.metric(TimeoutLoggerMetric())

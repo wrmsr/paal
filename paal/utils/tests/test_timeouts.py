@@ -1,5 +1,4 @@
-# ruff: noqa: PT009 PT027
-import unittest
+import pytest
 
 from ..timeouts import CompositeTimeout
 from ..timeouts import DeadlineTimeout
@@ -7,34 +6,39 @@ from ..timeouts import InfiniteTimeout
 from ..timeouts import Timeout
 
 
-class TestTimeouts(unittest.TestCase):
-    def test_of(self):
-        self.assertIsInstance(Timeout.of(None), InfiniteTimeout)
-        self.assertIsInstance(Timeout.of(5), DeadlineTimeout)
-        self.assertIsInstance(Timeout.of(5.), DeadlineTimeout)
-        self.assertIsInstance(Timeout.of([5, 6]), CompositeTimeout)
+##
 
-        t = Timeout.of(5)
-        self.assertIs(Timeout.of(t), t)
 
-    def test_of_str_type_error(self):
-        with self.assertRaises(TypeError):
-            Timeout.of('5')
+def test_of():
+    assert isinstance(Timeout.of(None), InfiniteTimeout)
+    assert isinstance(Timeout.of(5), DeadlineTimeout)
+    assert isinstance(Timeout.of(5.), DeadlineTimeout)
+    assert isinstance(Timeout.of([5, 6]), CompositeTimeout)
 
-        with self.assertRaises(TypeError):
-            Timeout.of(b'5')
+    t = Timeout.of(5)
+    assert Timeout.of(t) is t
 
-    def test_empty_composite(self):
-        t = Timeout.of(())
-        self.assertFalse(t.can_expire)
-        self.assertFalse(t.expired())
-        self.assertEqual(t.remaining(), float('inf'))
-        self.assertEqual(t(), float('inf'))
-        self.assertEqual(t.remaining_or('x'), 'x')
 
-    def test_composite(self):
-        t = Timeout.of([Timeout.of(5), Timeout.of(None)])
-        self.assertTrue(t.can_expire)
-        self.assertFalse(t.expired())
-        self.assertLessEqual(t.remaining(), 5.)
-        self.assertLessEqual(t(), 5.)
+def test_of_str_type_error():
+    with pytest.raises(TypeError):
+        Timeout.of('5')
+
+    with pytest.raises(TypeError):
+        Timeout.of(b'5')
+
+
+def test_empty_composite():
+    t = Timeout.of(())
+    assert not t.can_expire
+    assert not t.expired()
+    assert t.remaining() == float('inf')
+    assert t() == float('inf')
+    assert t.remaining_or('x') == 'x'
+
+
+def test_composite():
+    t = Timeout.of([Timeout.of(5), Timeout.of(None)])
+    assert t.can_expire
+    assert not t.expired()
+    assert t.remaining() <= 5.
+    assert t() <= 5.

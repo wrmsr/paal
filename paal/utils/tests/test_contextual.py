@@ -1,6 +1,7 @@
 # ruff: noqa: UP045
 import typing as ta
-import unittest
+
+import pytest
 
 from .. import contextual as cxl
 from .. import dataclasses as dc
@@ -112,28 +113,28 @@ def int_shower_with_frobber(
 #
 
 
-class TestContextual(unittest.TestCase):
-    def test_unbound_thingy(self):
-        with self.assertRaises(cxl.UnboundError):
-            cxl._UnboundParam()()  # noqa
+def test_unbound_thingy():
+    with pytest.raises(cxl.UnboundError):
+        cxl._UnboundParam()()  # noqa
 
-    def test_shower(self):
-        with self.assertRaises(cxl.UnboundError):
-            uses_int_shower(42)
 
-        with cxl.bind({Shower[int]: IntShower()}):
-            uses_int_shower(42)
-            uses_int_shower_and_logs(42)
+def test_shower():
+    with pytest.raises(cxl.UnboundError):
+        uses_int_shower(42)
 
+    with cxl.bind({Shower[int]: IntShower()}):
+        uses_int_shower(42)
+        uses_int_shower_and_logs(42)
+
+        calls_int_shower(42)
+
+        with cxl.bind({Shower[int]: MulIntShower(2)}):
             calls_int_shower(42)
 
-            with cxl.bind({Shower[int]: MulIntShower(2)}):
+            with cxl.bind({Shower[int]: DcIncIntShower()}):
                 calls_int_shower(42)
 
-                with cxl.bind({Shower[int]: DcIncIntShower()}):
-                    calls_int_shower(42)
+        int_shower_with_frobber()
 
+        with cxl.bind({Frobber: Frobber()}):
             int_shower_with_frobber()
-
-            with cxl.bind({Frobber: Frobber()}):
-                int_shower_with_frobber()
