@@ -12,6 +12,7 @@ import dataclasses as dc
 import sys
 import typing as ta
 
+from .. import internals as dci
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _DataclassParams,  # noqa
     _FIELD,  # noqa
@@ -441,7 +442,7 @@ def _build_inline_plan(
 
 def plan_inline_fields(
         cls: type,
-        params: _DataclassParams,
+        params: dci.DataclassParams,
         instance_fields: ta.Sequence[dc.Field],
 ) -> dict[str, _InlineFieldPlan]:
     """Validate and build `_InlineFieldPlan`s (own and inherited) for `cls`."""
