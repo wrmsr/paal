@@ -11,11 +11,11 @@ ACTUAL optimized HIR graphs and native machine code emitted by the real JIT comp
 """
 import types
 
-from .... import _rt
-from ....hir.runtime.compiling import CompileReport
-from ....hir.testing import check
-from ....hir.testing import drive
-from ....hir.testing import hir_session
+from ..... import _rt
+from .....hir.runtime.compiling import CompileReport
+from .....hir.testing import check
+from .....hir.testing import drive
+from .....hir.testing import hir_session
 from ..bitset import BitIntSet
 from ..bitset import SparseBitIntSet
 from ..hashset import HashIntSet

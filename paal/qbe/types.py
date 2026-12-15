@@ -14,7 +14,7 @@ import typing as ta
 from ..utils import dataclasses as dc
 from ..utils.arena import Arena
 from ..utils.arena import arena_clear_list
-from ..utils.collections.bitset import SparseBitIntSet
+from ..utils.collections.ints.bitset import SparseBitIntSet
 from .bits import MASK32
 from .bits import MASK64
 from .check import check

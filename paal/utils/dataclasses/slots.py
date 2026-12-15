@@ -44,12 +44,11 @@ import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _FIELDS,  # noqa
-
-    _get_slots,  # noqa
+    _create_slots,  # noqa
     _dataclass_getstate,  # noqa
     _dataclass_setstate,  # noqa
+    _get_slots,  # noqa
     _update_func_cell_for__class__,  # noqa
-    _create_slots,  # noqa
 )
 
 from .names import _GENERATED_ATTR

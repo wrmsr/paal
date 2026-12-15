@@ -5,10 +5,10 @@ import dataclasses as dc
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELD,  # noqa
-    _FIELD_INITVAR,  # noqa
-    _FIELDS,  # noqa
     _DataclassParams,  # noqa
+    _FIELD,  # noqa
+    _FIELDS,  # noqa
+    _FIELD_INITVAR,  # noqa
     _fields_in_init_order,  # noqa
     _get_field,  # noqa
     _get_type_from_annotation,  # noqa
@@ -21,13 +21,12 @@ from .codegen import _GenClass
 from .codegen import _GenFunc
 from .extras import ClassExtraOptions
 from .extras import get_class_extra_options
-from .inline import _InlineFieldPlan
-from .inline import plan_inline_fields
-from .slots import _get_inherited_slots
-from .structs import ClassStructOptions
-from .structs import _StructPlan
-from .structs import _plan_struct
-from .structs import get_class_struct_options
+
+
+if ta.TYPE_CHECKING:
+    from .inline import _InlineFieldPlan
+    from .structs import ClassStructOptions
+    from .structs import _StructPlan
 
 
 ##
@@ -58,6 +57,8 @@ class _ClassProcessingContext:
 
     @cached_nullary
     def class_struct_options(self) -> ClassStructOptions:
+        from .structs import get_class_struct_options
+
         return get_class_struct_options(self._cls)
 
     ##
@@ -168,6 +169,8 @@ class _ClassProcessingContext:
 
     @cached_nullary
     def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
+        from .inline import plan_inline_fields
+
         return plan_inline_fields(self._cls, self._params, self.instance_fields())
 
     def slot_fields(self) -> list[dc.Field]:
@@ -197,6 +200,9 @@ class _ClassProcessingContext:
     def struct_plan(self) -> _StructPlan | None:
         if not self._params.slots:
             return None
+
+        from .structs import _plan_struct
+
         cso = self.class_struct_options()
         return _plan_struct(
             self._cls,
@@ -207,6 +213,8 @@ class _ClassProcessingContext:
 
     @cached_nullary
     def use_struct_cache_hash(self) -> bool:
+        from .slots import _get_inherited_slots
+
         return (
             self.struct_plan() is not None and
             _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)

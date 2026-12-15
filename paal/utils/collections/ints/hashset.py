@@ -1,8 +1,8 @@
+# ruff: noqa: SLF001 SIM110
 """
 Pure-Python, `array.array`-backed open-addressed hash set for signed 64-bit integers (`HashIntSet`).
 Zero `__paal__` annotations and zero fallback to builtin `set`/`dict`.
 """
-# ruff: noqa: SLF001, SIM110  (same-class slot access & explicit unboxed loops instead of generator expressions)
 import array
 import typing as ta
 

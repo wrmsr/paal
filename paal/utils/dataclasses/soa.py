@@ -115,7 +115,9 @@ class Soa(ta.Generic[T]):
 
     if ta.TYPE_CHECKING:
         def __init__(self, row_cls: type[T], items: ta.Iterable[T] = (), /) -> None: ...
+
         def __len__(self) -> int: ...
+
         def __bool__(self) -> bool: ...
 
         @ta.overload
@@ -135,20 +137,35 @@ class Soa(ta.Generic[T]):
         def __setitem__(self, idx: int | slice, value: T | ta.Iterable[T]) -> None: ...
 
         def __delitem__(self, idx: int | slice) -> None: ...
+
         def __iter__(self) -> ta.Iterator[T]: ...
+
         def __reversed__(self) -> ta.Iterator[T]: ...
+
         def __add__(self, other: Soa[T]) -> Soa[T]: ...
+
         def __iadd__(self, other: ta.Iterable[T]) -> Soa[T]: ...
+
         def append(self, item: T) -> None: ...
+
         def extend(self, items: ta.Iterable[T]) -> None: ...
+
         def insert(self, idx: int, item: T) -> None: ...
+
         def pop(self, idx: int = -1) -> T: ...
+
         def clear(self) -> None: ...
+
         def copy(self) -> Soa[T]: ...
+
         def reverse(self) -> None: ...
+
         def replace_reversed(self, src: Soa[T], n: int) -> None: ...
+
         def materialize(self, idx: int) -> T: ...
+
         def to_list(self) -> list[T]: ...
+
     else:
         def __new__(cls, row_cls: type[T] | None = None, items: ta.Iterable[T] = (), /) -> Soa[T]:
             if cls is Soa:
@@ -309,22 +326,27 @@ def _copy_user_methods_to_view(real_cls: type, view_cls: type) -> None:
                 continue
             if name in view_cls.__dict__:
                 continue
+
             if getattr(val, _GENERATED_ATTR, False):
                 continue
+
             if isinstance(val, types.FunctionType):
                 # Skip methods using zero-arg `super()` (`__class__` cell bound to `real_cls`).
                 if val.__code__.co_freevars and '__class__' in val.__code__.co_freevars:
                     continue
                 setattr(view_cls, name, val)
+
             elif isinstance(val, (classmethod, staticmethod)):
                 fn = val.__func__
                 if isinstance(fn, types.FunctionType) and not getattr(fn, _GENERATED_ATTR, False):
                     if fn.__code__.co_freevars and '__class__' in fn.__code__.co_freevars:
                         continue
                     setattr(view_cls, name, val)
+
             elif isinstance(val, property):
-                if (val.fget is not None and getattr(val.fget, _GENERATED_ATTR, False)) or (
-                        val.fset is not None and getattr(val.fset, _GENERATED_ATTR, False)
+                if (
+                        (val.fget is not None and getattr(val.fget, _GENERATED_ATTR, False)) or
+                        (val.fset is not None and getattr(val.fset, _GENERATED_ATTR, False))
                 ):
                     continue
                 setattr(view_cls, name, val)

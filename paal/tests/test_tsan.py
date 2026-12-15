@@ -543,7 +543,7 @@ def test_tsan_concurrent_array_locks_and_inline_ops() -> None:
 def test_tsan_concurrent_frameless_list_clear_and_sparse_bitset() -> None:
     """Layer 6 TSan stress: concurrent frameless `list.clear()` (`ll_list_clear_nofin`) + `SparseBitIntSet` ops."""
 
-    from ..utils.collections.bitset import SparseBitIntSet  # noqa: PLC0415
+    from ..utils.collections.ints.bitset import SparseBitIntSet  # noqa: PLC0415
 
     def clear_only(lst: list[object]) -> int:
         n = len(lst)

@@ -42,25 +42,19 @@ import sys
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _HAS_DEFAULT_FACTORY,  # noqa
-
+    _DataclassParams,  # noqa
     _FIELD,  # noqa
-    _FIELD_INITVAR,  # noqa
-
     _FIELDS,  # noqa
+    _FIELD_INITVAR,  # noqa
+    _HAS_DEFAULT_FACTORY,  # noqa
     _PARAMS,  # noqa
     _POST_INIT_NAME,  # noqa
-
-    _DataclassParams,  # noqa
-
-    _set_new_attribute,  # noqa
-
-    _hash_set_none,  # noqa
+    _auto_docstring,  # noqa
+    _hash_action,  # noqa
     _hash_add,  # noqa
     _hash_exception,  # noqa
-    _hash_action,  # noqa
-
-    _auto_docstring,  # noqa
+    _hash_set_none,  # noqa
+    _set_new_attribute,  # noqa
 )
 
 from ..cached import cached_nullary
@@ -76,8 +70,6 @@ from .names import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .fields_ import make_field
 from .names import _INLINE_PLANS_ATTR
-from .inline import _InlineFieldPlan
-from .inline import render_ctor_expr
 from .inline import render_tuple_expr
 from .misc import replace
 from .slots import _add_slots
@@ -93,6 +85,7 @@ from .names import _BUILTIN_TYPE_LOCAL
 from .names import _BUILTIN_TYPE_ERROR_LOCAL
 from .names import _RECURSIVE_REPR_LOCAL
 from .names import _COMPUTE_HASH_ATTR
+from .inline import _InlineProcessor
 
 
 T = ta.TypeVar('T')
@@ -664,132 +657,6 @@ class _HashProcessor(_AspectProcessor):
                 [field_struct_options(unboxed=False)(make_field(_CACHED_HASH_ATTR, int))] if use_cache else None
             ),
         )
-
-
-class _InlineProcessor(_AspectProcessor):
-    def _build_getter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
-        ctor_lines = render_ctor_expr(plan.ctor_node, 'self', '        ')
-        ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
-        if plan.nullable:
-            present_slot = plan.present_slot
-            if present_slot is None:
-                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
-            body = [
-                f'        if not self.{present_slot}:',
-                '            return None',
-                *ctor_lines,
-            ]
-        else:
-            body = ctor_lines
-        return _FuncSrc(
-            ('self',),
-            body,
-            decorator='@property',
-        )
-
-    def _build_setter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
-        if plan.nullable:
-            present_slot = plan.present_slot
-            if present_slot is None:
-                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
-            body: list[str] = [
-                '        if value is None:',
-                f'            self.{present_slot} = False',
-                *[f'            self.{leaf.slot_name} = {leaf.zero_expr}' for leaf in plan.leaf_slots],
-                '        else:',
-                f'            if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
-                (
-                    f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{plan.cls_local}.__qualname__}} or None, '
-                    f'got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
-                    f')'
-                ),
-                f'            self.{present_slot} = True',
-                *[f'            self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
-            ]
-        else:
-            body = [
-                f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
-                (
-                    f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
-                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
-                    f')'
-                ),
-                *[f'        self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
-            ]
-        return _FuncSrc(
-            ('self', 'value'),
-            body,
-            decorator=f'@{plan.field_name}.setter',
-        )
-
-    def _all_physical_slot_names(self) -> list[str]:
-        plans = self._ctx.inline_plans()
-        out: list[str] = []
-        for f in self._ctx.instance_fields():
-            if (ip := plans.get(f.name)) is not None:
-                out.extend(ip.all_slot_names())
-            else:
-                out.append(f.name)
-        return out
-
-    def _build_getstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
-        if not slots:
-            body = ['        return ()']
-        else:
-            body = [
-                '        return (',
-                *[f'            self.{s},' for s in slots],
-                '        )',
-            ]
-        return _FuncSrc(('self',), body)
-
-    def _build_setstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
-        if not slots:
-            body = ['        pass']
-        else:
-            body = [
-                f'        {_OBJECT_SETATTR_LOCAL}(self, {s!r}, state[{i}])'
-                for i, s in enumerate(slots)
-            ]
-        return _FuncSrc(('self', 'state'), body)
-
-    def process(self) -> _AspectProcessor._ProcessResult | None:
-        all_plans = self._ctx.inline_plans()
-        if not all_plans:
-            return None
-
-        frozen = self._ctx.params.frozen
-        funcs: list[_GenFunc] = []
-        for ip in all_plans.values():
-            if ip.own:
-                ip_locals: dict[str, ta.Any] = dict(ip.cls_locals)
-                if not frozen:
-                    ip_locals[_BUILTIN_TYPE_LOCAL] = type
-                    ip_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
-                funcs.append(_GenFunc(
-                    ip.field_name,
-                    lambda ip=ip: self._build_getter_src(ip),  # type: ignore[misc]
-                    setter_src=None if frozen else (lambda ip=ip: self._build_setter_src(ip)),  # type: ignore[misc]
-                    locals=ip_locals,
-                    unconditional_add=True,
-                ))
-
-        if frozen:
-            phys_slots = self._all_physical_slot_names()
-            funcs.append(_GenFunc(
-                '__getstate__',
-                lambda phys_slots=phys_slots: self._build_getstate_src(phys_slots),  # type: ignore[misc]
-            ))
-            funcs.append(_GenFunc(
-                '__setstate__',
-                lambda phys_slots=phys_slots: self._build_setstate_src(phys_slots),  # type: ignore[misc]
-                locals={_OBJECT_SETATTR_LOCAL: object.__setattr__},
-            ))
-
-        if not funcs:
-            return None
-        return _AspectProcessor._ProcessResult(funcs=funcs)
 
 
 class _ClassProcessor:

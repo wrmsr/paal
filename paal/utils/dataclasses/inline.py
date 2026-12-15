@@ -13,31 +13,37 @@ import sys
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
+    _DataclassParams,  # noqa
     _FIELD,  # noqa
-    _FIELD_INITVAR,  # noqa
     _FIELDS,  # noqa
+    _FIELD_INITVAR,  # noqa
     _PARAMS,  # noqa
     _POST_INIT_NAME,  # noqa
-    _DataclassParams,  # noqa
     _fields_in_init_order,  # noqa
 )
 
 from ..reflect import get_optional_alias_arg
 from ..reflect import is_optional_alias
+from .codegen import _FuncSrc
+from .codegen import _GenFunc
+from .context import _AspectProcessor
 from .extras import get_field_extra_options
 from .fields_ import make_field
+from .names import _BUILTIN_TYPE_ERROR_LOCAL
+from .names import _BUILTIN_TYPE_LOCAL
+from .names import _COMPUTE_HASH_ATTR
+from .names import _GENERATED_ATTR
+from .names import _HAS_INLINE_ATTR_PREFIX
+from .names import _INLINE_CLS_ATTR_PREFIX
+from .names import _INLINE_PLANS_ATTR
+from .names import _INLINE_SLOT_ATTR_PREFIX
+from .names import _OBJECT_SETATTR_LOCAL
 from .slots import _get_inherited_slots
 from .structs import UnboxedType
 from .structs import _infer_auto_unboxed
 from .structs import field_struct_options
 from .structs import get_class_struct_options
 from .structs import get_field_struct_options
-from .names import _INLINE_PLANS_ATTR
-from .names import _GENERATED_ATTR
-from .names import _COMPUTE_HASH_ATTR
-from .names import _INLINE_SLOT_ATTR_PREFIX
-from .names import _HAS_INLINE_ATTR_PREFIX
-from .names import _INLINE_CLS_ATTR_PREFIX
 
 
 ##
@@ -190,8 +196,10 @@ def _has_default_hash(cls: type) -> bool:
 def _resolve_type_expr(cls: type, field_name: str, raw: ta.Any) -> ta.Any:
     if isinstance(raw, type):
         return raw
+
     mod = sys.modules.get(cls.__module__)
     mod_globals: dict[str, ta.Any] = mod.__dict__ if mod is not None else {}
+
     if isinstance(raw, annotationlib.ForwardRef):
         try:
             return raw.evaluate(globals=mod_globals, owner=cls)
@@ -199,6 +207,7 @@ def _resolve_type_expr(cls: type, field_name: str, raw: ta.Any) -> ta.Any:
             raise TypeError(
                 f'{cls.__name__}.{field_name}: cannot resolve inline field annotation {raw!r}: {e}',
             ) from e
+
     if isinstance(raw, str):
         try:
             return eval(raw, mod_globals)  # noqa: S307
@@ -206,6 +215,7 @@ def _resolve_type_expr(cls: type, field_name: str, raw: ta.Any) -> ta.Any:
             raise TypeError(
                 f'{cls.__name__}.{field_name}: cannot resolve inline field annotation {raw!r}: {e}',
             ) from e
+
     return raw
 
 
@@ -214,6 +224,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
         raise TypeError(
             f'{owner_cls.__name__}.{field_name}: inline target must be a concrete dataclass type, got {target!r}',
         )
+
     params = getattr(target, _PARAMS, None)
     if params is None:
         raise TypeError(f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} has no dataclass params')
@@ -225,6 +236,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
         raise TypeError(
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must have slots=True and no __dict__',
         )
+
     if hasattr(target, _POST_INIT_NAME):
         raise TypeError(
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must not define __post_init__',
@@ -233,6 +245,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
         raise TypeError(
             f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} must use default generated __init__',
         )
+
     target_fields = getattr(target, _FIELDS)
     for tf in target_fields.values():
         if tf._field_type is _FIELD_INITVAR:
@@ -244,6 +257,7 @@ def _validate_target_cls(owner_cls: type, field_name: str, target: ta.Any) -> ty
                 f'{owner_cls.__name__}.{field_name}: inline target {target.__name__} '
                 f'field {tf.name!r} must have init=True',
             )
+
     return target
 
 
@@ -586,3 +600,132 @@ def render_tuple_expr(
     if node.present_slot is not None:
         return f'({tup} if {_slot(node.present_slot)} else None)'
     return tup
+
+
+##
+
+
+class _InlineProcessor(_AspectProcessor):
+    def _build_getter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
+        ctor_lines = render_ctor_expr(plan.ctor_node, 'self', '        ')
+        ctor_lines[0] = f'        return {ctor_lines[0].lstrip()}'
+        if plan.nullable:
+            present_slot = plan.present_slot
+            if present_slot is None:
+                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
+            body = [
+                f'        if not self.{present_slot}:',
+                '            return None',
+                *ctor_lines,
+            ]
+        else:
+            body = ctor_lines
+        return _FuncSrc(
+            ('self',),
+            body,
+            decorator='@property',
+        )
+
+    def _build_setter_src(self, plan: _InlineFieldPlan) -> _FuncSrc:
+        if plan.nullable:
+            present_slot = plan.present_slot
+            if present_slot is None:
+                raise TypeError(f'nullable inline plan {plan.field_name!r} missing present_slot')
+            body: list[str] = [
+                '        if value is None:',
+                f'            self.{present_slot} = False',
+                *[f'            self.{leaf.slot_name} = {leaf.zero_expr}' for leaf in plan.leaf_slots],
+                '        else:',
+                f'            if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                (
+                    f'                raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}} or None, '
+                    f'got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f')'
+                ),
+                f'            self.{present_slot} = True',
+                *[f'            self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
+            ]
+        else:
+            body = [
+                f'        if {_BUILTIN_TYPE_LOCAL}(value) is not {plan.cls_local}:',
+                (
+                    f'            raise {_BUILTIN_TYPE_ERROR_LOCAL}('
+                    f'f"expected {{{plan.cls_local}.__qualname__}}, got {{{_BUILTIN_TYPE_LOCAL}(value).__qualname__}}"'
+                    f')'
+                ),
+                *[f'        self.{leaf.slot_name} = value.{leaf.source_attr}' for leaf in plan.leaf_slots],
+            ]
+        return _FuncSrc(
+            ('self', 'value'),
+            body,
+            decorator=f'@{plan.field_name}.setter',
+        )
+
+    def _all_physical_slot_names(self) -> list[str]:
+        plans = self._ctx.inline_plans()
+        out: list[str] = []
+        for f in self._ctx.instance_fields():
+            if (ip := plans.get(f.name)) is not None:
+                out.extend(ip.all_slot_names())
+            else:
+                out.append(f.name)
+        return out
+
+    def _build_getstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
+        if not slots:
+            body = ['        return ()']
+        else:
+            body = [
+                '        return (',
+                *[f'            self.{s},' for s in slots],
+                '        )',
+            ]
+        return _FuncSrc(('self',), body)
+
+    def _build_setstate_src(self, slots: ta.Sequence[str]) -> _FuncSrc:
+        if not slots:
+            body = ['        pass']
+        else:
+            body = [
+                f'        {_OBJECT_SETATTR_LOCAL}(self, {s!r}, state[{i}])'
+                for i, s in enumerate(slots)
+            ]
+        return _FuncSrc(('self', 'state'), body)
+
+    def process(self) -> _AspectProcessor._ProcessResult | None:
+        all_plans = self._ctx.inline_plans()
+        if not all_plans:
+            return None
+
+        frozen = self._ctx.params.frozen
+        funcs: list[_GenFunc] = []
+        for ip in all_plans.values():
+            if ip.own:
+                ip_locals: dict[str, ta.Any] = dict(ip.cls_locals)
+                if not frozen:
+                    ip_locals[_BUILTIN_TYPE_LOCAL] = type
+                    ip_locals[_BUILTIN_TYPE_ERROR_LOCAL] = TypeError
+                funcs.append(_GenFunc(
+                    ip.field_name,
+                    lambda ip=ip: self._build_getter_src(ip),  # type: ignore[misc]
+                    setter_src=None if frozen else (lambda ip=ip: self._build_setter_src(ip)),  # type: ignore[misc]
+                    locals=ip_locals,
+                    unconditional_add=True,
+                ))
+
+        if frozen:
+            phys_slots = self._all_physical_slot_names()
+            funcs.append(_GenFunc(
+                '__getstate__',
+                lambda phys_slots=phys_slots: self._build_getstate_src(phys_slots),  # type: ignore[misc]
+            ))
+            funcs.append(_GenFunc(
+                '__setstate__',
+                lambda phys_slots=phys_slots: self._build_setstate_src(phys_slots),  # type: ignore[misc]
+                locals={_OBJECT_SETATTR_LOCAL: object.__setattr__},
+            ))
+
+        if not funcs:
+            return None
+        return _AspectProcessor._ProcessResult(funcs=funcs)

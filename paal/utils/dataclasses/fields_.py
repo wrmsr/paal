@@ -3,9 +3,8 @@ import dataclasses as dc
 import typing as ta
 
 from dataclasses import (  # type: ignore[attr-defined]  # noqa
-    _FIELD_CLASSVAR,  # noqa
-
     _FIELDS,  # noqa
+    _FIELD_CLASSVAR,  # noqa
 )
 
 from .. import check

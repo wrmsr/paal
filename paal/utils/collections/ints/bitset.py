@@ -1,3 +1,4 @@
+# ruff: noqa: SLF001 SIM110
 """
 Pure-Python, `array.array`-backed bitsets for non-negative integers:
 
@@ -6,7 +7,6 @@ Pure-Python, `array.array`-backed bitsets for non-negative integers:
 - `SparseBitIntSet`: hybrid inline 64-bit low range (`_r0` bits `0..31`, `_r1` bits `32..63`) plus a single sorted
   interleaved `array('I')` `[key0, word0, key1, word1, ...]` buffer for sparse high integers.
 """
-# ruff: noqa: SLF001, SIM110  (same-class slot access & explicit unboxed loops instead of generator expressions)
 import array
 import typing as ta
 
