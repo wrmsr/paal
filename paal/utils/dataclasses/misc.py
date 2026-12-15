@@ -73,49 +73,6 @@ def is_immediate_dataclass(cls: type) -> bool:
 ##
 
 
-def _install_dataclass_fn(cls: type, fn: ta.Any, fn_name: str | None = None) -> None:
-    if fn_name is None:
-        fn_name = str(fn.__name__)
-    setattr(cls, fn_name, fn)
-    fn.__qualname__ = f'{cls.__qualname__}.{fn_name}'
-
-
-##
-
-
-def install_cache_hash(
-        *,
-        cached_hash_attr: str = '__dataclass_hash__',
-) -> ta.Callable[[type[T]], type[T]]:
-    def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and dc.is_dataclass(cls)):
-            raise TypeError(cls)
-
-        # dict lookup, not attribute - an eq=True/frozen=False dataclass sets __hash__ to None in the class dict, which
-        # is just as unusable here as an absent or inherited one.
-        if (
-                (real_hash := cls.__dict__.get('__hash__')) is None or
-                real_hash is object.__hash__
-        ):
-            raise TypeError(cls)
-
-        def cached_hash(self) -> int:
-            try:
-                return object.__getattribute__(self, cached_hash_attr)
-            except AttributeError:
-                object.__setattr__(self, cached_hash_attr, h := real_hash(self))
-            return h
-
-        _install_dataclass_fn(cls, cached_hash, '__hash__')
-
-        return cls
-
-    return inner
-
-
-##
-
-
 def maybe_post_init(sup: ta.Any) -> bool:
     if not isinstance(sup, super):
         raise TypeError(sup)
@@ -125,88 +82,6 @@ def maybe_post_init(sup: ta.Any) -> bool:
         return False
     fn()
     return True
-
-
-##
-
-
-def dataclass_repr(
-        obj: ta.Any,
-        *,
-        terse: bool = False,
-        filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, dc.Field, ta.Any], bool],
-            ta.Literal['omit_none', 'omit_falsey'],
-            None,
-        ] = None,
-) -> str:
-    if filter == 'omit_none':
-        filter = lambda o, f, v: v is not None  # noqa
-    elif filter == 'omit_falsey':
-        filter = lambda o, f, v: bool(v)  # noqa
-
-    lst: list[str] = [
-        f'{obj.__class__.__qualname__}(',
-    ]
-
-    i = 0
-    for f in dc.fields(obj):
-        if not f.repr:
-            continue
-
-        v = getattr(obj, f.name)
-
-        if filter is not None and not filter(obj, f, v):
-            continue
-
-        if i:
-            lst.append(', ')
-        i += 1
-
-        if not terse:
-            lst.append(f.name)
-            lst.append('=')
-
-        lst.append(repr(v))
-
-    lst.append(')')
-
-    return ''.join(lst)
-
-
-def dataclass_repr_omit_none(obj: ta.Any) -> str:
-    return dataclass_repr(obj, filter='omit_none')
-
-
-def dataclass_repr_omit_falsey(obj: ta.Any) -> str:
-    return dataclass_repr(obj, filter='omit_falsey')
-
-
-def install_repr(
-        *,
-        terse: bool = False,
-        filter: ta.Union[  # noqa
-            ta.Callable[[ta.Any, dc.Field, ta.Any], bool],
-            ta.Literal['omit_none', 'omit_falsey'],
-            None,
-        ] = None,
-) -> ta.Callable[[type[T]], type[T]]:
-    def inner(cls: type[T]) -> type[T]:
-        if not (isinstance(cls, type) and dc.is_dataclass(cls)):
-            raise TypeError(cls)
-
-        def repr_impl(self) -> str:
-            return dataclass_repr(
-                self,
-                terse=terse,
-                filter=filter,
-            )
-
-        _install_dataclass_fn(cls, repr_impl, '__repr__')
-
-        return cls
-
-    return inner
 
 
 ##

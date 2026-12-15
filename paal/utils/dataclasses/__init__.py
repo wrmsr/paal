@@ -77,14 +77,7 @@ from .misc import (  # noqa
 
     is_immediate_dataclass,
 
-    install_cache_hash,
-
     maybe_post_init,
-
-    dataclass_repr,
-    dataclass_repr_omit_none,
-    dataclass_repr_omit_falsey,
-    install_repr,
 
     dataclass_descriptor_method,
 )

@@ -41,6 +41,11 @@ _INLINE_PLANS_ATTR = '__paal_dataclass_inline_plans__'
 _GENERATED_ATTR = '__generated_by_dataclasses__'
 _COMPUTE_HASH_ATTR = '__paal_compute_hash__'
 
+_INLINE_SLOT_ATTR_PREFIX = 'dataclass_inline'
+_HAS_INLINE_ATTR_PREFIX = 'dataclass_has_inline'
+_INLINE_CLS_ATTR_PREFIX = 'dataclass_inline_cls'
+
+
 _ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
     'bool': 'False',
     'i8': '0',
@@ -58,16 +63,16 @@ _ZERO_EXPR_BY_UNBOXED: ta.Mapping[str, str] = {
 
 def _inline_slot_name(parts: ta.Sequence[str]) -> str:
     # Starts and ends with `__` so Python never applies class-private name mangling even inside an AOT class body.
-    return f'__dataclass_inline_{"__".join(parts)}__'
+    return f'__{_INLINE_SLOT_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _inline_present_slot_name(parts: ta.Sequence[str]) -> str:
     # Disjoint prefix from `_inline_slot_name` so a target field named `present` can never collide.
-    return f'__dataclass_has_inline_{"__".join(parts)}__'
+    return f'__{_HAS_INLINE_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _inline_cls_local(parts: ta.Sequence[str]) -> str:
-    return f'__dataclass_inline_cls_{"__".join(parts)}__'
+    return f'__{_INLINE_CLS_ATTR_PREFIX}__{"__".join(parts)}__'
 
 
 def _make_present_field(slot_name: str) -> dc.Field:

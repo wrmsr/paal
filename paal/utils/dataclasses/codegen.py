@@ -86,7 +86,7 @@ def _resolve_class_src(src: _ClassSrc | ta.Callable[[], _ClassSrc]) -> _ClassSrc
     return src if isinstance(src, _ClassSrc) else src()
 
 
-class _FuncBuilder:
+class _CodeBuilder:
     def __init__(
             self,
             globals: dict[str, ta.Any],  # noqa
@@ -234,7 +234,81 @@ class _FuncBuilder:
                         fn_locals.update(m.locals)
         return fn_locals
 
-    def add_fns_to_class(self, cls: type) -> None:
+    def _add_item_to_class(
+            self,
+            cls: type,
+            item: _GenDef,
+            cf_obj: ta.Any,
+    ) -> None:
+        if isinstance(item, _GenClass):
+            cf_cls = ta.cast(type, cf_obj)
+            cf_cls.__qualname__ = f'{cls.__qualname__}.{item.name}'
+            cf_cls.__module__ = cls.__module__
+
+            for mname, mval in cf_cls.__dict__.items():
+                if isinstance(mval, property):
+                    if mval.fget is not None:
+                        mval.fget.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
+                        setattr(mval.fget, _GENERATED_ATTR, True)
+
+                    if mval.fset is not None:
+                        mval.fset.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
+                        setattr(mval.fset, _GENERATED_ATTR, True)
+
+                elif isinstance(mval, types.FunctionType):
+                    mval.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
+                    setattr(mval, _GENERATED_ATTR, True)
+
+                elif (
+                        isinstance(mval, (classmethod, staticmethod)) and
+                        isinstance(mval.__func__, types.FunctionType)
+                ):
+                    mval.__func__.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
+                    setattr(mval.__func__, _GENERATED_ATTR, True)
+
+            if item.post_process is not None:
+                cf_cls = item.post_process(cls, cf_cls)
+            cf_obj = cf_cls
+
+        elif isinstance(item, _GenFunc):
+            if isinstance(cf_obj, property):
+                if cf_obj.fget is not None:
+                    cf_obj.fget.__qualname__ = f'{cls.__qualname__}.{item.name}'
+                    setattr(cf_obj.fget, _GENERATED_ATTR, True)
+
+                if cf_obj.fset is not None:
+                    cf_obj.fset.__qualname__ = f'{cls.__qualname__}.{item.name}'
+                    setattr(cf_obj.fset, _GENERATED_ATTR, True)
+
+            else:
+                cf_obj.__qualname__ = f'{cls.__qualname__}.{cf_obj.__name__}'
+                setattr(cf_obj, _GENERATED_ATTR, True)
+
+                if item.annotation_fields is not None:
+                    return_type = item.return_type
+                    if return_type is NO_RETURN_TYPE:
+                        return_type = dc.MISSING
+                    annotate_fn = _make_annotate_function(cls, item.name, item.annotation_fields, return_type)
+                    cf_obj.__annotate__ = annotate_fn
+
+        else:
+            raise TypeError(item)
+
+        if item.unconditional_add:
+            setattr(cls, item.name, cf_obj)
+
+        else:
+            already_exists = _set_new_attribute(cls, item.name, cf_obj)
+
+            # See if it's an error to overwrite this particular attribute.
+            if already_exists and (msg_extra := item.overwrite_error):
+                error_msg = f'Cannot overwrite attribute {item.name} in class {cls.__name__}'
+                if msg_extra is not True:
+                    error_msg = f'{error_msg} {msg_extra}'
+
+                raise TypeError(error_msg)
+
+    def add_items_to_class(self, cls: type) -> None:
         resolved: list[_FuncSrc | _ClassSrc] = [
             _resolve_func_src(d.src) if isinstance(d, _GenFunc) else _resolve_class_src(d.src)
             for d in self._defs
@@ -249,59 +323,4 @@ class _FuncBuilder:
 
         # Now that we've generated the functions/classes, assign them into cls.
         for item, cf_obj in zip(self._defs, cf_objs):
-            if isinstance(item, _GenClass):
-                cf_cls = ta.cast(type, cf_obj)
-                cf_cls.__qualname__ = f'{cls.__qualname__}.{item.name}'
-                cf_cls.__module__ = cls.__module__
-                for mname, mval in cf_cls.__dict__.items():
-                    if isinstance(mval, property):
-                        if mval.fget is not None:
-                            mval.fget.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                            setattr(mval.fget, _GENERATED_ATTR, True)
-                        if mval.fset is not None:
-                            mval.fset.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                            setattr(mval.fset, _GENERATED_ATTR, True)
-                    elif isinstance(mval, types.FunctionType):
-                        mval.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                        setattr(mval, _GENERATED_ATTR, True)
-                    elif (
-                            isinstance(mval, (classmethod, staticmethod)) and
-                            isinstance(mval.__func__, types.FunctionType)
-                    ):
-                        mval.__func__.__qualname__ = f'{cf_cls.__qualname__}.{mname}'
-                        setattr(mval.__func__, _GENERATED_ATTR, True)
-
-                if item.post_process is not None:
-                    cf_cls = item.post_process(cls, cf_cls)
-                cf_obj = cf_cls
-            else:
-                if isinstance(cf_obj, property):
-                    if cf_obj.fget is not None:
-                        cf_obj.fget.__qualname__ = f'{cls.__qualname__}.{item.name}'
-                        setattr(cf_obj.fget, _GENERATED_ATTR, True)
-                    if cf_obj.fset is not None:
-                        cf_obj.fset.__qualname__ = f'{cls.__qualname__}.{item.name}'
-                        setattr(cf_obj.fset, _GENERATED_ATTR, True)
-                else:
-                    cf_obj.__qualname__ = f'{cls.__qualname__}.{cf_obj.__name__}'
-                    setattr(cf_obj, _GENERATED_ATTR, True)
-
-                    if item.annotation_fields is not None:
-                        return_type = item.return_type
-                        if return_type is NO_RETURN_TYPE:
-                            return_type = dc.MISSING
-                        annotate_fn = _make_annotate_function(cls, item.name, item.annotation_fields, return_type)
-                        cf_obj.__annotate__ = annotate_fn
-
-            if item.unconditional_add:
-                setattr(cls, item.name, cf_obj)
-            else:
-                already_exists = _set_new_attribute(cls, item.name, cf_obj)
-
-                # See if it's an error to overwrite this particular attribute.
-                if already_exists and (msg_extra := item.overwrite_error):
-                    error_msg = f'Cannot overwrite attribute {item.name} in class {cls.__name__}'
-                    if msg_extra is not True:
-                        error_msg = f'{error_msg} {msg_extra}'
-
-                    raise TypeError(error_msg)
+            self._add_item_to_class(cls, item, cf_obj)

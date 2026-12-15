@@ -64,7 +64,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from ..cached import cached_nullary
-from .codegen import _FuncBuilder
+from .codegen import _CodeBuilder
 from .codegen import _FuncSrc
 from .codegen import _GenDef
 from .codegen import _GenFunc
@@ -228,7 +228,7 @@ class _InitProcessor(_AspectProcessor):
                     if fi_value == fi.f.name:
                         val_var = fi.f.name
                     else:
-                        val_var = f'__dataclass_inline_val_{fi.f.name}__'
+                        val_var = f'__dataclass_inline_val__{fi.f.name}__'
                         body_lines.append(f'        {val_var} = {fi_value}')
                     if ip.nullable:
                         present_slot = ip.present_slot
@@ -985,10 +985,10 @@ class _ClassProcessor:
             if apr.classes:
                 gen_defs.extend(apr.classes)
 
-        _FuncBuilder(
+        _CodeBuilder(
             fn_globals,
             gen_defs,
-        ).add_fns_to_class(cls)
+        ).add_items_to_class(cls)
 
         ##
         # Postprocessing

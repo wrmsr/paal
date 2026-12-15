@@ -1,4 +1,4 @@
-# 100 - PyPy-Inspired Numeric, String, and OOP Optimizations
+# 101 - PyPy-Inspired Numeric, String, and OOP Optimizations
 
 ## 1. Goal and Methodology
 

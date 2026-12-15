@@ -1,4 +1,4 @@
-# 102 – The real benchmark suite
+# 103 – The real benchmark suite
 
 `paal.tools.bench_real.workloads` has one importable module per benchmark. The registry selects a module by name
 and records the number of units in one timed call. A module can define `work(n)` directly or provide `make_work()`

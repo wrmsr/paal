@@ -152,9 +152,9 @@ def test_soa_mutable_layout_views_dc_utils_and_inline_fields() -> None:
     assert isinstance(getattr(s, '_col_score'), array.array) and getattr(s, '_col_score').typecode == 'd'
     assert isinstance(getattr(s, '_col_name'), list)
     assert isinstance(getattr(s, '_col_payload'), list)
-    assert isinstance(getattr(s, '_col___dataclass_inline_sym__type__'), array.array)
-    assert isinstance(getattr(s, '_col___dataclass_has_inline_tag__'), array.array)
-    assert isinstance(getattr(s, '_col___dataclass_inline_tag__label__'), list)
+    assert isinstance(getattr(s, '_col___dataclass_inline__sym__type__'), array.array)
+    assert isinstance(getattr(s, '_col___dataclass_has_inline__tag__'), array.array)
+    assert isinstance(getattr(s, '_col___dataclass_inline__tag__label__'), list)
 
     r0 = _SoaRow(-7, 42, 1 << 40, True, 2.5, 'alpha', [1, 2], _SoaSym(3, 4), _SoaTag('t0', 9))
     r1 = _SoaRow(10, 20, -5, False, -1.25, 'beta', None, _SoaSym(5, 6), None)
@@ -238,7 +238,7 @@ def test_soa_mutable_layout_views_dc_utils_and_inline_fields() -> None:
     assert s[0].sym == _SoaSym(77, 88)
     s[0].tag = None
     assert s[0].tag is None
-    assert getattr(s, '_col___dataclass_inline_tag__label__')[0] is None
+    assert getattr(s, '_col___dataclass_inline__tag__label__')[0] is None
     s[0].tag = _SoaTag('restored', 123)
     assert s[0].tag == _SoaTag('restored', 123)
     with pytest.raises(TypeError, match='_SoaTag'):

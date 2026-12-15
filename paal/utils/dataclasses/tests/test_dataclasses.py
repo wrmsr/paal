@@ -5,7 +5,7 @@ import unittest
 import pytest
 
 from ... import dataclasses as dc
-from ..processing import _CACHED_HASH_ATTR
+from ..context import _CACHED_HASH_ATTR
 
 
 ##
@@ -31,59 +31,6 @@ class TestIsImmediate(unittest.TestCase):
         self.assertTrue(dc.is_immediate_dataclass(self.B))
         self.assertFalse(dc.is_immediate_dataclass(self.C))
         self.assertTrue(dc.is_immediate_dataclass(self.D))
-
-
-##
-
-
-@dc.dataclass()
-class CountingHashThing:
-    hash: int = 0
-    num_times_hashed: int = 0
-
-    def __hash__(self):
-        self.num_times_hashed += 1
-        return self.hash
-
-
-class TestCacheHash(unittest.TestCase):
-    def test_cache_hash(self):
-        @dc.dataclass(frozen=True)
-        class Foo:
-            thing: CountingHashThing = dc.field(default_factory=CountingHashThing)
-
-        f = Foo()
-        h1 = hash(f)
-        self.assertEqual(f.thing.num_times_hashed, 1)
-        h2 = hash(f)
-        self.assertEqual(f.thing.num_times_hashed, 2)
-        self.assertEqual(h1, h2)
-
-        dc.install_cache_hash()(Foo)
-
-        f = Foo()
-        h1 = hash(f)
-        self.assertEqual(f.thing.num_times_hashed, 1)
-        h2 = hash(f)
-        self.assertEqual(f.thing.num_times_hashed, 1)
-        self.assertEqual(h1, h2)
-
-    def test_cache_hash_rejects_unhashable(self):
-        # eq=True/frozen=False dataclasses set __hash__ to None - there is nothing to cache.
-        @dc.dataclass()
-        class Foo:
-            i: int
-
-        with self.assertRaises(TypeError):
-            dc.install_cache_hash()(Foo)
-
-    def test_cache_hash_rejects_default_hash(self):
-        @dc.dataclass(eq=False)
-        class Foo:
-            i: int
-
-        with self.assertRaises(TypeError):
-            dc.install_cache_hash()(Foo)
 
 
 ##
@@ -158,32 +105,6 @@ def test_dc_desc():
         fn = Foo(1, _fn)
 
     assert Bar().fn(1) == 3  # type: ignore  # FIXME
-
-
-##
-
-
-@dc.install_repr(filter='omit_none')
-@dc.dataclass()
-class WithOmitNoneRepr:
-    a: ta.Optional[str] = None
-    b: ta.Optional[str] = None
-    c: ta.Optional[str] = None
-
-
-def test_filtered_repr():
-    assert repr(WithOmitNoneRepr(b='hi')) == "WithOmitNoneRepr(b='hi')"
-
-
-@dc.install_repr(terse=True)
-@dc.dataclass()
-class WithTerseRepr:
-    a: str
-    b: str
-
-
-def test_terse_repr():
-    assert repr(WithTerseRepr('hi', 'there')) == "WithTerseRepr('hi', 'there')"
 
 
 ##
@@ -1005,8 +926,8 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
 
     # 1. Physical layout: backing unboxed i32 slots live directly on `_InlineMutableOuter`, no `sym` slot!
     assert isinstance(_InlineMutableOuter.__dict__['sym'], property)
-    pm_t = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline_sym__type__')
-    pm_i = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline_sym__id__')
+    pm_t = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline__sym__type__')
+    pm_i = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline__sym__id__')
     assert pm_t is not None and pm_t[2] == 'i32'
     assert pm_i is not None and pm_i[2] == 'i32'
     assert _rt.plan_slot_attr(_InlineMutableOuter, 'sym') is None
@@ -1096,9 +1017,9 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     assert ro0.mid == _RecMid(_OrdPair(1, y=2), 3)
     assert ro0 < ro1 and ro1 > ro0 and ro0 <= ro0_dup and ro0 >= ro0_dup
     assert hash(ro0) == hash((_RecMid(_OrdPair(1, y=2), 3), 0))
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline_mid__pair__x__')[2] == 'i32'  # type: ignore[index]
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline_mid__pair__y__')[2] == 'i32'  # type: ignore[index]
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline_mid__z__')[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__pair__x__')[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__pair__y__')[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__z__')[2] == 'i32'  # type: ignore[index]
 
     # Ordering when target has order=False must still raise TypeError (same as ceval).
     @dc.dataclass(frozen=True, slots=True, order=True)
@@ -1166,9 +1087,9 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     # 1. Physical layout: presence flag is unboxed 1-byte `bool`, leaves are unboxed `i32`.
     assert isinstance(_InlineMutableNullableOuter.__dict__['sym'], property)
-    pm_p = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_has_inline_sym__')
-    pm_t = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline_sym__type__')
-    pm_i = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline_sym__id__')
+    pm_p = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_has_inline__sym__')
+    pm_t = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline__sym__type__')
+    pm_i = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline__sym__id__')
     assert pm_p is not None and pm_p[2] == 'bool'
     assert pm_t is not None and pm_t[2] == 'i32'
     assert pm_i is not None and pm_i[2] == 'i32'
@@ -1193,8 +1114,8 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert m1.sym is None
     assert m1 == _InlineMutableNullableOuter(2, None, 99)
     # Zeroing leaves ensures equality after None transition matches fresh None!
-    assert getattr(m1, '__dataclass_inline_sym__type__') == 0
-    assert getattr(m1, '__dataclass_inline_sym__id__') == 0
+    assert getattr(m1, '__dataclass_inline__sym__type__') == 0
+    assert getattr(m1, '__dataclass_inline__sym__id__') == 0
 
     m1.sym = _InlineSym(5, 6)
     assert m1.sym == _InlineSym(5, 6)
@@ -1337,8 +1258,8 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert hash(r_none) == hash((None, 5))
     assert hash(r_mid_none) == hash((_RecMidNull(None, 0), 5))
     assert hash(r_mid_sym) == hash((_RecMidNull(_InlineSym(1, 2), 7), 5))
-    pm_mid = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline_mid__')
-    pm_mid_sym = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline_mid__sym__')
+    pm_mid = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline__mid__')
+    pm_mid_sym = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline__mid__sym__')
     assert pm_mid is not None and pm_mid[2] == 'bool'
     assert pm_mid_sym is not None and pm_mid_sym[2] == 'bool'
 

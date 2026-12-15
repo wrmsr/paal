@@ -62,52 +62,6 @@ class _ClassProcessingContext:
     def class_struct_options(self) -> ClassStructOptions:
         return get_class_struct_options(self._cls)
 
-    @cached_nullary
-    def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
-        return plan_inline_fields(self._cls, self._params, self.instance_fields())
-
-    def slot_fields(self) -> list[dc.Field]:
-        plans = self.inline_plans()
-        out: list[dc.Field] = []
-        for f in self.instance_fields():
-            if (ip := plans.get(f.name)) is not None:
-                if ip.own:
-                    out.extend(ip.all_slot_fields())
-            else:
-                out.append(f)
-        return out
-
-    def all_slot_fields(self) -> list[dc.Field]:
-        """All physical backing fields for `cls`, including inherited inline backing fields."""
-
-        plans = self.inline_plans()
-        out: list[dc.Field] = []
-        for f in self.instance_fields():
-            if (ip := plans.get(f.name)) is not None:
-                out.extend(ip.all_slot_fields())
-            else:
-                out.append(f)
-        return out
-
-    @cached_nullary
-    def struct_plan(self) -> _StructPlan | None:
-        if not self._params.slots:
-            return None
-        cso = self.class_struct_options()
-        return _plan_struct(
-            self._cls,
-            self.slot_fields(),
-            no_gc=cso.no_gc or False,
-            unboxed=cso.unboxed,
-        )
-
-    @cached_nullary
-    def use_struct_cache_hash(self) -> bool:
-        return (
-            self.struct_plan() is not None and
-            _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
-        )
-
     ##
     # Fields
 
@@ -209,6 +163,55 @@ class _ClassProcessingContext:
         return _ClassProcessingContext.FieldsInInitOrder(
             std_init_flds,
             kw_only_init_flds,
+        )
+
+    ##
+    # Extension stuff
+
+    @cached_nullary
+    def inline_plans(self) -> ta.Mapping[str, _InlineFieldPlan]:
+        return plan_inline_fields(self._cls, self._params, self.instance_fields())
+
+    def slot_fields(self) -> list[dc.Field]:
+        plans = self.inline_plans()
+        out: list[dc.Field] = []
+        for f in self.instance_fields():
+            if (ip := plans.get(f.name)) is not None:
+                if ip.own:
+                    out.extend(ip.all_slot_fields())
+            else:
+                out.append(f)
+        return out
+
+    def all_slot_fields(self) -> list[dc.Field]:
+        """All physical backing fields for `cls`, including inherited inline backing fields."""
+
+        plans = self.inline_plans()
+        out: list[dc.Field] = []
+        for f in self.instance_fields():
+            if (ip := plans.get(f.name)) is not None:
+                out.extend(ip.all_slot_fields())
+            else:
+                out.append(f)
+        return out
+
+    @cached_nullary
+    def struct_plan(self) -> _StructPlan | None:
+        if not self._params.slots:
+            return None
+        cso = self.class_struct_options()
+        return _plan_struct(
+            self._cls,
+            self.slot_fields(),
+            no_gc=cso.no_gc or False,
+            unboxed=cso.unboxed,
+        )
+
+    @cached_nullary
+    def use_struct_cache_hash(self) -> bool:
+        return (
+            self.struct_plan() is not None and
+            _CACHED_HASH_ATTR not in _get_inherited_slots(self._cls)
         )
 
 
