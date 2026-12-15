@@ -984,7 +984,7 @@ def test_llpy_lib_cpy_annotations() -> None:
     import re  # noqa: PLC0415
 
     cpy_root = pathlib.Path(__file__).resolve().parents[3] / 'ref' / 'cpython'
-    if not cpy_root.exists():
+    if not cpy_root.exists() or not any(cpy_root.iterdir()):
         pytest.skip('ref/cpython not present')
 
     lib_dir = pathlib.Path(__file__).resolve().parent.parent / 'lib'
