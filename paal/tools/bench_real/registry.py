@@ -50,6 +50,8 @@ def _workloads() -> dict[str, tuple[WorkloadModule, int]]:
         sizes = {'http_ping': 30, **sizes}
     if _available('omdev'):
         sizes.update(minitui_pdcmark=1, minitui=2, qr=3)
+    if _available('omxtra'):
+        sizes.update(astvm=1)
     return {name: (WorkloadModule(name), units) for name, units in sizes.items()}
 
 

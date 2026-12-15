@@ -98,3 +98,67 @@ def test_streamed_markdown_matches_whole_document() -> None:
     assert chunks == minitui_pdcmark._chunks(32 * 1024)
     expected = parse_markdown_with(get_markdown_stream('pdcmark'), document)
     assert minitui_pdcmark.make_work()(1) == [expected]
+
+
+def test_astvm_workload_matches_cpython() -> None:
+    pytest.importorskip('omxtra.astvm')
+    import builtins
+    import types
+
+    from ..tools.bench_real.workloads import astvm as astvm_workload
+
+    assert 'astvm' in REAL_WORKLOADS
+
+    rules_mod = types.ModuleType('rules')
+    exec(astvm_workload._RULES_SOURCE, rules_mod.__dict__)
+
+    config_mod = types.ModuleType('config')
+    config_mod.__dict__.update({'tax_pct': 8, 'discounts': {'vip': 15, 'bulk': 10}, 'threshold': 100})
+
+    real_import = builtins.__import__
+    fake_mods = {'rules': rules_mod, 'config': config_mod}
+
+    def fake_import(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002, ANN001, ANN202
+        if name in fake_mods:
+            return fake_mods[name]
+        return real_import(name, globals, locals, fromlist, level)
+
+    catalog = astvm_workload._catalog_for(0)
+    audit_log: list[str] = []
+
+    def lookup_price(sku: str) -> dict[str, int]:
+        if sku not in catalog:
+            raise LookupError(sku)
+        return catalog[sku]
+
+    class Audit:
+        def record(self, item: str) -> None:
+            audit_log.append(item)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, cls, exc, tb):  # noqa: ANN001
+            audit_log.append('exit-exc' if exc is not None else 'exit')
+            return False
+
+    ns: dict[str, object] = {
+        '__builtins__': {**builtins.__dict__, '__import__': fake_import},
+        'audit': Audit(),
+        'lookup_price': lookup_price,
+        'batch': astvm_workload._batch_for(0),
+    }
+    exec(astvm_workload._GUEST_PROGRAM, ns)
+
+    fn = astvm_workload.make_work()
+    first = fn(1)
+    assert first == fn(1)
+
+    summary, score_res, _eval_res, branch_a, branch_b, steps_used, audit_count = first[0]
+    assert summary == ns['summary']
+    rows = [{'qty': i + 1, 'weight': 4} for i in range(4)]
+    assert score_res == ns['score_batch'](rows, rows, bonus=2)  # type: ignore[operator]
+    assert audit_count == len(audit_log)
+    assert branch_a[:4] == (10, 25, 38, None)
+    assert branch_b[:4] == (29, -20, 43, None)
+    assert steps_used > 0
