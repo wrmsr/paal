@@ -68,6 +68,10 @@ dep-freeze: venv
 build: venv
 	${PYTHON} setup.py build_ext --inplace
 
+.PHONY: cmake-build
+cmake-build:
+	rm -rf cmake-build || true ; \
+
 
 ### Fix & Check
 
