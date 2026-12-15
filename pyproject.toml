@@ -25,7 +25,7 @@ license-files = [
     'paal/llpy/lib/LICENSE',
     'paal/pyops/LICENSE',
     'paal/qbe/LICENSE',
-    'paal/utils/dataclasses/LICENSE',
+    'paal/utils/dataclasses/processing/LICENSE',
 ]
 
 readme = 'README.md'
