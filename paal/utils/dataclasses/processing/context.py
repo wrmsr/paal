@@ -30,7 +30,7 @@ if ta.TYPE_CHECKING:
 ##
 
 
-class _ClassProcessingContext:
+class _ProcessingContext:
     def __init__(
             self,
             cls: type,
@@ -157,7 +157,7 @@ class _ClassProcessingContext:
     @cached_nullary
     def fields_in_init_order(self) -> FieldsInInitOrder:
         (std_init_flds, kw_only_init_flds) = _fields_in_init_order(self.all_init_fields())
-        return _ClassProcessingContext.FieldsInInitOrder(
+        return _ProcessingContext.FieldsInInitOrder(
             std_init_flds,
             kw_only_init_flds,
         )

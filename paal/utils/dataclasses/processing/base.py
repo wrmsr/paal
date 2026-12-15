@@ -3,14 +3,14 @@ import typing as ta
 
 from .codegen import _GenClass
 from .codegen import _GenFunc
-from .context import _ClassProcessingContext
+from .context import _ProcessingContext
 
 
 ##
 
 
 class _AspectProcessor:
-    def __init__(self, ctx: _ClassProcessingContext) -> None:
+    def __init__(self, ctx: _ProcessingContext) -> None:
         super().__init__()
 
         self._ctx = ctx

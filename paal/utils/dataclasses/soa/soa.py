@@ -63,7 +63,7 @@ from ..processing.codegen import _ClassSrc
 from ..processing.codegen import _FuncSrc
 from ..processing.codegen import _GenClass
 from ..processing.codegen import _GenFunc
-from ..processing.context import _ClassProcessingContext
+from ..processing.context import _ProcessingContext
 from ..structs import get_field_struct_options
 from ..unboxed import _infer_auto_unboxed
 
@@ -228,7 +228,7 @@ class _SoaCol:
         return f'(1 if {val_expr} else 0)' if self.is_bool else val_expr
 
 
-def _plan_soa_columns(ctx: _ClassProcessingContext) -> tuple[_SoaCol, ...]:
+def _plan_soa_columns(ctx: _ProcessingContext) -> tuple[_SoaCol, ...]:
     cls = ctx.cls
     cso = ctx.class_struct_options()
     cols: list[_SoaCol] = []
