@@ -199,11 +199,11 @@ _ci-build:
 
 .PHONY: ci-bash
 ci-bash: ci-build
-	docker run -it ${CI_IMAGE} bash
+	docker run ${CI_DOCKER_OPTS} -it ${CI_IMAGE} bash
 
 .PHONY: ci
 ci: ci-build
-	docker run -t --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
+	docker run ${CI_DOCKER_OPTS} -t --rm ${CI_IMAGE} bash --login -c 'BOOTSTRAP_PYTHON="$$PYTHON" make _ci'
 
 .PHONY: _ci
 _ci: check build _ci-test
