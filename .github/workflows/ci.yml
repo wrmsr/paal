@@ -30,7 +30,7 @@ jobs:
       - name: 'Run CI'
         run: >
           CI_DOCKER_OPTS='-v ${{ github.workspace }}:/github/workspace -e PYTEST_JUNIT_XML_PATH'
-          PYTEST_JUNIT_XML_PATH='${{ github.workspace }}/test-results.xml'
+          PYTEST_JUNIT_XML_PATH=/github/workspace/test-results.xml
           make ci
 
       - name: 'Report JUnit results'
