@@ -2,7 +2,7 @@
 The two shared stubs (paal.rote.stubs), called as the sites call them - with a counter, cells and a code state that
 are this test's own memory: when a site whose counter has run out exits, and when a look is asked for.
 """
-import ctypes
+import ctypes as ct
 
 from ... import _rt
 from ...testing import native_backend
@@ -18,27 +18,27 @@ class _Site:
     """A site's memory, and the code state of its function - made up."""
 
     def __init__(self) -> None:
-        self.counter = ctypes.c_uint16(stubs.UNTRIED)
-        self.exits = ctypes.c_ubyte(stubs.EXIT_BUDGET)
-        self.patience = ctypes.c_ubyte(stubs.PATIENCE)
-        self.asks = ctypes.c_ubyte(stubs.ASKS)
-        self.code_state = (ctypes.c_uint64 * 32)()
+        self.counter = ct.c_uint16(stubs.UNTRIED)
+        self.exits = ct.c_ubyte(stubs.EXIT_BUDGET)
+        self.patience = ct.c_ubyte(stubs.PATIENCE)
+        self.asks = ct.c_ubyte(stubs.ASKS)
+        self.code_state = (ct.c_uint64 * 32)()
         self.code_state[_ENTRIES] = 1000
         made = stubs.native()
-        self._ran_out = ctypes.CFUNCTYPE(ctypes.c_int, *[ctypes.c_void_p] * 4)(made.ran_out)
-        self._ask = ctypes.CFUNCTYPE(None, *[ctypes.c_void_p] * 2)(made.ask)
+        self._ran_out = ct.CFUNCTYPE(ct.c_int, *[ct.c_void_p] * 4)(made.ran_out)
+        self._ask = ct.CFUNCTYPE(None, *[ct.c_void_p] * 2)(made.ask)
 
     def ran_out(self, counter: int) -> bool:
         self.counter.value = counter
         return bool(self._ran_out(
-            ctypes.addressof(self.counter),
-            ctypes.addressof(self.exits),
-            ctypes.addressof(self.patience),
-            ctypes.addressof(self.code_state),
+            ct.addressof(self.counter),
+            ct.addressof(self.exits),
+            ct.addressof(self.patience),
+            ct.addressof(self.code_state),
         ))
 
     def ask(self) -> None:
-        self._ask(ctypes.addressof(self.asks), ctypes.addressof(self.code_state))
+        self._ask(ct.addressof(self.asks), ct.addressof(self.code_state))
 
     @property
     def look_at(self) -> int:

@@ -2,7 +2,7 @@
 Test-only executable-memory helper: map bytes executable and hand back a ctypes callable. Linux/amd64 only (the
 sandbox's native arch); other platforms skip. This is the mock-free proof that asm's output really runs.
 """
-import ctypes
+import ctypes as ct
 import mmap
 
 import pytest
@@ -18,7 +18,7 @@ class ExecutableCode:
         self._size = len(code)
         self._mmap = mmap.mmap(-1, len(code), prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
         self._mmap.write(code)
-        self._addr = ctypes.addressof(ctypes.c_char.from_buffer(self._mmap))
+        self._addr = ct.addressof(ct.c_char.from_buffer(self._mmap))
 
     @property
     def address(self) -> int:
@@ -29,7 +29,7 @@ class ExecutableCode:
         self._mmap.write(data)
 
     def cfunc(self, restype, *argtypes):  # noqa: ANN001
-        proto = ctypes.CFUNCTYPE(restype, *argtypes)
+        proto = ct.CFUNCTYPE(restype, *argtypes)
         return proto(self._addr)
 
     def close(self) -> None:

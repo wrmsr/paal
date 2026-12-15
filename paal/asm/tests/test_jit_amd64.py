@@ -2,7 +2,7 @@
 The amd64 JIT-proof: assemble functions with the fluent assembler, link them into one flat image with the in-memory
 linker, map it executable, and actually call it via ctypes. Native x86-64 only; skips elsewhere.
 """
-import ctypes
+import ctypes as ct
 import platform
 
 import pytest
@@ -32,7 +32,7 @@ def test_leaf_add():
 
     exe = map_executable(code)
     try:
-        fn = exe.cfunc(ctypes.c_int, ctypes.c_int, ctypes.c_int)
+        fn = exe.cfunc(ct.c_int, ct.c_int, ct.c_int)
         assert fn(3, 4) == 7
         assert fn(-10, 100) == 90
     finally:
@@ -58,7 +58,7 @@ def test_loop_sum_with_branch_relaxation():
 
     exe = map_executable(code)
     try:
-        fn = exe.cfunc(ctypes.c_int, ctypes.c_int)
+        fn = exe.cfunc(ct.c_int, ct.c_int)
         assert fn(0) == 0
         assert fn(1) == 1
         assert fn(5) == 15
@@ -89,7 +89,7 @@ def test_intramodule_call_relocation():
     try:
         image = link_module(Amd64Linker(), m, base=exe.address)
         exe.write(image.data)
-        fn = ctypes.CFUNCTYPE(ctypes.c_int)(image.address_of('main'))
+        fn = ct.CFUNCTYPE(ct.c_int)(image.address_of('main'))
         assert fn() == 42
     finally:
         exe.close()

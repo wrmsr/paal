@@ -2,7 +2,7 @@
 Tests for compile-time symbol resolution (paal.symbols): the generated code reaches plain exported CPython symbols by
 address, resolved via ctypes.pythonapi, without any `paal_*` shim in the native runtime.
 """
-import ctypes
+import ctypes as ct
 
 import pytest
 
@@ -15,7 +15,7 @@ from ..symbols import cpython_symbol_addr
 
 
 def _ctypes_addr(name: str) -> int:
-    addr = ctypes.cast(getattr(ctypes.pythonapi, name), ctypes.c_void_p).value
+    addr = ct.cast(getattr(ct.pythonapi, name), ct.c_void_p).value
     assert addr is not None
     return addr
 

@@ -4,7 +4,7 @@ is computed with offsetof/sizeof against the real headers. Nothing here is hard-
 surfaces as different numbers here rather than as a silent miscompile.
 """
 import array
-import ctypes
+import ctypes as ct
 import functools
 import gc
 
@@ -241,17 +241,17 @@ def array_layout() -> ArrayLayout:
         a_q = array.array('q', [1, 2])
 
         if (
-                ctypes.c_ssize_t.from_address(id(a_d) + size_off).value != 3 or
-                ctypes.c_ssize_t.from_address(id(a_i) + size_off).value != 4
+                ct.c_ssize_t.from_address(id(a_d) + size_off).value != 3 or
+                ct.c_ssize_t.from_address(id(a_i) + size_off).value != 4
         ):
             return invalid
 
-        buf_d = ctypes.addressof(ctypes.c_char.from_buffer(a_d))
-        buf_i = ctypes.addressof(ctypes.c_char.from_buffer(a_i))
+        buf_d = ct.addressof(ct.c_char.from_buffer(a_d))
+        buf_i = ct.addressof(ct.c_char.from_buffer(a_i))
         item_off = -1
         for off in range(size_off + 8, scan_end, 8):
-            vd = ctypes.c_uint64.from_address(id(a_d) + off).value
-            vi = ctypes.c_uint64.from_address(id(a_i) + off).value
+            vd = ct.c_uint64.from_address(id(a_d) + off).value
+            vi = ct.c_uint64.from_address(id(a_i) + off).value
             if vd == buf_d and vi == buf_i:
                 item_off = off
                 break
@@ -263,12 +263,12 @@ def array_layout() -> ArrayLayout:
         a_d.extend([0.0] * 64)
         a_i.extend([0] * 64)
         if (
-                ctypes.c_uint64.from_address(id(a_d) + item_off).value !=
-                ctypes.addressof(ctypes.c_char.from_buffer(a_d)) or
-                ctypes.c_uint64.from_address(id(a_i) + item_off).value !=
-                ctypes.addressof(ctypes.c_char.from_buffer(a_i)) or
-                ctypes.c_ssize_t.from_address(id(a_d) + size_off).value != len(a_d) or
-                ctypes.c_ssize_t.from_address(id(a_i) + size_off).value != len(a_i)
+                ct.c_uint64.from_address(id(a_d) + item_off).value !=
+                ct.addressof(ct.c_char.from_buffer(a_d)) or
+                ct.c_uint64.from_address(id(a_i) + item_off).value !=
+                ct.addressof(ct.c_char.from_buffer(a_i)) or
+                ct.c_ssize_t.from_address(id(a_d) + size_off).value != len(a_d) or
+                ct.c_ssize_t.from_address(id(a_i) + size_off).value != len(a_i)
         ):
             return invalid
 
@@ -285,16 +285,16 @@ def array_layout() -> ArrayLayout:
             if off == item_off:
                 continue
 
-            ptrs = [ctypes.c_uint64.from_address(id(a) + off).value for a, _, _ in samples]
+            ptrs = [ct.c_uint64.from_address(id(a) + off).value for a, _, _ in samples]
             if any(p < 0x10000 for p in ptrs) or len(set(ptrs)) != len(samples):
                 continue
 
-            if not all(ctypes.c_ubyte.from_address(p).value == tc for p, (_, tc, _) in zip(ptrs, samples)):
+            if not all(ct.c_ubyte.from_address(p).value == tc for p, (_, tc, _) in zip(ptrs, samples)):
                 continue
 
             for cand_isz in (4, 8):
                 if all(
-                        ctypes.c_int32.from_address(p + cand_isz).value == isz
+                        ct.c_int32.from_address(p + cand_isz).value == isz
                         for p, (_, _, isz) in zip(ptrs, samples)
                 ):
                     descr_off = off
@@ -309,13 +309,13 @@ def array_layout() -> ArrayLayout:
 
         # Locate `ob_exports` by toggling a live memoryview.
         exp_offs = [off for off in range(size_off + 8, scan_end, 8) if off not in (item_off, descr_off)]
-        exp_before = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+        exp_before = {off: ct.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
         mv = memoryview(a_i)
         try:
-            exp_during = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+            exp_during = {off: ct.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
         finally:
             mv.release()
-        exp_after = {off: ctypes.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
+        exp_after = {off: ct.c_ssize_t.from_address(id(a_i) + off).value for off in exp_offs}
         exp_cands = [off for off in exp_offs if exp_before[off] == 0 and exp_during[off] == 1 and exp_after[off] == 0]
         if len(exp_cands) != 1:
             return invalid
@@ -324,16 +324,19 @@ def array_layout() -> ArrayLayout:
         # Locate `allocated`: equals initial len (4), increases past 5 on append, increases past 105 on extend.
         a_grow = array.array('i', [1, 2, 3, 4])
         alloc_offs = [off for off in exp_offs if off != exports_off]
-        al_0 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        al_0 = {off: ct.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
         a_grow.append(5)
-        al_1 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        al_1 = {off: ct.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
         a_grow.extend([0] * 100)
-        al_2 = {off: ctypes.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
+        al_2 = {off: ct.c_ssize_t.from_address(id(a_grow) + off).value for off in alloc_offs}
         alloc_cands = [
             off
             for off in alloc_offs
-            if al_0[off] == 4 and al_1[off] >= 5 and al_1[off] > al_0[off] and
-            al_2[off] >= 105 and al_2[off] > al_1[off]
+            if al_0[off] == 4
+            and al_1[off] >= 5
+            and al_1[off] > al_0[off]
+            and al_2[off] >= 105
+            and al_2[off] > al_1[off]
         ]
         if len(alloc_cands) != 1:
             return invalid
@@ -344,15 +347,15 @@ def array_layout() -> ArrayLayout:
         it = iter(a_it)
         it_size = type(it).__basicsize__
         it_offs = list(range(size_off, min(size_off + 64, it_size), 8))
-        it_s0 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
-        it_p0 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        it_s0 = {off: ct.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        it_p0 = {off: ct.c_uint64.from_address(id(it) + off).value for off in it_offs}
         next(it)
-        it_s1 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
-        it_p1 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        it_s1 = {off: ct.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        it_p1 = {off: ct.c_uint64.from_address(id(it) + off).value for off in it_offs}
         next(it)
-        it_s2 = {off: ctypes.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
+        it_s2 = {off: ct.c_ssize_t.from_address(id(it) + off).value for off in it_offs}
         list(it)
-        it_p3 = {off: ctypes.c_uint64.from_address(id(it) + off).value for off in it_offs}
+        it_p3 = {off: ct.c_uint64.from_address(id(it) + off).value for off in it_offs}
         idx_cands = [off for off in it_offs if it_s0[off] == 0 and it_s1[off] == 1 and it_s2[off] == 2]
         ao_cands = [off for off in it_offs if it_p0[off] == id(a_it) and it_p1[off] == id(a_it) and it_p3[off] == 0]
         if len(idx_cands) != 1 or len(ao_cands) != 1:
@@ -408,15 +411,15 @@ def bytearray_layout() -> ByteArrayLayout:
 
     try:
         ba = bytearray(b'a' * 64)
-        if ctypes.c_ssize_t.from_address(id(ba) + size_off).value != 64:
+        if ct.c_ssize_t.from_address(id(ba) + size_off).value != 64:
             return invalid
 
         # Find `ob_exports` by toggling a live memoryview.
-        snap_before = [ctypes.c_int64.from_address(id(ba) + off).value for off in range(size_off + 8, size_off + 64, 8)]
+        snap_before = [ct.c_int64.from_address(id(ba) + off).value for off in range(size_off + 8, size_off + 64, 8)]
         mv = memoryview(ba)
         try:
             snap_during = [
-                ctypes.c_int64.from_address(id(ba) + off).value
+                ct.c_int64.from_address(id(ba) + off).value
                 for off in range(size_off + 8, size_off + 64, 8)
             ]
         finally:
@@ -433,19 +436,19 @@ def bytearray_layout() -> ByteArrayLayout:
 
         # Find `ob_bytes` and `ob_start`: both initially point to the buffer, then `del ba[:3]` shifts `ob_start`
         # forward by 3 while `ob_bytes` stays at the base allocation.
-        buf0 = ctypes.addressof(ctypes.c_char.from_buffer(ba))
+        buf0 = ct.addressof(ct.c_char.from_buffer(ba))
         ptr_offs = [
             off
             for off in range(size_off + 8, size_off + 64, 8)
-            if off != exports_off and ctypes.c_uint64.from_address(id(ba) + off).value == buf0
+            if off != exports_off and ct.c_uint64.from_address(id(ba) + off).value == buf0
         ]
         if len(ptr_offs) != 2:
             return invalid
 
         del ba[:3]
-        buf1 = ctypes.addressof(ctypes.c_char.from_buffer(ba))
-        p0 = ctypes.c_uint64.from_address(id(ba) + ptr_offs[0]).value
-        p1 = ctypes.c_uint64.from_address(id(ba) + ptr_offs[1]).value
+        buf1 = ct.addressof(ct.c_char.from_buffer(ba))
+        p0 = ct.c_uint64.from_address(id(ba) + ptr_offs[0]).value
+        p1 = ct.c_uint64.from_address(id(ba) + ptr_offs[1]).value
         if p0 == buf0 and p1 == buf1 and buf1 == buf0 + 3:
             bytes_off, start_off = ptr_offs[0], ptr_offs[1]
 
@@ -458,13 +461,13 @@ def bytearray_layout() -> ByteArrayLayout:
         # Find `ob_alloc`: >= 64 before growth (in 3.15 backed by PyBytesObject of size ob_alloc), increases on extend.
         alloc_off = -1
         alloc_before = {
-            off: ctypes.c_ssize_t.from_address(id(ba) + off).value
+            off: ct.c_ssize_t.from_address(id(ba) + off).value
             for off in range(size_off + 8, size_off + 64, 8)
             if off not in (exports_off, bytes_off, start_off)
         }
         ba.extend(b'b' * 256)
         for off, v0 in alloc_before.items():
-            v1 = ctypes.c_ssize_t.from_address(id(ba) + off).value
+            v1 = ct.c_ssize_t.from_address(id(ba) + off).value
             if 64 <= v0 <= 128 and v1 >= len(ba) and v1 > v0:
                 alloc_off = off
                 break
@@ -474,9 +477,9 @@ def bytearray_layout() -> ByteArrayLayout:
 
         # Final sanity check: `ob_start` tracks `from_buffer(ba)` after resize too.
         if (
-                ctypes.c_uint64.from_address(id(ba) + start_off).value !=
-                ctypes.addressof(ctypes.c_char.from_buffer(ba)) or
-                ctypes.c_ssize_t.from_address(id(ba) + size_off).value != len(ba)
+                ct.c_uint64.from_address(id(ba) + start_off).value !=
+                ct.addressof(ct.c_char.from_buffer(ba)) or
+                ct.c_ssize_t.from_address(id(ba) + size_off).value != len(ba)
         ):
             return invalid
 
@@ -525,16 +528,16 @@ def lru_cache_layout() -> LruCacheLayout:
             base = id(_probe)
             cache_offs = [
                 off for off in range(0, 256, 8)
-                if ctypes.c_void_p.from_address(base + off).value == cache_id
+                if ct.c_void_p.from_address(base + off).value == cache_id
             ]
             hits_before = [
                 off for off in range(0, 256, 8)
-                if ctypes.c_ssize_t.from_address(base + off).value == 2
+                if ct.c_ssize_t.from_address(base + off).value == 2
             ]
             _probe(10)  # hits == 3
             hits_offs = [
                 off for off in hits_before
-                if ctypes.c_ssize_t.from_address(base + off).value == 3
+                if ct.c_ssize_t.from_address(base + off).value == 3
             ]
             if len(cache_offs) != 1 or len(hits_offs) != 1:
                 return invalid

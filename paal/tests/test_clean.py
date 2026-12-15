@@ -13,7 +13,7 @@ Verifies:
   cross-thread CPython freelist contamination on `paal-jit` across diverse tier-1/tier-2 `HirEngine` and
   `CachingHirEngine` workloads, plus automatic idle retirement of `paal-scratch`.
 """
-import ctypes
+import ctypes as ct
 import gc
 import json
 import subprocess
@@ -65,9 +65,9 @@ class _UnhandledGcObj:
 
 def test_clone_clean_non_gc_and_opaque_identity() -> None:
     buf = bytearray(32)
-    raw_addr = ctypes.addressof(ctypes.c_char.from_buffer(buf))
+    raw_addr = ct.addressof(ct.c_char.from_buffer(buf))
     assert clone_clean(buf) is buf
-    assert ctypes.addressof(ctypes.c_char.from_buffer(clone_clean(buf))) == raw_addr
+    assert ct.addressof(ct.c_char.from_buffer(clone_clean(buf))) == raw_addr
 
     for val in (None, True, False, 42, 3.14, 'hello', b'bytes'):
         assert clone_clean(val) is val
@@ -293,14 +293,14 @@ def test_non_gc_raw_words_and_profile_store() -> None:
     assert bool(st.has_entries) is True
     assert st.offsets('receivers') == [12]
     assert st.read('receivers', 12) == (0, 0, 0, 0, 0, 0)
-    ctypes.c_uint64.from_address(w_addr).value = 42
+    ct.c_uint64.from_address(w_addr).value = 42
     assert st.read('receivers', 12) == (42, 0, 0, 0, 0, 0)
     raw = st.read_bytes('receivers', 12)
     assert raw is not None and len(raw) == 48
 
     miss = _rt.ProfileStore()
     m_addr = miss.words('receivers', 12, 6)
-    ctypes.c_uint64.from_address(m_addr).value = 99
+    ct.c_uint64.from_address(m_addr).value = 99
     assert st.merge_miss(miss, 'receivers', 12) is True
     assert st.read('receivers', 12) == (42, 99, 0, 0, 0, 0)
 
@@ -388,13 +388,13 @@ def test_import_paal_spawns_no_background_threads() -> None:
 
 
 _LEAK_REGRESSION_DRIVER = r"""
-import ctypes, dataclasses, gc, json, re, sys, tempfile, threading, time, typing as ta
+import ctypes as ct, dataclasses, gc, json, re, sys, tempfile, threading, time, typing as ta
 import paal
 from paal import clean, runtime as prt
 
 
 def ob_tid(o):
-    return ctypes.c_uint64.from_address(id(o)).value
+    return ct.c_uint64.from_address(id(o)).value
 
 
 def current_py_tid():
@@ -432,8 +432,8 @@ def discover_segment_tid_layout():
             other_seg = id(other_probe) & mask
             for off in range(0, 1024, 8):
                 if (
-                    ctypes.c_uint64.from_address(seg + off).value == my_tid
-                    and ctypes.c_uint64.from_address(other_seg + off).value == other_tid
+                    ct.c_uint64.from_address(seg + off).value == my_tid
+                    and ct.c_uint64.from_address(other_seg + off).value == other_tid
                 ):
                     return shift, off
     finally:
@@ -448,7 +448,7 @@ SEG_MASK = ~((1 << SEG_SHIFT) - 1)
 
 
 def seg_tid(o):
-    return ctypes.c_uint64.from_address((id(o) & SEG_MASK) + SEG_TID_OFF).value
+    return ct.c_uint64.from_address((id(o) & SEG_MASK) + SEG_TID_OFF).value
 
 
 scratch_tids = set()

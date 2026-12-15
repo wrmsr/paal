@@ -41,7 +41,7 @@ functions compiled once (paal.rote.stubs), which a site calls with the addresses
 
 What an emitter may do, and in what order, is Site's contract - see its methods.
 """
-import ctypes
+import ctypes as ct
 import typing as ta
 
 from .. import _rt
@@ -87,7 +87,7 @@ class Cells:
         super().__init__()
 
         n = self._capacity = max(capacity, 1)
-        self._buf = (ctypes.c_ubyte * (2 * n + 1))(*([EXIT_BUDGET] * n + [PATIENCE] * n + [ASKS]))
+        self._buf = (ct.c_ubyte * (2 * n + 1))(*([EXIT_BUDGET] * n + [PATIENCE] * n + [ASKS]))
         self._sites: dict[int, int] = {}  # {a site's bytecode offset: its index}
         self._sets: dict[int, ta.Any] = {}  # {a set of opcodes, as bits: its four words}
         if prev is not None:
@@ -108,18 +108,18 @@ class Cells:
     def exits(self, offset: int) -> int:
         """The address of the byte of exits left to the site at `offset`."""
 
-        return ctypes.addressof(self._buf) + self._site(offset)
+        return ct.addressof(self._buf) + self._site(offset)
 
     def patience(self, offset: int) -> int:
         """... of its patience."""
 
-        return ctypes.addressof(self._buf) + self._capacity + self._site(offset)
+        return ct.addressof(self._buf) + self._capacity + self._site(offset)
 
     @property
     def asks(self) -> int:
         """The address of the byte of looks the sites may still ask for."""
 
-        return ctypes.addressof(self._buf) + 2 * self._capacity
+        return ct.addressof(self._buf) + 2 * self._capacity
 
     def opcode_set(self, opcodes: ta.Iterable[int]) -> int:
         """The address of a set of opcodes: 256 bits, four 64-bit words - bit (op & 63) of word (op >> 6)."""
@@ -129,8 +129,8 @@ class Cells:
             bits |= 1 << op
         words = self._sets.get(bits)
         if words is None:
-            words = self._sets[bits] = (ctypes.c_uint64 * 4)(*((bits >> (64 * k)) & (2 ** 64 - 1) for k in range(4)))
-        return ctypes.addressof(words)
+            words = self._sets[bits] = (ct.c_uint64 * 4)(*((bits >> (64 * k)) & (2 ** 64 - 1) for k in range(4)))
+        return ct.addressof(words)
 
     def counts(self) -> dict[int, SiteCounts]:
         """{a site's offset: its counts as they are now}."""

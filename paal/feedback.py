@@ -2,7 +2,7 @@
 Shared site-feedback readout types for the site planners (paal.sites) and engine profiles (paal.hir.profiling.reading).
 """
 import builtins
-import ctypes
+import ctypes as ct
 import types
 import typing as ta
 
@@ -78,7 +78,7 @@ def _cfunction_def(fn: ta.Any) -> int:
     # the PyMethodDef address of a builtin_function_or_method (PyCFunctionObject.m_ml), read where the layout says
     from .cpy.layout import object_layout  # noqa: PLC0415  (the runtime extension; imported lazily)
 
-    return ctypes.c_void_p.from_address(id(fn) + object_layout().cfunction_ml_offset).value or 0
+    return ct.c_void_p.from_address(id(fn) + object_layout().cfunction_ml_offset).value or 0
 
 
 # The builtin functions a CALL site's feedback resolves (docs/50): a recorded method-definition address is compared with

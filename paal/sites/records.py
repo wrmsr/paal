@@ -4,7 +4,7 @@ Record constructors planned from recorded callees: a NamedTuple or dataclass bui
 Planned from what the first tier recorded (paal.feedback), for any engine: each plan says what a guarded fast path
 at one instruction may assume, and nothing about how an engine lowers it.
 """
-import ctypes
+import ctypes as ct
 import struct
 import sys
 import types
@@ -423,7 +423,7 @@ def plan_record_ctors(
                 id(init),
                 id(init.__code__),
                 kind='dataclass',
-                stores_addr=ctypes.addressof(ctypes.c_char.from_buffer(stores)),
+                stores_addr=ct.addressof(ct.c_char.from_buffer(stores)),
                 meta_addr=meta_addr,
                 meta_version=meta_version,
                 field_map=fmap,
@@ -458,7 +458,7 @@ def plan_record_ctors(
                 id(init),
                 id(init.__code__),
                 kind='dataclass',
-                stores_addr=ctypes.addressof(ctypes.c_char.from_buffer(stores)),
+                stores_addr=ct.addressof(ct.c_char.from_buffer(stores)),
                 cell_addr=cell_addr,
                 meta_addr=meta_addr,
                 meta_version=meta_version,

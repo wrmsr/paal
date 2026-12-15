@@ -4,7 +4,7 @@ attribute lives, a known callee, a global's cell. Planned from recorded feedback
 _rt layer's analysis of the real types), consumed by whichever engine lowers the site, and kept in the compiled
 metadata for observability.
 """
-import ctypes
+import ctypes as ct
 import typing as ta
 
 
@@ -200,7 +200,7 @@ class GlobalCacheCells:
         return self._addr + self._index[offset] * self._WORDS * self._WORD
 
     def read(self, offset: int | tuple[int, int]) -> GlobalCell:
-        raw = ctypes.string_at(self.addr(offset), self._WORDS * self._WORD)
+        raw = ct.string_at(self.addr(offset), self._WORDS * self._WORD)
         return GlobalCell(*(
             int.from_bytes(raw[k * self._WORD:(k + 1) * self._WORD], 'little')
             for k in range(self._WORDS)

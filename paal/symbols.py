@@ -11,7 +11,7 @@ round-trip. The C[++] runtime is here to *assist* the Python; when we don't need
 The address is looked up once, on the JIT thread, and emitted as an immediate into the machine code. ctypes is never on
 the generated code's call path - it is only how the compiler finds the symbol.
 """
-import ctypes
+import ctypes as ct
 import typing as ta
 
 
@@ -41,12 +41,12 @@ def cpython_symbol_addr(name: str) -> int:
         return cached
     if _DLSYM is not None:
         try:
-            addr = int(_DLSYM(ctypes.pythonapi._handle, name))  # noqa: SLF001
+            addr = int(_DLSYM(ct.pythonapi._handle, name))  # noqa: SLF001
         except OSError:
             raise AttributeError(name) from None
     else:
-        sym = getattr(ctypes.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
-        raw = ctypes.cast(sym, ctypes.c_void_p).value
+        sym = getattr(ct.pythonapi, name)  # dlsym on the running interpreter; AttributeError if absent
+        raw = ct.cast(sym, ct.c_void_p).value
         if raw is None:  # pragma: no cover - a resolved symbol always has an address
             raise ValueError(f'symbol {name!r} resolved to a null address')
         addr = raw

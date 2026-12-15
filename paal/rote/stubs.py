@@ -65,13 +65,15 @@ def _ran_out() -> FunctionBuilder:
     would call its specializer. 1: exit to the interpreter, which will (a look has been asked for). 0: not this
     time - the instruction runs unspecialized.
 
-        the counter is as an untried instruction's      exit: this thread's copy of the bytecode has never had the
-                                                        chance
-        the site has an exit left (*exits)              exit, one fewer left
-        neither                                         the counter restarted at its longest backoff - as after a
-                                                        specialization that failed - and one fewer of the site's
-                                                        patience; with none of that left, patience again and one
-                                                        exit, for the next time the counter runs out
+        the counter is as an untried instruction's:
+            exit: this thread's copy of the bytecode has never had the chance
+
+        the site has an exit left (*exits):
+            exit, one fewer left
+
+        neither:
+            the counter restarted at its longest backoff - as after a specialization that failed - and one fewer of the
+            site's patience; with none of that left, patience again and one exit, for the next time the counter runs out
     """
 
     b = FunctionBuilder(

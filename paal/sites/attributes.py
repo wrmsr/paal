@@ -4,7 +4,7 @@ Attribute sites planned from recorded receiver types: method reads, class member
 Planned from what the first tier recorded (paal.feedback), for any engine: each plan says what a guarded fast path
 at one instruction may assume, and nothing about how an engine lowers it.
 """
-import ctypes
+import ctypes as ct
 import types
 import typing as ta
 
@@ -39,7 +39,7 @@ def resolve_method(
     if type(member) not in (types.FunctionType, types.MethodDescriptorType):
         return None
 
-    version = ctypes.c_uint32.from_address(id(recv_type) + version_offset).value
+    version = ct.c_uint32.from_address(id(recv_type) + version_offset).value
     if version == 0:
         return None
 

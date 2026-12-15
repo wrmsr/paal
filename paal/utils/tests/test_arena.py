@@ -2,7 +2,7 @@
 Unit, memory-safety, escape, exception-safety, and multithreaded QSBR stress tests for `paal.utils.arena.Arena`
 and the zero-naughty-write 512 MiB `mmap` VA Arena Cage.
 """
-import ctypes
+import ctypes as ct
 import gc
 import queue
 import sys
@@ -98,8 +98,8 @@ def test_arena_cage_invariants_and_zero_naughty_header_writes() -> None:
 
         # Verify ZERO naughty writes into CPython 3.15t PyObject header:
         # offset 8: uint16_t ob_flags == 0, offset 10: uint8_t ob_mutex == 0, offset 11: uint8_t ob_gc_bits == 0
-        ob_flags = ctypes.c_uint16.from_address(addr + 8).value
-        ob_gc_bits = ctypes.c_uint8.from_address(addr + 11).value
+        ob_flags = ct.c_uint16.from_address(addr + 8).value
+        ob_gc_bits = ct.c_uint8.from_address(addr + 11).value
         assert ob_flags == 0
         assert ob_gc_bits == 0
         assert p.op == 7 and p.val == 123456789 and p.flag is True

@@ -19,7 +19,7 @@ on amd64 or arm64; the tracer is ctypes over libc's ptrace - no native code of o
 import array
 import bisect
 import collections
-import ctypes
+import ctypes as ct
 import gc
 import os
 import pickle
@@ -65,14 +65,14 @@ def _machine() -> str:
 def _libc() -> ta.Any:
     if not sys.platform.startswith('linux') or _machine() not in ('amd64', 'arm64'):
         raise Unavailable(f'stepping needs Linux on amd64 or arm64, not {sys.platform} {platform.machine()}')
-    libc = ctypes.CDLL(None, use_errno=True)  # type: ignore[unreachable,unused-ignore]
-    libc.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
-    libc.ptrace.restype = ctypes.c_long
+    libc = ct.CDLL(None, use_errno=True)  # type: ignore[unreachable,unused-ignore]
+    libc.ptrace.argtypes = [ct.c_long, ct.c_long, ct.c_void_p, ct.c_void_p]
+    libc.ptrace.restype = ct.c_long
     return libc
 
 
-class _Iovec(ctypes.Structure):
-    _fields_ = (('base', ctypes.c_void_p), ('len', ctypes.c_size_t))
+class _Iovec(ct.Structure):
+    _fields_ = (('base', ct.c_void_p), ('len', ct.c_size_t))
 
 
 ##
@@ -306,14 +306,14 @@ def measure(
             raise Unavailable(f'the measured process could not be traced (exit {os.WEXITSTATUS(status)})')
         ptrace = libc.ptrace
         waitpid = os.waitpid
-        regs = (ctypes.c_uint64 * 34)()
-        iov = _Iovec(ctypes.addressof(regs), ctypes.sizeof(regs))
-        iov_ref = ctypes.byref(iov)
+        regs = (ct.c_uint64 * 34)()
+        iov = _Iovec(ct.addressof(regs), ct.sizeof(regs))
+        iov_ref = ct.byref(iov)
 
         def pc() -> int:
             if amd64:
                 return ptrace(_PTRACE_PEEKUSER, pid, _AMD64_RIP_OFFSET, None) & 0xFFFF_FFFF_FFFF_FFFF
-            iov.len = ctypes.sizeof(regs)
+            iov.len = ct.sizeof(regs)
             ptrace(_PTRACE_GETREGSET, pid, _NT_PRSTATUS, iov_ref)
             return regs[_ARM64_PC_INDEX]
 

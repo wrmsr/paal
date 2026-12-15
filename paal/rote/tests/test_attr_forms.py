@@ -4,7 +4,7 @@ LOAD_ATTR's other forms, STORE_ATTR's and LOAD_SUPER_ATTR's (docs/66) - each aga
 specialized for, which must take the fast path, and on what its guards are there to reject - another type, the type
 changed since, an instance that shadows the name, a dict where there was none.
 """
-import ctypes
+import ctypes as ct
 import gc
 import math
 import sys
@@ -324,11 +324,11 @@ def test_what_only_looks_like_a_class_at_that_version() -> None:
     w = _world()
     f = fresh('def f(c):\n    return c.M, c.plain()\n')
     warm(f, [(w.P,)])
-    version = ctypes.c_uint32.from_address(id(w.P) + L.type_version_offset).value
+    version = ct.c_uint32.from_address(id(w.P) + L.type_version_offset).value
     assert version
     start = bytes.__basicsize__ - 1  # (where a bytes object's own bytes begin)
     lookalike = bytes(L.type_version_offset - start) + version.to_bytes(4, sys.byteorder) + bytes(16)
-    assert ctypes.c_uint32.from_address(id(lookalike) + L.type_version_offset).value == version
+    assert ct.c_uint32.from_address(id(lookalike) + L.type_version_offset).value == version
     want = [outcome(f, (w.P,)), outcome(f, (lookalike,))]
     assert want[1].raised is not None and 'bytes' in want[1].raised, want
     warm(f, [(w.P,)])

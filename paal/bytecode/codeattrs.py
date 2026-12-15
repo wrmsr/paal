@@ -10,7 +10,7 @@ attributes on user code objects, the retained untracked tuples permanently pin p
 Reading `PyCodeObject.co_localsplusnames` and `co_localspluskinds` directly (layout self-verified at import time) yields
 identical temporary tuples that die with the scratch compile and never populate `code._co_cached`.
 """
-import ctypes
+import ctypes as ct
 import dis
 import types
 import typing as ta
@@ -27,7 +27,7 @@ _CO_FAST_FREE = 0x80
 
 _LL = _rt.get_ll_layout()
 _LPN_OFF: int = _LL['code_localsplusnames_offset']
-_LPK_OFF: int = _LPN_OFF + ctypes.sizeof(ctypes.c_void_p)
+_LPK_OFF: int = _LPN_OFF + ct.sizeof(ct.c_void_p)
 _NLP_OFF: int = _LL['code_nlocalsplus_offset']
 
 
@@ -43,13 +43,13 @@ def _probe_verify() -> bool:
     try:
         inner_fn = _outer(1)
         for co in (_outer.__code__, inner_fn.__code__):  # type: ignore[attr-defined]
-            lpn_ptr = ctypes.c_uint64.from_address(id(co) + _LPN_OFF).value
-            lpk_ptr = ctypes.c_uint64.from_address(id(co) + _LPK_OFF).value
-            nlp = ctypes.c_int32.from_address(id(co) + _NLP_OFF).value
+            lpn_ptr = ct.c_uint64.from_address(id(co) + _LPN_OFF).value
+            lpk_ptr = ct.c_uint64.from_address(id(co) + _LPK_OFF).value
+            nlp = ct.c_int32.from_address(id(co) + _NLP_OFF).value
             if not lpn_ptr or not lpk_ptr:
                 return False
-            lpn = ctypes.cast(lpn_ptr, ctypes.py_object).value
-            lpk = ctypes.cast(lpk_ptr, ctypes.py_object).value
+            lpn = ct.cast(lpn_ptr, ct.py_object).value
+            lpk = ct.cast(lpk_ptr, ct.py_object).value
             if type(lpn) is not tuple or type(lpk) is not bytes or len(lpn) != nlp or len(lpk) != nlp:
                 return False
             varnames = tuple(n for n, k in zip(lpn, lpk) if k & _CO_FAST_LOCAL)
@@ -68,14 +68,14 @@ _DIRECT_OK: bool = _probe_verify()
 
 def _raw_localsplus(code: types.CodeType) -> tuple[tuple[str, ...], bytes]:
     base = id(code)
-    lpn = ctypes.cast(ctypes.c_uint64.from_address(base + _LPN_OFF).value, ctypes.py_object).value
-    lpk = ctypes.cast(ctypes.c_uint64.from_address(base + _LPK_OFF).value, ctypes.py_object).value
+    lpn = ct.cast(ct.c_uint64.from_address(base + _LPN_OFF).value, ct.py_object).value
+    lpk = ct.cast(ct.c_uint64.from_address(base + _LPK_OFF).value, ct.py_object).value
     return lpn, lpk
 
 
 def code_nlocalsplus(code: types.CodeType) -> int:
     if _DIRECT_OK:
-        return ctypes.c_int32.from_address(id(code) + _NLP_OFF).value
+        return ct.c_int32.from_address(id(code) + _NLP_OFF).value
     return int(_rt.get_code_info(code)['nlocalsplus'])
 
 

@@ -5,7 +5,7 @@ a chunk gets a mapping of its own, code written to an allocation runs, a forked 
 address space, not its parent's, and a process that loses the means to write into the arena goes back to a mapping
 per allocation.
 """
-import ctypes
+import ctypes as ct
 import gc
 import subprocess
 import sys
@@ -50,7 +50,7 @@ def test_allocations_share_chunks_and_run() -> None:
         m.make_executable()
         assert m.executable
         assert _rt.call_u64_func(m.addr) == 42
-        assert ctypes.string_at(m.addr, len(code)) == code
+        assert ct.string_at(m.addr, len(code)) == code
     with pytest.raises(RuntimeError, match='executable'):  # (made executable, it takes no more writes)
         mems[0].write(0, code)
     with pytest.raises(ValueError, match='bounds'):
@@ -94,7 +94,7 @@ def test_an_allocation_larger_than_a_chunk() -> None:
 
 
 _FORK = r"""
-import ctypes, os, sys
+import ctypes as ct, os, sys
 from paal import _rt
 code = bytes.fromhex(sys.argv[1])
 other = bytes.fromhex(sys.argv[2])
@@ -109,12 +109,12 @@ if pid == 0:
     mine = _rt.CodeMemory(64)
     mine.write(0, other)
     mine.make_executable()
-    ok = ctypes.string_at(spare.addr, len(other)) == other and ctypes.string_at(mine.addr, len(other)) == other
+    ok = ct.string_at(spare.addr, len(other)) == other and ct.string_at(mine.addr, len(other)) == other
     os._exit(0 if ok and _rt.call_u64_func(parent.addr) == 42 else 3)
 _, status = os.waitpid(pid, 0)
 assert os.waitstatus_to_exitcode(status) == 0, status
 # what the child wrote went to the child's address space: the parent's copy of that allocation is untouched
-assert ctypes.string_at(spare.addr, len(other)) != other
+assert ct.string_at(spare.addr, len(other)) != other
 assert _rt.call_u64_func(parent.addr) == 42
 print('ok')
 """
