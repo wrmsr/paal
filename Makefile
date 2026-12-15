@@ -213,7 +213,7 @@ _ci-test:
 	if [ ! -z "${PYTEST_JUNIT_XML_PATH}" ] && [ -f "${PYTEST_JUNIT_XML_PATH}" ] ; then \
 		rm "${PYTEST_JUNIT_XML_PATH}" ; \
 	fi ; \
-\
+	\
 	${PYTHON} -m pytest \
 		-q \
 		-n 2 \
@@ -259,6 +259,12 @@ docker-build-wheels: venv docker-pull-wheel-builder
 		-E DOCKER_WHEEL_ARCH="${DOCKER_WHEEL_ARCHS}" \
 		${MAKE} _docker-build-wheel
 
+DOCKER_BUILD_WHEEL_FILES:=\
+	MANIFEST.in \
+	paal \
+	pyproject.toml \
+	setup.py \
+
 .PHONY: _docker-build-wheel
 _docker-build-wheel:
 	set -e ; \
@@ -269,11 +275,9 @@ _docker-build-wheel:
 		$(if $(filter Darwin,$(shell uname -s)),--no-mac-metadata) \
 		--exclude './build' --exclude './dist' \
 		--exclude '.git' --exclude '__pycache__' \
-		'MANIFEST.in' \
-		'paal' \
-		'pyproject.toml' \
-		'setup.py' \
+		${DOCKER_BUILD_WHEEL_FILES} \
 		-C "$(DOCKER_WHEEL_REPO_ROOT)" docker/wheel/Dockerfile \
+	\
 	| docker buildx build \
 		--platform "linux/$$DOCKER_WHEEL_ARCH" \
 		--file docker/wheel/Dockerfile \
