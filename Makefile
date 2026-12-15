@@ -73,7 +73,7 @@ cmake-build:
 	rm -rf cmake-build || true ; \
 	\
 	cmake -B cmake-build -S . && \
-	cmake --build cmake-build -j
+	cmake -B cmake-build -j
 
 
 ### Fix & Check
