@@ -14,7 +14,7 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _set_new_attribute,  # noqa
 )
 
-from .inline import _GENERATED_ATTR
+from .names import _GENERATED_ATTR
 
 
 ##

@@ -52,6 +52,8 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     _create_slots,  # noqa
 )
 
+from .names import _GENERATED_ATTR
+
 
 ##
 
@@ -190,5 +192,5 @@ def _post_add_slots(
     # Fix the class reference in the __annotate__ method
     init = getattr(newcls, '__init__', None)
     if (init_annotate := getattr(init, '__annotate__', None)) is not None:
-        if getattr(init_annotate, '__generated_by_dataclasses__', False):
+        if getattr(init_annotate, _GENERATED_ATTR, False):
             _update_func_cell_for__class__(init_annotate, cls, newcls)

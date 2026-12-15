@@ -69,12 +69,13 @@ from .codegen import _FuncSrc
 from .codegen import _GenDef
 from .codegen import _GenFunc
 from .names import _CACHED_HASH_ATTR
+from .names import _INLINE_VAL_ATTR_PREFIX
 from .context import _AspectProcessor
 from .context import _ClassProcessingContext
-from .fields_ import _FIELD_NAMES_ATTR
+from .names import _FIELD_NAMES_ATTR
 from .fields_ import _build_field_names
 from .fields_ import make_field
-from .inline import _INLINE_PLANS_ATTR
+from .names import _INLINE_PLANS_ATTR
 from .inline import _InlineFieldPlan
 from .inline import render_ctor_expr
 from .inline import render_tuple_expr
@@ -222,7 +223,7 @@ class _InitProcessor(_AspectProcessor):
                     if fi_value == fi.f.name:
                         val_var = fi.f.name
                     else:
-                        val_var = f'__dataclass_inline_val__{fi.f.name}__'
+                        val_var = f'__{_INLINE_VAL_ATTR_PREFIX}__{fi.f.name}__'
                         body_lines.append(f'        {val_var} = {fi_value}')
                     if ip.nullable:
                         present_slot = ip.present_slot

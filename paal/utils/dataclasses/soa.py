@@ -37,33 +37,35 @@ from .codegen import _GenClass
 from .codegen import _GenFunc
 from .context import _AspectProcessor
 from .context import _ClassProcessingContext
-from .fields_ import _FIELD_NAMES_ATTR
-from .inline import _GENERATED_ATTR
 from .inline import _InlineFieldPlan
 from .inline import render_ctor_expr
 from .inline import render_tuple_expr
-from .misc import _SOA_CLS_ATTR
 from .misc import replace
-from .structs import _infer_auto_unboxed
-from .structs import get_field_struct_options
-from .names import _SOA_VIEW_ATTR
-from .names import _SOA_STORAGE_ATTR
-from .names import _SOA_CLS_LOCAL
+from .names import _FIELD_NAMES_ATTR
+from .names import _GENERATED_ATTR
 from .names import _SOA_ARRAY_LOCAL
 from .names import _SOA_BASE_LOCAL
+from .names import _SOA_BOOL_LOCAL
+from .names import _SOA_CLS_ATTR
+from .names import _SOA_CLS_LOCAL
+from .names import _SOA_DEEPCOPY_LOCAL
+from .names import _SOA_EMPTY_ATTR_PREFIX
+from .names import _SOA_FROZEN_ERROR_LOCAL
+from .names import _SOA_INDEX_ERROR_LOCAL
+from .names import _SOA_INT_LOCAL
 from .names import _SOA_OBJ_NEW_LOCAL
 from .names import _SOA_OBJ_SETATTR_LOCAL
-from .names import _SOA_TYPE_LOCAL
-from .names import _SOA_INT_LOCAL
-from .names import _SOA_BOOL_LOCAL
-from .names import _SOA_SLICE_LOCAL
-from .names import _SOA_TYPE_ERROR_LOCAL
-from .names import _SOA_INDEX_ERROR_LOCAL
-from .names import _SOA_FROZEN_ERROR_LOCAL
 from .names import _SOA_RECURSIVE_REPR_LOCAL
 from .names import _SOA_REPLACE_LOCAL
-from .names import _SOA_DEEPCOPY_LOCAL
+from .names import _SOA_SLICE_LOCAL
+from .names import _SOA_SLOT_NAMES_ATTR
+from .names import _SOA_STORAGE_ATTR
+from .names import _SOA_TYPE_ERROR_LOCAL
+from .names import _SOA_TYPE_LOCAL
 from .names import _SOA_UNPICKLE_LOCAL
+from .names import _SOA_VIEW_ATTR
+from .structs import _infer_auto_unboxed
+from .structs import get_field_struct_options
 
 
 T = ta.TypeVar('T')
@@ -179,7 +181,7 @@ def _deepcopy_view(view: ta.Any, memo: dict[int, ta.Any]) -> ta.Any:
     memo[id(view)] = obj
     storage_cls = target_cls.__dict__.get(_SOA_STORAGE_ATTR)
     if storage_cls is not None:
-        slot_names: tuple[tuple[str, str, bool], ...] = getattr(storage_cls, '__dataclass_soa_slot_names__', ())
+        slot_names: tuple[tuple[str, str, bool], ...] = getattr(storage_cls, _SOA_SLOT_NAMES_ATTR, ())
         soa = view._soa
         idx = view._idx
         for sname, cname, is_bool in slot_names:
@@ -646,7 +648,7 @@ class _SoaProcessor(_AspectProcessor):
         empty_locals: dict[str, str] = {}
         for c in cols:
             if c.typecode is not None and c.typecode not in empty_locals:
-                ename = f'__dataclass_soa_empty_{c.typecode}__'
+                ename = f'__{_SOA_EMPTY_ATTR_PREFIX}_{c.typecode}__'
                 empty_locals[c.typecode] = ename
                 storage_locals[ename] = array.array(c.typecode)
 
@@ -1283,7 +1285,7 @@ class _SoaProcessor(_AspectProcessor):
 
             setattr(storage_cls, _SOA_CLS_ATTR, ret_cls)
             setattr(storage_cls, _SOA_VIEW_ATTR, view_cls)
-            setattr(storage_cls, '__dataclass_soa_slot_names__', slot_meta)
+            setattr(storage_cls, _SOA_SLOT_NAMES_ATTR, slot_meta)
 
             _copy_user_methods_to_view(ret_cls, view_cls)
 

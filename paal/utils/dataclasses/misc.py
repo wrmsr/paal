@@ -11,15 +11,13 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
 )
 
 from .fields_ import _field_names
+from .names import _SOA_CLS_ATTR
 
 
 T = ta.TypeVar('T')
 
 
 ##
-
-
-_SOA_CLS_ATTR = '__dataclass_soa_cls__'
 
 
 def replace(obj: T, /, **changes: ta.Any) -> T:

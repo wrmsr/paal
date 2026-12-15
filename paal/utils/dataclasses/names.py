@@ -17,6 +17,7 @@ _COMPUTE_HASH_ATTR = '__paal_compute_hash__'
 _INLINE_SLOT_ATTR_PREFIX = 'dataclass_inline'
 _HAS_INLINE_ATTR_PREFIX = 'dataclass_has_inline'
 _INLINE_CLS_ATTR_PREFIX = 'dataclass_inline_cls'
+_INLINE_VAL_ATTR_PREFIX = 'dataclass_inline_val'
 
 ##
 
@@ -36,6 +37,7 @@ _RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 _SOA_VIEW_ATTR = '__dataclass_soa_view__'
 _SOA_STORAGE_ATTR = '__dataclass_soa_storage__'
 
+_SOA_CLS_ATTR = '__dataclass_soa_cls__'
 _SOA_CLS_LOCAL = '__dataclass_soa_cls__'
 _SOA_ARRAY_LOCAL = '__dataclass_soa_array__'
 _SOA_BASE_LOCAL = '__dataclass_soa_base__'
@@ -52,6 +54,8 @@ _SOA_RECURSIVE_REPR_LOCAL = '__dataclass_soa_recursive_repr__'
 _SOA_REPLACE_LOCAL = '__dataclass_soa_replace__'
 _SOA_DEEPCOPY_LOCAL = '__dataclass_soa_deepcopy__'
 _SOA_UNPICKLE_LOCAL = '__dataclass_soa_unpickle__'
+_SOA_SLOT_NAMES_ATTR = '__dataclass_soa_slot_names__'
+_SOA_EMPTY_ATTR_PREFIX = 'dataclass_soa_empty'
 
 ##
 
