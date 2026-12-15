@@ -983,8 +983,11 @@ def test_llpy_lib_cpy_annotations() -> None:
     import pathlib  # noqa: PLC0415
     import re  # noqa: PLC0415
 
-    lib_dir = pathlib.Path(__file__).resolve().parent.parent / 'lib'
     cpy_root = pathlib.Path(__file__).resolve().parents[3] / 'ref' / 'cpython'
+    if not cpy_root.exists():
+        pytest.skip('ref/cpython not present')
+
+    lib_dir = pathlib.Path(__file__).resolve().parent.parent / 'lib'
     ref_re = re.compile(r'^([A-Za-z0-9_./-]+\.[chpy]+):([A-Za-z0-9_]+)$')
     file_cache: dict[str, str] = {}
 
