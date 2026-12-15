@@ -106,7 +106,7 @@ def test_hir_build_and_compile_release_all_blocks_with_gc_disabled(monkeypatch):
     made = Inputs(
         tier=OPTIMIZING,
         profile=prof,
-        dicts=(complex_fn.__globals__, complex_fn.__builtins__),  # type: ignore[attr-defined]
+        dicts=(complex_fn.__globals__, complex_fn.__builtins__),  # type: ignore[attr-defined,unused-ignore]
     )
 
     enabled = gc.isenabled()
@@ -165,7 +165,7 @@ def test_hir_mid_pass_abort_releases_all_blocks_with_gc_disabled(monkeypatch):
     made = Inputs(
         tier=OPTIMIZING,
         profile=EmptyProfile(),
-        dicts=(loopy.__globals__, loopy.__builtins__),  # type: ignore[attr-defined]
+        dicts=(loopy.__globals__, loopy.__builtins__),  # type: ignore[attr-defined,unused-ignore]
     )
 
     enabled = gc.isenabled()
@@ -287,7 +287,7 @@ def test_sentinel_refcount_stable_across_repeated_hir_compiles_with_gc_disabled(
     made = Inputs(
         tier=OPTIMIZING,
         profile=prof,
-        dicts=(use_sentinel.__globals__, use_sentinel.__builtins__),  # type: ignore[attr-defined]
+        dicts=(use_sentinel.__globals__, use_sentinel.__builtins__),  # type: ignore[attr-defined,unused-ignore]
     )
 
     gc.collect()

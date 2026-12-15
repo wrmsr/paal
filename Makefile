@@ -50,7 +50,7 @@ venv:
 
 .PHONY: dep-refresh
 dep-refresh: venv
-	${PYTHON} -m pip install uv && \
+	${PYTHON} -m pip install $$(grep '^uv==' requirements-dev.txt) && \
 	${PYTHON} -m uv pip install -r requirements-dev.txt
 
 .PHONY: dep-updates
