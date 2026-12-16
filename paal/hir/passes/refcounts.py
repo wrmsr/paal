@@ -28,18 +28,7 @@ from ..ir.graphs import Raise
 from ..ir.graphs import Return
 from ..ir.graphs import dominators
 from ..ir.ops import AllocInstance
-from ..ir.ops import ArrayAppendInt
-from ..ir.ops import ArrayBuf
-from ..ir.ops import ArrayCacheLoad
-from ..ir.ops import ArrayCacheSuspend
-from ..ir.ops import ArrayDoubleItem
-from ..ir.ops import ArrayIntItem
-from ..ir.ops import ArrayLen
-from ..ir.ops import ArrayPopInt
-from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
-from ..ir.ops import BisectInt
-from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
@@ -48,54 +37,28 @@ from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
-from ..ir.ops import ByteArrayExtend
-from ..ir.ops import ByteArrayItem
 from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
-from ..ir.ops import BytesEqual
-from ..ir.ops import BytesItem
 from ..ir.ops import BytesSlice
-from ..ir.ops import BytesSliceToInt
-from ..ir.ops import BytesToInt
-from ..ir.ops import Call
-from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
-from ..ir.ops import CallGetter
 from ..ir.ops import CallLruCache
-from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
-from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import Contains
-from ..ir.ops import ContainsDictInt
-from ..ir.ops import ContainsListInt
-from ..ir.ops import ContainsSetInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
-from ..ir.ops import DictIterVal
-from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import Generic
 from ..ir.ops import GetIter
-from ..ir.ops import GuardCFunction
-from ..ir.ops import GuardClassVersion
-from ..ir.ops import GuardEmptyDict
 from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardIs
-from ..ir.ops import GuardListOrTuple
-from ..ir.ops import GuardNoDict
-from ..ir.ops import GuardNonNull
-from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
-from ..ir.ops import GuardUnshadowed
-from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntArithObj
 from ..ir.ops import IntBitCount
 from ..ir.ops import IntBitLength
@@ -103,82 +66,39 @@ from ..ir.ops import IntBitop
 from ..ir.ops import IntCompareObj
 from ..ir.ops import IntToStr
 from ..ir.ops import IntUnary
-from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
-from ..ir.ops import IsSubclassKnown
-from ..ir.ops import IsTrue
-from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
-from ..ir.ops import IterItem
-from ..ir.ops import Length
 from ..ir.ops import ListAppend
-from ..ir.ops import ListExtend
-from ..ir.ops import ListRepeat
 from ..ir.ops import ListReversePrefix
-from ..ir.ops import ListSlice
-from ..ir.ops import ListToTuple
-from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
-from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
-from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
-from ..ir.ops import LoadTypeName
-from ..ir.ops import MakeBoundMethod
-from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
-from ..ir.ops import Ord
-from ..ir.ops import PolyEq
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import ResolveMethod
 from ..ir.ops import Resumed
-from ..ir.ops import SetAdd
-from ..ir.ops import SetAndLen
-from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
-from ..ir.ops import SetIorSub
-from ..ir.ops import SetIsDisjoint
-from ..ir.ops import StoreArrayDouble
-from ..ir.ops import StoreArrayInt
-from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
-from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
-from ..ir.ops import StrEqual
-from ..ir.ops import StrOrdItem
 from ..ir.ops import StrRepeat
 from ..ir.ops import StrSlice
-from ..ir.ops import StructCheckOffset
 from ..ir.ops import StructPack
-from ..ir.ops import StructPackInto
-from ..ir.ops import StructUnpackByteArray
-from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
-from ..ir.ops import Truth
-from ..ir.ops import Tuple2Eq
-from ..ir.ops import TupleCompare
-from ..ir.ops import TupleConcat
-from ..ir.ops import TupleEqual
 from ..ir.ops import TupleItem
-from ..ir.ops import TupleSlice
-from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
-from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
-from ..ir.ops import UnpackItem
-from ..ir.ops import UnpackList
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
@@ -186,8 +106,8 @@ from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
-from ..ir.ops import WeakrefGet
-from ..ir.ops import WeakrefNew
+from ..ir.optraits import BORROWING_ARGS_OPS
+from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -229,193 +149,11 @@ _SCALAR_NO_FIN = frozenset((
     range,
 ))
 
-# Ops that ALWAYS borrow their REF args (never steal, close, or run Python on them).
-_BORROWING_OPS = (
-    GuardType,
-    GuardUnshadowed,
-    GuardVersionSet,
-    GuardClassVersion,
-    GuardNoDict,
-    GuardNonNull,
-    GuardIs,
-    GuardCFunction,
-    GuardFieldIs,
-    GuardListOrTuple,
-    GuardEmptyDict,
-    GuardTupleLen,
-    IsTypeVersion,
-    UnboxInt,
-    UnboxIntIndex,
-    UnboxFloat,
-    UnboxNumber,
-    BoolOf,
-    IsTrue,
-    IsNone,
-    IsSame,
-    Truth,
-    IntToStr,
-    StrConcat,
-    StrEqual,
-    StrOrdItem,
-    StrRepeat,
-    StrSlice,
-    ListToTuple,
-    TupleConcat,
-    TupleSlice,
-    TupleSplice,
-    Ord,
-    ByteArrayExtend,
-    ByteArrayItem,
-    ByteArraySlice,
-    StoreByteArrayItem,
-    BytesConcat,
-    BytesEqual,
-    BytesSlice,
-    BytesSliceToInt,
-    BytesToInt,
-    StructPack,
-    StructPackInto,
-    StructCheckOffset,
-    StructUnpackBytes,
-    StructUnpackByteArray,
-    TupleEqual,
-    Tuple2Eq,
-    TupleCompare,
-    PolyEq,
-    ListSlice,
-    Length,
-    Item,
-    BytesItem,
-    ArrayBuf,
-    ArrayCacheLoad,
-    ArrayCacheSuspend,
-    ArrayLen,
-    ArrayUnlock,
-    ArrayDoubleItem,
-    StoreArrayDouble,
-    ArrayIntItem,
-    StoreArrayInt,
-    ArrayAppendInt,
-    ArrayPopInt,
-    IntBitop,
-    IntArithObj,
-    IntBitLength,
-    IntBitCount,
-    IntCompareObj,
-    IntUnary,
-    SetAdd,
-    SetAndLen,
-    SetDiscard,
-    SetBinop,
-    SetIorSub,
-    SetIsDisjoint,
-    ListRepeat,
-    DictItem,
-    DictGet,
-    DictLookupTuple2,
-    BisectInt,
-    DictPop,
-    Contains,
-    ContainsDictInt,
-    ContainsListInt,
-    ContainsSetInt,
-    LoadField,
-    LoadGetSet,
-    LoadMember,
-    LoadTupleItem,
-    StoreMember,
-    TupleItem,
-    LoadClass,
-    LoadTypeName,
-    TypeOf,
-    WeakrefGet,
-    WeakrefNew,
-    GetIter,
-    UnpackList,
-    ResolveMethod,
-    MakeBoundMethod,
-    MakeGen1,
-    IsInstanceKnown,
-    IsSubclassKnown,
-    ListExtend,
-    Dup,
-)
-
-# Non-clobbering ops that return a freshly owned SSA REF.
-_FRESH_OWNED_OPS = (
-    AllocInstance,
-    BoxFloat,
-    BoxInt,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    BuildList,
-    BuildTuple,
-    ByteArraySlice,
-    BytesConcat,
-    BytesSlice,
-    Call,
-    CallBuiltin,
-    CallC,
-    CallGetter,
-    CallLruCache,
-    CallMapCtor,
-    CallRecord,
-    Chr,
-    DictGet,
-    DictItem,
-    DictIterVal,
-    DictLookupTuple2,
-    DictPop,
-    Dup,
-    GetIter,
-    IntArithObj,
-    IntBitop,
-    IntToStr,
-    IntUnary,
-    Item,
-    IterItem,
-    ListRepeat,
-    ListSlice,
-    LoadClass,
-    LoadTypeName,
-    LoadField,
-    LoadGetSet,
-    LoadStack,
-    LoadTupleItem,
-    MakeBoundMethod,
-    MakeGen1,
-    ReadGlobal,
-    Resumed,
-    SetBinop,
-    SetIorSub,
-    StrConcat,
-    StrRepeat,
-    StrSlice,
-    StructPack,
-    SwapLocal,
-    ListToTuple,
-    TupleConcat,
-    TupleItem,
-    TupleSlice,
-    TupleSplice,
-    TypeOf,
-    UnpackItem,
-    VirtualDictIter,
-    VirtualSetIter,
-    VirtualEnumIter,
-    VirtualRangeIter,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    WeakrefGet,
-    WeakrefNew,
-)
-
 
 def _op_borrows_arg(op: Op, v: Value) -> bool:
     """Whether every occurrence of `v` in `op.args` is strictly read-only / borrowed (never stolen or closed)."""
 
-    if isinstance(op, _BORROWING_OPS):
+    if type(op) in BORROWING_ARGS_OPS:
         return True
 
     if isinstance(op, StoreField) and op.keeps:
@@ -539,7 +277,7 @@ def _classify_src(b: Block, i_def: int, src: Value) -> str | tuple[str, int]:
         return ('local', src.index)
 
     # Check if `src` is a fresh owned SSA op defined earlier in the same block and track any move to a local slot.
-    if isinstance(src, _FRESH_OWNED_OPS) or (isinstance(src, StoreField) and op_has_ref(src)):
+    if type(src) in FRESH_OWNED_OPS or (isinstance(src, StoreField) and op_has_ref(src)):
         for j in range(i_def):
             if b.ops[j] is src:
                 kind: str | tuple[str, int] = 'ssa'

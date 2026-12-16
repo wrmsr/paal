@@ -6,7 +6,6 @@ checks, invariant loop phis (such as `for_iter` iterator phis `v = phi init v`),
 without disturbing the synthetic `Branch(ConstBool(True), spliced, resumed)` edges that keep resumed blocks
 reachable for the lowering.
 """
-import math
 import sys
 import typing as ta
 
@@ -18,109 +17,36 @@ from ..ir.graphs import Graph
 from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import dominators
-from ..ir.ops import AllocInstance
 from ..ir.ops import ArrayBuf
-from ..ir.ops import ArrayLen
-from ..ir.ops import BoolNot
-from ..ir.ops import BoolOf
-from ..ir.ops import BoolToInt
-from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
-from ..ir.ops import BuildDict
-from ..ir.ops import BuildEmptyDict
-from ..ir.ops import BuildEmptySet
-from ..ir.ops import BuildList
-from ..ir.ops import BuildTuple
-from ..ir.ops import ByteArraySlice
 from ..ir.ops import BytesConcat
 from ..ir.ops import BytesSlice
-from ..ir.ops import BytesSliceToInt
-from ..ir.ops import BytesToInt
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
-from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
-from ..ir.ops import Contains
-from ..ir.ops import ContainsDictInt
-from ..ir.ops import ContainsSetInt
 from ..ir.ops import DeleteField
-from ..ir.ops import DictGet
 from ..ir.ops import DictItem
 from ..ir.ops import Dup
-from ..ir.ops import EnumIdx
-from ..ir.ops import FloatAbs
 from ..ir.ops import FloatBinary
-from ..ir.ops import FloatCompare
-from ..ir.ops import FloatToInt
 from ..ir.ops import Generic
-from ..ir.ops import GuardCFunction
-from ..ir.ops import GuardIs
-from ..ir.ops import GuardListOrTuple
-from ..ir.ops import GuardType
-from ..ir.ops import IntAbs
-from ..ir.ops import IntBinary
-from ..ir.ops import IntBitCount
-from ..ir.ops import IntBitLength
-from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
-from ..ir.ops import IntToStr
-from ..ir.ops import IsNone
 from ..ir.ops import IsSame
-from ..ir.ops import IsTrue
-from ..ir.ops import IsTypeVersion
-from ..ir.ops import Item
-from ..ir.ops import Length
-from ..ir.ops import ListAppend
-from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
 from ..ir.ops import LoadLocal
-from ..ir.ops import MakeBoundMethod
-from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
-from ..ir.ops import Ord
-from ..ir.ops import RangeIdx
 from ..ir.ops import Release
-from ..ir.ops import SetAdd
-from ..ir.ops import SetDiscard
-from ..ir.ops import SetFuncAttr
-from ..ir.ops import StoreDictItem
-from ..ir.ops import StoreListInt
-from ..ir.ops import StoreLocal
 from ..ir.ops import StrConcat
-from ..ir.ops import StrEqual
-from ..ir.ops import StrOrdItem
-from ..ir.ops import StrRepeat
-from ..ir.ops import StrSlice
-from ..ir.ops import StructPack
-from ..ir.ops import StructUnpackBytes
-from ..ir.ops import SwapLocal
-from ..ir.ops import Truth
-from ..ir.ops import TupleConcat
-from ..ir.ops import TupleSlice
-from ..ir.ops import TupleSplice
-from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
-from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
-from ..ir.ops import VirtualBoundMethod
-from ..ir.ops import VirtualDict
-from ..ir.ops import VirtualDictIter
-from ..ir.ops import VirtualEmptyDict
-from ..ir.ops import VirtualEnumIter
-from ..ir.ops import VirtualList
-from ..ir.ops import VirtualRangeIter
-from ..ir.ops import VirtualRecord
-from ..ir.ops import VirtualSeqIter
-from ..ir.ops import VirtualSetIter
-from ..ir.ops import VirtualTuple
-from ..ir.ops import VirtualTupleIter
+from ..ir.optraits import BOX_UNBOX_BARRIER_OPS
+from ..ir.optraits import DEAD_PURE_OPS
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -128,7 +54,18 @@ from ..ir.states import StackEntry
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
+from ..matching import CompiledMatcher
+from ..matching import FusionRuleSet
+from ..matching import RuleSet
+from ..matching import compile_matcher
+from ..matching import run_fusions
 from .base import Pass
+from .foldrules import DROP_OP
+from .foldrules import MUTATED_OP
+from .foldrules import FoldCtx
+from .foldrules import FoldResult
+from .foldrules import default_fold_fusions
+from .foldrules import default_fold_matcher
 from .guards import is_non_clobbering
 
 
@@ -136,128 +73,7 @@ from .guards import is_non_clobbering
 
 
 _COMPACT_LIMIT = 1 << 59
-_EXACT_FLOAT_INT = 1 << 53
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
-
-_INT_OPS: ta.Mapping[str, ta.Callable[[int, int], bool]] = {
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-}
-
-_FLOAT_OPS: ta.Mapping[str, ta.Callable[[float, float], bool]] = {
-    'lt': lambda a, b: a < b,
-    'le': lambda a, b: a <= b,
-    'eq': lambda a, b: a == b,
-    'ne': lambda a, b: a != b,
-    'gt': lambda a, b: a > b,
-    'ge': lambda a, b: a >= b,
-}
-
-_INT_ARITH: ta.Mapping[str, ta.Callable[[int, int], int]] = {
-    'add': lambda a, b: a + b,
-    'sub': lambda a, b: a - b,
-    'mul': lambda a, b: a * b,
-    'and': lambda a, b: a & b,
-    'or': lambda a, b: a | b,
-    'xor': lambda a, b: a ^ b,
-    'lshift': lambda a, b: a << b,
-    'rshift': lambda a, b: a >> b,
-    'floordiv': lambda a, b: a // b,
-    'mod': lambda a, b: a % b,
-    'min': min,
-    'max': max,
-}
-
-_NEVER_NONE_OPS = (
-    BoxInt,
-    BoxFloat,
-    BoxBool,
-    Chr,
-    BuildTuple,
-    BuildList,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    AllocInstance,
-    MakeBoundMethod,
-    IntToStr,
-    StrConcat,
-    StrRepeat,
-    StrSlice,
-    BytesConcat,
-    BytesSlice,
-    StructPack,
-    ByteArraySlice,
-    ListToTuple,
-    TupleConcat,
-    TupleSlice,
-    TupleSplice,
-    VirtualTuple,
-    VirtualList,
-    VirtualDict,
-    VirtualEmptyDict,
-    VirtualBoundMethod,
-    VirtualRecord,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    VirtualEnumIter,
-    VirtualDictIter,
-    VirtualSetIter,
-    VirtualRangeIter,
-)
-
-# Ops that can release, steal, or overwrite a local slot in a block (invalidates local-span Box(Unbox(x)) reuse).
-_BOX_UNBOX_BARRIER = (
-    Close,
-    Release,
-    StoreLocal,
-    SwapLocal,
-    BuildTuple,
-    BuildList,
-    BuildDict,
-    ListAppend,
-    SetFuncAttr,
-    StoreListInt,
-    StoreDictItem,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    VirtualEnumIter,
-    VirtualDictIter,
-    VirtualSetIter,
-)
-
-# Pure, side-effect-free, non-owning ops that can be removed when they have zero uses.
-_DEAD_PURE = (
-    Const,
-    ConstInt,
-    ConstFloat,
-    ConstBool,
-    Null,
-    LoadLocal,
-    IsSame,
-    IsNone,
-    IsTrue,
-    IsTypeVersion,
-    BoolNot,
-    BoolToInt,
-    IntCompare,
-    FloatCompare,
-    VirtualTuple,
-    VirtualList,
-    VirtualDict,
-    VirtualEmptyDict,
-    VirtualBoundMethod,
-    VirtualRecord,
-    EnumIdx,
-    RangeIdx,
-    ArrayBuf,
-    ArrayLen,
-    StructUnpackBytes,
-)
 
 
 def _resumed_blocks(order: ta.Sequence[Block]) -> set[Block]:
@@ -296,18 +112,6 @@ def _prune_dead_preds(graph: Graph) -> bool:
             changed = True
 
     return changed
-
-
-_DISJOINT_IMMUTABLE_TYPES = IMMUTABLE_TYPES | frozenset({object})
-
-_FRESH_UNIQUE_ALLOC_OPS: tuple[type[Op], ...] = (
-    AllocInstance,
-    BuildList,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    MakeBoundMethod,
-)
 
 
 def _strip_dup(v: Value) -> Value:
@@ -365,6 +169,23 @@ def _replace_state_val(st: FrameState, old: Value, new: Value) -> FrameState:
 
 
 class FoldConstants(Pass):
+    def __init__(
+            self,
+            *,
+            rules: RuleSet[FoldCtx, FoldResult] | None = None,
+            matcher: CompiledMatcher[FoldCtx, FoldResult] | None = None,
+            fusions: FusionRuleSet | None = None,
+    ) -> None:
+        super().__init__()
+
+        if matcher is not None:
+            self._matcher = matcher
+        elif rules is not None:
+            self._matcher = compile_matcher(rules)
+        else:
+            self._matcher = default_fold_matcher()
+        self._fusions = fusions if fusions is not None else default_fold_fusions()
+
     @property
     def name(self) -> str:
         return 'fold-constants'
@@ -377,220 +198,12 @@ class FoldConstants(Pass):
                 break
             changed = True
 
-        if self._fuse_strings_and_bytes(graph):
+        if not graph.observed and run_fusions(graph, graph.reachable(), self._fusions):
             changed = True
         if self._dedup_consts(graph):
             changed = True
         if self._dce(graph):
             changed = True
-        return changed
-
-    @staticmethod
-    def _fuse_strings_and_bytes(graph: Graph) -> bool:
-        """
-        Wave 2 pure string/bytes fusions (100% FrameState-exact on all leave sites):
-        1. `BytesSlice(b, lo, hi, state=s0)` + optional `GuardCFunction` + `BytesToInt(big)` + kill ->
-           moved `GuardCFunction(..., state=s0)` + `BytesSliceToInt(b, lo, hi, state=s0)` (zero slice allocation!).
-        2. `Item('str', s, i, state=s0)` consumed solely by `Ord` and/or `StrEqual(..., Const(1-char))` + kills ->
-           single `StrOrdItem(s, i, state=s0)` + `IntCompare` (zero 1-char string singleton lookup or Close!).
-        """
-
-        if graph.observed:
-            return False
-
-        order = graph.reachable()
-        changed = False
-        repl: dict[Value, Value] = {}
-
-        # Count uses of every value outside `Close`/`Release(non-observed)` and check FrameState/Phi/Term mentions.
-        phi_or_term_used: set[Value] = set()
-        for b in order:
-            for phi in b.phis:
-                phi_or_term_used.update(phi.incoming)
-            if b.term is not None:
-                phi_or_term_used.update(b.term.operands())
-
-        for b in order:
-            # --- 1. Fuse `BytesSlice` -> `BytesToInt` into `BytesSliceToInt` ---
-
-            i = 0
-            while i < len(b.ops):
-                op = b.ops[i]
-                if not isinstance(op, BytesSlice) or op.state is None or op in phi_or_term_used:
-                    i += 1
-                    continue
-
-                # Scan forward in `b` for optional pure `GuardCFunction` (args independent of `op`) then `BytesToInt`.
-                j = i + 1
-                guards_between: list[GuardCFunction] = []
-                bti: BytesToInt | None = None
-                while j < len(b.ops):
-                    nxt = b.ops[j]
-                    if isinstance(nxt, GuardCFunction) and nxt.args[0] is not op:
-                        guards_between.append(nxt)
-                        j += 1
-                        continue
-
-                    if isinstance(nxt, BytesToInt) and nxt.args[0] is op:
-                        bti = nxt
-                        break
-
-                    break
-
-                if bti is None:
-                    i += 1
-                    continue
-
-                # Verify `op` is used nowhere else in the graph except `bti`, `guards_between` states, and kills.
-                allowed = {op, bti, *guards_between}
-                kills: list[Op] = []
-                bad = False
-                for ob in order:
-                    for o in ob.ops:
-                        if o in allowed:
-                            continue
-
-                        if any(a is op for a in o.args):
-                            if (
-                                (isinstance(o, Close) and len(o.args) == 1) or
-                                (
-                                    isinstance(o, Release) and not o.observed and len(o.args) == 1 and
-                                    (o.state is None or not any(sv is op for sv in o.state.values()))
-                                )
-                            ):
-                                kills.append(o)
-                            else:
-                                bad = True
-                                break
-
-                        if o.state is not None and any(sv is op for sv in o.state.values()):
-                            bad = True
-                            break
-
-                    if bad:
-                        break
-
-                if bad:
-                    i += 1
-                    continue
-
-                # Commit: move `guards_between` to `op.state`, replace `op`+`bti` with `BytesSliceToInt`,
-                # and drop `kills`.
-                sl_state = op.state
-                for g in guards_between:
-                    g.state = sl_state
-
-                fused = ta.cast(Op, graph.add(graph.arena.alloc(
-                    BytesSliceToInt,
-                    big_endian=bti.big_endian,
-                    none_mask=op.none_mask,
-                    args=list(op.args),
-                    state=sl_state,
-                )))
-                repl[bti] = fused
-                b.ops[i:j + 1] = [*guards_between, fused]
-                kill_set = set(kills)
-                for ob in order:
-                    if any(o in kill_set for o in ob.ops):
-                        ob.ops = [o for o in ob.ops if o not in kill_set]
-
-                changed = True
-                i += len(guards_between) + 1
-
-            # --- 2. Fuse `Item('str', s, idx)` consumed solely by `Ord` / `StrEqual(1-char)` into `StrOrdItem` ---
-
-            i = 0
-            while i < len(b.ops):
-                op = b.ops[i]
-                if not (isinstance(op, Item) and op.kind is str and op.state is not None) or op in phi_or_term_used:
-                    i += 1
-                    continue
-
-                consumers: list[tuple[Block, Op]] = []
-                kills2: list[Op] = []
-                bad2 = False
-                for ob in order:
-                    for o in ob.ops:
-                        if o is op:
-                            continue
-
-                        if any(a is op for a in o.args):
-                            if isinstance(o, Ord) and o.args[0] is op:
-                                consumers.append((ob, o))
-
-                            elif isinstance(o, StrEqual):
-                                a0, a1 = o.args[0], o.args[1]
-                                other = a1 if a0 is op else a0
-                                if (
-                                    a0 is not a1 and
-                                    isinstance(other, Const) and
-                                    type(other.obj) is str and
-                                    len(other.obj) == 1
-                                ):
-                                    consumers.append((ob, o))
-                                else:
-                                    bad2 = True
-                                    break
-
-                            elif (
-                                (isinstance(o, Close) and len(o.args) == 1) or
-                                (
-                                    isinstance(o, Release) and
-                                    not o.observed and
-                                    len(o.args) == 1 and
-                                    (o.state is None or not any(sv is op for sv in o.state.values()))
-                                )
-                            ):
-                                kills2.append(o)
-
-                            else:
-                                bad2 = True
-                                break
-
-                        if o.state is not None and any(sv is op for sv in o.state.values()):
-                            # Only allow `Ord` consumer's own FrameState (which is being deleted!).
-                            if not (isinstance(o, Ord) and o.args[0] is op):
-                                bad2 = True
-                                break
-
-                    if bad2:
-                        break
-
-                if bad2 or not consumers:
-                    i += 1
-                    continue
-
-                ord_op = ta.cast(Op, graph.add(graph.arena.alloc(StrOrdItem, args=list(op.args), state=op.state)))
-                b.ops[i] = ord_op
-                kill_set2 = set(kills2)
-                for ob, cons in consumers:
-                    if isinstance(cons, Ord):
-                        repl[cons] = ord_op
-                        kill_set2.add(cons)
-
-                    elif isinstance(cons, StrEqual):
-                        other = cons.args[1] if cons.args[0] is op else cons.args[0]
-                        if not isinstance(other, Const) or not isinstance(other.obj, str):
-                            continue
-                        ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=ord(other.obj))))
-                        cmp_op = ta.cast(Op, graph.add(graph.arena.alloc(
-                            IntCompare,
-                            cond='ne' if cons.negate else 'eq',
-                            args=[ord_op, ci],
-                        )))
-                        c_idx = ob.ops.index(cons)
-                        ob.ops[c_idx:c_idx + 1] = [ci, cmp_op]
-                        repl[cons] = cmp_op
-
-                for ob in order:
-                    if any(o in kill_set2 for o in ob.ops):
-                        ob.ops = [o for o in ob.ops if o not in kill_set2]
-
-                changed = True
-                i += 1
-
-        if repl:
-            graph.replace(repl)
         return changed
 
     @staticmethod
@@ -729,425 +342,30 @@ class FoldConstants(Pass):
                 phi.type = pt
             changed = True
 
-        # 2. Fold pure constant/identity ops in place
+        # 2. Fold pure constant/identity ops in place via the compiled decision-tree matcher.
+        dispatch = self._matcher.table
         for b in order:
             new_ops: list[Op] = []
             # UnboxInt/UnboxFloat values whose source object is still guaranteed alive in this block span
             live_unboxes: dict[Op, Value] = {}
+            ctx = FoldCtx(graph, new_ops, live_unboxes)
             for op in b.ops:
-                folded: Value | None = None
-                drop_only = False
-
-                if isinstance(op, IsSame):
-                    a, c = _strip_dup(op.args[0]), _strip_dup(op.args[1])
-                    if a is c:
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=True))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and isinstance(c, Const):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=a.obj is c.obj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    else:
-                        ta_ = type(a.obj) if isinstance(a, Const) else a.type
-                        tc_ = type(c.obj) if isinstance(c, Const) else c.type
-                        disjoint_types = (
-                            ta_ is not None and
-                            tc_ is not None and
-                            ta_ is not tc_ and
-                            (ta_ in _DISJOINT_IMMUTABLE_TYPES or tc_ in _DISJOINT_IMMUTABLE_TYPES)
-                        )
-                        fresh_vs_const = (
-                            (isinstance(a, _FRESH_UNIQUE_ALLOC_OPS) and isinstance(c, Const)) or
-                            (isinstance(c, _FRESH_UNIQUE_ALLOC_OPS) and isinstance(a, Const))
-                        )
-                        if disjoint_types or fresh_vs_const:
-                            folded = graph.add(graph.arena.alloc(ConstBool, value=False))
-                            new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IsNone):
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, Const):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=a.obj is None))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, _NEVER_NONE_OPS) or (a.type is not None and a.type is not type(None)):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=False))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif a.type is type(None):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=True))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, StrConcat):
-                    stripped = [_strip_dup(a) for a in op.args]
-                    if all(isinstance(a, Const) and type(a.obj) is str for a in stripped):
-                        parts = [ta.cast(str, ta.cast(Const, a).obj) for a in stripped]
-                        if sum(len(p) for p in parts) <= 64:
-                            joined = ''.join(parts)
-                            graph.pins.append(joined)
-                            folded = graph.add(graph.arena.alloc(Const, obj=joined, type=str))
-                            new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, BytesConcat):
-                    stripped_b = [_strip_dup(a) for a in op.args]
-                    if all(isinstance(a, Const) and type(a.obj) is bytes for a in stripped_b):
-                        bparts = [ta.cast(bytes, ta.cast(Const, a).obj) for a in stripped_b]
-                        if sum(len(p) for p in bparts) <= 64:
-                            bjoined = b''.join(bparts)
-                            graph.pins.append(bjoined)
-                            folded = graph.add(graph.arena.alloc(Const, obj=bjoined, type=bytes))
-                            new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IntToStr):
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, ConstInt):
-                        s = str(a.value)
-                        graph.pins.append(s)
-                        folded = graph.add(graph.arena.alloc(Const, obj=s, type=str))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and type(a.obj) is int and abs(a.obj) < (1 << 64):
-                        s = str(a.obj)
-                        graph.pins.append(s)
-                        folded = graph.add(graph.arena.alloc(Const, obj=s, type=str))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IsTrue):
-                    a = op.args[0]
-                    if isinstance(a, BoxBool):
-                        folded = a.args[0]
-
-                    elif isinstance(a, Const):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=a.obj is True))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IsTypeVersion):
-                    a = op.args[0]
-                    if isinstance(a, Const) and type(a.obj) in IMMUTABLE_TYPES:
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=(type(a.obj) is op.cls)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif a.type in IMMUTABLE_TYPES:
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=(a.type is op.cls)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, TypeOf):
-                    a = _strip_dup(op.args[0])
-                    t_of = a.type if a.type is not None else (type(a.obj) if isinstance(a, Const) else None)
-                    if t_of in IMMUTABLE_TYPES and _is_immortal(t_of):
-                        graph.pins.append(t_of)
-                        folded = graph.add(graph.arena.alloc(Const, obj=t_of, type=type))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, BoolOf):
-                    a = op.args[0]
-                    if isinstance(a, BoxBool):
-                        folded = a.args[0]
-
-                    elif isinstance(a, Const) and type(a.obj) is bool:
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=a.obj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, BoolNot):
-                    a = op.args[0]
-                    if isinstance(a, ConstBool):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=not a.value))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, BoolNot):
-                        folded = a.args[0]
-
-                elif isinstance(op, BoolToInt):
-                    a = op.args[0]
-                    if isinstance(a, ConstBool):
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=1 if a.value else 0))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IntBinary):
-                    a, c = op.args
-                    if isinstance(a, ConstInt) and isinstance(c, ConstInt):
-                        can_fold = (
-                            (op.op != 'lshift' or 0 <= c.value < 59) and
-                            (op.op != 'rshift' or 0 <= c.value < 63) and
-                            (op.op not in ('floordiv', 'mod') or c.value > 0)
-                        )
-                        if can_fold:
-                            res = _INT_ARITH[op.op](a.value, c.value)
-                            if -_COMPACT_LIMIT < res < _COMPACT_LIMIT:
-                                folded = graph.add(graph.arena.alloc(ConstInt, value=res))
-                                new_ops.append(ta.cast(Op, folded))
-
-                    elif op.op == 'add':
-                        if isinstance(c, ConstInt) and c.value == 0:
-                            folded = a
-
-                        elif isinstance(a, ConstInt) and a.value == 0:
-                            folded = c
-
-                    elif op.op == 'sub':
-                        if isinstance(c, ConstInt) and c.value == 0:
-                            folded = a
-
-                        elif a is c:
-                            folded = graph.add(graph.arena.alloc(ConstInt, value=0))
-                            new_ops.append(ta.cast(Op, folded))
-
-                    elif op.op == 'mul':
-                        if isinstance(c, ConstInt) and c.value == 1:
-                            folded = a
-
-                        elif isinstance(a, ConstInt) and a.value == 1:
-                            folded = c
-
-                        elif (isinstance(c, ConstInt) and c.value == 0) or (isinstance(a, ConstInt) and a.value == 0):
-                            folded = graph.add(graph.arena.alloc(ConstInt, value=0))
-                            new_ops.append(ta.cast(Op, folded))
-
-                    elif op.op in ('min', 'max') and a is c:
-                        folded = a
-
-                elif isinstance(op, IntAbs):
-                    a = op.args[0]
-                    if isinstance(a, ConstInt) and -_COMPACT_LIMIT < abs(a.value) < _COMPACT_LIMIT:
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=abs(a.value)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, FloatAbs):
-                    a = op.args[0]
-                    if isinstance(a, ConstFloat):
-                        folded = graph.add(graph.arena.alloc(ConstFloat, obj=abs(a.obj)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, Ord):
-                    a = op.args[0]
-                    if isinstance(a, Const) and type(a.obj) in (str, bytes) and len(a.obj) == 1:
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=ord(a.obj)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IntCompare):
-                    a, c = op.args
-                    if isinstance(a, ConstInt) and isinstance(c, ConstInt):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=_INT_OPS[op.cond](a.value, c.value)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif a is c:
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=(op.cond in ('le', 'eq', 'ge'))))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, FloatCompare):
-                    a, c = op.args
-                    if isinstance(a, ConstFloat) and isinstance(c, ConstFloat):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=_FLOAT_OPS[op.cond](a.obj, c.obj)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, Length):
-                    a = op.args[0]
-                    if isinstance(a, BuildTuple):
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=len(a.args)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and type(a.obj) in (str, bytes, tuple, frozenset):
-                        n = len(a.obj)
-                        if n < _COMPACT_LIMIT:
-                            folded = graph.add(graph.arena.alloc(ConstInt, value=n))
-                            new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, UnboxInt) and not op.maybe_null:
-                    a = op.args[0]
-                    if isinstance(a, BoxInt):
-                        folded = a.args[0]
-
-                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
-                        folded = a.args[0]
-
-                    elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=a.obj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    else:
-                        live_unboxes[op] = a
-
-                elif isinstance(op, UnboxIntIndex) and (op.cls is None or op.cls is int):
-                    a = op.args[0]
-                    if isinstance(a, BoxInt):
-                        folded = a.args[0]
-
-                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT:
-                        folded = a.args[0]
-
-                    elif isinstance(a, Const) and type(a.obj) is int and -_COMPACT_LIMIT < a.obj < _COMPACT_LIMIT:
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=a.obj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, IntToFloat):
-                    a = op.args[0]
-                    if isinstance(a, ConstInt) and (not op.exact or abs(a.value) <= _EXACT_FLOAT_INT):
-                        # Never let QBE see `sltof <immediate>` (amd64 emits a `.Lfp0` PC32 relocation).
-                        fobj = float(a.value)
-                        graph.pins.append(fobj)
-                        folded = graph.add(graph.arena.alloc(ConstFloat, obj=fobj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, FloatToInt):
-                    a = op.args[0]
-                    if isinstance(a, ConstFloat) and math.isfinite(a.obj) and abs(a.obj) < (1 << 59):
-                        folded = graph.add(graph.arena.alloc(ConstInt, value=int(a.obj)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, UnboxFloat) and not op.maybe_null:
-                    a = op.args[0]
-                    if isinstance(a, BoxFloat):
-                        folded = a.args[0]
-                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
-                        folded = a.args[0]
-                    else:
-                        live_unboxes[op] = a
-
-                elif isinstance(op, UnboxNumber):
-                    a = op.args[0]
-                    if isinstance(a, BoxFloat):
-                        folded = a.args[0]
-
-                    elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
-                        folded = a.args[0]
-
-                    elif (
-                        isinstance(a, BoxInt) or
-                        (
-                            isinstance(a, MaterializeLocal) and
-                            len(a.args) == 1 and
-                            a.args[0].rep is Rep.INT
-                        )
-                    ):
-                        iv = a.args[0]
-                        if isinstance(iv, ConstInt):
-                            if abs(iv.value) <= _EXACT_FLOAT_INT:
-                                fobj = float(iv.value)
-                                graph.pins.append(fobj)
-                                folded = graph.add(graph.arena.alloc(ConstFloat, obj=fobj))
-                                new_ops.append(ta.cast(Op, folded))
-                        else:
-                            folded = graph.add(graph.arena.alloc(IntToFloat, args=[iv], exact=True, state=op.state))
-                            new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and type(a.obj) is float:
-                        folded = graph.add(graph.arena.alloc(ConstFloat, obj=a.obj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and type(a.obj) is int and abs(a.obj) <= _EXACT_FLOAT_INT:
-                        fobj = float(a.obj)
-                        graph.pins.append(fobj)
-                        folded = graph.add(graph.arena.alloc(ConstFloat, obj=fobj))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, BoxInt):
-                    a = op.args[0]
-                    if isinstance(a, UnboxInt) and a in live_unboxes:
-                        folded = graph.add(graph.arena.alloc(Dup, args=[live_unboxes[a]], type=int))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, BoxFloat):
-                    a = op.args[0]
-                    if isinstance(a, UnboxFloat) and a in live_unboxes:
-                        folded = graph.add(graph.arena.alloc(Dup, args=[live_unboxes[a]], type=float))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, Close):
-                    a = op.args[0]
-                    if isinstance(a, (Null, BoxBool)) or (isinstance(a, Const) and _is_immortal(a.obj)):
-                        drop_only = True
-
-                elif isinstance(op, GuardIs):
-                    a = op.args[0]
-                    if isinstance(a, Const) and a.obj is op.obj:
-                        drop_only = True
-
-                elif isinstance(op, GuardType):
-                    a = _strip_dup(op.args[0])
-                    if (a.type is op.cls or op.args[0].type is op.cls) and op.cls in IMMUTABLE_TYPES:
-                        drop_only = True
-
-                elif isinstance(op, GuardListOrTuple):
-                    a = _strip_dup(op.args[0])
-                    if a.type in (list, tuple) or op.args[0].type in (list, tuple):
-                        drop_only = True
-
-                elif isinstance(op, Truth):
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, BuildTuple):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=bool(a.args)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, BoxInt):
-                        ci0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
-                        new_ops.append(ci0)
-                        folded = graph.add(graph.arena.alloc(IntCompare, cond='ne', args=[a.args[0], ci0]))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, BoxFloat):
-                        f0 = 0.0
-                        graph.pins.append(f0)
-                        cf0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstFloat, obj=f0)))
-                        new_ops.append(cf0)
-                        folded = graph.add(graph.arena.alloc(FloatCompare, cond='ne', args=[a.args[0], cf0]))
-                        new_ops.append(ta.cast(Op, folded))
-
-                    elif isinstance(a, Const) and type(a.obj) in (
-                            int, float, bool, str, bytes, tuple, frozenset, type(None),
-                    ):
-                        folded = graph.add(graph.arena.alloc(ConstBool, value=bool(a.obj)))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, Contains) and op.kind in (set, frozenset):
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, BoxInt):
-                        folded = graph.add(graph.arena.alloc(
-                            ContainsSetInt,
-                            frozen=op.kind is frozenset,
-                            negate=op.negate,
-                            args=[a.args[0], op.args[1]],
-                            state=op.state,
-                        ))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, Contains) and op.kind in (dict, frozendict):
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, BoxInt):
-                        folded = graph.add(graph.arena.alloc(
-                            ContainsDictInt,
-                            frozen=op.kind is frozendict,
-                            negate=op.negate,
-                            args=[a.args[0], op.args[1]],
-                            state=op.state,
-                        ))
-                        new_ops.append(ta.cast(Op, folded))
-
-                elif isinstance(op, (SetAdd, SetDiscard, DictItem, DictGet, StoreDictItem)) and \
-                        op.args[1].rep is Rep.REF:
-                    a = _strip_dup(op.args[1])
-                    if isinstance(a, BoxInt):
-                        op.args[1] = a.args[0]
-                        changed = True
-
-                elif isinstance(op, (IntBitLength, IntBitCount)) and not op.unboxed:
-                    a = _strip_dup(op.args[0])
-                    if isinstance(a, BoxInt):
-                        op.args[0] = a.args[0]
-                        op.unboxed = True
-                        changed = True
-
-                if folded is not None:
-                    repl[op] = folded
-                    changed = True
-
-                elif drop_only:
-                    changed = True
-
-                else:
+                fn = dispatch.get(type(op))
+                res = fn(ctx, op) if fn is not None else None
+                if res is None:
                     new_ops.append(op)
-                    if isinstance(op, _BOX_UNBOX_BARRIER) or not is_non_clobbering(op):
+                    if type(op) in BOX_UNBOX_BARRIER_OPS or not is_non_clobbering(op):
                         live_unboxes.clear()
+                elif res is DROP_OP:
+                    changed = True
+                elif res is MUTATED_OP:
+                    new_ops.append(op)
+                    if type(op) in BOX_UNBOX_BARRIER_OPS or not is_non_clobbering(op):
+                        live_unboxes.clear()
+                    changed = True
+                else:
+                    repl[op] = ta.cast(Value, res)
+                    changed = True
 
             b.ops = new_ops
 
@@ -1909,7 +1127,7 @@ class FoldConstants(Pass):
                     for op in b.ops
                     if not (
                         (
-                            (isinstance(op, _DEAD_PURE) and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
+                            (type(op) in DEAD_PURE_OPS and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
                             (isinstance(op, IntToFloat) and not op.exact)
                         ) and
                         op not in used

@@ -31,14 +31,9 @@ from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
-from ..ir.ops import ByteArraySlice
-from ..ir.ops import BytesConcat
 from ..ir.ops import BytesItem
-from ..ir.ops import BytesSlice
 from ..ir.ops import CallC
-from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
-from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
@@ -48,8 +43,6 @@ from ..ir.ops import Contains
 from ..ir.ops import ContainsDictInt
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
-from ..ir.ops import DictIterVal
-from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
@@ -60,45 +53,28 @@ from ..ir.ops import FloatSqrt
 from ..ir.ops import FloatToInt
 from ..ir.ops import FloatTrig
 from ..ir.ops import Generic
-from ..ir.ops import GetIter
 from ..ir.ops import GuardIs
 from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import IntAbs
-from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
-from ..ir.ops import IntBitop
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
-from ..ir.ops import IntToStr
-from ..ir.ops import IntUnary
 from ..ir.ops import IsNone
 from ..ir.ops import IsSame
-from ..ir.ops import Item
-from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
-from ..ir.ops import ListRepeat
-from ..ir.ops import ListSlice
-from ..ir.ops import ListToTuple
-from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
-from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadMember
-from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
-from ..ir.ops import LoadTypeName
-from ..ir.ops import MakeBoundMethod
-from ..ir.ops import MakeGen1
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
-from ..ir.ops import Resumed
 from ..ir.ops import SetAdd
 from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
@@ -109,32 +85,22 @@ from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
-from ..ir.ops import StrConcat
 from ..ir.ops import StrOrdItem
-from ..ir.ops import StrRepeat
-from ..ir.ops import StrSlice
-from ..ir.ops import StructPack
 from ..ir.ops import SwapLocal
-from ..ir.ops import TupleConcat
 from ..ir.ops import TupleItem
-from ..ir.ops import TupleSlice
-from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
-from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualList
-from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
-from ..ir.ops import WeakrefGet
-from ..ir.ops import WeakrefNew
+from ..ir.optraits import FRESH_OWNED_OPS
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -158,70 +124,6 @@ _IMMUTABLE_LEN_KINDS = frozenset({
     frozendict,
     range,
 })
-
-# Non-clobbering ops that return a fresh owned REF (guaranteed alive until closed, released, stolen, or stored).
-_FRESH_OWNED_OPS = (
-    AllocInstance,
-    BoxFloat,
-    BoxInt,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    BuildList,
-    BuildTuple,
-    ByteArraySlice,
-    BytesConcat,
-    BytesSlice,
-    CallC,
-    CallLruCache,
-    CallRecord,
-    Chr,
-    DictGet,
-    DictItem,
-    DictIterVal,
-    DictLookupTuple2,
-    DictPop,
-    Dup,
-    GetIter,
-    IntArithObj,
-    IntBitop,
-    IntToStr,
-    IntUnary,
-    Item,
-    IterItem,
-    ListRepeat,
-    ListSlice,
-    LoadClass,
-    LoadField,
-    LoadGetSet,
-    LoadStack,
-    LoadTupleItem,
-    LoadTypeName,
-    MakeBoundMethod,
-    MakeGen1,
-    ReadGlobal,
-    Resumed,
-    StrConcat,
-    StrRepeat,
-    StrSlice,
-    StructPack,
-    SwapLocal,
-    ListToTuple,
-    TupleConcat,
-    TupleItem,
-    TupleSlice,
-    TupleSplice,
-    TypeOf,
-    UnpackItem,
-    VirtualDictIter,
-    VirtualSetIter,
-    VirtualEnumIter,
-    VirtualRangeIter,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    WeakrefGet,
-    WeakrefNew,
-)
 
 # Value -> -1 (permanently alive / owned directly by SSA value) or local_index >= 0 (kept alive by localsplus[idx]).
 _AliveMap: ta.TypeAlias = dict[Value, int]
@@ -1227,7 +1129,7 @@ class ForwardLoads(Pass):
                     elif not _is_alive(val, alive):
                         if isinstance(val, LoadLocal):
                             alive[val] = val.index
-                        elif isinstance(val, _FRESH_OWNED_OPS):
+                        elif type(val) in FRESH_OWNED_OPS:
                             li_v = val_local.get(val, -1)
                             if li_v >= -1:
                                 alive[val] = li_v
@@ -1384,7 +1286,7 @@ class ForwardLoads(Pass):
                         # GuardType pins exact class; leave TypeOf lookup to const-folding/lifter.
                         pass
 
-                elif isinstance(op, _FRESH_OWNED_OPS) and op.rep is Rep.REF:
+                elif type(op) in FRESH_OWNED_OPS and op.rep is Rep.REF:
                     alive[op] = -1
 
             b.ops = kept

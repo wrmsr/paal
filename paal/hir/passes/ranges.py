@@ -2,90 +2,46 @@
 SSA integer interval / range analysis (`AnalyzeIntRanges`).
 
 Performs a dominator-tree preorder walk (children ordered by RPO) computing sound closed integer intervals
-`[lo, hi] ⊆ [-2**59, 2**59 - 1]` for every `Rep.INT` SSA value from:
-- Constants, `BoolToInt`, `Length`, `ArrayLen`, `IntBitCount`/`IntBitLength` (unboxed), `Ord`, `StrOrdItem`,
-  `BytesItem`/`ByteArrayItem`, `BytesToInt`/`BytesSliceToInt`, `EnumIdx`, `BisectInt`, `LoadMember`,
-  `RangeIdx` (for `VirtualRangeIter` with known step sign), `IntAbs`, and `IntBinary` interval arithmetic.
+`[lo, hi] ⊆ [-2**59, 2**59 - 1]` for every `Rep.INT` SSA value using:
+- Composable, compiled per-op transfer rules (`rangerules.py`, injector-oblivious via `AnalyzeIntRanges(rules=...,
+  matcher=...)`).
 - Non-loop DAG `Phi` unions and 3 sound loop-header `Phi` invariants (bitmask-bounded `(idx + 1) & mask`,
   non-negative bit-clearing/right-shifting `w &= w - 1` / `w >>= k`, and non-negative monotone `i += k`).
 - Single-predecessor `Branch(IntCompare)` / `Branch(BoolNot(IntCompare))` narrowing along dominated edges
   (including `if 0 <= u <= MAX_U32:` and spliced `check.arg(...)` guards).
-
-Uses proven ranges to:
-1. Mark `IntBinary.checked = False` (dropping `state`) when no s59 overflow / shift / div trap is possible.
-2. Mark `IntAbs.checked = False` (dropping `state`) when `lo > -2**59`.
-3. Mark `StoreMember.checked = False` (dropping `state`) when the value fits the target primitive C width.
-4. Populate `StoreArrayInt.val_fits` and `ArrayAppendInt.val_fits` bitmasks to elide inline store range checks.
-5. Fold provably constant `IntCompare` ops to `ConstBool` (cleaned up by the following `FoldConstants` + `SimplifyCfg`).
 """
 import typing as ta
 
-from ... import _rt
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
-from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
 from ..ir.graphs import dominates
 from ..ir.graphs import dominators
-from ..ir.ops import MEMBER_STORE_LEAVES
-from ..ir.ops import ArrayAppendInt
-from ..ir.ops import ArrayLen
-from ..ir.ops import BisectInt
 from ..ir.ops import BoolNot
-from ..ir.ops import BoolToInt
-from ..ir.ops import BoxInt
-from ..ir.ops import ByteArrayItem
-from ..ir.ops import BytesItem
-from ..ir.ops import BytesSliceToInt
-from ..ir.ops import BytesToInt
 from ..ir.ops import ConstBool
 from ..ir.ops import ConstInt
-from ..ir.ops import EnumIdx
-from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
-from ..ir.ops import IntBitCount
-from ..ir.ops import IntBitLength
 from ..ir.ops import IntCompare
-from ..ir.ops import Length
-from ..ir.ops import LoadMember
-from ..ir.ops import MaterializeLocal
 from ..ir.ops import Op
-from ..ir.ops import Ord
-from ..ir.ops import RangeIdx
-from ..ir.ops import StoreArrayInt
-from ..ir.ops import StoreMember
-from ..ir.ops import StrOrdItem
-from ..ir.ops import StructCheckOffset
-from ..ir.ops import StructPack
-from ..ir.ops import StructPackInto
-from ..ir.ops import StructUnpackByteArray
-from ..ir.ops import StructUnpackBytes
-from ..ir.ops import UnboxInt
-from ..ir.ops import VirtualRangeIter
 from ..ir.reps import Rep
 from ..ir.values import Phi
 from ..ir.values import Value
+from ..matching import CompiledMatcher
+from ..matching import RuleSet
+from ..matching import compile_matcher
 from .base import Pass
+from .rangerules import REPLACED_OP
+from .rangerules import S59_MAX
+from .rangerules import S59_MIN
+from .rangerules import TOP_RANGE
+from .rangerules import IntRange
+from .rangerules import RangeCtx
+from .rangerules import RangeResult
+from .rangerules import default_range_matcher
 
 
 ##
 
-
-_S59_MIN = -(1 << 59)
-_S59_MAX = (1 << 59) - 1
-_TOP: tuple[int, int] = (_S59_MIN, _S59_MAX)
-_LENGTH_MAX: int = _rt.get_long_layout()['compact_value_limit'] - 1
-
-_MEMBER_RANGES: ta.Mapping[str, tuple[int, int]] = {
-    'i8': (-128, 127),
-    'u8': (0, 255),
-    'i16': (-32768, 32767),
-    'u16': (0, 65535),
-    'i32': (-(1 << 31), (1 << 31) - 1),
-    'u32': (0, (1 << 32) - 1),
-    'u64': (0, _S59_MAX),
-    'i64': _TOP,
-}
 
 _NEGATE_COND: ta.Mapping[str, str] = {
     'lt': 'ge',
@@ -97,74 +53,15 @@ _NEGATE_COND: ta.Mapping[str, str] = {
 }
 
 
-def _clamp(lo: int, hi: int) -> tuple[int, int]:
-    lo = _S59_MIN if lo < _S59_MIN else (_S59_MAX if lo > _S59_MAX else lo)
-    hi = _S59_MIN if hi < _S59_MIN else (_S59_MAX if hi > _S59_MAX else hi)
-    return (lo, hi) if lo <= hi else _TOP
-
-
-def _is_pow2(n: int) -> bool:
-    return n > 0 and (n & (n - 1)) == 0
-
-
-def _val_fits_mask(lo: int, hi: int) -> int:
-    fits = 0
-    if 0 <= lo and hi <= 255:
-        fits |= 1
-    if 0 <= lo and hi <= 0xFFFFFFFF:
-        fits |= 2
-    if -(1 << 31) <= lo and hi <= (1 << 31) - 1:
-        fits |= 4
-    return fits
-
-
-def _eval_compare(cond: str, a: Value, ar: tuple[int, int], b: Value, br: tuple[int, int]) -> bool | None:
-    if a is b:
-        return cond in ('eq', 'le', 'ge')
-    alo, ahi = ar
-    blo, bhi = br
-    if cond == 'lt':
-        if ahi < blo:
-            return True
-        if alo >= bhi:
-            return False
-    elif cond == 'le':
-        if ahi <= blo:
-            return True
-        if alo > bhi:
-            return False
-    elif cond == 'gt':
-        if alo > bhi:
-            return True
-        if ahi <= blo:
-            return False
-    elif cond == 'ge':
-        if alo >= bhi:
-            return True
-        if ahi < blo:
-            return False
-    elif cond == 'eq':
-        if alo == ahi == blo == bhi:
-            return True
-        if ahi < blo or bhi < alo:
-            return False
-    elif cond == 'ne':
-        if alo == ahi == blo == bhi:
-            return False
-        if ahi < blo or bhi < alo:
-            return True
-    return None
-
-
 def _narrow_compare(
         cond: str,
-        ar: tuple[int, int],
-        br: tuple[int, int],
-) -> tuple[tuple[int, int] | None, tuple[int, int] | None]:
+        ar: IntRange,
+        br: IntRange,
+) -> tuple[IntRange | None, IntRange | None]:
     alo, ahi = ar
     blo, bhi = br
-    na: tuple[int, int] = ar
-    nb: tuple[int, int] = br
+    na: IntRange = ar
+    nb: IntRange = br
     if cond == 'lt':
         na = (alo, min(ahi, bhi - 1))
         nb = (max(blo, alo + 1), bhi)
@@ -193,8 +90,8 @@ def _narrow_compare(
             elif bhi == alo:
                 nb = (blo, bhi - 1)
 
-    out_a = na if (na != ar and _S59_MIN <= na[0] <= na[1] <= _S59_MAX) else None
-    out_b = nb if (nb != br and _S59_MIN <= nb[0] <= nb[1] <= _S59_MAX) else None
+    out_a = na if (na != ar and S59_MIN <= na[0] <= na[1] <= S59_MAX) else None
+    out_b = nb if (nb != br and S59_MIN <= nb[0] <= nb[1] <= S59_MAX) else None
     return out_a, out_b
 
 
@@ -250,110 +147,13 @@ def _extract_branch_facts(
     return []
 
 
-def _eval_int_binary(
-        op: IntBinary,
-        ar: tuple[int, int],
-        br: tuple[int, int],
-) -> tuple[tuple[int, int], bool]:
-    """Return `(interval, is_safe_unchecked)` for `IntBinary`."""
-
-    kind = op.op
-    alo, ahi = ar
-    blo, bhi = br
-
-    if kind == 'add':
-        rlo, rhi = alo + blo, ahi + bhi
-        safe = _S59_MIN <= rlo and rhi <= _S59_MAX
-        return _clamp(rlo, rhi), safe
-
-    if kind == 'sub':
-        rlo, rhi = alo - bhi, ahi - blo
-        safe = _S59_MIN <= rlo and rhi <= _S59_MAX
-        return _clamp(rlo, rhi), safe
-
-    if kind == 'mul':
-        c0 = alo * blo
-        c1 = alo * bhi
-        c2 = ahi * blo
-        c3 = ahi * bhi
-        rlo = min(c0, c1, c2, c3)
-        rhi = max(c0, c1, c2, c3)
-        safe = _S59_MIN <= rlo and rhi <= _S59_MAX
-        return _clamp(rlo, rhi), safe
-
-    if kind == 'min':
-        return (min(alo, blo), min(ahi, bhi)), True
-
-    if kind == 'max':
-        return (max(alo, blo), max(ahi, bhi)), True
-
-    if kind == 'and':
-        if blo >= 0 and alo >= 0:
-            hi_b = bhi if blo == bhi else (1 << bhi.bit_length()) - 1
-            hi_a = ahi if alo == ahi else (1 << ahi.bit_length()) - 1
-            return (0, min(_S59_MAX, hi_a, hi_b)), True
-        if blo >= 0:
-            hi_b = bhi if blo == bhi else (1 << bhi.bit_length()) - 1
-            return (0, min(_S59_MAX, hi_b)), True
-        if alo >= 0:
-            hi_a = ahi if alo == ahi else (1 << ahi.bit_length()) - 1
-            return (0, min(_S59_MAX, hi_a)), True
-        return _TOP, True
-
-    if kind == 'or':
-        if alo >= 0 and blo >= 0:
-            bits = max(ahi.bit_length(), bhi.bit_length())
-            return (max(alo, blo), min(_S59_MAX, (1 << bits) - 1)), True
-        return _TOP, True
-
-    if kind == 'xor':
-        if alo >= 0 and blo >= 0:
-            bits = max(ahi.bit_length(), bhi.bit_length())
-            return (0, min(_S59_MAX, (1 << bits) - 1)), True
-        return _TOP, True
-
-    if kind == 'rshift':
-        if 0 <= blo and bhi < 64:
-            rlo = (alo >> blo) if alo < 0 else (alo >> bhi)
-            rhi = (ahi >> bhi) if ahi < 0 else (ahi >> blo)
-            return _clamp(rlo, rhi), True
-        return _TOP, False
-
-    if kind == 'lshift':
-        if 0 <= blo and bhi < 59:
-            rlo = (alo << bhi) if alo < 0 else (alo << blo)
-            rhi = (ahi << blo) if ahi < 0 else (ahi << bhi)
-            safe = _S59_MIN <= rlo and rhi <= _S59_MAX
-            return _clamp(rlo, rhi), safe
-        return _TOP, False
-
-    if kind == 'floordiv':
-        if blo >= 1:
-            rlo = (alo // blo) if alo < 0 else (alo // bhi)
-            rhi = (ahi // bhi) if ahi < 0 else (ahi // blo)
-            pow2_c = isinstance(op.args[1], ConstInt) and _is_pow2(op.args[1].value)
-            safe = pow2_c or alo >= 0
-            return _clamp(rlo, rhi), safe
-        return _TOP, False
-
-    if kind == 'mod':
-        if blo >= 1:
-            rhi = min(ahi, bhi - 1) if alo >= 0 else bhi - 1
-            pow2_c = isinstance(op.args[1], ConstInt) and _is_pow2(op.args[1].value)
-            safe = pow2_c or alo >= 0
-            return _clamp(0, rhi), safe
-        return _TOP, False
-
-    return _TOP, False
-
-
 def _phi_range(
         block: Block,
         phi: Phi,
         idom: dict[Block, Block | None],
-        def_range: dict[Value, tuple[int, int]],
-        env: dict[Value, tuple[int, int]],
-) -> tuple[int, int]:
+        def_range: dict[Value, IntRange],
+        env: dict[Value, IntRange],
+) -> IntRange:
     init_vals: list[Value] = []
     back_vals: list[Value] = []
     for pred, inc in zip(block.preds, phi.incoming):
@@ -363,35 +163,35 @@ def _phi_range(
             init_vals.append(inc)
 
     if not init_vals:
-        return _TOP
+        return TOP_RANGE
 
     if not back_vals:
-        lo = _S59_MAX
-        hi = _S59_MIN
+        lo = S59_MAX
+        hi = S59_MIN
         for inc in init_vals:
             r = def_range.get(inc)
             if r is None:
-                return _TOP
+                return TOP_RANGE
             if r[0] < lo:
                 lo = r[0]
             if r[1] > hi:
                 hi = r[1]
-        return (lo, hi) if lo <= hi else _TOP
+        return (lo, hi) if lo <= hi else TOP_RANGE
 
     # Loop-header phi: gather bounds from all non-back-edge entry values.
-    init_lo = _S59_MAX
-    init_hi = _S59_MIN
+    init_lo = S59_MAX
+    init_hi = S59_MIN
     for inc in init_vals:
         r = env.get(inc) or def_range.get(inc)
         if r is None:
-            return _TOP
+            return TOP_RANGE
         if r[0] < init_lo:
             init_lo = r[0]
         if r[1] > init_hi:
             init_hi = r[1]
 
     if init_lo < 0:
-        return _TOP
+        return TOP_RANGE
 
     # Rule 1: bitmask-bounded loop phi (`idx = (idx + 1) & mask` with non-negative `mask`).
     mask_hi = init_hi
@@ -416,7 +216,7 @@ def _phi_range(
         mask_ok = False
         break
     if mask_ok:
-        return (0, min(_S59_MAX, mask_hi))
+        return (0, min(S59_MAX, mask_hi))
 
     # Rule 2: non-negative bit-clearing / right-shifting (`w &= w - 1`, `w >>= k`).
     shrink_ok = True
@@ -453,25 +253,69 @@ def _phi_range(
         mono_ok = False
         break
     if mono_ok:
-        return (init_lo, _S59_MAX)
+        return (init_lo, S59_MAX)
 
-    return _TOP
+    return TOP_RANGE
+
+
+def _narrow_from_pred(
+        block: Block,
+        env: dict[Value, IntRange],
+        def_range: dict[Value, IntRange],
+        phi_block: dict[Phi, Block],
+) -> dict[Value, IntRange] | None:
+    pred = block.preds[0]
+    term = pred.term
+    if not (isinstance(term, Branch) and term.then is not term.orelse):
+        return None
+    local_env: dict[Value, IntRange] | None = None
+    facts = _extract_branch_facts(term.cond, term.then is block, phi_block)
+    for cmp_op, want in facts:
+        c_eff = cmp_op.cond if want else _NEGATE_COND[cmp_op.cond]
+        va, vb = cmp_op.args[0], cmp_op.args[1]
+        base_env = env if local_env is None else local_env
+        ar = base_env.get(va, def_range.get(va, TOP_RANGE))
+        br = base_env.get(vb, def_range.get(vb, TOP_RANGE))
+        na, nb = _narrow_compare(c_eff, ar, br)
+        if na is not None or nb is not None:
+            if local_env is None:
+                local_env = dict(env)
+            if na is not None:
+                local_env[va] = na
+            if nb is not None:
+                local_env[vb] = nb
+    return local_env
 
 
 def _get_r(
         v: Value,
-        cur: dict[Value, tuple[int, int]],
-        def_range: dict[Value, tuple[int, int]],
-) -> tuple[int, int]:
-    if isinstance(v, ConstInt):
+        cur: dict[Value, IntRange],
+        def_range: dict[Value, IntRange],
+) -> IntRange:
+    if type(v) is ConstInt:
         return (v.value, v.value)
     r = cur.get(v)
     if r is not None:
         return r
-    return def_range.get(v, _TOP)
+    return def_range.get(v, TOP_RANGE)
 
 
 class AnalyzeIntRanges(Pass):
+    def __init__(
+            self,
+            *,
+            rules: RuleSet[RangeCtx, RangeResult] | None = None,
+            matcher: CompiledMatcher[RangeCtx, RangeResult] | None = None,
+    ) -> None:
+        super().__init__()
+
+        if matcher is not None:
+            self._matcher = matcher
+        elif rules is not None:
+            self._matcher = compile_matcher(rules)
+        else:
+            self._matcher = default_range_matcher()
+
     @property
     def name(self) -> str:
         return 'analyze-int-ranges'
@@ -494,7 +338,7 @@ class AnalyzeIntRanges(Pass):
         for ch in children.values():
             ch.sort(key=lambda b: rpo_idx[b])
 
-        def_range: dict[Value, tuple[int, int]] = {}
+        def_range: dict[Value, IntRange] = {}
         phi_block: dict[Phi, Block] = {phi: b for b in order for phi in b.phis}
         # Symbolic strict/non-strict inequalities from `RangeIdx` against its `VirtualRangeIter` bounds.
         sym_lt: dict[Value, set[Value]] = {}
@@ -503,9 +347,24 @@ class AnalyzeIntRanges(Pass):
         sym_le: dict[Value, set[Value]] = {}
         dead_edges: set[tuple[Block, Block]] = set()
         repl: dict[Value, Value] = {}
-        changed = False
 
-        work: list[tuple[Block, dict[Value, tuple[int, int]]]] = [(graph.entry, {})]
+        table = self._matcher.table
+        fallback = self._matcher.fallback
+        empty_env: dict[Value, IntRange] = {}
+        ctx = RangeCtx(
+            graph=graph,
+            block=graph.entry,
+            cur=empty_env,
+            def_range=def_range,
+            new_ops=[],
+            repl=repl,
+            sym_lt=sym_lt,
+            sym_ge=sym_ge,
+            sym_gt=sym_gt,
+            sym_le=sym_le,
+        )
+
+        work: list[tuple[Block, dict[Value, IntRange]]] = [(graph.entry, empty_env)]
         while work:
             block, env = work.pop()
 
@@ -519,26 +378,7 @@ class AnalyzeIntRanges(Pass):
                 continue
 
             # Narrow single-predecessor branch edges from `idom[block] -> block`.
-            local_env: dict[Value, tuple[int, int]] | None = None
-            if len(block.preds) == 1:
-                pred = block.preds[0]
-                term = pred.term
-                if isinstance(term, Branch) and term.then is not term.orelse:
-                    facts = _extract_branch_facts(term.cond, term.then is block, phi_block)
-                    for cmp_op, want in facts:
-                        c_eff = cmp_op.cond if want else _NEGATE_COND[cmp_op.cond]
-                        va, vb = cmp_op.args[0], cmp_op.args[1]
-                        base_env = env if local_env is None else local_env
-                        ar = base_env.get(va, def_range.get(va, _TOP))
-                        br = base_env.get(vb, def_range.get(vb, _TOP))
-                        na, nb = _narrow_compare(c_eff, ar, br)
-                        if na is not None or nb is not None:
-                            if local_env is None:
-                                local_env = dict(env)
-                            if na is not None:
-                                local_env[va] = na
-                            if nb is not None:
-                                local_env[vb] = nb
+            local_env = _narrow_from_pred(block, env, def_range, phi_block) if len(block.preds) == 1 else None
 
             cur = env if local_env is None else local_env
 
@@ -549,19 +389,19 @@ class AnalyzeIntRanges(Pass):
                     if is_dag_merge and len(phi.incoming) == len(block.preds):
                         live_in = [v for p, v in zip(block.preds, phi.incoming) if (p, block) not in dead_edges]
                     if live_in and len(live_in) < len(phi.incoming):
-                        lo = _S59_MAX
-                        hi = _S59_MIN
+                        lo = S59_MAX
+                        hi = S59_MIN
                         for lv in live_in:
                             r_lv = _get_r(lv, cur, def_range)
                             if r_lv[0] < lo:
                                 lo = r_lv[0]
                             if r_lv[1] > hi:
                                 hi = r_lv[1]
-                        pr = (lo, hi) if lo <= hi else _TOP
+                        pr = (lo, hi) if lo <= hi else TOP_RANGE
                     else:
                         pr = _phi_range(block, phi, idom, def_range, cur)
                     def_range[phi] = pr
-                    if pr != _TOP:
+                    if pr != TOP_RANGE:
                         if local_env is None:
                             local_env = dict(env)
                             cur = local_env
@@ -581,202 +421,31 @@ class AnalyzeIntRanges(Pass):
                                     sym_map[phi] = inter
 
             new_ops: list[Op] = []
+            ctx.block = block
+            ctx.cur = cur
+            ctx.new_ops = new_ops
             for op in block.ops:
-                new_r: tuple[int, int] | None = None
-                if isinstance(op, ConstInt):
-                    new_r = (op.value, op.value)
+                fn = table.get(type(op))
+                if fn is not None:
+                    res = fn(ctx, op)
+                elif fallback is not None:
+                    res = fallback(ctx, op)
+                else:
+                    res = None
 
-                elif isinstance(op, BoolToInt):
-                    new_r = (0, 1)
+                if res is REPLACED_OP:
+                    continue
 
-                elif isinstance(op, Length):
-                    new_r = (0, _LENGTH_MAX)
-
-                elif isinstance(op, (ArrayLen, EnumIdx, BisectInt)):
-                    new_r = (0, _S59_MAX)
-
-                elif isinstance(op, IntBitCount):
-                    new_r = (0, 59) if op.unboxed else (0, _S59_MAX)
-
-                elif isinstance(op, IntBitLength):
-                    new_r = (0, 60) if op.unboxed else (0, _S59_MAX)
-
-                elif isinstance(op, Ord):
-                    new_r = (0, 255) if op.kind is bytes else (0, 0x10FFFF)
-
-                elif isinstance(op, StrOrdItem):
-                    new_r = (0, 0x10FFFF)
-
-                elif isinstance(op, (BytesItem, ByteArrayItem)):
-                    new_r = (0, 255)
-
-                elif isinstance(op, (BytesToInt, BytesSliceToInt)):
-                    new_r = (0, (1 << 56) - 1)
-
-                elif isinstance(op, LoadMember) and op.rep is Rep.INT:
-                    new_r = _MEMBER_RANGES.get(op.kind, _TOP)
-
-                elif isinstance(op, StructCheckOffset):
-                    if not op.non_neg and not op.exact:
-                        olo, _ = _get_r(op.args[1], cur, def_range)
-                        if olo >= 0:
-                            op.non_neg = True
-                            changed = True
-                    new_r = (0, 0) if op.exact else (0, _S59_MAX)
-
-                elif isinstance(op, StructUnpackBytes):
-                    if op.rep is Rep.INT:
-                        new_r = _MEMBER_RANGES.get(op.kind, _TOP)
-
-                elif isinstance(op, StructUnpackByteArray):
-                    if not op.non_neg and not op.exact:
-                        olo, _ = _get_r(op.args[1], cur, def_range)
-                        if olo >= 0:
-                            op.non_neg = True
-                            changed = True
-                    if op.rep is Rep.INT:
-                        new_r = _MEMBER_RANGES.get(op.kind, _TOP)
-
-                elif isinstance(op, (StructPack, StructPackInto)):
-                    if isinstance(op, StructPackInto) and not op.non_neg:
-                        olo, _ = _get_r(op.args[1], cur, def_range)
-                        if olo >= 0:
-                            op.non_neg = True
-                            changed = True
-                    fargs = (
-                        op.args[2:2 + len(op.plan.fields)]
-                        if isinstance(op, StructPackInto) else op.args
-                    )
-                    mask = op.checked_mask
-                    for fi, (sf, fa) in enumerate(zip(op.plan.fields, fargs)):
-                        if not ((mask >> fi) & 1) or fa.rep is not Rep.INT:
-                            continue
-                        if sf.kind == 'i64':
-                            mask &= ~(1 << fi)
-                        elif (mr := _MEMBER_RANGES.get(sf.kind)) is not None:
-                            vlo, vhi = _get_r(fa, cur, def_range)
-                            if mr[0] <= vlo and vhi <= mr[1]:
-                                mask &= ~(1 << fi)
-                    if mask != op.checked_mask:
-                        op.checked_mask = mask
-                        changed = True
-
-                elif isinstance(op, UnboxInt) and not op.maybe_null:
-                    src = op.args[0]
-                    if isinstance(src, BoxInt):
-                        new_r = _get_r(src.args[0], cur, def_range)
-                    elif isinstance(src, MaterializeLocal) and len(src.args) == 1 and src.args[0].rep is Rep.INT:
-                        new_r = _get_r(src.args[0], cur, def_range)
-                    else:
-                        def_range[op] = _TOP
-
-                elif isinstance(op, RangeIdx):
-                    rr = _TOP
-                    if len(block.preds) == 1:
-                        hdr = block.preds[0]
-                        if (
-                                isinstance(hdr.term, ForIter) and hdr.term.body is block and
-                                len(hdr.term.state.stack) >= 2 and
-                                isinstance(vri := hdr.term.state.stack[-2].value, VirtualRangeIter)
-                        ):
-                            s_lo, s_hi = _get_r(vri.args[0], cur, def_range)
-                            e_lo, e_hi = _get_r(vri.args[1], cur, def_range)
-                            st_lo, st_hi = _get_r(vri.args[2], cur, def_range)
-                            if st_lo >= 1 and s_lo <= e_hi - 1:
-                                rr = _clamp(s_lo, e_hi - 1)
-                            elif st_hi <= -1 and e_lo + 1 <= s_hi:
-                                rr = _clamp(e_lo + 1, s_hi)
-                            if st_lo >= 1:
-                                sym_ge.setdefault(op, set()).add(vri.args[0])
-                                sym_lt.setdefault(op, set()).add(vri.args[1])
-                            elif st_hi <= -1:
-                                sym_le.setdefault(op, set()).add(vri.args[0])
-                                sym_gt.setdefault(op, set()).add(vri.args[1])
-                    new_r = rr
-
-                elif isinstance(op, IntAbs):
-                    alo, ahi = _get_r(op.args[0], cur, def_range)
-                    if alo >= 0:
-                        r = (alo, ahi)
-                    elif ahi <= 0:
-                        r = _clamp(-ahi, -alo)
-                    else:
-                        r = _clamp(0, max(-alo, ahi))
-                    if op.checked and alo > _S59_MIN:
-                        op.checked = False
-                        op.state = None
-                        changed = True
-                    new_r = r
-
-                elif isinstance(op, IntBinary):
-                    ar = _get_r(op.args[0], cur, def_range)
-                    br = _get_r(op.args[1], cur, def_range)
-                    r, safe = _eval_int_binary(op, ar, br)
-                    if op.checked and safe and op.op not in ('min', 'max', 'and', 'or', 'xor'):
-                        op.checked = False
-                        op.state = None
-                        changed = True
-                    new_r = r
-
-                elif isinstance(op, IntCompare):
-                    va, vb = op.args[0], op.args[1]
-                    const_b = _eval_compare(op.cond, va, _get_r(va, cur, def_range), vb, _get_r(vb, cur, def_range))
-                    if const_b is None:
-                        cnd = op.cond
-                        if vb in sym_lt.get(va, ()) or va in sym_gt.get(vb, ()):
-                            const_b = cnd in ('lt', 'le', 'ne')
-                        elif va in sym_lt.get(vb, ()) or vb in sym_gt.get(va, ()):
-                            const_b = cnd in ('gt', 'ge', 'ne')
-                        elif vb in sym_ge.get(va, ()) or va in sym_le.get(vb, ()):
-                            if cnd == 'ge':
-                                const_b = True
-                            elif cnd == 'lt':
-                                const_b = False
-                        elif va in sym_ge.get(vb, ()) or vb in sym_le.get(va, ()):
-                            if cnd == 'le':
-                                const_b = True
-                            elif cnd == 'gt':
-                                const_b = False
-                    if const_b is not None:
-                        cb = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=const_b)))
-                        new_ops.append(cb)
-                        repl[op] = cb
-                        changed = True
-                        continue
-
-                elif isinstance(op, StoreMember) and op.checked and op.kind in MEMBER_STORE_LEAVES:
-                    mr = _MEMBER_RANGES.get(op.kind)
-                    if mr is not None:
-                        vlo, vhi = _get_r(op.args[1], cur, def_range)
-                        if mr[0] <= vlo and vhi <= mr[1]:
-                            op.checked = False
-                            op.state = None
-                            changed = True
-
-                elif isinstance(op, StoreArrayInt):
-                    vlo, vhi = _get_r(op.args[2], cur, def_range)
-                    fits = _val_fits_mask(vlo, vhi)
-                    if fits != op.val_fits:
-                        op.val_fits = fits
-                        changed = True
-
-                elif isinstance(op, ArrayAppendInt):
-                    vlo, vhi = _get_r(op.args[1], cur, def_range)
-                    fits = _val_fits_mask(vlo, vhi)
-                    if fits != op.val_fits:
-                        op.val_fits = fits
-                        changed = True
-
-                elif op.rep is Rep.INT:
-                    def_range[op] = _TOP
-
-                if new_r is not None:
-                    def_range[op] = new_r
-                    if new_r != _TOP:
+                if res is not None:
+                    def_range[op] = res
+                    if res != TOP_RANGE:
                         if local_env is None:
                             local_env = dict(env)
                             cur = local_env
-                        cur[op] = new_r
+                            ctx.cur = cur
+                        cur[op] = res
+                elif op.rep is Rep.INT:
+                    def_range[op] = TOP_RANGE
 
                 new_ops.append(op)
 
@@ -801,4 +470,4 @@ class AnalyzeIntRanges(Pass):
         if repl:
             graph.replace(repl)
 
-        return changed
+        return ctx.changed

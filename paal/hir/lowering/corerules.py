@@ -1,0 +1,833 @@
+"""
+Typed, composable core lowering rules for `Lowerer._op`.
+
+Replaces the 59-op `if/elif isinstance(op, ...)` chain in `Lowerer._op` with Layer 2C `RuleBuilder` rules compiled
+to direct-passthrough `frozendict` entries, merged with `@lowers(...)` rules from `rules.py` into a single O(1)
+lock-free dispatch table. Completely injector-oblivious: `Lowerer` accepts any custom `RuleSet` or `CompiledMatcher`
+via its constructor.
+"""
+import threading
+import typing as ta
+
+from ...mir.nodes import Const as MirConst
+from ...mir.nodes import Phi as MirPhi
+from ...mir.nodes import Ty
+from ...utils import check
+from ...utils.cached import locked_cached_nullary
+from ..ir.ops import BoolNot
+from ..ir.ops import BoolOf
+from ..ir.ops import BoxBool
+from ..ir.ops import BoxFloat
+from ..ir.ops import BoxInt
+from ..ir.ops import Close
+from ..ir.ops import Const
+from ..ir.ops import ConstBool
+from ..ir.ops import ConstFloat
+from ..ir.ops import ConstInt
+from ..ir.ops import DictIterVal
+from ..ir.ops import Dup
+from ..ir.ops import EnumIdx
+from ..ir.ops import FloatBinary
+from ..ir.ops import FloatCompare
+from ..ir.ops import FloatSqrt
+from ..ir.ops import FloatToInt
+from ..ir.ops import FloatTrig
+from ..ir.ops import Generic
+from ..ir.ops import GetIter
+from ..ir.ops import GuardFunction
+from ..ir.ops import GuardGlobal
+from ..ir.ops import GuardIs
+from ..ir.ops import GuardNoFrameObject
+from ..ir.ops import GuardType
+from ..ir.ops import GuardUnshadowed
+from ..ir.ops import IntBinary
+from ..ir.ops import IntCompare
+from ..ir.ops import IntToFloat
+from ..ir.ops import IsNone
+from ..ir.ops import IsSame
+from ..ir.ops import IsTrue
+from ..ir.ops import IterItem
+from ..ir.ops import LoadField
+from ..ir.ops import LoadLocal
+from ..ir.ops import LoadStack
+from ..ir.ops import MaterializeLocal
+from ..ir.ops import Null
+from ..ir.ops import RangeIdx
+from ..ir.ops import ReadGlobal
+from ..ir.ops import Release
+from ..ir.ops import Resumed
+from ..ir.ops import StoreLocal
+from ..ir.ops import SwapLocal
+from ..ir.ops import UnboxFloat
+from ..ir.ops import UnboxInt
+from ..ir.ops import UnboxNumber
+from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
+from ..ir.ops import VirtualDictIter
+from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
+from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualRecord
+from ..ir.ops import VirtualSeqIter
+from ..ir.ops import VirtualSetIter
+from ..ir.ops import VirtualTuple
+from ..ir.ops import VirtualTupleIter
+from ..ir.reps import Rep
+from ..ir.states import StackEntry
+from ..lifting.tracking import IMMUTABLE_TYPES
+from ..matching import CompiledMatcher
+from ..matching import RuleBuilder
+from ..matching import RuleSet
+from ..matching import compile_matcher
+from .entries import layout as entry_layout
+from .mirlowering import _FLOAT
+from .mirlowering import _FLOAT_COMPARES
+from .mirlowering import _IMMUTABLETYPE
+from .mirlowering import _INT_COMPARES
+from .mirlowering import _LONG
+from .mirlowering import _OBJ
+from .mirlowering import _TYPE
+from .mirlowering import _WATCHED_WORD
+from .mirlowering import _ZERO_FLOAT
+from .mirlowering import Lowerer
+from .mirlowering import _Refill
+from .rules import RULES
+from .rules import SKIP_OUT
+from .rules import LowerResult
+from .rules import rules_version
+
+
+##
+
+
+# 1. Locals & stack-slot rules
+
+
+_locals = RuleBuilder[Lowerer, LowerResult](name='lower_locals')
+
+
+@_locals.on(group='locals')
+def _lower_load_local(lo: Lowerer, op: LoadLocal) -> LowerResult:
+    fl = lo._fl  # noqa: SLF001
+    if fl is not None:
+        if fl.is_unboxed_load(op):
+            return fl.arg_params[op.index]
+        return fl.load_local(op.index)
+    return lo.b.load(lo.local_slot(op.index), ty=Ty.L)
+
+
+@_locals.on(group='locals')
+def _lower_load_stack(lo: Lowerer, op: LoadStack) -> LowerResult:
+    slot = lo._nlp + op.depth  # noqa: SLF001
+    out = lo.b.load(lo.stack_slot(op.depth), ty=Ty.L)
+    if lo._fl is None:  # noqa: SLF001
+        lo.held[slot] = StackEntry(op, True)
+    return out
+
+
+@_locals.on(group='locals')
+def _lower_store_local(lo: Lowerer, op: StoreLocal) -> LowerResult | None:
+    lo._store_local(op)  # noqa: SLF001
+    return None
+
+
+@_locals.on(group='locals')
+def _lower_swap_local(lo: Lowerer, op: SwapLocal) -> LowerResult:
+    addr = lo.local_slot(op.index)
+    out = lo.b.load(addr, ty=Ty.L)
+    lo.b.store(lo.val(op.args[0]), addr, ty=Ty.L)
+    return out
+
+
+@_locals.on(group='locals')
+def _lower_materialize_local(lo: Lowerer, op: MaterializeLocal) -> LowerResult | None:
+    if isinstance(op.args[0], (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+        return lo._materialize_vr(  # noqa: SLF001
+            op.index,
+            op.args[0],
+            lo.val(op.args[1]) if len(op.args) > 1 else None,
+        )
+    return lo._materialize(  # noqa: SLF001
+        op.index,
+        lo.val(op.args[0]),
+        check.not_none(op.args[0].rep),
+        lo.val(op.args[1]) if len(op.args) > 1 else None,
+    )
+
+
+# 2. Constants & null rules
+
+
+_consts = RuleBuilder[Lowerer, LowerResult](name='lower_consts')
+
+
+@_consts.on(group='consts')
+def _lower_const(lo: Lowerer, op: Const) -> LowerResult:
+    return lo.const(op.obj)
+
+
+@_consts.on(group='consts')
+def _lower_const_int(lo: Lowerer, op: ConstInt) -> LowerResult:
+    return MirConst(op.value)
+
+
+@_consts.on(group='consts')
+def _lower_const_bool(lo: Lowerer, op: ConstBool) -> LowerResult:
+    return MirConst(1 if op.value else 0)
+
+
+@_consts.on(group='consts')
+def _lower_const_float(lo: Lowerer, op: ConstFloat) -> LowerResult:
+    return lo.b.load(id(op.obj) + _FLOAT['fval_offset'], ty=Ty.D)
+
+
+@_consts.on(group='consts')
+def _lower_null(lo: Lowerer, op: Null) -> LowerResult:
+    return lo.b.sr_null()
+
+
+# 3. Reference-count rules
+
+
+_refs = RuleBuilder[Lowerer, LowerResult](name='lower_refs')
+
+
+@_refs.on(group='refs')
+def _lower_dup(lo: Lowerer, op: Dup) -> LowerResult:
+    return lo.b.sr_dup(lo.val(op.args[0]))
+
+
+@_refs.on(group='refs')
+def _lower_close(lo: Lowerer, op: Close) -> LowerResult | None:
+    lo.b.sr_xclose(lo.val(op.args[0]))
+    return None
+
+
+@_refs.on(group='refs')
+def _lower_release(lo: Lowerer, op: Release) -> LowerResult | None:
+    lo._release(op, leave=lo._forced_leave)  # noqa: SLF001
+    return None
+
+
+# 4. Boxing, unboxing, and numeric conversion rules
+
+
+_box = RuleBuilder[Lowerer, LowerResult](name='lower_box')
+
+
+@_box.on(group='box')
+def _lower_unbox_int(lo: Lowerer, op: UnboxInt) -> LowerResult:
+    fl = lo._fl  # noqa: SLF001
+    if fl is not None and fl.is_unboxed_load(op.args[0]):
+        return fl.arg_params[op.args[0].index]
+    return lo._unbox_int(op)  # noqa: SLF001
+
+
+@_box.on(group='box')
+def _lower_unbox_float(lo: Lowerer, op: UnboxFloat) -> LowerResult:
+    state = check.not_none(op.state)
+    miss = lo.leave(state)
+    lo._present(op, miss)  # noqa: SLF001
+    obj = lo.obj(op.args[0])
+    rec_miss = lo._miss_leave(state, op.args[0], obj, miss)  # noqa: SLF001
+    lo._guard_type(obj, _FLOAT['float_type_addr'], rec_miss)  # noqa: SLF001
+    return lo.b.load(lo.b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
+
+
+@_box.on(group='box')
+def _lower_unbox_number(lo: Lowerer, op: UnboxNumber) -> LowerResult:
+    b = lo.b
+    miss = lo.leave(check.not_none(op.state))
+    obj = lo.obj(op.args[0])
+    tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+    is_float, check_int, compact, done = lo.cont(), lo.cont(), lo.cont(), lo.cont()
+    b.jnz(b.cmp('ceql', tp, _FLOAT['float_type_addr'], ty=Ty.W), is_float, check_int)
+    b.block(is_float)
+    f0 = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
+    b.jmp(done)
+    b.block(check_int)
+    b.jnz(b.cmp('cnel', tp, _LONG['int_type_addr'], ty=Ty.W), miss, compact)
+    b.block(compact)
+    tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
+    small, wide = lo.cont(), lo.cont(cold=True)
+    b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), small, wide)
+    b.block(small)
+    digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
+    sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
+    f1 = b.sltof(b.mul(sign, digit))
+    b.jmp(done)
+    b.block(wide, cold=True)
+    fv = check.not_none(b.call(lo.helper('ll_unbox_number_wide'), [(Ty.L, obj)], ty=Ty.D))
+    b.jnz(b.cmp('ceqd', fv, fv, ty=Ty.W), done, miss)
+    b.block(done)
+    out_n = b.tmp()
+    b.emit(MirPhi(out_n, Ty.D, ((is_float, f0), (small, f1), (wide, fv))))
+    return out_n
+
+
+@_box.on(group='box')
+def _lower_int_to_float(lo: Lowerer, op: IntToFloat) -> LowerResult:
+    b = lo.b
+    arg = op.args[0]
+    if isinstance(arg, ConstInt):
+        if op.exact and abs(arg.value) > (1 << 53):
+            b.jmp(lo.leave(check.not_none(op.state)))
+            b.block(lo.cont())
+        fobj = float(arg.value)
+        lo._graph.pins.append(fobj)  # noqa: SLF001
+        return b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
+    val = lo.val(arg)
+    if op.exact:
+        ok = lo.cont()
+        miss = lo.leave(check.not_none(op.state))
+        b.jnz(b.cmp('cultl', b.add(val, 1 << 53), (1 << 54) + 1, ty=Ty.W), ok, miss)
+        b.block(ok)
+    return b.sltof(val)
+
+
+@_box.on(group='box')
+def _lower_float_to_int(lo: Lowerer, op: FloatToInt) -> LowerResult:
+    b = lo.b
+    miss = lo.leave(check.not_none(op.state))
+    arg_d = lo.val(op.args[0])
+    abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+    ok = lo.cont()
+    b.jnz(b.cmp('cultl', abs_bits, 0x43A0_0000_0000_0000, ty=Ty.W), ok, miss)
+    b.block(ok)
+    return b.dtosi(arg_d)
+
+
+@_box.on(group='box')
+def _lower_box_int(lo: Lowerer, op: BoxInt) -> LowerResult:
+    return lo.box_int_sr(lo.val(op.args[0]))
+
+
+@_box.on(group='box')
+def _lower_box_float(lo: Lowerer, op: BoxFloat) -> LowerResult:
+    return lo.b.sr_steal(lo.box(lo.val(op.args[0]), Rep.FLOAT))
+
+
+@_box.on(group='box')
+def _lower_box_bool(lo: Lowerer, op: BoxBool) -> LowerResult:
+    return lo.bool_ref(lo.val(op.args[0]))
+
+
+# 5. Arithmetic & comparison rules
+
+
+_arith = RuleBuilder[Lowerer, LowerResult](name='lower_arith')
+
+
+@_arith.on(group='arith')
+def _lower_int_binary(lo: Lowerer, op: IntBinary) -> LowerResult:
+    return lo._int_binary(op)  # noqa: SLF001
+
+
+@_arith.on(group='arith')
+def _lower_float_binary(lo: Lowerer, op: FloatBinary) -> LowerResult:
+    miss = lo.leave(check.not_none(op.state)) if op.op in ('div', 'pow') else ''
+    const_r = op.args[1].obj if isinstance(op.args[1], ConstFloat) else None
+    return lo._float_binary(op.op, lo.val(op.args[0]), lo.val(op.args[1]), miss, const_right=const_r)  # noqa: SLF001
+
+
+@_arith.on(group='arith')
+def _lower_float_sqrt(lo: Lowerer, op: FloatSqrt) -> LowerResult:
+    b = lo.b
+    miss = lo.leave(check.not_none(op.state))
+    arg_d = lo.val(op.args[0])
+    zero_d = b.load(id(_ZERO_FLOAT) + _FLOAT['fval_offset'], ty=Ty.D)
+    ok = lo.cont()
+    b.jnz(b.cmp('cged', arg_d, zero_d, ty=Ty.W), ok, miss)
+    b.block(ok)
+    return b.sqrtd(arg_d)
+
+
+@_arith.on(group='arith')
+def _lower_float_trig(lo: Lowerer, op: FloatTrig) -> LowerResult:
+    b = lo.b
+    miss = lo.leave(check.not_none(op.state))
+    arg_d = lo.val(op.args[0])
+    abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
+    ok = lo.cont()
+    b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
+    b.block(ok)
+    return check.not_none(b.call(lo.helper(op.op), [(Ty.D, arg_d)], ty=Ty.D))
+
+
+@_arith.on(group='arith')
+def _lower_int_compare(lo: Lowerer, op: IntCompare) -> LowerResult:
+    return lo.b.cmp(_INT_COMPARES[op.cond], lo.val(op.args[0]), lo.val(op.args[1]), ty=Ty.W)
+
+
+@_arith.on(group='arith')
+def _lower_float_compare(lo: Lowerer, op: FloatCompare) -> LowerResult:
+    return lo.b.cmp(_FLOAT_COMPARES[op.cond], lo.val(op.args[0]), lo.val(op.args[1]), ty=Ty.W)
+
+
+# 6. Boolean & identity predicates
+
+
+_bools = RuleBuilder[Lowerer, LowerResult](name='lower_bools')
+
+
+@_bools.on(group='bools')
+def _lower_is_true(lo: Lowerer, op: IsTrue) -> LowerResult:
+    return lo.b.sr_is_true(lo.val(op.args[0]))
+
+
+@_bools.on(group='bools')
+def _lower_is_none(lo: Lowerer, op: IsNone) -> LowerResult:
+    return lo.b.sr_is_none(lo.val(op.args[0]))
+
+
+@_bools.on(group='bools')
+def _lower_is_same(lo: Lowerer, op: IsSame) -> LowerResult:
+    return lo.b.cmp('ceql', lo.obj(op.args[0]), lo.obj(op.args[1]), ty=Ty.W)
+
+
+@_bools.on(group='bools')
+def _lower_bool_of(lo: Lowerer, op: BoolOf) -> LowerResult:
+    b = lo.b
+    out = b.sr_is_true(lo.val(op.args[0]))
+    either = b.or_(out, b.sr_is_false(lo.val(op.args[0])), ty=Ty.W)
+    lo.must(either, check.not_none(op.state))
+    return out
+
+
+@_bools.on(group='bools')
+def _lower_bool_not(lo: Lowerer, op: BoolNot) -> LowerResult:
+    return lo.b.cmp('ceqw', lo.val(op.args[0]), 0, ty=Ty.W)
+
+
+# 7. Guards, fields, and globals
+
+
+_guards = RuleBuilder[Lowerer, LowerResult](name='lower_guards')
+
+
+@_guards.on(group='guards')
+def _lower_guard_type(lo: Lowerer, op: GuardType) -> LowerResult | None:
+    fl = lo._fl  # noqa: SLF001
+    if fl is not None and op.cls is int and fl.is_unboxed_load(op.args[0]):
+        return SKIP_OUT
+
+    if (
+            isinstance(op.args[0], Const) and
+            type(op.args[0].obj) is op.cls and
+            (op.cls.__flags__ & _IMMUTABLETYPE)
+    ):
+        return SKIP_OUT
+
+    b = lo.b
+    obj = lo.obj(op.args[0])
+    tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
+    state = check.not_none(op.state)
+    if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or lo.is_watched(op):
+        lo._must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)  # noqa: SLF001
+    else:
+        version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
+        lo._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)  # noqa: SLF001
+    return None
+
+
+@_guards.on(group='guards')
+def _lower_guard_unshadowed(lo: Lowerer, op: GuardUnshadowed) -> LowerResult | None:
+    b = lo.b
+    state = check.not_none(op.state)
+    obj = lo.obj(op.args[0])
+    valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
+    if op.managed_dict and op.attr:
+        inline_ok, slow_dict, done = lo.cont(), lo.cont(cold=True), lo.cont()
+        b.jnz(valid, inline_ok, slow_dict)
+        b.block(slow_dict, cold=True)
+        lacks = check.not_none(b.call(
+            lo.helper('ll_managed_dict_lacks'),
+            [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, b.tid)],
+            ty=Ty.W,
+        ))
+        lo.must(lacks, state)
+        b.jmp(done)
+        b.block(inline_ok)
+        keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+        keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
+        lo.must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+        b.jmp(done)
+        b.block(done)
+    else:
+        lo.must(valid, state)
+        keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
+        keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
+        lo.must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
+    return None
+
+
+@_guards.on(group='guards')
+def _lower_load_field(lo: Lowerer, op: LoadField) -> LowerResult:
+    return lo._load_field(op)  # noqa: SLF001
+
+
+@_guards.on(group='guards')
+def _lower_guard_is(lo: Lowerer, op: GuardIs) -> LowerResult | None:
+    obj = lo.obj(op.args[0])
+    lo._must_recording(  # noqa: SLF001
+        lo.b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
+    return None
+
+
+@_guards.on(group='guards')
+def _lower_guard_global(lo: Lowerer, op: GuardGlobal) -> LowerResult | None:
+    if lo.is_watched(op):
+        return SKIP_OUT
+    b = lo.b
+    cell = lo._body_cell[op]  # noqa: SLF001
+    word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
+    same = lo.cont()
+    miss = lo._leave(  # noqa: SLF001
+        check.not_none(op.state),
+        _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell),
+    )
+    b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
+    b.block(same)
+    return None
+
+
+@_guards.on(group='guards')
+def _lower_read_global(lo: Lowerer, op: ReadGlobal) -> LowerResult:
+    return lo._read_global(op)  # noqa: SLF001
+
+
+@_guards.on(group='guards')
+def _lower_guard_function(lo: Lowerer, op: GuardFunction) -> LowerResult | None:
+    b = lo.b
+    state = check.not_none(op.state)
+    if lo.is_watched(op):
+        if op in lo._skip_mon_ops:  # noqa: SLF001
+            return SKIP_OUT
+
+        lay = entry_layout()
+        vectorcall = b.load(b.copy(id(op.func) + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
+        if op.own:
+            vc_ok, vc_ours = lo.cont(), lo.cont(cold=True)
+            b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_ours)
+            b.block(vc_ours, cold=True)
+            lo.must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), state)
+            b.jmp(vc_ok)
+            b.block(vc_ok)
+        else:
+            lo.must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
+
+        monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
+        watched_lbl = lo.cont(cold=True)
+        quiet = lo.cont()
+        b.jnz_nonnull(monitoring, watched_lbl, quiet)
+        b.block(watched_lbl, cold=True)
+        tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
+        any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
+        lo.must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+        b.jmp(quiet)
+        b.block(quiet)
+        return SKIP_OUT
+
+    func_at = id(op.func)
+    if not op.own:
+        version = b.load_u32(b.copy(func_at + _OBJ.function_version_offset))
+        lo.must(b.cmp('ceqw', version, op.version, ty=Ty.W), state)
+    else:
+        lay = entry_layout()
+        lo.must(b.cmp(
+            'ceql', b.load(b.copy(func_at + _OBJ.function_code_offset), ty=Ty.L), id(op.code), ty=Ty.W),
+            state)
+        lo.must(b.cmp(
+            'ceql', b.load(b.copy(func_at + _OBJ.function_defaults_offset), ty=Ty.L),
+            id(op.defaults) if op.defaults is not None else 0, ty=Ty.W), state)
+        lo.must(b.cmp(
+            'ceql', b.load(b.copy(func_at + _OBJ.function_kwdefaults_offset), ty=Ty.L),
+            id(op.kwdefaults) if op.kwdefaults is not None else 0, ty=Ty.W), state)
+        vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
+        ours, made_with = lo.cont(), lo.cont()
+        b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
+        b.block(made_with)
+        lo.must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
+        b.jmp(ours)
+        b.block(ours)
+
+    monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
+    watched = lo.cont(cold=True)
+    quiet = lo.cont()
+    b.jnz_nonnull(monitoring, watched, quiet)
+    b.block(watched, cold=True)
+    tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
+    any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
+    lo.must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
+    b.jmp(quiet)
+    b.block(quiet)
+    return None
+
+
+@_guards.on(group='guards')
+def _lower_guard_no_frame_object(lo: Lowerer, op: GuardNoFrameObject) -> LowerResult | None:
+    if lo._fl is None:  # noqa: SLF001
+        b = lo.b
+        frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
+        none = lo.cont()
+        b.jnz_nonnull(frame_obj, lo.leave(check.not_none(op.state)), none)
+        b.block(none)
+    return None
+
+
+# 8. Iterators, generators, and virtual objects
+
+
+_iters = RuleBuilder[Lowerer, LowerResult](name='lower_iters')
+
+
+@_iters.on(group='iters')
+def _lower_resumed(lo: Lowerer, op: Resumed) -> LowerResult:
+    b = lo.b
+    if lo._fl is not None:  # noqa: SLF001
+        return b.sr_null()
+    out = b.sr_steal(b.load(check.not_none(lo._resumed_home), ty=Ty.L))  # noqa: SLF001
+    if op.observed:
+        lo.left(op.depth, op, out)
+    return out
+
+
+@_iters.on(group='iters')
+def _lower_get_iter(lo: Lowerer, op: GetIter) -> LowerResult:
+    b = lo.b
+    it = check.not_none(b.call(lo.helper('PyObject_GetIter'), [(Ty.L, lo.obj(op.args[0]))], ty=Ty.L))
+    ok = lo.cont()
+    b.jnz_nonnull(it, ok, lo.oom())
+    b.block(ok)
+    return b.sr_steal(it)
+
+
+@_iters.on(group='iters')
+def _lower_iter_item(lo: Lowerer, op: IterItem) -> LowerResult:
+    return lo.b.load(check.not_none(lo._iter_home), ty=Ty.L)  # noqa: SLF001
+
+
+@_iters.on(group='iters')
+def _lower_enum_idx(lo: Lowerer, op: EnumIdx) -> LowerResult:
+    return lo.b.load(check.not_none(lo._enum_idx_home), ty=Ty.L)  # noqa: SLF001
+
+
+@_iters.on(group='iters')
+def _lower_dict_iter_val(lo: Lowerer, op: DictIterVal) -> LowerResult:
+    return lo.b.load(check.not_none(lo._dict_val_home), ty=Ty.L)  # noqa: SLF001
+
+
+@_iters.on(group='iters')
+def _lower_range_idx(lo: Lowerer, op: RangeIdx) -> LowerResult:
+    return lo.b.load(check.not_none(lo._range_idx_home), ty=Ty.L)  # noqa: SLF001
+
+
+_virtuals = RuleBuilder[Lowerer, LowerResult](name='lower_virtuals')
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_noop(
+        lo: Lowerer,
+        op: (
+            VirtualTuple |
+            VirtualList |
+            VirtualDict |
+            VirtualEmptyDict |
+            VirtualBoundMethod |
+            VirtualRecord
+        ),
+) -> LowerResult:
+    return SKIP_OUT
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_seq_iter(lo: Lowerer, op: VirtualSeqIter) -> LowerResult:
+    b = lo.b
+    vidx = lo._viter_idx[op]  # noqa: SLF001
+    if op.sliced:
+        vend = lo._viter_end[op]  # noqa: SLF001
+        sz = b.load(b.add(lo.obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+
+        if op.none_mask & 1:
+            b.store(MirConst(0), vidx, ty=Ty.L)
+        else:
+            sl_start = lo.val(op.args[1])
+            b.store(sl_start, vidx, ty=Ty.L)
+            neg_s, pos_s, s_done = lo.cont(), lo.cont(), lo.cont()
+            b.jnz(b.cmp('csltl', sl_start, 0, ty=Ty.W), neg_s, pos_s)
+            b.block(neg_s)
+            adj_s = b.add(sl_start, sz)
+            b.store(adj_s, vidx, ty=Ty.L)
+            s_zero = lo.cont()
+            b.jnz(b.cmp('csltl', adj_s, 0, ty=Ty.W), s_zero, s_done)
+            b.block(s_zero)
+            b.store(MirConst(0), vidx, ty=Ty.L)
+            b.jmp(s_done)
+            b.block(pos_s)
+            s_cap = lo.cont()
+            b.jnz(b.cmp('csgtl', sl_start, sz, ty=Ty.W), s_cap, s_done)
+            b.block(s_cap)
+            b.store(sz, vidx, ty=Ty.L)
+            b.jmp(s_done)
+            b.block(s_done)
+
+        if op.none_mask & 2:
+            b.store(sz, vend, ty=Ty.L)
+        else:
+            sl_stop = lo.val(op.args[2])
+            b.store(sl_stop, vend, ty=Ty.L)
+            neg_e, pos_e, e_done = lo.cont(), lo.cont(), lo.cont()
+            b.jnz(b.cmp('csltl', sl_stop, 0, ty=Ty.W), neg_e, pos_e)
+            b.block(neg_e)
+            adj_e = b.add(sl_stop, sz)
+            b.store(adj_e, vend, ty=Ty.L)
+            e_zero = lo.cont()
+            b.jnz(b.cmp('csltl', adj_e, 0, ty=Ty.W), e_zero, e_done)
+            b.block(e_zero)
+            b.store(MirConst(0), vend, ty=Ty.L)
+            b.jmp(e_done)
+            b.block(pos_e)
+            e_cap = lo.cont()
+            b.jnz(b.cmp('csgtl', sl_stop, sz, ty=Ty.W), e_cap, e_done)
+            b.block(e_cap)
+            b.store(sz, vend, ty=Ty.L)
+            b.jmp(e_done)
+            b.block(e_done)
+
+    elif op.reverse:
+        sz = b.load(b.add(lo.obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
+        b.store(b.sub(sz, 1), vidx, ty=Ty.L)
+
+    else:
+        b.store(MirConst(0), vidx, ty=Ty.L)
+
+    return lo.val(op.args[0])
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_enum_iter(lo: Lowerer, op: VirtualEnumIter) -> LowerResult:
+    lo.b.store(MirConst(0), lo._viter_idx[op], ty=Ty.L)  # noqa: SLF001
+    return lo.val(op.args[0])
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_tuple_iter(lo: Lowerer, op: VirtualTupleIter) -> LowerResult:
+    init_idx = len(op.args) - 1 if op.reverse else 0
+    lo.b.store(MirConst(init_idx), lo._viter_idx[op], ty=Ty.L)  # noqa: SLF001
+    return lo.const(None)
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_range_iter(lo: Lowerer, op: VirtualRangeIter) -> LowerResult:
+    return lo._virtual_range_iter(op)  # noqa: SLF001
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_dict_iter(lo: Lowerer, op: VirtualDictIter) -> LowerResult:
+    b = lo.b
+    d_obj = lo.obj(op.args[0])
+    used = b.load(b.add(d_obj, _OBJ.dict_used_offset), ty=Ty.L)
+    b.store(MirConst(0), lo._vdict_pos[op], ty=Ty.L)  # noqa: SLF001
+    b.store(used, lo._vdict_used[op], ty=Ty.L)  # noqa: SLF001
+    b.store(used, lo._vdict_rem[op], ty=Ty.L)  # noqa: SLF001
+    return SKIP_OUT
+
+
+@_virtuals.on(group='virtuals')
+def _lower_virtual_set_iter(lo: Lowerer, op: VirtualSetIter) -> LowerResult:
+    b = lo.b
+    s_obj = lo.obj(op.args[0])
+    used = b.load(b.add(s_obj, _OBJ.set_used_offset), ty=Ty.L)
+    b.store(MirConst(0), lo._vset_pos[op], ty=Ty.L)  # noqa: SLF001
+    b.store(used, lo._vset_used[op], ty=Ty.L)  # noqa: SLF001
+    b.store(used, lo._vset_rem[op], ty=Ty.L)  # noqa: SLF001
+    return SKIP_OUT
+
+
+# 9. Generic fallback op
+
+
+_generic = RuleBuilder[Lowerer, LowerResult](name='lower_generic')
+
+
+@_generic.on(group='generic')
+def _lower_generic(lo: Lowerer, op: Generic) -> LowerResult | None:
+    return lo._generic(op)  # noqa: SLF001
+
+
+# Public composable RuleSets & cached lock-free dispatch table
+
+
+LOCAL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _locals.build()
+CONST_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _consts.build()
+REF_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _refs.build()
+BOX_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _box.build()
+ARITH_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _arith.build()
+BOOL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _bools.build()
+GUARD_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _guards.build()
+ITER_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _iters.build()
+VIRTUAL_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _virtuals.build()
+GENERIC_LOWER_RULES: RuleSet[Lowerer, LowerResult] = _generic.build()
+
+
+def default_core_lower_rules() -> RuleSet[Lowerer, LowerResult]:
+    """Return the immutable `RuleSet` covering all 59 core HIR ops owned by `Lowerer`."""
+
+    return RuleSet.of(
+        *LOCAL_LOWER_RULES.rules,
+        *CONST_LOWER_RULES.rules,
+        *REF_LOWER_RULES.rules,
+        *BOX_LOWER_RULES.rules,
+        *ARITH_LOWER_RULES.rules,
+        *BOOL_LOWER_RULES.rules,
+        *GUARD_LOWER_RULES.rules,
+        *ITER_LOWER_RULES.rules,
+        *VIRTUAL_LOWER_RULES.rules,
+        *GENERIC_LOWER_RULES.rules,
+        name='lower_core',
+    )
+
+
+@locked_cached_nullary
+def default_core_lower_matcher() -> CompiledMatcher[Lowerer, LowerResult]:
+    return compile_matcher(default_core_lower_rules())
+
+
+def default_lower_rules() -> RuleSet[Lowerer, LowerResult]:
+    """Return a unified immutable `RuleSet` combining all `@lowers(...)` rules and all 59 core lowering rules."""
+
+    rb = RuleBuilder[Lowerer, LowerResult](name='lower_registered')
+    for cls, rule in RULES.items():
+        rb.dispatch(cls, rule, name=f'lowers_{cls.__name__}', group='registered')
+    return rb.build() + default_core_lower_rules()
+
+
+_TABLE_LOCK = threading.Lock()
+_TABLE_VER: int = -1
+_TABLE_CACHE: ta.Mapping[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]] = frozendict()
+
+
+def default_lower_table() -> ta.Mapping[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]]:
+    """
+    Return the unified, lock-free `frozendict` dispatch table covering both `@lowers(...)` rules and all 59 core
+    lowering rules. Automatically refreshes if an external module (such as `recording.py`) registers a new `@lowers`
+    rule after initial import.
+    """
+
+    global _TABLE_VER, _TABLE_CACHE
+    ver = rules_version()
+    if _TABLE_VER == ver and _TABLE_CACHE:
+        return _TABLE_CACHE
+    with _TABLE_LOCK:
+        ver = rules_version()
+        if _TABLE_VER == ver and _TABLE_CACHE:
+            return _TABLE_CACHE
+        core = default_core_lower_matcher().table
+        merged: dict[type, ta.Callable[[Lowerer, ta.Any], LowerResult | None]] = dict(RULES)
+        for cls, fn in core.items():
+            check.state(cls not in merged, f'Duplicate lowering rule for {cls.__name__}')
+            merged[cls] = fn
+        _TABLE_CACHE = frozendict(merged)
+        _TABLE_VER = ver
+        return _TABLE_CACHE

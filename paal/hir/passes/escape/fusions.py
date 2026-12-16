@@ -2,6 +2,7 @@
 import typing as ta
 
 from ....utils import check
+from ....utils.cached import locked_cached_nullary
 from ...ir.graphs import Block
 from ...ir.graphs import Branch
 from ...ir.graphs import ForIter
@@ -87,6 +88,12 @@ from ...ir.ops import VirtualTuple
 from ...ir.reps import Rep
 from ...ir.states import FrameState
 from ...ir.values import Value
+from ...matching import FusionContext
+from ...matching import FusionRule
+from ...matching import FusionRuleSet
+from ...matching import find_sole_kill_index
+from ...matching import run_fusions
+from ...matching import scrub_drops_in_range
 from ..guards import is_non_clobbering
 from ..refcounts import classify_src
 from ..refcounts import op_kills_src
@@ -1844,221 +1851,197 @@ def _try_fuse_tuple_concat(
     return True
 
 
-def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
-    """
-    Fuse ephemeral `SetBinop` temporaries within a block:
-    1. `sub = SetBinop('sub', [a, b])` -> `ior = SetBinop('ior', [dst, sub])` + `Close(sub)`
-       -> `SetIorSub(dst, a, b)` (eliminating the temp `a - b` set alloc/resize/dealloc on `dst |= a - b`).
-    2. `inter = SetBinop('and', [a, b])` -> `Length(set, [inter])` + `Close(inter)` -> `SetAndLen(a, b)`
-       (eliminating the temporary `a & b` set allocation on `len(a & b)`).
-    """
+_SET_PURE_BETWEEN: frozenset[type[Op]] = frozenset((
+    Const,
+    ConstInt,
+    ConstFloat,
+    ConstBool,
+    Null,
+    LoadLocal,
+    Dup,
+))
 
-    use_blocks: dict[Value, set[Block]] = {}
-    phi_or_term_uses: set[Value] = set()
-    for b in order:
-        for phi in b.phis:
-            for v in phi.incoming:
-                use_blocks.setdefault(v, set()).add(b)
-                phi_or_term_uses.add(v)
-        for op in b.ops:
-            for v in op.operands():
-                use_blocks.setdefault(v, set()).add(b)
-        if b.term is not None:
-            for v in b.term.operands():
-                use_blocks.setdefault(v, set()).add(b)
-                phi_or_term_uses.add(v)
 
-    pure_between = (Const, ConstInt, ConstFloat, ConstBool, Null, LoadLocal, Dup)
-    changed = False
-    for b in order:
-        i = 0
-        while i < len(b.ops):
-            op = b.ops[i]
-            if not (
+class SetIorSubFusion(FusionRule):
+    """Fuse `sub = SetBinop('sub', [a, b])` -> `SetBinop('ior', [dst, sub])` + kill -> `SetIorSub(dst, a, b)`."""
+
+    @property
+    def name(self) -> str:
+        return 'set-ior-sub'
+
+    @property
+    def producer_types(self) -> tuple[type[Op], ...]:
+        return (SetBinop,)
+
+    def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
+        if not (
                 isinstance(op, SetBinop) and
-                op.op in ('sub', 'and') and
+                op.op == 'sub' and
                 op.state is not None and
-                op.state.callee is None
-            ):
-                i += 1
-                continue
+                op.state.callee is None and
+                ctx.uses.is_block_local(op, block)
+        ):
+            return None
 
-            if op in phi_or_term_uses or use_blocks.get(op) != {b}:
-                i += 1
-                continue
-
-            # Scan forward across pure non-leaving ops to find the sole consumer (`SetBinop('ior')` or `Length`).
-            j = -1
-            del_between: set[int] = set()
-            hoist_gt: list[int] = []
-            defined_between: set[Value] = set()
-            safe = True
-            for m in range(i + 1, len(b.ops)):
-                mop = b.ops[m]
-                if (
-                    op.op == 'sub' and
+        j = -1
+        del_between: set[int] = set()
+        hoist_gt: list[int] = []
+        defined_between: set[Value] = set()
+        for m in range(idx + 1, len(block.ops)):
+            mop = block.ops[m]
+            if (
                     isinstance(mop, SetBinop) and
                     mop.op == 'ior' and
                     mop.args[1] is op and
                     mop.args[0] is not op and
                     mop.args[0] not in defined_between
-                ):
-                    j = m
-                    break
-
-                if (
-                    op.op == 'and' and
-                    isinstance(mop, Length) and
-                    mop.kind is set and
-                    mop.args[0] is op
-                ):
-                    j = m
-                    break
-
-                if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
-                    del_between.add(m)
-                    continue
-
-                if (
-                    op.op == 'sub' and
+            ):
+                j = m
+                break
+            if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
+                del_between.add(m)
+                continue
+            if (
                     isinstance(mop, GuardType) and
                     mop.cls is set and
                     mop.args[0] not in defined_between and
                     mop.args[0] is not op
-                ):
-                    hoist_gt.append(m)
-                    continue
-
-                if isinstance(mop, Close) and mop.args[0] is not op:
-                    continue
-
-                if (
-                    isinstance(mop, pure_between) and
+            ):
+                hoist_gt.append(m)
+                continue
+            if isinstance(mop, Close) and mop.args[0] is not op:
+                continue
+            if (
+                    type(mop) in _SET_PURE_BETWEEN and
                     mop.state is None and
                     not any(a is op for a in mop.args)
-                ):
-                    defined_between.add(mop)
-                    continue
+            ):
+                defined_between.add(mop)
+                continue
+            return None
 
-                safe = False
+        if j < 0:
+            return None
+
+        consumer = block.ops[j]
+        dst = consumer.args[0]
+        if any(
+                isinstance(block.ops[m], Close) and block.ops[m].args[0] is dst
+                for m in range(idx + 1, j)
+        ):
+            return None
+        if any(block.ops[m].args[0] is not dst for m in hoist_gt):
+            return None
+
+        kill_idx = find_sole_kill_index(block.ops, j + 1, op)
+        if kill_idx < 0:
+            return None
+
+        fused: Op = ctx.graph.arena.alloc(
+            SetIorSub,
+            args=[dst, op.args[0], op.args[1]],
+            state=op.state,
+        )
+        ctx.graph.add(fused)
+        scrub_drops_in_range(ctx.graph, block.ops, j + 1, kill_idx, op)
+
+        hoisted_ops: list[Op] = []
+        hoist_set = set(hoist_gt)
+        for m in hoist_gt:
+            gt_op = block.ops[m]
+            gt_op.state = op.state
+            hoisted_ops.append(gt_op)
+
+        mid_ops = [
+            block.ops[m] for m in range(idx + 1, j)
+            if m not in del_between and m not in hoist_set
+        ]
+        after_ops = [block.ops[m] for m in range(j + 1, len(block.ops)) if m != kill_idx]
+        block.ops[idx:] = [*hoisted_ops, fused, *mid_ops, *after_ops]
+
+        ctx.graph.replace({consumer: fused})
+        ctx.uses.use_blocks.pop(op, None)
+        ctx.uses.transfer(consumer, fused)
+        return idx + len(hoisted_ops) + 1
+
+
+class SetAndLenFusion(FusionRule):
+    """Fuse `inter = SetBinop('and', [a, b])` -> `Length(set, [inter])` + kill -> `SetAndLen(a, b)`."""
+
+    @property
+    def name(self) -> str:
+        return 'set-and-len'
+
+    @property
+    def producer_types(self) -> tuple[type[Op], ...]:
+        return (SetBinop,)
+
+    def try_fuse(self, ctx: FusionContext, block: Block, idx: int, op: Op) -> int | None:
+        if not (
+                isinstance(op, SetBinop) and
+                op.op == 'and' and
+                op.state is not None and
+                op.state.callee is None and
+                ctx.uses.is_block_local(op, block)
+        ):
+            return None
+
+        j = -1
+        del_between: set[int] = set()
+        for m in range(idx + 1, len(block.ops)):
+            mop = block.ops[m]
+            if isinstance(mop, Length) and mop.kind is set and mop.args[0] is op:
+                j = m
                 break
-
-            if not safe or j < 0:
-                i += 1
+            if isinstance(mop, GuardType) and mop.cls is set and mop.args[0] is op:
+                del_between.add(m)
                 continue
-
-            consumer = b.ops[j]
-            if op.op == 'sub':
-                dst = consumer.args[0]
-                # Reject if any `Close(dst)` sits between `i` and `j`, or a hoisted `GuardType` isn't for `dst`.
-                if any(
-                    isinstance(b.ops[m], Close) and
-                    b.ops[m].args[0] is dst
-                    for m in range(i + 1, j)
-                ):
-                    i += 1
-                    continue
-                if any(b.ops[m].args[0] is not dst for m in hoist_gt):
-                    i += 1
-                    continue
-
-            # Verify all uses of `op` after `j` are solely `Release.args[1:]` / `state.drops` up to one kill op.
-            kill_idx = -1
-            for m in range(j + 1, len(b.ops)):
-                mop = b.ops[m]
-                if not any(v is op for v in mop.operands()):
-                    continue
-
-                if kill_idx >= 0:
-                    safe = False
-                    break
-
-                if isinstance(mop, Close) and mop.args[0] is op:
-                    kill_idx = m
-                    continue
-
-                if (
-                    isinstance(mop, Release) and
-                    not mop.observed and
-                    mop.args[0] is op and
-                    not any(a is op for a in mop.args[1:]) and
-                    (mop.state is None or not any(v is op for v in mop.state.values()))
-                ):
-                    kill_idx = m
-                    continue
-
-                if isinstance(mop, Release) and mop.args[0] is op:
-                    safe = False
-                    break
-
-                if not isinstance(mop, Release) and any(a is op for a in mop.args):
-                    safe = False
-                    break
-
-                if (
-                    mop.state is not None and
-                    (
-                        any(e.value is op for e in mop.state.stack) or
-                        any(v is op for _, v in mop.state.pending) or
-                        any(v is op for _, v in mop.state.live) or
-                        (mop.state.callee is not None and any(v is op for v in mop.state.callee.values()))
-                    )
-                ):
-                    safe = False
-                    break
-
-            if not safe or kill_idx < 0:
-                i += 1
+            if isinstance(mop, Close) and mop.args[0] is not op:
                 continue
+            if (
+                    type(mop) in _SET_PURE_BETWEEN and
+                    mop.state is None and
+                    not any(a is op for a in mop.args)
+            ):
+                continue
+            return None
 
-            fused: Op
-            if op.op == 'sub':
-                fused = ta.cast(Op, graph.add(graph.arena.alloc(
-                    SetIorSub,
-                    args=[consumer.args[0], op.args[0], op.args[1]],
-                    state=op.state,
-                )))
-            else:
-                fused = ta.cast(Op, graph.add(graph.arena.alloc(
-                    SetAndLen,
-                    args=[op.args[0], op.args[1]],
-                    state=op.state,
-                )))
+        if j < 0:
+            return None
 
-            for m in range(j + 1, kill_idx):
-                mop = b.ops[m]
-                if isinstance(mop, Release) and any(a is op for a in mop.args[1:]):
-                    mop.args = [mop.args[0], *(a for a in mop.args[1:] if a is not op)]
-                if mop.state is not None and any(v is op for v in mop.state.drops):
-                    mop.state = graph.arena.alloc(
-                        FrameState,
-                        mop.state.instr,
-                        mop.state.stack,
-                        mop.state.pending,
-                        mop.state.live,
-                        tuple(v for v in mop.state.drops if v is not op),
-                        mop.state.callee,
-                    )
+        consumer = block.ops[j]
+        kill_idx = find_sole_kill_index(block.ops, j + 1, op)
+        if kill_idx < 0:
+            return None
 
-            hoisted_ops: list[Op] = []
-            hoist_set = set(hoist_gt)
-            for m in hoist_gt:
-                gt_op = b.ops[m]
-                gt_op.state = op.state
-                hoisted_ops.append(gt_op)
+        fused: Op = ctx.graph.arena.alloc(
+            SetAndLen,
+            args=[op.args[0], op.args[1]],
+            state=op.state,
+        )
+        ctx.graph.add(fused)
+        scrub_drops_in_range(ctx.graph, block.ops, j + 1, kill_idx, op)
 
-            mid_ops = [
-                b.ops[m] for m in range(i + 1, j)
-                if m not in del_between and m not in hoist_set
-            ]
-            after_ops = [b.ops[m] for m in range(j + 1, len(b.ops)) if m != kill_idx]
-            b.ops[i:] = [*hoisted_ops, fused, *mid_ops, *after_ops]
+        mid_ops = [block.ops[m] for m in range(idx + 1, j) if m not in del_between]
+        after_ops = [block.ops[m] for m in range(j + 1, len(block.ops)) if m != kill_idx]
+        block.ops[idx:] = [fused, *mid_ops, *after_ops]
 
-            graph.replace({consumer: fused})
-            use_blocks.pop(op, None)
-            if consumer in use_blocks:
-                use_blocks[fused] = use_blocks.pop(consumer)
-            changed = True
-            i += len(hoisted_ops) + 1
+        ctx.graph.replace({consumer: fused})
+        ctx.uses.use_blocks.pop(op, None)
+        ctx.uses.transfer(consumer, fused)
+        return idx + 1
 
-    return changed
+
+@locked_cached_nullary
+def default_set_fusions() -> FusionRuleSet:
+    return FusionRuleSet.of(
+        SetIorSubFusion(),
+        SetAndLenFusion(),
+        name='set_fusions',
+    )
+
+
+def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
+    """Fuse ephemeral `SetBinop` temporaries (`dst |= a - b`, `len(a & b)`) via `paal.hir.matching.fusions`."""
+
+    return run_fusions(graph, order, default_set_fusions(), apply_repl_at_end=False)

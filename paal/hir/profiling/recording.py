@@ -18,6 +18,7 @@ from ..ir.ops import Generic
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import ReadGlobal
+from ..ir.traits import OpTraits
 from ..lifting.rules import Lifting
 from ..lowering.rules import Emitter
 from ..lowering.rules import lowers
@@ -36,6 +37,8 @@ class Record(Op):
     probe: Probe
     instr: DecodedInstr
     words: int
+
+    TRAITS = OpTraits.NON_CLOBBERING
 
     def attrs(self) -> str:
         return f'{self.probe.name} @{self.instr.offset}'

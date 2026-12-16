@@ -736,6 +736,12 @@ def warm_compiler(
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
                     from ..lifting.calls import _ensure_abc_setup  # noqa: PLC0415
                     from ..lowering.calls import _ensure_partial_setup  # noqa: PLC0415
+                    from ..lowering.corerules import default_lower_table as _default_lower_table  # noqa: PLC0415
+                    from ..passes.escape.fusions import default_set_fusions as _default_set_fusions  # noqa: PLC0415
+                    from ..passes.escape.pea.steprules import default_pea_step_matcher as _default_pea_step_matcher  # noqa: E501, PLC0415
+                    from ..passes.foldrules import default_fold_fusions as _default_fold_fusions  # noqa: PLC0415
+                    from ..passes.foldrules import default_fold_matcher as _default_fold_matcher  # noqa: PLC0415
+                    from ..passes.rangerules import default_range_matcher as _default_range_matcher  # noqa: PLC0415
 
                     arch = get_native_target().arch
                     if arch in ('amd64', 'arm64'):
@@ -750,6 +756,12 @@ def warm_compiler(
                     _ensure_abc_setup()
                     _ensure_partial_setup()
                     _ensure_ll_loaded()
+                    _default_lower_table()
+                    _default_fold_matcher()
+                    _default_fold_fusions()
+                    _default_range_matcher()
+                    _default_set_fusions()
+                    _default_pea_step_matcher()
                     codecs.lookup('ascii')
                     codecs.lookup('utf-8')
                     for _fmt in ('<I', '<II', '<d', '<q', '<Q', '<BBI'):

@@ -72,8 +72,8 @@ from .model import VId
 from .model import VirtualState
 from .model import make_desc
 from .stepping import _Stepper
-from .stepping import is_const_none
 from .stepping import make_placeholder
+from .steprules import is_const_none
 
 
 ##

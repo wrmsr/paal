@@ -15,6 +15,7 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Value as MirValue
 from ...utils import check
 from ...utils import dataclasses as dc
+from ..ir.graphs import Block
 from ..ir.graphs import ForIter
 from ..ir.graphs import Leave
 from ..ir.ops import BoxBool
@@ -95,15 +96,123 @@ class CalleeResumer:
         super().__init__()
 
         self._lo = lowerer
-        self._shared_exits: dict[ta.Any, tuple[str, FrameState, CalleeFrame]] = {}
+        self._shared_exits: dict[ta.Any, tuple[str, FrameState, CalleeFrame, tuple[Value, ...]]] = {}
         self._emitted_exits: set[str] = set()
+        self._def_blocks: dict[Value, Block] | None = None
+        self._live_at_resumed: dict[tuple[Block, Value], bool] = {}
+
+    @staticmethod
+    def _operands_use(operands: ta.Iterable[Value], target: Value) -> bool:
+        stack = list(operands)
+        seen_virt: set[int] = set()
+        while stack:
+            v = stack.pop()
+            if v is target:
+                return True
+            if isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                vid = id(v)
+                if vid not in seen_virt:
+                    seen_virt.add(vid)
+                    stack.extend(v.args)
+        return False
+
+    def _is_live_at_resumed(self, resumed: Block, v: Value) -> bool:
+        key = (resumed, v)
+        cached = self._live_at_resumed.get(key)
+        if cached is not None:
+            return cached
+
+        def_blocks = self._def_blocks
+        if def_blocks is None:
+            def_blocks = {}
+            for blk in self._lo.graph.blocks:
+                for phi in blk.phis:
+                    def_blocks[phi] = blk
+                for op in blk.ops:
+                    def_blocks[op] = blk
+            self._def_blocks = def_blocks
+
+        def_blk = def_blocks.get(v)
+        if def_blk is resumed:
+            self._live_at_resumed[key] = False
+            return False
+
+        visited: set[Block] = {resumed}
+        work: list[Block] = [resumed]
+        found = False
+        while work:
+            blk = work.pop()
+            if blk is resumed:
+                for phi in blk.phis:
+                    if self._operands_use(phi.incoming, v):
+                        found = True
+                        break
+                if found:
+                    break
+
+            for op in blk.ops:
+                if self._operands_use(op.operands(), v):
+                    found = True
+                    break
+            if found:
+                break
+
+            if blk.term is not None and self._operands_use(blk.term.operands(), v):
+                found = True
+                break
+
+            for succ in blk.successors():
+                for phi in succ.phis:
+                    for pred, inc in zip(succ.preds, phi.incoming):
+                        if pred is blk and self._operands_use((inc,), v):
+                            found = True
+                            break
+                    if found:
+                        break
+                if found:
+                    break
+                if succ is def_blk:
+                    continue
+                if succ not in visited:
+                    visited.add(succ)
+                    work.append(succ)
+            if found:
+                break
+
+        self._live_at_resumed[key] = found
+        return found
+
+    def _split_drops(
+            self,
+            state: FrameState,
+            outermost: CalleeFrame,
+    ) -> tuple[tuple[Value, ...], tuple[Value, ...]]:
+        """
+        Partition `state.drops` into `(callee_drops, caller_drops)` relative to `outermost.resumed`.
+
+        Values still live on entry to `outermost.resumed` (for example caller-owned `VirtualRecord` captures whose
+        `Release` sits in `outermost.resumed` or later) must stay alive when the callee returns normally to
+        `outermost.resumed`, and must only be closed on paths that bypass `outermost.resumed` (`raised`, `fo_leave`).
+        """
+
+        if not state.drops:
+            return (), ()
+        callee_d: list[Value] = []
+        caller_d: list[Value] = []
+        resumed = outermost.resumed
+        for v in state.drops:
+            if self._is_live_at_resumed(resumed, v):
+                caller_d.append(v)
+            else:
+                callee_d.append(v)
+        return tuple(callee_d), tuple(caller_d)
 
     def emit_shared_exits(self) -> None:
         """Emit deduplicated cold resumed-exit tails shared across all exits of each outermost spliced call site."""
 
         lo = self._lo
         b = lo.b
-        for lbl, state, outermost in list(self._shared_exits.values()):
+        for lbl, state, outermost, caller_drops in list(self._shared_exits.values()):
             if lbl in self._emitted_exits:
                 continue
             self._emitted_exits.add(lbl)
@@ -126,6 +235,8 @@ class CalleeResumer:
                 frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
                 b.jnz_nonnull(frame_obj, fo_leave, lo.label(outermost.resumed))
                 b.block(fo_leave, cold=True)
+                for v in caller_drops:
+                    b.sr_xclose(lo.val(v))
                 if call.opinfo.pushes(call.oparg) == 1:
                     lo.emit_leave_after_op(
                         call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
@@ -137,12 +248,14 @@ class CalleeResumer:
                 b.jnz_nonnull(result, lo.label(outermost.resumed), raised)
             b.block(raised, cold=True)
             seen_vr: set[int] = set()
+            closed_vals: set[int] = set()
             for _, v in state.pending:
                 if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr:
                     seen_vr.add(id(v))
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+                            closed_vals.add(id(a))
 
             for entry in state.stack[:base]:
                 v = entry.value
@@ -157,6 +270,7 @@ class CalleeResumer:
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+                            closed_vals.add(id(a))
 
             for entry in state.stack[base:]:
                 v = entry.value
@@ -166,6 +280,7 @@ class CalleeResumer:
                         for k, a in enumerate(v.args[1:]):
                             if v.owned_mask & (1 << k):
                                 b.sr_xclose(lo.val(a))
+                                closed_vals.add(id(a))
 
                 elif (
                         entry.owned and
@@ -186,6 +301,11 @@ class CalleeResumer:
                             ),
                         )
                 ):
+                    b.sr_xclose(lo.val(v))
+                    closed_vals.add(id(v))
+
+            for v in caller_drops:
+                if id(v) not in closed_vals:
                     b.sr_xclose(lo.val(v))
 
             b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
@@ -333,8 +453,9 @@ class CalleeResumer:
         stride = 2 if has_ctors else 1
         active_ctors = [cf.ctor_inst for cf in chain if cf.ctor_inst is not None]
         b.call(lo.helper('paal_hir_own_pushed'), [(Ty.L, lo.caller_frame), (Ty.L, ck_frame)], ty=None)
+        callee_drops, _ = self._split_drops(state, chain[0])
         skipped: set[int] = set()
-        for v in state.drops:
+        for v in callee_drops:
             if any(v is ci for ci in active_ctors) and id(v) not in skipped:
                 skipped.add(id(v))
             else:
@@ -396,8 +517,9 @@ class CalleeResumer:
         for tmp in callee_temps:
             b.sr_close(tmp)
 
+        callee_drops, caller_drops = self._split_drops(state, outermost)
         if not dropped:
-            for v in state.drops:
+            for v in callee_drops:
                 b.sr_xclose(lo.val(v))
 
         if not made:
@@ -454,11 +576,12 @@ class CalleeResumer:
                 owned_below,
                 vti_below,
                 tuple((idx, v.number) for idx, v in state.pending),
+                tuple(v.number for v in caller_drops),
             )
             existing = self._shared_exits.get(key)
             if existing is None:
                 lbl = lo.cont(cold=True)
-                self._shared_exits[key] = (lbl, state, outermost)
+                self._shared_exits[key] = (lbl, state, outermost, caller_drops)
             else:
                 lbl = existing[0]
 
@@ -470,12 +593,14 @@ class CalleeResumer:
         b.jnz_nonnull(result, returned, raised)
         b.block(raised, cold=True)
         seen_vr_r: set[int] = set()
+        closed_vals_r: set[int] = set()
         for _, v in state.pending:
             if isinstance(v, VirtualRecord) and v.owned_mask and id(v) not in seen_vr_r:
                 seen_vr_r.add(id(v))
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         b.sr_xclose(lo.val(a))
+                        closed_vals_r.add(id(a))
 
         for entry in state.stack[:base]:
             v = entry.value
@@ -490,6 +615,7 @@ class CalleeResumer:
                 for k, a in enumerate(v.args[1:]):
                     if v.owned_mask & (1 << k):
                         b.sr_xclose(lo.val(a))
+                        closed_vals_r.add(id(a))
 
         for entry in state.stack[base:]:
             v = entry.value
@@ -499,6 +625,7 @@ class CalleeResumer:
                     for k, a in enumerate(v.args[1:]):
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
+                            closed_vals_r.add(id(a))
 
             elif (
                 entry.owned and
@@ -518,6 +645,11 @@ class CalleeResumer:
                 )
             ):
                 b.sr_xclose(lo.val(v))
+                closed_vals_r.add(id(v))
+
+        for v in caller_drops:
+            if id(v) not in closed_vals_r:
+                b.sr_xclose(lo.val(v))
 
         b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
         b.block(returned, cold=True)
@@ -532,6 +664,8 @@ class CalleeResumer:
             frame_obj = b.load(b.add(lo.caller_frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
             b.jnz_nonnull(frame_obj, fo_leave, fo_ok)
             b.block(fo_leave, cold=True)
+            for v in caller_drops:
+                b.sr_xclose(lo.val(v))
             if call.opinfo.pushes(call.oparg) == 1:
                 lo.emit_leave_after_op(
                     call,

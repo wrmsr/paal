@@ -4,6 +4,7 @@ that owns the family (attributes, calls, ...). The lowering looks an instruction
 may use of the lowering is `Emitter`.
 """
 import abc
+import enum
 import types
 import typing as ta
 
@@ -540,18 +541,33 @@ class Emitter(Abstract):
         raise NotImplementedError
 
 
+class LowerAction(enum.Enum):
+    SKIP_OUT = 'skip_out'
+
+
+SKIP_OUT: ta.Literal[LowerAction.SKIP_OUT] = LowerAction.SKIP_OUT
+
+LowerResult: ta.TypeAlias = MirValue | ta.Literal[LowerAction.SKIP_OUT]
+
 Rule: ta.TypeAlias = ta.Callable[[Emitter, ta.Any], MirValue | None]
 
 RULES: dict[type[Op], Rule] = {}
+_RULES_VERSION: int = 0
+
+
+def rules_version() -> int:
+    return _RULES_VERSION
 
 
 def lowers(cls: type[OpT]) -> ta.Callable[[ta.Callable[[Emitter, OpT], MirValue | None]], Rule]:
     """Register the rule for instructions of exactly `cls`. Its result is the instruction's value, if it has one."""
 
     def register(rule: ta.Callable[[Emitter, OpT], MirValue | None]) -> Rule:
+        global _RULES_VERSION
         if cls in RULES:
             raise KeyError(cls)
         RULES[cls] = rule
+        _RULES_VERSION += 1
         return rule
 
     return register

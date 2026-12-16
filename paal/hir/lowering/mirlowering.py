@@ -63,68 +63,36 @@ from ..ir.ops import ArrayBuf
 from ..ir.ops import ArrayCacheLoad
 from ..ir.ops import ArrayUnlock
 from ..ir.ops import BackEdge
-from ..ir.ops import BoolNot
-from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
-from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
 from ..ir.ops import BytesConcat
 from ..ir.ops import CallKnown
-from ..ir.ops import Close
 from ..ir.ops import Const
-from ..ir.ops import ConstBool
-from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import DeleteField
 from ..ir.ops import DictItem
-from ..ir.ops import DictIterVal
-from ..ir.ops import Dup
-from ..ir.ops import EnumIdx
 from ..ir.ops import FloatBinary
-from ..ir.ops import FloatCompare
-from ..ir.ops import FloatSqrt
-from ..ir.ops import FloatToInt
-from ..ir.ops import FloatTrig
 from ..ir.ops import Generic
-from ..ir.ops import GetIter
 from ..ir.ops import GuardClassVersion
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
-from ..ir.ops import GuardIs
-from ..ir.ops import GuardNoFrameObject
-from ..ir.ops import GuardType
-from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
 from ..ir.ops import IntAbs
 from ..ir.ops import IntBinary
-from ..ir.ops import IntCompare
-from ..ir.ops import IntToFloat
-from ..ir.ops import IsNone
-from ..ir.ops import IsSame
-from ..ir.ops import IsTrue
-from ..ir.ops import IterItem
 from ..ir.ops import Landing
 from ..ir.ops import Leaf
 from ..ir.ops import LoadField
-from ..ir.ops import LoadLocal
-from ..ir.ops import LoadMember
-from ..ir.ops import LoadStack
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
-from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
-from ..ir.ops import Resumed
 from ..ir.ops import StoreField
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
 from ..ir.ops import StrConcat
-from ..ir.ops import StructUnpackBytes
-from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
-from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
 from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
@@ -137,6 +105,7 @@ from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
 from ..ir.ops import VirtualTupleIter
+from ..ir.optraits import CAN_LEAVE_OPS
 from ..ir.reps import Rep
 from ..ir.states import FrameState
 from ..ir.states import StackEntry
@@ -145,7 +114,9 @@ from ..ir.values import Value
 from ..lifting.errors import HirUnsupportedError
 from ..lifting.plans import SitePlans
 from ..lifting.subtypes import populate_version_table
-from ..lifting.tracking import IMMUTABLE_TYPES
+from ..matching import CompiledMatcher
+from ..matching import RuleSet
+from ..matching import compile_matcher
 from ..passes.guards import is_non_clobbering
 from . import attributes as _attributes  # noqa: F401  (its rules)
 from . import builtins as _builtins  # noqa: F401  (its rules)
@@ -158,7 +129,6 @@ from .ends import raise_varargs
 from .ends import reraise
 from .ends import send
 from .ends import yield_value
-from .entries import layout as entry_layout
 from .frameless import FRAMELESS_THROW_LEAF
 from .frameless import FramelessHelper
 from .frameless import frameless_params
@@ -173,8 +143,9 @@ from .loops import for_iter_virtual_set
 from .loops import for_iter_virtual_tuple
 from .resuming import ActiveCallee
 from .resuming import CalleeResumer
-from .rules import RULES
+from .rules import SKIP_OUT
 from .rules import Emitter
+from .rules import LowerResult
 from .sitewords import SiteWords
 
 
@@ -262,26 +233,20 @@ _OPERAND_MISS_ARITY: ta.Mapping[str, int] = {
 }
 
 
-# the typed instructions that can leave to the interpreter through their frame state
-_CAN_LEAVE = (
-    UnboxInt,
-    UnboxFloat,
-    IntBinary,
-    FloatBinary,
-    GuardNoFrameObject,
-    Release,
-    GuardType,
-    GuardUnshadowed,
-    GuardVersionSet,
-    LoadField,
-    LoadMember,
-    StoreMember,
-    StructUnpackBytes,
-    GuardFunction,
-    BoolOf,
-    GuardIs,
-    GuardGlobal,
-)
+_DEFAULT_LOWER_TABLE_FN: ta.Callable[
+    [],
+    ta.Mapping[type, ta.Callable[[ta.Any, ta.Any], LowerResult | None]],
+] | None = None
+
+
+def _get_default_lower_table() -> ta.Mapping[type, ta.Callable[[ta.Any, ta.Any], LowerResult | None]]:
+    global _DEFAULT_LOWER_TABLE_FN
+    fn = _DEFAULT_LOWER_TABLE_FN
+    if fn is None:
+        from .corerules import default_lower_table  # noqa: PLC0415
+
+        _DEFAULT_LOWER_TABLE_FN = fn = default_lower_table
+    return fn()
 
 
 class _Refill(ta.NamedTuple):
@@ -337,6 +302,8 @@ class Lowerer(Emitter):
             callee_stores: ta.Mapping[types.CodeType, ProfileStore] | None = None,
             check_abort: ta.Callable[[], None] | None = None,
             unboxed_sig_cache: dict[int, int] | None = None,
+            rules: RuleSet[Lowerer, LowerResult] | None = None,
+            matcher: CompiledMatcher[Lowerer, LowerResult] | None = None,
     ) -> None:
         super().__init__()
 
@@ -349,6 +316,17 @@ class Lowerer(Emitter):
         self._unboxed_sig_cache = unboxed_sig_cache
         self._is_small = False
         self._is_compact = False
+        self._forced_leave: bool = False
+        if matcher is not None:
+            self._lower_table: ta.Mapping[type, ta.Callable[..., LowerResult | None]] = matcher.table
+            self._lower_fallback: ta.Callable[..., LowerResult | None] | None = matcher.fallback
+        elif rules is not None:
+            cm = compile_matcher(rules)
+            self._lower_table = cm.table
+            self._lower_fallback = cm.fallback
+        else:
+            self._lower_table = _get_default_lower_table()
+            self._lower_fallback = None
 
         # For tests (docs/74): the `force_leave`-th instruction that can leave to the interpreter always does. The
         # code after it is what a compile with no such thing has; nothing reaches it. And the `force_side`-th
@@ -2900,7 +2878,6 @@ class Lowerer(Emitter):
 
     def _op(self, op: Op) -> None:
         b = self._b
-        out: MirValue | None = None
         forced = False
         if op in self._check_deps_before:
             b.heading('hir CheckDeps')
@@ -2909,22 +2886,22 @@ class Lowerer(Emitter):
         # (diagnostics: nothing unless comments are on - docs/47. What x/hirlines.py reads the asm by.)
         b.heading(f'hir Generic {op.instr.opinfo.name}' if isinstance(op, Generic) else f'hir {op.mnemonic}')
         can_leave = (
-            isinstance(op, _CAN_LEAVE) or
+            type(op) in CAN_LEAVE_OPS or
             op.LEAVES or
-            isinstance(op, VirtualRangeIter) or
-            (isinstance(op, IntAbs) and op.checked)
+            type(op) is VirtualRangeIter or
+            (type(op) is IntAbs and op.checked)
         )
         if (
                 op.state is not None and
                 can_leave and
-                not (isinstance(op, FloatBinary) and op.op not in ('div', 'pow')) and
-                not (isinstance(op, IntBinary) and (op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked)) and
-                not (isinstance(op, IntAbs) and not op.checked) and
-                not (isinstance(op, StoreField) and op.fresh) and
-                not (isinstance(op, StoreMember) and not op.checked)
+                not (type(op) is FloatBinary and op.op not in ('div', 'pow')) and
+                not (type(op) is IntBinary and (op.op in ('min', 'max', 'and', 'or', 'xor') or not op.checked)) and
+                not (type(op) is IntAbs and not op.checked) and
+                not (type(op) is StoreField and op.fresh) and
+                not (type(op) is StoreMember and not op.checked)
         ):
             forced = self.leaves == self._force_leave
-            if forced and not isinstance(op, Release):
+            if forced and type(op) is not Release:
                 b.jmp(self._leave(op.state))
                 b.block(self._cont())
 
@@ -2933,483 +2910,22 @@ class Lowerer(Emitter):
         if self._fl is not None and op in self._fl.skip_return_mats:
             return
 
-        if (rule := RULES.get(type(op))) is not None:
-            out = rule(self, op)
-
-        elif isinstance(op, LoadLocal):
-            if self._fl is not None:
-                if self._fl.is_unboxed_load(op):
-                    out = self._fl.arg_params[op.index]
-                else:
-                    out = self._fl.load_local(op.index)
-            else:
-                out = b.load(self._slot(op.index), ty=Ty.L)
-
-        elif isinstance(op, LoadStack):
-            out = b.load(self._slot(self._nlp + op.depth), ty=Ty.L)
-            if self._fl is None:
-                self._held[self._nlp + op.depth] = StackEntry(op, True)
-
-        elif isinstance(op, Const):
-            out = self._pinned(op.obj)
-
-        elif isinstance(op, ConstInt):
-            out = MirConst(op.value)
-
-        elif isinstance(op, ConstBool):
-            out = MirConst(1 if op.value else 0)
-
-        elif isinstance(op, ConstFloat):
-            out = b.load(id(op.obj) + _FLOAT['fval_offset'], ty=Ty.D)
-
-        elif isinstance(op, Null):
-            out = b.sr_null()
-
-        elif isinstance(op, Dup):
-            out = b.sr_dup(self._val(op.args[0]))
-
-        elif isinstance(op, Close):
-            b.sr_xclose(self._val(op.args[0]))
-
-        elif isinstance(op, StoreLocal):
-            self._store_local(op)
-
-        elif isinstance(op, SwapLocal):
-            addr = self._slot(op.index)
-            out = b.load(addr, ty=Ty.L)
-            b.store(self._val(op.args[0]), addr, ty=Ty.L)
-
-        elif isinstance(op, Release):
-            self._release(op, leave=forced)
-
-        elif isinstance(op, UnboxInt):
-            if self._fl is not None and self._fl.is_unboxed_load(op.args[0]):
-                out = self._fl.arg_params[op.args[0].index]
-            else:
-                out = self._unbox_int(op)
-
-        elif isinstance(op, MaterializeLocal):
-            if isinstance(op.args[0], (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
-                out = self._materialize_vr(
-                    op.index,
-                    op.args[0],
-                    self._val(op.args[1]) if len(op.args) > 1 else None,
-                )
-            else:
-                out = self._materialize(
-                    op.index,
-                    self._val(op.args[0]),
-                    check.not_none(op.args[0].rep),
-                    self._val(op.args[1]) if len(op.args) > 1 else None,
-                )
-
-        elif isinstance(op, UnboxFloat):
-            state = check.not_none(op.state)
-            miss = self._leave(state)
-            self._present(op, miss)
-            obj = self._obj(op.args[0])
-            rec_miss = self._miss_leave(state, op.args[0], obj, miss)
-            self._guard_type(obj, _FLOAT['float_type_addr'], rec_miss)
-            out = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
-
-        elif isinstance(op, UnboxNumber):
-            miss = self._leave(check.not_none(op.state))
-            obj = self._obj(op.args[0])
-            tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
-            is_float, check_int, compact, done = self._cont(), self._cont(), self._cont(), self._cont()
-            b.jnz(b.cmp('ceql', tp, _FLOAT['float_type_addr'], ty=Ty.W), is_float, check_int)
-            b.block(is_float)
-            f0 = b.load(b.add(obj, _FLOAT['fval_offset']), ty=Ty.D)
-            b.jmp(done)
-            b.block(check_int)
-            b.jnz(b.cmp('cnel', tp, _LONG['int_type_addr'], ty=Ty.W), miss, compact)
-            b.block(compact)
-            tag = b.load(b.add(obj, _LONG['tag_offset']), ty=Ty.L)
-            small, wide = self._cont(), self._cont(cold=True)
-            b.jnz(b.cmp('cultl', tag, _LONG['both_compact_limit'], ty=Ty.W), small, wide)
-            b.block(small)
-            digit = b.load_u32(b.add(obj, _LONG['digit_offset']))
-            sign = b.sub(1, b.and_(tag, _LONG['sign_mask']))
-            f1 = b.sltof(b.mul(sign, digit))
-            b.jmp(done)
-            b.block(wide, cold=True)
-            fv = check.not_none(b.call(self.helper('ll_unbox_number_wide'), [(Ty.L, obj)], ty=Ty.D))
-            b.jnz(b.cmp('ceqd', fv, fv, ty=Ty.W), done, miss)
-            b.block(done)
-            out_n = b.tmp()
-            b.emit(MirPhi(out_n, Ty.D, ((is_float, f0), (small, f1), (wide, fv))))
-            out = out_n
-
-        elif isinstance(op, IntToFloat):
-            arg = op.args[0]
-            if isinstance(arg, ConstInt):
-                if op.exact and abs(arg.value) > (1 << 53):
-                    b.jmp(self._leave(check.not_none(op.state)))
-                    b.block(self._cont())
-                fobj = float(arg.value)
-                self._graph.pins.append(fobj)
-                out = b.load(id(fobj) + _FLOAT['fval_offset'], ty=Ty.D)
-            else:
-                val = self._val(arg)
-                if op.exact:
-                    ok = self._cont()
-                    miss = self._leave(check.not_none(op.state))
-                    b.jnz(b.cmp('cultl', b.add(val, 1 << 53), (1 << 54) + 1, ty=Ty.W), ok, miss)
-                    b.block(ok)
-                out = b.sltof(val)
-
-        elif isinstance(op, FloatToInt):
-            miss = self._leave(check.not_none(op.state))
-            arg_d = self._val(op.args[0])
-            abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
-            ok = self._cont()
-            b.jnz(b.cmp('cultl', abs_bits, 0x43A0_0000_0000_0000, ty=Ty.W), ok, miss)
-            b.block(ok)
-            out = b.dtosi(arg_d)
-
-        elif isinstance(op, BoxInt):
-            out = self._box_int_sr(self._val(op.args[0]))
-
-        elif isinstance(op, BoxFloat):
-            out = b.sr_steal(self._box(self._val(op.args[0]), Rep.FLOAT))
-
-        elif isinstance(op, BoxBool):
-            out = self._bool_ref(self._val(op.args[0]))
-
-        elif isinstance(op, IntBinary):
-            out = self._int_binary(op)
-
-        elif isinstance(op, FloatBinary):
-            miss = self._leave(check.not_none(op.state)) if op.op in ('div', 'pow') else ''
-            const_r = op.args[1].obj if isinstance(op.args[1], ConstFloat) else None
-            out = self._float_binary(op.op, self._val(op.args[0]), self._val(op.args[1]), miss, const_right=const_r)
-
-        elif isinstance(op, FloatSqrt):
-            miss = self._leave(check.not_none(op.state))
-            arg_d = self._val(op.args[0])
-            zero_d = b.load(id(_ZERO_FLOAT) + _FLOAT['fval_offset'], ty=Ty.D)
-            ok = self._cont()
-            b.jnz(b.cmp('cged', arg_d, zero_d, ty=Ty.W), ok, miss)
-            b.block(ok)
-            out = b.sqrtd(arg_d)
-
-        elif isinstance(op, FloatTrig):
-            miss = self._leave(check.not_none(op.state))
-            arg_d = self._val(op.args[0])
-            abs_bits = b.and_(b.bits(arg_d), 0x7FFF_FFFF_FFFF_FFFF)
-            ok = self._cont()
-            b.jnz(b.cmp('cultl', abs_bits, 0x7FF0_0000_0000_0000, ty=Ty.W), ok, miss)
-            b.block(ok)
-            out = check.not_none(b.call(self.helper(op.op), [(Ty.D, arg_d)], ty=Ty.D))
-
-        elif isinstance(op, IntCompare):
-            out = b.cmp(_INT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
-
-        elif isinstance(op, FloatCompare):
-            out = b.cmp(_FLOAT_COMPARES[op.cond], self._val(op.args[0]), self._val(op.args[1]), ty=Ty.W)
-
-        elif isinstance(op, IsTrue):
-            out = b.sr_is_true(self._val(op.args[0]))
-
-        elif isinstance(op, IsNone):
-            out = b.sr_is_none(self._val(op.args[0]))
-
-        elif isinstance(op, IsSame):
-            out = b.cmp('ceql', self._obj(op.args[0]), self._obj(op.args[1]), ty=Ty.W)
-
-        elif isinstance(op, BoolOf):
-            out = b.sr_is_true(self._val(op.args[0]))
-            # (one of the two it must be: or-ed, so the test is one branch)
-            either = b.or_(out, b.sr_is_false(self._val(op.args[0])), ty=Ty.W)
-            self._must(either, check.not_none(op.state))
-
-        elif isinstance(op, BoolNot):
-            out = b.cmp('ceqw', self._val(op.args[0]), 0, ty=Ty.W)
-
-        elif isinstance(op, GuardType):
-            if self._fl is not None and op.cls is int and self._fl.is_unboxed_load(op.args[0]):
-                return
-
-            if (
-                    isinstance(op.args[0], Const) and
-                    type(op.args[0].obj) is op.cls and
-                    (op.cls.__flags__ & _IMMUTABLETYPE)
-            ):
-                return
-
-            obj = self._obj(op.args[0])
-            tp = b.load(b.add(obj, _TYPE['ob_type_offset']), ty=Ty.L)
-            state = check.not_none(op.state)
-            if op.cls in IMMUTABLE_TYPES or (op.cls.__flags__ & _IMMUTABLETYPE) or op in self._watched_ops:
-                # Immutable or watcher-guarded type: its attributes and version cannot change silently, so pointer
-                # identity suffices (1 load instead of 2).
-                self._must_recording(b.cmp('ceql', tp, id(op.cls), ty=Ty.W), op.args[0], obj, state)
-            else:
-                # the type's version tag: unique to the type as it is, so it says which type too (docs/39)
-                version = b.load_u32(b.add(tp, _TYPE['version_offset']), atomic='relaxed')
-                self._must_recording(b.cmp('ceqw', version, op.version, ty=Ty.W), op.args[0], obj, state)
-
-        elif isinstance(op, GuardUnshadowed):
-            # CPython's LOAD_ATTR_METHOD_WITH_VALUES: the instance's values inline still, the class's shared keys
-            # at the version they were planned at; when inline values overflowed (`valid == 0`), fall back cold to
-            # probing the materialized managed dict for `op.attr` instead of deopting.
-            state = check.not_none(op.state)
-            obj = self._obj(op.args[0])
-            valid = b.load(b.add(obj, op.valid_offset), ty=Ty.W, op='loadub', atomic='relaxed')
-            if op.managed_dict and op.attr:
-                inline_ok, slow_dict, done = self._cont(), self._cont(cold=True), self._cont()
-                b.jnz(valid, inline_ok, slow_dict)
-                b.block(slow_dict, cold=True)
-                lacks = check.not_none(b.call(
-                    self.helper('ll_managed_dict_lacks'),
-                    [(Ty.L, obj), (Ty.L, b.copy(id(op.attr))), (Ty.L, b.tid)],
-                    ty=Ty.W,
-                ))
-                self._must(lacks, state)
-                b.jmp(done)
-                b.block(inline_ok)
-                keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
-                self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
-                b.jmp(done)
-                b.block(done)
-            else:
-                self._must(valid, state)
-                keys = b.load(b.copy(id(op.cls) + _OBJ.heaptype_cached_keys_offset), ty=Ty.L)
-                keys_version = b.load_u32(b.add(keys, _OBJ.dictkeys_version_offset), atomic='relaxed')
-                self._must(b.cmp('ceqw', keys_version, op.keys_version, ty=Ty.W), state)
-
-        elif isinstance(op, LoadField):
-            out = self._load_field(op)
-
-        elif isinstance(op, GuardIs):
-            obj = self._obj(op.args[0])
-            self._must_recording(
-                b.cmp('ceql', obj, id(op.obj), ty=Ty.W), op.args[0], obj, check.not_none(op.state))
-
-        elif isinstance(op, GuardGlobal):
-            if op in self._watched_ops:
-                return
-            # the cell's watched word is the name's value with its kind in the two low bits (docs/55), or nothing
-            cell = self._body_cell[op]
-            word = b.load(b.copy(cell + _WATCHED_WORD), ty=Ty.L, op='ldarl')
-            same = self._cont()
-            miss = self._leave(
-                check.not_none(op.state),
-                _Refill(id(op.globals), id(op.builtins), id(op.global_name), cell),
-            )
-            b.jnz(b.cmp('ceql', b.and_(word, -4), id(op.obj), ty=Ty.W), same, miss)
-            b.block(same)
-
-        elif isinstance(op, ReadGlobal):
-            out = self._read_global(op)
-
-        elif isinstance(op, GuardFunction):
-            state = check.not_none(op.state)
-            if op in self._watched_ops:
-                if op in self._skip_mon_ops:
-                    return
-
-                # Watched by PyFunction_AddWatcher (code/defaults/kwdefaults invariant); check vectorcall
-                # (PyFunction_SetVectorcall does not fire PyFunction_AddWatcher) and local monitoring on op.code
-                # (both deduplicated per distinct function across non-clobbering spans).
-                lay = entry_layout()
-                vectorcall = b.load(b.copy(id(op.func) + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
-                if op.own:
-                    vc_ok, vc_ours = self._cont(), self._cont(cold=True)
-                    b.jnz(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), vc_ok, vc_ours)
-                    b.block(vc_ours, cold=True)
-                    self._must(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), state)
-                    b.jmp(vc_ok)
-                    b.block(vc_ok)
-                else:
-                    self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
-
-                monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-                watched_lbl = self._cont(cold=True)
-                quiet = self._cont()
-                b.jnz_nonnull(monitoring, watched_lbl, quiet)
-                b.block(watched_lbl, cold=True)
-                tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-                any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
-                self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
-                b.jmp(quiet)
-                b.block(quiet)
-                return
-
-            func_at = id(op.func)
-            if not op.own:
-                # its version, as it was (ops.GuardFunction)
-                version = b.load_u32(b.copy(func_at + _OBJ.function_version_offset))
-                self._must(b.cmp('ceqw', version, op.version, ty=Ty.W), state)
-            else:
-                # a session with no hook, where a compiled function has no version: what the version stood for -
-                # its code, its defaults, and a vectorcall that is this runtime's or the one it was made with
-                lay = entry_layout()
-                self._must(b.cmp(
-                    'ceql', b.load(b.copy(func_at + _OBJ.function_code_offset), ty=Ty.L), id(op.code), ty=Ty.W),
-                    state)
-                self._must(b.cmp(
-                    'ceql', b.load(b.copy(func_at + _OBJ.function_defaults_offset), ty=Ty.L),
-                    id(op.defaults) if op.defaults is not None else 0, ty=Ty.W), state)
-                self._must(b.cmp(
-                    'ceql', b.load(b.copy(func_at + _OBJ.function_kwdefaults_offset), ty=Ty.L),
-                    id(op.kwdefaults) if op.kwdefaults is not None else 0, ty=Ty.W), state)
-                vectorcall = b.load(b.copy(func_at + lay.function_vectorcall_offset), ty=Ty.L, atomic='relaxed')
-                ours, made_with = self._cont(), self._cont()
-                b.jnz(b.cmp('ceql', vectorcall, lay.function_paal_vectorcall_addr, ty=Ty.W), ours, made_with)
-                b.block(made_with)
-                self._must(b.cmp('ceql', vectorcall, lay.function_default_vectorcall_addr, ty=Ty.W), state)
-                b.jmp(ours)
-                b.block(ours)
-
-            # ... and nothing is monitoring the function's code itself (sys.monitoring.set_local_events): a body
-            # spliced in has no frame for its events to come from, so the call is the interpreter's. (The code
-            # is the function's: just asked. Eleven bytes of tools by event, read as two words.)
-            monitoring = b.load(b.copy(id(op.code) + _OBJ.code_monitoring_offset), ty=Ty.L, op='ldarl')
-            watched = self._cont(cold=True)
-            quiet = self._cont()
-            b.jnz_nonnull(monitoring, watched, quiet)
-            b.block(watched, cold=True)
-            tools = b.add(monitoring, _OBJ.monitoring_local_tools_offset)
-            any_tool = b.or_(b.load(tools, ty=Ty.L), b.load(b.add(tools, 8), ty=Ty.L))
-            self._must(b.cmp('ceql', any_tool, 0, ty=Ty.W), state)
-            b.jmp(quiet)
-            b.block(quiet)
-
-        elif isinstance(op, Resumed):
-            if self._fl is not None:
-                out = b.sr_null()
-            else:
-                out = b.sr_steal(b.load(check.not_none(self._resumed_home), ty=Ty.L))
-                if op.observed:
-                    self.left(op.depth, op, out)
-
-        elif isinstance(op, GetIter):
-            it = check.not_none(b.call(self.helper('PyObject_GetIter'), [(Ty.L, self._obj(op.args[0]))], ty=Ty.L))
-            ok = self._cont()
-            b.jnz_nonnull(it, ok, self._out_of_memory())
-            b.block(ok)
-            out = b.sr_steal(it)
-
-        elif isinstance(op, IterItem):
-            out = b.load(check.not_none(self._iter_home), ty=Ty.L)
-
-        elif isinstance(op, GuardNoFrameObject):
-            if self._fl is None:
-                frame_obj = b.load(b.add(b.frame, _OBJ.frame_frame_obj_offset), ty=Ty.L)
-                none = self._cont()
-                b.jnz_nonnull(frame_obj, self._leave(check.not_none(op.state)), none)
-                b.block(none)
-
-        elif isinstance(op, (
-            VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord,
-        )):
-            return
-
-        elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
-            if isinstance(op, VirtualSeqIter) and op.sliced:
-                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
-
-                # Clamp start/stop using exact Python slice semantics into [0, sz], storing lo/hi in promotable allocas.
-                if op.none_mask & 1:
-                    b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
-                else:
-                    sl_start = self._val(op.args[1])
-                    b.store(sl_start, self._viter_idx[op], ty=Ty.L)
-                    neg_s, pos_s, s_done = self._cont(), self._cont(), self._cont()
-                    b.jnz(b.cmp('csltl', sl_start, 0, ty=Ty.W), neg_s, pos_s)
-                    b.block(neg_s)
-                    adj_s = b.add(sl_start, sz)
-                    b.store(adj_s, self._viter_idx[op], ty=Ty.L)
-                    s_zero = self._cont()
-                    b.jnz(b.cmp('csltl', adj_s, 0, ty=Ty.W), s_zero, s_done)
-                    b.block(s_zero)
-                    b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
-                    b.jmp(s_done)
-                    b.block(pos_s)
-                    s_cap = self._cont()
-                    b.jnz(b.cmp('csgtl', sl_start, sz, ty=Ty.W), s_cap, s_done)
-                    b.block(s_cap)
-                    b.store(sz, self._viter_idx[op], ty=Ty.L)
-                    b.jmp(s_done)
-                    b.block(s_done)
-
-                if op.none_mask & 2:
-                    b.store(sz, self._viter_end[op], ty=Ty.L)
-                else:
-                    sl_stop = self._val(op.args[2])
-                    b.store(sl_stop, self._viter_end[op], ty=Ty.L)
-                    neg_e, pos_e, e_done = self._cont(), self._cont(), self._cont()
-                    b.jnz(b.cmp('csltl', sl_stop, 0, ty=Ty.W), neg_e, pos_e)
-                    b.block(neg_e)
-                    adj_e = b.add(sl_stop, sz)
-                    b.store(adj_e, self._viter_end[op], ty=Ty.L)
-                    e_zero = self._cont()
-                    b.jnz(b.cmp('csltl', adj_e, 0, ty=Ty.W), e_zero, e_done)
-                    b.block(e_zero)
-                    b.store(MirConst(0), self._viter_end[op], ty=Ty.L)
-                    b.jmp(e_done)
-                    b.block(pos_e)
-                    e_cap = self._cont()
-                    b.jnz(b.cmp('csgtl', sl_stop, sz, ty=Ty.W), e_cap, e_done)
-                    b.block(e_cap)
-                    b.store(sz, self._viter_end[op], ty=Ty.L)
-                    b.jmp(e_done)
-                    b.block(e_done)
-
-            elif isinstance(op, VirtualSeqIter) and op.reverse:
-                sz = b.load(b.add(self._obj(op.args[0]), _OBJ.var_size_offset), ty=Ty.L, atomic='relaxed')
-                b.store(b.sub(sz, 1), self._viter_idx[op], ty=Ty.L)
-
-            else:
-                b.store(MirConst(0), self._viter_idx[op], ty=Ty.L)
-
-            out = self._val(op.args[0])
-
-        elif isinstance(op, VirtualTupleIter):
-            init_idx = len(op.args) - 1 if op.reverse else 0
-            b.store(MirConst(init_idx), self._viter_idx[op], ty=Ty.L)
-            out = self._pinned(None)
-
-        elif isinstance(op, VirtualRangeIter):
-            out = self._virtual_range_iter(op)
-
-        elif isinstance(op, EnumIdx):
-            out = b.load(check.not_none(self._enum_idx_home), ty=Ty.L)
-
-        elif isinstance(op, VirtualDictIter):
-            d_obj = self._obj(op.args[0])
-            used = b.load(b.add(d_obj, _OBJ.dict_used_offset), ty=Ty.L)
-            b.store(MirConst(0), self._vdict_pos[op], ty=Ty.L)
-            b.store(used, self._vdict_used[op], ty=Ty.L)
-            b.store(used, self._vdict_rem[op], ty=Ty.L)
-            return
-
-        elif isinstance(op, VirtualSetIter):
-            s_obj = self._obj(op.args[0])
-            used = b.load(b.add(s_obj, _OBJ.set_used_offset), ty=Ty.L)
-            b.store(MirConst(0), self._vset_pos[op], ty=Ty.L)
-            b.store(used, self._vset_used[op], ty=Ty.L)
-            b.store(used, self._vset_rem[op], ty=Ty.L)
-            return
-
-        elif isinstance(op, DictIterVal):
-            out = b.load(check.not_none(self._dict_val_home), ty=Ty.L)
-
-        elif isinstance(op, RangeIdx):
-            out = b.load(check.not_none(self._range_idx_home), ty=Ty.L)
-
-        elif isinstance(op, Generic):
-            out = self._generic(op)
-
+        self._forced_leave = forced
+        rule = self._lower_table.get(type(op))
+        if rule is not None:
+            res = rule(self, op)
+        elif self._lower_fallback is not None:
+            res = self._lower_fallback(self, op)
         else:
             raise TypeError(op)
 
+        if res is SKIP_OUT:
+            return
+
         if self.active_callee is not None:
-            self._resuming.end_call_out(op, out)
+            self._resuming.end_call_out(op, res)
         if op.rep is not None:
-            self._t[op] = check.not_none(out)
+            self._t[op] = check.not_none(res)
 
     def _load_field(self, op: LoadField) -> MirValue:
         # CPython's LOAD_ATTR_INSTANCE_VALUE / LOAD_ATTR_SLOT past the type's guard: the values inline still,

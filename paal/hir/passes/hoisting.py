@@ -57,28 +57,16 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
-from ..ir.ops import BuildDict
-from ..ir.ops import BuildEmptyDict
-from ..ir.ops import BuildEmptySet
-from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
 from ..ir.ops import ByteArrayExtend
 from ..ir.ops import ByteArrayItem
 from ..ir.ops import ByteArraySlice
-from ..ir.ops import BytesConcat
-from ..ir.ops import BytesEqual
-from ..ir.ops import BytesItem
-from ..ir.ops import BytesSlice
-from ..ir.ops import BytesSliceToInt
-from ..ir.ops import BytesToInt
 from ..ir.ops import Call
 from ..ir.ops import CallBuiltin
 from ..ir.ops import CallC
 from ..ir.ops import CallLruCache
-from ..ir.ops import CallMapCtor
 from ..ir.ops import CallRecord
 from ..ir.ops import CheckBreaker
-from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Compare
 from ..ir.ops import Const
@@ -86,15 +74,10 @@ from ..ir.ops import ConstBool
 from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
-from ..ir.ops import ContainsDictInt
-from ..ir.ops import ContainsListInt
-from ..ir.ops import ContainsSetInt
 from ..ir.ops import CopyFreeVars
 from ..ir.ops import DeleteField
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
-from ..ir.ops import DictIterVal
-from ..ir.ops import DictPop
 from ..ir.ops import Dup
 from ..ir.ops import FloatAbs
 from ..ir.ops import FloatBinary
@@ -108,7 +91,6 @@ from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
-from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
@@ -120,11 +102,9 @@ from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
-from ..ir.ops import IntArithObj
 from ..ir.ops import IntBinary
 from ..ir.ops import IntCompare
 from ..ir.ops import IntToFloat
-from ..ir.ops import IntToStr
 from ..ir.ops import IsInstance
 from ..ir.ops import IsInstanceKnown
 from ..ir.ops import IsNone
@@ -132,20 +112,14 @@ from ..ir.ops import IsSame
 from ..ir.ops import IsSubclass
 from ..ir.ops import IsTypeVersion
 from ..ir.ops import Item
-from ..ir.ops import IterItem
 from ..ir.ops import Length
 from ..ir.ops import ListAppend
 from ..ir.ops import ListExtend
-from ..ir.ops import ListRepeat
-from ..ir.ops import ListReversePrefix
-from ..ir.ops import ListToTuple
 from ..ir.ops import LoadField
-from ..ir.ops import LoadGetSet
 from ..ir.ops import LoadLocal
 from ..ir.ops import LoadMember
 from ..ir.ops import LoadStack
 from ..ir.ops import LoadTupleItem
-from ..ir.ops import MakeBoundMethod
 from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
@@ -153,56 +127,39 @@ from ..ir.ops import RangeIdx
 from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
 from ..ir.ops import Resumed
-from ..ir.ops import SetAdd
-from ..ir.ops import SetAndLen
-from ..ir.ops import SetBinop
-from ..ir.ops import SetDiscard
 from ..ir.ops import SetFuncAttr
-from ..ir.ops import SetIorSub
-from ..ir.ops import SetIsDisjoint
 from ..ir.ops import StoreArrayDouble
 from ..ir.ops import StoreArrayInt
 from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import StoreListInt
-from ..ir.ops import StoreListSlice
 from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
-from ..ir.ops import StrConcat
-from ..ir.ops import StrEqual
-from ..ir.ops import StrOrdItem
-from ..ir.ops import StrRepeat
-from ..ir.ops import StrSlice
-from ..ir.ops import StructCheckOffset
-from ..ir.ops import StructPack
 from ..ir.ops import StructPackInto
 from ..ir.ops import StructUnpackByteArray
-from ..ir.ops import StructUnpackBytes
 from ..ir.ops import SwapLocal
 from ..ir.ops import Truth
-from ..ir.ops import TupleConcat
 from ..ir.ops import TupleItem
-from ..ir.ops import TupleSlice
-from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
-from ..ir.ops import UnpackItem
 from ..ir.ops import VirtualDict
-from ..ir.ops import VirtualDictIter
-from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
-from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTuple
-from ..ir.ops import VirtualTupleIter
-from ..ir.ops import WeakrefGet
-from ..ir.ops import WeakrefNew
+from ..ir.optraits import ARRAY_MUT_OPS
+from ..ir.optraits import BORROW_ONLY_OPS
+from ..ir.optraits import DICT_MUT_OPS
+from ..ir.optraits import LIST_MUT_OPS
+from ..ir.optraits import NON_NULL_DEF_OPS
+from ..ir.optraits import PROVES_NON_NULL_ARG0_OPS
+from ..ir.optraits import SET_MUT_OPS
+from ..ir.optraits import VIRTUAL_LOOP_ITER_SET
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
 from ..ir.states import FrameState
@@ -218,213 +175,11 @@ from .guards import is_non_clobbering
 ##
 
 
-_NON_NULL_DEFS = (
-    AllocInstance,
-    BoxBool,
-    BoxFloat,
-    BoxInt,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    BuildList,
-    BuildTuple,
-    Call,
-    CallMapCtor,
-    CallRecord,
-    Chr,
-    Const,
-    DictGet,
-    DictItem,
-    DictIterVal,
-    DictPop,
-    GetIter,
-    IntArithObj,
-    IntToStr,
-    Item,
-    IterItem,
-    ListRepeat,
-    LoadField,
-    LoadGetSet,
-    LoadStack,
-    LoadTupleItem,
-    MakeBoundMethod,
-    ReadGlobal,
-    Resumed,
-    SetBinop,
-    SetIorSub,
-    StrConcat,
-    StrRepeat,
-    StrSlice,
-    StructPack,
-    ByteArraySlice,
-    ListToTuple,
-    TupleConcat,
-    TupleItem,
-    TupleSlice,
-    TupleSplice,
-    TypeOf,
-    UnpackItem,
-    VirtualDictIter,
-    VirtualSetIter,
-    VirtualEnumIter,
-    VirtualRangeIter,
-    VirtualDict,
-    VirtualList,
-    VirtualRecord,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    WeakrefGet,
-    WeakrefNew,
-)
-
-# Ops whose execution already dereferences args[0] (proving args[0] non-null on dominated paths).
-_PROVES_NON_NULL_ARG0 = (
-    GuardType,
-    GuardVersionSet,
-    GuardCFunction,
-    GuardFieldIs,
-    GuardListOrTuple,
-    GuardNonNull,
-    IntArithObj,
-    ListRepeat,
-    StrRepeat,
-    ByteArrayItem,
-    StoreByteArrayItem,
-    ByteArraySlice,
-    StructPackInto,
-    StructCheckOffset,
-    StructUnpackBytes,
-    StructUnpackByteArray,
-    ListToTuple,
-    TupleSlice,
-    TupleConcat,
-    TupleSplice,
-    LoadField,
-    LoadMember,
-    LoadTupleItem,
-    StoreMember,
-    SetAdd,
-    SetAndLen,
-    SetBinop,
-    SetDiscard,
-    SetIorSub,
-    SetIsDisjoint,
-    TupleItem,
-    TypeOf,
-    Item,
-    DictItem,
-    DictGet,
-    DictPop,
-    GetIter,
-    VirtualSeqIter,
-    VirtualEnumIter,
-    VirtualDictIter,
-    VirtualSetIter,
-)
-
-_VIRTUAL_ITERS = (
-    VirtualSeqIter,
-    VirtualRangeIter,
-    VirtualTupleIter,
-    VirtualEnumIter,
-    VirtualDictIter,
-    VirtualSetIter,
-)
-_LIST_MUT_OPS = (
-    ListAppend,
-    ListExtend,
-    StoreListInt,
-    StoreListSlice,
-    ListReversePrefix,
-    CallC,
-)
-_DICT_MUT_OPS = (
-    StoreDictItem,
-    DictPop,
-    SetFuncAttr,
-    CallC,
-)
-_SET_MUT_OPS = (
-    SetAdd,
-    SetDiscard,
-    SetIorSub,
-    CallC,
-)
-_ARRAY_MUT_OPS = (
-    ArrayAppendInt,
-    ArrayPopInt,
-    CallC,
-)
+_VIRTUAL_ITERS: tuple[type[Op], ...] = tuple(VIRTUAL_LOOP_ITER_SET)
+_ARRAY_MUT_OPS: tuple[type[Op], ...] = tuple(ARRAY_MUT_OPS)
 _CELL_REF = object_layout().cell_ref_offset
 _ARR = array_layout()
 _BA = bytearray_layout()
-
-# Ops that only borrow REF operands (never steal, store into heap/locals, or retain beyond the op).
-_BORROW_ONLY_OPS: tuple[type[Op], ...] = (
-    ArrayBuf,
-    ArrayLen,
-    ArrayDoubleItem,
-    ArrayIntItem,
-    StoreArrayDouble,
-    StoreArrayInt,
-    ArrayAppendInt,
-    ArrayPopInt,
-    BoolOf,
-    ByteArrayExtend,
-    ByteArrayItem,
-    ByteArraySlice,
-    StoreByteArrayItem,
-    StrRepeat,
-    ListToTuple,
-    TupleSlice,
-    TupleConcat,
-    TupleSplice,
-    BytesConcat,
-    BytesEqual,
-    BytesItem,
-    BytesSlice,
-    BytesSliceToInt,
-    BytesToInt,
-    StructPack,
-    StructPackInto,
-    StructCheckOffset,
-    StructUnpackBytes,
-    StructUnpackByteArray,
-    Contains,
-    ContainsDictInt,
-    ContainsListInt,
-    ContainsSetInt,
-    DictGet,
-    DictItem,
-    GuardClassVersion,
-    GuardCFunction,
-    GuardFieldIs,
-    GuardIs,
-    GuardListOrTuple,
-    GuardNoDict,
-    GuardNonNull,
-    GuardTupleLen,
-    GuardType,
-    GuardUnshadowed,
-    GuardVersionSet,
-    IsNone,
-    IsSame,
-    IsTypeVersion,
-    Item,
-    Length,
-    LoadField,
-    LoadMember,
-    LoadTupleItem,
-    StoreMember,
-    StrEqual,
-    StrOrdItem,
-    Truth,
-    TupleItem,
-    UnboxFloat,
-    UnboxInt,
-    UnboxIntIndex,
-    UnboxNumber,
-)
 
 _HOIST_INT_BINOPS = frozenset({
     'add',
@@ -708,7 +463,7 @@ def _entry_facts(
             if op.type is not None and op.type in IMMUTABLE_TYPES:
                 imm_types[op] = op.type
 
-            if isinstance(op, _NON_NULL_DEFS):
+            if type(op) in NON_NULL_DEF_OPS:
                 non_null.add(op)
 
             elif isinstance(op, LoadLocal) and op.index in bound_locals:
@@ -748,7 +503,7 @@ def _entry_facts(
             elif isinstance(op, BuildTuple):
                 tuple_lens[op] = len(op.args)
 
-            elif isinstance(op, _PROVES_NON_NULL_ARG0):
+            elif type(op) in PROVES_NON_NULL_ARG0_OPS:
                 non_null.add(op.args[0])
 
             elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and not getattr(op, 'maybe_null', False):
@@ -2951,7 +2706,7 @@ def _state_safe_for_hoisted_ref(state: FrameState, lf: Value) -> bool:
 
 
 def _is_borrow_only_for_hoisted_lf(op: Op, body: set[Block], order: list[Block]) -> bool:
-    if isinstance(op, _BORROW_ONLY_OPS):
+    if type(op) in BORROW_ONLY_OPS:
         return True
 
     if isinstance(op, VirtualRecord) and not op.owned_mask:
@@ -4902,10 +4657,10 @@ class HoistInvariants(Pass):
                 for b in body
                 for op in b.ops if isinstance(op, StoreMember)
             ]
-            has_dict_mut = any(isinstance(op, _DICT_MUT_OPS) for b in body for op in b.ops)
-            has_list_mut = any(isinstance(op, _LIST_MUT_OPS) for b in body for op in b.ops)
-            has_set_mut = any(isinstance(op, _SET_MUT_OPS) for b in body for op in b.ops)
-            has_array_mut = any(isinstance(op, _ARRAY_MUT_OPS) for b in body for op in b.ops)
+            has_dict_mut = any(type(op) in DICT_MUT_OPS for b in body for op in b.ops)
+            has_list_mut = any(type(op) in LIST_MUT_OPS for b in body for op in b.ops)
+            has_set_mut = any(type(op) in SET_MUT_OPS for b in body for op in b.ops)
+            has_array_mut = any(type(op) in ARRAY_MUT_OPS for b in body for op in b.ops)
             has_call_c = any(isinstance(op, (CallC, ByteArrayExtend)) for b in body for op in b.ops)
 
             exits_ok = all(
@@ -4986,16 +4741,16 @@ class HoistInvariants(Pass):
                 elif not is_non_clobbering(pop):
                     pre_field_lens.clear()
                 else:
-                    if isinstance(pop, _LIST_MUT_OPS):
+                    if type(pop) in LIST_MUT_OPS:
                         for pk in [k for k in pre_field_lens if k[2] is list]:
                             del pre_field_lens[pk]
-                    if isinstance(pop, _DICT_MUT_OPS):
+                    if type(pop) in DICT_MUT_OPS:
                         for pk in [k for k in pre_field_lens if k[2] is dict]:
                             del pre_field_lens[pk]
-                    if isinstance(pop, _SET_MUT_OPS):
+                    if type(pop) in SET_MUT_OPS:
                         for pk in [k for k in pre_field_lens if k[2] is set]:
                             del pre_field_lens[pk]
-                    if isinstance(pop, _ARRAY_MUT_OPS):
+                    if type(pop) in ARRAY_MUT_OPS:
                         for pk in [k for k in pre_field_lens if k[2] is array.array]:
                             del pre_field_lens[pk]
                     if isinstance(pop, (CallC, ByteArrayExtend)):
@@ -5865,7 +5620,7 @@ class HoistInvariants(Pass):
                             op.state = entry
                         pre.ops.append(op)
                         where[op] = pre
-                        if isinstance(op, _NON_NULL_DEFS):
+                        if type(op) in NON_NULL_DEF_OPS:
                             non_null.add(op)
                         if isinstance(op, GuardType):
                             guarded_types[op.args[0]] = (op.cls, op.version)

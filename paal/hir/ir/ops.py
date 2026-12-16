@@ -16,6 +16,8 @@ from ...utils import dataclasses as dc
 from .reps import Rep
 from .states import FrameState
 from .structs import StructPlan
+from .traits import OpTraits
+from .traits import next_op_id
 from .values import Value
 
 
@@ -94,6 +96,15 @@ class Op(Value):
     MEETS_W: ta.ClassVar[bool] = False
     # ... and how many words of the function's own it works in (the lowering keeps the most any instruction asks)
     SCRATCH: ta.ClassVar[int] = 0
+    # Dense class identifier assigned on subclass creation, and declarative trait flags.
+    OP_ID: ta.ClassVar[int] = -1
+    TRAITS: ta.ClassVar[OpTraits] = OpTraits.NONE
+
+    def __init_subclass__(cls, **kwargs: ta.Any) -> None:
+        super().__init_subclass__(**kwargs)
+
+        if 'OP_ID' not in cls.__dict__:
+            cls.OP_ID = next_op_id()
 
     def operands(self) -> ta.Sequence[Value]:
         if self.state is None:

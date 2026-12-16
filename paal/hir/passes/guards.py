@@ -22,68 +22,24 @@ from ..ir.graphs import Jump
 from ..ir.graphs import Leave
 from ..ir.graphs import Return
 from ..ir.graphs import dominators
-from ..ir.ops import AbcToken
 from ..ir.ops import AllocInstance
-from ..ir.ops import ArrayAppendInt
-from ..ir.ops import ArrayBuf
-from ..ir.ops import ArrayCacheLoad
-from ..ir.ops import ArrayCacheSuspend
-from ..ir.ops import ArrayDoubleItem
-from ..ir.ops import ArrayIntItem
-from ..ir.ops import ArrayLen
-from ..ir.ops import ArrayPopInt
-from ..ir.ops import ArrayUnlock
-from ..ir.ops import BisectInt
-from ..ir.ops import BoolBitop
-from ..ir.ops import BoolNot
-from ..ir.ops import BoolOf
-from ..ir.ops import BoolToInt
-from ..ir.ops import BoxBool
-from ..ir.ops import BoxFloat
-from ..ir.ops import BoxInt
 from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
-from ..ir.ops import BuildTuple
-from ..ir.ops import ByteArrayExtend
-from ..ir.ops import ByteArrayItem
-from ..ir.ops import ByteArraySlice
-from ..ir.ops import BytesConcat
-from ..ir.ops import BytesEqual
-from ..ir.ops import BytesItem
-from ..ir.ops import BytesSlice
-from ..ir.ops import BytesSliceToInt
-from ..ir.ops import BytesToInt
 from ..ir.ops import CallC
 from ..ir.ops import CallLruCache
 from ..ir.ops import CallRecord
-from ..ir.ops import Chr
 from ..ir.ops import Close
 from ..ir.ops import Const
 from ..ir.ops import ConstBool
-from ..ir.ops import ConstFloat
 from ..ir.ops import ConstInt
 from ..ir.ops import Contains
-from ..ir.ops import ContainsDictInt
-from ..ir.ops import ContainsListInt
-from ..ir.ops import ContainsSetInt
-from ..ir.ops import CopyFreeVars
 from ..ir.ops import DictGet
 from ..ir.ops import DictItem
-from ..ir.ops import DictIterVal
 from ..ir.ops import DictLookupTuple2
 from ..ir.ops import DictPop
 from ..ir.ops import Dup
-from ..ir.ops import EnumIdx
-from ..ir.ops import FloatAbs
-from ..ir.ops import FloatBinary
-from ..ir.ops import FloatCompare
-from ..ir.ops import FloatNeg
-from ..ir.ops import FloatSqrt
-from ..ir.ops import FloatToInt
-from ..ir.ops import FloatTrig
-from ..ir.ops import GetIter
 from ..ir.ops import GuardCell
 from ..ir.ops import GuardCFunction
 from ..ir.ops import GuardClassVersion
@@ -92,117 +48,32 @@ from ..ir.ops import GuardFieldIs
 from ..ir.ops import GuardFunction
 from ..ir.ops import GuardGlobal
 from ..ir.ops import GuardIs
-from ..ir.ops import GuardListOrTuple
 from ..ir.ops import GuardNoDict
-from ..ir.ops import GuardNoFrameObject
 from ..ir.ops import GuardNonNull
-from ..ir.ops import GuardTupleLen
 from ..ir.ops import GuardType
 from ..ir.ops import GuardUnshadowed
 from ..ir.ops import GuardVersionSet
-from ..ir.ops import IntAbs
-from ..ir.ops import IntArithObj
-from ..ir.ops import IntBinary
-from ..ir.ops import IntBitCount
-from ..ir.ops import IntBitLength
-from ..ir.ops import IntBitop
-from ..ir.ops import IntCompare
-from ..ir.ops import IntCompareObj
-from ..ir.ops import IntToFloat
-from ..ir.ops import IntToStr
-from ..ir.ops import IntUnary
-from ..ir.ops import IsInstanceKnown
-from ..ir.ops import IsNone
-from ..ir.ops import IsSame
-from ..ir.ops import IsSubclassKnown
-from ..ir.ops import IsTrue
 from ..ir.ops import IsTypeVersion
-from ..ir.ops import Item
-from ..ir.ops import IterItem
-from ..ir.ops import Length
-from ..ir.ops import ListAppend
-from ..ir.ops import ListExtend
-from ..ir.ops import ListRepeat
-from ..ir.ops import ListReversePrefix
-from ..ir.ops import ListSlice
-from ..ir.ops import ListSliceStep
-from ..ir.ops import ListToTuple
-from ..ir.ops import LoadClass
 from ..ir.ops import LoadField
-from ..ir.ops import LoadGetSet
-from ..ir.ops import LoadLocal
-from ..ir.ops import LoadMember
-from ..ir.ops import LoadStack
-from ..ir.ops import LoadTupleItem
-from ..ir.ops import LoadTypeName
-from ..ir.ops import MakeBoundMethod
-from ..ir.ops import MakeGen1
-from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Ord
-from ..ir.ops import PolyEq
-from ..ir.ops import RangeIdx
-from ..ir.ops import ReadGlobal
 from ..ir.ops import Release
-from ..ir.ops import ResolveMethod
 from ..ir.ops import SetAdd
-from ..ir.ops import SetAndLen
-from ..ir.ops import SetBinop
 from ..ir.ops import SetDiscard
-from ..ir.ops import SetFuncAttr
-from ..ir.ops import SetIorSub
-from ..ir.ops import SetIsDisjoint
-from ..ir.ops import StoreArrayDouble
-from ..ir.ops import StoreArrayInt
-from ..ir.ops import StoreByteArrayItem
 from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
-from ..ir.ops import StoreListInt
-from ..ir.ops import StoreListSlice
-from ..ir.ops import StoreLocal
 from ..ir.ops import StoreMember
-from ..ir.ops import StrConcat
-from ..ir.ops import StrEqual
-from ..ir.ops import StrOrdItem
-from ..ir.ops import StrRepeat
-from ..ir.ops import StrSlice
-from ..ir.ops import StructCheckOffset
-from ..ir.ops import StructPack
-from ..ir.ops import StructPackInto
-from ..ir.ops import StructUnpackByteArray
-from ..ir.ops import StructUnpackBytes
-from ..ir.ops import SwapLocal
-from ..ir.ops import Truth
-from ..ir.ops import Tuple2Eq
-from ..ir.ops import TupleCompare
-from ..ir.ops import TupleConcat
-from ..ir.ops import TupleEqual
-from ..ir.ops import TupleItem
-from ..ir.ops import TupleSlice
-from ..ir.ops import TupleSplice
 from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
-from ..ir.ops import UnpackItem
-from ..ir.ops import UnpackList
-from ..ir.ops import VirtualBoundMethod
-from ..ir.ops import VirtualDict
-from ..ir.ops import VirtualDictIter
-from ..ir.ops import VirtualEmptyDict
-from ..ir.ops import VirtualEnumIter
-from ..ir.ops import VirtualList
-from ..ir.ops import VirtualRangeIter
-from ..ir.ops import VirtualRecord
-from ..ir.ops import VirtualSeqIter
-from ..ir.ops import VirtualSetIter
-from ..ir.ops import VirtualTuple
-from ..ir.ops import VirtualTupleIter
-from ..ir.ops import WeakrefGet
-from ..ir.ops import WeakrefNew
+from ..ir.optraits import DEFINITELY_NON_NULL_OPS
+from ..ir.optraits import NON_CLOBBERING_IR_OPS
+from ..ir.optraits import NON_ESCAPING_USE_OPS
 from ..ir.reps import Rep
+from ..ir.traits import OpTraits
 from ..ir.values import Value
 from ..lifting.tracking import IMMUTABLE_TYPES
 from ..profiling.recording import Record
@@ -213,183 +84,8 @@ from .base import Pass
 
 
 # Strict allowlist of ops guaranteed never to run Python or mutate types, dicts, globals, cells, or functions.
-_NON_CLOBBERING: frozenset[type[Op]] = frozenset({
-    LoadLocal,
-    LoadStack,
-    Const,
-    ConstInt,
-    ConstFloat,
-    ConstBool,
-    Null,
-    Dup,
-    Close,
-    StoreLocal,
-    SwapLocal,
-    MaterializeLocal,
-    UnboxInt,
-    UnboxIntIndex,
-    UnboxFloat,
-    UnboxNumber,
-    IntToFloat,
-    BoxInt,
-    BoxFloat,
-    BoxBool,
-    IntAbs,
-    IntBinary,
-    IntBitop,
-    IntArithObj,
-    IntBitLength,
-    IntBitCount,
-    IntUnary,
-    FloatAbs,
-    FloatBinary,
-    FloatNeg,
-    FloatSqrt,
-    FloatToInt,
-    FloatTrig,
-    Ord,
-    Chr,
-    BoolBitop,
-    BoolToInt,
-    IntCompare,
-    IntCompareObj,
-    FloatCompare,
-    IsTrue,
-    IsNone,
-    IsSame,
-    IsTypeVersion,
-    BoolOf,
-    BoolNot,
-    IntToStr,
-    StrConcat,
-    StrEqual,
-    StrOrdItem,
-    StrRepeat,
-    StrSlice,
-    TupleConcat,
-    TupleSlice,
-    TupleSplice,
-    ListToTuple,
-    ByteArrayExtend,
-    ByteArrayItem,
-    ByteArraySlice,
-    StoreByteArrayItem,
-    LoadMember,
-    StoreMember,
-    BytesConcat,
-    BytesEqual,
-    BytesSlice,
-    BytesSliceToInt,
-    BytesToInt,
-    StructPack,
-    StructPackInto,
-    StructCheckOffset,
-    StructUnpackBytes,
-    StructUnpackByteArray,
-    TupleEqual,
-    Tuple2Eq,
-    TupleCompare,
-    PolyEq,
-    ListSlice,
-    ListSliceStep,
-    ListReversePrefix,
-    StoreListSlice,
-    TypeOf,
-    WeakrefGet,
-    WeakrefNew,
-    Truth,
-    Length,
-    Item,
-    BytesItem,
-    ArrayBuf,
-    ArrayCacheLoad,
-    ArrayCacheSuspend,
-    ArrayLen,
-    ArrayUnlock,
-    ArrayDoubleItem,
-    StoreArrayDouble,
-    ArrayIntItem,
-    StoreArrayInt,
-    ArrayAppendInt,
-    ArrayPopInt,
-    DictItem,
-    DictGet,
-    DictLookupTuple2,
-    BisectInt,
-    DictPop,
-    Contains,
-    ContainsDictInt,
-    ContainsListInt,
-    ContainsSetInt,
-    GetIter,
-    IterItem,
-    BuildTuple,
-    BuildList,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    AllocInstance,
-    VirtualTuple,
-    VirtualList,
-    VirtualDict,
-    VirtualEmptyDict,
-    VirtualBoundMethod,
-    VirtualRecord,
-    VirtualSeqIter,
-    VirtualTupleIter,
-    VirtualEnumIter,
-    VirtualDictIter,
-    VirtualSetIter,
-    VirtualRangeIter,
-    EnumIdx,
-    DictIterVal,
-    RangeIdx,
-    GuardListOrTuple,
-    AbcToken,
-    ResolveMethod,
-    ListAppend,
-    ListExtend,
-    ListRepeat,
-    SetAdd,
-    SetAndLen,
-    SetDiscard,
-    SetBinop,
-    SetIorSub,
-    SetIsDisjoint,
-    StoreListInt,
-    StoreDictItem,
-    GuardTupleLen,
-    TupleItem,
-    UnpackList,
-    UnpackItem,
-    CopyFreeVars,
-    IsInstanceKnown,
-    IsSubclassKnown,
-    LoadClass,
-    LoadTypeName,
-    LoadField,
-    LoadGetSet,
-    LoadTupleItem,
-    MakeBoundMethod,
-    MakeGen1,
-    SetFuncAttr,
-    ReadGlobal,
-    GuardType,
-    GuardUnshadowed,
-    GuardVersionSet,
-    GuardClassVersion,
-    GuardNoDict,
-    GuardIs,
-    GuardGlobal,
-    GuardFunction,
-    GuardCell,
-    GuardCFunction,
-    GuardFieldIs,
-    GuardEmptyDict,
-    GuardNoFrameObject,
-    GuardNonNull,
-    Record,
-})
+_NON_CLOBBERING: frozenset[type[Op]] = NON_CLOBBERING_IR_OPS | frozenset((Record,))
+_NON_CLOBBERING_MASK: int = int(OpTraits.NON_CLOBBERING)
 
 _NON_CLOBBERING_TERMS = (
     Jump,
@@ -466,69 +162,6 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
     return None
 
 
-_DEFINITELY_NON_NULL = (
-    Const,
-    BoxInt,
-    BoxFloat,
-    BoxBool,
-    Chr,
-    BuildList,
-    BuildTuple,
-    BuildDict,
-    BuildEmptyDict,
-    BuildEmptySet,
-    AllocInstance,
-    Item,
-    LoadField,
-    IntToStr,
-    StrConcat,
-    StrRepeat,
-    BytesConcat,
-    BytesSlice,
-    StructPack,
-    ByteArraySlice,
-    ListSlice,
-    ListRepeat,
-    ListToTuple,
-    StrSlice,
-    TupleSlice,
-    TupleConcat,
-    TupleSplice,
-    IntBitop,
-    IntArithObj,
-    IntUnary,
-    SetBinop,
-    SetIorSub,
-    DictItem,
-    DictGet,
-    GetIter,
-)
-
-_NON_ESCAPING_USES = (
-    GuardType,
-    GuardUnshadowed,
-    GuardVersionSet,
-    GuardNoDict,
-    GuardNonNull,
-    GuardIs,
-    GuardCFunction,
-    GuardFieldIs,
-    IsTypeVersion,
-    IsSame,
-    IsNone,
-    TypeOf,
-    LoadField,
-    LoadMember,
-    StoreMember,
-    StructPack,
-    StructPackInto,
-    StructCheckOffset,
-    StructUnpackBytes,
-    StructUnpackByteArray,
-    Close,
-)
-
-
 def is_non_clobbering(op: Op) -> bool:
     if isinstance(op, Release):
         return op.quiet and not op.observed
@@ -536,7 +169,8 @@ def is_non_clobbering(op: Op) -> bool:
     if isinstance(op, LoadField) and op.cold_attr:
         return False
 
-    if type(op) in _NON_CLOBBERING:
+    tp = type(op)
+    if tp in _NON_CLOBBERING:
         return True
 
     if isinstance(op, (CallC, CallRecord)) and op.pure:
@@ -545,7 +179,10 @@ def is_non_clobbering(op: Op) -> bool:
     if isinstance(op, CallLruCache):
         return True
 
-    return isinstance(op, StoreField) and (op.keeps or op.fresh)
+    if isinstance(op, StoreField) and (op.keeps or op.fresh):
+        return True
+
+    return (int(tp.TRAITS) & _NON_CLOBBERING_MASK) != 0
 
 
 _is_non_clobbering = is_non_clobbering
@@ -650,7 +287,7 @@ class EliminateGuards(Pass):
             for op in b.ops:
                 if isinstance(op, GuardNonNull):
                     arg = _strip_dup(op.args[0])
-                    if arg in seen_nonnull or isinstance(arg, _DEFINITELY_NON_NULL):
+                    if arg in seen_nonnull or type(arg) in DEFINITELY_NON_NULL_OPS:
                         changed = True
                         continue
 
@@ -1023,7 +660,7 @@ class EliminateGuards(Pass):
 
                     elif cur:
                         for a in op.args:
-                            if isinstance(a, AllocInstance) and a in cur and not isinstance(op, _NON_ESCAPING_USES):
+                            if isinstance(a, AllocInstance) and a in cur and type(op) not in NON_ESCAPING_USE_OPS:
                                 cur.pop(a, None)
 
             out_fresh[b] = cur if isinstance(b.term, _NON_CLOBBERING_TERMS) else {}
