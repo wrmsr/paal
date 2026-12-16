@@ -590,11 +590,23 @@ class SitePlans(ta.NamedTuple):
 
     def adopt_clean(self) -> SitePlans:
         cp = self.calls
-        if not (cp.known or cp.c or cp.builtin or cp.dunder or cp.records or self.watch_dicts or self.keepalive):
+        if not (
+            cp.known or
+            cp.c or
+            cp.builtin or
+            cp.dunder or
+            cp.records or
+            self.watch_dicts or
+            self.keepalive
+        ):
             return NO_SITE_PLANS
         wd = self.watch_dicts
         clean_wd = (
-            ((wd[0] + 1) - 1 if wd[0] > 256 else wd[0], (wd[1] + 1) - 1 if wd[1] > 256 else wd[1])
+            (
+                (wd[0] + 1) - 1 if wd[0] > 256 else
+                wd[0], (wd[1] + 1) - 1 if wd[1] > 256 else
+                wd[1],
+            )
             if wd is not None else None
         )
         return SitePlans(

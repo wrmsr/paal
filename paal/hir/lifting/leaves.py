@@ -218,8 +218,9 @@ class LeafRules:
             gives_up=() if in_body else tuple(
                 (at, base + shape.inputs[name])
                 for at, name in enumerate(names)
-                if shape.inputs[name] >= shape.kept and
-                taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
+                if shape.inputs[name] >= shape.kept
+                and taken[shape.inputs[name]].owned
+                and taken[shape.inputs[name]].value.rep is Rep.REF
             ),
             state=lf.frame_state(instr, next_instr=then),
             observed=lf.observed,
@@ -238,8 +239,9 @@ class LeafRules:
             lf.release(instr, [
                 taken[shape.inputs[name]].value
                 for name in names
-                if shape.inputs[name] >= shape.kept and
-                taken[shape.inputs[name]].owned and taken[shape.inputs[name]].value.rep is Rep.REF
+                if shape.inputs[name] >= shape.kept
+                and taken[shape.inputs[name]].owned
+                and taken[shape.inputs[name]].value.rep is Rep.REF
             ])
 
         if not quiet:

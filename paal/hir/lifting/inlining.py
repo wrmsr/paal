@@ -2650,8 +2650,15 @@ class Inliner:
                 st.stack.append(dc.replace(head))
                 continue
 
-            if isinstance(head.value, Const) and all(
-                    isinstance(e.value, Const) and e.value.obj is head.value.obj and e.local is None for e in entries):
+            if (
+                    isinstance(head.value, Const) and
+                    all(
+                        isinstance(e.value, Const) and
+                        e.value.obj is head.value.obj and
+                        e.local is None
+                        for e in entries
+                    )
+            ):
                 st.stack.append(Entry(self._lf.emit_at(self._lf.arena.alloc(
                     Const, obj=head.value.obj, type=head.value.type,
                 ), block=block)))
@@ -2838,8 +2845,10 @@ class Inliner:
             if not filled[i]:
                 pname = param_names[i]
                 if (
-                        type(func_kwdefaults) is not dict or pname not in func_kwdefaults or
-                        not _rt.global_watch_available() or not _is_immortal(pname)
+                        type(func_kwdefaults) is not dict or
+                        pname not in func_kwdefaults or
+                        not _rt.global_watch_available() or
+                        not _is_immortal(pname)
                 ):
                     return False
 
@@ -2885,7 +2894,8 @@ class Inliner:
             return False
 
         if (
-                self._lf.inline is None and not self._lf.cur.loop and
+                self._lf.inline is None and
+                not self._lf.cur.loop and
                 any(b.instrs[-1].opinfo.control == 'for_iter' for b in order) and
                 any(i.opinfo.name == 'BINARY_SLICE' for b in order for i in b.instrs)
         ):
@@ -2895,8 +2905,14 @@ class Inliner:
 
         # everything below is undone if the body turns out not to be one to splice
         outer = (
-            self._lf.state, self._lf.code, self._lf.profile, self._lf.inline,
-            self._lf.at, self._lf.ordered, self._lf.decoded, self._lf.calls,
+            self._lf.state,
+            self._lf.code,
+            self._lf.profile,
+            self._lf.inline,
+            self._lf.at,
+            self._lf.ordered,
+            self._lf.decoded,
+            self._lf.calls,
         )
         outer_big_ints = self._lf.big_ints
         outer_callee_despec = self._lf.callee_despecialized
@@ -4453,7 +4469,8 @@ class Inliner:
                     if given_up is not None and way_i == 1:
                         self._lf.release_at(last, [given_up], then=by_label[chosen].instrs[0])
                     source.term = self._lf.arena.alloc(
-                        Jump, target=body_edge(source, chosen, self._lf.state, ctx, two_way=False),
+                        Jump,
+                        target=body_edge(source, chosen, self._lf.state, ctx, two_way=False),
                     )
                 else:
                     br_counts = self._lf.profile.read(Branches, last.offset)
@@ -4487,7 +4504,8 @@ class Inliner:
                                 self._lf.release_at(last, [given_up], then=by_label[label].instrs[0])
                                 self._lf.cur.term = self._lf.arena.alloc(
                                     Jump,
-                                    target=body_edge(self._lf.cur, label, self._lf.state, edge_ctx, two_way=False))
+                                    target=body_edge(self._lf.cur, label, self._lf.state, edge_ctx, two_way=False),
+                                )
                             finally:
                                 self._lf.cur, self._lf.state, self._lf.inline = saved
 

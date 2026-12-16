@@ -111,6 +111,7 @@ class CalleeFrame:
                 repl.get(self.ctor_inst, self.ctor_inst) if self.ctor_inst is not None else None,
                 self.discard_result,
             )
+
         return CalleeFrame(
             self.func,
             self.instr,
@@ -148,6 +149,7 @@ class CalleeFrame:
                 self.ctor_inst,
                 self.discard_result,
             )
+
         return CalleeFrame(
             self.func,
             self.instr,
@@ -213,6 +215,7 @@ class FrameState:
     def replaced(self, repl: ta.Mapping[Value, Value], arena: Arena | None = None) -> FrameState:
         if not any(v in repl for v in self.values()):
             return self
+
         if arena is not None:
             return arena.alloc(
                 FrameState,
@@ -223,6 +226,7 @@ class FrameState:
                 tuple(repl.get(v, v) for v in self.drops),
                 self.callee.replaced(repl, arena) if self.callee is not None else None,
             )
+
         return FrameState(
             self.instr,
             tuple(StackEntry(repl.get(e.value, e.value), e.owned, e.local, e.dup) for e in self.stack),
@@ -242,6 +246,7 @@ class FrameState:
 
         if not any(v is dup_val for v in self.values()):
             return self
+
         if arena is not None:
             return arena.alloc(
                 FrameState,
@@ -255,6 +260,7 @@ class FrameState:
                 tuple(v for v in self.drops if v is not dup_val),
                 self.callee.replace_borrowed_dup(dup_val, src_val, arena) if self.callee is not None else None,
             )
+
         return FrameState(
             self.instr,
             tuple(

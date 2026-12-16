@@ -1127,11 +1127,16 @@ class Lifter(Lifting):
                 if bname == 'STORE_SUBSCR' and j >= 1:
                     # `val, arr, idx -> STORE_SUBSCR`: check if `arr` was loaded from `slot`.
                     hit_slot = False
-                    if j >= 2 and instrs[j - 2].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and \
-                            instrs[j - 2].oparg == slot:
+                    if (
+                        j >= 2 and
+                        instrs[j - 2].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and
+                        instrs[j - 2].oparg == slot
+                    ):
                         hit_slot = True
-                    elif instrs[j - 1].opinfo.name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and \
-                            (instrs[j - 1].oparg >> 4) == slot:
+                    elif (
+                        instrs[j - 1].opinfo.name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW') and
+                        (instrs[j - 1].oparg >> 4) == slot
+                    ):
                         hit_slot = True
 
                     if hit_slot:
@@ -1314,7 +1319,8 @@ class Lifter(Lifting):
                     continue
 
                 if not (
-                        isinstance(lv, Value) and (
+                        isinstance(lv, Value) and
+                        (
                             lv.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) or
                             self.known_type(lv) in (int, float, str, bytes, bool, type(None))
                         )
@@ -1503,11 +1509,13 @@ class Lifter(Lifting):
             dec = decode(code, refuse_instrumented=True)
         except UnsupportedError:
             return None
+
         cprof = self._profiles(code) if self._profiles is not None else None
         c_big: ta.Container[int] = getattr(cprof, 'big_ints', ()) if cprof is not None else ()
         c_despec: ta.Container[int] = getattr(cprof, 'despecialized', ()) if cprof is not None else ()
         instrs = sorted(dec.instrs, key=lambda i: i.offset)
         out: Rep | None = None
+
         for idx, ins in enumerate(instrs):
             if ins.opinfo.name != 'RETURN_VALUE':
                 continue
@@ -1516,14 +1524,17 @@ class Lifter(Lifting):
             p = instrs[idx - 1]
             pn = p.opinfo.name
             rep: Rep | None = None
+
             if pn == 'LOAD_SMALL_INT':
                 rep = Rep.INT
+
             elif pn == 'LOAD_CONST':
                 c = code.co_consts[p.oparg]
                 if type(c) is int and -_COMPACT_LIMIT < c < _COMPACT_LIMIT:
                     rep = Rep.INT
                 elif type(c) is float:
                     rep = Rep.FLOAT
+
             elif pn == 'LOAD_ATTR' and not (p.oparg & 1) and cprof is not None and p.offset not in c_despec:
                 recv = cprof.read(Receivers, p.offset)
                 if recv is not None and recv.one is not None:
@@ -1534,10 +1545,12 @@ class Lifter(Lifting):
                             rep = Rep.INT
                         elif mkind in ('f32', 'f64'):
                             rep = Rep.FLOAT
+
             elif pn == 'CALL' and cprof is not None and p.offset not in c_despec:
                 cal = cprof.read(Callees, p.offset)
                 if cal is not None and cal.kind == 'builtin' and cal.addr == _LEN_ML:
                     rep = Rep.INT
+
             elif pn == 'BINARY_OP':
                 if p.oparg == SUBSCR:
                     if (
@@ -1553,9 +1566,11 @@ class Lifter(Lifting):
                                 rep = Rep.INT
                             elif elem is float:
                                 rep = Rep.FLOAT
+
                 elif _INT_ONLY_OPS.get(p.oparg) in ('and', 'or', 'xor', 'lshift', 'rshift', 'floordiv', 'mod'):
                     if cprof is None or (p.offset not in c_big and not cprof.operand_big_int(p.offset)):
                         rep = Rep.INT
+
                 elif (aop := _ARITH.get(p.oparg)) is not None:
                     if aop in ('add', 'sub') and idx >= 2:
                         pp = instrs[idx - 2]
@@ -1563,6 +1578,7 @@ class Lifter(Lifting):
                             rep = Rep.INT
                         elif pp.opinfo.name == 'LOAD_CONST' and type(code.co_consts[pp.oparg]) is int:
                             rep = Rep.INT
+
                     if (
                             rep is None and cprof is not None and
                             p.offset not in c_big and
@@ -1575,12 +1591,14 @@ class Lifter(Lifting):
                                 rep = Rep.FLOAT
                             elif aop in _INT_ARITH:
                                 rep = Rep.INT
+
             if rep is None:
                 return None
             if out is None:
                 out = rep
             elif out is not rep:
                 return None
+
         return out
 
     def _number_fed(self, store: DecodedInstr) -> Rep | None:
@@ -2458,9 +2476,12 @@ class Lifter(Lifting):
                 else:
                     ctx.deferred.append(old_val)
 
-            if isinstance(entry.value, Null) or (
+            if (
+                isinstance(entry.value, Null) or
+                (
                     isinstance(entry.value, Phi) and
                     all(isinstance(x, Null) or x is entry.value for x in entry.value.incoming)
+                )
             ):
                 st.locals[index] = UNBOUND
 
@@ -2480,8 +2501,12 @@ class Lifter(Lifting):
         old_safe = st.droppable(old)
         st.live.pop(index, None)  # (stored to: whatever it becomes, it is that)
         st.needs_frame_guard_mask &= ~(1 << index)
-        if entry.value.rep in NUMBERS and entry.local is None and old_safe and (
-                is_pending(old) or sum(1 for v in st.locals if is_pending(v)) < _MAX_NUMBER_LOCALS):
+        if (
+                entry.value.rep in NUMBERS and
+                entry.local is None and
+                old_safe and
+                (is_pending(old) or sum(1 for v in st.locals if is_pending(v)) < _MAX_NUMBER_LOCALS)
+        ):
             # stays a machine number: nothing is boxed and nothing stored - the slot keeps what it shows, whose
             # release runs nothing whenever it comes
             st.locals[index] = entry.value
@@ -2581,7 +2606,8 @@ class Lifter(Lifting):
             return False
 
         if any(
-                e.value.rep is not Rep.REF or e.local is not None or
+                e.value.rep is not Rep.REF or
+                e.local is not None or
                 isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                 for e, t in ((left, lt), (right, rt))
                 if t is None
@@ -2589,7 +2615,9 @@ class Lifter(Lifting):
             return False
 
         same_val = (
-            lt is None and rt is None and (
+            lt is None and
+            rt is None and
+            (
                 left.value is right.value or
                 (isinstance(right.value, Dup) and right.value.args[0] is left.value) or
                 (isinstance(left.value, Dup) and left.value.args[0] is right.value)
@@ -2906,7 +2934,13 @@ class Lifter(Lifting):
                 state=state,
             ))
 
-        elif op == 'add' and lt is str and rt is str and not self._observed and self._strs(left, right, state):
+        elif (
+                op == 'add' and
+                lt is str and
+                rt is str and
+                not self._observed and
+                self._strs(left, right, state)
+        ):
             res = self._emit(self._arena.alloc(StrConcat, args=[left.value, right.value]))
             del st.stack[-2:]
             self._release_number(left)
@@ -2914,8 +2948,13 @@ class Lifter(Lifting):
             st.stack.append(Entry(res, owned=True))
             return
 
-        elif op == 'add' and lt is bytes and rt is bytes and not self._observed and \
-                self._exact_pair(left, right, bytes, state):
+        elif (
+                op == 'add' and
+                lt is bytes and
+                rt is bytes and
+                not self._observed and
+                self._exact_pair(left, right, bytes, state)
+        ):
             res = self._emit(self._arena.alloc(BytesConcat, args=[left.value, right.value]))
             del st.stack[-2:]
             self._release_number(left)
@@ -2923,8 +2962,13 @@ class Lifter(Lifting):
             st.stack.append(Entry(res, owned=True))
             return
 
-        elif op == 'add' and lt is tuple and rt is tuple and not self._observed and \
-                self._exact_pair(left, right, tuple, state):
+        elif (
+                op == 'add' and
+                lt is tuple and
+                rt is tuple and
+                not self._observed and
+                self._exact_pair(left, right, tuple, state)
+        ):
             res_tc = self._emit(self._arena.alloc(TupleConcat, args=[left.value, right.value], state=state))
             del st.stack[-2:]
             st.stack.append(Entry(res_tc, owned=True))
@@ -2934,9 +2978,14 @@ class Lifter(Lifting):
             return
 
         elif (
-                instr.oparg == 13 and lt is bytearray and rt is bytes and not self._observed and
-                left.value.rep is Rep.REF and left.local is None and
-                right.value.rep is Rep.REF and right.local is None and
+                instr.oparg == 13 and
+                lt is bytearray and
+                rt is bytes and
+                not self._observed and
+                left.value.rep is Rep.REF and
+                left.local is None and
+                right.value.rep is Rep.REF and
+                right.local is None and
                 not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                 not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
@@ -2967,10 +3016,13 @@ class Lifter(Lifting):
         elif (
                 (nums := self._profile.operand_numbers(instr.offset)) is not None and
                 len(nums) == 2 and
-                (lt in (int, float) or nums[0]) and (rt in (int, float) or nums[1]) and
+                (lt in (int, float) or nums[0]) and
+                (rt in (int, float) or nums[1]) and
                 all(
-                    e.value.rep in (Rep.INT, Rep.FLOAT) or (
-                        e.value.rep is Rep.REF and e.local is None and
+                    e.value.rep in (Rep.INT, Rep.FLOAT) or
+                    (
+                        e.value.rep is Rep.REF and
+                        e.local is None and
                         not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                     )
                     for e in (left, right)
@@ -2997,9 +3049,14 @@ class Lifter(Lifting):
 
         else:
             if (
-                    not self._observed and instr.oparg in _DUNDER_BINOPS and self.can_call_out(instr) and
-                    lt is not None and rt is not None and (rt is lt or not issubclass(rt, lt)) and
-                    left.value.rep is Rep.REF and left.local is None and
+                    not self._observed and
+                    instr.oparg in _DUNDER_BINOPS and
+                    self.can_call_out(instr) and
+                    lt is not None and
+                    rt is not None and
+                    (rt is lt or not issubclass(rt, lt)) and
+                    left.value.rep is Rep.REF and
+                    left.local is None and
                     not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
             ):
                 dunder = plan_dunder_method(lt, _DUNDER_BINOPS[instr.oparg])
@@ -3038,7 +3095,8 @@ class Lifter(Lifting):
         st = self._state
         container, start, stop = st.stack[-3], st.stack[-2], st.stack[-1]
         if (
-                container.value.rep is not Rep.REF or container.local is not None or
+                container.value.rep is not Rep.REF or
+                container.local is not None or
                 isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
@@ -3109,9 +3167,11 @@ class Lifter(Lifting):
         st = self._state
         value, container, start, stop = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
         if (
-                container.value.rep is not Rep.REF or container.local is not None or
+                container.value.rep is not Rep.REF or
+                container.local is not None or
                 isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
-                value.value.rep is not Rep.REF or value.local is not None or
+                value.value.rep is not Rep.REF or
+                value.local is not None or
                 isinstance(value.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
@@ -3128,7 +3188,12 @@ class Lifter(Lifting):
         if cls is not None and cls is not list:
             return False
 
-        if cls is None and profiled is not None and profiled[1] is not None and profiled[1] is not list:
+        if (
+                cls is None and
+                profiled is not None and
+                profiled[1] is not None and
+                profiled[1] is not list
+        ):
             return False
         ver = _rt.type_version(list)
         if not ver:
@@ -3204,9 +3269,8 @@ class Lifter(Lifting):
 
         if isinstance(v, Phi):
             return any(
-                isinstance(x, (IntBitop, IntUnary, IntArithObj)) or (
-                    isinstance(x, Const) and type(x.obj) is int and not (-_COMPACT_LIMIT < x.obj < _COMPACT_LIMIT)
-                )
+                isinstance(x, (IntBitop, IntUnary, IntArithObj)) or
+                (isinstance(x, Const) and type(x.obj) is int and not (-_COMPACT_LIMIT < x.obj < _COMPACT_LIMIT))
                 for x in v.incoming
             )
 
@@ -3214,8 +3278,12 @@ class Lifter(Lifting):
 
     @staticmethod
     def _is_poly_eq_safe_cls(tp: type) -> bool:
-        return tp in _POLY_EQ_BUILTINS or (
-            getattr(tp, '__eq__', None) is object.__eq__ and getattr(tp, '__ne__', None) is object.__ne__
+        return (
+            tp in _POLY_EQ_BUILTINS or
+            (
+                getattr(tp, '__eq__', None) is object.__eq__ and
+                getattr(tp, '__ne__', None) is object.__ne__
+            )
         )
 
     @classmethod
@@ -3243,8 +3311,11 @@ class Lifter(Lifting):
     def _is_compact_entry(entry: Entry, st: State) -> bool:
         return (
             entry.value.rep is Rep.INT or entry.value in st.ints or
-            (isinstance(entry.value, Const) and type(entry.value.obj) is int and
-             -_COMPACT_LIMIT < entry.value.obj < _COMPACT_LIMIT)
+            (
+                isinstance(entry.value, Const) and
+                type(entry.value.obj) is int and
+                -_COMPACT_LIMIT < entry.value.obj < _COMPACT_LIMIT
+            )
         )
 
     def _compare_op(self, instr: DecodedInstr) -> None:
@@ -3298,18 +3369,25 @@ class Lifter(Lifting):
                 # `st.ints` across `if/elif` chains, and enables `Release -> Close` demotion. Sites that actually see
                 # big ints (>= 2**30) or >64-bit literals promote directly via `big_ints` -> `IntCompareObj`.
                 has_huge_const = any(
-                    isinstance(e.value, Const) and type(e.value.obj) is int and
+                    isinstance(e.value, Const) and
+                    type(e.value.obj) is int and
                     not (-(1 << 63) <= e.value.obj < (1 << 63))
                     for e in (left, right)
                 )
                 if has_huge_const and all(
-                    e.value.rep is Rep.REF and e.local is None and
+                    e.value.rep is Rep.REF and
+                    e.local is None and
                     not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                     for e in (left, right)
                 ):
                     result = self._emit(self._arena.alloc(
                         IntCompareObj,
-                        cond=cond, cls_l=int, cls_r=int, args=[left.value, right.value], state=state))
+                        cond=cond,
+                        cls_l=int,
+                        cls_r=int,
+                        args=[left.value, right.value],
+                        state=state,
+                    ))
                     del st.stack[-2:]
                     self._release_number(left)
                     self._release_number(right)
@@ -3317,20 +3395,24 @@ class Lifter(Lifting):
                     return
 
                 l_i64_const = (
-                    isinstance(left.value, Const) and type(left.value.obj) is int and
+                    isinstance(left.value, Const) and
+                    type(left.value.obj) is int and
                     -(1 << 63) <= left.value.obj < (1 << 63)
                 )
                 r_i64_const = (
-                    isinstance(right.value, Const) and type(right.value.obj) is int and
+                    isinstance(right.value, Const) and
+                    type(right.value.obj) is int and
                     -(1 << 63) <= right.value.obj < (1 << 63)
                 )
                 lv = (
                     self._emit(self._arena.alloc(ConstInt, value=ta.cast(Const, left.value).obj))
-                    if l_i64_const else self._int_of(left, state)
+                    if l_i64_const else
+                    self._int_of(left, state)
                 )
                 rv = (
                     self._emit(self._arena.alloc(ConstInt, value=ta.cast(Const, right.value).obj))
-                    if r_i64_const else self._int_of(right, state)
+                    if r_i64_const else
+                    self._int_of(right, state)
                 )
                 result = self._emit(self._arena.alloc(IntCompare, cond=cond, args=[lv, rv]))
 
@@ -3343,7 +3425,8 @@ class Lifter(Lifting):
                 ) and
                 all(
                     e.value.rep in (Rep.INT, Rep.BOOL) or (
-                        e.value.rep is Rep.REF and e.local is None and
+                        e.value.rep is Rep.REF and
+                        e.local is None and
                         not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                     )
                     for e in (left, right)
@@ -3364,7 +3447,10 @@ class Lifter(Lifting):
             for c_hint, ver in vers:
                 self._emit(self._arena.alloc(
                     GuardClassVersion,
-                    args=[self._emit(self._arena.alloc(Const, obj=c_hint, type=type))], version=ver, state=state))
+                    args=[self._emit(self._arena.alloc(Const, obj=c_hint, type=type))],
+                    version=ver,
+                    state=state,
+                ))
                 self.pin(c_hint)
 
             has_unboxed = any(
@@ -3388,7 +3474,8 @@ class Lifter(Lifting):
                     if e.value.rep is Rep.BOOL:
                         return self._emit(self._arena.alloc(BoolToInt, args=[e.value]))
                     if (
-                            isinstance(e.value, Const) and self._is_plain_int_cmp(type(e.value.obj)) and
+                            isinstance(e.value, Const) and
+                            self._is_plain_int_cmp(type(e.value.obj)) and
                             -(1 << 63) <= int(e.value.obj) < (1 << 63)
                     ):
                         return self._emit(self._arena.alloc(ConstInt, value=int(e.value.obj)))
@@ -3402,8 +3489,11 @@ class Lifter(Lifting):
                 result = self._emit(self._arena.alloc(IntCompare, cond=cond, args=[lv, rv]))
                 del st.stack[-2:]
                 owned_sub = [
-                    e.value for e, tp in ((left, lt), (right, rt))
-                    if e.owned and e.value.rep is Rep.REF and tp not in (int, bool)
+                    e.value
+                    for e, tp in ((left, lt), (right, rt))
+                    if e.owned
+                    and e.value.rep is Rep.REF
+                    and tp not in (int, bool)
                 ]
                 if owned_sub:
                     st.stack.append(Entry(result))
@@ -3449,8 +3539,10 @@ class Lifter(Lifting):
                 len(nums) == 2 and
                 (lt in (int, float) or nums[0]) and (rt in (int, float) or nums[1]) and
                 all(
-                    e.value.rep in (Rep.INT, Rep.FLOAT) or (
-                        e.value.rep is Rep.REF and e.local is None and
+                    e.value.rep in (Rep.INT, Rep.FLOAT) or
+                    (
+                        e.value.rep is Rep.REF and
+                        e.local is None and
                         not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                     )
                     for e in (left, right)
@@ -3465,15 +3557,30 @@ class Lifter(Lifting):
                 ],
             ))
 
-        elif cond in ('eq', 'ne') and lt is str and rt is str and self._strs(left, right, state):
+        elif (
+                cond in ('eq', 'ne') and
+                lt is str and
+                rt is str and
+                self._strs(left, right, state)
+        ):
             # two strs, equal or not (docs/86): a flag, the operands where they are - and giving a str up runs
             # nothing
             result = self._emit(self._arena.alloc(StrEqual, negate=cond == 'ne', args=[left.value, right.value]))
 
-        elif cond in ('eq', 'ne') and lt is bytes and rt is bytes and self._exact_pair(left, right, bytes, state):
+        elif (
+                cond in ('eq', 'ne') and
+                lt is bytes and
+                rt is bytes and
+                self._exact_pair(left, right, bytes, state)
+        ):
             result = self._emit(self._arena.alloc(BytesEqual, negate=cond == 'ne', args=[left.value, right.value]))
 
-        elif cond in ('eq', 'ne') and lt is tuple and rt is tuple and self._exact_pair(left, right, tuple, state):
+        elif (
+                cond in ('eq', 'ne') and
+                lt is tuple and
+                rt is tuple and
+                self._exact_pair(left, right, tuple, state)
+        ):
             res_t = self._emit(self._arena.alloc(
                 TupleEqual, negate=cond == 'ne', args=[left.value, right.value], state=state,
             ))
@@ -3483,7 +3590,9 @@ class Lifter(Lifting):
             return
 
         elif (
-                cond in ('lt', 'le', 'gt', 'ge') and lt is tuple and rt is tuple and
+                cond in ('lt', 'le', 'gt', 'ge') and
+                lt is tuple and
+                rt is tuple and
                 self._exact_pair(left, right, tuple, state)
         ):
             res_tc = self._emit(self._arena.alloc(TupleCompare, op=cond, args=[left.value, right.value], state=state))
@@ -3493,9 +3602,13 @@ class Lifter(Lifting):
             return
 
         elif (
-                cond in ('eq', 'ne') and lt is type(None) and rt is type(None) and
-                left.value.rep is Rep.REF and left.local is None and
-                right.value.rep is Rep.REF and right.local is None and
+                cond in ('eq', 'ne') and
+                lt is type(None) and
+                rt is type(None) and
+                left.value.rep is Rep.REF and
+                left.local is None and
+                right.value.rep is Rep.REF and
+                right.local is None and
                 not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                 not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
@@ -3510,15 +3623,24 @@ class Lifter(Lifting):
             return
 
         elif (
-                cond in ('eq', 'ne') and lt is not None and lt is rt and lt not in (int, float, str) and
-                (lt is sentinel or (
-                    getattr(lt, '__eq__', None) is object.__eq__ and getattr(lt, '__ne__', None) is object.__ne__
-                )) and
-                left.value.rep is Rep.REF and left.local is None and
-                right.value.rep is Rep.REF and right.local is None and
-                not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                (ver := _rt.type_version(lt))
+            cond in ('eq', 'ne') and
+            lt is not None and
+            lt is rt and
+            lt not in (int, float, str) and
+            (
+                lt is sentinel or
+                (
+                    getattr(lt, '__eq__', None) is object.__eq__ and
+                    getattr(lt, '__ne__', None) is object.__ne__
+                )
+            ) and
+            left.value.rep is Rep.REF and
+            left.local is None and
+            right.value.rep is Rep.REF and
+            right.local is None and
+            not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+            not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+            (ver := _rt.type_version(lt))
         ):
             # Two instances of a single type whose __eq__/__ne__ is object's identity comparison (e.g. enum.Enum).
             if self._type_of(left) is not lt:
@@ -3534,10 +3656,15 @@ class Lifter(Lifting):
 
         else:
             if (
-                    not self._observed and cond is not None and cond in _DUNDER_COMPARES and
+                    not self._observed and
+                    cond is not None and
+                    cond in _DUNDER_COMPARES and
                     self.can_call_out(instr) and
-                    lt is not None and rt is not None and (rt is lt or not issubclass(rt, lt)) and
-                    left.value.rep is Rep.REF and left.local is None and
+                    lt is not None and
+                    rt is not None and
+                    (rt is lt or not issubclass(rt, lt)) and
+                    left.value.rep is Rep.REF and
+                    left.local is None and
                     not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     (dunder := plan_dunder_method(lt, _DUNDER_COMPARES[cond])) is not None
             ):
@@ -3551,7 +3678,10 @@ class Lifter(Lifting):
                         other_ok = False
 
                 if other_ok and self.splice(
-                        instr, dunder.func, 2, 2,
+                        instr,
+                        dunder.func,
+                        2,
+                        2,
                         guard_self=(left.value, lt, dunder.version),
                         guard_other=guard_other,
                         forbid_not_implemented=True,
@@ -3571,10 +3701,15 @@ class Lifter(Lifting):
                     return
 
             if (
-                    cond in ('eq', 'ne') and not self._observed and bool(instr.oparg & 16) and
-                    self._inline is None and self.can_call_out(instr) and
-                    left.value.rep is Rep.REF and left.local is None and
-                    right.value.rep is Rep.REF and right.local is None and
+                    cond in ('eq', 'ne') and
+                    not self._observed and
+                    bool(instr.oparg & 16) and
+                    self._inline is None and
+                    self.can_call_out(instr) and
+                    left.value.rep is Rep.REF and
+                    left.local is None and
+                    right.value.rep is Rep.REF and
+                    right.local is None and
                     not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     (id_info := self._identity_const(right, 1) or self._identity_const(left, 0)) is not None
@@ -3605,14 +3740,18 @@ class Lifter(Lifting):
                 return
 
             if (
-                    cond in ('eq', 'ne') and not self._observed and self._speculates and
+                    cond in ('eq', 'ne') and
+                    not self._observed and
+                    self._speculates and
                     (
                         instr.offset not in self._callee_despecialized
-                        if self._inline is not None
-                        else instr.offset not in self._despecialized
+                        if self._inline is not None else
+                        instr.offset not in self._despecialized
                     ) and
-                    left.value.rep is Rep.REF and left.local is None and
-                    right.value.rep is Rep.REF and right.local is None and
+                    left.value.rep is Rep.REF and
+                    left.local is None and
+                    right.value.rep is Rep.REF and
+                    right.local is None and
                     not isinstance(left.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     not isinstance(right.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     self._can_poly_eq(lt, rt)
@@ -3680,8 +3819,11 @@ class Lifter(Lifting):
         if site is None or site[1] + 3 >= len(site[0].instrs):
             return False
         load, merge, call = site[0].instrs[site[1] + 1:site[1] + 4]
-        if load.opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or \
-                (merge.opinfo.name, merge.oparg) != ('DICT_MERGE', 1) or call.opinfo.name != 'CALL_FUNCTION_EX':
+        if (
+                load.opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
+                (merge.opinfo.name, merge.oparg) != ('DICT_MERGE', 1) or
+                call.opinfo.name != 'CALL_FUNCTION_EX'
+        ):
             return False
 
         lv = self._state.locals[load.oparg]
@@ -3690,9 +3832,16 @@ class Lifter(Lifting):
         if not (self._code.co_flags & _CO_VARKEYWORDS):
             return False
         varkw_idx = self._code.co_argcount + self._code.co_kwonlyargcount + bool(self._code.co_flags & _CO_VARARGS)
-        return load.oparg == varkw_idx and (
-            lv is None or lv is SAFE or
-            (isinstance(lv, Value) and lv.rep is Rep.REF and not isinstance(lv, VirtualTuple))
+        return (
+            load.oparg == varkw_idx and
+            (
+                lv is None or
+                lv is SAFE or
+                (
+                    isinstance(lv, Value) and
+                    lv.rep is Rep.REF and
+                    not isinstance(lv, VirtualTuple))
+            )
         )
 
     def _no_keywords(self, instr: DecodedInstr) -> bool:
@@ -3710,8 +3859,11 @@ class Lifter(Lifting):
         if site is None or site[1] + 3 >= len(site[0].instrs):
             return False  # (not three more instructions of this block)
         load, merge, call = site[0].instrs[site[1] + 1:site[1] + 4]
-        if load.opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or \
-                (merge.opinfo.name, merge.oparg) != ('DICT_MERGE', 1) or call.opinfo.name != 'CALL_FUNCTION_EX':
+        if (
+            load.opinfo.name not in ('LOAD_FAST', 'LOAD_FAST_BORROW') or
+            (merge.opinfo.name, merge.oparg) != ('DICT_MERGE', 1) or
+            call.opinfo.name != 'CALL_FUNCTION_EX'
+        ):
             return False
 
         st = self._state
@@ -3760,14 +3912,22 @@ class Lifter(Lifting):
         r_cls = cls if rhs_cls is None else rhs_cls
         l_ver = _rt.type_version(cls)
         r_ver = l_ver if r_cls is cls else _rt.type_version(r_cls)
-        if not l_ver or not r_ver or any(
-                e.value.rep is not Rep.REF or e.local is not None or
-                isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
-                for e in (left, right)
+        if (
+                not l_ver or
+                not r_ver or
+                any(
+                    e.value.rep is not Rep.REF or
+                    e.local is not None or
+                    isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                    for e in (left, right)
+                )
         ):
             return False
 
-        for entry, want_cls, want_ver in ((left, cls, l_ver), (right, r_cls, r_ver)):
+        for entry, want_cls, want_ver in (
+                (left, cls, l_ver),
+                (right, r_cls, r_ver),
+        ):
             if self._type_of(entry) is not want_cls:
                 self._guard_type(entry.value, want_cls, want_ver, state)
 
@@ -3836,8 +3996,12 @@ class Lifter(Lifting):
         elif name == 'DELETE_FAST' and self._delete_fast_in_body(arg, instr):
             pass
 
-        elif (name == 'DICT_MERGE' and arg == 1 and len(st.stack) >= 2
-                and isinstance(st.stack[-1].value, VirtualEmptyDict)):
+        elif (
+                name == 'DICT_MERGE' and
+                arg == 1 and
+                len(st.stack) >= 2 and
+                isinstance(st.stack[-1].value, VirtualEmptyDict)
+        ):
             st.stack.pop()
 
         elif name == 'STORE_FAST':
@@ -3845,9 +4009,12 @@ class Lifter(Lifting):
 
         elif name == 'STORE_FAST_STORE_FAST':
             i1, i2 = arg >> 4, arg & 15
-            if self._inline is None and (
+            if (
+                self._inline is None and
+                (
                     (((st.needs_frame_guard_mask >> i1) & 1) and st.droppable(st.locals[i1])) or
                     (i2 != i1 and ((st.needs_frame_guard_mask >> i2) & 1) and st.droppable(st.locals[i2]))
+                )
             ):
                 self._flush_frame_guard(instr)
 
@@ -3859,9 +4026,12 @@ class Lifter(Lifting):
 
         elif name == 'STORE_FAST_LOAD_FAST':
             dst_i, src_i = arg >> 4, arg & 15
-            if self._inline is None and (
+            if (
+                self._inline is None and
+                (
                     (((st.needs_frame_guard_mask >> dst_i) & 1) and st.droppable(st.locals[dst_i])) or
                     (src_i != dst_i and ((st.needs_frame_guard_mask >> src_i) & 1))
+                )
             ):
                 self._flush_frame_guard(instr)
 
@@ -3893,8 +4063,10 @@ class Lifter(Lifting):
         elif name == 'BUILD_TUPLE' and self._builtins.classes_asked_about(instr):
             pass
 
-        elif name in ('BUILD_TUPLE', 'BUILD_LIST', 'BUILD_SET', 'BUILD_MAP', 'BUILD_STRING', 'BUILD_SLICE') and \
-                self._build_container(instr):
+        elif (
+                name in ('BUILD_TUPLE', 'BUILD_LIST', 'BUILD_SET', 'BUILD_MAP', 'BUILD_STRING', 'BUILD_SLICE') and
+                self._build_container(instr)
+        ):
             pass
 
         elif name == 'UNPACK_SEQUENCE' and self._builtins.unpack_sequence(instr):
@@ -4248,7 +4420,8 @@ class Lifter(Lifting):
         if opname == 'BUILD_STRING' and 2 <= n <= 16 and len(st.stack) >= n:
             pieces = st.stack[len(st.stack) - n:]
             if all(
-                    e.value.rep is Rep.REF and e.local is None and
+                    e.value.rep is Rep.REF and
+                    e.local is None and
                     not isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
                     self.known_type(e.value) is str
                     for e in pieces
@@ -4260,27 +4433,33 @@ class Lifter(Lifting):
                 return True
 
         if (
-                opname in ('BUILD_LIST', 'BUILD_MAP') and n == 0 and len(st.stack) >= 1 and
-                not self._observed and self._speculates and self._recorder is None and
+                opname in ('BUILD_LIST', 'BUILD_MAP') and
+                n == 0 and
+                len(st.stack) >= 1 and
+                not self._observed and
+                self._speculates and
+                self._recorder is None and
                 (
                     instr.offset not in self._callee_despecialized
-                    if self._inline is not None
-                    else instr.offset not in self._despecialized
+                    if self._inline is not None else
+                    instr.offset not in self._despecialized
                 )
         ):
             nxt = self.next_in_block(instr)
             if (
-                    nxt is not None and nxt.opinfo.name == 'COMPARE_OP' and
+                    nxt is not None and
+                    nxt.opinfo.name == 'COMPARE_OP' and
                     (cmp_cond := _COMPARE.get(nxt.oparg >> 5)) in ('eq', 'ne') and
                     (
                         nxt.offset not in self._callee_despecialized
-                        if self._inline is not None
-                        else nxt.offset not in self._despecialized
+                        if self._inline is not None else
+                        nxt.offset not in self._despecialized
                     )
             ):
                 lhs = st.stack[-1]
                 if (
-                        lhs.value.rep is Rep.REF and lhs.local is None and
+                        lhs.value.rep is Rep.REF and
+                        lhs.local is None and
                         not isinstance(lhs.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                 ):
                     prof_cmp = self._profile.operand_types(nxt.offset) or (None, None)
@@ -4309,14 +4488,20 @@ class Lifter(Lifting):
             return True
 
         if (
-                opname == 'BUILD_TUPLE' and 1 <= n <= 8 and len(st.stack) >= n and
-                not self._observed and self._recorder is None
+                opname == 'BUILD_TUPLE' and
+                1 <= n <= 8 and
+                len(st.stack) >= n and
+                not self._observed and
+                self._recorder is None
         ):
             nxt = self.next_in_block(instr)
-            if nxt is not None and (
+            if (
+                nxt is not None and
+                (
                     (nxt.opinfo.name == 'BINARY_OP' and nxt.oparg == SUBSCR) or
                     nxt.opinfo.name == 'STORE_SUBSCR' or
                     (nxt.opinfo.name == 'UNPACK_SEQUENCE' and nxt.oparg == n)
+                )
             ):
                 elems = st.stack[len(st.stack) - n:]
                 if all(
@@ -4329,18 +4514,25 @@ class Lifter(Lifting):
                     return True
 
         if (
-                opname == 'BUILD_SLICE' and n == 3 and len(st.stack) >= 4 and
-                not self._observed and self._inline is None and self._recorder is None and
+                opname == 'BUILD_SLICE' and
+                n == 3 and
+                len(st.stack) >= 4 and
+                not self._observed and
+                self._inline is None and
+                self._recorder is None and
                 instr.offset not in self._despecialized
         ):
             nxt = self.next_in_block(instr)
             if (
-                    nxt is not None and nxt.opinfo.name == 'BINARY_OP' and nxt.oparg == SUBSCR and
+                    nxt is not None and
+                    nxt.opinfo.name == 'BINARY_OP' and
+                    nxt.oparg == SUBSCR and
                     nxt.offset not in self._despecialized
             ):
                 container, start, stop, step = st.stack[-4], st.stack[-3], st.stack[-2], st.stack[-1]
                 if (
-                        container.value.rep is Rep.REF and container.local is None and
+                        container.value.rep is Rep.REF and
+                        container.local is None and
                         not isinstance(container.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
                 ):
                     prof_sub = self._profile.operand_types(nxt.offset) or (None, None)
@@ -4351,8 +4543,10 @@ class Lifter(Lifting):
                     sp_t = None if stop_none else self._guess(stop, None)
                     step_t = self._guess(step, None)
                     if (
-                            c_cls is list and (start_none or st_t in (None, int)) and
-                            (stop_none or sp_t in (None, int)) and step_t in (None, int)
+                            c_cls is list and
+                            (start_none or st_t in (None, int)) and
+                            (stop_none or sp_t in (None, int)) and
+                            step_t in (None, int)
                     ):
                         ver = _rt.type_version(list)
                         if ver:
@@ -4909,15 +5103,28 @@ class Lifter(Lifting):
                 st.stack.append(dc.replace(head))
                 continue
 
-            if isinstance(head.value, Const) and all(
-                    isinstance(e.value, Const) and e.value.obj is head.value.obj and e.local is None for e in entries):
+            if (
+                isinstance(head.value, Const) and
+                all(
+                    isinstance(e.value, Const) and
+                    e.value.obj is head.value.obj and
+                    e.local is None
+                    for e in entries
+                )
+            ):
                 st.stack.append(Entry(self._emit(self._arena.alloc(
                     Const, obj=head.value.obj, type=head.value.type,
                 ), block=block)))
                 continue
 
-            if isinstance(head.value, Null) and all(
-                    isinstance(e.value, Null) and e.local is None for e in entries):
+            if (
+                isinstance(head.value, Null) and
+                all(
+                    isinstance(e.value, Null) and
+                    e.local is None
+                    for e in entries
+                )
+            ):
                 st.stack.append(Entry(self._emit(self._arena.alloc(Null), block=block)))
                 continue
 
@@ -5017,8 +5224,12 @@ class Lifter(Lifting):
         if twin is not None:
             return twin
 
-        if rep is Rep.INT and isinstance(cur, Const) and type(cur.obj) is int and \
-                -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT:
+        if (
+                rep is Rep.INT and
+                isinstance(cur, Const) and
+                type(cur.obj) is int and
+                -_COMPACT_LIMIT < cur.obj < _COMPACT_LIMIT
+        ):
             twin = self._emit(self._arena.alloc(ConstInt, value=cur.obj), block=blk)
 
         elif rep is Rep.FLOAT and isinstance(cur, Const) and type(cur.obj) is float:
@@ -5056,11 +5267,19 @@ class Lifter(Lifting):
         # (`_forget_locals`). Asked here, once for the trip: with no frame object, nothing wrote them, and each is
         # in its slot what the block takes it to be.
         reread = {
-            index for index, want in enumerate(join.entry_locals)
-            if self._rereads and index not in join.local_phis and (
+            index
+            for index, want in enumerate(join.entry_locals)
+            if self._rereads
+            and index not in join.local_phis
+            and (
                 (isinstance(want, (Value, Unbound)) and st.locals[index] is None) or
-                (isinstance(want, Value) and isinstance(cur := st.locals[index], LoadLocal) and cur.index == index
-                 and cur is not want))
+                (
+                    isinstance(want, Value) and
+                    isinstance(cur := st.locals[index], LoadLocal) and
+                    cur.index == index and
+                    cur is not want
+                )
+            )
         }
         if reread or st.needs_frame_guard_mask:
             st.needs_frame_guard_mask = 0
@@ -5080,7 +5299,10 @@ class Lifter(Lifting):
                     incoming[index] = self._emit(
                         self._arena.alloc(
                             ConstInt, value=0,
-                        ) if rep is Rep.INT else self._arena.alloc(ConstFloat, obj=_ZERO), block=blk)
+                        ) if rep is Rep.INT else
+                        self._arena.alloc(ConstFloat, obj=_ZERO),
+                        block=blk,
+                    )
                     flags[index] = self._emit(self._arena.alloc(ConstBool, value=False), block=blk)
 
                 elif isinstance(cur, Value) and cur.rep is rep:
@@ -5183,7 +5405,16 @@ class Lifter(Lifting):
         # materialized once on the loop entry edge via `_feed` when the budget is exceeded).
         n_locals = len(first.locals)
         local_infos: list[tuple[
-            list[Local], bool, Rep | None, bool, bool, Rep | None, list[Value | None], bool, bool, Value | None,
+            list[Local],
+            bool,
+            Rep | None,
+            bool,
+            bool,
+            Rep | None,
+            list[Value | None],
+            bool,
+            bool,
+            Value | None,
         ]] = []
         pred_cands: list[int] = []
         inv_pending: list[int] = []
@@ -5208,21 +5439,29 @@ class Lifter(Lifting):
                 predicted = None
 
             if predicted is Rep.INT and any(
-                    isinstance(v, (IntBitop, IntUnary, IntArithObj)) or (
-                        isinstance(v, Const) and (
-                            type(v.obj) is not int or not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
-                        )
-                    ) or (
-                        isinstance(v, Value) and v.type is not None and v.type is not int
+                isinstance(v, (IntBitop, IntUnary, IntArithObj)) or
+                (
+                    isinstance(v, Const) and
+                    (
+                        type(v.obj) is not int or
+                        not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
                     )
-                    for v in vals
+                ) or (
+                    isinstance(v, Value) and
+                    v.type is not None and
+                    v.type is not int
+                )
+                for v in vals
             ):
                 predicted = None
 
-            if predicted is Rep.FLOAT and any(
+            if (
+                predicted is Rep.FLOAT and
+                any(
                     (isinstance(v, Const) and type(v.obj) is not float) or
                     (isinstance(v, Value) and v.type is not None and v.type is not float)
                     for v in vals
+                )
             ):
                 predicted = None
 
@@ -5240,20 +5479,28 @@ class Lifter(Lifting):
                     if cand_rep in NUMBERS:
                         valid_num = True
                         if cand_rep is Rep.INT and any(
-                                isinstance(v, (IntBitop, IntUnary, IntArithObj)) or (
-                                    isinstance(v, Const) and (
-                                        type(v.obj) is not int or not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
-                                    )
-                                ) or (
-                                    isinstance(v, Value) and v.type is not None and v.type is not int
+                            isinstance(v, (IntBitop, IntUnary, IntArithObj)) or
+                            (
+                                isinstance(v, Const) and
+                                (
+                                    type(v.obj) is not int or
+                                    not (-_COMPACT_LIMIT < v.obj < _COMPACT_LIMIT)
                                 )
-                                for v in vals
+                            ) or (
+                                isinstance(v, Value) and
+                                v.type is not None and
+                                v.type is not int
+                            )
+                            for v in vals
                         ):
                             valid_num = False
-                        elif cand_rep is Rep.FLOAT and any(
+                        elif (
+                            cand_rep is Rep.FLOAT and
+                            any(
                                 (isinstance(v, Const) and type(v.obj) is not float) or
                                 (isinstance(v, Value) and v.type is not None and v.type is not float)
                                 for v in vals
+                            )
                         ):
                             valid_num = False
                         if valid_num:
@@ -5273,7 +5520,16 @@ class Lifter(Lifting):
                                 rep = cand_rep
 
             local_infos.append((
-                vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local, same_pending_val,
+                vals,
+                bound,
+                rep,
+                droppable,
+                stored,
+                predicted,
+                lives,
+                flagged,
+                same_local,
+                same_pending_val,
             ))
             if same_local:
                 if is_pending(vals[0]):
@@ -5287,9 +5543,9 @@ class Lifter(Lifting):
 
         spill_inv: set[int] = set()
         if (
-                looping
-                and self._inline is None
-                and len(pred_cands) + len(inv_pending) + len(merge_pending) > _MAX_NUMBER_LOCALS
+                looping and
+                self._inline is None and
+                len(pred_cands) + len(inv_pending) + len(merge_pending) > _MAX_NUMBER_LOCALS
         ):
             # Find which locals are actually read anywhere in the loop body so dead setup locals spill first.
             loop_reads: set[int] = set()
@@ -5324,7 +5580,18 @@ class Lifter(Lifting):
 
         numbers = 0  # the locals that are machine numbers in the block, so far (_MAX_NUMBER_LOCALS)
         for index in range(n_locals):
-            vals, bound, rep, droppable, stored, predicted, lives, flagged, same_local, same_pending_val = (
+            (
+                vals,
+                bound,
+                rep,
+                droppable,
+                stored,
+                predicted,
+                lives,
+                flagged,
+                same_local,
+                same_pending_val,
+            ) = (
                 local_infos[index]
             )
             local: Local
@@ -5440,16 +5707,21 @@ class Lifter(Lifting):
         end_blk = self._by_label.get(end_lbl)
         yield_blk = self._by_label.get(yield_lbl)
         if (
-                end_blk is None or not end_blk.instrs or end_blk.instrs[0].opinfo.name != 'END_SEND' or
-                yield_blk is None or len(yield_blk.instrs) != 1 or
-                yield_blk.instrs[0].opinfo.name != 'YIELD_VALUE' or yield_blk.instrs[0].oparg != 1 or
+                end_blk is None or
+                not end_blk.instrs or
+                end_blk.instrs[0].opinfo.name != 'END_SEND' or
+                yield_blk is None or
+                len(yield_blk.instrs) != 1 or
+                yield_blk.instrs[0].opinfo.name != 'YIELD_VALUE' or
+                yield_blk.instrs[0].oparg != 1 or
                 len(yield_blk.successors) != 1
         ):
             return None
 
         res_blk = self._by_label.get(yield_blk.successors[0])
         if (
-                res_blk is None or not res_blk.instrs or
+                res_blk is None or
+                not res_blk.instrs or
                 res_blk.instrs[-1].opinfo.name != 'JUMP_BACKWARD_NO_INTERRUPT' or
                 res_blk.successors != (send_lbl,)
         ):
@@ -5474,7 +5746,8 @@ class Lifter(Lifting):
             return None
         if (
                 len(block.instrs) < 2 or
-                block.instrs[-2].opinfo.name != 'CALL' or block.instrs[-2].oparg != 0 or
+                block.instrs[-2].opinfo.name != 'CALL' or
+                block.instrs[-2].oparg != 0 or
                 block.instrs[-1].opinfo.name != 'PUSH_NULL'
         ):
             return None
@@ -5485,8 +5758,10 @@ class Lifter(Lifting):
             return None
         for_blk = self._by_label.get(for_lbl)
         if (
-                for_blk is None or len(for_blk.instrs) != 1 or
-                for_blk.instrs[0].opinfo.name != 'FOR_ITER' or len(for_blk.successors) != 2 or
+                for_blk is None or
+                len(for_blk.instrs) != 1 or
+                for_blk.instrs[0].opinfo.name != 'FOR_ITER' or
+                len(for_blk.successors) != 2 or
                 self._cut(for_blk) is not None
         ):
             return None
@@ -5494,7 +5769,8 @@ class Lifter(Lifting):
         ex_lbl, body_lbl = for_blk.successors
         body_blk = self._by_label.get(body_lbl)
         if (
-                body_blk is None or len(body_blk.instrs) != 2 or
+                body_blk is None or
+                len(body_blk.instrs) != 2 or
                 body_blk.instrs[0].opinfo.name != 'TO_BOOL' or
                 body_blk.instrs[1].opinfo.name not in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') or
                 len(body_blk.successors) != 2
@@ -5504,7 +5780,8 @@ class Lifter(Lifting):
         short_lbl, back_lbl = body_blk.successors
         back_blk = self._by_label.get(back_lbl)
         if (
-                back_blk is None or len(back_blk.instrs) != 1 or
+                back_blk is None or
+                len(back_blk.instrs) != 1 or
                 back_blk.instrs[0].opinfo.name != 'JUMP_BACKWARD' or
                 back_blk.successors != (for_lbl,)
         ):
@@ -5521,7 +5798,9 @@ class Lifter(Lifting):
         self._state = st = self._open(block) if block.label in self._joins else self._entry_states.pop(block.label)
         if len(st.stack) != block.entry_depth:
             raise HirUnsupportedError(
-                'stack', f'{block.label} entered {len(st.stack)} deep, expected {block.entry_depth}')
+                'stack',
+                f'{block.label} entered {len(st.stack)} deep, expected {block.entry_depth}',
+            )
 
         cut = self._cut(block)
         if cut is not None:
@@ -5545,7 +5824,8 @@ class Lifter(Lifting):
             if self._await_done:
                 self._await_done = False
                 self._cur.term = self._arena.alloc(
-                    Jump, target=self._edge(self._cur, end_lbl, self._state, two_way=False),
+                    Jump,
+                    target=self._edge(self._cur, end_lbl, self._state, two_way=False),
                 )
                 return
 
@@ -5600,7 +5880,8 @@ class Lifter(Lifting):
             if self._recorder is not None:
                 self._instr(last)
             term = self._arena.alloc(
-                Jump, target=self._edge(self._cur, block.successors[0], self._state, two_way=False),
+                Jump,
+                target=self._edge(self._cur, block.successors[0], self._state, two_way=False),
             )
 
         elif control == 'jump':
@@ -5714,7 +5995,8 @@ class Lifter(Lifting):
         e_ins = [i for i in eb.instrs if i.opinfo.name != 'RESUME']
         if not (
                 len(e_ins) in (2, 3) and
-                e_ins[0].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and e_ins[0].oparg == 0 and
+                e_ins[0].opinfo.name in ('LOAD_FAST', 'LOAD_FAST_BORROW') and
+                e_ins[0].oparg == 0 and
                 e_ins[-1].opinfo.name == 'POP_JUMP_IF_TRUE' and
                 (len(e_ins) == 2 or e_ins[1].opinfo.name == 'TO_BOOL')
         ):
@@ -5957,7 +6239,8 @@ class Lifter(Lifting):
         cold_way: int | None = None
         pre_state: FrameState | None = None
         if (
-                name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and top.value.rep in (Rep.BOOL, Rep.REF) and
+                name in ('POP_JUMP_IF_TRUE', 'POP_JUMP_IF_FALSE') and
+                top.value.rep in (Rep.BOOL, Rep.REF) and
                 not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             # What these two pop is True or False itself: the compiler puts a TO_BOOL before them unless the
@@ -5974,7 +6257,8 @@ class Lifter(Lifting):
             cond = top.value if top.value.rep is Rep.BOOL else self._emit(self._arena.alloc(IsTrue, args=[top.value]))
 
         elif (
-                name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and top.value.rep is Rep.REF and
+                name in ('POP_JUMP_IF_NONE', 'POP_JUMP_IF_NOT_NONE') and
+                top.value.rep is Rep.REF and
                 not isinstance(top.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             # Which object it is, asked; then the reference given up. None is nobody's to count: only on the way
@@ -6172,7 +6456,8 @@ class Lifter(Lifting):
             it_v = st.stack[-2].value
             it_cls = it_v.type
             if (
-                    it_cls is None and isinstance(it_v, Phi) and
+                    it_cls is None and
+                    isinstance(it_v, Phi) and
                     self._phi_home.get(it_v) == block.label and
                     block.label in self._loop_members and
                     block.label not in self._loop_reentered and
@@ -6285,14 +6570,17 @@ class Lifter(Lifting):
             self._preds[entry_label] += 1
         code = self._code
         argcount = (
-            code.co_argcount + code.co_kwonlyargcount
-            + (1 if code.co_flags & 0x04 else 0)
-            + (1 if code.co_flags & 0x08 else 0)
+            code.co_argcount +
+            code.co_kwonlyargcount +
+            (1 if code.co_flags & 0x04 else 0) +
+            (1 if code.co_flags & 0x08 else 0)
         )
         never_called = frozenset(
-            ins.offset for ins in self._decoded.instrs
-            if ins.opinfo.name in ('CALL', 'CALL_KW') and
-            (cal := self._profile.read(Callees, ins.offset)) is not None and cal.kind == 'never'
+            ins.offset
+            for ins in self._decoded.instrs
+            if ins.opinfo.name in ('CALL', 'CALL_KW')
+            and (cal := self._profile.read(Callees, ins.offset)) is not None
+            and cal.kind == 'never'
         ) if self._speculates else frozenset()
         self._graph = graph = Graph(
             decoded=self._decoded,
@@ -6305,7 +6593,11 @@ class Lifter(Lifting):
         )
         self._arena = graph.arena
         loops = [
-            (i.target, i.offset) for i in self._decoded.instrs if i.target is not None and i.target <= i.offset]
+            (i.target, i.offset)
+            for i in self._decoded.instrs
+            if i.target is not None
+            and i.target <= i.offset
+        ]
         for block in order:
             hb = graph.new_block(block.label)
             hb.loop = any(lo <= block.offset <= hi for lo, hi in loops)
@@ -6329,16 +6621,26 @@ class Lifter(Lifting):
         self._scan_loops(order)
         for label in sorted(self._handlers):
             self._dispatch.handlers.append(  # type: ignore[union-attr]
-                ResumePoint(self._by_label[label].offset, self._enter_from_frame(label, 'handler')))
+                ResumePoint(
+                    self._by_label[label].offset,
+                    self._enter_from_frame(label, 'handler'),
+                ),
+            )
 
         for label in sorted(landing_labels):
             entry = self._landing_entries[label] = self._enter_from_frame(label, 'landing')
             self._dispatch.landings.append(  # type: ignore[union-attr]
-                ResumePoint(self._by_label[label].offset, entry))
+                ResumePoint(
+                    self._by_label[label].offset,
+                    entry,
+                ))
 
         for label in sorted(send_resumes):
             self._dispatch.resumes.append(  # type: ignore[union-attr]
-                ResumePoint(self._by_label[label].offset, self._enter_from_frame(label, 'resume')))
+                ResumePoint(
+                    self._by_label[label].offset,
+                    self._enter_from_frame(label, 'resume'),
+                ))
 
         self._cur = start if start is not None else self._blocks[entry_label]
         nargs = code.co_argcount + code.co_kwonlyargcount + \
@@ -6413,7 +6715,15 @@ def lift(
         managed_dict: ta.AbstractSet[int] = frozenset(),
         calls: CallPlans = NO_CALL_PLANS,
         plan_callee: ta.Callable[
-            [types.CodeType, Profile, DecodedCode], tuple[CallPlans, ta.Sequence[object]],
+            [
+                types.CodeType,
+                Profile,
+                DecodedCode,
+            ],
+            tuple[
+                CallPlans,
+                ta.Sequence[object],
+            ],
         ] | None = None,
         spliced: SplicedSites = NO_SPLICED_SITES,
         recording: Recording | None = None,
