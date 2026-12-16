@@ -177,7 +177,9 @@ def replace_virtual_state(
     repl: dict[Value, Value] = {t: vr for t in targets}
     new_stack = (
         tuple(
-            e if e.value not in targets else StackEntry(vr, e.owned, e.local, e.dup)
+            e
+            if e.value not in targets else
+            StackEntry(vr, e.owned, e.local, e.dup)
             for e in state.stack
         )
         if has_t else state.stack
@@ -275,38 +277,47 @@ def local_dead_at_offset(
 
     work: list[tuple[str, int]] = [start_entry]
     visited: set[tuple[str, int]] = set()
+
     while work:
         bl, si = work.pop()
         if (bl, si) in visited:
             continue
+
         visited.add((bl, si))
         blk = by_label.get(bl)
         if blk is None:
             if cache is not None:
                 cache[start_offset] = False
             return False
+
         killed = False
+
         for ins in blk.instrs[si:]:
             if ins.handler is not None:
                 h_lbl = f'bb{ins.handler.target}'
                 if (h_lbl, 0) not in visited:
                     work.append((h_lbl, 0))
+
             name = ins.opinfo.name
             arg = ins.oparg
+
             if name in ('LOAD_LOCALS', 'YIELD_VALUE', 'SEND'):
                 if cache is not None:
                     cache[start_offset] = False
                 return False
+
             if name in ('LOAD_FAST', 'LOAD_FAST_BORROW', 'LOAD_FAST_CHECK', 'LOAD_FAST_AND_CLEAR', 'DELETE_FAST'):
                 if arg == local_idx:
                     if cache is not None:
                         cache[start_offset] = False
                     return False
+
             elif name in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
                 if (arg >> 4) == local_idx or (arg & 15) == local_idx:
                     if cache is not None:
                         cache[start_offset] = False
                     return False
+
             elif name == 'STORE_FAST_LOAD_FAST':
                 if (arg >> 4) == local_idx:
                     killed = True
@@ -315,20 +326,25 @@ def local_dead_at_offset(
                     if cache is not None:
                         cache[start_offset] = False
                     return False
+
             elif name == 'STORE_FAST':
                 if arg == local_idx:
                     killed = True
                     break
+
             elif name == 'STORE_FAST_STORE_FAST':
                 if (arg >> 4) == local_idx or (arg & 15) == local_idx:
                     killed = True
                     break
+
         if not killed:
             for succ in blk.successors:
                 if (succ, 0) not in visited:
                     work.append((succ, 0))
+
     if cache is not None:
         cache[start_offset] = True
+
     return True
 
 
@@ -350,7 +366,12 @@ def make_local_dead_checker(decoded: DecodedCode | None, local_idx: int) -> ta.C
         if any(e.local == local_idx for e in state.stack):
             return False
         return local_dead_at_offset(
-            decoded, local_idx, state.instr.offset, by_label=by_label, offset_map=offset_map, cache=cache,
+            decoded,
+            local_idx,
+            state.instr.offset,
+            by_label=by_label,
+            offset_map=offset_map,
+            cache=cache,
         )
 
     return _check
@@ -416,8 +437,11 @@ def is_pending_safe_call(
                 return None
             total_args = op.instr.oparg + (1 if op.has_self else 0)
             is_fl = (
-                (op.unboxed_sig != 0 and op.rep is Rep.INT) or (
-                    op.exact and not op.is_generator and op.self_known and
+                (op.unboxed_sig != 0 and op.rep is Rep.INT) or
+                (
+                    op.exact and
+                    not op.is_generator and
+                    op.self_known and
                     0 <= total_args <= FRAMELESS_MAX_ARGS and
                     _rt.state_frameless_status(op.state_addr) != -1
                 )
@@ -427,7 +451,8 @@ def is_pending_safe_call(
                 return None
             nparams = len(op.args) - 1
             is_fl = (
-                (op.unboxed_sig != 0 and op.rep is Rep.INT) or (
+                (op.unboxed_sig != 0 and op.rep is Rep.INT) or
+                (
                     0 <= nparams <= FRAMELESS_MAX_ARGS and
                     _rt.state_frameless_status(op.state_addr) != -1
                 )
@@ -446,9 +471,10 @@ def is_pending_safe_call(
         return 'framed'
     if isinstance(op, Generic):
         if (
-                op.instr.opinfo.control != 'next' or
-                op.instr.opinfo.name in LOCAL_TOUCH_GENERICS or
-                op.state is None or op.state.callee is not None
+            op.instr.opinfo.control != 'next' or
+            op.instr.opinfo.name in LOCAL_TOUCH_GENERICS or
+            op.state is None or
+            op.state.callee is not None
         ):
             return None
         if targets and (any(a in targets for a in op.args) or any(v in targets for v in op.state.values())):
@@ -544,7 +570,9 @@ def replace_virtual_tuple_state(state: FrameState, bt: Value, vt: Value, stolen:
     )
     new_pending = tuple((i, vt if v is bt else v) for i, v in state.pending)
     new_drops = tuple(v for v in state.drops if v is not bt) + tuple(
-        s for s in stolen if s not in state.drops
+        s
+        for s in stolen
+        if s not in state.drops
     )
     new_callee = state.callee.replaced(repl) if state.callee is not None else None
     return FrameState(state.instr, new_stack, new_pending, state.live, new_drops, new_callee)

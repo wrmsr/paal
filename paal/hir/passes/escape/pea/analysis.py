@@ -134,15 +134,50 @@ _MAX_LOOP_ITERS: int = 5
 _MAX_CANDIDATES: int = 128
 
 _INIT_PURE_OPS: tuple[type[Op], ...] = (
-    Const, ConstInt, ConstFloat, ConstBool, Null, BoxBool, BoxInt, BoxFloat, LoadLocal,
-    GuardFunction, GuardCell, GuardGlobal, GuardClassVersion, GuardType, GuardNoDict,
-    GuardNoFrameObject, GuardNonNull, GuardIs, GuardCFunction, GuardFieldIs,
-    UnboxInt, UnboxIntIndex, UnboxFloat, UnboxNumber,
-    BoolOf, BoolNot, BoolToInt, IntBinary, IntCompare, FloatBinary, FloatCompare,
-    IsSame, IsNone, LoadMember, Dup, Close,
+    Const,
+    ConstInt,
+    ConstFloat,
+    ConstBool,
+    Null,
+    BoxBool,
+    BoxInt,
+    BoxFloat,
+    LoadLocal,
+    GuardFunction,
+    GuardCell,
+    GuardGlobal,
+    GuardClassVersion,
+    GuardType,
+    GuardNoDict,
+    GuardNoFrameObject,
+    GuardNonNull,
+    GuardIs,
+    GuardCFunction,
+    GuardFieldIs,
+    UnboxInt,
+    UnboxIntIndex,
+    UnboxFloat,
+    UnboxNumber,
+    BoolOf,
+    BoolNot,
+    BoolToInt,
+    IntBinary,
+    IntCompare,
+    FloatBinary,
+    FloatCompare,
+    IsSame,
+    IsNone,
+    LoadMember,
+    Dup, Close,
 )
 
-_SAFE_TUPLE2_KEY_TYPES: tuple[type, ...] = (str, int, bytes, bool, type(None))
+_SAFE_TUPLE2_KEY_TYPES: tuple[type, ...] = (
+    str,
+    int,
+    bytes,
+    bool,
+    type(None),
+)
 
 
 def _make_placeholder(rep: Rep, typ: type | None = None) -> Value:
@@ -156,9 +191,15 @@ def _is_const_none(v: Value) -> bool:
 
 
 def _cls_always_truthy(cls: type) -> bool:
-    return '__bool__' not in cls.__dict__ and '__len__' not in cls.__dict__ and all(
-        '__bool__' not in b.__dict__ and '__len__' not in b.__dict__
-        for b in cls.__mro__ if b is not object
+    return (
+        '__bool__' not in cls.__dict__ and
+        '__len__' not in cls.__dict__ and
+        all(
+            '__bool__' not in b.__dict__ and
+            '__len__' not in b.__dict__
+            for b in cls.__mro__
+            if b is not object
+        )
     )
 
 
@@ -238,7 +279,9 @@ class _Analyzer:
             op
             for b in self._order
             for op in b.ops
-            if isinstance(op, LoadLocal) and 0 <= op.index < graph.argcount and op.index not in written_locals
+            if isinstance(op, LoadLocal)
+            and 0 <= op.index < graph.argcount
+            and op.index not in written_locals
         }
         # Track unmodified parameters proven (by a dominating `GuardType`) to be frozen slotted dataclasses:
         # fields loaded from them are guaranteed kept alive by the caller for the entire call (rc >= 2 -> nofin)!
@@ -250,22 +293,27 @@ class _Analyzer:
         for b in self._order:
             for op in b.ops:
                 if (
-                        isinstance(op, GuardType) and op.args and op.args[0] in self._unmod_param_vals and
-                        op.cls is not None and op.cls.__dictoffset__ == 0 and
-                        getattr(getattr(op.cls, '__dataclass_params__', None), 'frozen', False) and
-                        op.args[0] not in self._frozen_unmod_params
+                    isinstance(op, GuardType) and
+                    op.args and
+                    op.args[0] in self._unmod_param_vals and
+                    op.cls is not None and
+                    op.cls.__dictoffset__ == 0 and
+                    getattr(getattr(op.cls, '__dataclass_params__', None), 'frozen', False) and
+                    op.args[0] not in self._frozen_unmod_params
                 ):
                     self._frozen_unmod_params[op.args[0]] = b
                 if isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)):
                     local_writes.setdefault(op.index, []).append((b, op))
                     if (
-                            isinstance(op, (StoreLocal, SwapLocal)) and op.args and
-                            op.args[0] not in self._local_backed_vals
+                        isinstance(op, (StoreLocal, SwapLocal)) and
+                        op.args and
+                        op.args[0] not in self._local_backed_vals
                     ):
                         self._local_backed_vals[op.args[0]] = (op.index, b, op)
         self._local_writes: dict[int, list[tuple[Block, Op]]] = local_writes
         self._local_write_blocks: dict[int, set[Block]] = {
-            li: {wb for wb, _ in ws} for li, ws in local_writes.items()
+            li: {wb for wb, _ in ws}
+            for li, ws in local_writes.items()
         }
         self._local_write_counts: dict[int, int] = {li: len(ws) for li, ws in local_writes.items()}
         self._vid_borrowed_locals: dict[VId, list[tuple[int, Block, Op, Block, Op]]] = {}

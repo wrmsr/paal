@@ -176,8 +176,8 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
         while i_sw < len(b_sw.ops):
             sw = b_sw.ops[i_sw]
             if (
-                    not isinstance(sw, (SwapLocal, StoreLocal)) or
-                    not (graph.argcount <= sw.index < graph.nlocalsplus)
+                not isinstance(sw, (SwapLocal, StoreLocal)) or
+                not (graph.argcount <= sw.index < graph.nlocalsplus)
             ):
                 i_sw += 1
                 continue
@@ -272,11 +272,11 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
                     elif op.state is not None and any(v is box for v in op.state.values()):
                         in_post = b in post_blocks or (b is b_sw and j > i_sw)
                         if (
-                                not in_post or
-                                not is_cold_state_op(op) or
-                                state_has_ctor_inst(op.state, box) or
-                                any(pv is box for _, pv in op.state.pending) or
-                                any(lv is box for _, lv in op.state.live)
+                            not in_post or
+                            not is_cold_state_op(op) or
+                            state_has_ctor_inst(op.state, box) or
+                            any(pv is box for _, pv in op.state.pending) or
+                            any(lv is box for _, lv in op.state.live)
                         ):
                             ok = False
                             break
@@ -295,9 +295,9 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
                 if term is not None:
                     if isinstance(term, (Leave, Raise, ForIter, Yield, Send)) and term.state is not None:
                         if (
-                                any(e.local == idx for e in term.state.stack) or
-                                any(pi == idx for pi, _ in term.state.pending) or
-                                any(li == idx for li, _ in term.state.live)
+                            any(e.local == idx for e in term.state.stack) or
+                            any(pi == idx for pi, _ in term.state.pending) or
+                            any(li == idx for li, _ in term.state.live)
                         ):
                             ok = False
                             break
@@ -308,12 +308,12 @@ def _elide_dead_box_locals(graph: Graph, order: list[Block]) -> bool:
 
                     if any(v is box for v in term.operands()):
                         if (
-                                not isinstance(term, Leave) or
-                                term.state is None or
-                                (b is not b_sw and b not in post_blocks) or
-                                state_has_ctor_inst(term.state, box) or
-                                any(pv is box for _, pv in term.state.pending) or
-                                any(lv is box for _, lv in term.state.live)
+                            not isinstance(term, Leave) or
+                            term.state is None or
+                            (b is not b_sw and b not in post_blocks) or
+                            state_has_ctor_inst(term.state, box) or
+                            any(pv is box for _, pv in term.state.pending) or
+                            any(lv is box for _, lv in term.state.live)
                         ):
                             ok = False
                             break
@@ -386,9 +386,12 @@ def _fuse_list_reverse_prefix(graph: Graph, order: list[Block]) -> bool:
         while i < len(b.ops):
             op = b.ops[i]
             if (
-                    isinstance(op, ListSliceStep) and op.none_mask == 2 and
-                    isinstance(op.args[3], ConstInt) and op.args[3].value == -1 and
-                    op.state is not None and use_blocks.get(op) == {b}
+                isinstance(op, ListSliceStep) and
+                op.none_mask == 2 and
+                isinstance(op.args[3], ConstInt) and
+                op.args[3].value == -1 and
+                op.state is not None and
+                use_blocks.get(op) == {b}
             ):
                 lst, k_val = op.args[0], op.args[1]
                 if any(v is op for phi in b.phis for v in phi.incoming):
@@ -408,16 +411,28 @@ def _fuse_list_reverse_prefix(graph: Graph, order: list[Block]) -> bool:
                     mid = b.ops[j]
                     if any(a is op for a in mid.args):
                         if (
-                                store_idx < 0 and isinstance(mid, StoreListSlice) and mid.none_mask == 1 and
-                                mid.args[0] is lst and mid.args[3] is op
+                            store_idx < 0 and
+                            isinstance(mid, StoreListSlice) and
+                            mid.none_mask == 1 and
+                            mid.args[0] is lst and
+                            mid.args[3] is op
                         ):
                             stop_v = mid.args[2]
                             if (
-                                    isinstance(stop_v, IntBinary) and stop_v.op == 'add' and
-                                    ((stop_v.args[0] is k_val and isinstance(stop_v.args[1], ConstInt) and
-                                      stop_v.args[1].value == 1) or
-                                     (stop_v.args[1] is k_val and isinstance(stop_v.args[0], ConstInt) and
-                                      stop_v.args[0].value == 1))
+                                isinstance(stop_v, IntBinary) and
+                                stop_v.op == 'add' and
+                                (
+                                    (
+                                        stop_v.args[0] is k_val and
+                                        isinstance(stop_v.args[1], ConstInt) and
+                                        stop_v.args[1].value == 1
+                                    )
+                                    or (
+                                        stop_v.args[1] is k_val and
+                                        isinstance(stop_v.args[0], ConstInt) and
+                                        stop_v.args[0].value == 1
+                                    )
+                                )
                             ):
                                 store_idx = j
                                 add_op = stop_v
@@ -454,7 +469,8 @@ def _fuse_list_reverse_prefix(graph: Graph, order: list[Block]) -> bool:
                             break
 
                     add_only = (
-                        add_idx > i and use_blocks.get(add_op) == {b} and
+                        add_idx > i and
+                        use_blocks.get(add_op) == {b} and
                         not any(v is add_op for phi in b.phis for v in phi.incoming) and
                         not (b.term is not None and any(v is add_op for v in b.term.operands())) and
                         all(
@@ -539,12 +555,14 @@ def _try_virtualize_tuple_compare_pair(graph: Graph, b: Block, i_cmp: int, cmp_o
         first_bt = bt_l if k1_i == last_l else bt_r
         second_bt = bt_r if first_bt is bt_l else bt_l
         if (
-                isinstance(k1, Release) and not k1.observed and
-                k1.args == [first_bt, second_bt] and
-                (k1.state is None or not any(sv in (bt_l, bt_r) for sv in k1.state.values())) and
-                isinstance(k2, Release) and not k2.observed and
-                k2.args == [second_bt] and
-                (k2.state is None or not any(sv in (bt_l, bt_r) for sv in k2.state.values()))
+            isinstance(k1, Release) and
+            not k1.observed and
+            k1.args == [first_bt, second_bt] and
+            (k1.state is None or not any(sv in (bt_l, bt_r) for sv in k1.state.values())) and
+            isinstance(k2, Release) and
+            not k2.observed and
+            k2.args == [second_bt] and
+            (k2.state is None or not any(sv in (bt_l, bt_r) for sv in k2.state.values()))
         ):
             paired_release = True
             kill_indices = {k1_i, k2_i}
@@ -856,17 +874,31 @@ def _try_virtualize_tuple2_dict_lookup(
                 elif isinstance(op, GuardTupleLen) and op.size == 2 and op.args[0] is bt:
                     pass
                 elif (
-                        (isinstance(op, DictGet) and op.args[1] is bt and
-                         op.args[0] is not bt and op.args[2] is not bt) or
-                        (isinstance(op, DictItem) and op.landing is None and op.args[1] is bt and
-                         op.args[0] is not bt) or
-                        (isinstance(op, Contains) and op.kind in (dict, frozendict) and op.args[0] is bt and
-                         op.args[1] is not bt)
+                    (
+                        isinstance(op, DictGet) and
+                        op.args[1] is bt and
+                        op.args[0] is not bt and
+                        op.args[2] is not bt
+                    ) or
+                    (
+                        isinstance(op, DictItem) and
+                        op.landing is None and
+                        op.args[1] is bt and
+                        op.args[0] is not bt
+                    ) or
+                    (
+                        isinstance(op, Contains) and
+                        op.kind in (dict, frozendict) and
+                        op.args[0] is bt and
+                        op.args[1] is not bt
+                    )
                 ):
                     has_lookup = True
                 elif (
-                        isinstance(op, Release) and not op.observed and
-                        op.args[0] is not bt and any(a is bt for a in op.args[1:])
+                    isinstance(op, Release) and
+                    not op.observed and
+                    op.args[0] is not bt and
+                    any(a is bt for a in op.args[1:])
                 ):
                     pass
                 else:
@@ -879,9 +911,9 @@ def _try_virtualize_tuple2_dict_lookup(
                             return False
                         back_edges.append(op)
                     elif (
-                            not is_cold_state_op(op) or
-                            state_has_ctor_inst(op.state, bt) or
-                            any(v is bt for _, v in op.state.pending)
+                        not is_cold_state_op(op) or
+                        state_has_ctor_inst(op.state, bt) or
+                        any(v is bt for _, v in op.state.pending)
                     ):
                         return False
                 elif owned_elems and op.LEAVES:
@@ -992,8 +1024,10 @@ def _try_virtualize_tuple2_dict_lookup(
         lb.ops[s_lo:s_hi] = new_mid
 
         if not killed and lb.term is not None:
-            if isinstance(lb.term, Leave) and lb.term.state is not None and any(
-                    v is bt for v in lb.term.state.values()
+            if (
+                isinstance(lb.term, Leave) and
+                lb.term.state is not None and
+                any(v is bt for v in lb.term.state.values())
             ):
                 lb.term.state = replace_virtual_tuple_state(lb.term.state, bt, vt, stolen)
             elif isinstance(lb.term, ForIter) and any(v is bt for v in lb.term.state.values()):
@@ -1171,13 +1205,18 @@ def _fuse_map_ctor(graph: Graph, order: list[Block]) -> bool:
         while i < len(b.ops):
             op = b.ops[i]
             if (
-                    type(op) is Call and not op.kw and not op.observed and
-                    op.instr.oparg == 2 and len(op.args) == 4 and
-                    isinstance(op.args[0], Const) and op.args[0].obj is map and
-                    isinstance(op.args[1], Null) and
-                    op.state is not None and op.state.callee is None and
-                    len(op.state.stack) >= 6 and
-                    use_blocks.get(op) == {b}
+                type(op) is Call and
+                not op.kw and
+                not op.observed and
+                op.instr.oparg == 2 and
+                len(op.args) == 4 and
+                isinstance(op.args[0], Const) and
+                op.args[0].obj is map and
+                isinstance(op.args[1], Null) and
+                op.state is not None and
+                op.state.callee is None and
+                len(op.state.stack) >= 6 and
+                use_blocks.get(op) == {b}
             ):
                 if _try_fuse_map_ctor(graph, b, i, op):
                     changed = True
@@ -1202,10 +1241,15 @@ def _try_fuse_map_ctor(graph: Graph, b: Block, i_map: int, map_op: Call) -> bool
         return False
     ctor_op = b.ops[k]
     if (
-            type(ctor_op) is not Call or ctor_op.kw or ctor_op.observed or
-            ctor_op.instr.oparg != 1 or len(ctor_op.args) != 3 or
-            not isinstance(ctor_op.args[1], Null) or ctor_op.args[2] is not map_op or
-            ctor_op.state is None or ctor_op.state.callee is not None
+        type(ctor_op) is not Call or
+        ctor_op.kw or
+        ctor_op.observed or
+        ctor_op.instr.oparg != 1 or
+        len(ctor_op.args) != 3 or
+        not isinstance(ctor_op.args[1], Null) or
+        ctor_op.args[2] is not map_op or
+        ctor_op.state is None or
+        ctor_op.state.callee is not None
     ):
         return False
 
@@ -1224,12 +1268,12 @@ def _try_fuse_map_ctor(graph: Graph, b: Block, i_map: int, map_op: Call) -> bool
         return False
     ctor_e, null0_e, map_e, null1_e, fn_e, seq_e = st_map.stack[-6:]
     if (
-            ctor_e.value is not ctor_op.args[0] or
-            null0_e.value is not ctor_op.args[1] or
-            map_e.value is not map_op.args[0] or
-            null1_e.value is not map_op.args[1] or
-            fn_e.value is not map_op.args[2] or
-            seq_e.value is not map_op.args[3]
+        ctor_e.value is not ctor_op.args[0] or
+        null0_e.value is not ctor_op.args[1] or
+        map_e.value is not map_op.args[0] or
+        null1_e.value is not map_op.args[1] or
+        fn_e.value is not map_op.args[2] or
+        seq_e.value is not map_op.args[3]
     ):
         return False
 
@@ -1238,8 +1282,10 @@ def _try_fuse_map_ctor(graph: Graph, b: Block, i_map: int, map_op: Call) -> bool
 
     for ent in (ctor_e, fn_e, seq_e):
         if (
-                ent.local is not None or ent.dup or ent.value.rep is not Rep.REF or
-                isinstance(ent.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ent.local is not None or
+            ent.dup or
+            ent.value.rep is not Rep.REF or
+            isinstance(ent.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
 
@@ -1623,31 +1669,40 @@ def _try_fuse_tuple_concat(
     def _is_killable_side(v: Value) -> bool:
         if not isinstance(v, (TupleSlice, TupleSplice)):
             return False
+
         if v not in op_index or v.state is None or v.state.callee is not None:
             return False
+
         if v.state.instr.handler != tc_state.instr.handler:
             return False
+
         for ob in order:
             for phi in ob.phis:
                 if any(pv is v for pv in phi.incoming):
                     return False
+
             if ob.term is not None and any(tv is v for tv in ob.term.operands()):
                 return False
+
             if ob is not b:
                 for o in ob.ops:
                     if any(av is v for av in o.operands()):
                         return False
+
         for k, o in enumerate(b.ops):
             if o is v or k == j:
                 continue
+
             if o.state is not None and any(sv is v for sv in o.state.values()):
                 if not (op_index[v] < k < j):
                     return False
                 # Intermediate leaving ops will be rewound to first_op.state (before `v` existed).
+
             if any(a is v for a in o.args):
                 if k > j and (isinstance(o, Close) or (isinstance(o, Release) and not o.observed)):
                     continue
                 return False
+
         return True
 
     kill_lhs = _is_killable_side(lhs)
@@ -1820,10 +1875,10 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
         while i < len(b.ops):
             op = b.ops[i]
             if not (
-                    isinstance(op, SetBinop) and
-                    op.op in ('sub', 'and') and
-                    op.state is not None and
-                    op.state.callee is None
+                isinstance(op, SetBinop) and
+                op.op in ('sub', 'and') and
+                op.state is not None and
+                op.state.callee is None
             ):
                 i += 1
                 continue
@@ -1841,21 +1896,21 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
             for m in range(i + 1, len(b.ops)):
                 mop = b.ops[m]
                 if (
-                        op.op == 'sub' and
-                        isinstance(mop, SetBinop) and
-                        mop.op == 'ior' and
-                        mop.args[1] is op and
-                        mop.args[0] is not op and
-                        mop.args[0] not in defined_between
+                    op.op == 'sub' and
+                    isinstance(mop, SetBinop) and
+                    mop.op == 'ior' and
+                    mop.args[1] is op and
+                    mop.args[0] is not op and
+                    mop.args[0] not in defined_between
                 ):
                     j = m
                     break
 
                 if (
-                        op.op == 'and' and
-                        isinstance(mop, Length) and
-                        mop.kind is set and
-                        mop.args[0] is op
+                    op.op == 'and' and
+                    isinstance(mop, Length) and
+                    mop.kind is set and
+                    mop.args[0] is op
                 ):
                     j = m
                     break
@@ -1865,11 +1920,11 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
                     continue
 
                 if (
-                        op.op == 'sub' and
-                        isinstance(mop, GuardType) and
-                        mop.cls is set and
-                        mop.args[0] not in defined_between and
-                        mop.args[0] is not op
+                    op.op == 'sub' and
+                    isinstance(mop, GuardType) and
+                    mop.cls is set and
+                    mop.args[0] not in defined_between and
+                    mop.args[0] is not op
                 ):
                     hoist_gt.append(m)
                     continue
@@ -1878,9 +1933,9 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
                     continue
 
                 if (
-                        isinstance(mop, pure_between) and
-                        mop.state is None and
-                        not any(a is op for a in mop.args)
+                    isinstance(mop, pure_between) and
+                    mop.state is None and
+                    not any(a is op for a in mop.args)
                 ):
                     defined_between.add(mop)
                     continue
@@ -1897,8 +1952,9 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
                 dst = consumer.args[0]
                 # Reject if any `Close(dst)` sits between `i` and `j`, or a hoisted `GuardType` isn't for `dst`.
                 if any(
-                        isinstance(b.ops[m], Close) and b.ops[m].args[0] is dst
-                        for m in range(i + 1, j)
+                    isinstance(b.ops[m], Close) and
+                    b.ops[m].args[0] is dst
+                    for m in range(i + 1, j)
                 ):
                     i += 1
                     continue
@@ -1922,11 +1978,11 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
                     continue
 
                 if (
-                        isinstance(mop, Release) and
-                        not mop.observed and
-                        mop.args[0] is op and
-                        not any(a is op for a in mop.args[1:]) and
-                        (mop.state is None or not any(v is op for v in mop.state.values()))
+                    isinstance(mop, Release) and
+                    not mop.observed and
+                    mop.args[0] is op and
+                    not any(a is op for a in mop.args[1:]) and
+                    (mop.state is None or not any(v is op for v in mop.state.values()))
                 ):
                     kill_idx = m
                     continue
@@ -1939,11 +1995,14 @@ def _fuse_set_ops(graph: Graph, order: list[Block]) -> bool:
                     safe = False
                     break
 
-                if mop.state is not None and (
+                if (
+                    mop.state is not None and
+                    (
                         any(e.value is op for e in mop.state.stack) or
                         any(v is op for _, v in mop.state.pending) or
                         any(v is op for _, v in mop.state.live) or
                         (mop.state.callee is not None and any(v is op for v in mop.state.callee.values()))
+                    )
                 ):
                     safe = False
                     break

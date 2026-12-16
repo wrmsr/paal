@@ -367,15 +367,24 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
         for b in order
         for op in b.ops
         if (
-            isinstance(op, VirtualSeqIter) and not op.reverse and not op.sliced and (
+            isinstance(op, VirtualSeqIter) and
+            not op.reverse and
+            not op.sliced and
+            (
                 (op.kind is list and isinstance(op.args[0], ListSlice)) or
                 (op.kind is bytes and isinstance(op.args[0], BytesSlice)) or
                 (op.kind is tuple and isinstance(op.args[0], TupleSlice)) or
                 (
-                    op.kind is tuple and isinstance(op.args[0], Leaf) and (
-                        (op.args[0].instr.opinfo.name == 'BINARY_SLICE' and len(op.args[0].args) == 3) or
+                    op.kind is tuple and
+                    isinstance(op.args[0], Leaf) and
+                    (
                         (
-                            op.args[0].instr.opinfo.name == 'BINARY_OP' and op.args[0].instr.oparg == 26 and
+                            op.args[0].instr.opinfo.name == 'BINARY_SLICE' and
+                            len(op.args[0].args) == 3
+                        ) or
+                        (
+                            op.args[0].instr.opinfo.name == 'BINARY_OP' and
+                            op.args[0].instr.oparg == 26 and
                             len(op.args[0].args) == 2
                         )
                     )
@@ -436,7 +445,8 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
                 seq_v.type is tuple or
                 any(
                     isinstance(o, GuardType) and o.cls is tuple and o.args[0] is seq_v and doms(b_gt, def_block)
-                    for b_gt in order for o in b_gt.ops
+                    for b_gt in order
+                    for o in b_gt.ops
                 )
             )
             if not has_seq_gt:
@@ -534,18 +544,20 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
         for b in body:
             if any(isinstance(op, Resumed) for op in b.ops):
                 if (
-                        len(b.ops) in (2, 3) and isinstance(b.ops[0], Resumed) and
-                        (
-                            isinstance(b.ops[1], CheckBreaker) or
-                            (isinstance(b.ops[1], GuardType) and b.ops[1].args[0] is b.ops[0])
-                        ) and
-                        b.ops[1].state is not None and
-                        (
-                            len(b.ops) == 2 or
-                            (isinstance(b.ops[2], GuardType) and b.ops[2].args[0] is b.ops[0])
-                        ) and
-                        isinstance(b.term, Jump) and b in b.term.target.preds and
-                        len(b.term.target.preds) >= 2
+                    len(b.ops) in (2, 3) and
+                    isinstance(b.ops[0], Resumed) and
+                    (
+                        isinstance(b.ops[1], CheckBreaker) or
+                        (isinstance(b.ops[1], GuardType) and b.ops[1].args[0] is b.ops[0])
+                    ) and
+                    b.ops[1].state is not None and
+                    (
+                        len(b.ops) == 2 or
+                        (isinstance(b.ops[2], GuardType) and b.ops[2].args[0] is b.ops[0])
+                    ) and
+                    isinstance(b.term, Jump) and
+                    b in b.term.target.preds and
+                    len(b.term.target.preds) >= 2
                 ):
                     jb = b.term.target
                     c_i = jb.preds.index(b)
@@ -593,8 +605,12 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
                 if isinstance(op, BackEdge):
                     back_edges.append(op)
 
-                elif isinstance(op, Release) and not op.observed and op.state is not None and \
-                        op.state.callee is None:
+                elif (
+                    isinstance(op, Release) and
+                    not op.observed and
+                    op.state is not None and
+                    op.state.callee is None
+                ):
                     if not is_immut_sl and not op.quiet:
                         # Promote SwapLocal / non-fresh releases to quiet (deopts before any __del__ runs).
                         if isinstance(op.args[0], (AllocInstance, CallRecord)):
@@ -616,7 +632,8 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
             elif isinstance(term, ForIter):
                 if b is not header:
                     it_ok = (
-                        term.state.callee is None and len(term.state.stack) >= 2 and
+                        term.state.callee is None and
+                        len(term.state.stack) >= 2 and
                         isinstance(
                             term.state.stack[-2].value,
                             (
@@ -648,23 +665,24 @@ def _virtualize_list_slice_iters(graph: Graph, order: list[Block]) -> bool:
 
             if b is def_block:
                 if (
-                        any(v is vsi for op in b.ops[:i_vsi] for v in op.operands()) or
-                        any(
-                            (
-                                any(v is vsi for v in op.args) or
-                                not is_non_clobbering(op) or
-                                (not is_immut_sl and isinstance(op, list_mut_ops))
-                            )
-                            for op in b.ops[i_vsi + 1:]
-                        ) or
-                        (b.term is not None and any(v is vsi for v in b.term.operands()))
+                    any(v is vsi for op in b.ops[:i_vsi] for v in op.operands()) or
+                    any(
+                        (
+                            any(v is vsi for v in op.args) or
+                            not is_non_clobbering(op) or
+                            (not is_immut_sl and isinstance(op, list_mut_ops))
+                        )
+                        for op in b.ops[i_vsi + 1:]
+                    ) or
+                    (b.term is not None and any(v is vsi for v in b.term.operands()))
                 ):
                     loop_ok = False
                     break
                 continue
 
-            if any(v is vsi for op in b.ops for v in op.operands()) or (
-                    b.term is not None and any(v is vsi for v in b.term.operands())
+            if (
+                any(v is vsi for op in b.ops for v in op.operands()) or
+                (b.term is not None and any(v is vsi for v in b.term.operands()))
             ):
                 if not (isinstance(b.term, Leave) and not b.ops):
                     loop_ok = False
@@ -856,9 +874,15 @@ def _virtualize_enum_iters(graph: Graph, order: list[Block]) -> bool:
         for b in order
         for op in b.ops
         if (
-            type(op) is Call and not op.kw and op.instr.oparg == 1 and len(op.args) == 3 and
-            isinstance(op.args[0], Const) and op.args[0].obj is enumerate and
-            isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
+            type(op) is Call and
+            not op.kw and
+            op.instr.oparg == 1 and
+            len(op.args) == 3 and
+            isinstance(op.args[0], Const) and
+            op.args[0].obj is enumerate and
+            isinstance(op.args[1], Null) and
+            op.state is not None and
+            op.state.callee is None
         )
     ]
     if not cands:
@@ -884,9 +908,12 @@ def _try_virtualize_enum_iter(graph: Graph, order: list[Block], def_block: Block
     fn_ent, null_ent, seq_ent = st_call.stack[-3], st_call.stack[-2], st_call.stack[-1]
     seq = call_op.args[2]
     if (
-            fn_ent.owned or null_ent.owned or seq_ent.value is not seq or
-            seq_ent.local is not None or seq_ent.dup or
-            isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        fn_ent.owned or
+        null_ent.owned or
+        seq_ent.value is not seq or
+        seq_ent.local is not None or
+        seq_ent.dup or
+        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
     ):
         return False
 
@@ -1147,14 +1174,25 @@ def _virtualize_dict_iters(graph: Graph, order: list[Block]) -> bool:
         for b in order
         for op in b.ops
         if (
-            isinstance(op, CallC) and op.pure and op.method and op.target is not None and
-            len(op.args) == 2 and isinstance(op.args[0], Const) and op.args[0].obj in dict_view_modes
+            isinstance(op, CallC) and
+            op.pure and
+            op.method and
+            op.target is not None and
+            len(op.args) == 2 and
+            isinstance(op.args[0], Const) and
+            op.args[0].obj in dict_view_modes
         )
     ]
     changed = False
     for def_block, call_op, mode, view_cls, frozen in view_cands:
         if _try_virtualize_dict_view_iter(
-                graph, order, def_block, call_op, mode, view_cls, frozen=frozen,
+                graph,
+                order,
+                def_block,
+                call_op,
+                mode,
+                view_cls,
+                frozen=frozen,
         ):
             changed = True
 
@@ -1292,8 +1330,8 @@ def _check_dict_iter_uses(
                             return None
 
                         if (
-                                op.instr.opinfo.name in DEEP_STACK_GENERICS and
-                                d >= len(st.stack) - op.instr.oparg - 2
+                            op.instr.opinfo.name in DEEP_STACK_GENERICS and
+                            d >= len(st.stack) - op.instr.oparg - 2
                         ):
                             return None
 
@@ -1578,8 +1616,11 @@ def _virtualize_range_iters(graph: Graph, order: list[Block]) -> bool:
             ((type(op) is Call and not op.kw) or (type(op) is CallC and op.pure)) and
             op.instr.oparg in (1, 2, 3) and
             len(op.args) == op.instr.oparg + 2 and
-            isinstance(op.args[0], Const) and op.args[0].obj is range and
-            isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
+            isinstance(op.args[0], Const) and
+            op.args[0].obj is range and
+            isinstance(op.args[1], Null) and
+            op.state is not None and
+            op.state.callee is None
         )
     ]
     const_cands: list[tuple[Block, GetIter]] = [
@@ -1587,8 +1628,11 @@ def _virtualize_range_iters(graph: Graph, order: list[Block]) -> bool:
         for b in order
         for op in b.ops
         if (
-            type(op) is GetIter and op.kind is range and len(op.args) == 1 and
-            isinstance(op.args[0], Const) and type(op.args[0].obj) is range and
+            type(op) is GetIter and
+            op.kind is range and
+            len(op.args) == 1 and
+            isinstance(op.args[0], Const) and
+            type(op.args[0].obj) is range and
             op.args[0].obj.step != 0 and
             -COMPACT_INT_LIMIT < op.args[0].obj.start < COMPACT_INT_LIMIT and
             -COMPACT_INT_LIMIT < op.args[0].obj.stop < COMPACT_INT_LIMIT and
@@ -1810,9 +1854,11 @@ def _try_virtualize_range_iter(
 
     for ent, arg_v in zip(arg_ents, call_op.args[2:]):
         if (
-                ent.value is not arg_v or ent.local is not None or ent.dup or
-                arg_v.rep is not Rep.REF or
-                isinstance(arg_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            ent.value is not arg_v or
+            ent.local is not None or
+            ent.dup or
+            arg_v.rep is not Rep.REF or
+            isinstance(arg_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
 
@@ -1828,8 +1874,8 @@ def _try_virtualize_range_iter(
         while k < len(def_block.ops) and rem_closes:
             op_k = def_block.ops[k]
             if (
-                    (isinstance(op_k, Close) or (isinstance(op_k, Release) and len(op_k.args) == 1)) and
-                    rem_closes.get(op_k.args[0], 0) > 0
+                (isinstance(op_k, Close) or (isinstance(op_k, Release) and len(op_k.args) == 1)) and
+                rem_closes.get(op_k.args[0], 0) > 0
             ):
                 v_k = op_k.args[0]
                 if rem_closes[v_k] == 1:
@@ -1958,9 +2004,15 @@ def _virtualize_reversed_iters(graph: Graph, order: list[Block]) -> bool:
         for b in order
         for op in b.ops
         if (
-            type(op) is Call and not op.kw and op.instr.oparg == 1 and len(op.args) == 3 and
-            isinstance(op.args[0], Const) and op.args[0].obj is reversed and
-            isinstance(op.args[1], Null) and op.state is not None and op.state.callee is None
+            type(op) is Call and
+            not op.kw and
+            op.instr.oparg == 1 and
+            len(op.args) == 3 and
+            isinstance(op.args[0], Const) and
+            op.args[0].obj is reversed and
+            isinstance(op.args[1], Null) and
+            op.state is not None and
+            op.state.callee is None
         )
     ]
     if not cands:
@@ -1986,10 +2038,13 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
     fn_ent, null_ent, seq_ent = st_call.stack[-3], st_call.stack[-2], st_call.stack[-1]
     seq = call_op.args[2]
     if (
-            fn_ent.owned or null_ent.owned or seq_ent.value is not seq or
-            seq_ent.local is not None or seq_ent.dup or
-            seq.rep is not Rep.REF or
-            isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+        fn_ent.owned or
+        null_ent.owned or
+        seq_ent.value is not seq or
+        seq_ent.local is not None or
+        seq_ent.dup or
+        seq.rep is not Rep.REF or
+        isinstance(seq, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
     ):
         return False
 
@@ -2010,15 +2065,17 @@ def _try_virtualize_reversed_iter(graph: Graph, order: list[Block], def_block: B
     if k < len(def_block.ops):
         nxt = def_block.ops[k]
         if (
-                isinstance(nxt, GuardType) and
-                nxt.cls in (_LIST_REV_ITER_TYPE, reversed) and
-                nxt.args[0] is call_op
+            isinstance(nxt, GuardType) and
+            nxt.cls in (_LIST_REV_ITER_TYPE, reversed) and
+            nxt.args[0] is call_op
         ):
             skip_ops.add(nxt)
 
         elif (
-                isinstance(nxt, Leaf) and nxt.instr.opinfo.name == 'GET_ITER' and
-                len(nxt.args) == 1 and nxt.args[0] is call_op
+            isinstance(nxt, Leaf) and
+            nxt.instr.opinfo.name == 'GET_ITER' and
+            len(nxt.args) == 1 and
+            nxt.args[0] is call_op
         ):
             skip_ops.add(nxt)
             iter_val = nxt
