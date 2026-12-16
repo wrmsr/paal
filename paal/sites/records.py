@@ -108,7 +108,7 @@ class _FieldStore(ta.NamedTuple):
 def _called_as_type(cls: type) -> bool:
     """Whether `cls`'s metaclass calls it as `type` does: it has no `__call__` of its own anywhere above `type`."""
 
-    meta_mro = ta.cast('tuple[type, ...]', type(cls).__mro__)
+    meta_mro = type(cls).__mro__
     return all('__call__' not in k.__dict__ for k in meta_mro if k is not type and k is not object)
 
 

@@ -6,7 +6,6 @@ at one instruction may assume, and nothing about how an engine lowers it.
 """
 import ctypes as ct
 import types
-import typing as ta
 
 from .. import _rt
 from ..bytecode.decoding import DecodedCode
@@ -50,7 +49,7 @@ def class_member(cls: type, name: str) -> tuple[MethodCacheEntry, object] | None
     meta = type(cls)
     meta_version = 0
     if meta is not type:
-        meta_mro = ta.cast('tuple[type, ...]', meta.__mro__)
+        meta_mro = meta.__mro__
         if (
                 any(name in vars(k) for k in meta_mro if k is not object) or
                 any(

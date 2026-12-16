@@ -188,7 +188,7 @@ def test_a_type_with_its_own_class_attribute_is_not_remembered() -> None:
 def test_a_tuple_with_an_abc_in_it() -> None:
     ns = _memory()
     shape, square, blob, loud = ns['Shape'], ns['Square'], ns['Blob'], ns['Loud']
-    cases = [square(), blob(), 'text', 7, 2.5, b'raw', None, [], square]
+    cases = [square(), blob(), 'text', 7, 2.5, b'raw', None, [], square]  # type: ignore[var-annotated]
     with jit_session(threshold=1):
         for name, classes in (
                 ('str_or_shape', (str, shape)),

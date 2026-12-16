@@ -423,7 +423,6 @@ class Parser(PLexer):
         # input (',' input)*
         here = self.getpos()
         if inp := self.input():
-            inp = ta.cast(InputEffect, inp)
             near = self.getpos()
             if self.expect(lx.COMMA):
                 if rest := self.inputs():
@@ -527,11 +526,9 @@ class Parser(PLexer):
 
     def uops(self) -> list[UOp] | None:
         if uop := self.uop():
-            uop = ta.cast(UOp, uop)
             uops = [uop]
             while self.expect(lx.PLUS):
                 if uop := self.uop():
-                    uop = ta.cast(UOp, uop)
                     uops.append(uop)
                 else:
                     raise self.make_syntax_error('Expected op name or cache effect')

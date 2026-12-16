@@ -572,7 +572,7 @@ def test_callees_that_run_python() -> None:
         functools=functools,
         g2=lambda a, b: a + b,
     )
-    check(f, [(abs, [1, -2, 0]), (lambda x: -x, [3, 1, 2])], then=[
+    check(f, [(abs, [1, -2, 0]), (lambda x: -x, [3, 1, 2])], then=[  # type: ignore
         (lambda x: 1 // x, [1, 0, 2]), (lambda x: x, []), (abs, ['a']), (None, [1]),
     ])
 
