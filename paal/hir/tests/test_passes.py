@@ -1438,7 +1438,7 @@ def cond_unbox_in_loop(xs, opt):
         assert fn_warm(10, 5) == 15
 
         # 4. Conditional UnboxInt/GuardType inside a loop branch MUST NOT speculatively hoist to preheader.
-        from paal import _rt  # noqa: PLC0415
+        from ... import _rt  # noqa: PLC0415
 
         fn_cu = ns['cond_unbox_in_loop']
         drive(fn_cu, [([1, 2, 3], 10), ([1, 2, 3], 20)])

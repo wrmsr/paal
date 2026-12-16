@@ -352,13 +352,12 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
     installed_jit = False
     if preload_cache_dir and os.path.isdir(preload_cache_dir):
         try:
-            import paal  # noqa: PLC0415
-            import paal.qbe.amd64.isel  # noqa: F401, PLC0415
-            import paal.qbe.amd64.targ  # noqa: F401, PLC0415
-            import paal.qbe.arm64.isel  # noqa: F401, PLC0415
-            import paal.qbe.arm64.targ  # noqa: F401, PLC0415
-            import paal.qbe.build  # noqa: F401, PLC0415
-
+            from ... import install
+            from ...qbe import build as _build  # noqa: F401, PLC0415
+            from ...qbe.amd64 import isel as _amd64_isel  # noqa: F401, PLC0415
+            from ...qbe.amd64 import targ as _amd64_targ  # noqa: F401, PLC0415
+            from ...qbe.arm64 import isel as _arm64_isel  # noqa: F401, PLC0415
+            from ...qbe.arm64 import targ as _arm64_targ  # noqa: F401, PLC0415
             from .engine import CacheConfig  # noqa: PLC0415
             from .engine import preload_modules  # noqa: PLC0415
             from .engine import register_engine  # noqa: PLC0415
@@ -366,7 +365,7 @@ def worker_main(stdin: ta.BinaryIO, stdout: ta.BinaryIO, *, preload_cache_dir: s
             cfg = CacheConfig(cache_dir=preload_cache_dir, read_only=True)
             eng = register_engine(cfg, name='hir-reloc-worker')
             if eng.store.list_code_keys():
-                paal.install(engine='hir-reloc-worker', threshold=10**9, compile_workers=0)
+                install(engine='hir-reloc-worker', threshold=10**9, compile_workers=0)
                 installed_jit = True
                 preload_modules(eng, ('paal.qbe', 'paal.asm'), workers=1, warm_dataclasses=True)
         except Exception:  # noqa: BLE001

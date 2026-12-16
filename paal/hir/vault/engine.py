@@ -557,7 +557,7 @@ class CachingHirEngine(HirEngine):
             except UncacheableError as e:
                 return 'uncacheable', e.reason
             except Exception as e:  # noqa: BLE001
-                from paal.hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
+                from ...hir.lifting.errors import HirUnsupportedError  # noqa: PLC0415
 
                 if isinstance(e, HirUnsupportedError):
                     return 'unsupported', None
