@@ -406,7 +406,10 @@ def build_graph(
     dicts, site_plans = made.dicts, made.site_plans
     graph = lift(
         code, decoded,
-        nlocalsplus=ci.nlocalsplus, profile=made.profile, profiles=made.profiles, observed=made.observed,
+        nlocalsplus=ci.nlocalsplus,
+        profile=made.profile,
+        profiles=made.profiles,
+        observed=made.observed,
         dicts=dicts,
         # (the planner compiled for these very dicts: the lowering then checks them at entry)
         watched=(
@@ -996,6 +999,7 @@ def compile_code(
             pins_list.append(clean_t)
         pins = tuple(pins_list)
         deferred_tuples = ()
+
     if report_out is not None:
         op_counts_d: dict[str, int] = {}
         unchk_d: dict[str, int] = {}
@@ -1017,10 +1021,12 @@ def compile_code(
             unchecked_int_ops=tuple(sorted(unchk_d.items())),
             graph_text=format_graph(gen.graph),
         ))
+
     _dispose_graph(gen.graph)
     del gen
     reprof.sort()
     reprofilable_sites: tuple[int, ...] = tuple(reprof) if reprof else ()
+
     md: dict[str, ta.Any] = {}
     md['kind'] = tier.kind
     md['tier'] = tier.name
@@ -1080,4 +1086,5 @@ def compile_code(
             md['ub_wait_all'] = True
     if metadata:
         md.update(metadata)
+
     return CompiledCode(mem, md)
