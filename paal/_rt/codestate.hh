@@ -198,23 +198,39 @@ int
 paal_rt_queue_traverse(PaalCodeQueue *q, visitproc visit, void *arg);
 
 int
+paal_rt_parse_self_prefixes(PyObject *prefixes_obj, void **out);
+
+void *
+paal_rt_swap_self_prefixes_locked(PaalRtState *state, void *prefixes);
+
+void
+paal_rt_free_self_prefixes(void *prefixes);
+
+bool
+paal_cs_is_self_eligible_locked(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code);
+
+bool
+paal_cs_is_self_eligible(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code);
+
+int
 paal_rt_enqueue_code_locked(
     PaalRtState *state,
     PaalCodeState *code_state,
     PyCodeObject *code,
     bool tier_up,
     PaalRequestOrigin *origin,
-    bool requeue_if_in_flight = false
+    bool requeue_if_in_flight = false,
+    bool is_self = false
 );
 
 PaalCompileRequest
 paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight = false, bool *was_tier_up = nullptr);
 
 void
-paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[2]);
+paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[4]);
 
 void
-paal_rt_release_detached_queues(PaalCodeQueue detached[2]);
+paal_rt_release_detached_queues(PaalCodeQueue detached[4]);
 
 void
 paal_rt_enqueue_claimed(
@@ -227,7 +243,8 @@ paal_rt_enqueue_claimed(
     bool requeue_if_in_flight = false,
     bool detach_entry = false,
     void *expected_entry = nullptr,
-    bool for_storm = false
+    bool for_storm = false,
+    bool is_self = false
 );
 
 void

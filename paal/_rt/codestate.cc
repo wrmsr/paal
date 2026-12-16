@@ -4,8 +4,14 @@
 #include "python.hh"
 
 #include <stdint.h>
+#include <string.h>
+
+#include <new>
+#include <string>
+#include <vector>
 
 #include "codestate.hh"
+#include "eval.hh"
 #include "raii.hh"
 #include "rt.hh"
 
@@ -316,6 +322,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
                     &code_state->tier_up_at, _Py_atomic_load_uint64_relaxed(&code_state->native_calls) + 1);
             }
             _Py_atomic_store_uint32_relaxed(&code_state->hookless_queued, 0);
+            _Py_atomic_store_uint8_relaxed(&code_state->self_code, 0);
             _Py_atomic_store_uint64_relaxed(&code_state->generation, want_gen);
             paal_cs_refresh_fast(code_state);
         }
@@ -390,6 +397,7 @@ paal_rt_get_or_create_code_state(PaalRtState *state, PyCodeObject *code)
     code_state->last_storm_ns = 0;
     code_state->storm_recompiles = 0;
     code_state->detached_for_storm = 0;
+    code_state->self_code = 0;
 
     if (PyUnstable_Code_SetExtra(reinterpret_cast<PyObject *>(code), paal_rt_extra_index, code_state) != 0) {
         PyMem_RawFree(code_state);
@@ -463,7 +471,9 @@ paal_rt_origin_of_frame(_PyInterpreterFrame *frame)
     }
     origin.globals_addr = reinterpret_cast<uintptr_t>(frame->f_globals);
     origin.builtins_addr = reinterpret_cast<uintptr_t>(frame->f_builtins);
-    if (!PyErr_Occurred() && PyStackRef_FunctionCheck(frame->f_funcobj)) {
+    // On self-accel scratch threads, skip allocating a GC-tracked PyWeakref_NewRef so scratch mimalloc segments
+    // stay 100% free of surviving objects; `_dicts_of` resolves module dicts cleanly via `(globals_addr, builtins_addr)`.
+    if (!paal_rt_tls_self && !PyErr_Occurred() && PyStackRef_FunctionCheck(frame->f_funcobj)) {
         origin.function_ref = PyWeakref_NewRef(PyStackRef_AsPyObjectBorrow(frame->f_funcobj), nullptr);
         if (origin.function_ref == nullptr) {
             PyErr_Clear();
@@ -680,17 +690,137 @@ paal_rt_refresh_effective_threshold_locked(PaalRtState *state)
 
 
 int
+paal_rt_parse_self_prefixes(PyObject *prefixes_obj, void **out)
+{
+    *out = nullptr;
+    if (prefixes_obj == nullptr || prefixes_obj == Py_None) {
+        return 0;
+    }
+    paal::PyRef seq = paal::PyRef::steal(PySequence_Fast(prefixes_obj, "self_prefixes must be a sequence of str"));
+    if (!seq) {
+        return -1;
+    }
+    auto *vec = new (std::nothrow) std::vector<std::string>();
+    if (vec == nullptr) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    Py_ssize_t n = PySequence_Fast_GET_SIZE(seq.get());
+    PyObject **items = PySequence_Fast_ITEMS(seq.get());
+    try {
+        vec->reserve(static_cast<size_t>(n));
+        for (Py_ssize_t i = 0; i < n; i++) {
+            if (!PyUnicode_Check(items[i])) {
+                delete vec;
+                PyErr_SetString(PyExc_TypeError, "self_prefixes entries must be str");
+                return -1;
+            }
+            Py_ssize_t len = 0;
+            const char *s = PyUnicode_AsUTF8AndSize(items[i], &len);
+            if (s == nullptr) {
+                delete vec;
+                return -1;
+            }
+            if (len > 0) {
+                vec->emplace_back(s, static_cast<size_t>(len));
+            }
+        }
+    } catch (...) {
+        delete vec;
+        PyErr_NoMemory();
+        return -1;
+    }
+    *out = vec;
+    return 0;
+}
+
+
+void *
+paal_rt_swap_self_prefixes_locked(PaalRtState *state, void *prefixes)
+{
+    void *old = state->self_prefixes;
+    state->self_prefixes = prefixes;
+    return old;
+}
+
+
+void
+paal_rt_free_self_prefixes(void *prefixes)
+{
+    delete static_cast<std::vector<std::string> *>(prefixes);
+}
+
+
+bool
+paal_cs_is_self_eligible_locked(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code)
+{
+    uint8_t tag = _Py_atomic_load_uint8_relaxed(&cs->self_code);
+    if (tag != 0) {
+        return tag == 1;
+    }
+    bool match = false;
+    // Skip generators/coroutines (mostly short-lived `<genexpr>` comprehensions in compiler passes) and huge
+    // multi-kilobyte dispatch functions whose one-time compile cost exceeds live no-vault payback.
+    bool is_gen = (code->co_flags & (CO_GENERATOR | CO_COROUTINE | CO_ASYNC_GENERATOR)) != 0;
+    uint64_t max_bc = _Py_atomic_load_uint64_relaxed(&state->self_max_bytecode);
+    uint64_t bc_bytes = static_cast<uint64_t>(Py_SIZE(code)) * sizeof(_Py_CODEUNIT);
+    const auto *prefixes = static_cast<const std::vector<std::string> *>(state->self_prefixes);
+    if (!is_gen && (max_bc == 0 || bc_bytes <= max_bc) &&
+            prefixes != nullptr && !prefixes->empty() && code->co_filename != nullptr &&
+            PyUnicode_Check(code->co_filename)) {
+        const char *fname = nullptr;
+        Py_ssize_t flen = 0;
+        if (PyUnicode_IS_ASCII(code->co_filename)) {
+            fname = reinterpret_cast<const char *>(PyUnicode_DATA(code->co_filename));
+            flen = PyUnicode_GET_LENGTH(code->co_filename);
+        }
+        else {
+            fname = PyUnicode_AsUTF8AndSize(code->co_filename, &flen);
+            if (fname == nullptr) {
+                PyErr_Clear();
+            }
+        }
+        if (fname != nullptr && flen > 0) {
+            size_t ulen = static_cast<size_t>(flen);
+            for (const std::string &p : *prefixes) {
+                if (ulen >= p.size() && memcmp(fname, p.data(), p.size()) == 0) {
+                    match = true;
+                    break;
+                }
+            }
+        }
+    }
+    _Py_atomic_store_uint8_relaxed(&cs->self_code, match ? 1u : 2u);
+    return match;
+}
+
+
+bool
+paal_cs_is_self_eligible(PaalRtState *state, PaalCodeState *cs, PyCodeObject *code)
+{
+    uint8_t tag = _Py_atomic_load_uint8_relaxed(&cs->self_code);
+    if (tag != 0) {
+        return tag == 1;
+    }
+    paal::RuntimeLockGuard guard;
+    return paal_cs_is_self_eligible_locked(state, cs, code);
+}
+
+
+int
 paal_rt_enqueue_code_locked(
     PaalRtState *state,
     PaalCodeState *code_state,
     PyCodeObject *code,
     bool tier_up,
     PaalRequestOrigin *origin,
-    bool requeue_if_in_flight
+    bool requeue_if_in_flight,
+    bool is_self
 ) {
     if (!tier_up) {
-        int rc = paal_rt_queue_push(&state->compile_queue, code, origin);
-        if (rc == 0) {
+        PaalCodeQueue *q = is_self ? &state->self_compile_queue : &state->compile_queue;
+        int rc = paal_rt_queue_push(q, code, origin);
+        if (rc == 0 && !is_self) {
             paal_rt_refresh_effective_threshold_locked(state);
         }
         return rc;
@@ -702,7 +832,8 @@ paal_rt_enqueue_code_locked(
         }
         return 0;
     }
-    int rc = paal_rt_queue_push(&state->tier_up_queue, code, origin);
+    PaalCodeQueue *tq = is_self ? &state->self_tier_up_queue : &state->tier_up_queue;
+    int rc = paal_rt_queue_push(tq, code, origin);
     if (rc == 0) {
         _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_QUEUED);
     }
@@ -714,30 +845,72 @@ paal_rt_enqueue_code_locked(
 // goes - a program's hot path recompiles promptly, and nothing starves behind it (docs/50).
 #define PAAL_TIER_UP_STREAK 3
 
+static PaalCompileRequest
+paal_rt_take_tier_up_locked(
+    PaalRtState *state,
+    PaalCodeQueue *tq,
+    bool mark_in_flight,
+    bool *was_tier_up
+) {
+    paal_rt_queue_hottest_to_head(tq, state, true);
+    PaalCompileRequest request = paal_rt_queue_take(tq);
+    PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
+    if (code_state != nullptr) {
+        _Py_atomic_store_int_release(
+            &code_state->tier_up_queued,
+            mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE
+        );
+        if (!mark_in_flight) {
+            paal_cs_restore_detached_locked(code_state);
+        }
+    }
+    if (was_tier_up != nullptr) {
+        *was_tier_up = true;
+    }
+    return request;
+}
+
+
 PaalCompileRequest
 paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight, bool *was_tier_up)
 {
+    bool has_user = (state->tier_up_queue.len != 0 || state->compile_queue.len != 0);
+    bool has_self = (state->self_tier_up_queue.len != 0 || state->self_compile_queue.len != 0);
+    bool take_self = has_self && (
+        !has_user ||
+        (state->self_interleave > 0 && state->self_user_streak >= state->self_interleave)
+    );
+
+    if (take_self) {
+        state->self_user_streak = 0;
+        if (
+            state->self_tier_up_queue.len != 0 &&
+            (state->self_compile_queue.len == 0 || state->self_tier_up_streak < PAAL_TIER_UP_STREAK)
+        ) {
+            state->self_tier_up_streak++;
+            return paal_rt_take_tier_up_locked(state, &state->self_tier_up_queue, mark_in_flight, was_tier_up);
+        }
+        state->self_tier_up_streak = 0;
+        paal_rt_queue_hottest_to_head(&state->self_compile_queue, state, false);
+        if (was_tier_up != nullptr) {
+            *was_tier_up = false;
+        }
+        return paal_rt_queue_take(&state->self_compile_queue);
+    }
+
+    if (has_user && has_self) {
+        state->self_user_streak++;
+    }
+    else if (!has_self) {
+        state->self_user_streak = 0;
+    }
+
     if (
         state->tier_up_queue.len != 0 &&
         (state->compile_queue.len == 0 || state->tier_up_streak < PAAL_TIER_UP_STREAK)
     ) {
         state->tier_up_streak++;
-        paal_rt_queue_hottest_to_head(&state->tier_up_queue, state, true);
-        PaalCompileRequest request = paal_rt_queue_take(&state->tier_up_queue);
-        PaalCodeState *code_state = request.code != nullptr ? paal_rt_find_code_state(state, request.code) : nullptr;
-        if (code_state != nullptr) {
-            _Py_atomic_store_int_release(
-                &code_state->tier_up_queued,
-                mark_in_flight ? PAAL_TIER_UP_IN_FLIGHT : PAAL_TIER_UP_IDLE
-            );
-            if (!mark_in_flight) {
-                paal_cs_restore_detached_locked(code_state);
-            }
-        }
-        if (was_tier_up != nullptr) {
-            *was_tier_up = true;
-        }
-        return request;
+        return paal_rt_take_tier_up_locked(state, &state->tier_up_queue, mark_in_flight, was_tier_up);
     }
     state->tier_up_streak = 0;
     paal_rt_queue_hottest_to_head(&state->compile_queue, state, false);
@@ -750,22 +923,28 @@ paal_rt_take_compile_request_locked(PaalRtState *state, bool mark_in_flight, boo
 }
 
 
-// Both queues, emptied: under the runtime lock, into `detached` (two queues), which the caller releases with
+// All four queues, emptied: under the runtime lock, into `detached`, which the caller releases with
 // paal_rt_release_detached_queues once the lock is dropped.
 void
-paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[2])
+paal_rt_detach_compile_queues(PaalRtState *state, PaalCodeQueue detached[4])
 {
     detached[0] = paal_rt_queue_detach(&state->tier_up_queue);
     detached[1] = paal_rt_queue_detach(&state->compile_queue);
+    detached[2] = paal_rt_queue_detach(&state->self_tier_up_queue);
+    detached[3] = paal_rt_queue_detach(&state->self_compile_queue);
+    state->tier_up_streak = 0;
+    state->self_tier_up_streak = 0;
+    state->self_user_streak = 0;
     paal_rt_refresh_effective_threshold_locked(state);
 }
 
 
 void
-paal_rt_release_detached_queues(PaalCodeQueue detached[2])
+paal_rt_release_detached_queues(PaalCodeQueue detached[4])
 {
-    paal_rt_queue_release(&detached[0]);
-    paal_rt_queue_release(&detached[1]);
+    for (int i = 0; i < 4; i++) {
+        paal_rt_queue_release(&detached[i]);
+    }
 }
 
 
@@ -790,7 +969,8 @@ paal_rt_enqueue_claimed(
     bool requeue_if_in_flight,
     bool detach_entry,
     void *expected_entry,
-    bool for_storm
+    bool for_storm,
+    bool is_self
 ) {
     PaalRequestOrigin origin = paal_rt_origin_of_frame(frame);  // (addresses only, while an exception is set)
     PyObject *resumed_with = PyErr_GetRaisedException();
@@ -807,7 +987,8 @@ paal_rt_enqueue_claimed(
                 code,
                 tier_up,
                 &origin,
-                requeue_if_in_flight
+                requeue_if_in_flight,
+                is_self
             );
             if (
                 rc == 0 &&
@@ -924,6 +1105,7 @@ paal_rt_note_deopt(
     if (observed_entry == nullptr) {
         return;
     }
+    bool is_self = paal_rt_tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
     paal_rt_enqueue_claimed(
         state,
         code_state,
@@ -934,7 +1116,8 @@ paal_rt_note_deopt(
         false,
         should_detach,
         observed_entry,
-        for_storm
+        for_storm,
+        is_self
     );
 }
 

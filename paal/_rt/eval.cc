@@ -24,6 +24,8 @@ PaalRtState *paal_rt_hot_state = nullptr;
 
 // Per-thread "never JIT on this thread" (the JIT compiler thread itself).
 constinit thread_local bool paal_rt_tls_disabled PAAL_TLS_FAST = false;
+// Per-thread "live self-acceleration mode" (enabled on ephemeral scratch threads during compiler execution).
+constinit thread_local bool paal_rt_tls_self PAAL_TLS_FAST = false;
 
 uint64_t paal_rt_own_monitors = 0;
 
@@ -298,16 +300,31 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
                 }
             }
             else if (status == PAAL_CODE_COUNTING) {
-                uint64_t n = paal_cs_bump(&code_state->counter);
-                if (
-                    n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
-                    paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
-                ) {
-                    enqueue_first = true;
+                if (__builtin_expect(paal_rt_tls_self, 0)) {
+                    if (paal_cs_is_self_eligible_locked(state, code_state, code)) {
+                        uint64_t n = paal_cs_bump(&code_state->counter);
+                        if (
+                            n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                            paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+                        ) {
+                            enqueue_first = true;
+                        }
+                    }
+                }
+                else {
+                    uint64_t n = paal_cs_bump(&code_state->counter);
+                    if (
+                        n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                        paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+                    ) {
+                        enqueue_first = true;
+                    }
                 }
             }
             else if (status == PAAL_CODE_QUEUED) {
-                paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+                if (!paal_rt_tls_self || paal_cs_is_self_eligible_locked(state, code_state, code)) {
+                    paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+                }
             }
         }
     }
@@ -315,10 +332,14 @@ paal_eval_frame_locked(PyThreadState *tstate, _PyInterpreterFrame *frame, int th
     // The requests go in once the lock is dropped, as the lock-free path's do: each takes where it came from with it
     // (docs/63). (The transition was claimed above, so no one else queues this code meanwhile.)
     if (enqueue_tier_up) {
-        paal_rt_enqueue_claimed(state, entry_code_state, code, -1, true, frame, true);
+        bool is_self = paal_rt_tls_self || (_Py_atomic_load_uint8_relaxed(&entry_code_state->self_code) == 1);
+        paal_rt_enqueue_claimed(
+            state, entry_code_state, code, -1, true, frame, true, false, nullptr, false, is_self);
     }
     if (enqueue_first) {
-        paal_rt_enqueue_claimed(state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame);
+        bool is_self = paal_rt_tls_self;
+        paal_rt_enqueue_claimed(
+            state, entry_code_state, code, PAAL_CODE_COUNTING, false, frame, false, false, nullptr, false, is_self);
     }
 
     if (entry != nullptr) {
@@ -374,16 +395,33 @@ paal_eval_frame(PyThreadState *tstate, _PyInterpreterFrame *frame, int throwflag
         }
     }
     else if (status == PAAL_CODE_COUNTING) {
-        uint64_t n = paal_cs_bump(&code_state->counter);
-        if (
-            n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
-            paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
-        ) {
-            paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
+        if (__builtin_expect(paal_rt_tls_self, 0)) {
+            if (paal_cs_is_self_eligible(state, code_state, code)) {
+                uint64_t n = paal_cs_bump(&code_state->counter);
+                if (
+                    n >= _Py_atomic_load_uint64_relaxed(&state->self_threshold) &&
+                    paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+                ) {
+                    paal_rt_enqueue_claimed(
+                        state, code_state, code, PAAL_CODE_COUNTING, false, frame,
+                        false, false, nullptr, false, true);
+                }
+            }
+        }
+        else {
+            uint64_t n = paal_cs_bump(&code_state->counter);
+            if (
+                n >= _Py_atomic_load_uint64_relaxed(&state->effective_threshold) &&
+                paal_cs_claim_status(code_state, PAAL_CODE_COUNTING, PAAL_CODE_QUEUED)
+            ) {
+                paal_rt_enqueue_claimed(state, code_state, code, PAAL_CODE_COUNTING, false, frame);
+            }
         }
     }
     else if (status == PAAL_CODE_QUEUED) {
-        paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+        if (!paal_rt_tls_self || paal_cs_is_self_eligible(state, code_state, code)) {
+            paal_cs_bump(&code_state->counter);  // its place in the queue (docs/54)
+        }
     }
 
     return _PyEval_EvalFrameDefault(tstate, frame, throwflag);

@@ -24,6 +24,7 @@ from ...clean import EMPTY_DICT
 from ...clean import clone_clean
 from ...clean import clone_clean_metadata
 from ...clean import format_exc_clean
+from ...clean import is_scratch_thread
 from ...compiler import CompileFailure
 from ...compiler import format_instructions
 from ...runtime import CodeMap
@@ -1056,45 +1057,54 @@ class HirEngine:
                 cur_made = base_made
 
             try:
-                while True:
-                    if tier.speculates:
-                        cur_made = dc.replace(cur_made, site_plans=plan_sites(
-                            code,
-                            s_profile,
-                            # (the one pair of dicts the runtime found the code running with, if it found one)
-                            global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
-                            despecialize=cur_made.despecialize,
-                        ))
+                enable_self = runtime.self_accel and is_scratch_thread()
+                if enable_self:
+                    _rt.set_thread_self_accel(True)
+                    _rt.set_thread_disabled(False)
+                try:
+                    while True:
+                        if tier.speculates:
+                            cur_made = dc.replace(cur_made, site_plans=plan_sites(
+                                code,
+                                s_profile,
+                                # (the one pair of dicts the runtime found the code running with, if it found one)
+                                global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
+                                despecialize=cur_made.despecialize,
+                            ))
 
-                    try:
-                        rep_out: list[CompileReport] | None = [] if self.on_compile is not None else None
-                        out = compile_code(
-                            code,
-                            cur_made,
-                            direct_entries=self.direct_entries and tier.speculates,
-                            check_stop=lambda: runtime.is_stopping,
-                            report_out=rep_out,
-                        )
-                        s_report = rep_out[0] if rep_out else None
-                        return (
-                            'ok',
-                            (
-                                out,
-                                s_callees,
-                                s_callee_big,
-                                s_callee_despec,
-                                s_callee_md,
-                                s_callee_rev,
-                                s_waited,
-                                s_report,
-                            ),
-                        )
-                    except HirUnsupportedError as e:
-                        # one instruction whose typed form cannot be made: compiled again with it lifted as itself
-                        given_up = cur_made.despecialize
-                        if e.site is None or e.site in given_up or len(given_up) >= MAX_SITES_GIVEN_UP:
-                            return 'unsupported', (e.reason, e.detail)
-                        cur_made = dc.replace(cur_made, despecialize=frozenset(given_up) | {e.site})
+                        try:
+                            rep_out: list[CompileReport] | None = [] if self.on_compile is not None else None
+                            out = compile_code(
+                                code,
+                                cur_made,
+                                direct_entries=self.direct_entries and tier.speculates,
+                                check_stop=lambda: runtime.is_stopping,
+                                report_out=rep_out,
+                            )
+                            s_report = rep_out[0] if rep_out else None
+                            return (
+                                'ok',
+                                (
+                                    out,
+                                    s_callees,
+                                    s_callee_big,
+                                    s_callee_despec,
+                                    s_callee_md,
+                                    s_callee_rev,
+                                    s_waited,
+                                    s_report,
+                                ),
+                            )
+                        except HirUnsupportedError as e:
+                            # one instruction whose typed form cannot be made: compiled again with it lifted as itself
+                            given_up = cur_made.despecialize
+                            if e.site is None or e.site in given_up or len(given_up) >= MAX_SITES_GIVEN_UP:
+                                return 'unsupported', (e.reason, e.detail)
+                            cur_made = dc.replace(cur_made, despecialize=frozenset(given_up) | {e.site})
+                finally:
+                    if enable_self:
+                        _rt.set_thread_disabled(True)
+                        _rt.set_thread_self_accel(False)
             except MemoryError:
                 raise
             except Exception as e:  # noqa: BLE001

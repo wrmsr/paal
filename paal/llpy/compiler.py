@@ -2129,15 +2129,22 @@ class StubRegistry:
 
                 return check.not_none(self.resolve_addr(sub_name, syms, arch=a))
 
-            stub = compile_stub(
-                fn,
-                syms,
-                name=name,
-                spec=spec,
-                arch=a,
-                fast=name in self._fast,
-                stub_resolver=_resolve_sub,
-            )
+            prev_disabled = _rt.is_thread_disabled()
+            if not prev_disabled:
+                _rt.set_thread_disabled(True)
+            try:
+                stub = compile_stub(
+                    fn,
+                    syms,
+                    name=name,
+                    spec=spec,
+                    arch=a,
+                    fast=name in self._fast,
+                    stub_resolver=_resolve_sub,
+                )
+            finally:
+                if not prev_disabled:
+                    _rt.set_thread_disabled(False)
             return self.store_compiled_mem(key, stub.mem)
         finally:
             with self._lock:

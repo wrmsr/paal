@@ -9,6 +9,9 @@
 
 
 void
+paal_feedback_note_type_raw(PyObject *tagged);
+
+void
 paal_feedback_note_type(PyObject *tagged);
 
 void

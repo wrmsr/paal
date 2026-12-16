@@ -71,6 +71,10 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         const_cast<char *>("hookless"),
         const_cast<char *>("monitoring_disable"),
         const_cast<char *>("storm_window_ns"),
+        const_cast<char *>("self_threshold"),
+        const_cast<char *>("self_prefixes"),
+        const_cast<char *>("self_interleave"),
+        const_cast<char *>("self_max_bytecode"),
         nullptr,
     };
     unsigned long long threshold = 10;
@@ -79,22 +83,36 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     int hookless = 0;
     PyObject *monitoring_disable = nullptr;
     long long storm_window_ns = PAAL_DEOPT_WINDOW_DEFAULT_NS;
+    unsigned long long self_threshold = 200;
+    PyObject *self_prefixes_obj = nullptr;
+    int self_interleave = 0;
+    unsigned long long self_max_bytecode = 4096;
     if (!PyArg_ParseTupleAndKeywords(
         args,
         kwargs,
-        "|KpppOL:install",
+        "|KpppOLKOiK:install",
         kwlist,
         &threshold,
         &call_stats,
         &fresh,
         &hookless,
         &monitoring_disable,
-        &storm_window_ns
+        &storm_window_ns,
+        &self_threshold,
+        &self_prefixes_obj,
+        &self_interleave,
+        &self_max_bytecode
     )) {
         return nullptr;
     }
     if (threshold == 0) {
         threshold = 1;
+    }
+    if (self_threshold == 0) {
+        self_threshold = 1;
+    }
+    if (self_interleave < 0) {
+        self_interleave = 0;
     }
 
     PyInterpreterState *interp = PyInterpreterState_Get();
@@ -127,6 +145,11 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
+    void *parsed_self_prefixes = nullptr;
+    if (paal_rt_parse_self_prefixes(self_prefixes_obj, &parsed_self_prefixes) < 0) {
+        return nullptr;
+    }
+
     state->previous_eval_frame = current;
     Py_XSETREF(state->monitoring_disable, hookless ? Py_XNewRef(monitoring_disable) : nullptr);
     {
@@ -138,11 +161,18 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
     _Py_atomic_store_uint64_relaxed(&paal_rt_own_monitors, hookless ? PAAL_OWN_MONITORS : 0);
 
     uint64_t gen;
+    void *old_self_prefixes = nullptr;
     {
         paal::RuntimeLockGuard guard;
         _Py_atomic_store_ptr_relaxed(&state->interp, interp);
         state->threshold = static_cast<uint64_t>(threshold);
         _Py_atomic_store_uint64_relaxed(&state->effective_threshold, state->threshold);
+        _Py_atomic_store_uint64_relaxed(&state->self_threshold, static_cast<uint64_t>(self_threshold));
+        _Py_atomic_store_uint64_relaxed(&state->self_max_bytecode, static_cast<uint64_t>(self_max_bytecode));
+        state->self_interleave = self_interleave;
+        state->self_tier_up_streak = 0;
+        state->self_user_streak = 0;
+        old_self_prefixes = paal_rt_swap_self_prefixes_locked(state, parsed_self_prefixes);
         _Py_atomic_store_int64_relaxed(&state->storm_window_ns, static_cast<int64_t>(storm_window_ns));
         _Py_atomic_store_int_relaxed(&state->call_stats, call_stats);
         _Py_atomic_store_int_relaxed(&state->hookless, hookless);
@@ -155,6 +185,7 @@ paal_rt_install(PyObject *module, PyObject *args, PyObject *kwargs)
         state->next_active = paal_rt_active_states;
         paal_rt_active_states = state;
     }
+    paal_rt_free_self_prefixes(old_self_prefixes);
 
     // publish for the hook's lock-free path (after every field above is set)
     // (the word generated code compares a code state's generation with before entering its code directly: no
@@ -219,11 +250,13 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         _Py_atomic_store_int_relaxed(&state->hookless, 0);
     }
 
-    PaalCodeQueue detached[2];
+    PaalCodeQueue detached[4];
+    void *old_self_prefixes = nullptr;
     {
         paal::RuntimeLockGuard guard;
         _Py_atomic_store_int_release(&state->installed, 0);
         _Py_atomic_store_ptr_relaxed(&state->interp, nullptr);
+        old_self_prefixes = paal_rt_swap_self_prefixes_locked(state, nullptr);
         paal_fast_list_clear_all();
         PaalRtState **link = &paal_rt_active_states;
         while (*link != nullptr) {
@@ -238,6 +271,7 @@ paal_rt_uninstall(PyObject *module, PyObject *Py_UNUSED(args))
         // States (including any left QUEUED with the now-released queue) are no longer enumerable - they live on their
         // code objects' co_extra. A future re-install bumps the generation, so each resets to COUNTING on next access.
     }
+    paal_rt_free_self_prefixes(old_self_prefixes);
     paal_rt_release_detached_queues(detached);
     paal_noted_types_settle();  // (docs/63: no compile thread is left to; the registry must not keep a type)
 
@@ -313,6 +347,31 @@ paal_rt_set_thread_disabled(PyObject *module, PyObject *arg)
         return nullptr;
     }
     paal_rt_tls_disabled = disabled != 0;
+    Py_RETURN_NONE;
+}
+
+
+static PyObject *
+paal_rt_is_thread_disabled(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    return PyBool_FromLong(paal_rt_tls_disabled ? 1 : 0);
+}
+
+
+static PyObject *
+paal_rt_set_thread_self_accel(PyObject *module, PyObject *arg)
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+    int enabled = PyObject_IsTrue(arg);
+    if (enabled < 0) {
+        return nullptr;
+    }
+    paal_rt_tls_self = enabled != 0;
     Py_RETURN_NONE;
 }
 
@@ -790,7 +849,7 @@ paal_rt_enqueue_compile_request(PyObject *module, PyObject *arg)
 }
 
 
-// The number of code objects waiting in the compile queue (observability: e.g. waiting for the JIT to go idle).
+// The number of code objects waiting in the compile queues (user + self) (observability: waiting for JIT to go idle).
 static PyObject *
 paal_rt_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
 {
@@ -801,9 +860,42 @@ paal_rt_get_compile_queue_length(PyObject *module, PyObject *Py_UNUSED(args))
     Py_ssize_t n = 0;
     {
         paal::RuntimeLockGuard guard;
-        n = state->compile_queue.len + state->tier_up_queue.len;
+        n = (
+            state->compile_queue.len +
+            state->tier_up_queue.len +
+            state->self_compile_queue.len +
+            state->self_tier_up_queue.len
+        );
     }
     return PyLong_FromSsize_t(n);
+}
+
+
+static PyObject *
+paal_rt_get_queue_stats(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    PaalRtState *state = paal_rt_get_state(module);
+    if (state == nullptr) {
+        return nullptr;
+    }
+    Py_ssize_t uc = 0;
+    Py_ssize_t ut = 0;
+    Py_ssize_t sc = 0;
+    Py_ssize_t st = 0;
+    {
+        paal::RuntimeLockGuard guard;
+        uc = state->compile_queue.len;
+        ut = state->tier_up_queue.len;
+        sc = state->self_compile_queue.len;
+        st = state->self_tier_up_queue.len;
+    }
+    return Py_BuildValue(
+        "{s:n,s:n,s:n,s:n}",
+        "user_compile", uc,
+        "user_tier_up", ut,
+        "self_compile", sc,
+        "self_tier_up", st
+    );
 }
 
 
@@ -828,7 +920,8 @@ paal_rt_request_tier_up(PyObject *module, PyObject *arg)
     }
     _Py_atomic_store_uint64_relaxed(&code_state->tier_up_at, 0);
     paal_cs_refresh_fast(code_state);
-    if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, true) < 0) {
+    bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
+    if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, true, is_self) < 0) {
         return nullptr;
     }
     Py_RETURN_TRUE;
@@ -1013,7 +1106,8 @@ paal_rt_finish_compile_request(PyObject *module, PyObject *arg)
         if (cur_q == PAAL_TIER_UP_REQUEUE &&
                 state->installed && paal_cs_status(code_state) == PAAL_CODE_READY) {
             _Py_atomic_store_int_release(&code_state->tier_up_queued, PAAL_TIER_UP_IDLE);
-            if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, false) < 0) {
+            bool is_self = (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
+            if (paal_rt_enqueue_code_locked(state, code_state, code, true, nullptr, false, is_self) < 0) {
                 PyErr_Clear();
                 paal_cs_restore_detached_locked(code_state);
             }
@@ -1466,7 +1560,7 @@ paal_rt_note_type(PyObject *module, PyObject *arg)
         PyErr_SetString(PyExc_TypeError, "expected a type");
         return nullptr;
     }
-    paal_feedback_note_type(arg);
+    paal_feedback_note_type_raw(arg);
     Py_RETURN_NONE;
 }
 
@@ -2251,9 +2345,17 @@ paal_rt_exec(PyObject *module)
     state->generation = 0;
     state->compile_queue = PaalCodeQueue{};
     state->tier_up_queue = PaalCodeQueue{};
+    state->self_compile_queue = PaalCodeQueue{};
+    state->self_tier_up_queue = PaalCodeQueue{};
     state->tier_up_streak = 0;
+    state->self_tier_up_streak = 0;
+    state->self_user_streak = 0;
     state->threshold = 10;
     state->effective_threshold = 10;
+    state->self_threshold = 200;
+    state->self_max_bytecode = 4096;
+    state->self_interleave = 0;
+    state->self_prefixes = nullptr;
     state->storm_window_ns = PAAL_DEOPT_WINDOW_DEFAULT_NS;
     state->call_stats = 0;
     state->code_memory_type = nullptr;
@@ -2341,7 +2443,9 @@ paal_rt_traverse(PyObject *module, visitproc visit, void *arg)
     // not visit them here (and holds no reference to the codes: no leak). Only the compile queue holds code refs.
     if (
         paal_rt_queue_traverse(&state->tier_up_queue, visit, arg) < 0 ||
-        paal_rt_queue_traverse(&state->compile_queue, visit, arg) < 0
+        paal_rt_queue_traverse(&state->compile_queue, visit, arg) < 0 ||
+        paal_rt_queue_traverse(&state->self_tier_up_queue, visit, arg) < 0 ||
+        paal_rt_queue_traverse(&state->self_compile_queue, visit, arg) < 0
     ) {
         return -1;
     }
@@ -2366,12 +2470,15 @@ paal_rt_clear(PyObject *module)
         return 0;
     }
 
-    PaalCodeQueue detached[2];
+    PaalCodeQueue detached[4];
+    void *old_self_prefixes = nullptr;
     {
         paal::RuntimeLockGuard guard;
+        old_self_prefixes = paal_rt_swap_self_prefixes_locked(state, nullptr);
         paal_rt_detach_compile_queues(state, detached);
         // Per-code states are reaped by the co_extra freefunc when their code objects are collected, not here.
     }
+    paal_rt_free_self_prefixes(old_self_prefixes);
     paal_rt_release_detached_queues(detached);
     Py_CLEAR(state->code_memory_type);
     Py_CLEAR(state->raw_words_type);

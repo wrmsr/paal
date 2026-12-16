@@ -48,6 +48,7 @@ static_assert(PY_MONITORING_EVENT_PY_START == 0, "PY_START is the first monitori
 // Shared state published for the hook & direct-call lock-free paths (defined in eval.cc).
 extern PaalRtState *paal_rt_hot_state;
 extern constinit thread_local bool paal_rt_tls_disabled PAAL_TLS_FAST;
+extern constinit thread_local bool paal_rt_tls_self PAAL_TLS_FAST;
 extern uintptr_t paal_rt_clean_ivers;
 extern uintptr_t paal_rt_monitored_ivers;
 
@@ -350,7 +351,9 @@ paal_rt_enter_ready(
     if (at != 0 || _Py_atomic_load_int_relaxed(&state->call_stats)) {
         uint64_t calls = paal_cs_bump(&code_state->native_calls);
         if (at != 0 && calls >= at && _Py_atomic_compare_exchange_uint64(&code_state->tier_up_at, &at, 0)) {
-            paal_rt_enqueue_claimed(state, code_state, code, -1, true, frame, true);
+            bool is_self = paal_rt_tls_self || (_Py_atomic_load_uint8_relaxed(&code_state->self_code) == 1);
+            paal_rt_enqueue_claimed(
+                state, code_state, code, -1, true, frame, true, false, nullptr, false, is_self);
         }
     }
     return paal_rt_run_native(tstate, frame, entry, code_state);

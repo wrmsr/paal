@@ -14,3 +14,4 @@ class Config:
     direct_entries: bool | None = None
     threshold: int | None = None
     compile_workers: int | None = None
+    self_accel: bool | None = None

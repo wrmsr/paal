@@ -1,3 +1,4 @@
+import os
 import sys
 import types
 import typing as ta
@@ -104,6 +105,25 @@ _session_engine: list[str] = []
 
 DEFAULT_THRESHOLD = 10
 DEFAULT_COMPILE_WORKERS = 0
+DEFAULT_SELF_THRESHOLD = 1000
+DEFAULT_SELF_INTERLEAVE = 0
+DEFAULT_SELF_MAX_BYTECODE = 4096
+
+
+def _self_accel_prefixes() -> tuple[str, ...]:
+    """
+    Filename prefixes of the hot backend packages eligible for live self-acceleration on `paal-scratch` threads.
+    Covers `qbe`, `asm`, `cpy`, and `mir` (~73% of total HIR compile time / ~92% of Python compile time in ~480
+    functions), while excluding `hir` (1,200+ lower-ROI functions that cause cold-start self-compile cascades),
+    runtime/coordinator/clean/vault/llpy/rote/viz/test glue, and stdlib.
+    """
+
+    root = os.path.dirname(_as_code(install).co_filename)
+    sep = os.sep
+    return tuple(
+        os.path.join(root, sub) + sep
+        for sub in ('qbe', 'asm', 'cpy', 'mir')
+    )
 
 
 def install(
@@ -114,6 +134,10 @@ def install(
         engine: str | None = None,
         hookless: bool | None = None,
         direct_entries: bool | None = None,
+        self_accel: bool = False,
+        self_threshold: int = DEFAULT_SELF_THRESHOLD,
+        self_interleave: int = DEFAULT_SELF_INTERLEAVE,
+        self_max_bytecode: int = DEFAULT_SELF_MAX_BYTECODE,
 ) -> None:
     # call_stats=True counts every native call in get_code_state()['native_calls'] (tests use it to prove code ran
     # native). Off by default: a per-call store to shared state costs scaling under free threading.
@@ -130,6 +154,12 @@ def install(
         hookless = _default_hookless and bool(getattr(eng, 'hookless', False))
     if hookless and not getattr(eng, 'hookless', False):
         raise ValueError('hookless=True is for an engine whose code can be entered with no hook (engine="hir")')
+    if self_accel and not hasattr(eng, 'direct_entries'):
+        raise ValueError('self_accel=True is only supported with the hir engine (engine="hir")')
+    if self_accel and hookless:
+        raise ValueError('self_accel=True is not supported with hookless=True')
+    if self_max_bytecode < 0:
+        raise ValueError('self_max_bytecode must be >= 0')
     # direct_entries=True (docs/80; engine='hir'): a compiled function gets an entry of its own that a compiled
     # caller calls with the call's window - the callee makes its frame, where the runtime made it and asked its eight
     # questions first. Not with call_stats, which counts every call.
@@ -160,7 +190,17 @@ def install(
     from .clean import disable_scratch_runner_code  # noqa: PLC0415
     from .runtime import _RUNTIME  # noqa: PLC0415
 
-    start_runtime(compile_workers)
+    # Reject toggling self_accel while an active session is installed (matches hookless mode switching); after a bare
+    # `uninstall()` from `self_accel=False`, recycle idle workers if the new install switches `self_accel`.
+    workers_alive = _RUNTIME._thread is not None and _RUNTIME._thread.is_alive()  # noqa: SLF001
+    if workers_alive and _RUNTIME.self_accel != bool(self_accel):
+        if _rt.is_installed():
+            raise RuntimeError(
+                'paal is already installed with a different self_accel mode: shut it down before switching',
+            )
+        shutdown_runtime()
+
+    start_runtime(compile_workers, self_accel=self_accel)
     # Keep the eval-frame hook disabled on the installing thread while completing install teardown/setup so
     # internal setup helpers (`disable_scratch_runner_code`, `_refresh_st_head_if_idle`) never enqueue themselves.
     _rt.set_thread_disabled(True)
@@ -185,7 +225,15 @@ def install(
                     _rt.uninstall()
                     raise
             else:
-                _rt.install(threshold=threshold, call_stats=call_stats, fresh=fresh)
+                _rt.install(
+                    threshold=threshold,
+                    call_stats=call_stats,
+                    fresh=fresh,
+                    self_threshold=self_threshold,
+                    self_prefixes=_self_accel_prefixes() if self_accel else None,
+                    self_interleave=self_interleave if self_accel else 0,
+                    self_max_bytecode=self_max_bytecode,
+                )
                 if _rt.entry_mode() != 'hook':
                     raise RuntimeError(
                         'paal is installed with no eval-frame hook: shut it down before installing with one',
@@ -208,10 +256,17 @@ def install_from_config(cfg: Config) -> None:
         direct_entries=cfg.direct_entries,
         threshold=cfg.threshold if cfg.threshold is not None else DEFAULT_THRESHOLD,
         compile_workers=cfg.compile_workers if cfg.compile_workers is not None else DEFAULT_COMPILE_WORKERS,
+        self_accel=bool(cfg.self_accel),
     )
 
 
 def uninstall() -> None:
+    from .runtime import _RUNTIME  # noqa: PLC0415
+
+    if _RUNTIME.self_accel:
+        # Stop self-accel compile/scratch threads before tearing down the eval-frame hook so no in-flight native
+        # compiler frame races with uninstall or persists into a later session with different worker settings.
+        shutdown_runtime()
     hookless_session.end()
     _rt.uninstall()
 

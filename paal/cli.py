@@ -83,6 +83,12 @@ def _add_config_args(parser: argparse.ArgumentParser) -> None:
         default=None,
         help=f'background compile worker processes (default: {api.DEFAULT_COMPILE_WORKERS})',
     )
+    parser.add_argument(
+        '--self-accel',
+        action='store_true',
+        default=None,
+        help='enable live self-acceleration of the paal compiler (only supported with --hir, not --hookless)',
+    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -114,6 +120,7 @@ def _config_from_namespace(args: argparse.Namespace) -> Config:
         direct_entries=args.direct_entries,
         threshold=args.threshold,
         compile_workers=args.compile_workers,
+        self_accel=args.self_accel,
     )
 
 
@@ -123,6 +130,10 @@ def _validate_config(cfg: Config, parser: argparse.ArgumentParser) -> None:
         parser.error('--hookless is only supported with --hir')
     if cfg.direct_entries and engine != 'hir':
         parser.error('--direct-entries is only supported with --hir')
+    if cfg.self_accel and engine != 'hir':
+        parser.error('--self-accel is only supported with --hir')
+    if cfg.self_accel and cfg.hookless:
+        parser.error('--self-accel is not supported with --hookless')
 
 
 def parse_config_args(

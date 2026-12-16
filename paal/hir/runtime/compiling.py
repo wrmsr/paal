@@ -734,6 +734,8 @@ def warm_compiler(
                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
                     from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
+                    from ..lifting.calls import _ensure_abc_setup  # noqa: PLC0415
+                    from ..lowering.calls import _ensure_partial_setup  # noqa: PLC0415
 
                     arch = get_native_target().arch
                     if arch in ('amd64', 'arm64'):
@@ -745,6 +747,8 @@ def warm_compiler(
                     _get_resolve_stub()
                     _asan_addrs()
                     _tsan_addrs()
+                    _ensure_abc_setup()
+                    _ensure_partial_setup()
                     _ensure_ll_loaded()
                     codecs.lookup('ascii')
                     codecs.lookup('utf-8')

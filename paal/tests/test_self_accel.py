@@ -1,0 +1,512 @@
+"""
+Live runtime self-acceleration (`paal.install(..., self_accel=True)`).
+
+Verifies:
+- C++ `_rt` self-compile queue isolation, strict user-first / interleaved scheduling, prefix + bytecode-size +
+  non-generator filtering, non-pollution of user backpressure, and weakref-free origin capture on scratch threads.
+- API / Config / CLI validation (refusing `engine='rote'`, `hookless=True`, negative `self_max_bytecode`, and live
+  toggling without shutting down).
+- End-to-end live self-acceleration on both single-worker (`compile_workers=0`) and free-threaded in-process
+  multi-worker (`compile_workers=2`/`4`, no `paal.mir.worker` subprocesses), confirming compiler functions reach
+  `READY` / `optimizing` with zero errors and exact user results.
+- Full lifecycle with `uninstall()`, `shutdown()`, and re-`install()`: mid-flight `uninstall()` cleanly stops
+  self-accel workers and settles noted types, re-`install(self_accel=True)` reuses already-compiled compiler native
+  code without recompiling, switching to `self_accel=False` or `engine='rote'` works cleanly, and bare `uninstall()`
+  from `self_accel=False` recycles workers when switching to `self_accel=True`.
+- Zero CPython 3.15t mimalloc GC-heap leaks, zero untracked leaks, zero cross-thread freelist contamination, and clean
+  idle `paal-scratch` retirement under live self-acceleration.
+"""
+import json
+import subprocess
+import sys
+import types
+
+import pytest
+
+from .. import Config
+from .. import _rt
+from .. import install
+from .. import install_from_config
+from .. import is_installed
+from .. import shutdown
+from .. import uninstall
+from ..testing import native_backend
+from . import test_clean
+
+
+##
+
+
+def _make_exec_fn(name: str, filename: str, body: str = 'return x + 1') -> types.FunctionType:
+    ns: dict[str, object] = {}
+    exec(compile(f'def {name}(x):\n    {body}\n', filename, 'exec'), ns)  # noqa: S102
+    fn = ns[name]
+    assert isinstance(fn, types.FunctionType)
+    return fn
+
+
+def _run_py(code: str, *args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
+    bi = _rt.get_build_info()
+    scale = 4 if (bi['asan'] or bi['tsan']) else 1
+    return subprocess.run(  # noqa: S603
+        [sys.executable, '-W', 'ignore', '-c', code, *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout * scale,
+        check=False,
+    )
+
+
+##
+# _rt C++ self-accel queue, filtering, origin & scheduling unit tests
+
+
+def test_rt_self_accel_filtering_and_queue_isolation() -> None:
+    prefix = '/virtual/paal_self_test/'
+    eligible = _make_exec_fn('elig', prefix + 'hot.py')
+    ineligible = _make_exec_fn('other', '/virtual/stdlib/mod.py')
+    gen_fn = _make_exec_fn('gen', prefix + 'gen.py', body='yield x + 1')
+    # Make a function whose bytecode exceeds `self_max_bytecode=64`.
+    big_body = '\n    '.join(f'x = x + {i}' for i in range(40)) + '\n    return x'
+    big_fn = _make_exec_fn('big', prefix + 'big.py', body=big_body)
+    assert len(big_fn.__code__.co_code) > 64
+
+    user_fn = _make_exec_fn('user', '/virtual/app/main.py')
+
+    _rt.install(
+        threshold=4,
+        fresh=True,
+        self_threshold=3,
+        self_prefixes=(prefix,),
+        self_interleave=0,
+        self_max_bytecode=64,
+    )
+    try:
+        # Simulate a `paal-scratch` thread executing compiler + stdlib code with self-accel active.
+        _rt.set_thread_self_accel(True)
+        try:
+            for i in range(5):
+                assert eligible(i) == i + 1
+                assert ineligible(i) == i + 1
+                assert next(gen_fn(i)) == i + 1
+                assert big_fn(i) == i + sum(range(40))
+        finally:
+            _rt.set_thread_self_accel(False)
+
+        qs = _rt.get_queue_stats()
+        assert qs == {'user_compile': 0, 'user_tier_up': 0, 'self_compile': 1, 'self_tier_up': 0}, qs
+        assert _rt.get_compile_queue_length() == 1
+        assert _rt.get_code_state(eligible.__code__)['state'] == 'QUEUED'
+        # Non-matching prefix, generator, and oversized code remain COUNTING (never DISABLED) for user code.
+        assert _rt.get_code_state(ineligible.__code__)['state'] == 'COUNTING'
+        assert _rt.get_code_state(ineligible.__code__)['counter'] == 0
+        assert _rt.get_code_state(gen_fn.__code__)['state'] == 'COUNTING'
+        assert _rt.get_code_state(big_fn.__code__)['state'] == 'COUNTING'
+
+        # User code still compiles the stdlib/ineligible function normally on user threads!
+        for i in range(5):
+            assert ineligible(i) == i + 1
+            assert user_fn(i) == i + 1
+        qs2 = _rt.get_queue_stats()
+        assert qs2 == {'user_compile': 2, 'user_tier_up': 0, 'self_compile': 1, 'self_tier_up': 0}, qs2
+
+        # Strict user-first (`self_interleave=0`): both user requests dequeue before the self request!
+        taken1 = _rt.take_compile_request_for_worker()
+        taken2 = _rt.take_compile_request_for_worker()
+        taken3 = _rt.take_compile_request_for_worker()
+        assert taken1 is not None and taken2 is not None and taken3 is not None
+        assert {taken1[0], taken2[0]} == {ineligible.__code__, user_fn.__code__}
+        # User requests capture weakref origin; self request skips PyWeakref_NewRef (docs/106 Blocker 3).
+        assert taken1[1] is not None and taken2[1] is not None
+        assert taken3[0] is eligible.__code__
+        assert taken3[1] is None
+        assert taken3[2] == id(eligible.__globals__)
+        assert _rt.get_compile_queue_length() == 0
+    finally:
+        _rt.uninstall()
+
+
+def test_rt_self_accel_interleave_and_user_backpressure_isolation() -> None:
+    prefix = '/virtual/paal_interleave/'
+    self_fns = [_make_exec_fn(f'sf_{i}', prefix + f'm{i}.py') for i in range(5)]
+    user_fns = [_make_exec_fn(f'uf_{i}', f'/virtual/user/u{i}.py') for i in range(5)]
+
+    _rt.install(
+        threshold=2,
+        fresh=True,
+        self_threshold=2,
+        self_prefixes=(prefix,),
+        self_interleave=2,
+        self_max_bytecode=0,
+    )
+    try:
+        _rt.set_thread_self_accel(True)
+        try:
+            for fn in self_fns:
+                fn(1)
+                fn(2)
+        finally:
+            _rt.set_thread_self_accel(False)
+
+        for fn in user_fns:
+            fn(1)
+            fn(2)
+
+        assert _rt.get_queue_stats() == {
+            'user_compile': 5,
+            'user_tier_up': 0,
+            'self_compile': 5,
+            'self_tier_up': 0,
+        }
+
+        # With `self_interleave=2`, dequeue pattern is: user, user, self, user, user, self, user, self, self, self.
+        kinds = []
+        while True:
+            req = _rt.take_compile_request_for_worker()
+            if req is None:
+                break
+            kinds.append('self' if req[0].co_filename.startswith(prefix) else 'user')
+        assert kinds == ['user', 'user', 'self', 'user', 'user', 'self', 'user', 'self', 'self', 'self'], kinds
+    finally:
+        _rt.uninstall()
+
+
+def test_rt_is_thread_disabled_roundtrip() -> None:
+    orig = _rt.is_thread_disabled()
+    try:
+        _rt.set_thread_disabled(True)
+        assert _rt.is_thread_disabled() is True
+        _rt.set_thread_disabled(False)
+        assert _rt.is_thread_disabled() is False
+    finally:
+        _rt.set_thread_disabled(orig)
+
+
+##
+# API, Config & CLI validation
+
+
+def test_self_accel_api_validation_and_mode_switch_guard() -> None:
+    shutdown()
+    try:
+        with pytest.raises(ValueError, match='hir'):
+            install(engine='rote', hookless=False, self_accel=True)
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='hookless'):
+            install(engine='hir', hookless=True, self_accel=True)
+        assert not is_installed()
+
+        with pytest.raises(ValueError, match='self_max_bytecode'):
+            install(engine='hir', hookless=False, self_accel=True, self_max_bytecode=-1)
+        assert not is_installed()
+
+        # Toggling self_accel while already installed must fail explicitly rather than keeping stale workers.
+        install(engine='hir', hookless=False, self_accel=False)
+        with pytest.raises(RuntimeError, match='self_accel'):
+            install(engine='hir', hookless=False, self_accel=True)
+        # Bare uninstall from self_accel=False leaves idle workers; switching to self_accel=True recycles them cleanly.
+        uninstall()
+        install(engine='hir', hookless=False, self_accel=True, self_threshold=100_000)
+        assert is_installed()
+    finally:
+        shutdown()
+
+
+def test_self_accel_config_and_cli() -> None:
+    # CLI help & validation
+    res_help = subprocess.run(  # noqa: S603
+        [sys.executable, '-m', 'paal', '--help'],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert res_help.returncode == 0
+    assert '--self-accel' in res_help.stdout
+
+    res_rote = subprocess.run(  # noqa: S603
+        [sys.executable, '-m', 'paal', '--rote', '--self-accel', '-c', 'pass'],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert res_rote.returncode == 2
+    assert '--self-accel' in res_rote.stderr
+
+    res_hl = subprocess.run(  # noqa: S603
+        [sys.executable, '-m', 'paal', '--hir', '--hookless', '--self-accel', '-c', 'pass'],
+        capture_output=True, text=True, check=False, timeout=30,
+    )
+    assert res_hl.returncode == 2
+    assert '--self-accel' in res_hl.stderr
+
+    # CLI execution + clean atexit shutdown
+    res_run = subprocess.run(  # noqa: S603
+        [
+            sys.executable, '-m', 'paal', '--hir', '--self-accel', '--threshold', '3', '-c',
+            (
+                'import json, paal\n'
+                'from paal import runtime as prt\n'
+                'def sq(n):\n'
+                '    s = 0\n'
+                '    for i in range(n):\n'
+                '        s += i * i\n'
+                '    return s\n'
+                'out = [sq(20) for _ in range(10)]\n'
+                'print(json.dumps({"installed": paal.is_installed(), "sa": prt._RUNTIME.self_accel, "v": out[-1]}))\n'
+            ),
+        ],
+        capture_output=True, text=True, check=False, timeout=60,
+    )
+    assert res_run.returncode == 0, res_run.stderr
+    data = json.loads(res_run.stdout.strip())
+    assert data == {'installed': True, 'sa': True, 'v': sum(i * i for i in range(20))}
+
+    # Config round-trip
+    cfg = Config(engine='hir', hookless=False, threshold=100, self_accel=True)
+    shutdown()
+    try:
+        install_from_config(cfg)
+        assert is_installed()
+    finally:
+        shutdown()
+
+
+##
+# End-to-end live self-acceleration, lifecycle (uninstall/shutdown/re-install) & in-process multi-worker
+
+
+_LIVE_E2E_SCRIPT = r"""
+import gc, json, os, subprocess, sys, threading, time, types
+import paal
+from paal import _rt, api, runtime as prt
+
+workers = int(sys.argv[1])
+
+# Use a fast subset of hot backend modules so the test compiles real compiler code through Tier-1 & Tier-2 quickly.
+root = os.path.dirname(api._as_code(paal.install).co_filename)
+fast_prefixes = tuple(
+    os.path.join(root, 'qbe', name)
+    for name in ('types.py', 'bits.py', 'check.py', 'ops.py', 'util.py')
+)
+api._self_accel_prefixes = lambda: fast_prefixes
+
+
+def _mirror_worker_procs():
+    # Count any child `paal.mir.worker` subprocesses of this PID via /proc (Linux).
+    if not os.path.isdir('/proc'):
+        return 0
+    me = os.getpid()
+    found = 0
+    for ent in os.listdir('/proc'):
+        if not ent.isdigit():
+            continue
+        try:
+            with open(f'/proc/{ent}/stat', 'r', encoding='utf-8') as f:
+                stat = f.read().rsplit(')', 1)[1].split()
+            if int(stat[1]) != me:
+                continue
+            with open(f'/proc/{ent}/cmdline', 'rb') as f:
+                cmd = f.read()
+            if b'paal.mir.worker' in cmd:
+                found += 1
+        except OSError:
+            continue
+    return found
+
+
+def make_batch(tag, n=24):
+    fns = []
+    for i in range(n):
+        ns = {}
+        exec(
+            f'def fn_{tag}_{i}(m):\n'
+            f'    s = 0\n'
+            f'    for k in range(m):\n'
+            f'        s += (k * {i + 3}) if (k & 1) else -(k >> 1)\n'
+            f'    return s\n',
+            ns,
+        )
+        fns.append(ns[f'fn_{tag}_{i}'])
+    return fns
+
+
+def wait_idle(timeout=60.0):
+    bi = _rt.get_build_info()
+    scale = 4.0 if (bi['asan'] or bi['tsan']) else 1.0
+    deadline = time.monotonic() + timeout * scale
+    while time.monotonic() < deadline:
+        if prt.is_runtime_idle():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+# 1. Start live self-acceleration (in-process workers, no subprocess `paal.mir.worker`!)
+paal.install(
+    engine='hir',
+    hookless=False,
+    threshold=2,
+    compile_workers=workers,
+    self_accel=True,
+    self_threshold=64,
+    self_interleave=4,
+    self_max_bytecode=4096,
+)
+subproc_count = _mirror_worker_procs()
+
+fns1 = make_batch('a', 24)
+exp1 = [fn(30) for fn in fns1]
+for _ in range(5):
+    assert [fn(30) for fn in fns1] == exp1
+assert wait_idle(60.0), _rt.get_queue_stats()
+
+# Second batch executes WITH the newly self-compiled compiler functions running natively on paal-scratch!
+fns2 = make_batch('b', 16)
+exp2 = [fn(30) for fn in fns2]
+for _ in range(5):
+    assert [fn(30) for fn in fns2] == exp2
+assert wait_idle(60.0), _rt.get_queue_stats()
+
+# Inspect self-compiled functions
+import paal.qbe.types as qt
+import paal.qbe.check as qc
+import paal.qbe.bits as qb
+
+self_ready = []
+self_tier2 = []
+self_failed = []
+seen = set()
+for mod in (qt, qc, qb):
+    for v in vars(mod).values():
+        fs = [v] if isinstance(v, types.FunctionType) else (
+            [mv for mv in vars(v).values() if isinstance(mv, types.FunctionType)] if isinstance(v, type) else []
+        )
+        for f in fs:
+            c = f.__code__
+            if id(c) in seen or c.co_filename != mod.__file__:
+                continue
+            seen.add(id(c))
+            st = _rt.get_code_state(c)
+            if st['state'] == 'READY':
+                self_ready.append((f.__qualname__, st['retired']))
+                md = paal.get_compiled_metadata(c) or {}
+                if md.get('tier') == 'optimizing':
+                    self_tier2.append(f.__qualname__)
+            elif st['state'] == 'FAILED':
+                self_failed.append(f.__qualname__)
+
+tmp_state_before = _rt.get_code_state(qt.TMP.__code__)
+eng_errors = len(prt._RUNTIME._engine.errors)
+
+# 2. Test bare `uninstall()` MID-FLIGHT: enqueue fresh work and call `paal.uninstall()` immediately!
+fns3 = make_batch('c', 16)
+for fn in fns3:
+    fn(10)
+    _rt.enqueue_compile_request(fn.__code__)
+paal.uninstall()
+assert not paal.is_installed()
+assert _rt.entry_mode() is None
+assert not prt._RUNTIME.self_accel
+live_jit_threads = [
+    t.name for t in threading.enumerate()
+    if t.name.startswith(('paal-jit', 'paal-scratch', 'paal-clean'))
+]
+# Everything executes cleanly interpreted after uninstall
+assert [fn(30) for fn in fns1] == exp1
+gc.collect()
+
+# 3. Re-install with self_accel=True -> reuses already-compiled compiler native code with ZERO recompile churn!
+paal.install(
+    engine='hir',
+    hookless=False,
+    threshold=2,
+    compile_workers=workers,
+    self_accel=True,
+    self_threshold=64,
+    self_interleave=0,
+)
+fns4 = make_batch('d', 8)
+exp4 = [fn(30) for fn in fns4]
+for _ in range(5):
+    assert [fn(30) for fn in fns4] == exp4
+assert wait_idle(45.0), _rt.get_queue_stats()
+tmp_state_reused = _rt.get_code_state(qt.TMP.__code__)
+paal.shutdown()
+assert not paal.is_installed()
+
+# 4. Re-install with self_accel=False, then with engine='rote'
+paal.install(engine='hir', hookless=False, threshold=2, compile_workers=0, self_accel=False)
+assert [fn(30) for fn in fns2] == exp2
+paal.shutdown()
+
+paal.install(engine='rote', hookless=False, threshold=2, compile_workers=0, self_accel=False)
+assert [fn(30) for fn in fns1] == exp1
+paal.shutdown()
+
+print(json.dumps({
+    'workers': workers,
+    'subproc_count': subproc_count,
+    'self_ready': len(self_ready),
+    'self_tier2': len(self_tier2),
+    'self_failed': self_failed,
+    'eng_errors': eng_errors,
+    'live_jit_threads_after_uninstall': live_jit_threads,
+    'tmp_state_before': tmp_state_before['state'],
+    'tmp_retired_before': tmp_state_before['retired'],
+    'tmp_state_reused': tmp_state_reused['state'],
+    'tmp_retired_reused': tmp_state_reused['retired'],
+}))
+"""
+
+
+@pytest.mark.parametrize('workers', [0, 2])
+def test_live_self_accel_e2e_and_lifecycle(workers: int) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    res = _run_py(_LIVE_E2E_SCRIPT, str(workers), timeout=120)
+    assert res.returncode == 0, (res.returncode, res.stdout[-1000:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out['subproc_count'] == 0, f'self_accel should run QBE+ASM in-process, not subprocesses: {out}'
+    assert out['self_ready'] >= 5, f'expected compiler functions to self-compile: {out}'
+    assert out['self_tier2'] >= 3, f'expected compiler functions to reach optimizing tier: {out}'
+    assert out['self_failed'] == [], f'unexpected self-compile failures: {out}'
+    assert out['eng_errors'] == 0, f'unexpected HIR engine errors: {out}'
+    assert out['live_jit_threads_after_uninstall'] == [], f'uninstall() left self-accel threads alive: {out}'
+    assert out['tmp_state_before'] == 'READY'
+    assert out['tmp_state_reused'] == 'READY'
+    assert out['tmp_retired_reused'] == out['tmp_retired_before'], f'expected reuse without recompile: {out}'
+
+
+@pytest.mark.parametrize('workers', [0, 2])
+def test_live_self_accel_zero_scratch_segment_leaks(workers: int) -> None:
+    if not native_backend():
+        pytest.skip('no native backend for this arch')
+    driver = test_clean._LEAK_REGRESSION_DRIVER  # noqa: SLF001
+    target = "elif mode == 'hir-workers':\n    eng = None\n    paal.install(threshold=5, compile_workers=4)"
+    repl = (
+        "elif mode == 'hir-workers':\n"
+        "    eng = None\n"
+        "    paal.install(threshold=5, compile_workers=4)\n"
+        "elif mode.startswith('self-accel:'):\n"
+        "    import os\n"
+        "    from paal import api as _api\n"
+        "    _w = int(mode.split(':', 1)[1])\n"
+        "    _root = os.path.dirname(_api._as_code(paal.install).co_filename)\n"
+        "    _api._self_accel_prefixes = lambda: tuple(\n"
+        "        os.path.join(_root, 'qbe', f) for f in ('types.py', 'bits.py', 'check.py', 'ops.py')\n"
+        "    )\n"
+        "    eng = None\n"
+        "    paal.install(\n"
+        "        engine='hir', hookless=False, threshold=5, compile_workers=_w,\n"
+        "        self_accel=True, self_threshold=64, self_interleave=4,\n"
+        "    )"
+    )
+    assert target in driver
+    patched = driver.replace(target, repl, 1)
+    res = _run_py(patched, f'self-accel:{workers}', timeout=120)
+    assert res.returncode == 0, (res.returncode, res.stdout[-500:], res.stderr[-2000:])
+    out = json.loads(res.stdout.strip().splitlines()[-1])
+    assert out['compiles'] >= 30, out
+    assert out['optimized'] >= 15, out
+    assert out['fl_hits'] == [], f'cross-thread freelist contamination: {out["fl_hits"]}'
+    assert out['leak_count'] == 0, f'GC-heap objects leaked in paal-scratch segments: {out["leaks"]}'
+    assert out['untracked_leaks'] == [], f'untracked GC-heap objects leaked: {out["untracked_leaks"]}'
+    assert out['live_scratch_after_idle'] == [], f'paal-scratch did not retire when idle: {out}'
+    assert out['threading_scratch'] == [], f'paal-scratch should not spawn threading.Thread: {out}'

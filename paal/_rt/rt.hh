@@ -116,6 +116,7 @@ typedef struct PaalCodeState {
     int64_t last_storm_ns;          // monotonic ns of last storm trigger (resets storm_recompiles after cooldown)
     uint32_t storm_recompiles;      // consecutive storm-triggered recompiles within cooldown (drives backoff)
     uint32_t detached_for_storm;    // non-zero if current detachment was triggered by a storm (not DepSet invalidation)
+    uint8_t self_code;              // 0 = unchecked, 1 = self-accel eligible compiler code, 2 = ineligible
 } PaalCodeState;
 
 
@@ -127,9 +128,17 @@ typedef struct PaalRtState {
     uint64_t reuse_from;        // first session of the engine now installed (fresh resets it)
     PaalCodeQueue compile_queue;
     PaalCodeQueue tier_up_queue;
+    PaalCodeQueue self_compile_queue;
+    PaalCodeQueue self_tier_up_queue;
     int tier_up_streak;
+    int self_tier_up_streak;
+    int self_user_streak;
     uint64_t threshold;
     uint64_t effective_threshold;  // dynamic queue-backpressure threshold (== threshold while compile_queue <= 64)
+    uint64_t self_threshold;       // call threshold for self-accel compiler code
+    uint64_t self_max_bytecode;    // max co_code byte length for live self-compile (0 = unlimited)
+    int self_interleave;           // 0 = strict user-first; K > 0 = serve 1 self compile after K user compiles
+    void *self_prefixes;           // std::vector<std::string>* of eligible filename prefixes (owned, guarded by rt lock)
     int64_t storm_window_ns;       // max ns window for PAAL_DEOPT_STORM deopts to count as a storm (default 5s)
     int call_stats;
     PyTypeObject *code_memory_type;

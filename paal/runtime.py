@@ -288,8 +288,13 @@ class JitRuntime:
         self._runners: list[ScratchRunner] = []
         self._clean_runner: CleanRunner | None = None
         self._workers: int = 0  # compile threads with a text-stage worker subprocess each (install(compile_workers=))
+        self._self_accel: bool = False  # live self-acceleration of compiler code on scratch threads
         self._trace_listeners: tuple[TraceListener, ...] = ()
         self._atexit_registered: bool = False
+
+    @property
+    def self_accel(self) -> bool:
+        return self._self_accel
 
     @property
     def compiles(self) -> int:
@@ -672,13 +677,17 @@ class JitRuntime:
         with self._lock:
             return self._compiled_metadata.get(code)
 
-    def start(self, compile_workers: int = 0) -> None:
+    def start(self, compile_workers: int = 0, *, self_accel: bool = False) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
 
             self._stop_event = threading.Event()
             self._workers = max(0, compile_workers)
+            self._self_accel = bool(self_accel)
+            # In live self-accel mode, run QBE+ASM in-process across free-threaded `ScratchRunner` threads rather than
+            # offloading over pipes to interpreted `paal.mir.worker` subprocesses (docs/106 Blocker 1).
+            use_subproc = self._workers > 0 and not self._self_accel
             n = self._workers or 1
             _rt.set_thread_disabled(True)
             try:
@@ -695,7 +704,7 @@ class JitRuntime:
                 self._threads = [
                     threading.Thread(
                         target=self._run,
-                        args=(self._stop_event, self._workers > 0, i, ready_events[i], self._runners[i]),
+                        args=(self._stop_event, use_subproc, i, ready_events[i], self._runners[i]),
                         name=f'paal-jit-{i}' if n > 1 else 'paal-jit',
                         daemon=True,
                     )
@@ -746,6 +755,7 @@ class JitRuntime:
         with self._lock:
             clean_runner = self._clean_runner
             self._clean_runner = None
+            self._self_accel = False
         if clean_runner is not None:
             clean_runner.stop()
 
@@ -756,8 +766,8 @@ _RUNTIME: JitRuntime = JitRuntime()
 ##
 
 
-def start_runtime(compile_workers: int = 0) -> None:
-    _RUNTIME.start(compile_workers)
+def start_runtime(compile_workers: int = 0, *, self_accel: bool = False) -> None:
+    _RUNTIME.start(compile_workers, self_accel=self_accel)
 
 
 def shutdown_runtime() -> None:

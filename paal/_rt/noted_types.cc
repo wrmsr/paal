@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "eval.hh"
 #include "noted_types.hh"
 #include "raii.hh"
 
@@ -71,11 +72,9 @@ paal_noted_types_get(void)
 }
 
 
-// Called by the generated code as it first stores `tagged` - a type, or a class as itself, possibly with a kind in
-// its low bits (docs/43, 52, 53) - into a feedback word. The type is alive: the caller holds the object it is the
-// type of. See above for what may be done here.
+// Called directly by Python `_rt.note_type()` (tests) or via `paal_feedback_note_type` from native Tier-1 probes.
 void
-paal_feedback_note_type(PyObject *tagged)
+paal_feedback_note_type_raw(PyObject *tagged)
 {
     PyObject *type = reinterpret_cast<PyObject *>(reinterpret_cast<uintptr_t>(tagged) & ~static_cast<uintptr_t>(7));
     PaalNotedTypes *n = paal_noted_types_get();
@@ -114,6 +113,19 @@ paal_feedback_note_type(PyObject *tagged)
         // (no memory to note it in: the entry, if made, is empty, and the word reads back unresolved)
     }
     PyMutex_Unlock(&n->mutex);
+}
+
+
+// Called by the generated code as it first stores `tagged` - a type, or a class as itself, possibly with a kind in
+// its low bits (docs/43, 52, 53) - into a feedback word. The type is alive: the caller holds the object it is the
+// type of. Skips noting once the session has uninstalled (no compile thread remains to settle strong refs).
+void
+paal_feedback_note_type(PyObject *tagged)
+{
+    if (_Py_atomic_load_ptr_acquire(&paal_rt_hot_state) == nullptr) {
+        return;
+    }
+    paal_feedback_note_type_raw(tagged);
 }
 
 

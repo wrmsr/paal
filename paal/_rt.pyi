@@ -134,6 +134,10 @@ def install(
         hookless: bool = False,
         monitoring_disable: object = None,
         storm_window_ns: int = ...,
+        self_threshold: int = 200,
+        self_prefixes: ta.Sequence[str] | None = None,
+        self_interleave: int = 0,
+        self_max_bytecode: int = 4096,
 ) -> None: ...
 
 
@@ -144,6 +148,12 @@ def is_installed() -> bool: ...
 
 
 def set_thread_disabled(disabled: bool) -> None: ...
+
+
+def is_thread_disabled() -> bool: ...
+
+
+def set_thread_self_accel(enabled: bool) -> None: ...
 
 
 def entry_mode() -> str | None: ...
@@ -174,6 +184,9 @@ def enqueue_compile_request(code: types.CodeType) -> bool: ...
 
 
 def get_compile_queue_length() -> int: ...
+
+
+def get_queue_stats() -> dict[str, int]: ...
 
 
 def request_tier_up(code: types.CodeType) -> bool: ...
