@@ -44,10 +44,22 @@ ARRAY_INT_I = 13
 ARRAY_INT_U32 = 15
 ARRAY_INT_Q = 17
 ARRAY_INT_B = 19
-ARRAY_INT_SENTINELS: tuple[int, ...] = (ARRAY_INT, ARRAY_INT_I, ARRAY_INT_U32, ARRAY_INT_Q, ARRAY_INT_B)
+ARRAY_INT_SENTINELS: tuple[int, ...] = (
+    ARRAY_INT,
+    ARRAY_INT_I,
+    ARRAY_INT_U32,
+    ARRAY_INT_Q,
+    ARRAY_INT_B,
+)
 _COMPACT_INT_LIMIT = 1 << 59
 
-_PURE_CONST_LEAVES: frozenset[type] = frozenset({int, str, bytes, bool, type(None)})
+_PURE_CONST_LEAVES: frozenset[type] = frozenset({
+    int,
+    str,
+    bytes,
+    bool,
+    type(None),
+})
 
 
 def is_pure_key_const_tuple(obj: object, depth: int = 0) -> bool:
@@ -63,11 +75,25 @@ def is_pure_key_const_tuple(obj: object, depth: int = 0) -> bool:
             if depth >= 2 or not is_pure_key_const_tuple(el, depth + 1):
                 return False
             continue
-        if issubclass(tp, int) and tp.__hash__ is int.__hash__ and tp.__eq__ is int.__eq__:
+        if (
+            issubclass(tp, int) and
+            tp.__hash__ is int.__hash__ and
+            tp.__eq__ is int.__eq__
+        ):
             continue
-        if tp is type or (issubclass(tp, type) and tp.__hash__ is type.__hash__ and tp.__eq__ is type.__eq__):
+        if (
+            tp is type or
+            (
+                issubclass(tp, type) and
+                tp.__hash__ is type.__hash__ and
+                tp.__eq__ is type.__eq__
+            )
+        ):
             continue
-        if tp.__hash__ is object.__hash__ and tp.__eq__ is object.__eq__:
+        if (
+            tp.__hash__ is object.__hash__ and
+            tp.__eq__ is object.__eq__
+        ):
             continue
         return False
     return True
@@ -140,11 +166,14 @@ def record_operand_seen(e: Emitter, word: int, v: Value) -> None:
     known = static_type(v)
     if known is not None:
         is_big = (
-            isinstance(v, Const) and type(v.obj) is int and
+            isinstance(v, Const) and
+            type(v.obj) is int and
             not (-_COMPACT_INT_LIMIT < v.obj < _COMPACT_INT_LIMIT)
         )
         is_impure_tup = (
-            known is tuple and isinstance(v, Const) and not is_pure_key_const_tuple(v.obj)
+            known is tuple and
+            isinstance(v, Const) and
+            not is_pure_key_const_tuple(v.obj)
         )
         record_now(word, known, big_int=is_big, impure_tuple=is_impure_tup)
         return

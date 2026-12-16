@@ -117,29 +117,38 @@ class RecordedProfile(Profile):
 def _operand(seen: Seen) -> TypeFeedback:
     if seen.types == 0:
         return TypeFeedback('unobserved')
+
     if seen.types > 1:
         return TypeFeedback('polymorphic')
+
     return TypeFeedback('monomorphic', seen.cls)
 
 
 def _owner(owner: Receiver) -> TypeFeedback:
     if owner.things == 0:
         return TypeFeedback('unobserved')
+
     if owner.things == 1:
         return TypeFeedback('monomorphic', owner.cls, receiver=owner.itself)
+
     if owner.things == 2:
         return TypeFeedback('bimorphic', owner.cls, type2=owner.second)
+
     return TypeFeedback('polymorphic')
 
 
 def _callee(callee: Callee) -> TypeFeedback:
     kind = callee.kind
+
     if kind == 'never':
         return TypeFeedback('unobserved')
+
     if kind in ('several', 'poly'):
         return TypeFeedback('polymorphic')
+
     if kind == 'function':
         return TypeFeedback('monomorphic', None, code=callee.code)
+
     if kind == 'bound':
         return TypeFeedback('monomorphic', None, code=callee.code, bound=True)
 
@@ -149,8 +158,10 @@ def _callee(callee: Callee) -> TypeFeedback:
 
     if kind == 'instance':
         return TypeFeedback('monomorphic', callee.cls, instance=True)
+
     if kind == 'class':
         return TypeFeedback('monomorphic', callee.cls)
+
     return TypeFeedback('monomorphic', None, addr=callee.addr)
 
 
@@ -167,6 +178,7 @@ class SiteReadout:
         sites: dict[int, SiteFeedback] = {}
         for instr in decoded.instrs:
             operands: tuple[TypeFeedback, ...] | None = None
+
             if (callee := profile.read(Callees, instr.offset)) is not None:
                 operands = (_callee(callee),)
 

@@ -131,7 +131,10 @@ class Callees(Probe[Callee]):
 
                 if not overflow and 2 <= len(poly_entries) <= MAX_POLY_CALLEES:
                     return Callee(
-                        'poly', funcs=tuple(poly_entries), arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure,
+                        'poly',
+                        funcs=tuple(poly_entries),
+                        arg0_cls=arg0_cls,
+                        arg0_impure_tuple=arg0_impure,
                     )
 
             return Callee('several', arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
@@ -159,7 +162,13 @@ class Callees(Probe[Callee]):
                     arg0_cls=arg0_cls,
                     arg0_impure_tuple=arg0_impure,
                 )
-                if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
+                if tp is not None else
+                Callee(
+                    'gone',
+                    addr=addr,
+                    arg0_cls=arg0_cls,
+                    arg0_impure_tuple=arg0_impure,
+                )
             )
 
         code = look.code(addr)
@@ -172,5 +181,6 @@ class Callees(Probe[Callee]):
         tp = look.type(addr)
         return (
             Callee('class', cls=tp, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
-            if tp is not None else Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
+            if tp is not None else
+            Callee('gone', addr=addr, arg0_cls=arg0_cls, arg0_impure_tuple=arg0_impure)
         )
