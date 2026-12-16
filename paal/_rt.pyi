@@ -75,20 +75,50 @@ def code_arena_stats() -> dict[str, ta.Any]: ...
 
 
 def get_build_info() -> dict[str, ta.Any]: ...
+
+
 def get_tsan_addrs() -> dict[str, int] | None: ...
+
+
 def get_asan_addrs() -> dict[str, int] | None: ...
+
+
 def get_long_layout() -> dict[str, int]: ...
+
+
 def get_float_layout() -> dict[str, int]: ...
+
+
 def get_type_layout() -> dict[str, int]: ...
+
+
 def get_object_layout() -> dict[str, int]: ...
+
+
 def get_ll_layout() -> dict[str, int]: ...
+
+
 def get_entry_layout() -> dict[str, int]: ...
+
+
 def get_rote_layout() -> dict[str, int]: ...
+
+
 def get_code_bytes(code: types.CodeType, /) -> bytes: ...
+
+
 def get_bytecode_copies(code: types.CodeType, include_caches: bool = ..., /) -> list[bytes]: ...
+
+
 def get_deopt_sentinel() -> int: ...
+
+
 def get_yield_tags() -> tuple[int, int]: ...
+
+
 def get_code_info(code: types.CodeType) -> dict[str, ta.Any]: ...
+
+
 def get_frame_stack(frame: types.FrameType, /) -> tuple[int, ...]: ...
 
 
@@ -97,50 +127,78 @@ def get_frame_stack(frame: types.FrameType, /) -> tuple[int, ...]: ...
 
 
 def install(
-    *,
-    threshold: int = 10,
-    call_stats: bool = False,
-    fresh: bool = False,
-    hookless: bool = False,
-    monitoring_disable: object = None,
-    storm_window_ns: int = ...,
+        *,
+        threshold: int = 10,
+        call_stats: bool = False,
+        fresh: bool = False,
+        hookless: bool = False,
+        monitoring_disable: object = None,
+        storm_window_ns: int = ...,
 ) -> None: ...
 
 
 def uninstall() -> None: ...
+
+
 def is_installed() -> bool: ...
+
+
 def set_thread_disabled(disabled: bool) -> None: ...
 
+
 def entry_mode() -> str | None: ...
+
+
 def has_vectorcall_entry(func: ta.Callable[..., ta.Any], /) -> bool: ...
+
+
 def hookless_start(code: types.CodeType, offset: int, /) -> object: ...
+
+
 def swap_vectorcalls() -> int: ...
+
+
 def pending_swaps() -> int: ...
 
+
 def get_code_state(code: types.CodeType) -> dict[str, ta.Any]: ...
+
+
 def code_state_addr(code: types.CodeType, /) -> int: ...
+
+
 def disable_code(code: types.CodeType) -> None: ...
+
+
 def enqueue_compile_request(code: types.CodeType) -> bool: ...
+
+
 def get_compile_queue_length() -> int: ...
+
+
 def request_tier_up(code: types.CodeType) -> bool: ...
+
+
 def arm_tier_up(code: types.CodeType, threshold: int, /) -> bool: ...
+
+
 def take_compile_request(timeout: float | None = None) -> types.CodeType | None: ...
 
 
 def take_compile_request_with_origin() -> tuple[
-    types.CodeType,
-    weakref.ref[types.FunctionType] | None,
-    int,
-    int,
+        types.CodeType,
+        weakref.ref[types.FunctionType] | None,
+        int,
+        int,
 ] | None: ...
 
 
 def take_compile_request_for_worker() -> tuple[
-    types.CodeType,
-    weakref.ref[types.FunctionType] | None,
-    int,
-    int,
-    bool,
+        types.CodeType,
+        weakref.ref[types.FunctionType] | None,
+        int,
+        int,
+        bool,
 ] | None: ...
 
 
@@ -162,10 +220,20 @@ def attach_code(
 
 
 def set_direct_entry(code: types.CodeType, addr: int, /) -> bool: ...
+
+
 def set_frameless_entry(code: types.CodeType, addr: int, /) -> bool: ...
+
+
 def state_frameless_status(state_addr: int, /) -> int: ...
+
+
 def set_unboxed_entry(code: types.CodeType, addr: int, sig: int, /) -> bool: ...
+
+
 def state_unboxed_sig(state_addr: int, /) -> int: ...
+
+
 def direct_entry_facts(code: types.CodeType, /) -> dict[str, ta.Any]: ...
 
 
@@ -174,38 +242,91 @@ def direct_entry_facts(code: types.CodeType, /) -> dict[str, ta.Any]: ...
 
 
 def set_diagnostics(*, attr_misses: bool = False) -> None: ...
+
+
 def get_attr_misses(reset: bool = False) -> dict[tuple[types.CodeType, int], int]: ...
 
-def abc_setup(meta: type, version: int, check: object, abc_module: object, data_type: type, token: int, /) -> bool: ...
+
+def abc_setup(
+        meta: type,
+        version: int,
+        check: object,
+        abc_module: object,
+        data_type: type,
+        token: int,
+        /,
+) -> bool: ...
+
+
 def abc_counter_addr() -> int: ...
+
+
 def sga_setup(sga_type: type, version: int, /) -> bool: ...
+
+
 def sga_origin_layout() -> tuple[int, int, int] | None: ...
+
+
 def partial_setup(partial_type: type, /) -> bool: ...
 
+
 def global_cells_alloc(nbytes: int, /) -> int: ...
+
+
 def global_cells_release(addr: int, nbytes: int, /) -> None: ...
+
+
 def global_watch_available() -> bool: ...
 
+
 def deps_alloc() -> int: ...
+
+
 def deps_release(addr: int, /) -> None: ...
-def deps_watch_global(addr: int, globals_: dict, builtins_: dict, name: str, expected: object, /) -> bool: ...
-def deps_watch_type(addr: int, cls: type, version: int, /) -> bool: ...
-def deps_watch_func(
-    addr: int,
-    func: types.FunctionType,
-    code: types.CodeType,
-    defaults: tuple | None,
-    kwdefaults: dict | None,
-    version: int,
-    /,
+
+
+def deps_watch_global(
+        addr: int,
+        globals_: dict,
+        builtins_: dict,
+        name: str,
+        expected: object,
+        /,
 ) -> bool: ...
+
+
+def deps_watch_type(addr: int, cls: type, version: int, /) -> bool: ...
+
+
+def deps_watch_func(
+        addr: int,
+        func: types.FunctionType,
+        code: types.CodeType,
+        defaults: tuple | None,
+        kwdefaults: dict | None,
+        version: int,
+        /,
+) -> bool: ...
+
+
 def deps_is_valid(addr: int, /) -> bool: ...
 
+
 def noted_type(addr: int) -> type | None: ...
+
+
 def note_type(tp: type) -> None: ...
+
+
 def settle_noted_types() -> None: ...
+
+
 def noted_types_count() -> int: ...
+
+
 def atomic_read_u64(addr: int, /) -> int: ...
+
+
 def atomic_write_u64(addr: int, value: int, /) -> None: ...
 
 
@@ -214,14 +335,24 @@ def atomic_write_u64(addr: int, value: int, /) -> None: ...
 
 
 def has_generic_getattr(type_: type, /) -> bool: ...
+
+
 def type_version(type_: type, /) -> int: ...
+
+
 def type_keys_overflowed(type_: type, /) -> bool: ...
+
+
 def type_inline_keys(type_: type, /) -> tuple[str, ...] | None: ...
+
+
 def code_version(code: types.CodeType, /) -> int: ...
 
 
 def plan_instance_attr(
-    type_: type, name: str, /,
+        type_: type,
+        name: str,
+        /,
 ) -> tuple[int, int, int] | tuple[int, int, int, object, int, int] | None: ...
 
 
@@ -234,7 +365,10 @@ def plan_instance_method(type_: type, name: str, /) -> tuple[object, int, int, i
 
 @ta.overload
 def plan_instance_method(
-    type_: type, name: str, allow_classmethod: ta.Literal[True], /,
+        type_: type,
+        name: str,
+        allow_classmethod: ta.Literal[True],
+        /,
 ) -> tuple[object, int, int, int, bool] | None: ...
 
 
@@ -244,20 +378,53 @@ def plan_class_value(type_: type, name: str, /) -> tuple[int, int, int, object] 
 
 @ta.overload
 def plan_class_value(
-    type_: type, name: str, allow_mutable: ta.Literal[True], /,
+        type_: type,
+        name: str,
+        allow_mutable: ta.Literal[True],
+        /,
 ) -> tuple[int, int, int, object, int] | None: ...
 
 
 def plan_slot_attr(type_: type, name: str, /) -> tuple[int, int] | None: ...
+
+
 def plan_member_attr(type_: type, name: str, /) -> tuple[int, int, str] | None: ...
+
+
 def plan_getset_attr(type_: type, name: str, /) -> tuple[int, int, int] | None: ...
+
+
 def plan_tuple_field(type_: type, name: str, /) -> tuple[int, int] | None: ...
+
+
 def plan_own_value(type_: type, name: str, /) -> tuple[int, int, int] | None: ...
+
+
 def plan_store_attr(type_: type, name: str, /) -> tuple[str, int, int] | None: ...
-def plan_field_store(type_: type, name: str, via_object_setattr: bool, /) -> tuple[str, int, int] | None: ...
-def plan_member_store(type_: type, name: str, via_object_setattr: bool, /) -> tuple[int, int, str] | None: ...
+
+
+def plan_field_store(
+        type_: type,
+        name: str,
+        via_object_setattr: bool,
+        /,
+) -> tuple[str, int, int] | None: ...
+
+
+def plan_member_store(
+        type_: type,
+        name: str,
+        via_object_setattr: bool,
+        /,
+) -> tuple[int, int, str] | None: ...
+
+
 def plan_ctor_alloc(cls: object, /) -> bool: ...
+
+
 def plan_list_subclass_alloc(cls: object, /) -> bool: ...
+
+
 def immutable_vectorcall(obj: object, /) -> int: ...
 
 
@@ -271,31 +438,47 @@ _T = ta.TypeVar('_T')
 
 class Arena:
     def __init__(self) -> None: ...
+
     def alloc(self, cls: ta.Callable[_P, _T], /, *args: _P.args, **kwargs: _P.kwargs) -> _T: ...
+
     def close(self) -> None: ...
+
     @property
     def closed(self) -> bool: ...
+
     def stats(self) -> dict[str, int]: ...
+
     def __enter__(self) -> ta.Self: ...
+
     def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> ta.Literal[False]: ...
 
 
 def make_struct_type(
-    name: str,
-    bases: tuple[type, ...],
-    metaclass: type | None,
-    members: ta.Sequence[tuple[str, str]],
-    /,
-    *,
-    no_gc: bool = False,
-    weakref: bool = False,
-    arena: bool = False,
-    cache_hash: bool = False,
+        name: str,
+        bases: tuple[type, ...],
+        metaclass: type | None,
+        members: ta.Sequence[tuple[str, str]],
+        /,
+        *,
+        no_gc: bool = False,
+        weakref: bool = False,
+        arena: bool = False,
+        cache_hash: bool = False,
 ) -> type: ...
+
+
 def is_pod_struct_type(cls: object, /) -> bool: ...
+
+
 def is_arena_struct_type(cls: object, /) -> bool: ...
+
+
 def arena_cage_stats() -> dict[str, int]: ...
+
+
 def arena_reclaim() -> int: ...
+
+
 def arena_clear_list(lst: list[ta.Any], /) -> None: ...
 
 
@@ -304,6 +487,12 @@ def arena_clear_list(lst: list[ta.Any], /) -> None: ...
 
 
 def get_helper_addrs() -> dict[str, int]: ...
+
+
 def call_u64_func(addr: int) -> int: ...
+
+
 def refresh_st_head(worker_count: int, /) -> bool: ...
+
+
 def set_workers_busy(busy: bool, /) -> None: ...
