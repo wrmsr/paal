@@ -811,7 +811,9 @@ paal_rt_disable_code(PyObject *module, PyObject *arg)
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
     _Py_atomic_store_uint64_relaxed(
-        &code_state->deopt_window_base, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+        &code_state->deopt_window_base,
+        _Py_atomic_load_uint64_relaxed(&code_state->deopts)
+    );
     _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
     _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
     code_state->detached_for_storm = 0;
@@ -1158,7 +1160,9 @@ paal_rt_mark_failed(PyObject *module, PyObject *args)
     _Py_atomic_store_uint64_relaxed(&code_state->detached_calls, 0);
     _Py_atomic_store_int64_relaxed(&code_state->deopt_window_start_ns, 0);
     _Py_atomic_store_uint64_relaxed(
-        &code_state->deopt_window_base, _Py_atomic_load_uint64_relaxed(&code_state->deopts));
+        &code_state->deopt_window_base,
+        _Py_atomic_load_uint64_relaxed(&code_state->deopts)
+    );
     _Py_atomic_store_int64_relaxed(&code_state->last_storm_ns, 0);
     _Py_atomic_store_uint32_relaxed(&code_state->storm_recompiles, 0);
     code_state->detached_for_storm = 0;
