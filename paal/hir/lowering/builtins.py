@@ -4,7 +4,7 @@ an item of a sequence by a machine int, a cell that holds what it held.
 """
 import array
 import collections
-import ctypes
+import ctypes as ct
 import typing as ta
 
 from ... import _rt
@@ -1052,8 +1052,8 @@ def _guard_cfunction(e: Emitter, op: GuardCFunction) -> MirValue | None:
     obj = e.obj(op.args[0])
     tp = b.load(b.add(obj, _OBJ.ob_type_offset), ty=Ty.L)
     e.must(b.cmp('ceql', tp, b.copy(_OBJ.builtin_function_type_addr), ty=Ty.W), state)
-    ml = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
-    cself = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
+    ml = ct.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
+    cself = ct.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.cfunction_ml_offset), ty=Ty.L), b.copy(ml), ty=Ty.W), state)
     e.must(b.cmp('ceql', b.load(b.add(obj, _OBJ.cfunction_self_offset), ty=Ty.L), b.copy(cself), ty=Ty.W), state)
     return None

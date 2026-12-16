@@ -6,7 +6,7 @@ class (`Op`, `Value`, `MirInst`, AST nodes, etc.) that inherit the exact same C-
 `PyMemberDef`, or unshadowable method, `GuardVersionSet` verifies `tp_version_tag` in O(1) via a small direct-mapped
 `uint32_t` table backed by `SiteWords` (zero C++ helpers, 100% free-threaded safe, 100% Vault-relocatable).
 """
-import ctypes
+import ctypes as ct
 import types
 import typing as ta
 
@@ -172,9 +172,9 @@ def populate_version_table(addr: int, versions: tuple[int, ...], mask: int) -> N
     `(ver & mask) != 0`). This eliminates a separate `ver != 0` branch on the hot path!
     """
 
-    ctypes.c_uint32.from_address(addr).value = 1
+    ct.c_uint32.from_address(addr).value = 1
     for v in versions:
-        ctypes.c_uint32.from_address(addr + (v & mask) * 4).value = v
+        ct.c_uint32.from_address(addr + (v & mask) * 4).value = v
 
 
 def plan_subtype_load(

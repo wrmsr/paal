@@ -19,7 +19,7 @@ What is in the frame between two such points is whatever the last one left. Noth
 nothing that can collect or run Python (allocating an int or a float is neither), and every instruction that can is
 one of those that bring the frame up to date first.
 """
-import ctypes
+import ctypes as ct
 import sys
 import types
 import typing as ta
@@ -211,7 +211,7 @@ _FLOAT_COMPARES: ta.Mapping[str, str] = {
 
 # what Py_FatalError is told when an allocation fails where the code cannot go back (docs/74): a buffer that lives as
 # long as the process, since compiled code holds its address
-_OOM_MESSAGE = ctypes.create_string_buffer(b'paal: out of memory in compiled code')
+_OOM_MESSAGE = ct.create_string_buffer(b'paal: out of memory in compiled code')
 
 _Held: ta.TypeAlias = dict[int, StackEntry]  # frame slot -> the stack entry it is known to hold
 
@@ -234,7 +234,7 @@ _SMALL_INT_ZERO = _OBJ.small_int_addr(0)
 _SMALL_INT_STRIDE = _OBJ.small_int_stride
 
 # the runtime's refill of a global cell's watched word, as a compile calls it (the thread stays attached)
-_WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+_WATCH_REFILL = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p)
 _WATCHED_WORD = 3 * 8  # where in a global cell the watched word is (PaalGlobalCell.ref)
 
 if ta.TYPE_CHECKING:
@@ -4513,7 +4513,7 @@ class Lowerer(Emitter):
 
         if self._oom is not None:
             b.block(self._oom, cold=True)
-            b.call(self._fn('Py_FatalError'), [(Ty.L, MirConst(ctypes.addressof(_OOM_MESSAGE)))], ty=None)
+            b.call(self._fn('Py_FatalError'), [(Ty.L, MirConst(ct.addressof(_OOM_MESSAGE)))], ty=None)
             b.ret(0)
 
         if self._fl is not None:

@@ -1646,7 +1646,7 @@ def test_layer5_array_buf_mt_slots_range_elision_and_cold_join() -> None:
     """
 
     import array as _array  # noqa: PLC0415
-    import ctypes  # noqa: PLC0415
+    import ctypes as ct  # noqa: PLC0415
     import threading  # noqa: PLC0415
     import time  # noqa: PLC0415
 
@@ -1740,7 +1740,7 @@ def test_layer5_array_buf_mt_slots_range_elision_and_cold_join() -> None:
     ob_mutex_off = _rt.get_ll_layout()['ob_mutex_offset']
 
     def _mutex_byte(obj: object) -> int:
-        return ctypes.c_ubyte.from_address(id(obj) + ob_mutex_off).value
+        return ct.c_ubyte.from_address(id(obj) + ob_mutex_off).value
 
     with hir_session():
         drive(merge_u32, [(au, bu), (bu, au)])

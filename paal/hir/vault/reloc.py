@@ -31,7 +31,7 @@ Architecture:
    - `arm64`: save raw `.text` + `Arm64RelocSpec`s targeting `'__pt'` for fast load-time `Arm64Linker` patching!
 """
 import contextlib
-import ctypes
+import ctypes as ct
 import functools
 import struct
 import sys
@@ -307,7 +307,7 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             m[addr] = HelperSlot(name)
 
     m[DEOPT_SENTINEL] = RuntimeAddrSlot('deopt_sentinel')
-    m[ctypes.addressof(_mirlowering._OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')  # noqa: SLF001
+    m[ct.addressof(_mirlowering._OOM_MESSAGE)] = RuntimeAddrSlot('oom_message')  # noqa: SLF001
     for fl_name in ('_ZERO_FLOAT', '_ONE_FLOAT'):
         fobj = getattr(_mirlowering, fl_name, None)
         if type(fobj) is float:
@@ -366,7 +366,7 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
         for bits, fobj in list(getattr(ll_comp, '_PINNED_FLOATS', {}).items()):
             m.setdefault(id(fobj) + _FLOAT['fval_offset'], FloatBitsSlot(bits))
         for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-            cstr_addr = id(cbuf) + _LL['bytes_sval_offset'] if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
+            cstr_addr = id(cbuf) + _LL['bytes_sval_offset'] if isinstance(cbuf, bytes) else ct.addressof(cbuf)
             m.setdefault(cstr_addr, CStrSlot(text))
 
     # Static small ints [-neg_count, pos_count) (both raw PyObject* and tagged stackref)
@@ -930,8 +930,8 @@ def _analyze_graph(
                     raise UncacheableError('guard_cfunction_none')
                 fref = register_obj(op.func)
                 add_pin(fref)
-                ml = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
-                cself = ctypes.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
+                ml = ct.c_void_p.from_address(id(op.func) + _OBJ.cfunction_ml_offset).value or 0
+                cself = ct.c_void_p.from_address(id(op.func) + _OBJ.cfunction_self_offset).value or 0
                 if ml:
                     addr_map.setdefault(ml, CTargetSlot(fref, False, 'ml'))
                 if cself:
@@ -3109,7 +3109,7 @@ def compile_relocatable(
                     cstr_addr = (
                         id(cbuf) + _LL['bytes_sval_offset']
                         if isinstance(cbuf, bytes)
-                        else ctypes.addressof(cbuf)
+                        else ct.addressof(cbuf)
                     )
                     analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
@@ -3234,7 +3234,7 @@ def compile_relocatable(
                             cstr_addr = (
                                 id(cbuf) + _LL['bytes_sval_offset']
                                 if isinstance(cbuf, bytes) else
-                                ctypes.addressof(cbuf)
+                                ct.addressof(cbuf)
                             )
                             fl_analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
@@ -3374,7 +3374,7 @@ def compile_relocatable(
                                 cstr_addr = (
                                     id(cbuf) + _LL['bytes_sval_offset']
                                     if isinstance(cbuf, bytes)
-                                    else ctypes.addressof(cbuf)
+                                    else ct.addressof(cbuf)
                                 )
                                 ub_analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 

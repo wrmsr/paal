@@ -31,7 +31,7 @@ What the walk keeps true:
   anything else unboxes it there, behind a guard that leaves to the interpreter at the loop's first instruction.
 """
 import array as _array
-import ctypes
+import ctypes as ct
 import opcode
 import struct
 import sys
@@ -255,7 +255,7 @@ def _phi_preserves_type(val: Value, root: Phi, want_cls: type) -> bool:
 
 _CODEUNIT = object_layout().codeunit_size
 _CELL_REF = object_layout().cell_ref_offset
-_LEN_ML: int = ctypes.c_void_p.from_address(id(len) + object_layout().cfunction_ml_offset).value or 0
+_LEN_ML: int = ct.c_void_p.from_address(id(len) + object_layout().cfunction_ml_offset).value or 0
 _HAS_DEFAULT_FACTORY: object = getattr(dc, '_HAS_DEFAULT_FACTORY')
 
 _CO_VARARGS = 0x04

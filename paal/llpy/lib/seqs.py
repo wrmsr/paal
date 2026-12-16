@@ -8,7 +8,7 @@ Replaces `paal_tuple_item`, `paal_list_item`, `paal_str_item`, `paal_bytes_item`
 `helpers.cc`.
 """
 import array
-import ctypes
+import ctypes as ct
 
 from ...cpy.layout import array_layout
 from ...cpy.layout import bytearray_layout
@@ -170,13 +170,13 @@ ARRAY_TYPE_ADDR: int = id(array.array)
 
 
 def _probe_array_append_meth() -> int:
-    ml = ctypes.c_void_p.from_address(id(array.array.append) + OBJ.method_descr_method_offset).value or 0
+    ml = ct.c_void_p.from_address(id(array.array.append) + OBJ.method_descr_method_offset).value or 0
     if not ml:
         return 0
-    flags = ctypes.c_int.from_address(ml + OBJ.methoddef_flags_offset).value
+    flags = ct.c_int.from_address(ml + OBJ.methoddef_flags_offset).value
     if flags != OBJ.meth_o:
         return 0
-    return ctypes.c_void_p.from_address(ml + OBJ.methoddef_meth_offset).value or 0
+    return ct.c_void_p.from_address(ml + OBJ.methoddef_meth_offset).value or 0
 
 
 ARRAY_APPEND_METH: int = _probe_array_append_meth()

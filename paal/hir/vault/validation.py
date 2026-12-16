@@ -8,7 +8,7 @@ constant immortality, and required runtime setups) is re-verified in the target 
 
 Any mismatch fails closed -> clean cache miss and normal JIT compilation.
 """
-import ctypes
+import ctypes as ct
 import functools
 import sys
 import threading
@@ -284,7 +284,7 @@ class ImmutableVectorcallCheck(ValidationRecord):
 
 
 def _read_word(addr: int) -> int:
-    return ctypes.c_void_p.from_address(addr).value or 0
+    return ct.c_void_p.from_address(addr).value or 0
 
 
 def extract_c_target(obj: object, *, is_method: bool) -> tuple[int, int, int | None, int] | None:
@@ -316,7 +316,7 @@ def extract_c_target(obj: object, *, is_method: bool) -> tuple[int, int, int | N
 
     if not ml:
         return None
-    flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+    flags = ct.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
     meth = _read_word(ml + _OBJ.methoddef_meth_offset)
     if not meth:
         return None
@@ -373,7 +373,7 @@ def replan_single_record_ctor(
                 placed: list[int] = []
                 for st, place in zip(field_stores, ta.cast('list[tuple[int, int, int]]', places)):
                     placed += [place[1] << 2, st.arg]
-                stores = (ctypes.c_int64 * len(placed))(*placed)
+                stores = (ct.c_int64 * len(placed))(*placed)
                 ctor = RecordCtor(
                     id(cls),
                     ta.cast('tuple', places[0])[0],
@@ -381,7 +381,7 @@ def replan_single_record_ctor(
                     id(init),
                     id(init.__code__),
                     kind='dataclass',
-                    stores_addr=ctypes.addressof(stores),
+                    stores_addr=ct.addressof(stores),
                     meta_addr=meta_addr,
                     meta_version=meta_version,
                 )
@@ -398,7 +398,7 @@ def replan_single_record_ctor(
                     kind_bits = (p[0] == 'slot') | (2 if st.arg < 0 else 0)
                     words += [(p[2] << 2) | kind_bits, st.arg if st.arg >= 0 else id(st.const)]
 
-                stores = (ctypes.c_int64 * len(words))(*words)
+                stores = (ct.c_int64 * len(words))(*words)
                 cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
                 ctor = RecordCtor(
                     id(cls),
@@ -407,7 +407,7 @@ def replan_single_record_ctor(
                     id(init),
                     id(init.__code__),
                     kind='dataclass',
-                    stores_addr=ctypes.addressof(stores),
+                    stores_addr=ct.addressof(stores),
                     cell_addr=cell_addr,
                     meta_addr=meta_addr,
                     meta_version=meta_version,
@@ -673,7 +673,7 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
                 raise ValidationError(f'FuncCheck non-default vectorcall for {fn.__qualname__}')
 
         if rec.require_version:
-            fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+            fver = ct.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
             cver = _rt.code_version(fn.__code__)
             if not fver or not cver or fver != cver:
                 raise ValidationError(f'FuncCheck version mismatch ({fver} vs {cver}) for {fn.__qualname__}')

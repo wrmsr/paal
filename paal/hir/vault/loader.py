@@ -14,7 +14,7 @@ On load in Process 2:
 If ANY step fails, all newly allocated native C resources (`DepSet`, `GlobalCacheCells`) are released immediately
 and `LoadError` is raised (fail-closed -> clean cache miss).
 """
-import ctypes
+import ctypes as ct
 import struct
 import sys
 import threading
@@ -94,7 +94,7 @@ _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
 _WATCHED_WORD = 3 * 8
-_WATCH_REFILL = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)
+_WATCH_REFILL = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_void_p)
 
 
 class LoadError(Exception):
@@ -159,7 +159,7 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
         return DEOPT_SENTINEL | slot.tag_or
 
     if k == 'oom_message':
-        return ctypes.addressof(_mirlowering._OOM_MESSAGE) | slot.tag_or  # noqa: SLF001
+        return ct.addressof(_mirlowering._OOM_MESSAGE) | slot.tag_or  # noqa: SLF001
 
     if k == 'abc_counter':
         addr = _rt.abc_counter_addr()
@@ -343,7 +343,7 @@ def _alloc_runtime_parts(
                     raise LoadError('dep_func: not a function')
                 fver = 0
                 if not df.own:
-                    fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+                    fver = ct.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
                     if not fver:
                         raise LoadError(f'dep_func {fn.__qualname__}: version is 0')
 
@@ -743,7 +743,7 @@ def _resolve_patch_slot(
         if type(fn) is not types.FunctionType:
             raise LoadError(f'FuncVersionSlot target is not FunctionType: {type(fn)}')
         extra_pins.append(fn)
-        fver = ctypes.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
+        fver = ct.c_uint32.from_address(id(fn) + _OBJ.function_version_offset).value
         if not fver:
             raise LoadError(f'func_version is 0 for {fn.__qualname__}')
         return fver
@@ -755,11 +755,11 @@ def _resolve_patch_slot(
             if slot.is_method:
                 if type(obj) is not types.MethodDescriptorType:
                     raise LoadError(f'CTargetSlot ml target is not MethodDescriptorType: {type(obj)}')
-                val = ctypes.c_void_p.from_address(id(obj) + _OBJ.method_descr_method_offset).value or 0
+                val = ct.c_void_p.from_address(id(obj) + _OBJ.method_descr_method_offset).value or 0
             else:
                 if type(obj) is not types.BuiltinFunctionType:
                     raise LoadError(f'CTargetSlot ml target is not BuiltinFunctionType: {type(obj)}')
-                val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
+                val = ct.c_void_p.from_address(id(obj) + _OBJ.cfunction_ml_offset).value or 0
             if not val:
                 raise LoadError('CTargetSlot ml is 0')
             return val
@@ -767,7 +767,7 @@ def _resolve_patch_slot(
         if slot.field == 'cself':
             if type(obj) is not types.BuiltinFunctionType:
                 raise LoadError(f'CTargetSlot cself target is not BuiltinFunctionType: {type(obj)}')
-            val = ctypes.c_void_p.from_address(id(obj) + _OBJ.cfunction_self_offset).value or 0
+            val = ct.c_void_p.from_address(id(obj) + _OBJ.cfunction_self_offset).value or 0
             if not val:
                 raise LoadError('CTargetSlot cself is 0')
             return val

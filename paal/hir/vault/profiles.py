@@ -17,7 +17,7 @@ Why keep symbolic profiles alongside compiled native artifacts?
 2. **Offline/AOT compilation:** real workload profiles collected once can be persisted and replayed to compile
    `paal` or user modules offline.
 """
-import ctypes
+import ctypes as ct
 import marshal
 import struct
 import types
@@ -65,7 +65,7 @@ _OBJ = object_layout()
 
 
 def _read_word(addr: int) -> int:
-    return ctypes.c_void_p.from_address(addr).value or 0
+    return ct.c_void_p.from_address(addr).value or 0
 
 
 # Cache `PyMethodDef* -> builtin object` for standard builtins so `Callees` `'builtin'` entries round-trip cleanly!

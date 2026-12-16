@@ -9,7 +9,7 @@ By compiling those 6 stubs once through our `$__pt` relocatable pipeline (`_rewr
 `_assemble_relocatable`) and persisting them under `<cache_dir>/<epoch>/stubs_<arch>.pcc`, a warm-cache cold boot
 can load, patch, and attach ALL 6 entry stubs in `< 1 ms` with ZERO QBE invocations!
 """
-import ctypes
+import ctypes as ct
 import json
 import os
 import struct
@@ -483,7 +483,7 @@ def _build_ll_stub_part(
             addr_map.setdefault(id(fobj) + _FLOAT_FVAL_OFF, FloatBitsSlot(bits))
         bytes_sval_off = _rt.get_ll_layout()['bytes_sval_offset']
         for text, cbuf in list(getattr(ll_comp, '_PINNED_CSTRS', {}).items()):
-            cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ctypes.addressof(cbuf)
+            cstr_addr = id(cbuf) + bytes_sval_off if isinstance(cbuf, bytes) else ct.addressof(cbuf)
             addr_map.setdefault(cstr_addr, CStrSlot(text))
 
     # Relocate EVERY large non-bitmask int or `*_HASH` global in `fn.__globals__` without consulting `/proc/self/maps`
@@ -663,8 +663,8 @@ class CachingSymbolTable(SymbolTable):
             try:
                 addr = cpython_symbol_addr(name)
             except AttributeError:
-                sym = getattr(ctypes.CDLL(None), name)
-                addr = ctypes.cast(sym, ctypes.c_void_p).value
+                sym = getattr(ct.CDLL(None), name)
+                addr = ct.cast(sym, ct.c_void_p).value
                 if addr is None:
                     raise KeyError(name) from None
 

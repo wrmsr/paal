@@ -1,5 +1,5 @@
 """Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
-import ctypes
+import ctypes as ct
 import tempfile
 import typing as ta
 
@@ -338,38 +338,42 @@ def test_profile_symbolic_roundtrip() -> None:
 
     # OperandTypes: int, NUMBER, SEVERAL, IMPURE_TUPLE
     w_op = store.words(OperandTypes.name, 10, 4)
-    ctypes.c_uint64.from_address(w_op).value = id(int)
-    ctypes.c_uint64.from_address(w_op + 8).value = NUMBER
-    ctypes.c_uint64.from_address(w_op + 16).value = SEVERAL
-    ctypes.c_uint64.from_address(w_op + 24).value = IMPURE_TUPLE
+    ct.c_uint64.from_address(w_op).value = id(int)
+    ct.c_uint64.from_address(w_op + 8).value = NUMBER
+    ct.c_uint64.from_address(w_op + 16).value = SEVERAL
+    ct.c_uint64.from_address(w_op + 24).value = IMPURE_TUPLE
 
     # Receivers: polymorphic [Point, SlottedVec] and class-itself [Point | _ITSELF]
     w_r1 = store.words(Receivers.name, 20, 6)
-    ctypes.c_uint64.from_address(w_r1).value = id(_fixtures.Point)
-    ctypes.c_uint64.from_address(w_r1 + 8).value = id(_fixtures.SlottedVec)
+    ct.c_uint64.from_address(w_r1).value = id(_fixtures.Point)
+    ct.c_uint64.from_address(w_r1 + 8).value = id(_fixtures.SlottedVec)
 
     w_r2 = store.words(Receivers.name, 30, 6)
-    ctypes.c_uint64.from_address(w_r2).value = id(_fixtures.Point) | _ITSELF
+    ct.c_uint64.from_address(w_r2).value = id(_fixtures.Point) | _ITSELF
 
     # Callees: plain function code + arg0 type (and second site with IMPURE_TUPLE sentinel in word_idx == 2)
     callee_code = _fixtures._helper_kw.__code__
     w_c1 = store.words(Callees.name, 40, 3)
-    ctypes.c_uint64.from_address(w_c1).value = id(callee_code)
-    ctypes.c_uint64.from_address(w_c1 + 8).value = 0
-    ctypes.c_uint64.from_address(w_c1 + 16).value = id(int)
+    ct.c_uint64.from_address(w_c1).value = id(callee_code)
+    ct.c_uint64.from_address(w_c1 + 8).value = 0
+    ct.c_uint64.from_address(w_c1 + 16).value = id(int)
 
     w_c2 = store.words(Callees.name, 44, 3)
-    ctypes.c_uint64.from_address(w_c2).value = id(callee_code)
-    ctypes.c_uint64.from_address(w_c2 + 8).value = 0
-    ctypes.c_uint64.from_address(w_c2 + 16).value = IMPURE_TUPLE
+    ct.c_uint64.from_address(w_c2).value = id(callee_code)
+    ct.c_uint64.from_address(w_c2 + 8).value = 0
+    ct.c_uint64.from_address(w_c2 + 16).value = IMPURE_TUPLE
 
     # Executions
     w_ex = store.words(Executions.name, 50, 1)
-    ctypes.c_uint64.from_address(w_ex).value = 42
+    ct.c_uint64.from_address(w_ex).value = 42
 
     code_map = {id(callee_code): callee_code}
     blob = serialize_profile(
-        store, code, own_globals=gdict, own_builtins=bdict, resolve_code=code_map.get,
+        store,
+        code,
+        own_globals=gdict,
+        own_builtins=bdict,
+        resolve_code=code_map.get,
     )
     assert blob is not None
     restored = deserialize_profile(blob, code, own_globals=gdict, own_builtins=bdict)

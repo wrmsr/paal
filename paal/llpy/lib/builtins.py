@@ -5,7 +5,7 @@ avoids C-to-Python callbacks, drives compiled generators directly via `rt_gen_re
 Python callbacks (and 2-arg bound methods) through `fast_frameless_entry` with zero frame allocation.
 """
 import builtins
-import ctypes
+import ctypes as ct
 
 from ...cpy.layout import bytearray_layout
 from ..compiler import StubRegistry
@@ -78,22 +78,22 @@ def _probe_map_filter_offsets() -> tuple[int, int, int, int]:
     listiter_type = type(iter(xs))
     map_iters_off = map_func_off = filter_func_off = filter_it_off = -1
     for off in range(24, m.__sizeof__(), 8):
-        w = ctypes.c_uint64.from_address(id(m) + off).value
+        w = ct.c_uint64.from_address(id(m) + off).value
         if w == fn_id:
             map_func_off = off
 
         elif off >= 32 and map_iters_off < 0 and w > 0x10000:
-            obj = ctypes.cast(w, ctypes.py_object).value
+            obj = ct.cast(w, ct.py_object).value
             if type(obj) is tuple and len(obj) == 1:
                 map_iters_off = off
 
     for off in range(24, fl.__sizeof__(), 8):
-        w = ctypes.c_uint64.from_address(id(fl) + off).value
+        w = ct.c_uint64.from_address(id(fl) + off).value
         if w == fn_id:
             filter_func_off = off
 
         elif off >= 32 and filter_it_off < 0 and w > 0x10000:
-            obj = ctypes.cast(w, ctypes.py_object).value
+            obj = ct.cast(w, ct.py_object).value
             if type(obj) is listiter_type:
                 filter_it_off = off
 
@@ -106,13 +106,13 @@ def _probe_map_filter_offsets() -> tuple[int, int, int, int]:
 
 MAP_ITERS_OFF, MAP_FUNC_OFF, FILTER_FUNC_OFF, FILTER_IT_OFF = _probe_map_filter_offsets()
 
-_PINNED_CSTRS: list[ctypes.Array[ctypes.c_char]] = []
+_PINNED_CSTRS: list[ct.Array[ct.c_char]] = []
 
 
 def _pin_cstr(s: bytes) -> int:
-    buf = ctypes.create_string_buffer(s)
+    buf = ct.create_string_buffer(s)
     _PINNED_CSTRS.append(buf)
-    return ctypes.addressof(buf)
+    return ct.addressof(buf)
 
 
 ##

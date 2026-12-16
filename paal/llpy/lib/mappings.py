@@ -6,7 +6,7 @@ Replaces ~1,900 lines (24 C++ helpers) from `paal/_rt/helpers.cc` with type-chec
 also specialize by key type (`str`, `int`, general), pass `tid` in a register for inline biased refcounting, and
 bypass `PyObject_Hash` for cached `str` hashes and compact `int` keys.
 """
-import ctypes
+import ctypes as ct
 
 from ...cpy.layout import lru_cache_layout
 from ...symbols import cpython_symbol_addr
@@ -140,8 +140,8 @@ GC_BITS_DEFERRED: int = OBJ.gc_bits_deferred
 
 # 1024-entry cache-line-aligned (64-byte) seqlock cache for `ll_resolve_method`:
 # layout per entry (8 x u64): [seq, wlock_u8, keys, name, (keys_ver<<32)|tp_ver, tp, fn, pad]
-_ABSENT_KEY_CACHE = (ctypes.c_uint64 * (1024 * 8))()
-ABSENT_KEY_CACHE_ADDR: int = ctypes.addressof(_ABSENT_KEY_CACHE)
+_ABSENT_KEY_CACHE = (ct.c_uint64 * (1024 * 8))()
+ABSENT_KEY_CACHE_ADDR: int = ct.addressof(_ABSENT_KEY_CACHE)
 ABSENT_KEY_HASH_MULT: int = 0x9E3779B97F4A7C15
 BASEOBJECT_TP_HASH: int = LL['baseobject_tp_hash_addr']
 BASEOBJECT_TP_RICHCOMPARE: int = LL['baseobject_tp_richcompare_addr']

@@ -15,7 +15,7 @@ import array
 import bisect
 import builtins
 import collections
-import ctypes
+import ctypes as ct
 import io
 import math
 import opcode
@@ -160,9 +160,9 @@ from .tracking import may_be_null
 
 
 _OBJ = object_layout()
-_GETATTR_ML = ctypes.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction_ml_offset).value or 0
+_GETATTR_ML = ct.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction_ml_offset).value or 0
 _INT_FROM_BYTES_REF = int.from_bytes
-_INT_FROM_BYTES_ML = ctypes.c_void_p.from_address(id(_INT_FROM_BYTES_REF) + _OBJ.cfunction_ml_offset).value or 0
+_INT_FROM_BYTES_ML = ct.c_void_p.from_address(id(_INT_FROM_BYTES_REF) + _OBJ.cfunction_ml_offset).value or 0
 
 # the builtin plans this engine makes an instruction of (`isinstance` and `type(x)` have typed forms above; where
 # those do not apply the call stays as it is)
@@ -186,7 +186,7 @@ _C_ARGS_MAX = 8
 
 
 def _word(addr: int) -> int:
-    return ctypes.c_void_p.from_address(addr).value or 0
+    return ct.c_void_p.from_address(addr).value or 0
 
 
 def _plain_classes(asked: object) -> bool:
@@ -612,7 +612,7 @@ def _build_pure_bound_ml_map() -> dict[int, tuple[object, CTarget]]:
         ml = _word(id(d) + _OBJ.method_descr_method_offset)
         if not ml:
             continue
-        flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+        flags = ct.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
         meth = _word(ml + _OBJ.methoddef_meth_offset)
         cls_addr = id(d.__objclass__)
         fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
@@ -3667,7 +3667,7 @@ class CallRules:
         else:
             return None
 
-        flags = ctypes.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
+        flags = ct.c_int.from_address(ml + _OBJ.methoddef_flags_offset).value
         meth = _word(ml + _OBJ.methoddef_meth_offset)
         fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
         meth_fast = cls_addr != 0 and flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)

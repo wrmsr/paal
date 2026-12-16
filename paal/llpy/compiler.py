@@ -6,7 +6,7 @@ to `paal.mir.Function` SSA IR — emitting either immortal native stubs in `Code
 caller's `FunctionBuilder` / `FrameFunctionBuilder`.
 """
 import ast
-import ctypes
+import ctypes as ct
 import inspect
 import io
 import struct
@@ -303,15 +303,18 @@ def _resolve_c_symbol(name: str, syms: ta.Mapping[str, int]) -> int:
     name = _C_SYMBOL_ALIASES.get(name, name)
     if name in syms:
         return syms[name]
+
     cached = _RESOLVED_C_SYMS.get(name)
     if cached is not None:
         return cached
+
     from ..symbols import cpython_symbol_addr  # noqa: PLC0415
+
     try:
         addr = cpython_symbol_addr(name)
     except AttributeError:
-        sym = getattr(ctypes.CDLL(None), name)
-        val = ctypes.cast(sym, ctypes.c_void_p).value
+        sym = getattr(ct.CDLL(None), name)
+        val = ct.cast(sym, ct.c_void_p).value
         if val is None:
             raise AttributeError(f'symbol {name!r} resolved to NULL') from None
         addr = val

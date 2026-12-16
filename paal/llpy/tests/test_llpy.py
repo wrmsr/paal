@@ -1,6 +1,6 @@
 """Tests for `paal.llpy` AST -> MIR compiler, `cpy.expand` Phi predecessor rewriting, and all registered `STUBS`."""
 import array
-import ctypes
+import ctypes as ct
 import math
 import operator
 import sys
@@ -140,7 +140,7 @@ def test_ll_layout_and_biased_refcount_phi_rewrite() -> None:
             assert c1 == c2 and len(c1) > 0
 
     stub = compile_stub(_phi_after_split_branch, syms)
-    fn_call = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.c_int64, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+    fn_call = ct.PYFUNCTYPE(ct.py_object, ct.c_int64, ct.py_object, ct.py_object, ct.c_uint64)(
         stub.addr,
     )
     a, b = ['alpha'], ['beta']
@@ -168,27 +168,27 @@ def test_int_stubs_boundary_cases() -> None:
 
     bl_stub = compile_stub(_wrap_i64_bit_length, syms)
     bc_stub = compile_stub(_wrap_i64_bit_count, syms)
-    bl_fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64)(bl_stub.addr)
-    bc_fn = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64)(bc_stub.addr)
+    bl_fn = ct.CFUNCTYPE(ct.c_int64, ct.c_int64)(bl_stub.addr)
+    bc_fn = ct.CFUNCTYPE(ct.c_int64, ct.c_int64)(bc_stub.addr)
 
     for v in (0, 1, -1, 2, -2, 255, -256, (1 << 30) - 1, -(1 << 30), (1 << 62), (1 << 63) - 1, -(1 << 63)):
         assert bl_fn(v) == v.bit_length(), v
         assert bc_fn(v) == v.bit_count(), v
 
     arith = {
-        op: ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+        op: ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.py_object)(
             check.not_none(reg.resolve_addr(f'll_int_arith_{op}', syms)),
         )
         for op in ('add', 'sub', 'mul', 'floordiv', 'mod')
     }
     bitop = {
-        op: ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+        op: ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.py_object)(
             check.not_none(reg.resolve_addr(f'll_int_bitop_{op}', syms)),
         )
         for op in ('and', 'or', 'xor', 'lshift', 'rshift')
     }
     cmp_fn = {
-        op: ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+        op: ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(
             check.not_none(reg.resolve_addr(f'll_int_cmp_{op}', syms)),
         )
         for op in ('lt', 'le', 'eq', 'ne', 'gt', 'ge')
@@ -196,8 +196,8 @@ def test_int_stubs_boundary_cases() -> None:
 
     def _take(addr: int) -> object:
         assert addr != 0
-        obj = ctypes.cast(addr, ctypes.py_object).value
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+        obj = ct.cast(addr, ct.py_object).value
+        ct.pythonapi.Py_DecRef(ct.py_object(obj))
         return obj
 
     edge_ints = [
@@ -238,25 +238,25 @@ def test_seq_and_container_stubs_edge_cases() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    str_item = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.c_int64)(_addr('paal_str_item'))
+    str_item = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.c_int64)(_addr('paal_str_item'))
     for s in ('abc', 'éü', 'αβγ', '🚀✨'):
         for i in range(-len(s), len(s)):
             p = str_item(s, i)
             assert p != 0
-            got = ctypes.cast(p, ctypes.py_object).value
-            ctypes.pythonapi.Py_DecRef(ctypes.py_object(got))
+            got = ct.cast(p, ct.py_object).value
+            ct.pythonapi.Py_DecRef(ct.py_object(got))
             assert got == s[i]
         assert str_item(s, len(s)) is None
         assert str_item(s, -len(s) - 1) is None
 
-    fast_len = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('paal_fast_len'))
+    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('paal_fast_len'))
     mv = memoryview(b'hello')
     assert fast_len(mv) == 5
     mv.release()
     assert fast_len(mv) == -1
     assert fast_len(42) == -1
 
-    fpow = ctypes.CFUNCTYPE(ctypes.c_double, ctypes.c_double, ctypes.c_double)(_addr('paal_float_pow'))
+    fpow = ct.CFUNCTYPE(ct.c_double, ct.c_double, ct.c_double)(_addr('paal_float_pow'))
     assert fpow(2.0, 10.0) == 1024.0
     assert math.isnan(fpow(2.0, 1024.0))
     assert math.isnan(fpow(-2.0, 3.0))
@@ -264,28 +264,28 @@ def test_seq_and_container_stubs_edge_cases() -> None:
     assert math.isnan(fpow(2.0, 0.0))
 
     arr_d = array.array('d', [1.5, -2.25, 3.0])
-    get_d = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_int64, ctypes.POINTER(ctypes.c_double))(
+    get_d = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_int64, ct.POINTER(ct.c_double))(
         _addr('paal_array_get_double'),
     )
-    set_d = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_int64, ctypes.c_double)(
+    set_d = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_int64, ct.c_double)(
         _addr('paal_array_set_double'),
     )
-    out_d = ctypes.c_double()
-    assert get_d(arr_d, -1, ctypes.byref(out_d)) == 1 and out_d.value == 3.0
+    out_d = ct.c_double()
+    assert get_d(arr_d, -1, ct.byref(out_d)) == 1 and out_d.value == 3.0
     assert set_d(arr_d, 1, 9.5) == 1 and arr_d[1] == 9.5
-    assert get_d(arr_d, 9, ctypes.byref(out_d)) == 0
+    assert get_d(arr_d, 9, ct.byref(out_d)) == 0
 
     class Box:
         pass
 
     box = Box()
     wr = weakref.ref(box)
-    wr_call = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object)(_addr('paal_weakref_call'))
+    wr_call = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('paal_weakref_call'))
     assert wr_call(wr) is box
     del box
     assert wr_call(wr) is None
 
-    set_add = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_set_add'))
+    set_add = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_set_add'))
     s_obj: set[int] = set()
     assert set_add(s_obj, 7) == 0 and s_obj == {7}
     with pytest.raises(TypeError, match="'int' object is not a set"):
@@ -299,13 +299,13 @@ def test_mapping_and_set_stubs_edge_cases() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    contains_dict = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+    contains_dict = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_uint64)(
         _addr('ll_contains_dict_exact'),
     )
-    contains_dict_str = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+    contains_dict_str = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_uint64)(
         _addr('ll_contains_dict_exact_str'),
     )
-    contains_dict_int = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+    contains_dict_int = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_uint64)(
         _addr('ll_contains_dict_exact_int'),
     )
     d_str = {'alpha': 1, 'beta': 2}
@@ -321,12 +321,12 @@ def test_mapping_and_set_stubs_edge_cases() -> None:
     assert contains_dict(d_mix, ('k', 3), 0) == 0
     assert contains_dict(d_mix, b'hi', 0) == 1
 
-    tuple_eq = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_tuple_eq'))
+    tuple_eq = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_tuple_eq'))
     assert tuple_eq((1, 'a', (True, 0)), (True, 'a', (1, False))) == 1
     assert tuple_eq((1, 'a'), (1, 'b')) == 0
     assert tuple_eq((1, 2), (1, 2, 3)) == 0
 
-    contains_str = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_contains_str'))
+    contains_str = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_contains_str'))
     assert contains_str('hello world', 'w') == 1
     assert contains_str('hello world', 'z') == 0
     assert contains_str('hello world', 'wor') == 1
@@ -341,7 +341,7 @@ def test_runtime_stubs_edge_cases() -> None:
         return check.not_none(reg.resolve_addr(name, syms))
 
     # ll_list_append_steal owned fast path + resize
-    lst_append = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64, ctypes.c_uint64)(
+    lst_append = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_uint64, ct.c_uint64)(
         _addr('ll_list_append_steal'),
     )
     xs: list[int] = []
@@ -351,7 +351,7 @@ def test_runtime_stubs_edge_cases() -> None:
     assert xs == list(range(40))
 
     # paal_list_extend & paal_dict_update error messages (non-variadic)
-    list_ext = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+    list_ext = ct.PYFUNCTYPE(ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object)(
         _addr('paal_list_extend'),
     )
     out_l = [1]
@@ -359,7 +359,7 @@ def test_runtime_stubs_edge_cases() -> None:
     with pytest.raises(TypeError, match='Value after \\* must be an iterable, not int'):
         list_ext(0, out_l, 42)
 
-    dict_upd = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object)(
+    dict_upd = ct.PYFUNCTYPE(ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object)(
         _addr('paal_dict_update'),
     )
     out_d = {'a': 1}
@@ -367,31 +367,31 @@ def test_runtime_stubs_edge_cases() -> None:
     with pytest.raises(TypeError, match="'int' object is not a mapping"):
         dict_upd(0, out_d, 42)
 
-    get_aiter = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object)(_addr('paal_get_aiter'))
+    get_aiter = ct.PYFUNCTYPE(ct.py_object, ct.py_object)(_addr('paal_get_aiter'))
     with pytest.raises(TypeError, match="'async for' requires an object with __aiter__ method, got int"):
         get_aiter(42)
 
     # Profiling probes
-    prof_seen = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_int64)(_addr('paal_profile_seen'))
-    word = ctypes.c_uint64(0)
-    prof_seen(ctypes.addressof(word), id(int), 1)
+    prof_seen = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_uint64, ct.c_int64)(_addr('paal_profile_seen'))
+    word = ct.c_uint64(0)
+    prof_seen(ct.addressof(word), id(int), 1)
     assert word.value == id(int)
-    prof_seen(ctypes.addressof(word), id(float), 1)
+    prof_seen(ct.addressof(word), id(float), 1)
     assert word.value == 3  # PAAL_SEEN_NUMBER
-    prof_seen(ctypes.addressof(word), id(str), 1)
+    prof_seen(ct.addressof(word), id(str), 1)
     assert word.value == 1  # megamorphic
 
     # Wave 5C-2: paal_sr_*, paal_isinstance_site4, ll_resolve_method
-    sr_new = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.py_object)(_addr('paal_sr_new'))
-    sr_dup = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64)(_addr('paal_sr_dup'))
-    sr_close = ctypes.PYFUNCTYPE(None, ctypes.c_uint64)(_addr('paal_sr_close'))
-    sr_steal = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_uint64)(_addr('paal_sr_as_object_steal'))
+    sr_new = ct.PYFUNCTYPE(ct.c_uint64, ct.py_object)(_addr('paal_sr_new'))
+    sr_dup = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64)(_addr('paal_sr_dup'))
+    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('paal_sr_close'))
+    sr_steal = ct.PYFUNCTYPE(ct.c_void_p, ct.c_uint64)(_addr('paal_sr_as_object_steal'))
     box_l = [1, 2, 3]
     r0 = sr_new(box_l)
     r1 = sr_dup(r0)
     p_steal = sr_steal(r1)
     assert p_steal == id(box_l)
-    ctypes.pythonapi.Py_DecRef(ctypes.py_object(box_l))
+    ct.pythonapi.Py_DecRef(ct.py_object(box_l))
     sr_close(r0)
     # Immortal / deferred stackref tagged path
     r_none = sr_new(None)
@@ -399,11 +399,11 @@ def test_runtime_stubs_edge_cases() -> None:
     sr_close(r_none)
 
     # 3.15 paal_dict_merge (via _PyDict_MergeUniq + 4-arg _PyEval_FormatKwargsError)
-    tstate_get = ctypes.pythonapi._PyThreadState_GetCurrent
-    tstate_get.restype = ctypes.c_void_p
+    tstate_get = ct.pythonapi._PyThreadState_GetCurrent
+    tstate_get.restype = ct.c_void_p
     ts = tstate_get()
-    dict_merge = ctypes.PYFUNCTYPE(
-        ctypes.c_int32, ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.py_object,
+    dict_merge = ct.PYFUNCTYPE(
+        ct.c_int32, ct.c_void_p, ct.py_object, ct.py_object, ct.py_object,
     )(_addr('paal_dict_merge'))
     merged = {'a': 1}
     assert dict_merge(ts, abs, merged, {'b': 2}) == 0 and merged == {'a': 1, 'b': 2}
@@ -411,29 +411,29 @@ def test_runtime_stubs_edge_cases() -> None:
         dict_merge(ts, abs, merged, {'a': 9})
 
     # 3.15 paal_get_iter (2-slot virtual iterator vs self-iter)
-    get_iter = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int32)(
+    get_iter = ct.PYFUNCTYPE(ct.c_uint64, ct.c_uint64, ct.c_void_p, ct.c_int32)(
         _addr('paal_get_iter'),
     )
-    idx_out = ctypes.c_uint64(0)
+    idx_out = ct.c_uint64(0)
     seq_l = [10, 20]
-    res_sr = get_iter(sr_new(seq_l), ctypes.addressof(idx_out), 0)
+    res_sr = get_iter(sr_new(seq_l), ct.addressof(idx_out), 0)
     assert (res_sr & OBJ.stackref_obj_mask) == id(seq_l)
     assert idx_out.value == 3  # PyStackRef_TagInt(0)
     sr_close(res_sr)
 
     # 3.15 frozendict fast len
-    fast_len = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('paal_fast_len'))
+    fast_len = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('paal_fast_len'))
     assert fast_len(frozendict(a=1, b=2, c=3)) == 3
 
-    site4 = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object, ctypes.c_void_p)(
+    site4 = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object, ct.c_void_p)(
         _addr('paal_isinstance_site4'),
     )
-    words4 = (ctypes.c_uint64 * 4)(0, 0, 0, 0)
-    assert site4(42, (int, str), ctypes.addressof(words4)) == 1
-    assert site4(3.14, (int, str), ctypes.addressof(words4)) == 0
+    words4 = (ct.c_uint64 * 4)(0, 0, 0, 0)
+    assert site4(42, (int, str), ct.addressof(words4)) == 1
+    assert site4(3.14, (int, str), ct.addressof(words4)) == 0
     assert words4[2] != 0 and words4[0] != 0
 
-    resolve_m = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_uint64)(
+    resolve_m = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.py_object, ct.c_uint64)(
         _addr('ll_resolve_method'),
     )
 
@@ -450,7 +450,7 @@ def test_runtime_stubs_edge_cases() -> None:
     for _ in range(2):
         fn_p = resolve_m(g, 'hi', 0)
         assert fn_p == id(_Greeter.hi)
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(_Greeter.hi))
+        ct.pythonapi.Py_DecRef(ct.py_object(_Greeter.hi))
     # Shadowed attribute returns NULL
     setattr(g, 'hi', 123)
     assert resolve_m(g, 'hi', 0) is None
@@ -469,47 +469,47 @@ def test_inline_atomics_and_mutex_ops() -> None:
             assert c1 == c2 and len(c1) > 0, (arch, ex_fn)
 
     stlrb_stub = compile_stub(_stlrb_exercise, syms)
-    stlrb_fn = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(stlrb_stub.addr)
-    sb1 = ctypes.c_uint8(9)
-    sb0 = ctypes.c_uint8(7)
-    stlrb_fn(ctypes.addressof(sb1), ctypes.addressof(sb0))
+    stlrb_fn = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_void_p)(stlrb_stub.addr)
+    sb1 = ct.c_uint8(9)
+    sb0 = ct.c_uint8(7)
+    stlrb_fn(ct.addressof(sb1), ct.addressof(sb0))
     assert sb1.value == 2 and sb0.value == 0
 
     discard_stub = compile_stub(_casb_discarded_result, syms)
-    discard_fn = ctypes.PYFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(discard_stub.addr)
-    bnz = ctypes.c_uint8(3)
-    bz = ctypes.c_uint8(1)
-    discard_fn(ctypes.addressof(bnz), ctypes.addressof(bz))
+    discard_fn = ct.PYFUNCTYPE(None, ct.c_void_p, ct.c_void_p)(discard_stub.addr)
+    bnz = ct.c_uint8(3)
+    bz = ct.c_uint8(1)
+    discard_fn(ct.addressof(bnz), ct.addressof(bz))
     assert bnz.value == 1 and bz.value == 0
 
     stub = compile_stub(_atomic_and_mutex_exercise, syms)
-    fn = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.py_object)(
+    fn = ct.PYFUNCTYPE(ct.c_int64, ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.py_object)(
         stub.addr,
     )
-    slot = ctypes.c_uint64(100)
-    byte_slot = ctypes.c_uint8(0)
+    slot = ct.c_uint64(100)
+    byte_slot = ct.c_uint8(0)
     target = [1, 2, 3]
     # First call: casb 0->1 succeeds (+1), mutex trylock+unlock succeeds (+10), returns 100 + 1 + 10 = 111.
-    assert fn(ctypes.addressof(slot), 200, ctypes.addressof(byte_slot), target) == 111
+    assert fn(ct.addressof(slot), 200, ct.addressof(byte_slot), target) == 111
     assert slot.value == 200 and byte_slot.value == 1
     # Second call: casb 0->1 fails (+0), mutex trylock+unlock succeeds (+10), returns 200 + 0 + 10 = 210.
-    assert fn(ctypes.addressof(slot), 300, ctypes.addressof(byte_slot), target) == 210
+    assert fn(ct.addressof(slot), 300, ct.addressof(byte_slot), target) == 210
     assert slot.value == 300 and byte_slot.value == 1
 
     # Known-hash (_kh) dict/set stubs + small-int fast boxing
     reg = ensure_loaded()
-    get_str_kh = ctypes.PYFUNCTYPE(
-        ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_int64, ctypes.c_uint64,
+    get_str_kh = ct.PYFUNCTYPE(
+        ct.c_void_p, ct.py_object, ct.py_object, ct.c_int64, ct.c_uint64,
     )(check.not_none(reg.resolve_addr('ll_dict_get_exact_str_kh', syms)))
-    get_int_kh = ctypes.PYFUNCTYPE(
-        ctypes.c_void_p, ctypes.py_object, ctypes.py_object, ctypes.c_int64, ctypes.c_uint64,
+    get_int_kh = ct.PYFUNCTYPE(
+        ct.c_void_p, ct.py_object, ct.py_object, ct.c_int64, ct.c_uint64,
     )(check.not_none(reg.resolve_addr('ll_dict_get_exact_int_kh', syms)))
     d_kh: dict[object, object] = {'neg_or_pos': 42, -1: 'm1', 10**25: 'huge'}
     for k, exp, fn_kh in (('neg_or_pos', 42, get_str_kh), (-1, 'm1', get_int_kh), (10**25, 'huge', get_int_kh)):
         p = fn_kh(d_kh, k, hash(k), 0)
         assert p
-        got = ctypes.cast(p, ctypes.py_object).value
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(got))
+        got = ct.cast(p, ct.py_object).value
+        ct.pythonapi.Py_DecRef(ct.py_object(got))
         assert got == exp
 
 
@@ -521,19 +521,19 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
         return check.not_none(reg.resolve_addr(name, syms))
 
     int64_min = -(1 << 63)
-    unbox_w = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(_addr('ll_unbox_int_wide'))
+    unbox_w = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(_addr('ll_unbox_int_wide'))
     for v in (1 << 30, -(1 << 30), (1 << 48) + 7, -((1 << 48) + 7), (1 << 59) - 1, -(1 << 59)):
         assert unbox_w(v) == v, v
     for bad in (1 << 59, -(1 << 59) - 1, 1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
         assert unbox_w(bad) == int64_min, bad
 
-    unbox_nw = ctypes.PYFUNCTYPE(ctypes.c_double, ctypes.py_object)(_addr('ll_unbox_number_wide'))
+    unbox_nw = ct.PYFUNCTYPE(ct.c_double, ct.py_object)(_addr('ll_unbox_number_wide'))
     for v in (1 << 30, -(1 << 30), 1 << 40, -(1 << 40), 1 << 53, -(1 << 53)):
         assert unbox_nw(v) == float(v), v
     for bad in ((1 << 53) + 1, -((1 << 53) + 1), (1 << 59) - 1, -(1 << 59), 1 << 60, -(1 << 60), 1 << 70, -(1 << 70)):
         assert math.isnan(unbox_nw(bad)), bad
 
-    mul_s59 = ctypes.CFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(_addr('ll_mul_s59_checked'))
+    mul_s59 = ct.CFUNCTYPE(ct.c_int64, ct.c_int64, ct.c_int64)(_addr('ll_mul_s59_checked'))
     assert mul_s59(0, (1 << 58)) == 0
     assert mul_s59(1 << 29, 1 << 29) == 1 << 58
     assert mul_s59(-(1 << 29), 1 << 29) == -(1 << 58)
@@ -544,27 +544,27 @@ def test_wave5d1_s59_and_nullable_sr_stubs() -> None:
     assert mul_s59(1 << 40, 1 << 30) == int64_min
 
     # 2-digit identity check in ll_local_int
-    local_int = ctypes.PYFUNCTYPE(
-        None, ctypes.c_void_p, ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64,
+    local_int = ct.PYFUNCTYPE(
+        None, ct.c_void_p, ct.c_int64, ct.c_void_p, ct.c_uint64,
     )(_addr('ll_local_int'))
-    tstate_get = ctypes.pythonapi.PyThreadState_Get
-    tstate_get.restype = ctypes.c_void_p
+    tstate_get = ct.pythonapi.PyThreadState_Get
+    tstate_get.restype = ct.c_void_p
     ts = tstate_get()
     big_val = (1 << 40) + 123
-    ctypes.pythonapi.Py_IncRef(ctypes.py_object(big_val))
-    slot = ctypes.c_uint64(id(big_val))
-    local_int(ctypes.addressof(slot), big_val, ts, 0)
+    ct.pythonapi.Py_IncRef(ct.py_object(big_val))
+    slot = ct.c_uint64(id(big_val))
+    local_int(ct.addressof(slot), big_val, ts, 0)
     assert slot.value == id(big_val)
     other_val = -((1 << 50) + 7)
-    local_int(ctypes.addressof(slot), other_val, ts, 0)
-    got_obj = ctypes.cast(slot.value & OBJ.stackref_obj_mask, ctypes.py_object).value
+    local_int(ct.addressof(slot), other_val, ts, 0)
+    got_obj = ct.cast(slot.value & OBJ.stackref_obj_mask, ct.py_object).value
     assert got_obj == other_val
     if (slot.value & OBJ.stackref_tag_refcnt) == 0:
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(got_obj))
+        ct.pythonapi.Py_DecRef(ct.py_object(got_obj))
 
     # ll_sr_new_nullable
-    sr_null = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p)(_addr('ll_sr_new_nullable'))
-    sr_close = ctypes.PYFUNCTYPE(None, ctypes.c_uint64)(_addr('paal_sr_close'))
+    sr_null = ct.PYFUNCTYPE(ct.c_uint64, ct.c_void_p)(_addr('ll_sr_new_nullable'))
+    sr_close = ct.PYFUNCTYPE(None, ct.c_uint64)(_addr('paal_sr_close'))
     assert sr_null(0) == OBJ.stackref_null
     r_imm = sr_null(id(42))
     assert (r_imm & OBJ.stackref_obj_mask) == id(42)
@@ -684,15 +684,11 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    load_cls = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object)(_addr('paal_load_class'))
-    isinst = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_isinstance'))
-    isinst_rem = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
-        _addr('paal_isinstance_remembered'),
-    )
-    issub = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(_addr('paal_issubclass'))
-    issub_rem = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
-        _addr('paal_issubclass_remembered'),
-    )
+    load_cls = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object)(_addr('paal_load_class'))
+    isinst = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_isinstance'))
+    isinst_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_isinstance_remembered'))
+    issub = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_issubclass'))
+    issub_rem = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(_addr('paal_issubclass_remembered'))
 
     class Plain:
         pass
@@ -716,7 +712,7 @@ def test_wave5_typechecks_and_calls_stubs() -> None:
 
     p = load_cls(Plain())
     assert p == id(Plain)
-    ctypes.pythonapi.Py_DecRef(ctypes.py_object(Plain))
+    ct.pythonapi.Py_DecRef(ct.py_object(Plain))
     assert load_cls(FakeClass()) is None
 
     assert isinst(SubPlain(), Plain) == 1
@@ -797,7 +793,7 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
 
     looking = first_of(None)
     assert (type_tests(looking), loads(looking)) == (2, 6)
-    proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.py_object, ctypes.py_object)
+    proto = ct.PYFUNCTYPE(ct.c_void_p, ct.py_object, ct.py_object)
     a, c, d = object(), object(), object()
     tup, lst, other = (a, 2), [c, 4], (d,)
     keep = [run(looking, proto)]
@@ -840,7 +836,7 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
         b.ret(emit_inline(dict_probe0_str_inline, b, syms, args, exact=exact))
         return b.fn
 
-    probe_proto = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int64, ctypes.c_uint64)
+    probe_proto = ct.PYFUNCTYPE(ct.c_void_p, ct.c_void_p, ct.c_void_p, ct.c_int64, ct.c_uint64)
     values = {f'key{n}': object() for n in range(64)}
     keys = [*values, *(f'absent{n}' for n in range(64))]
     kinds: list[type] = [dict, frozendict]
@@ -860,7 +856,7 @@ def test_emit_inline_compiles_for_the_types_the_site_says() -> None:
                     assert r0 == id(values[k])
                     found += 1
                     for r in (r0, r1):
-                        ctypes.pythonapi.Py_DecRef(ctypes.c_void_p(r))  # (an owned reference)
+                        ct.pythonapi.Py_DecRef(ct.c_void_p(r))  # (an owned reference)
 
         assert (found > 0) == (kind is frozendict)
         del m0, m1
@@ -1052,13 +1048,13 @@ def test_llpy_3153_audit_regressions() -> None:
     # 1. `ll_unbox_int_wide` / `ll_unbox_number_wide` on 0/1-digit ints and `ll_mul_s59_checked(INT64_MIN, -1)`
     reg = ensure_loaded()
     syms = SymbolTable(_rt.get_helper_addrs())
-    unbox_w = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.py_object)(
+    unbox_w = ct.PYFUNCTYPE(ct.c_int64, ct.py_object)(
         check.not_none(reg.resolve_addr('ll_unbox_int_wide', syms)),
     )
-    unbox_nw = ctypes.PYFUNCTYPE(ctypes.c_double, ctypes.py_object)(
+    unbox_nw = ct.PYFUNCTYPE(ct.c_double, ct.py_object)(
         check.not_none(reg.resolve_addr('ll_unbox_number_wide', syms)),
     )
-    mul_s59 = ctypes.PYFUNCTYPE(ctypes.c_int64, ctypes.c_int64, ctypes.c_int64)(
+    mul_s59 = ct.PYFUNCTYPE(ct.c_int64, ct.c_int64, ct.c_int64)(
         check.not_none(reg.resolve_addr('ll_mul_s59_checked', syms)),
     )
     int64_min = -(1 << 63)
@@ -1076,7 +1072,7 @@ def test_llpy_3153_audit_regressions() -> None:
     class _Sub(_WeirdABC):
         pass
 
-    isinst_fn = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.py_object)(
+    isinst_fn = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.py_object)(
         check.not_none(reg.resolve_addr('paal_isinstance', syms)),
     )
     assert isinst_fn(_WeirdABC(), _WeirdABC) == 1
@@ -1111,11 +1107,11 @@ def test_llpy_3153_audit_regressions() -> None:
             assert sum_gen([0.1, 0, 10**16, -10**16]) == 0.1
             assert sum_gen([True, 0.0, 1e16, 1.0, -1e16]) == 2.0
 
-        # 3c. `bytearray == <ctypes buffer>` must be True (not short-circuited to False)
+        # 3c. `bytearray == <ct buffer>` must be True (not short-circuited to False)
         def eq_poly(a: object, b: object) -> bool:
             return a == b
 
-        cbuf = (ctypes.c_char * 3)(b'a', b'b', b'c')
+        cbuf = (ct.c_char * 3)(b'a', b'b', b'c')
         for _ in range(4):
             assert eq_poly(bytearray(b'abc'), cbuf) is True
             assert eq_poly(cbuf, bytearray(b'abc')) is True
@@ -1238,13 +1234,13 @@ def test_layer5_compact_box_and_global_helpers() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    ctypes.pythonapi.PyThreadState_Get.restype = ctypes.c_void_p
-    tstate = ctypes.pythonapi.PyThreadState_Get()
+    ct.pythonapi.PyThreadState_Get.restype = ct.c_void_p
+    tstate = ct.pythonapi.PyThreadState_Get()
     marker = ['layer5-global']
-    tid = ctypes.c_uint64.from_address(id(marker)).value
+    tid = ct.c_uint64.from_address(id(marker)).value
 
     # 1. `ll_box_int_nonsmall(value: i64, tstate: ptr, tid: u64) -> sr` (owned PyStackRef, low bits == 0)
-    box_int = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_int64, ctypes.c_void_p, ctypes.c_uint64)(
+    box_int = ct.PYFUNCTYPE(ct.c_uint64, ct.c_int64, ct.c_void_p, ct.c_uint64)(
         _addr('ll_box_int_nonsmall'),
     )
     for v in (
@@ -1262,50 +1258,50 @@ def test_layer5_compact_box_and_global_helpers() -> None:
     ):
         sr = box_int(v, tstate, tid)
         assert sr != 0 and (sr & 3) == 0, (v, hex(sr))
-        obj = ctypes.cast(sr, ctypes.py_object).value
+        obj = ct.cast(sr, ct.py_object).value
         assert type(obj) is int and obj == v
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+        ct.pythonapi.Py_DecRef(ct.py_object(obj))
 
     # 2. `ll_box_float(value: f64, tstate: ptr, tid: u64) -> ptr` (owned PyObject*)
-    box_flt = ctypes.PYFUNCTYPE(ctypes.c_void_p, ctypes.c_double, ctypes.c_void_p, ctypes.c_uint64)(
+    box_flt = ct.PYFUNCTYPE(ct.c_void_p, ct.c_double, ct.c_void_p, ct.c_uint64)(
         _addr('ll_box_float'),
     )
     for fv in (0.0, -0.0, 1.5, -3.141592653589793, 1e100, float('inf'), float('-inf'), float('nan')):
         p = box_flt(fv, tstate, tid)
         assert p != 0
-        obj = ctypes.cast(p, ctypes.py_object).value
+        obj = ct.cast(p, ct.py_object).value
         assert type(obj) is float
         if math.isnan(fv):
             assert math.isnan(obj)
         else:
             assert obj == fv and math.copysign(1.0, obj) == math.copysign(1.0, fv)
-        ctypes.pythonapi.Py_DecRef(ctypes.py_object(obj))
+        ct.pythonapi.Py_DecRef(ct.py_object(obj))
 
     # 3. `ll_read_global_cell(word_addr: ptr, word: u64, tid: u64) -> ptr`
-    read_gc = ctypes.PYFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64, ctypes.c_uint64)(
+    read_gc = ct.PYFUNCTYPE(ct.c_uint64, ct.c_void_p, ct.c_uint64, ct.c_uint64)(
         _addr('ll_read_global_cell'),
     )
     rc0 = sys.getrefcount(marker)
     # Tag 0 (counted pointer): `sr_try_new_compare_strong` returns owned `id(marker)` with refcount +1
-    word_buf0 = ctypes.c_uint64(id(marker))
-    sr0 = read_gc(ctypes.addressof(word_buf0), word_buf0.value, tid)
+    word_buf0 = ct.c_uint64(id(marker))
+    sr0 = read_gc(ct.addressof(word_buf0), word_buf0.value, tid)
     assert sr0 == id(marker)
     assert sys.getrefcount(marker) == rc0 + 1
-    ctypes.pythonapi.Py_DecRef(ctypes.py_object(marker))
+    ct.pythonapi.Py_DecRef(ct.py_object(marker))
     assert sys.getrefcount(marker) == rc0
 
     # Tag 1 (immortal): returns untagged pointer without modifying refcount
-    word_buf1 = ctypes.c_uint64(id(None) | 1)
-    assert read_gc(ctypes.addressof(word_buf1), word_buf1.value, tid) == id(None)
+    word_buf1 = ct.c_uint64(id(None) | 1)
+    assert read_gc(ct.addressof(word_buf1), word_buf1.value, tid) == id(None)
 
     # Tag 3 (deferred RC): non-deferred object returns 0 (falls back safely); deferred object (e.g. a function) increfs
-    word_buf3_nondef = ctypes.c_uint64(id(marker) | 3)
-    assert read_gc(ctypes.addressof(word_buf3_nondef), word_buf3_nondef.value, tid) == 0
+    word_buf3_nondef = ct.c_uint64(id(marker) | 3)
+    assert read_gc(ct.addressof(word_buf3_nondef), word_buf3_nondef.value, tid) == 0
     assert sys.getrefcount(marker) == rc0
 
     # Empty cell (`word == 0`): returns 0
-    word_empty = ctypes.c_uint64(0)
-    assert read_gc(ctypes.addressof(word_empty), 0, tid) == 0
+    word_empty = ct.c_uint64(0)
+    assert read_gc(ct.addressof(word_empty), 0, tid) == 0
 
 
 def test_ll_list_clear_nofin_edge_cases() -> None:
@@ -1319,11 +1315,11 @@ def test_ll_list_clear_nofin_edge_cases() -> None:
     def _addr(name: str) -> int:
         return check.not_none(reg.resolve_addr(name, syms))
 
-    clear_nofin = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64)(_addr('ll_list_clear_nofin'))
-    clear_full = ctypes.PYFUNCTYPE(ctypes.c_int32, ctypes.py_object, ctypes.c_uint64)(_addr('ll_list_clear'))
+    clear_nofin = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_uint64)(_addr('ll_list_clear_nofin'))
+    clear_full = ct.PYFUNCTYPE(ct.c_int32, ct.py_object, ct.c_uint64)(_addr('ll_list_clear'))
     # Fetch current thread's `ob_tid` from a freshly allocated local object.
     probe_obj = object()
-    tid = ctypes.c_uint64.from_address(id(probe_obj) + _rt.get_object_layout()['ob_tid_offset']).value
+    tid = ct.c_uint64.from_address(id(probe_obj) + _rt.get_object_layout()['ob_tid_offset']).value
 
     # 1. Empty list (`ob_item == NULL`): succeeds immediately with 0.
     empty: list[object] = []

@@ -5,7 +5,7 @@ stack-slot cleanup, slicing, weakrefs, float pow, and small leaf helpers.
 Replaces 24 C++ helpers in `paal/_rt/helpers.cc`.
 """
 import array
-import ctypes
+import ctypes as ct
 import sys
 
 from ...cpy.layout import array_layout
@@ -186,9 +186,9 @@ def _probe_dictiter_offsets() -> tuple[int, int, int, int]:
     d = {1: 10, 2: 20, 3: 30}
     it = iter(d.items())
     sz = it.__sizeof__()
-    before = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    before = {off: ct.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
     next(it)
-    after = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    after = {off: ct.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
     dict_off = used_off = pos_off = len_off = -1
     for off, bv in before.items():
         av = after[off]
@@ -216,9 +216,9 @@ def _probe_setiter_offsets() -> tuple[int, int, int, int]:
     s = {10, 20, 30}
     it = iter(s)
     sz = it.__sizeof__()
-    before = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    before = {off: ct.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
     next(it)
-    after = {off: ctypes.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
+    after = {off: ct.c_int64.from_address(id(it) + off).value for off in range(24, sz, 8)}
     set_off = used_off = pos_off = len_off = -1
     for off, bv in before.items():
         av = after[off]

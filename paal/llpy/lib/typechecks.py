@@ -6,7 +6,7 @@ plain-class inline caches (`paal_load_class`, `paal_isinstance`, `paal_isinstanc
 Cache tables live in module-pinned ctypes buffers owned directly by Python; `paal/_rt/helpers.cc` retains only the
 one-time `paal_abc_setup` / `paal_sga_setup` handshake populating `PaalAbcSgaState`.
 """
-import ctypes
+import ctypes as ct
 import sys
 
 from ..compiler import StubRegistry
@@ -64,23 +64,23 @@ _ABC_NO_GENERATION = 0xFFFFFFFFFFFFFFFF
 # - inst_yes[1024], inst_no[1024]: 8 bytes/entry (packed (tp_ver << 32) | cls_ver) for non-leaf plain classes
 # - abc_generation: 8-byte u64 initialized to ~0
 # - abc_mutex: 8-byte zeroed storage holding a 1-byte CPython PyMutex at offset 0
-_PLAIN_CLASS_BUF = (ctypes.c_uint64 * (2 * (1 << _PLAIN_CLASS_BITS)))()
-_ABC_SUBMETA_BUF = (ctypes.c_uint64 * (2 * (1 << _ABC_SUBMETA_BITS)))()
-_ABC_YES_BUF = (ctypes.c_uint64 * (1 << _ABC_BITS))()
-_ABC_NO_BUF = (ctypes.c_uint64 * (1 << _ABC_BITS))()
-_INST_YES_BUF = (ctypes.c_uint64 * (1 << _INST_BITS))()
-_INST_NO_BUF = (ctypes.c_uint64 * (1 << _INST_BITS))()
-_ABC_GEN_BUF = ctypes.c_uint64(_ABC_NO_GENERATION)
-_ABC_MUTEX_BUF = ctypes.c_uint64(0)
+_PLAIN_CLASS_BUF = (ct.c_uint64 * (2 * (1 << _PLAIN_CLASS_BITS)))()
+_ABC_SUBMETA_BUF = (ct.c_uint64 * (2 * (1 << _ABC_SUBMETA_BITS)))()
+_ABC_YES_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
+_ABC_NO_BUF = (ct.c_uint64 * (1 << _ABC_BITS))()
+_INST_YES_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
+_INST_NO_BUF = (ct.c_uint64 * (1 << _INST_BITS))()
+_ABC_GEN_BUF = ct.c_uint64(_ABC_NO_GENERATION)
+_ABC_MUTEX_BUF = ct.c_uint64(0)
 
-PLAIN_CLASS_CACHE_ADDR: int = ctypes.addressof(_PLAIN_CLASS_BUF)
-ABC_SUBMETA_CACHE_ADDR: int = ctypes.addressof(_ABC_SUBMETA_BUF)
-ABC_YES_ADDR: int = ctypes.addressof(_ABC_YES_BUF)
-ABC_NO_ADDR: int = ctypes.addressof(_ABC_NO_BUF)
-INST_YES_ADDR: int = ctypes.addressof(_INST_YES_BUF)
-INST_NO_ADDR: int = ctypes.addressof(_INST_NO_BUF)
-ABC_GEN_ADDR: int = ctypes.addressof(_ABC_GEN_BUF)
-ABC_MUTEX_ADDR: int = ctypes.addressof(_ABC_MUTEX_BUF)
+PLAIN_CLASS_CACHE_ADDR: int = ct.addressof(_PLAIN_CLASS_BUF)
+ABC_SUBMETA_CACHE_ADDR: int = ct.addressof(_ABC_SUBMETA_BUF)
+ABC_YES_ADDR: int = ct.addressof(_ABC_YES_BUF)
+ABC_NO_ADDR: int = ct.addressof(_ABC_NO_BUF)
+INST_YES_ADDR: int = ct.addressof(_INST_YES_BUF)
+INST_NO_ADDR: int = ct.addressof(_INST_NO_BUF)
+ABC_GEN_ADDR: int = ct.addressof(_ABC_GEN_BUF)
+ABC_MUTEX_ADDR: int = ct.addressof(_ABC_MUTEX_BUF)
 
 PLAIN_CLASS_SHIFT: int = 64 - _PLAIN_CLASS_BITS
 ABC_SUBMETA_SHIFT: int = 64 - _ABC_SUBMETA_BITS

@@ -11,7 +11,7 @@ Two sound analyses (skipped for `graph.observed` so observed frames stay verbati
    closed, released, stolen, or overwritten in its local slot), guaranteeing memory safety under free-threading while
    eliminating `valid_offset` checks, `sr_try_new_compare` CAS/helper calls, leave sites, and cold deopt blocks.
 """
-import ctypes
+import ctypes as ct
 import struct
 import typing as ta
 
@@ -1307,9 +1307,9 @@ class ForwardLoads(Pass):
                     elif ctor.kind == 'dataclass' and ctor.stores_addr:
                         base_addr = ctor.stores_addr
                         for idx in range(ctor.nfields):
-                            e = ctypes.c_int64.from_address(base_addr + idx * 16).value
+                            e = ct.c_int64.from_address(base_addr + idx * 16).value
                             if not (e & 2):
-                                arg_idx = ctypes.c_int64.from_address(base_addr + idx * 16 + 8).value
+                                arg_idx = ct.c_int64.from_address(base_addr + idx * 16 + 8).value
                                 if 2 + arg_idx < len(op.args):
                                     a = op.args[2 + arg_idx]
                                     if _is_alive(a, alive):

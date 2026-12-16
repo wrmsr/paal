@@ -4,7 +4,7 @@ calls that are calls - made with the frame in order and the window in its slots,
 interpreter find them.
 """
 import array
-import ctypes
+import ctypes as ct
 import functools
 
 from ... import _rt
@@ -120,7 +120,7 @@ def _is_leaf_exact_type(c: type) -> bool:
         return True
     if not (flags & _TYPE['heaptype_flag']):
         return False
-    return ctypes.c_void_p.from_address(id(c) + _TYPE['subclasses_offset']).value in (None, 0)
+    return ct.c_void_p.from_address(id(c) + _TYPE['subclasses_offset']).value in (None, 0)
 
 
 def _remembered(
