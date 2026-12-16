@@ -223,3 +223,76 @@ optimizing (187 `[FL]`)** on `base`, with `FoldConstants._step`, `AnalyzeIntRang
 - **Additional imperative passes:** Remaining large stateful passes (`lifting/lifter.py`, `passes/hoisting.py` hoisting
   loop, `passes/refcounts.py` main loops) can be incrementally migrated onto `paal/hir/matching` and `fusions.py` as
   needed.
+
+---
+
+## 7. Next Steps (Handoff Roadmap)
+
+### 7.1 Next-Generation Pure-Python Dataclasses & Container Codegen
+
+Building directly on the 26 hand-written target layouts in `paal/tools/bench_dc_next.py` ([docs/112](112-virtual-containers-pea-inlining-and-nextgen-dataclasses.md)), once the core `paal/utils/dataclasses/` redesign settles:
+
+1. **Specialized sentinel-default `__replace__` codegen:** Generate explicit keyword-argument `__replace__(self, *, a=_MISSING, b=_MISSING, ...)` methods instead of generic `**kwargs` / `dc.replace(...)` reflection. Already proven zero-alloc under PEA in `test_garden_pea_replace_sentinel_and_kwargs_zero_alloc`. Once live, revisit mutating-in-place sites such as `Blk.jmp` to see whether immutable `dc.replace` folds cleanly to zero allocations.
+2. **Pure-Python `PackedByteArrayVec` & `DenseVector`:** `PackedByteArrayVec` (`bytearray` + `struct.Struct` + loop-hoisted `ArrayBuf('ba')`) already beat `no_gc` + C++ arena on synthetic QBE (`4.909 ms` vs `6.578 ms`, `-83.4%` GC objects, lowest GC pause). Expose this as a dataclass-generated container shape and pair it with a pure-Python `DenseVector` (fixed small-N inline fields on the dataclass via `@dc.field_extra_options(inline=True)` before spilling to secondary storage) to handle tiny per-block vectors (`Blk.ins`, mean ~4 items) without list/pointer chasing.
+3. **Selective `FlatSoa` / adaptive SoA adoption:** Now that PEA is cleanly modularized and self-accelerating, re-evaluate `FlatSoa` strictly on **large, dense homogeneous arrays** (`N >> 4`, e.g. `Fn.tmp` or large IR/analysis tables) rather than tiny per-block arrays (`Blk.ins`), or behind an adaptive small-inline → SoA container. Long-term, evaluate whether pure-Python packed/inline containers can shrink or retire the C++ arena slab cage (`paal/_rt/arena.cc`) and `__del__` hooks.
+4. **Zero-overhead marker superclasses (`Final` et al.):** Revisit why marker base classes (like a runtime-enforced `class Final`) currently interfere with `__slots__` / `no_gc` / struct layout invariants so common marker mixins work without giving up unboxed/frameless fast paths.
+5. **Unified Build-Time AOT Codegen (Dataclasses + Matchers + `llpy`):** Wire optional build-time `.py`/`.pyc` emission for both `paal/utils/dataclasses/` and `paal/hir/matching/` (`CompiledSource.render_aot_module()` + SHA-256 `fingerprint` + `PrebuiltLoader`), keeping seamless runtime fallback so dev workflows never require a build step. Pair with a Vault-preloaded self-accel boot path so startup avoids cold self-compile cascades.
+
+### 7.2 Remaining `paal/hir/matching/` & `OpTraits` Migrations
+
+1. **High-value remaining imperative waterfalls (>4 KB / heavy `isinstance` chains):**
+   - `paal/hir/passes/hoisting.py`: `_hoist_once` (especially the 25-branch hoist-key chain).
+   - `paal/hir/passes/refcounts.py`: `_demote_and_elide_immortal` and `_mark_quiet_releases` (24-branch chain).
+   - `paal/hir/passes/loads.py`: `_forward_mutable` (24-branch chain) and `_forward_nonescaping_write_once`.
+   - `paal/hir/passes/escape/iters.py` (8 parallel `_try_virtualize_*_iter` scanners) and remaining scanners in `paal/hir/passes/escape/fusions.py` — strong fits for `paal/hir/matching/fusions.py`.
+   - `paal/hir/lifting/lifter.py` (`_instr`, `_compare_op`, `_binary_op`), `paal/hir/lifting/calls.py` (`CallRules.builtin`, `CallRules.call`), and `paal/hir/ir/verifying.py` (`verify`).
+2. **Selective HIR pass opt-in to live self-acceleration:** `_self_accel_prefixes()` (`paal/api.py`) currently covers `('qbe', 'asm', 'cpy', 'mir')` and excludes `hir` to avoid cold-start self-compile cascades. Now that `FoldConstants`, `AnalyzeIntRanges`, `Lowerer`, and `PEA` all sit under 4 KB and deliver 1.21x–3.60x speedups under 4 KB self-accel, benchmark selectively opting hot HIR pass modules (or pre-Vaulted HIR matchers) into live self-acceleration.
+3. **DI composition:** All `RuleSet` / `CompiledMatcher` / `FusionRuleSet` APIs are constructor-injectable and injector-oblivious; when the broader codebase adopts `paal/utils/inject.py`, composing pass rules via multibindings (`array=True`) should drop in cleanly.
+
+### 7.3 Compiler & Self-Accel Performance Follow-Ups
+
+1. **Investigate remaining `pyperformance` laggards from [docs/112](112-virtual-containers-pea-inlining-and-nextgen-dataclasses.md):** Profile `deltablue` (`1.162x` vs Layer 6), `crypto_pyaes` (`1.069x`), and `richards` (`1.035x`) to find what regressed relative to Layer 6 or where PEA/inlining heuristics leave wins on the table.
+2. **Revisit `astvm` (`hirbench real`):** Disabled by default (`DEFAULT_EXCLUDED_REAL_WORKLOADS`) because giant ~13 KB AST evaluator functions drove ~82.4% linear QBE `assemble` time (19 min total). Faster QBE register allocation / live-set work or compile-time budgeting for huge functions would bring it back into the default sweep.
+3. **PEA extensions:** Virtual list slicing, comprehension / `dict.update` patterns, cross-loop virtual containers, and continuing to grow the HIR Optimization Garden (`paal/hir/tests/garden/`) whenever a new optimization lands.
+4. **Surgical decomposition of remaining >4 KB backend functions:** Keep auditing `qbe`, `asm`, `mir`, and `hir` for any hot functions > `DEFAULT_SELF_MAX_BYTECODE = 4096` so nothing hot silently falls out of live self-acceleration.
+
+---
+
+## 8. Lessons Learned & Hard-Won Tidbits
+
+Distilled from the full multi-track arc (self-accel layers 1–6, arena cage, TSan, CPython 3.15.3 upgrade, SoA post-mortem, PEA rewrite & Optimization Garden, virtual containers & next-gen dataclasses, and typed pattern matching):
+
+### 8.1 HIR Self-Acceleration & JIT Ergonomics
+
+- **The 4 KB cliff (`DEFAULT_SELF_MAX_BYTECODE = 4096`) is unforgiving and often invisible:** Any function over 4 KB bytecode is silently skipped (`DISABLED`) under live self-accel. Shrinking a monolithic dispatcher from 16–29 KB down to a `frozendict` dispatch + small per-op handlers does not just clean up the code — it flips the entire pass from interpreted to native Tier-2 (e.g. `FoldConstants`, `AnalyzeIntRanges`, `Lowerer`, and `PEA` all jumped 1.2x–3.6x).
+- **Never `exec` hot generated code into a plain `dict`:** HIR skips `DepSet`-watched globals (`GuardGlobal`, 0 hot-path instructions) on functions whose `__globals__` isn't a real `sys.modules`-registered `ModuleType` (`CAVEATS.md`). Materializing generated matchers into a registered `ModuleType` unlocks `GuardGlobal`, inline handler splicing, and `[FL]` frameless entries.
+- **Mind `fl_wait_states` on cold-only helper calls:** Even a rarely executed helper call on the first line of a handler (like `_note_post_capture_nofin` in `_step_guard_type` when `dtor_cap_owners` is empty 99.9% of the time) causes HIR to hold off `[FL]` frameless compilation waiting for the callee to promote. A cheap boolean/emptiness guard before calling cold helpers is both faster on the hot path AND unblocks `[FL]` frameless compilation.
+- **Identity guards beat polymorphic `isinstance`:** `type(x) is Cls` and `type(x) in frozenset` hit fast `IsTypeVersion`/`GuardType` + unboxed `LoadMember` paths; `isinstance(x, <large tuple>)` is >16x slower even in `ceval` and kills specialization.
+- **Avoid optimizing-heuristic overfitting:** Never tune inlining/cost constants solely for self-accel; structural wins (decomposing giant methods, fast-guarding cold helpers, `identity_unless_type=Dup` on `STRIP_DUP`) improve both `ceval` and general workloads (`hirbench real`, `pyperformance`).
+
+### 8.2 Data Layout, SoA, and Pure-Python Performance
+
+- **Measure container cardinality before paying layout indirection:** SoA (`FlatSoa`) lost on `Blk.ins` because basic blocks average ~4 instructions, so per-block SoA header + view allocation + bounds overhead dwarfed the locality gain. By contrast, `PackedByteArrayVec` (`bytearray` + `struct` + loop-hoisted `ArrayBuf('ba')`) crushed both regular lists and C++ `no_gc` arenas on synthetic QBE (`4.909 ms` vs `6.578 ms`, `-83.4%` GC objects) while staying 100% pure Python.
+- **Pure-Python + HIR can match C extensions when loops stay unboxed:** Pure-Python int collections (`paal/utils/collections/ints/`) and `struct`/`array`/`bytearray` loops compile to tight native unboxed code with zero `__paal__` annotations — *provided* there is a permanent Garden/JIT test verifying zero `Generic`/`CallKnown` ops and `[FL]` frameless entries so regressions can't sneak in silently.
+- **Zero-alloc `dc.replace` wants positional/keyword sentinel defaults, not `**kwargs`:** Passing a `**kwargs` dict forces dict allocation unless PEA sees the exact `BuildDict` + `DICT_MERGE` + consumer inline. Sentinel-default `__replace__` compiles to zero allocations effortlessly.
+
+### 8.3 Partial Escape Analysis (PEA) & Refcount Subtlety
+
+- **A clean CFG-wide PEA beats ad-hoc mode stacking every time:** Replacing the ~2,400-line monolithic `_try_virtualize_alloc_instance` with modular `pea/{model,analysis,stepping,steprules,finalize,commit}.py` turned adding mutable `BuildList`/`BuildEmptyDict` and `**kwargs` virtualization from "impossible whack-a-mole" into clean, localized rules.
+- **Watch out for the "Big 5" PEA soundness traps (all caught by `--hir-refs 8` and 5-round `--full` soak):**
+  1. *Multi-owned-alias materialization UAF:* Track exact `live_refs` per virtual object; never materialize refcnt=1 if an elided `Dup` alias and original are both still live.
+  2. *Edge-materialized locals & `live_flag`:* Predecessor materializations must flush each predecessor's own bound locals cleanly without clobbering real locals on `half_virtual` merges.
+  3. *Multi-entry loop header `SyntheticPhi`s:* Entry-merged phis that are loop-invariant MUST carry explicit self-edges from every back-edge predecessor so `commit.py` doesn't fill back-edges with `Const(None)`.
+  4. *Bidirectional `coupled_vids`:* Abort propagation across coupled virtual objects/merges must flow in both directions, and superseded loop-iteration merge vids must be scrubbed on block reset.
+  5. *Spliced-callee `state.drops` partitioning (`resuming.py`):* Values in `state.drops` that remain live into `outermost.resumed` (via edge-accurate SSA `Phi` liveness, including nested `VirtualList`/`VirtualDict` operands) belong to the caller on normal return and must only close on `raised` / `fo_leave` paths, never in `_finish_pushed`.
+- **Break analyzer <-> stepper reference cycles explicitly:** With GC disabled (e.g. `test_lifetime.py`), a `_Analyzer <-> _Stepper` reference cycle keeps `TrackedBlock` and IR graphs alive indefinitely unless broken in a `finally:` block.
+
+### 8.4 Free-Threaded CPython 3.15t, Clean Heap, TSan, and Tooling
+
+- **`paal-scratch` heap isolation (`test_clean.py`) is sacred:** Anything allocated on a `paal-scratch` compile thread and pinned into a global cache (`sys.modules`, module-level dicts, `functools.lru_cache`) leaks across thread GC heaps on CPython 3.15t. Either pre-warm global caches on the clean main thread in `warm_compiler()` OR detect `is_scratch_thread()` and return ephemeral non-cached objects.
+- **No `paal/_rt` or `llpy` assumption survives a CPython minor upgrade without checking C source:** Always treat even minor CPython bumps (`3.15.2 → 3.15.3`) as suspect and follow [UPGRADING.md](../../UPGRADING.md) end-to-end (bytecodes, `llpy/lib` C-source annotations, `_rt` internals, specialization sniffing, `rote`, `pyops`).
+- **TSan finds real silent races that unit tests miss for months:** Running isolated TSan (`/tmp/paal-tsan-run`, leaving repo `_rt` non-TSan!) caught the 22-site double-`OB_MUTEX_OFF` bug, unsynchronized watcher registration, and missing ARM64 acquire loads (`ldarl`). Never trust "passes on x86_64" for lock-free reads.
+- **5-round `--full` stdlib soak + `--hir-refs 8` is the ultimate soundness net:** The standard 3-round soak misses Tier-2 promotion on cold stdlib paths; the 5-round 111-module `--full` soak caught 4 subtle PEA corner cases that passed 2,300+ unit tests. And `--hir-refs 8` catches forced-leave refcount/resume bugs (like the `resuming.py` `_split_drops` double-close) immediately.
+- **Beware editable-install `.pth` shadowing in detached worktree A/B benchmarks:** `/work/git/.venv`'s editable `.pth` injects `/work/git` into `sys.path` ahead of `PYTHONPATH`. Always strip `/work/git` from `sys.path` and `assert os.path.realpath(paal.__file__).startswith(worktree_root)` when running detached-worktree A/B comparisons!
+- **Watch out for silent `continue` skips in rewrite loops:** In `FoldConstants._step`, returning `MUTATED_OP` and `continue`-ing early bypassed the `live_unboxes.clear()` barrier check at the bottom of the loop. Any loop with state-invalidation footers should either use a `finally`/shared post-step helper or clear barriers before `continue`.
+- **Keep code human-readable:** Expand `isinstance` tuples of >4 classes to one class per line, insert blank lines between logical code paragraphs, avoid forbidden third-party compiler/VM names (clean-room discipline), and never touch `paal/utils/dataclasses/` or `paal/_rt/` outside tasks that explicitly scope them.
