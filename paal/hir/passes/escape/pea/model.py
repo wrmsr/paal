@@ -170,41 +170,55 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
 
     if isinstance(op, CallRecord) and op.pure:
         ctor = op.ctor
+
         if (
-                ctor.kind != 'dataclass' or ctor.meta_addr != 0 or
-                ctor.init_fn is None or not (1 <= ctor.nfields <= 8) or
-                len(ctor.field_map) != ctor.nfields or len(op.args) != 2 + ctor.nfields or
-                op.state is None or not isinstance(op.args[0], Const) or
-                not isinstance(op.args[0].obj, type) or id(op.args[0].obj) != ctor.type_addr or
-                not isinstance(op.args[1], Value)
+            ctor.kind != 'dataclass' or
+            ctor.meta_addr != 0 or
+            ctor.init_fn is None or
+            not (1 <= ctor.nfields <= 8) or
+            len(ctor.field_map) != ctor.nfields or
+            len(op.args) != 2 + ctor.nfields or
+            op.state is None or
+            not isinstance(op.args[0], Const) or
+            not isinstance(op.args[0].obj, type) or
+            id(op.args[0].obj) != ctor.type_addr or
+            not isinstance(op.args[1], Value)
         ):
             return None
+
         cls = op.args[0].obj
         if not is_nofin_cls(cls):
             return None
+
         init_fn = ctor.init_fn
         init_ver = _rt.code_version(init_fn.__code__)
         if not init_ver:
             return None
+
         cell_obj: ta.Any = None
         cell_want: ta.Any = None
         if ctor.cell_addr:
             cell_raw = ctor.cell_addr & ~1
             cell_want = object.__setattr__ if (ctor.cell_addr & 1) else object
+
             for c in (init_fn.__closure__ or ()):
                 if id(c) == cell_raw:
                     cell_obj = c
                     break
+
             if cell_obj is None:
                 return None
+
             try:
                 if cell_obj.cell_contents is not cell_want:
                     return None
             except ValueError:
                 return None
+
         offset_to_idx = dict(ctor.field_map)
         if len(offset_to_idx) != ctor.nfields:
             return None
+
         return RecordDesc(
             cls=cls,
             alloc_op=op,
@@ -223,6 +237,7 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
     if isinstance(op, BuildTuple):
         if len(op.args) > 16:
             return None
+
         return TupleDesc(
             cls=tuple,
             alloc_op=op,
@@ -250,6 +265,7 @@ def make_field_slot(
             stolen_from_alloc=stolen_from_alloc,
             meta=meta,
         )
+
     if isinstance(arg, (BoxInt, BoxFloat, BoxBool)):
         return FieldSlot(
             val=arg.args[0],
@@ -258,10 +274,13 @@ def make_field_slot(
             boxed_from=arg,
             meta=meta,
         )
+
     if arg.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) or isinstance(arg, (Const, ConstInt)):
         return FieldSlot(val=arg, owned=False, meta=meta)
+
     if stolen_from_alloc:
         return FieldSlot(val=arg, owned=True, stolen_from_alloc=True, meta=meta)
+
     return FieldSlot(val=arg, owned=True, needs_dup=True, meta=meta)
 
 
@@ -284,7 +303,14 @@ class ObjState:
     # For `half_virtual`: blocks/edges where `vid` is still virtual vs already materialized
     # (used if a later op writes or escapes a `half_virtual` object).
     merge_block: Block | None = None
-    edge_states: dict[Block, tuple[ta.Literal['virtual', 'escaped'], Value | None, dict[FieldKey, FieldSlot] | None]] | None = None  # noqa: E501
+    edge_states: dict[
+        Block,
+        tuple[
+            ta.Literal['virtual', 'escaped'],
+            Value | None,
+            dict[FieldKey, FieldSlot] | None,
+        ],
+    ] | None = None  # noqa: E501
     # For `AllocDesc`: whether we are still inside a clean, rewindable pre-init/ctor-init window.
     init_rewind_clean: bool = False
     # True if this object has been externally mutated or cannot be read virtually.

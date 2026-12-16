@@ -108,22 +108,29 @@ def _split_edge(graph: Graph, pred: Block, succ: Block) -> Block:
 
     # Redirect `pred.term` from `succ` -> `edge` (only the first matching slot if duplicate)
     term = pred.term
+
     if isinstance(term, Jump):
         if term.target is succ:
             term.target = edge
+
     elif isinstance(term, Branch):
         if term.then is succ:
             term.then = edge
+
         elif term.orelse is succ:
             term.orelse = edge
+
     elif isinstance(term, ForIter):
         if term.exhausted is succ:
             term.exhausted = edge
+
         elif term.body is succ:
             term.body = edge
+
     elif isinstance(term, Send):
         if term.finished is succ:
             term.finished = edge
+
         elif term.yielded is succ:
             term.yielded = edge
 
@@ -155,16 +162,22 @@ def _clone_prefix_op(graph: Graph, op: Op, repl: ta.Mapping[Value, Value]) -> Op
     new_state = op.state.replaced(repl, graph.arena) if op.state is not None else None
     if isinstance(op, LoadLocal):
         return ta.cast(Op, graph.add(graph.arena.alloc(LoadLocal, index=op.index, type=op.type)))
+
     if isinstance(op, Const):
         return ta.cast(Op, graph.add(graph.arena.alloc(Const, obj=op.obj, type=op.type)))
+
     if isinstance(op, Null):
         return ta.cast(Op, graph.add(graph.arena.alloc(Null)))
+
     if isinstance(op, SwapLocal):
         return ta.cast(Op, graph.add(graph.arena.alloc(SwapLocal, index=op.index, args=new_args, type=op.type)))
+
     if isinstance(op, StoreLocal):
         return ta.cast(Op, graph.add(graph.arena.alloc(StoreLocal, index=op.index, args=new_args)))
+
     if isinstance(op, Close):
         return ta.cast(Op, graph.add(graph.arena.alloc(Close, args=new_args)))
+
     if isinstance(op, Release):
         return ta.cast(Op, graph.add(graph.arena.alloc(
             Release,
@@ -174,6 +187,7 @@ def _clone_prefix_op(graph: Graph, op: Op, repl: ta.Mapping[Value, Value]) -> Op
             quiet=op.quiet,
             observed=op.observed,
         )))
+
     raise TypeError(f'unexpected prefix op in ResumedCut: {type(op).__name__}')
 
 
@@ -199,14 +213,17 @@ class _Committer:
             op
             for b in self._order
             for op in b.ops
-            if isinstance(op, LoadLocal) and 0 <= op.index < graph.argcount and op.index not in written_locals
+            if isinstance(op, LoadLocal)
+            and 0 <= op.index < graph.argcount
+            and op.index not in written_locals
         }
 
         # Active allocation ops to delete/replace
         self._active_alloc_ops: dict[Op, VId] = {
             desc.alloc_op: vid
             for vid, desc in plan.descs.items()
-            if vid in plan.active_vids and desc.alloc_op in self._all_ops()
+            if vid in plan.active_vids
+            and desc.alloc_op in self._all_ops()
         }
         # Track emitted synthetic owned captures that need linear liveness cleanup
         self._owned_captures: set[Value] = set()
@@ -258,22 +275,27 @@ class _Committer:
 
         if v.number >= 0:
             return v
+
         if isinstance(v, ConstBool):
             op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstBool, value=v.value)))
             blk_ops.append(op)
             return op
+
         if isinstance(v, ConstInt):
             op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstInt, value=v.value)))
             blk_ops.append(op)
             return op
+
         if isinstance(v, ConstFloat):
             op = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstFloat, obj=v.obj)))
             blk_ops.append(op)
             return op
+
         if isinstance(v, Const):
             op = ta.cast(Op, self._g.add(self._g.arena.alloc(Const, obj=v.obj, type=v.type)))
             blk_ops.append(op)
             return op
+
         return v
 
     def _coerce_to_rep(
@@ -288,6 +310,7 @@ class _Committer:
 
         v = self._resolve(v)
         v = self._emit_const_for_sentinel(blk_ops, v)
+
         if v.rep is target_rep:
             if target_rep is Rep.REF and need_owned:
                 # Owned `Rep.REF` Phi requires 1 independent owned ref from EVERY incoming edge (including
@@ -296,32 +319,39 @@ class _Committer:
                 blk_ops.append(d)
                 return d
             return v
+
         if isinstance(v, Const):
             if target_rep is Rep.INT and type(v.obj) is int:
                 ci = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstInt, value=v.obj)))
                 blk_ops.append(ci)
                 return ci
+
             if target_rep is Rep.FLOAT and type(v.obj) is float:
                 cf = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstFloat, obj=v.obj)))
                 blk_ops.append(cf)
                 return cf
+
             if target_rep is Rep.BOOL and type(v.obj) is bool:
                 cb = ta.cast(Op, self._g.add(self._g.arena.alloc(ConstBool, value=v.obj)))
                 blk_ops.append(cb)
                 return cb
+
         if target_rep is Rep.REF:
             if v.rep is Rep.INT:
                 bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxInt, args=[v], type=int)))
                 blk_ops.append(bx)
                 return bx
+
             if v.rep is Rep.FLOAT:
                 bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxFloat, args=[v], type=float)))
                 blk_ops.append(bx)
                 return bx
+
             if v.rep is Rep.BOOL:
                 bx = ta.cast(Op, self._g.add(self._g.arena.alloc(BoxBool, args=[v], type=bool)))
                 blk_ops.append(bx)
                 return bx
+
         return v
 
     ##
@@ -344,6 +374,7 @@ class _Committer:
             if isinstance(v, Value):
                 if v in sp_by_ph:
                     used_phs.add(v)
+
                 elif isinstance(v, Op):
                     for a in v.args:
                         if a in sp_by_ph:
@@ -353,53 +384,72 @@ class _Committer:
             for _, flds in sn.value_snaps.values():
                 for sl in flds.values():
                     _mark_val(sl.val)
+
             for _, flds, lf in sn.pending_locals.values():
                 for sl in flds.values():
                     _mark_val(sl.val)
+
                 if lf is not None:
                     _mark_val(lf)
+
             for _, is_n, flds in sn.nullable_snaps.values():
                 _mark_val(is_n)
+
                 for sl in flds.values():
                     _mark_val(sl.val)
+
             for flds in sn.nested_fields.values():
                 for sl in flds.values():
                     _mark_val(sl.val)
+
             for ev in sn.escaped_val_repl.values():
                 _mark_val(ev)
+
             for ed in sn.extra_drops:
                 _mark_val(ed)
 
         for fo in plan.folds:
             if fo.val is not None:
                 _mark_val(fo.val)
+
             if isinstance(fo.extra, (list, tuple)):
                 for item in fo.extra:
                     if isinstance(item, (list, tuple)):
                         for sub in item:
                             _mark_val(sub)
+
                     else:
                         _mark_val(item)
+
         for sn in plan.snapshots:
             _mark_snap(sn)
+
         for mr in plan.mat_requests:
             for sl in mr.fields.values():
                 _mark_val(sl.val)
+
             if mr.mat_snap is not None:
                 _mark_snap(mr.mat_snap)
+
         for _, _, _, nv in plan.op_arg_rewrites:
             _mark_val(nv)
+
         for _, _, nv, _ in plan.term_val_rewrites:
             _mark_val(nv)
+
         for _, _, _, nv, _ in plan.phi_inc_rewrites:
             _mark_val(nv)
+
         for _, _, _, ov, _ in plan.field_releases:
             _mark_val(ov)
+
         for _, _, _, rv, _ in plan.field_captures:
             _mark_val(rv)
+
         for lem in plan.local_exit_mats:
             for sl in lem.fields.values():
                 _mark_val(sl.val)
+
             if lem.live_flag is not None:
                 _mark_val(lem.live_flag)
 
@@ -415,27 +465,34 @@ class _Committer:
         # incoming values may reference placeholders created in Stages 2-4, wired in Stage 5!)
         edge_remaps: dict[Block, dict[Block, Block]] = {}
         active_sphis: list[SyntheticPhi] = []
+
         for sp in plan.synth_phis:
             if not sp.incoming or sp.placeholder not in used_phs:
                 continue
+
             # Collapse trivial loop/merge Phis whose every non-self incoming resolves to the exact same value!
             uniq = {
-                self._resolve(v) for _, v in sp.incoming
+                self._resolve(v)
+                for _, v in sp.incoming
                 if self._resolve(v) is not sp.placeholder
             }
+
             if len(uniq) == 1:
                 only_v = next(iter(uniq))
                 if only_v.rep is sp.rep and only_v.number >= 0:
                     self._repl[sp.placeholder] = only_v
                     continue
+
             if sp.block not in edge_remaps:
                 edge_remaps[sp.block] = _ensure_no_critical_preds(g, sp.block)
+
             phi = ta.cast(Phi, g.add(g.arena.alloc(
                 Phi,
                 incoming=[],
                 rep=sp.rep,
                 type=sp.type,
             )))
+
             sp.resolved = phi
             sp.block.phis.append(phi)
             self._repl[sp.placeholder] = phi
@@ -458,9 +515,11 @@ class _Committer:
             else:
                 mat_blk = (
                     edge_remaps.get(mr.edge_target, {}).get(mr.block, mr.block)
-                    if mr.edge_target is not None else mr.block
+                    if mr.edge_target is not None else
+                    mr.block
                 )
                 mats_at_end.setdefault(mat_blk, []).append(mr)
+
         snaps_by_op: dict[Op, SnapshotReq] = {}
         snaps_at_term: dict[Block, SnapshotReq] = {}
         for sn in plan.snapshots:
@@ -481,9 +540,11 @@ class _Committer:
         arg_rewrites_by_op: dict[Op, list[tuple[int, Value]]] = {}
         for _, rw_op, ai, new_v in plan.op_arg_rewrites:
             arg_rewrites_by_op.setdefault(rw_op, []).append((ai, new_v))
+
         term_rewrites_by_blk: dict[Block, tuple[Value, bool | None]] = {}
         for _, tblk, new_v, new_own in plan.term_val_rewrites:
             term_rewrites_by_blk[tblk] = (new_v, new_own)
+
         dead_ir_phis_set: set[Phi] = {p for _, _, p in plan.dead_ir_phis}
 
         # Track `LoadField`s folded as `load_scalar_box` so we can decide if any non-unbox consumer still needs a Box*
@@ -496,6 +557,7 @@ class _Committer:
         self._order = compute_rpo(g)
         self._idom = dominators(self._order)
         self._dom_vr_cache.clear()
+
         deleted_ops: set[Op] = set()
         split_tail: dict[Block, Block] = {}
         for blk in list(self._order):
@@ -519,11 +581,13 @@ class _Committer:
                 if op in captures_at_op:
                     for _, raw_v, cap_ph in captures_at_op[op]:
                         rv = self._emit_const_for_sentinel(new_ops, self._resolve(raw_v))
+
                         if cap_ph is raw_v:
                             # Stolen ref from deleted `BuildTuple(owned=True)` / `StoreField(owned=True)`:
                             # skip if `rv` itself is an active (deleted) nested allocation!
                             if not (isinstance(rv, Op) and rv in self._active_alloc_ops):
                                 self._owned_captures.add(rv)
+
                         else:
                             dup_c = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type)))
                             new_ops.append(dup_c)
@@ -584,6 +648,7 @@ class _Committer:
             if cur_blk is not blk:
                 split_tail[blk] = cur_blk
                 cur_blk.term = orig_term
+
                 # Update successors' `preds` if `cur_blk` split `blk` (e.g. checked_member)
                 if orig_term is not None:
                     for s in orig_term.successors():
@@ -595,19 +660,24 @@ class _Committer:
         for _, ir_phi, pred_blk, new_v, need_dup in plan.phi_inc_rewrites:
             if ir_phi in dead_ir_phis_set:
                 continue
+
             for b in compute_rpo(g):
                 if ir_phi in b.phis:
                     remap = edge_remaps.get(b, {})
                     actual_p = remap.get(pred_blk, pred_blk)
                     actual_p = split_tail.get(actual_p, actual_p)
+
                     if actual_p in b.preds:
                         pi = b.preds.index(actual_p)
                         rv = self._resolve(new_v)
+
                         if need_dup and rv.rep is Rep.REF and not isinstance(rv, (Const, Null, BoxBool)):
                             dup_p = ta.cast(Op, g.add(g.arena.alloc(Dup, args=[rv], type=rv.type)))
                             actual_p.ops.append(dup_p)
                             rv = dup_p
+
                         ir_phi.incoming[pi] = rv
+
                     break
 
         # Stage 5: Wire incoming operands of all active `SyntheticPhi`s (aligning strictly with `sp.block.preds`!)
@@ -615,21 +685,25 @@ class _Committer:
             phi = check.not_none(sp.resolved)
             remap = edge_remaps.get(sp.block, {})
             inc_by_pred: dict[Block, Value] = {}
+
             for orig_p, raw_v in sp.incoming:
                 actual_p = remap.get(orig_p, orig_p)
                 actual_p = split_tail.get(actual_p, actual_p)
+
                 if actual_p not in sp.block.preds:
                     # Fallback if split happened twice
                     for cand_p in sp.block.preds:
                         if cand_p not in inc_by_pred:
                             actual_p = cand_p
                             break
+
                 inc_by_pred[actual_p] = raw_v
 
             ordered_in: list[Value] = []
-            need_owned_ref = (sp.rep is Rep.REF and any(
-                not self._is_always_alive_ref(v) for v in inc_by_pred.values()
-            ))
+            need_owned_ref = (
+                sp.rep is Rep.REF and
+                any(not self._is_always_alive_ref(v) for v in inc_by_pred.values())
+            )
             for pred in sp.block.preds:
                 raw_opt = inc_by_pred.get(pred)
                 raw_v_p = self._dummy_for_rep(sp.rep) if raw_opt is None else raw_opt
@@ -655,6 +729,7 @@ class _Committer:
                 for op in b.ops:
                     if op.state is not None:
                         op.state = replace_state_unboxed(op.state, self._state_unbox_repl)
+
                 ts = term_state_of(b.term)
                 if ts is not None and isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)):
                     b.term.state = replace_state_unboxed(ts, self._state_unbox_repl)
@@ -667,20 +742,26 @@ class _Committer:
         # last use by `_close_owned_captures` so its fresh owned ref does not leak!
         if self._nested_mats:
             consumed_nested: set[Value] = set()
+
             for b in compute_rpo(g):
                 for phi in b.phis:
                     consumed_nested.update(phi.incoming)
+
                 for op in b.ops:
                     if isinstance(op, (Close, Release, StoreLocal, SwapLocal)):
                         consumed_nested.update(op.args)
+
                     elif isinstance(op, BuildTuple) and op.owned:
                         for a, ow in zip(op.args, op.owned):
                             if ow:
                                 consumed_nested.add(a)
+
                     elif isinstance(op, StoreField) and op.owned and len(op.args) >= 2:
                         consumed_nested.add(op.args[1])
+
                 if isinstance(b.term, Return):
                     consumed_nested.add(b.term.value)
+
             for nm in self._nested_mats:
                 if nm not in consumed_nested:
                     self._owned_captures.add(nm)
@@ -694,10 +775,13 @@ class _Committer:
     def _dummy_for_rep(self, rep: Rep) -> Value:
         if rep is Rep.INT:
             return ConstInt(value=0, rep=Rep.INT)
+
         if rep is Rep.FLOAT:
             return ConstFloat(obj=0.0, rep=Rep.FLOAT)
+
         if rep is Rep.BOOL:
             return ConstBool(value=False, rep=Rep.BOOL)
+
         return Const(obj=None, rep=Rep.REF, type=type(None))
 
     ##
@@ -716,6 +800,7 @@ class _Committer:
             cut_state = check.not_none(cut_op.state)
             p_cold.ops = p_cold.ops[:cut.cut_idx]
             p_cold.term = g.arena.alloc(Leave, state=cut_state)
+
         elif cut.mode == 'is_none_branch':
             b_none, cold_v = cut.extra
             rel_nn = check.isinstance(cut.leave_op, Release)
@@ -735,6 +820,7 @@ class _Committer:
             p_cold.term = g.arena.alloc(Branch, cond=is_n, then=b_none, orelse=b_cold_nn)
             b_none.preds.append(p_cold)
             b_cold_nn.preds.append(p_cold)
+
         else:
             # `'join_leave'` or `'join_leave_after_release'`
             cold_repl: dict[Value, Value] = {q: q.incoming[cold_idx] for q in b_join.phis}
@@ -755,6 +841,7 @@ class _Committer:
             for q in list(b_join.phis):
                 self._repl[q] = q.incoming[kept_idx]
             b_join.phis.clear()
+
         else:
             for q in b_join.phis:
                 q.incoming.pop(cold_idx)
@@ -774,12 +861,14 @@ class _Committer:
         st = cr.state
         if snap is not None and st is not None:
             st = self._build_patched_state(out_ops, st, snap, blk_vr_cache)
+
         out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
             GuardClassVersion,
             args=[desc.cls_val],
             version=desc.version,
             state=st,
         ))))
+
         out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
             GuardFunction,
             func=desc.init_fn,
@@ -833,8 +922,10 @@ class _Committer:
                 type=desc.cls,
             )))
             out_ops.append(ai)
+
             for fk in sorted(mr.fields.keys(), key=lambda k: (k[1], k[0])):
                 slot = mr.fields[fk]
+
                 if fk[0] == 'f':
                     off = fk[1]
                     attr, is_slot = slot.meta if isinstance(slot.meta, tuple) else ('', True)
@@ -853,6 +944,7 @@ class _Committer:
                         instr=desc.instr,
                         state=mat_state,
                     ))))
+
                 elif fk[0] == 'm':
                     off, mkind = fk[1], fk[2]
                     attr = slot.meta if isinstance(slot.meta, str) else ''
@@ -869,6 +961,7 @@ class _Committer:
                         checked=False,
                         state=None,
                     ))))
+
             mat_op = ai
 
         elif isinstance(desc, RecordDesc):
@@ -884,6 +977,7 @@ class _Committer:
                     type=desc.cls,
                 )))
                 out_ops.append(ai)
+
                 for off, fidx in sorted(desc.offset_to_idx.items()):
                     slot = mr.fields[('r', fidx)]
                     fv = self._coerce_to_rep(out_ops, slot.val, Rep.REF)
@@ -902,6 +996,7 @@ class _Committer:
                         state=mat_state,
                     ))))
                 mat_op = ai
+
             else:
                 # Dict-backed dataclass: emit `CallRecord`
                 fargs: list[Value] = []
@@ -912,6 +1007,7 @@ class _Committer:
                     fargs.append(fv)
                     if isinstance(fv, (BoxInt, BoxFloat, BoxBool)) and fv in out_ops:
                         temp_boxes.append(fv)
+
                 orig_cr = ta.cast(CallRecord, desc.alloc_op)
                 c_cls_cr = ta.cast(Op, g.add(g.arena.alloc(Const, obj=desc.cls, type=type)))
                 c_null_cr = ta.cast(Op, g.add(g.arena.alloc(Null)))
@@ -931,6 +1027,7 @@ class _Committer:
                 for tb in temp_boxes:
                     out_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[tb]))))
                 mat_op = cr
+
         else:
             raise TypeError(f'unsupported ObjectDesc: {type(desc).__name__}')
 
@@ -1496,11 +1593,13 @@ class _Committer:
         # Count non-kill, non-cold-state uses of each `bx`
         dead_boxes: set[Op] = set(box_to_raw.keys())
         box_kills: dict[Op, list[Op]] = {bx: [] for bx in box_to_raw}
+
         for b in order:
             for phi in b.phis:
                 for v in phi.incoming:
                     if isinstance(v, Op) and v in dead_boxes:
                         dead_boxes.discard(v)
+
             for op in b.ops:
                 for a in op.args:
                     if isinstance(a, Op) and a in dead_boxes:
@@ -1508,13 +1607,16 @@ class _Committer:
                             box_kills[a].append(op)
                         else:
                             dead_boxes.discard(a)
+
                 if op.state is not None:
                     for _, pv in op.state.pending:
                         if isinstance(pv, Op) and pv in dead_boxes:
                             dead_boxes.discard(pv)
+
                     for _, lv in op.state.live:
                         if isinstance(lv, Op) and lv in dead_boxes:
                             dead_boxes.discard(lv)
+
             if b.term is not None:
                 if not isinstance(b.term, Leave):
                     for v in b.term.operands():
@@ -1528,10 +1630,12 @@ class _Committer:
 
         if not dead_boxes:
             return
+
         to_delete: set[Op] = set(dead_boxes)
         for bx in dead_boxes:
             self._state_unbox_repl[bx] = box_to_raw[bx][0]
             to_delete.update(box_kills[bx])
+
         for b in order:
             if any(op in to_delete for op in b.ops):
                 b.ops = [op for op in b.ops if op not in to_delete]
@@ -1552,11 +1656,13 @@ class _Committer:
         order = compute_rpo(self._g)
         dead: set[Op] = set(cands.keys())
         kills: dict[Op, list[Op]] = {bx: [] for bx in cands}
+
         for b in order:
             for phi in b.phis:
                 for v in phi.incoming:
                     if isinstance(v, Op) and v in dead:
                         dead.discard(v)
+
             for op in b.ops:
                 for a in op.args:
                     if isinstance(a, Op) and a in dead:
@@ -1564,13 +1670,16 @@ class _Committer:
                             kills[a].append(op)
                         else:
                             dead.discard(a)
+
                 if op.state is not None:
                     for _, pv in op.state.pending:
                         if isinstance(pv, Op) and pv in dead:
                             dead.discard(pv)
+
                     for _, lv in op.state.live:
                         if isinstance(lv, Op) and lv in dead:
                             dead.discard(lv)
+
             if b.term is not None and not isinstance(b.term, Leave):
                 for v in b.term.operands():
                     if isinstance(v, Op) and v in dead:
@@ -1578,19 +1687,24 @@ class _Committer:
 
         if not dead:
             return
+
         to_del: set[Op] = set(dead)
         for bx in dead:
             self._state_unbox_repl[bx] = cands[bx]
             to_del.update(kills[bx])
+
         for b in order:
             if any(op in to_del for op in b.ops):
                 b.ops = [op for op in b.ops if op not in to_del]
+
         if self._state_unbox_repl:
             compress_repl(self._state_unbox_repl)
+
             for b in order:
                 for op in b.ops:
                     if op.state is not None:
                         op.state = replace_state_unboxed(op.state, self._state_unbox_repl)
+
                 ts = term_state_of(b.term)
                 if ts is not None and isinstance(b.term, (Leave, Raise, ForIter, Yield, Send)):
                     b.term.state = replace_state_unboxed(ts, self._state_unbox_repl)
@@ -1612,13 +1726,16 @@ class _Committer:
 
         # Compute def block and backward liveness (live_in / live_out) over `owned`
         def_blk: dict[Value, Block] = {}
+
         for b in order:
             for phi in b.phis:
                 if phi in owned:
                     def_blk[phi] = b
+
             for op in b.ops:
                 if op in owned:
                     def_blk[op] = b
+
         owned &= set(def_blk.keys())
         if not owned:
             return
@@ -1638,31 +1755,39 @@ class _Committer:
 
         live_in: dict[Block, set[Value]] = {b: set() for b in order}
         live_out: dict[Block, set[Value]] = {b: set() for b in order}
+
         changed = True
         while changed:
             changed = False
+
             for b in reversed(order):
                 out_s: set[Value] = set()
                 for s in b.successors():
                     if s not in live_in:
                         continue
+
                     out_s.update(live_in[s])
                     if s.phis and b in s.preds:
                         pi = s.preds.index(b)
+
                         for phi in s.phis:
                             inc = phi.incoming[pi]
                             if inc in owned:
                                 out_s.add(inc)
+
                 cur = set(out_s)
                 if b.term is not None:
                     cur.update(_collect_owned_uses(b.term.operands()))
+
                 for op in reversed(b.ops):
                     if op in owned:
                         cur.discard(op)
                     cur.update(_collect_owned_uses(op.operands()))
+
                 for phi in b.phis:
                     if phi in owned:
                         cur.discard(phi)
+
                 if out_s != live_out[b] or cur != live_in[b]:
                     live_out[b] = out_s
                     live_in[b] = cur
@@ -1674,6 +1799,7 @@ class _Committer:
         def _promote_callee_dups(cf: CalleeFrame | None, drop_set: set[Value]) -> CalleeFrame | None:
             if cf is None:
                 return None
+
             new_parent = _promote_callee_dups(cf.parent, drop_set)
             changed_cf = new_parent is not cf.parent
             new_cstack = tuple(
@@ -1685,6 +1811,7 @@ class _Committer:
                 changed_cf = True
             if not changed_cf:
                 return cf
+
             return CalleeFrame(
                 cf.func,
                 cf.instr,
@@ -1716,12 +1843,14 @@ class _Committer:
                 # Add currently live owned refs to leaving op's `state.drops` (including spliced ops!)
                 if op.state is not None and cur_live:
                     rel_args = set(op.args) if isinstance(op, Release) else ()
+
                     add_d = [
                         v for v in cur_live
                         if v not in op.state.drops and v is not op and v not in rel_args
                     ]
                     if add_d:
                         add_d_set = set(add_d)
+
                         # If a dropped owned capture is also borrowed on `state.stack` (caller or spliced callee),
                         # promote that stack entry to `dup=True` so `_leave` dups it BEFORE `drops` closes it!
                         new_stack = tuple(
@@ -1730,6 +1859,7 @@ class _Committer:
                             for e in op.state.stack
                         )
                         new_callee = _promote_callee_dups(op.state.callee, add_d_set)
+
                         op.state = FrameState(
                             op.state.instr,
                             new_stack,
@@ -1738,12 +1868,15 @@ class _Committer:
                             (*op.state.drops, *add_d),
                             new_callee,
                         )
+
                 new_ops.append(op)
                 if op in owned:
                     cur_live.add(op)
+
                 # Owned refs explicitly consumed by `release_dtors` at `op` retire here without an extra `Close`!
                 if op in self._consumed_at_op:
                     cur_live.difference_update(self._consumed_at_op[op])
+
                 # Close any owned ref whose last use was <= j and is NOT live_out and NOT used by `term`
                 for v in list(cur_live):
                     if v not in live_out[b] and v not in term_uses and last_use.get(v, -1) <= j:
@@ -1780,6 +1913,7 @@ class _Committer:
                     else:
                         new_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))))
                         cur_live.discard(v)
+
             elif isinstance(term, Jump):
                 s = term.target
                 xf: ta.AbstractSet[Value] = self._transferred_on_edge.get((b, s), frozenset())
@@ -1792,6 +1926,7 @@ class _Committer:
                     if v not in s_in and v not in xf and v not in s_phi_uses:
                         new_ops.append(ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))))
                         cur_live.discard(v)
+
             elif isinstance(term, (Branch, ForIter, Send)) and cur_live:
                 for s in set(term.successors()):
                     xf_s: ta.AbstractSet[Value] = self._transferred_on_edge.get((b, s), frozenset())

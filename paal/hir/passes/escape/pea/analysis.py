@@ -727,9 +727,11 @@ class _Analyzer:
                             break
                         bost = self._out_states[be].objects.get(blb.vid)
                         if (
-                                bost is None or bost.kind != 'virtual' or bost.fields is None or
-                                bost.desc.merge_key() != syn_desc.merge_key() or
-                                set(bost.fields.keys()) != set(l_field_phis.keys())
+                            bost is None or
+                            bost.kind != 'virtual' or
+                            bost.fields is None or
+                            bost.desc.merge_key() != syn_desc.merge_key() or
+                            set(bost.fields.keys()) != set(l_field_phis.keys())
                         ):
                             ok_l = False
                             break
@@ -795,12 +797,16 @@ class _Analyzer:
                     if not entry_states:
                         continue
                     entry_all_unset = all(
-                        lidx not in es.locals_ and lidx not in es.slot_has_real for es in entry_states
+                        lidx not in es.locals_ and lidx not in es.slot_has_real
+                        for es in entry_states
                     )
                     entry_all_compat = all(
-                        (elb := es.locals_.get(lidx)) is not None and elb.vid is not None and
-                        (eost := es.objects.get(elb.vid)) is not None and eost.kind == 'virtual' and
-                        eost.fields is not None and eost.desc.merge_key() == first_mk and
+                        (elb := es.locals_.get(lidx)) is not None and
+                        elb.vid is not None and
+                        (eost := es.objects.get(elb.vid)) is not None and
+                        eost.kind == 'virtual' and
+                        eost.fields is not None and
+                        eost.desc.merge_key() == first_mk and
                         set(eost.fields.keys()) == first_keys
                         for es in entry_states
                     )
@@ -844,17 +850,17 @@ class _Analyzer:
                     continue
                 if lb_hdr.vid is not None:
                     if not all(
-                            (blb := self._out_states[be].locals_.get(lidx)) is not None and
-                            blb.vid == lb_hdr.vid
-                            for be in live_backs
+                        (blb := self._out_states[be].locals_.get(lidx)) is not None and
+                        blb.vid == lb_hdr.vid
+                        for be in live_backs
                     ):
                         lm.forced_escape_locals.add(lidx)
                         need_rerun = True
                 elif lb_hdr.nullable is not None:
                     if not all(
-                            (blb := self._out_states[be].locals_.get(lidx)) is not None and
-                            blb.nullable == lb_hdr.nullable
-                            for be in live_backs
+                        (blb := self._out_states[be].locals_.get(lidx)) is not None and
+                        blb.nullable == lb_hdr.nullable
+                        for be in live_backs
                     ):
                         self._never_virtual_vids.add(lb_hdr.nullable.vid)
                         lm.forced_escape_locals.add(lidx)
@@ -876,9 +882,11 @@ class _Analyzer:
                         break
                     bost_p = self._out_states[be].objects.get(bvid_p)
                     if (
-                            bost_p is None or bost_p.kind != 'virtual' or bost_p.fields is None or
-                            bost_p.desc.merge_key() != syn_desc_p.merge_key() or
-                            set(bost_p.fields.keys()) != set(p_field_phis.keys())
+                        bost_p is None or
+                        bost_p.kind != 'virtual' or
+                        bost_p.fields is None or
+                        bost_p.desc.merge_key() != syn_desc_p.merge_key() or
+                        set(bost_p.fields.keys()) != set(p_field_phis.keys())
                     ):
                         ok_p = False
                         break
@@ -920,10 +928,10 @@ class _Analyzer:
                 # Check that `syn_vid_s` is still in `lm.rebound_locals` and back-edge incoming matches that local!
                 owner_lidx = next((li for li, (sv, _) in lm.rebound_locals.items() if sv == syn_vid_s), None)
                 if owner_lidx is None or not all(
-                        (bvid_x := self._out_states[be].aliases.get(phi.incoming[pred_idx_h[be]])) is not None and
-                        (blb_x := self._out_states[be].locals_.get(owner_lidx)) is not None and
-                        blb_x.vid == bvid_x
-                        for be in live_backs
+                    (bvid_x := self._out_states[be].aliases.get(phi.incoming[pred_idx_h[be]])) is not None and
+                    (blb_x := self._out_states[be].locals_.get(owner_lidx)) is not None and
+                    blb_x.vid == bvid_x
+                    for be in live_backs
                 ):
                     lm.forced_escape_phis.add(phi)
                     lm.rebound_phis.pop(phi, None)
@@ -944,23 +952,27 @@ class _Analyzer:
                 # Case 2: All back-edges pass compatible virtual objects!
                 entry_ost_p = self._in_states[hdr].objects.get(entry_vid)
                 if (
-                        entry_ost_p is not None and entry_ost_p.fields is not None and
-                        all(bv is not None for bv in be_vids_phi) and
-                        all(
-                            (bo := self._out_states[be].objects.get(check.not_none(bv))) is not None and
-                            bo.kind == 'virtual' and bo.fields is not None and
-                            bo.desc.merge_key() == entry_ost_p.desc.merge_key() and
-                            set(bo.fields.keys()) == set(entry_ost_p.fields.keys())
-                            for be, bv in zip(live_backs, be_vids_phi)
-                        )
+                    entry_ost_p is not None and entry_ost_p.fields is not None and
+                    all(bv is not None for bv in be_vids_phi) and
+                    all(
+                        (bo := self._out_states[be].objects.get(check.not_none(bv))) is not None and
+                        bo.kind == 'virtual' and
+                        bo.fields is not None and
+                        bo.desc.merge_key() == entry_ost_p.desc.merge_key() and
+                        set(bo.fields.keys()) == set(entry_ost_p.fields.keys())
+                        for be, bv in zip(live_backs, be_vids_phi)
+                    )
                 ):
                     # Check if a rebound local already has the EXACT same back-edge vids -> share its `syn_vid`!
                     shared_sv: tuple[VId, ObjectDesc] | None = None
                     for li_r, (sv_r, desc_r) in lm.rebound_locals.items():
-                        if desc_r.merge_key() == entry_ost_p.desc.merge_key() and all(
+                        if (
+                            desc_r.merge_key() == entry_ost_p.desc.merge_key() and
+                            all(
                                 (blb_r := self._out_states[be].locals_.get(li_r)) is not None and
                                 blb_r.vid == bv
                                 for be, bv in zip(live_backs, be_vids_phi)
+                            )
                         ):
                             shared_sv = (sv_r, desc_r)
                             break
@@ -1495,7 +1507,14 @@ class _Analyzer:
                 all_have_fields = all(not o.clobbered and o.fields is not None for o in osts)
                 mfields = self._merge_virtual_fields(blk, vid, live_preds, osts) if all_have_fields else None
                 if mfields is not None:
-                    edge_st: dict[Block, tuple[ta.Literal['virtual', 'escaped'], Value | None, dict[FieldKey, FieldSlot] | None]] = {}  # noqa: E501
+                    edge_st: dict[
+                        Block,
+                        tuple[
+                            ta.Literal['virtual', 'escaped'],
+                            Value | None,
+                            dict[FieldKey, FieldSlot] | None,
+                        ],
+                    ] = {}  # noqa: E501
                     for p, o in zip(live_preds, osts):
                         ek: ta.Literal['virtual', 'escaped'] = 'virtual' if o.kind == 'virtual' else 'escaped'
                         edge_st[p] = (ek, o.mat_val, o.fields)
@@ -1548,32 +1567,39 @@ class _Analyzer:
         all_locals: set[int] = set()
         for ps in pred_states:
             all_locals.update(ps.locals_.keys())
+
         for lidx in sorted(all_locals):
             lbs = [ps.locals_.get(lidx) for ps in pred_states]
             if all(lb is not None and lb.vid is not None for lb in lbs):
                 vids_seq = tuple(check.not_none(lb.vid) for lb in lbs if lb is not None)
                 vids_l = set(vids_seq)
+
                 if len(vids_l) == 1:
                     vid = next(iter(vids_l))
                     ost = merged.objects.get(vid)
                     if ost is not None and ost.kind in ('virtual', 'half_virtual'):
                         merged.locals_[lidx] = LocalBinding(vid=vid)
                         continue
+
                 elif vids_seq in merged_vid_map:
                     mv_vid = merged_vid_map[vids_seq]
                     mv_ost = merged.objects.get(mv_vid)
                     if mv_ost is not None and mv_ost.kind in ('virtual', 'half_virtual'):
                         merged.locals_[lidx] = LocalBinding(vid=mv_vid)
                         continue
+
                 else:
                     # Try merging compatible different virtual objects bound to the same local across preds!
                     v_osts_l = [ps.objects.get(v) for ps, v in zip(pred_states, vids_seq)]
                     if (
-                            all(o is not None and o.kind == 'virtual' and o.fields is not None for o in v_osts_l) and
-                            all(
-                                o.desc.merge_key() == v_osts_l[0].desc.merge_key()  # type: ignore[union-attr]
-                                for o in v_osts_l[1:]
-                            )
+                        all(
+                            o is not None and o.kind == 'virtual' and o.fields is not None
+                            for o in v_osts_l
+                        ) and
+                        all(
+                            o.desc.merge_key() == v_osts_l[0].desc.merge_key()  # type: ignore[union-attr]
+                            for o in v_osts_l[1:]
+                        )
                     ):
                         mv_vid = self._alloc_vid(v_osts_l[0].desc)  # type: ignore[union-attr]
                         mfields_l = self._merge_virtual_fields(
@@ -1596,9 +1622,11 @@ class _Analyzer:
                                 self._folded_vids.add(sv)
                             merged.locals_[lidx] = LocalBinding(vid=mv_vid)
                             continue
+
                 # If `lidx` is dead from `blk` onward, leave unbound without forcing materialization!
                 if self._local_dead_at_block(lidx, blk):
                     continue
+
                 # Fallback: materialize any still-virtual pred's local on its incoming edge into `lidx`!
                 for p, ps, lb in zip(live_preds, pred_states, lbs):
                     if lb is not None and lb.vid is not None:
@@ -1619,6 +1647,7 @@ class _Analyzer:
                             merged.slot_has_real.add(lidx)
                         elif post is not None and post.kind == 'half_virtual':
                             self._never_virtual_vids.add(lb.vid)
+
             elif any(lb is not None and lb.vid is not None for lb in lbs):
                 # Local is virtual on some pred(s) (e.g. `b_hot`), materialized in slot on other(s) (`b_rare`!)
                 virt_vids = {lb.vid for lb in lbs if lb is not None and lb.vid is not None}
@@ -1636,10 +1665,12 @@ class _Analyzer:
                         lphi = self._add_synth_phi(blk, Rep.BOOL, bool, flag_inc, vid=vid)
                         merged.locals_[lidx] = LocalBinding(vid=vid, live_flag=lphi.placeholder)
                         continue
+
                 # If `lidx` is dead from `blk` onward (e.g. conditional `tm = tmps[a0]` unused after `if`),
                 # leave unbound without forcing materialization on the taken arm!
                 if self._local_dead_at_block(lidx, blk):
                     continue
+
                 # Fallback: materialize every virtual pred's local on its incoming edge into `lidx`!
                 for p, ps, lb in zip(live_preds, pred_states, lbs):
                     if lb is not None and lb.vid is not None:
@@ -1660,6 +1691,7 @@ class _Analyzer:
                             merged.slot_has_real.add(lidx)
                         elif post is not None and post.kind == 'half_virtual':
                             self._never_virtual_vids.add(lb.vid)
+
             elif all(lb is not None and lb.nullable is not None for lb in lbs):
                 entries = {lb.nullable for lb in lbs if lb is not None}
                 if len(entries) == 1:
@@ -1668,6 +1700,7 @@ class _Analyzer:
                     for lb in lbs:
                         if lb is not None and lb.nullable is not None:
                             self._never_virtual_vids.add(lb.nullable.vid)
+
             elif any(lb is not None and lb.nullable is not None for lb in lbs):
                 for lb in lbs:
                     if lb is not None and lb.nullable is not None:
@@ -1767,11 +1800,14 @@ class _Analyzer:
                 return
             v_osts_c = [ps.objects.get(v) for ps, v in zip(pred_states, vids_seq)]
             if (
-                    all(o is not None and o.kind == 'virtual' and o.fields is not None for o in v_osts_c) and
-                    all(
-                        o.desc.merge_key() == v_osts_c[0].desc.merge_key()  # type: ignore[union-attr]
-                        for o in v_osts_c[1:]
-                    )
+                all(
+                    o is not None and o.kind == 'virtual' and o.fields is not None
+                    for o in v_osts_c
+                ) and
+                all(
+                    o.desc.merge_key() == v_osts_c[0].desc.merge_key()  # type: ignore[union-attr]
+                    for o in v_osts_c[1:]
+                )
             ):
                 mv_vid = self._alloc_vid(v_osts_c[0].desc)  # type: ignore[union-attr]
                 mfields_c = self._merge_virtual_fields(
@@ -1804,13 +1840,14 @@ class _Analyzer:
                 # All virtual arms must agree on compatible ObjectDesc and same field keys
                 v_osts = [pred_states[i].objects[vids[i]] for i in virt_indices]  # type: ignore[index]
                 if (
-                        all(o.kind == 'virtual' and o.fields is not None for o in v_osts) and
-                        all(o.desc.merge_key() == v_osts[0].desc.merge_key() for o in v_osts[1:]) and
-                        all(
-                            o.fields is not None and v_osts[0].fields is not None and
-                            set(o.fields.keys()) == set(v_osts[0].fields.keys())
-                            for o in v_osts[1:]
-                        )
+                    all(o.kind == 'virtual' and o.fields is not None for o in v_osts) and
+                    all(o.desc.merge_key() == v_osts[0].desc.merge_key() for o in v_osts[1:]) and
+                    all(
+                        o.fields is not None and
+                        v_osts[0].fields is not None and
+                        set(o.fields.keys()) == set(v_osts[0].fields.keys())
+                        for o in v_osts[1:]
+                    )
                 ):
                     # Build dominating fields for the virtual object at `blk` (pad `None` arms with dummy constants
                     # whenever a field value from a virtual arm does not dominate `blk`!).
@@ -1830,8 +1867,8 @@ class _Analyzer:
                             ok_nv = False
                             break
                         if (
-                                all(s.val is v_slots[0].val for s in v_slots) and
-                                self._val_dominates(v_slots[0].val, blk)
+                            all(s.val is v_slots[0].val for s in v_slots) and
+                            self._val_dominates(v_slots[0].val, blk)
                         ):
                             nv_fields[fk] = v_slots[0].clone()
                         else:
@@ -1998,13 +2035,13 @@ class _Analyzer:
             cop = p_cold.ops[k_c]
             if isinstance(cop, CheckBreaker) or (isinstance(cop, GuardType) and cop.args[0] is cold_v):
                 if (
-                        cop.state is not None and
-                        not _has_virt_ref(cop.state) and
-                        all(
-                            isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
-                            (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
-                            for tail_op in p_cold.ops[k_c:]
-                        )
+                    cop.state is not None and
+                    not _has_virt_ref(cop.state) and
+                    all(
+                        isinstance(tail_op, (CheckBreaker, GuardNoFrameObject)) or
+                        (isinstance(tail_op, GuardType) and tail_op.args[0] is cold_v)
+                        for tail_op in p_cold.ops[k_c:]
+                    )
                 ):
                     return ResumedCut(
                         vid=vid,
@@ -2021,8 +2058,8 @@ class _Analyzer:
 
         # Mode 2 ('join_leave' / 'join_leave_after_release'): `p_cold` has only `[Resumed, (Close|Release)*]`
         if all(
-                isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
-                for cop in p_cold.ops[1:]
+            isinstance(cop, Close) or (isinstance(cop, Release) and not cop.observed)
+            for cop in p_cold.ops[1:]
         ):
             prefix: list[Op] = []
             gt: Op | None = None
@@ -2034,9 +2071,11 @@ class _Analyzer:
                     gt = op
                 break
             if (
-                    gt is not None and gt.state is not None and
-                    gt.state.callee is None and not gt.state.pending and
-                    not _has_virt_ref(gt.state)
+                gt is not None and
+                gt.state is not None and
+                gt.state.callee is None and
+                not gt.state.pending and
+                not _has_virt_ref(gt.state)
             ):
                 join_defs: set[Value] = set(b_join.ops)
                 prefix_set: set[Value] = set(prefix)
@@ -2058,8 +2097,8 @@ class _Analyzer:
             rel_op: Release | None = None
             for op in b_join.ops:
                 if (
-                        (isinstance(op, LoadLocal) and op.state is None) or
-                        isinstance(op, (Const, Null, SwapLocal, StoreLocal, Close))
+                    (isinstance(op, LoadLocal) and op.state is None) or
+                    isinstance(op, (Const, Null, SwapLocal, StoreLocal, Close))
                 ):
                     p_st.append(op)
                     continue
@@ -2067,15 +2106,16 @@ class _Analyzer:
                     rel_op = op
                 break
             if (
-                    rel_op is not None and rel_op.state is not None and
-                    rel_op.state.callee is None and
-                    not _has_virt_ref(rel_op.state, forbid_phi=True)
+                rel_op is not None and
+                rel_op.state is not None and
+                rel_op.state.callee is None and
+                not _has_virt_ref(rel_op.state, forbid_phi=True)
             ):
                 join_defs2: set[Value] = set(b_join.ops)
                 p_st_set: set[Value] = set(p_st)
                 if (
-                        all(v not in join_defs2 or v in p_st_set for op_s in p_st for v in op_s.operands()) and
-                        all(v not in join_defs2 or v in p_st_set for v in (*rel_op.args, *rel_op.state.values()))
+                    all(v not in join_defs2 or v in p_st_set for op_s in p_st for v in op_s.operands()) and
+                    all(v not in join_defs2 or v in p_st_set for v in (*rel_op.args, *rel_op.state.values()))
                 ):
                     return ResumedCut(
                         vid=vid,
@@ -2093,13 +2133,18 @@ class _Analyzer:
             # where `b_none` has no Phis and `b_nn` starts with non-observed `Release(join_phi)` -> emit
             # `IsNone(cold_v); branch b_none b_cold_nn (Release cold_v; leave)` directly on `p_cold`!
             if (
-                    len(b_join.ops) == 1 and isinstance(b_join.ops[0], IsNone) and
+                    len(b_join.ops) == 1 and
+                    isinstance(b_join.ops[0], IsNone) and
                     b_join.ops[0].args[0] is join_phi and
-                    isinstance(b_join.term, Branch) and b_join.term.cond is b_join.ops[0] and
-                    not b_join.term.then.phis and b_join.term.orelse.ops and
+                    isinstance(b_join.term, Branch) and
+                    b_join.term.cond is b_join.ops[0] and
+                    not b_join.term.then.phis and
+                    b_join.term.orelse.ops and
                     isinstance(rel_nn := b_join.term.orelse.ops[0], Release) and
-                    not rel_nn.observed and rel_nn.args == [join_phi] and
-                    rel_nn.state is not None and rel_nn.state.callee is None and
+                    not rel_nn.observed and
+                    rel_nn.args == [join_phi] and
+                    rel_nn.state is not None and
+                    rel_nn.state.callee is None and
                     not _has_virt_ref(rel_nn.state, forbid_phi=True)
             ):
                 return ResumedCut(
@@ -2286,9 +2331,9 @@ class _Analyzer:
         if isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber, BoolOf)) and op.args[0] in st.unboxed_loads:
             raw, u_vid = st.unboxed_loads[op.args[0]]
             if (
-                    (isinstance(op, UnboxInt) and raw.rep is Rep.INT) or
-                    (isinstance(op, (UnboxFloat, UnboxNumber)) and raw.rep is Rep.FLOAT) or
-                    (isinstance(op, BoolOf) and raw.rep is Rep.BOOL)
+                (isinstance(op, UnboxInt) and raw.rep is Rep.INT) or
+                (isinstance(op, (UnboxFloat, UnboxNumber)) and raw.rep is Rep.FLOAT) or
+                (isinstance(op, BoolOf) and raw.rep is Rep.BOOL)
             ):
                 self._block_folds[blk].append(FoldOp(block=blk, op=op, kind='replace_val', vid=u_vid, val=raw))
                 st.folded_vals[op] = (raw, u_vid)
@@ -2322,10 +2367,11 @@ class _Analyzer:
                 if ost is not None and ost.kind in ('virtual', 'half_virtual'):
                     dtor_caps = self._vid_dtor_caps.get(vid)
                     if (
-                            dtor_caps and ost.kind == 'virtual' and
-                            self._doms(ost.desc.alloc_block, blk) and
-                            self._block_loops.get(blk, set()) == self._block_loops.get(ost.desc.alloc_block, set()) and
-                            blk not in self._vid_dtor_rel_blocks.get(vid, ())
+                        dtor_caps and
+                        ost.kind == 'virtual' and
+                        self._doms(ost.desc.alloc_block, blk) and
+                        self._block_loops.get(blk, set()) == self._block_loops.get(ost.desc.alloc_block, set()) and
+                        blk not in self._vid_dtor_rel_blocks.get(vid, ())
                     ):
                         self._vid_dtor_rel_blocks.setdefault(vid, set()).add(blk)
                         self._block_folds[blk].append(
@@ -2372,11 +2418,13 @@ class _Analyzer:
                         any(st.aliases.get(sv) == pvid for sv in op.state.values())
                     )
                     if (
-                            dtor_caps and post is not None and post.kind == 'virtual' and
-                            not still_live_in_state and
-                            self._doms(post.desc.alloc_block, blk) and
-                            self._block_loops.get(blk, set()) == self._block_loops.get(post.desc.alloc_block, set()) and
-                            blk not in self._vid_dtor_rel_blocks.get(pvid, ())
+                        dtor_caps and
+                        post is not None and
+                        post.kind == 'virtual' and
+                        not still_live_in_state and
+                        self._doms(post.desc.alloc_block, blk) and
+                        self._block_loops.get(blk, set()) == self._block_loops.get(post.desc.alloc_block, set()) and
+                        blk not in self._vid_dtor_rel_blocks.get(pvid, ())
                     ):
                         self._vid_dtor_rel_blocks.setdefault(pvid, set()).add(blk)
                         self._record_state_snapshot(blk, op, st, exclude_vid=pvid)
@@ -2507,7 +2555,8 @@ class _Analyzer:
 
         # Update `init_rewind_clean` for any active `AllocDesc`
         is_clean_init_op = (
-            isinstance(op, _INIT_PURE_OPS) and (
+            isinstance(op, _INIT_PURE_OPS) and
+            (
                 op.rep is not Rep.REF or
                 isinstance(op, (Const, Null, BoxBool, BoxInt, BoxFloat, Dup)) or
                 (isinstance(op, LoadLocal) and op.state is None)
@@ -2593,9 +2642,11 @@ class _Analyzer:
             entry = st.nullables[arg_n]
             ost = st.objects.get(entry.vid)
             if (
-                    ost is not None and ost.kind == 'virtual' and
-                    ost.desc.cls is op.cls and op.cls is not type(None) and
-                    (not op.version or op.version == ost.desc.version or op.cls is tuple)
+                ost is not None and
+                ost.kind == 'virtual' and
+                ost.desc.cls is op.cls and
+                op.cls is not type(None) and
+                (not op.version or op.version == ost.desc.version or op.cls is tuple)
             ):
                 self._record_state_snapshot(blk, op, st, exclude_vid=entry.vid)
                 self._block_folds[blk].append(FoldOp(
@@ -2627,8 +2678,9 @@ class _Analyzer:
             vid = st.aliases[op.args[0]]
             ost = st.objects.get(vid)
             if (
-                    ost is not None and ost.kind in ('virtual', 'half_virtual') and
-                    (ost.desc.cls.__dictoffset__ == 0 or isinstance(ost.desc, RecordDesc))
+                ost is not None and
+                ost.kind in ('virtual', 'half_virtual') and
+                (ost.desc.cls.__dictoffset__ == 0 or isinstance(ost.desc, RecordDesc))
             ):
                 self._block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
                 self._folded_vids.add(vid)
@@ -2639,8 +2691,8 @@ class _Analyzer:
             ost = st.objects.get(vid)
             if ost is not None and ost.kind in ('virtual', 'half_virtual') and op.cls is ost.desc.cls and op.attr:
                 if (
-                        (isinstance(ost.desc, RecordDesc) and op.attr not in ost.desc.ctor.field_names) or
-                        (isinstance(ost.desc, AllocDesc) and ost.desc.cls.__dictoffset__ == 0)
+                    (isinstance(ost.desc, RecordDesc) and op.attr not in ost.desc.ctor.field_names) or
+                    (isinstance(ost.desc, AllocDesc) and ost.desc.cls.__dictoffset__ == 0)
                 ):
                     self._block_folds[blk].append(FoldOp(block=blk, op=op, kind='delete', vid=vid))
                     self._folded_vids.add(vid)
@@ -2679,6 +2731,7 @@ class _Analyzer:
             a, b = op.args[0], op.args[1]
             va = st.aliases.get(a)
             vb = st.aliases.get(b)
+
             # Check Nullable `is None`
             if a in st.nullables and _is_const_none(b):
                 entry = st.nullables[a]
@@ -2687,6 +2740,7 @@ class _Analyzer:
                 )
                 st.folded_vals[op] = (entry.is_none, entry.vid)
                 return True
+
             if b in st.nullables and _is_const_none(a):
                 entry = st.nullables[b]
                 self._block_folds[blk].append(
@@ -2694,10 +2748,12 @@ class _Analyzer:
                 )
                 st.folded_vals[op] = (entry.is_none, entry.vid)
                 return True
+
             oa = st.objects.get(va) if va is not None else None
             ob = st.objects.get(vb) if vb is not None else None
             a_virt = oa is not None and oa.kind == 'virtual'
             b_virt = ob is not None and ob.kind == 'virtual'
+
             if a_virt and b_virt:
                 va = check.not_none(va)
                 vb = check.not_none(vb)
@@ -2707,6 +2763,7 @@ class _Analyzer:
                 self._folded_vids.add(va)
                 self._folded_vids.add(vb)
                 return True
+
             if a_virt or b_virt:
                 # Fresh unescaped virtual object can never be identical to any pre-existing/escaped object!
                 v_hit = va if a_virt else vb
@@ -2769,9 +2826,11 @@ class _Analyzer:
     def _try_fold_read(self, blk: Block, op: Op, st: VirtualState) -> bool:
         if not op.args:
             return False
+
         recv = op.args[0]
         if recv not in st.aliases:
             return False
+
         vid = st.aliases[recv]
         ost = st.objects.get(vid)
         if ost is None or ost.kind not in ('virtual', 'half_virtual') or ost.fields is None:
@@ -2779,13 +2838,17 @@ class _Analyzer:
 
         desc = ost.desc
         fk: FieldKey | None = None
+
         if isinstance(op, LoadField) and op.landing is None and not op.keys_version and not op.cold_attr:
             if isinstance(desc, AllocDesc):
                 fk = ('f', op.offset)
+
             elif isinstance(desc, RecordDesc) and op.offset in desc.offset_to_idx:
                 fk = ('r', desc.offset_to_idx[op.offset])
+
         elif isinstance(op, LoadMember) and isinstance(desc, AllocDesc):
             fk = ('m', op.offset, op.kind)
+
         elif isinstance(desc, TupleDesc) and (idx := extract_tuple_index(op, recv, desc.size)) is not None:
             if 0 <= idx < desc.size:
                 fk = ('t', idx)
@@ -2801,6 +2864,7 @@ class _Analyzer:
         is_borrowed_read = bool(getattr(op, 'borrowed', False))
         if slot.vid is not None:
             inner_ost = st.objects.get(slot.vid)
+
             if inner_ost is not None and inner_ost.kind in ('virtual', 'half_virtual'):
                 st.aliases[op] = slot.vid
                 self._block_folds[blk].append(FoldOp(
@@ -2812,6 +2876,7 @@ class _Analyzer:
                     extra=(slot.vid, is_borrowed_read),
                 ))
                 return True
+
             if inner_ost is not None and inner_ost.mat_val is not None:
                 self._block_folds[blk].append(
                     FoldOp(
@@ -2823,6 +2888,7 @@ class _Analyzer:
                     ),
                 )
                 return True
+
             return False
 
         # Exact-rep match (e.g. `LoadMember` reading scalar `INT`/`FLOAT`/`BOOL`)
@@ -2974,8 +3040,10 @@ class _Analyzer:
             vid = st.aliases[v]
             ost = st.objects.get(vid)
             if (
-                    ost is None or ost.kind not in ('virtual', 'half_virtual') or
-                    not isinstance(ost.desc, TupleDesc) or ost.desc.size != 2 or ost.fields is None
+                ost is None or
+                ost.kind not in ('virtual', 'half_virtual') or
+                not isinstance(ost.desc, TupleDesc) or
+                ost.desc.size != 2 or ost.fields is None
             ):
                 return None
             s0 = ost.fields.get(('t', 0))
@@ -3171,8 +3239,8 @@ class _Analyzer:
         if blk is ost.desc.alloc_block and vid not in self._folded_vids:
             self._escaped_at_def_only[vid] = True
         bound_locals = (
-            () if isinstance(blk.term, Return)
-            else tuple(sorted(idx for idx, lb in st.locals_.items() if lb.vid == vid))
+            () if isinstance(blk.term, Return) else
+            tuple(sorted(idx for idx, lb in st.locals_.items() if lb.vid == vid))
         )
         self._materialize_object(vid, blk, None, st, state=None, into_locals=bound_locals)
         for idx in bound_locals:
@@ -3195,7 +3263,14 @@ class _Analyzer:
                 pst = self._out_states[pred]
                 p_locs = tuple(sorted(idx for idx, lb in pst.locals_.items() if lb.vid == vid))
                 emval = self._materialize_object(
-                    vid, pred, None, pst, state=None, into_locals=p_locs, is_edge_mat=True, edge_target=mblk,
+                    vid,
+                    pred,
+                    None,
+                    pst,
+                    state=None,
+                    into_locals=p_locs,
+                    is_edge_mat=True,
+                    edge_target=mblk,
                 )
                 for idx in p_locs:
                     pst.locals_.pop(idx, None)
@@ -3236,7 +3311,14 @@ class _Analyzer:
                 inc_pairs.append((p, post.mat_val))
             elif post.kind == 'virtual':
                 mval = self._materialize_object(
-                    vid, p, None, pst, state=None, into_locals=into_locals, is_edge_mat=True, edge_target=target_blk,
+                    vid,
+                    p,
+                    None,
+                    pst,
+                    state=None,
+                    into_locals=into_locals,
+                    is_edge_mat=True,
+                    edge_target=target_blk,
                 )
                 inc_pairs.append((p, mval))
             else:
@@ -3247,7 +3329,14 @@ class _Analyzer:
         else:
             sp = self._add_synth_phi(target_blk, Rep.REF, desc.cls, inc_pairs, vid=vid)
             mat_val = sp.placeholder
-        merged.objects[vid] = ObjState(vid=vid, desc=desc, kind='escaped', fields=None, mat_val=mat_val, clobbered=True)
+        merged.objects[vid] = ObjState(
+            vid=vid,
+            desc=desc,
+            kind='escaped',
+            fields=None,
+            mat_val=mat_val,
+            clobbered=True,
+        )
 
     def _materialize_object(
             self,
@@ -3419,8 +3508,10 @@ class _Analyzer:
                     continue
                 ost = st.objects.get(vid)
                 if (
-                        ost is not None and ost.kind in ('virtual', 'half_virtual') and
-                        isinstance(ost.desc, AllocDesc) and state_has_ctor_inst(eff_state, v)
+                    ost is not None and
+                    ost.kind in ('virtual', 'half_virtual') and
+                    isinstance(ost.desc, AllocDesc) and
+                    state_has_ctor_inst(eff_state, v)
                 ):
                     if ost.init_rewind_clean and ost.desc.alloc_op.state is not None:
                         cands.append((_callee_depth(ost.desc.alloc_op.state.callee), vid, ost.desc.alloc_op.state))
@@ -3472,8 +3563,10 @@ class _Analyzer:
                     continue
                 ost_n = st.objects.get(entry_n.vid)
                 if (
-                        ost_n is not None and ost_n.kind == 'virtual' and ost_n.fields is not None and
-                        isinstance(ost_n.desc, (AllocDesc, RecordDesc))
+                    ost_n is not None and
+                    ost_n.kind == 'virtual' and
+                    ost_n.fields is not None and
+                    isinstance(ost_n.desc, (AllocDesc, RecordDesc))
                 ):
                     cloned_ns = {fk: sl.clone() for fk, sl in ost_n.fields.items()}
                     nullable_snaps[v] = (entry_n.vid, entry_n.is_none, cloned_ns)
@@ -3513,8 +3606,12 @@ class _Analyzer:
                     self._collect_nested_fields(cloned_n, st, nested_fields, {entry.vid})
 
         if (
-                value_snaps or pending_locals or nullable_snaps or
-                escaped_val_repl or strip_drops or rewind_state is not None
+            value_snaps or
+            pending_locals or
+            nullable_snaps or
+            escaped_val_repl or
+            strip_drops or
+            rewind_state is not None
         ):
             return SnapshotReq(
                 block=blk,
@@ -3592,7 +3689,9 @@ class _Analyzer:
             # original Release/Close site(s) along every normal return path (and never materialized or double-released)!
             if self._vid_dtor_caps.get(vid):
                 has_any_mat_d = any(
-                    mr.vid == vid for b in self._order for mr in self._block_mats.get(b, ())
+                    mr.vid == vid
+                    for b in self._order
+                    for mr in self._block_mats.get(b, ())
                 )
                 rel_blks = self._vid_dtor_rel_blocks.get(vid)
                 dtor_ok = False
@@ -3638,7 +3737,10 @@ class _Analyzer:
             # `MatRequest` in `alloc_block`) and folded NO reads/guards/tuple2 ops (only init stores/StoreLocal/Dup!),
             # aborting `vid` keeps the original allocation untouched and prevents multi-round ping-pong.
             vid_mats = [
-                mr for b in self._order for mr in self._block_mats.get(b, ()) if mr.vid == vid
+                mr
+                for b in self._order
+                for mr in self._block_mats.get(b, ())
+                if mr.vid == vid
             ]
             # Never re-materialize a pre-existing virtual object inside a `Resumed` block (the interpreter already
             # materialized it before `Resumed` ran, so emitting `AllocInstance` + `StoreLocal` overwrites it!).
@@ -3709,53 +3811,64 @@ class _Analyzer:
                         active.discard(mr.vid)
                         plan.aborted_vids.add(mr.vid)
                         changed = True
+
                 for fo in self._block_folds.get(b, ()):
                     if fo.vid is not None and fo.vid in active and _val_has_dead_ph(fo.val):
                         active.discard(fo.vid)
                         plan.aborted_vids.add(fo.vid)
                         changed = True
+
                 for sp in self._block_phis.get(b, ()):
                     if sp.vid is not None and sp.vid in active and any(_val_has_dead_ph(iv) for _, iv in sp.incoming):
                         active.discard(sp.vid)
                         plan.aborted_vids.add(sp.vid)
                         changed = True
+
                 for lem in self._block_exit_mats.get(b, ()):
                     if lem.vid in active and (
-                            _val_has_dead_ph(lem.live_flag) or
-                            any(_val_has_dead_ph(sl.val) for sl in lem.fields.values())
+                        _val_has_dead_ph(lem.live_flag) or
+                        any(_val_has_dead_ph(sl.val) for sl in lem.fields.values())
                     ):
                         active.discard(lem.vid)
                         plan.aborted_vids.add(lem.vid)
                         changed = True
+
                 for sn in self._block_snaps.get(b, ()):
                     for v_s, flds in sn.value_snaps.values():
                         if v_s in active and any(_val_has_dead_ph(sl.val) for sl in flds.values()):
                             active.discard(v_s)
                             plan.aborted_vids.add(v_s)
                             changed = True
+
                     for v_p, flds, lf in sn.pending_locals.values():
-                        if v_p in active and (
-                                _val_has_dead_ph(lf) or any(_val_has_dead_ph(sl.val) for sl in flds.values())
+                        if (
+                            v_p in active and
+                            (_val_has_dead_ph(lf) or any(_val_has_dead_ph(sl.val) for sl in flds.values()))
                         ):
                             active.discard(v_p)
                             plan.aborted_vids.add(v_p)
                             changed = True
+
                     for v_n, is_n, flds in sn.nullable_snaps.values():
-                        if v_n in active and (
-                                _val_has_dead_ph(is_n) or any(_val_has_dead_ph(sl.val) for sl in flds.values())
+                        if (
+                            v_n in active and
+                            (_val_has_dead_ph(is_n) or any(_val_has_dead_ph(sl.val) for sl in flds.values()))
                         ):
                             active.discard(v_n)
                             plan.aborted_vids.add(v_n)
                             changed = True
+
                 for rw_vid, _, _, nv in self._block_arg_rewrites.get(b, ()):
                     if rw_vid is not None and rw_vid in active and _val_has_dead_ph(nv):
                         active.discard(rw_vid)
                         plan.aborted_vids.add(rw_vid)
                         changed = True
+
                 for t_vid, _, nv, _ in self._block_term_rewrites.get(b, ()):
                     if t_vid is not None and t_vid in active and _val_has_dead_ph(nv):
                         active.discard(t_vid)
                         plan.aborted_vids.add(t_vid)
+
                         changed = True
                 for p_vid, _, _, nv, _ in self._block_phi_rewrites.get(b, ()):
                     if p_vid in active and _val_has_dead_ph(nv):
@@ -3769,18 +3882,21 @@ class _Analyzer:
                 for rw_vid, rw_op, ai, _ in self._block_arg_rewrites.get(b, ())
                 if rw_vid is None or rw_vid in active
             }
+
             active_phi_rewrites: set[tuple[Phi, Block]] = {
                 (ir_phi, pred_blk)
                 for b in self._order
                 for p_vid, ir_phi, pred_blk, _, _ in self._block_phi_rewrites.get(b, ())
                 if p_vid in active
             }
+
             active_term_rewrites: set[Block] = {
                 tblk
                 for b in self._order
                 for t_vid, tblk, _, _ in self._block_term_rewrites.get(b, ())
                 if t_vid is None or t_vid in active
             }
+
             active_cut_preds: set[Block] = {
                 p_cold for p_cold, cut in self._resumed_cuts.items() if cut.vid in active
             }
@@ -3790,20 +3906,24 @@ class _Analyzer:
             for vid in active:
                 desc = self._descs[vid]
                 del_val_owner[desc.alloc_op] = vid
+
             active_dead_phis: set[Phi] = set()
             for b in self._order:
                 for fo in self._block_folds.get(b, ()):
                     if fo.vid is not None and fo.vid in active:
                         if fo.kind == 'delete':
                             del_val_owner[fo.op] = fo.vid
+
                         elif fo.kind == 'nested_alias':
                             inner_vid = fo.extra[0]
                             if inner_vid in active:
                                 del_val_owner[fo.op] = fo.vid
+
                 for dp_vid, _, dp_phi in self._block_dead_phis.get(b, ()):
                     if dp_vid in active:
                         del_val_owner[dp_phi] = dp_vid
                         active_dead_phis.add(dp_phi)
+
             for cut in self._resumed_cuts.values():
                 if cut.vid in active and len(cut.b_join.preds) == 2:
                     del_val_owner[cut.join_phi] = cut.vid
@@ -3821,22 +3941,28 @@ class _Analyzer:
             for cut in self._resumed_cuts.values():
                 if cut.vid not in active:
                     continue
+
                 cut_st: FrameState | None = None
                 c_repl: dict[Value, Value] = {}
+
                 if cut.mode == 'cut' and cut.cut_idx < len(cut.p_cold.ops):
                     cut_st = cut.p_cold.ops[cut.cut_idx].state
+
                 elif cut.leave_op is not None:
                     cut_st = cut.leave_op.state
                     if cut.mode != 'is_none_branch' and cut.p_cold in cut.b_join.preds:
                         c_idx = cut.b_join.preds.index(cut.p_cold)
                         c_repl = {q: q.incoming[c_idx] for q in cut.b_join.phis}
+
                 if cut_st is not None:
                     for sv in cut_st.values():
                         if sv is cut.join_phi and cut.mode != 'cut':
                             continue
+
                         rsv = c_repl.get(sv, sv)
                         if rsv in del_val_owner:
                             bad_vid = del_val_owner[rsv]
+
                             if bad_vid in active:
                                 active.discard(bad_vid)
                                 plan.aborted_vids.add(bad_vid)
@@ -3847,9 +3973,11 @@ class _Analyzer:
             for rblk, rvid in self._vid_at_resumed:
                 if rvid not in active or rblk in active_cut_preds or isinstance(rblk.term, Leave):
                     continue
+
                 mut_blks = self._vid_mutated_blocks.get(rvid)
                 if not mut_blks:
                     continue
+
                 # Check if `rvid` was mutated in any block reachable from the `branch` pred's other (spliced) arm
                 # and NOT dominating `rblk` (i.e. inside the spliced call itself!).
                 mutated_in_splice = any(not self._doms(mb, rblk) for mb in mut_blks)
@@ -3862,32 +3990,38 @@ class _Analyzer:
                             if sb not in reach_r:
                                 reach_r.add(sb)
                                 work_r2.append(sb)
+
                     used_after_resumed = False
                     for rb in reach_r:
                         if rb in active_cut_preds:
                             continue
+
                         if any(mr.vid == rvid for mr in self._block_mats.get(rb, ())):
                             used_after_resumed = True
                             break
+
                         if any(
                             fo.vid == rvid and not isinstance(fo.op, (Close, Release))
                             for fo in self._block_folds.get(rb, ())
                         ):
                             used_after_resumed = True
                             break
+
                         for sn_r in self._block_snaps.get(rb, ()):
                             if sn_r.rewind_state is not None:
                                 continue
                             if (
-                                    any(v_s == rvid for v_s, _ in sn_r.value_snaps.values()) or
-                                    any(v_p == rvid for v_p, _, _ in sn_r.pending_locals.values()) or
-                                    any(v_n == rvid for v_n, _, _ in sn_r.nullable_snaps.values()) or
-                                    rvid in sn_r.nested_fields
+                                any(v_s == rvid for v_s, _ in sn_r.value_snaps.values()) or
+                                any(v_p == rvid for v_p, _, _ in sn_r.pending_locals.values()) or
+                                any(v_n == rvid for v_n, _, _ in sn_r.nullable_snaps.values()) or
+                                rvid in sn_r.nested_fields
                             ):
                                 used_after_resumed = True
                                 break
+
                         if used_after_resumed:
                             break
+
                     if used_after_resumed:
                         active.discard(rvid)
                         plan.aborted_vids.add(rvid)
@@ -3896,11 +4030,13 @@ class _Analyzer:
             # Map op -> set of args stripped by an active `strip_release` FoldOp
             stripped_rel_args: dict[Op, set[Value]] = {}
             folded_active_ops: set[Op] = set()
+
             for b in self._order:
                 for fo in self._block_folds.get(b, ()):
                     if fo.kind == 'strip_release':
                         kept_s = {
-                            a for a in fo.strip_args
+                            a
+                            for a in fo.strip_args
                             if a not in fo.strip_arg_vids or fo.strip_arg_vids[a] in active
                         }
                         if kept_s:
@@ -3908,6 +4044,7 @@ class _Analyzer:
                             if fo.op.args and fo.op.args[0] in kept_s:
                                 # Entire Release will be deleted!
                                 folded_active_ops.add(fo.op)
+
                     elif fo.vid is None or fo.vid in active:
                         folded_active_ops.add(fo.op)
 
@@ -3929,27 +4066,34 @@ class _Analyzer:
                 desc_ns = self._descs[vid_ns]
                 if not (isinstance(desc_ns, AllocDesc) and desc_ns.cls.__dictoffset__ != 0):
                     continue
+
                 needs_non_slot_vr = False
                 for b_sn in self._order:
                     if b_sn in active_cut_preds:
                         continue
+
                     for sn_chk in self._block_snaps.get(b_sn, ()):
                         if sn_chk.rewind_state is not None:
                             continue
-                        if sn_chk.op is not None and (
-                                sn_chk.op in folded_active_ops or sn_chk.op in active_alloc_set
+
+                        if (
+                            sn_chk.op is not None and
+                            (sn_chk.op in folded_active_ops or sn_chk.op in active_alloc_set)
                         ):
                             continue
+
                         if (
-                                any(v_s == vid_ns for v_s, _ in sn_chk.value_snaps.values()) or
-                                any(v_p == vid_ns for v_p, _, _ in sn_chk.pending_locals.values()) or
-                                any(v_n == vid_ns for v_n, _, _ in sn_chk.nullable_snaps.values()) or
-                                vid_ns in sn_chk.nested_fields
+                            any(v_s == vid_ns for v_s, _ in sn_chk.value_snaps.values()) or
+                            any(v_p == vid_ns for v_p, _, _ in sn_chk.pending_locals.values()) or
+                            any(v_n == vid_ns for v_n, _, _ in sn_chk.nullable_snaps.values()) or
+                            vid_ns in sn_chk.nested_fields
                         ):
                             needs_non_slot_vr = True
                             break
+
                     if needs_non_slot_vr:
                         break
+
                 if needs_non_slot_vr:
                     active.discard(vid_ns)
                     plan.aborted_vids.add(vid_ns)
@@ -3961,30 +4105,36 @@ class _Analyzer:
                     # so verify none of those kept ops reference a deleted value!
                     cut = self._resumed_cuts[b]
                     kept_cut_ops = b.ops[:cut.cut_idx] if cut.mode == 'cut' else b.ops
+
                     for op in kept_cut_ops:
                         if op in active_alloc_set or op in folded_active_ops:
                             continue
+
                         s_rel = stripped_rel_args.get(op)
                         for ai, a in enumerate(op.args):
                             if s_rel is not None and a in s_rel:
                                 continue
+
                             if a in del_val_owner and (op, ai) not in rewritten_arg_pairs:
                                 bad_vid = del_val_owner[a]
                                 if bad_vid in active:
                                     active.discard(bad_vid)
                                     plan.aborted_vids.add(bad_vid)
                                     changed = True
+
                         if op.state is not None:
                             sn_op = snap_by_op.get(op)
                             eff_op_st = (
                                 sn_op.rewind_state
                                 if (sn_op is not None and sn_op.rewind_state is not None) else op.state
                             )
+
                             for sv in eff_op_st.values():
                                 if sv in del_val_owner:
                                     bad_vid = del_val_owner[sv]
                                     if bad_vid not in active:
                                         continue
+
                                     covered = (
                                         sn_op is not None and (
                                             sv in sn_op.value_snaps or
@@ -3993,13 +4143,16 @@ class _Analyzer:
                                             sv in sn_op.strip_drops
                                         )
                                     )
+
                                     if not covered:
                                         active.discard(bad_vid)
                                         plan.aborted_vids.add(bad_vid)
                                         changed = True
+
                     if cut.prefix_ops and b in cut.b_join.preds:
                         c_idx_p = cut.b_join.preds.index(b)
                         c_repl_p: dict[Value, Value] = {q: q.incoming[c_idx_p] for q in cut.b_join.phis}
+
                         for pop in cut.prefix_ops:
                             for a in pop.args:
                                 ra = c_repl_p.get(a, a)
@@ -4009,6 +4162,7 @@ class _Analyzer:
                                         active.discard(bad_vid)
                                         plan.aborted_vids.add(bad_vid)
                                         changed = True
+
                             if pop.state is not None:
                                 for sv in pop.state.values():
                                     rsv = c_repl_p.get(sv, sv)
@@ -4019,13 +4173,16 @@ class _Analyzer:
                                             plan.aborted_vids.add(bad_vid)
                                             changed = True
                     continue
+
                 # Check kept IR Phis on `b`
                 for phi in b.phis:
                     if phi in active_dead_phis:
                         continue
+
                     for pi, p_in in enumerate(b.preds):
                         if p_in in active_cut_preds or (phi, p_in) in active_phi_rewrites:
                             continue
+
                         inc_v = phi.incoming[pi]
                         if inc_v in del_val_owner:
                             bad_vid = del_val_owner[inc_v]
@@ -4037,16 +4194,19 @@ class _Analyzer:
                 for op in b.ops:
                     if op in active_alloc_set or op in folded_active_ops:
                         continue
+
                     s_rel = stripped_rel_args.get(op)
                     for ai, a in enumerate(op.args):
                         if s_rel is not None and a in s_rel:
                             continue
+
                         if a in del_val_owner and (op, ai) not in rewritten_arg_pairs:
                             bad_vid = del_val_owner[a]
                             if bad_vid in active:
                                 active.discard(bad_vid)
                                 plan.aborted_vids.add(bad_vid)
                                 changed = True
+
                     # Check effective `op.state` (using `rewind_state` if rewound!) for uncovered references!
                     if op.state is not None:
                         sn_op = snap_by_op.get(op)
@@ -4054,11 +4214,13 @@ class _Analyzer:
                             sn_op.rewind_state
                             if (sn_op is not None and sn_op.rewind_state is not None) else op.state
                         )
+
                         for sv in eff_op_st.values():
                             if sv in del_val_owner:
                                 bad_vid = del_val_owner[sv]
                                 if bad_vid not in active:
                                     continue
+
                                 covered = (
                                     sn_op is not None and (
                                         sv in sn_op.value_snaps or
@@ -4067,6 +4229,7 @@ class _Analyzer:
                                         sv in sn_op.strip_drops
                                     )
                                 )
+
                                 if not covered:
                                     active.discard(bad_vid)
                                     plan.aborted_vids.add(bad_vid)
@@ -4082,6 +4245,7 @@ class _Analyzer:
                             term_val_ops = (term.cond,)
                         else:
                             term_val_ops = ()
+
                         for tv in term_val_ops:
                             if tv in del_val_owner:
                                 bad_vid = del_val_owner[tv]
@@ -4089,17 +4253,21 @@ class _Analyzer:
                                     active.discard(bad_vid)
                                     plan.aborted_vids.add(bad_vid)
                                     changed = True
+
                     tstate = term_state_of(term)
                     if tstate is not None:
                         sn_t = snap_by_term.get(b)
                         eff_t_st = sn_t.rewind_state if (sn_t is not None and sn_t.rewind_state is not None) else tstate
+
                         for sv in eff_t_st.values():
                             if sv in del_val_owner:
                                 bad_vid = del_val_owner[sv]
                                 if bad_vid not in active:
                                     continue
+
                                 covered_t = (
-                                    sn_t is not None and (
+                                    sn_t is not None and
+                                    (
                                         sv in sn_t.value_snaps or
                                         sv in sn_t.nullable_snaps or
                                         sv in sn_t.escaped_val_repl or
@@ -4120,6 +4288,7 @@ class _Analyzer:
                                     active.discard(vid)
                                     plan.aborted_vids.add(vid)
                                     changed = True
+
                     for vid, fields, _ in snap.pending_locals.values():
                         if vid in active:
                             for sl in fields.values():
@@ -4127,6 +4296,7 @@ class _Analyzer:
                                     active.discard(vid)
                                     plan.aborted_vids.add(vid)
                                     changed = True
+
                     for vid, _, fields in snap.nullable_snaps.values():
                         if vid in active:
                             for sl in fields.values():
@@ -4150,14 +4320,16 @@ class _Analyzer:
             }
             erepl = {
                 k: v for k, v in sn.escaped_val_repl.items()
-                if (k not in sn.escaped_val_vids or sn.escaped_val_vids[k] in active) and (
-                    (v not in self._placeholders) or (
-                        isinstance(ph_o := self._placeholders[v], MatRequest) and ph_o.vid in active
-                    ) or (
-                        isinstance(ph_o, SyntheticPhi) and (ph_o.vid is None or ph_o.vid in active)
+                if (
+                    (k not in sn.escaped_val_vids or sn.escaped_val_vids[k] in active) and
+                    (
+                        (v not in self._placeholders) or
+                        (isinstance(ph_o := self._placeholders[v], MatRequest) and ph_o.vid in active) or
+                        (isinstance(ph_o, SyntheticPhi) and (ph_o.vid is None or ph_o.vid in active))
                     )
                 )
             }
+
             if vsnaps or plocs or nsnaps or erepl or sdrops or sn.rewind_state is not None:
                 return SnapshotReq(
                     block=sn.block,
@@ -4171,6 +4343,7 @@ class _Analyzer:
                     extra_drops=sn.extra_drops,
                     strip_drops=sdrops,
                 )
+
             return None
 
         # Assemble effects in RPO order, filtering to active vids only
@@ -4178,17 +4351,20 @@ class _Analyzer:
             for sp in self._block_phis.get(b, ()):
                 if sp.vid is None or sp.vid in active:
                     plan.synth_phis.append(sp)
+
             for mr in self._block_mats.get(b, ()):
                 if mr.vid in active:
                     if mr.mat_snap is not None:
                         mr.mat_snap = _filter_snap(mr.mat_snap)
                     plan.mat_requests.append(mr)
+
             for fo in self._block_folds.get(b, ()):
                 if fo.kind == 'strip_release':
                     kept_strip = {
                         a for a in fo.strip_args
                         if a not in fo.strip_arg_vids or fo.strip_arg_vids[a] in active
                     }
+
                     if kept_strip:
                         plan.folds.append(FoldOp(
                             block=fo.block,
@@ -4197,27 +4373,35 @@ class _Analyzer:
                             vid=fo.vid,
                             strip_args=kept_strip,
                         ))
+
                 elif fo.vid is None or fo.vid in active:
                     plan.folds.append(fo)
+
             for sn in self._block_snaps.get(b, ()):
                 fsn = _filter_snap(sn)
                 if fsn is not None:
                     plan.snapshots.append(fsn)
+
             for cap in self._block_captures.get(b, ()):
                 if cap[0] in active:
                     plan.field_captures.append(cap)
+
             for rel in self._block_releases.get(b, ()):
                 if rel[0] in active:
                     plan.field_releases.append(rel)
+
             for ar in self._block_arg_rewrites.get(b, ()):
                 if ar[0] is None or ar[0] in active:
                     plan.op_arg_rewrites.append(ar)
+
             for tr in self._block_term_rewrites.get(b, ()):
                 if tr[0] is None or tr[0] in active:
                     plan.term_val_rewrites.append(tr)
+
             for pr in self._block_phi_rewrites.get(b, ()):
                 if pr[0] in active:
                     plan.phi_inc_rewrites.append(pr)
+
             for dp in self._block_dead_phis.get(b, ()):
                 if dp[0] in active:
                     plan.dead_ir_phis.append(dp)
