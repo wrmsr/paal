@@ -56,6 +56,7 @@ from ...sites.handlers import handler_unseen_info
 from ...utils import check
 from ...utils import dataclasses as dc
 from ...utils.arena import Arena
+from ..ir import ops as _ops
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
@@ -78,6 +79,7 @@ from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildList
 from ..ir.ops import BuildTuple
@@ -158,6 +160,7 @@ from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -450,6 +453,18 @@ _MAX_NUMBER_LOCALS = 16
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
+
+def _build_dict_has_unique_str_keys(bd: BuildDict) -> bool:
+    n = len(bd.args) // 2
+    seen: set[str] = set()
+    for i in range(n):
+        ka = bd.args[2 * i]
+        if not (isinstance(ka, Const) and type(ka.obj) is str) or ka.obj in seen:
+            return False
+        seen.add(ka.obj)
+    return True
+
+
 # Profitability limits for splicing bodies that still contain frame-pushing un-inlined call-outs (tunable for hirvary):
 # - MAX_UNCONDITIONAL_CALLOUTS: max call-outs allowed when EVERY returning path executes at least one call-out.
 # - MAX_MONO_CALLOUTS: max call-outs allowed when caller type/const info monomorphized a polymorphic site in the body.
@@ -575,6 +590,9 @@ class Lifter(Lifting):
         # instructions lifted already, with the one before them (by offset): the lifter passes them over
         # instructions lifted with the one before them (`take`): by the code they are of, and their offset
         self._taken: set[tuple[types.CodeType, int]] = set()
+        # Unmutated spliced-callee `**kwargs` `BuildDict`s with unique constant `str` keys (invalidated on any
+        # call/clobber/mutation/join so `BUILD_MAP 0; LOAD_FAST kw; DICT_MERGE 1; CALL_FUNCTION_EX` can forward them).
+        self.fresh_varkw_dicts: set[Value] = set()
 
         # locals are read again after Python ran, where they can be, in place of the guard (`_forget_locals`); the
         # observed form reads everything again as it is
@@ -1238,6 +1256,7 @@ class Lifter(Lifting):
         return self._runs_no_python(instr)
 
     def ran_python(self, then: DecodedInstr, *, defer_frame_guard: bool = False) -> None:
+        self.fresh_varkw_dicts.clear()
         self._state.clear_types()
         if self._inline is not None:
             self._inline.done = True
@@ -1859,6 +1878,12 @@ class Lifter(Lifting):
     # emitting
 
     def _emit(self, op: Op, *, block: Block | None = None) -> Op:
+        if self.fresh_varkw_dicts and isinstance(op, (
+            _ops.StoreDictItem, _ops.DictPop, Generic, _ops.Leaf,
+            Call, CallC, CallBuiltin, CallKnown, _ops.CallBound, _ops.CallEx,
+            _ops.CallGetter, _ops.CallMapCtor, _ops.CallLruCache,
+        )):
+            self.fresh_varkw_dicts.clear()
         self._graph.add(op)
         (block if block is not None else self._cur).ops.append(op)
         return op
@@ -1978,6 +2003,20 @@ class Lifter(Lifting):
             return Entry(self._materialize_local(entry.local, block=block, state=st), owned=False)
         if isinstance(v, VirtualEmptyDict):
             return Entry(self._emit(self._arena.alloc(BuildEmptyDict), block=block), owned=True)
+
+        if isinstance(v, VirtualDict):
+            if not v.args:
+                return Entry(self._emit(self._arena.alloc(BuildEmptyDict), block=block), owned=True)
+            elems_d = [self._boxed(Entry(a, owned=False), block=block, state=st) for a in v.args]
+            made_d = self._emit(
+                self._arena.alloc(
+                    BuildDict,
+                    args=[e.value for e in elems_d],
+                    owned=tuple(e.owned for e in elems_d),
+                ),
+                block=block,
+            )
+            return Entry(made_d, owned=True)
 
         if isinstance(v, VirtualTuple):
             if not v.args:
@@ -3828,7 +3867,7 @@ class Lifter(Lifting):
 
         lv = self._state.locals[load.oparg]
         if self._inline is not None:
-            return isinstance(lv, VirtualEmptyDict)
+            return isinstance(lv, VirtualEmptyDict) or (isinstance(lv, BuildDict) and lv in self.fresh_varkw_dicts)
         if not (self._code.co_flags & _CO_VARKEYWORDS):
             return False
         varkw_idx = self._code.co_argcount + self._code.co_kwonlyargcount + bool(self._code.co_flags & _CO_VARARGS)
@@ -3870,6 +3909,14 @@ class Lifter(Lifting):
         state = self._frame_state(instr)  # (the interpreter's, should it take over: about to make the dict)
         if self._inline is not None:
             cur = st.locals[load.oparg]
+            if isinstance(cur, BuildDict) and cur in self.fresh_varkw_dicts:
+                # Unmutated spliced `**kwargs` `BuildDict` forwarded directly into `CALL_FUNCTION_EX`:
+                # push a `VirtualDict` snapshot of its `(k, v)` pairs so `call_ex` can splice directly (or
+                # materialize an exact fresh copy if the callee is not spliced).
+                st.stack.append(Entry(self._emit(self._arena.alloc(VirtualDict, args=list(cur.args)))))
+                self.take(load)
+                self.take(merge)
+                return True
             if not isinstance(cur, VirtualEmptyDict):
                 return False
         else:
@@ -4003,6 +4050,23 @@ class Lifter(Lifting):
                 isinstance(st.stack[-1].value, VirtualEmptyDict)
         ):
             st.stack.pop()
+
+        elif (
+                name == 'DICT_MERGE' and
+                arg == 1 and
+                len(st.stack) >= 2 and
+                st.stack[-2].owned and
+                isinstance(st.stack[-2].value, BuildEmptyDict) and
+                st.stack[-1].owned and
+                isinstance(st.stack[-1].value, BuildDict) and
+                (nxt_dm := self.next_in_block(instr)) is not None and
+                nxt_dm.opinfo.name == 'CALL_FUNCTION_EX' and
+                _build_dict_has_unique_str_keys(st.stack[-1].value)
+        ):
+            src_e = st.stack.pop()
+            dst_e = st.stack.pop()
+            self._emit(self._arena.alloc(Close, args=[dst_e.value]))
+            st.stack.append(src_e)
 
         elif name == 'STORE_FAST':
             self._release(instr, [self._store_fast(arg, instr=instr)])
@@ -4487,6 +4551,26 @@ class Lifter(Lifting):
             st.stack.append(Entry(self._emit(self._arena.alloc(BuildEmptyDict)), owned=True))
             return True
 
+        if opname == 'BUILD_MAP' and 1 <= n <= 8 and len(st.stack) >= 2 * n:
+            raw_kv = st.stack[len(st.stack) - 2 * n:]
+            pure_keys = True
+            for ki in range(n):
+                ke = raw_kv[2 * ki]
+                kt = self._type_of(ke)
+                if kt not in (str, int, bytes, bool, type(None)):
+                    pure_keys = False
+                    break
+            if pure_keys:
+                taken_kv = [self._boxed(e) for e in raw_kv]
+                del st.stack[len(st.stack) - 2 * n:]
+                made_bd = self._emit(self._arena.alloc(
+                    BuildDict,
+                    args=[e.value for e in taken_kv],
+                    owned=tuple(e.owned for e in taken_kv),
+                ))
+                st.stack.append(Entry(made_bd, owned=True))
+                return True
+
         if (
                 opname == 'BUILD_TUPLE' and
                 1 <= n <= 8 and
@@ -4637,19 +4721,101 @@ class Lifter(Lifting):
 
         st = self._state
         left, right = st.stack[-2], st.stack[-1]
+
+        # Machine scalars (`Rep.INT` / `Rep.FLOAT` / `Rep.BOOL`) have exact immutable types (`int` / `float` / `bool`):
+        # when the other operand has a provably disjoint type (e.g. a sentinel `Const(object())` or `None` in
+        # `if x is _MISSING:`), fold straight to `ConstBool` without boxing or falling back to `Leaf IS_OP`.
+        def _is_exact_type(entry: Entry) -> type | None:
+            v = entry.value
+            if v.rep is Rep.INT:
+                return int
+
+            if v.rep is Rep.FLOAT:
+                return float
+
+            if v.rep is Rep.BOOL:
+                return bool
+
+            if isinstance(v, VirtualTuple):
+                return tuple
+
+            if isinstance(v, VirtualEmptyDict):
+                return dict
+
+            return self.known_type(v)
+
+        lt_pre = _is_exact_type(left)
+        rt_pre = _is_exact_type(right)
+        pre_disjoint = (
+            (lt_pre is not None and rt_pre is not None and lt_pre is not rt_pre) or
+            (
+                (lt_pre in IMMUTABLE_TYPES or lt_pre is object) and
+                isinstance(right.value, Const) and
+                type(right.value.obj) is not lt_pre
+            ) or
+            (
+                (rt_pre in IMMUTABLE_TYPES or rt_pre is object) and
+                isinstance(left.value, Const) and
+                type(left.value.obj) is not rt_pre
+            )
+        )
+        if pre_disjoint and (
+                left.value.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL) or
+                right.value.rep in (Rep.INT, Rep.FLOAT, Rep.BOOL)
+        ):
+            # Only short-circuit before boxing if neither side is a virtual container holding un-released refs.
+            if (
+                    not isinstance(left.value, (VirtualTuple, VirtualEmptyDict)) and
+                    not isinstance(right.value, (VirtualTuple, VirtualEmptyDict))
+            ):
+                del st.stack[-2:]
+                flag = self._emit(self._arena.alloc(ConstBool, value=bool(instr.oparg & 1)))
+                st.stack.append(Entry(flag))
+                rels = [
+                    entry.value
+                    for entry in (left, right)
+                    if entry.owned and entry.value.rep is Rep.REF
+                ]
+                if rels:
+                    self._release(instr, rels)
+                return True
+
         if left.value.rep is Rep.BOOL or isinstance(left.value, (VirtualTuple, VirtualEmptyDict)):
             left = self._boxed(left)
+
         if right.value.rep is Rep.BOOL or isinstance(right.value, (VirtualTuple, VirtualEmptyDict)):
             right = self._boxed(right)
+
         if left.value.rep is not Rep.REF or right.value.rep is not Rep.REF:
             return False  # (a machine number has no object to be the same as another: the instruction makes one)
+
         del st.stack[-2:]
         lt = self.known_type(left.value)
         rt = self.known_type(right.value)
         disjoint = (
             (lt is not None and rt is not None and lt is not rt) or
-            (lt in IMMUTABLE_TYPES and isinstance(right.value, Const) and type(right.value.obj) is not lt) or
-            (rt in IMMUTABLE_TYPES and isinstance(left.value, Const) and type(left.value.obj) is not rt)
+            (
+                (lt in IMMUTABLE_TYPES or lt is object) and
+                isinstance(right.value, Const) and
+                type(right.value.obj) is not lt
+            ) or
+            (
+                (rt in IMMUTABLE_TYPES or rt is object) and
+                isinstance(left.value, Const) and
+                type(left.value.obj) is not rt
+            ) or
+            (
+                lt is not None and
+                isinstance(right.value, Const) and
+                type(right.value.obj) is object and
+                lt is not object
+            ) or
+            (
+                rt is not None and
+                isinstance(left.value, Const) and
+                type(left.value.obj) is object and
+                rt is not object
+            )
         )
         if isinstance(left.value, Const) and isinstance(right.value, Const):
             flag = self._emit(self._arena.alloc(

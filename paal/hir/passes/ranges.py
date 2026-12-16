@@ -643,7 +643,10 @@ class AnalyzeIntRanges(Pass):
                         if olo >= 0:
                             op.non_neg = True
                             changed = True
-                    fargs = op.args[2:] if isinstance(op, StructPackInto) else op.args
+                    fargs = (
+                        op.args[2:2 + len(op.plan.fields)]
+                        if isinstance(op, StructPackInto) else op.args
+                    )
                     mask = op.checked_mask
                     for fi, (sf, fa) in enumerate(zip(op.plan.fields, fargs)):
                         if not ((mask >> fi) & 1) or fa.rep is not Rep.INT:

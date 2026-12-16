@@ -25,6 +25,7 @@ from ..ir.ops import ArrayPopInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -122,8 +123,10 @@ from ..ir.ops import TypeOf
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnpackItem
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -161,6 +164,7 @@ _FRESH_OWNED_OPS = (
     AllocInstance,
     BoxFloat,
     BoxInt,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     BuildList,
@@ -518,7 +522,7 @@ class ForwardLoads(Pass):
                 elif isinstance(op, (StoreListInt, StoreDictItem)) and op.owned and len(op.args) >= 3:
                     killed_vals.add(op.args[2])
 
-                elif isinstance(op, (BuildTuple, BuildList)):
+                elif isinstance(op, (BuildTuple, BuildList, BuildDict)):
                     for a, is_own in zip(op.args, op.owned):
                         if is_own:
                             killed_vals.add(a)
@@ -659,7 +663,9 @@ class ForwardLoads(Pass):
                     continue
                 wb, wj, sf = wlist[0]
                 iv = _strip_dup(sf.args[1])
-                if isinstance(iv, (Null, VirtualRecord, VirtualTuple)) or iv.rep is not Rep.REF:
+                if isinstance(
+                    iv, (Null, VirtualRecord, VirtualTuple, VirtualList, VirtualDict),
+                ) or iv.rep is not Rep.REF:
                     continue
                 if not _is_always_alive(iv):
                     if iv in killed_vals:
@@ -1279,7 +1285,7 @@ class ForwardLoads(Pass):
                     _kill_local(alive, op.index)
                     alive[op] = op.index
 
-                elif isinstance(op, (BuildTuple, BuildList)):
+                elif isinstance(op, (BuildTuple, BuildList, BuildDict)):
                     for a, is_owned in zip(op.args, op.owned):
                         if is_owned:
                             _kill_val(alive, a)
@@ -1289,7 +1295,7 @@ class ForwardLoads(Pass):
                         for idx, a in enumerate(op.args):
                             if _is_alive(a, alive):
                                 titems[(op, idx)] = a
-                    else:
+                    elif isinstance(op, BuildList):
                         ci = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=len(op.args))))
                         kept.append(ci)
                         mlens[op] = ci

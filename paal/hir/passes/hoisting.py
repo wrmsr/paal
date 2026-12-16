@@ -28,6 +28,7 @@ import types
 import typing as ta
 
 from ...cpy.layout import array_layout
+from ...cpy.layout import bytearray_layout
 from ...cpy.layout import object_layout
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
@@ -56,6 +57,7 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -189,8 +191,10 @@ from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -219,6 +223,7 @@ _NON_NULL_DEFS = (
     BoxBool,
     BoxFloat,
     BoxInt,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     BuildList,
@@ -263,6 +268,8 @@ _NON_NULL_DEFS = (
     VirtualSetIter,
     VirtualEnumIter,
     VirtualRangeIter,
+    VirtualDict,
+    VirtualList,
     VirtualRecord,
     VirtualSeqIter,
     VirtualTupleIter,
@@ -350,6 +357,7 @@ _ARRAY_MUT_OPS = (
 )
 _CELL_REF = object_layout().cell_ref_offset
 _ARR = array_layout()
+_BA = bytearray_layout()
 
 # Ops that only borrow REF operands (never steal, store into heap/locals, or retain beyond the op).
 _BORROW_ONLY_OPS: tuple[type[Op], ...] = (
@@ -2544,6 +2552,384 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
     return changed
 
 
+def _elide_loop_scalar_local_boxes(graph: Graph) -> bool:
+    """
+    For non-clobbering loops where a local `idx` is written once in the loop body via `BoxInt(raw)` or
+    `BoxFloat(raw) -> SwapLocal/StoreLocal` (e.g. `x = rng.random()` or `op_v = ins.op`) and the boxed object is
+    never needed as a heap ref inside the loop (only unboxed or referenced in cold `FrameState`s), eliminate the
+    per-iteration `Box*` + local swap + `Close`, carry `raw` in `FrameState.pending` (`(phi_val, phi_live)` before
+    the store, `raw` after), and emit `MaterializeLocal` once at each loop exit.
+    """
+
+    if graph.observed:
+        return False
+
+    order = graph.reachable()
+    idom = dominators(order)
+    index = {b: i for i, b in enumerate(order)}
+    loops = _natural_loops(order, idom)
+
+    # Innermost-first; return after transforming one local so the caller recomputes fresh `order`/`idom`.
+    for header, body in sorted(loops.items(), key=lambda kv: len(kv[1])):
+        outside = [p for p in header.preds if p in index and p not in body]
+        if len(outside) != 1:
+            continue
+
+        pre = outside[0]
+        if not isinstance(pre.term, Jump) or not all(_dominates(idom, header, b) for b in body):
+            continue
+
+        back_preds = [p for p in header.preds if p in body]
+        if not back_preds:
+            continue
+
+        nc_ok, back_edges = _is_non_clobbering_loop(body)
+        if not nc_ok:
+            continue
+
+        # Respect `_MAX_NUMBER_LOCALS` (16) so huge-local loops stay safely under QBE's parallel-move cap.
+        hdr_entry = _entry_state(graph, header)
+        if (hdr_entry is not None and len(hdr_entry.pending) >= 16) or len(header.phis) >= 24:
+            continue
+
+        for def_blk in sorted(body, key=lambda b: index[b]):
+            if def_blk is header or not all(_dominates(idom, def_blk, bp) for bp in back_preds):
+                continue
+
+            for sw_i, sw in enumerate(def_blk.ops):
+                if not isinstance(sw, (SwapLocal, StoreLocal)):
+                    continue
+
+                box = sw.args[0]
+                if not isinstance(box, (BoxInt, BoxFloat)):
+                    continue
+
+                if box not in def_blk.ops[:sw_i]:
+                    continue
+
+                box_i = def_blk.ops.index(box)
+                raw = box.args[0]
+                is_int = isinstance(box, BoxInt)
+                expected_rep = Rep.INT if is_int else Rep.FLOAT
+                if raw.rep is not expected_rep or isinstance(raw, RangeIdx):
+                    continue
+
+                idx = sw.index
+                sw_kill: Op | None = None
+                if isinstance(sw, SwapLocal):
+                    for op in def_blk.ops[sw_i + 1:]:
+                        if _is_single_kill(op, sw):
+                            sw_kill = op
+                            break
+
+                    if sw_kill is None:
+                        continue
+
+                # Verify `sw` (if SwapLocal) has no uses anywhere except `sw_kill`.
+                bad = False
+                if isinstance(sw, SwapLocal):
+                    for ob in order:
+                        if any(v is sw for phi in ob.phis for v in phi.incoming):
+                            bad = True
+                            break
+
+                        for op in ob.ops:
+                            if op is sw or op is sw_kill:
+                                continue
+                            if any(v is sw for v in op.operands()):
+                                bad = True
+                                break
+
+                        if bad or (ob.term is not None and any(v is sw for v in ob.term.operands())):
+                            bad = True
+                            break
+
+                if bad:
+                    continue
+
+                # Verify `idx` is not otherwise accessed or already pending anywhere in `body`.
+                for b in body:
+                    for op in b.ops:
+                        if op is sw:
+                            continue
+
+                        if isinstance(op, (LoadLocal, StoreLocal, SwapLocal, MaterializeLocal)) and op.index == idx:
+                            bad = True
+                            break
+
+                        if op.state is not None and (
+                                any(pi == idx for pi, _ in op.state.pending) or
+                                any(e.local == idx for e in op.state.stack)
+                        ):
+                            bad = True
+                            break
+
+                    if bad:
+                        break
+
+                    if b.term is not None:
+                        tst = getattr(b.term, 'state', None)
+                        if tst is not None and (
+                                any(pi == idx for pi, _ in tst.pending) or
+                                any(e.local == idx for e in tst.stack)
+                        ):
+                            bad = True
+                            break
+
+                if bad:
+                    continue
+
+                # Inspect every use of `box` across the whole graph.
+                unbox_ops: list[Op] = []
+                box_kills: set[Op] = set()
+                exit_drop_blocks: set[Block] = set()
+                exit_state_ops: list[Op] = []
+                exit_state_terms: list[Block] = []
+                for ob in order:
+                    if any(v is box for phi in ob.phis for v in phi.incoming):
+                        bad = True
+                        break
+
+                    ob_in_body = ob in body
+                    ob_strict_dom = ob is not def_blk and _dominates(idom, def_blk, ob)
+                    for oj, op in enumerate(ob.ops):
+                        if op is box or op is sw:
+                            continue
+
+                        after_box = ob_strict_dom or (ob is def_blk and oj > box_i)
+                        if any(a is box for a in op.args):
+                            if not after_box:
+                                bad = True
+                                break
+
+                            if (
+                                    (is_int and isinstance(op, UnboxInt)) or
+                                    (not is_int and isinstance(op, (UnboxFloat, UnboxNumber)))
+                            ) and not getattr(op, 'maybe_null', False) and op.args[0] is box:
+                                unbox_ops.append(op)
+                                if not ob_in_body:
+                                    exit_drop_blocks.add(ob)
+
+                            elif _is_single_kill(op, box):
+                                box_kills.add(op)
+                                if not ob_in_body:
+                                    exit_drop_blocks.add(ob)
+
+                            else:
+                                bad = True
+                                break
+
+                        if op.state is not None and any(v is box for v in op.state.values()):
+                            if (
+                                    not after_box or
+                                    ob is header or
+                                    isinstance(op, Generic) or
+                                    (isinstance(op, Release) and op.observed) or
+                                    _state_has_ctor_inst(op.state, box) or
+                                    any(pv is box for _, pv in op.state.pending) or
+                                    any(lv is box for _, lv in op.state.live) or
+                                    any(e.value is box and e.local is not None for e in op.state.stack)
+                            ):
+                                bad = True
+                                break
+
+                            if not ob_in_body:
+                                exit_state_ops.append(op)
+
+                    if bad:
+                        break
+
+                    if ob.term is not None and any(v is box for v in ob.term.operands()):
+                        if (
+                                isinstance(ob.term, Leave) and
+                                (ob is def_blk or ob_strict_dom) and
+                                ob is not header and
+                                not _state_has_ctor_inst(ob.term.state, box) and
+                                not any(pv is box for _, pv in ob.term.state.pending) and
+                                not any(lv is box for _, lv in ob.term.state.live) and
+                                not any(e.value is box and e.local is not None for e in ob.term.state.stack)
+                        ):
+                            if not ob_in_body:
+                                exit_state_terms.append(ob)
+                        else:
+                            bad = True
+                            break
+
+                if bad:
+                    continue
+
+                # Verify every loop exit edge can cleanly materialize `idx`.
+                exits: list[tuple[Block, Block, bool]] = []
+                for b in body:
+                    b_after_sw = b is def_blk or _dominates(idom, def_blk, b)
+                    for s in b.successors():
+                        if s not in body:
+                            if b.successors().count(s) != 1:
+                                bad = True
+                                break
+
+                            if not isinstance(b.term, (Jump, Branch, ForIter, Send)):
+                                bad = True
+                                break
+
+                            if s.ops and isinstance(s.ops[0], Resumed):
+                                if not (
+                                        isinstance(s.term, Leave) and
+                                        all(
+                                            p in body and (p is def_blk or _dominates(idom, def_blk, p)) == b_after_sw
+                                            for p in s.preds
+                                        )
+                                ):
+                                    bad = True
+                                    break
+
+                            exits.append((b, s, b_after_sw))
+
+                    if bad:
+                        break
+
+                if bad:
+                    continue
+
+                # Split critical predecessors of `header` before inserting `phi_val` / `phi_live`.
+                for p in list(header.preds):
+                    if len(p.successors()) > 1:
+                        edge = _split_edge(graph, p, header, 'scl_be')
+                        if edge is None:
+                            bad = True
+                            break
+                        body.add(edge)
+                        order.append(edge)
+                        index[edge] = len(order) - 1
+
+                if bad:
+                    continue
+
+                if is_int:
+                    c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstInt, value=0)))
+                else:
+                    zero_f = 0.0
+                    graph.pins.append(zero_f)
+                    c0 = ta.cast(Op, graph.add(graph.arena.alloc(ConstFloat, obj=zero_f)))
+                c_false = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=False)))
+                c_true = ta.cast(Op, graph.add(graph.arena.alloc(ConstBool, value=True)))
+                pre.ops.extend((c0, c_false))
+                def_blk.ops.insert(0, c_true)
+
+                phi_val = ta.cast(Phi, graph.add(graph.arena.alloc(
+                    Phi,
+                    incoming=[c0 if p is pre else raw for p in header.preds],
+                    rep=expected_rep,
+                )))
+                phi_live = ta.cast(Phi, graph.add(graph.arena.alloc(
+                    Phi,
+                    incoming=[c_false if p is pre else c_true for p in header.preds],
+                    rep=Rep.BOOL,
+                )))
+                header.phis.extend((phi_val, phi_live))
+
+                drop_ops: set[Op] = {box, sw, *unbox_ops, *box_kills}
+                if sw_kill is not None:
+                    drop_ops.add(sw_kill)
+
+                for b in body:
+                    b_after_sw = b is not def_blk and _dominates(idom, def_blk, b)
+                    seen_sw = b_after_sw
+                    new_ops: list[Op] = []
+                    for op in b.ops:
+                        if op is sw:
+                            seen_sw = True
+                            continue
+
+                        if op in drop_ops:
+                            continue
+
+                        if op.state is not None:
+                            st = _replace_state_unboxed(op.state, {box: raw})
+                            if seen_sw:
+                                op.state = _with_pending(st, idx, raw)
+                            else:
+                                op.state = _with_pending(st, idx, phi_val, phi_live)
+
+                        new_ops.append(op)
+
+                    b.ops = new_ops
+                    if b.term is not None:
+                        tst = getattr(b.term, 'state', None)
+                        if tst is not None:
+                            tst = _replace_state_unboxed(tst, {box: raw})
+                            if b is def_blk or b_after_sw:
+                                setattr(b.term, 'state', _with_pending(tst, idx, raw))
+                            else:
+                                setattr(b.term, 'state', _with_pending(tst, idx, phi_val, phi_live))
+
+                for eb in exit_drop_blocks:
+                    eb.ops = [op for op in eb.ops if op not in drop_ops]
+
+                for eop in exit_state_ops:
+                    if eop.state is not None:
+                        eop.state = _replace_state_unboxed(eop.state, {box: raw})
+
+                for eb in exit_state_terms:
+                    if isinstance(eb.term, Leave):
+                        eb.term.state = _replace_state_unboxed(eb.term.state, {box: raw})
+
+                if unbox_ops:
+                    graph.replace({u: raw for u in unbox_ops})
+
+                mat_type = int if is_int else float
+                handled_leave_dsts: set[Block] = set()
+                for src_b, dst_b, src_after_sw in exits:
+                    all_agree = all(
+                        p in body and (p is def_blk or _dominates(idom, def_blk, p)) == src_after_sw
+                        for p in dst_b.preds
+                    )
+                    if (
+                            isinstance(dst_b.term, Leave) and
+                            all_agree and
+                            (
+                                (dst_b.ops and isinstance(dst_b.ops[0], Resumed)) or
+                                all(isinstance(o, (Resumed, Release, Close)) for o in dst_b.ops)
+                            )
+                    ):
+                        if dst_b not in handled_leave_dsts:
+                            handled_leave_dsts.add(dst_b)
+                            for rop in dst_b.ops:
+                                if rop.state is not None:
+                                    rst = _replace_state_unboxed(rop.state, {box: raw})
+                                    rop.state = (
+                                        _with_pending(rst, idx, raw) if src_after_sw else
+                                        _with_pending(rst, idx, phi_val, phi_live)
+                                    )
+                            tst = _replace_state_unboxed(dst_b.term.state, {box: raw})
+                            dst_b.term.state = (
+                                _with_pending(tst, idx, raw) if src_after_sw else
+                                _with_pending(tst, idx, phi_val, phi_live)
+                            )
+                        continue
+
+                    mat = ta.cast(Op, graph.add(
+                        graph.arena.alloc(MaterializeLocal, index=idx, args=[raw], type=mat_type)
+                        if src_after_sw else
+                        graph.arena.alloc(MaterializeLocal, index=idx, args=[phi_val, phi_live]),
+                    ))
+                    if len(dst_b.preds) == 1:
+                        dst_b.ops.insert(0, mat)
+                    else:
+                        edge = _split_edge(graph, src_b, dst_b, 'scl_exit')
+                        if edge is not None:
+                            edge.ops.append(mat)
+                            order.append(edge)
+                            index[edge] = len(order) - 1
+
+                for be in back_edges:
+                    be.deopt_on_pending = True
+
+                return True
+
+    return False
+
+
 def _is_loop_leave_exit(dst: Block, body: set[Block]) -> bool:
     """True if `dst` is a cold `Leave` exit block entered exclusively from `body`."""
 
@@ -2564,6 +2950,28 @@ def _state_safe_for_hoisted_ref(state: FrameState, lf: Value) -> bool:
     )
 
 
+def _is_borrow_only_for_hoisted_lf(op: Op, body: set[Block], order: list[Block]) -> bool:
+    if isinstance(op, _BORROW_ONLY_OPS):
+        return True
+
+    if isinstance(op, VirtualRecord) and not op.owned_mask:
+        for ob in order:
+            if ob in body:
+                continue
+            if any(v is op for phi in ob.phis for v in phi.incoming):
+                return False
+            leave_exit = _is_loop_leave_exit(ob, body)
+            for uop in ob.ops:
+                if any(v is op for v in uop.operands()) and not leave_exit:
+                    return False
+            if ob.term is not None and any(v is op for v in ob.term.operands()):
+                if not leave_exit or not isinstance(ob.term, Leave):
+                    return False
+        return True
+
+    return False
+
+
 def _can_hoist_owned_load_field(
         b: Block,
         idx: int,
@@ -2576,8 +2984,8 @@ def _can_hoist_owned_load_field(
     """
     If `lf` (`LoadField` returning an owned `Rep.REF`) is killed by a single dominating `Close`/`Release` in `body`,
     never escapes `body` (except through pure loop-local `Leave` exits), and is only passed to borrowing ops
-    (`_BORROW_ONLY_OPS`) or safe `FrameState`s, return its kill op so `lf` can be hoisted to the loop preheader
-    with `Close(lf)` on normal loop exits and `drops` on `Leave` exits.
+    (`_BORROW_ONLY_OPS` or loop-confined non-owning `VirtualRecord`) or safe `FrameState`s, return its kill op so `lf`
+    can be hoisted to the loop preheader with `Close(lf)` on normal loop exits and `drops` on `Leave` exits.
     """
 
     kill_op: Op | None = None
@@ -2596,7 +3004,7 @@ def _can_hoist_owned_load_field(
                     kb = ob
                     i_kill = j
 
-                elif not isinstance(op, _BORROW_ONLY_OPS):
+                elif not _is_borrow_only_for_hoisted_lf(op, body, order):
                     return None
 
     if kill_op is None or kb is None:
@@ -2623,7 +3031,7 @@ def _can_hoist_owned_load_field(
                 continue
 
             if any(a is lf for a in op.args):
-                if not in_body or not isinstance(op, _BORROW_ONLY_OPS):
+                if not in_body or not _is_borrow_only_for_hoisted_lf(op, body, order):
                     return None
 
             if op.state is not None and any(v is lf for v in op.state.values()):
@@ -2895,8 +3303,9 @@ def _find_cond_array_field_uses(
 
 _ARRAY_LOCK_UNSAFE_OPS: tuple[type[Op], ...] = (
     ByteArrayExtend,
-    StructPackInto,
-    StructUnpackByteArray,
+    ByteArrayItem,
+    ByteArraySlice,
+    StoreByteArrayItem,
     Compare,
     Contains,
     CallC,
@@ -2908,6 +3317,8 @@ _SAFE_LOCKED_ARRAY_USERS: tuple[type[Op], ...] = (
     StoreArrayInt,
     ArrayDoubleItem,
     StoreArrayDouble,
+    StructPackInto,
+    StructUnpackByteArray,
     Length,
     GuardType,
     GuardNonNull,
@@ -2918,16 +3329,26 @@ _SAFE_LOCKED_ARRAY_USERS: tuple[type[Op], ...] = (
 )
 
 
+def _is_array_lock_unsafe_op(op: Op) -> bool:
+    if isinstance(op, StructUnpackByteArray):
+        return len(op.args) != 4
+
+    if isinstance(op, StructPackInto):
+        return len(op.args) != 4 + len(op.plan.fields)
+
+    return isinstance(op, _ARRAY_LOCK_UNSAFE_OPS)
+
+
 def _attach_array_locks(graph: Graph) -> bool:
     """
     Assign loop-scoped inline `ob_mutex` lock slots to hoisted `ArrayBuf` ops in strictly non-clobbering loops
     (and insert paired `ArrayUnlock` ops on every normal loop exit and in-body `Return`). On single-threaded runs
     (`paal_st_head == interp->threads.head`), `ArrayBuf` takes the zero-lock path and leaves `lock_slot == 0`; when
     multi-threaded (or while `paal-jit` workers are active), `ArrayBuf` acquires `arr->ob_mutex` once in the loop
-    preheader via non-blocking `casb` instead of falling back to out-of-line `paal_array_get_int`/`set_int` per item.
+    preheader via non-blocking `casb` instead of falling back to out-of-line helpers per item.
     """
 
-    if graph.observed or not _ARR.valid:
+    if graph.observed or not (_ARR.valid or _BA.valid):
         return False
 
     order = graph.reachable()
@@ -2982,7 +3403,7 @@ def _attach_array_locks(graph: Graph) -> bool:
         nc_ok, back_edges = _is_non_clobbering_loop(body)
         if not nc_ok:
             continue
-        if any(isinstance(op, _ARRAY_LOCK_UNSAFE_OPS) for b in body for op in b.ops):
+        if any(_is_array_lock_unsafe_op(op) for b in body for op in b.ops):
             continue
         # Only lock an outer loop if every inner `ArrayBuf` inside `body` also obtained a `lock_slot` (otherwise an
         # unlocked inner `ArrayBuf` would return 0 when `st_head == 0` and deopt via `_emit_array_slow_guard`).
@@ -3042,7 +3463,10 @@ def _attach_array_locks(graph: Graph) -> bool:
 
             # Every use of `arr` inside `body` must be a safe non-locking array op (never escaping or calling C).
             for ub, uop in uses_by_val.get(arr, ()):
-                if ub in body and not isinstance(uop, _SAFE_LOCKED_ARRAY_USERS):
+                if ub in body and not (
+                    isinstance(uop, _SAFE_LOCKED_ARRAY_USERS) or
+                    (isinstance(uop, VirtualRecord) and not uop.owned_mask)
+                ):
                     all_ok = False
                     break
             if not all_ok:
@@ -4090,7 +4514,9 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                 continue
 
             raw = m.args[0]
-            if raw.rep not in (Rep.INT, Rep.FLOAT) and not isinstance(raw, (VirtualRecord, VirtualTuple)):
+            if raw.rep not in (Rep.INT, Rep.FLOAT) and not isinstance(
+                raw, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict),
+            ):
                 i_m -= 1
                 continue
             live = m.args[1] if len(m.args) == 2 else None
@@ -4100,7 +4526,7 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
             idx = m.index
             vr_refs: set[Value] = (
                 {a for a in raw.args if a.rep is Rep.REF}
-                if isinstance(raw, (VirtualRecord, VirtualTuple)) else
+                if isinstance(raw, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)) else
                 set()
             )
             vr_ref_locals: set[int] = {a.index for a in vr_refs if isinstance(a, LoadLocal)}
@@ -4319,6 +4745,12 @@ class HoistInvariants(Pass):
             changed = True
         if _elide_range_idx_boxes(graph):
             changed = True
+
+        for _scl_pass in range(16):
+            if _elide_loop_scalar_local_boxes(graph):
+                changed = True
+            else:
+                break
 
         # Run up to 2 passes so invariants hoisted from an inner loop (e.g. `self.data`, `GuardType`, `ArrayBuf`)
         # can lift cleanly out of enclosing outer loops too.
@@ -5252,39 +5684,47 @@ class HoistInvariants(Pass):
                         else:
                             skipped_guard_types.add(arg)
 
-                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayBuf) and not has_array_mut:
+                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayBuf):
+                        is_ba_buf = op.typecode == 'ba'
+                        mut_ok_b = (nc_ok and not has_call_c) if is_ba_buf else (not has_array_mut)
+                        want_cls: type = bytearray if is_ba_buf else array.array
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
                         is_arr = (
                             op.check_type or
-                            (gt_info is not None and gt_info[0] is array.array) or
-                            arg.type is array.array
+                            (gt_info is not None and gt_info[0] is want_cls) or
+                            arg.type is want_cls
                         )
                         if (
+                            mut_ok_b and
                             arg in where and
                             where[arg] not in body and
                             is_arr and
-                            (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
+                            (nc_ok or (not is_ba_buf and _is_local_nonescaping_array(arg, order, body, graph.argcount)))
                         ):
                             key = (ArrayBuf, arg, op.typecode, op.fmt)
                             needs_state = False
                             nc_needed = True
 
-                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayLen) and not has_array_mut:
+                    elif frame_safe_ok and doms_all_be and isinstance(op, ArrayLen):
+                        is_ba_len = isinstance(op.args[1], ArrayBuf) and op.args[1].typecode == 'ba'
+                        mut_ok_l = (nc_ok and not has_call_c) if is_ba_len else (not has_array_mut)
+                        want_cls_l: type = bytearray if is_ba_len else array.array
                         arg = op.args[0]
                         gt_info = guarded_types.get(arg)
                         is_arr = (
                             (isinstance(op.args[1], ArrayBuf) and op.args[1].check_type) or
-                            (gt_info is not None and gt_info[0] is array.array) or
-                            arg.type is array.array
+                            (gt_info is not None and gt_info[0] is want_cls_l) or
+                            arg.type is want_cls_l
                         )
                         if (
+                            mut_ok_l and
                             arg in where and
                             where[arg] not in body and
                             op.args[1] in where and
                             where[op.args[1]] not in body and
                             is_arr and
-                            (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
+                            (nc_ok or (not is_ba_len and _is_local_nonescaping_array(arg, order, body, graph.argcount)))
                         ):
                             key = (ArrayLen, arg, op.args[1])
                             needs_state = False
@@ -5602,6 +6042,59 @@ class HoistInvariants(Pass):
                             arr_views[vkey] = pair
 
                         op.args.extend(pair)
+                        used_nc_hoist = True
+                        changed = True
+
+            # Post-pass: hoist `ArrayBuf(typecode='ba')` + `ArrayLen` for loop-invariant guarded `bytearray`
+            # `StructUnpackByteArray` / `StructPackInto` ops in strictly non-clobbering, non-resizing loops.
+            if nc_ok and _BA.valid and not has_call_c:
+                ba_views: dict[Value, tuple[Op, Op]] = {}
+                pre_ba_bufs: dict[Op, Value] = {}
+                for pop in pre.ops:
+                    if isinstance(pop, ArrayBuf) and pop.typecode == 'ba':
+                        pre_ba_bufs[pop] = pop.args[0]
+                    elif isinstance(pop, ArrayLen) and isinstance(pop.args[1], ArrayBuf) and pop.args[1] in pre_ba_bufs:
+                        ba_views.setdefault(pre_ba_bufs[pop.args[1]], (pop.args[1], pop))
+
+                for b in sorted(body, key=lambda b: index[b]):
+                    for op in b.ops:
+                        if not (
+                                (isinstance(op, StructUnpackByteArray) and len(op.args) == 2) or
+                                (isinstance(op, StructPackInto) and len(op.args) == 2 + len(op.plan.fields))
+                        ):
+                            continue
+
+                        ba = op.args[0]
+                        gt_ba = guarded_types.get(ba)
+                        exact_ba = (gt_ba is not None and gt_ba[0] is bytearray) or ba.type is bytearray
+                        if (
+                                ba not in where or
+                                where[ba] in body or
+                                not exact_ba or
+                                ba in skipped_guard_types
+                        ):
+                            continue
+
+                        ba_pair = ba_views.get(ba)
+                        if ba_pair is None:
+                            bbuf = ta.cast(
+                                Op,
+                                graph.add(graph.arena.alloc(
+                                    ArrayBuf,
+                                    typecode='ba',
+                                    fmt='',
+                                    check_type=False,
+                                    args=[ba],
+                                )),
+                            )
+                            blen = ta.cast(Op, graph.add(graph.arena.alloc(ArrayLen, args=[ba, bbuf])))
+                            pre.ops.extend((bbuf, blen))
+                            where[bbuf] = pre
+                            where[blen] = pre
+                            ba_pair = (bbuf, blen)
+                            ba_views[ba] = ba_pair
+
+                        op.args.extend(ba_pair)
                         used_nc_hoist = True
                         changed = True
 

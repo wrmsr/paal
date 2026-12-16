@@ -17,6 +17,7 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import object_layout
+from ...utils import check
 from ..ir.graphs import Block
 from ..ir.graphs import Branch
 from ..ir.graphs import Dispatch
@@ -42,6 +43,7 @@ from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -180,6 +182,7 @@ from ..ir.ops import UnpackList
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEnumIter
 from ..ir.ops import VirtualRangeIter
+from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
 from ..ir.ops import VirtualSetIter
 from ..ir.ops import VirtualTupleIter
@@ -187,6 +190,7 @@ from ..ir.ops import WeakrefGet
 from ..ir.ops import WeakrefNew
 from ..ir.reps import Rep
 from ..ir.states import CalleeFrame
+from ..ir.states import FrameState
 from ..ir.values import Phi
 from ..ir.values import Value
 from ..lifting.tracking import NO_FINALIZER
@@ -342,6 +346,7 @@ _FRESH_OWNED_OPS = (
     AllocInstance,
     BoxFloat,
     BoxInt,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     BuildList,
@@ -431,7 +436,7 @@ def _op_borrows_arg(op: Op, v: Value) -> bool:
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return not (op.owned and op.args[2] is v)
 
-    if isinstance(op, (BuildTuple, BuildList)):
+    if isinstance(op, (BuildTuple, BuildList, BuildDict)):
         return all(not (owned and a is v) for a, owned in zip(op.args, op.owned))
 
     return False
@@ -499,7 +504,7 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
 
         return False
 
-    if isinstance(op, (BuildTuple, BuildList)):
+    if isinstance(op, (BuildTuple, BuildList, BuildDict)):
         return any(owned and a is src for a, owned in zip(op.args, op.owned))
 
     if isinstance(op, (ListAppend, SetFuncAttr, StoreField)):
@@ -1898,6 +1903,7 @@ class OptimizeRefcounts(Pass):
                             CallRecord,
                             BuildTuple,
                             BuildList,
+                            BuildDict,
                             BuildEmptyDict,
                             BuildEmptySet,
                     )):
@@ -1989,7 +1995,7 @@ class OptimizeRefcounts(Pass):
                     for k in stale:
                         del backed[k]
 
-                elif isinstance(op, (BuildTuple, BuildList)):
+                elif isinstance(op, (BuildTuple, BuildList, BuildDict)):
                     for a, own in zip(op.args, op.owned):
                         if own:
                             kill_owner(backed, a)
@@ -2055,6 +2061,10 @@ class OptimizeRefcounts(Pass):
                     i += 1
                     continue
 
+                if OptimizeRefcounts._try_elim_transfer_dup(b, i, d, src, use_blocks):
+                    changed = True
+                    continue
+
                 if ub == {b}:
                     if OptimizeRefcounts._try_elim_intra_block(b, i, d, src, use_blocks):
                         changed = True
@@ -2069,6 +2079,121 @@ class OptimizeRefcounts(Pass):
                 i += 1
 
         return changed
+
+    @staticmethod
+    def _try_elim_transfer_dup(
+            b: Block,
+            i_def: int,
+            d: Dup,
+            src: Value,
+            use_blocks: dict[Value, set[Block]],
+    ) -> bool:
+        """
+        Eliminate a trivial SSA ownership transfer `d = Dup(src); ...non-leaving...; Close(src)/Release(quiet, src)`
+        where `src` is a fresh SSA-owned value in `b` with no remaining uses after the kill: deleting both `Dup` and
+        the kill of `src` and replacing `d -> src` transfers `src`'s single owned reference directly to `d`'s uses.
+        """
+
+        if d.type is not None and d.type is not src.type:
+            return False
+
+        if use_blocks.get(src) != {b}:
+            return False
+
+        if any(v is src for phi in b.phis for v in phi.incoming):
+            return False
+
+        if b.term is not None and any(v is src for v in b.term.operands()):
+            return False
+
+        if _classify_src(b, i_def, src) != 'ssa':
+            return False
+
+        i_src_kill = -1
+        mid_drop_ops: list[Op] = []
+        for k in range(i_def + 1, len(b.ops)):
+            mid = b.ops[k]
+            if (
+                (isinstance(mid, Close) and len(mid.args) == 1 and mid.args[0] is src) or
+                (
+                    isinstance(mid, Release) and
+                    mid.quiet and
+                    not mid.observed and
+                    len(mid.args) == 1 and
+                    _is_kill_op(mid, src)
+                )
+            ):
+                i_src_kill = k
+                break
+
+            if _is_kill_op(mid, d):
+                return False
+
+            if not mid.LEAVES and mid.state is None:
+                if any(v is src for v in mid.operands()):
+                    return False
+                continue
+
+            if not is_non_clobbering(mid) or mid.state is None:
+                return False
+
+            if any(a is src or a is d for a in mid.args):
+                return False
+
+            st = mid.state
+            if sum(1 for v in st.drops if v is d) != 1:
+                return False
+
+            if (
+                any(e.value is d for e in st.stack) or
+                any(pv is d for _, pv in st.pending) or
+                any(lv is d for _, lv in st.live) or
+                (st.callee is not None and any(cv is d for cv in st.callee.values()))
+            ):
+                return False
+
+            # Ensure `mid` does not leave with an already-constructed virtual wrapper holding `d` while `src` is live.
+            if any(
+                isinstance(e.value, VirtualRecord) and any(a is d for a in e.value.args)
+                for e in st.stack
+            ):
+                return False
+
+            mid_drop_ops.append(mid)
+
+        if i_src_kill < 0:
+            return False
+
+        for k in range(i_src_kill + 1, len(b.ops)):
+            if any(v is src for v in b.ops[k].operands()):
+                return False
+
+        for mid in mid_drop_ops:
+            st = check.not_none(mid.state)
+            mid.state = FrameState(
+                st.instr,
+                st.stack,
+                st.pending,
+                st.live,
+                tuple(v for v in st.drops if v is not d),
+                st.callee,
+            )
+
+        del b.ops[i_src_kill]
+        del b.ops[i_def]
+
+        repl: dict[Value, Value] = {d: src}
+        d_blocks = use_blocks.pop(d, set())
+        for ub_blk in d_blocks:
+            for phi in ub_blk.phis:
+                phi.replace_operands(repl)
+            for uop in ub_blk.ops:
+                uop.replace_operands(repl)
+            if ub_blk.term is not None:
+                ub_blk.term.replace_operands(repl)
+
+        use_blocks.setdefault(src, set()).update(d_blocks)
+        return True
 
     @staticmethod
     def _try_elim_intra_block(
@@ -2096,6 +2221,18 @@ class OptimizeRefcounts(Pass):
         for j in range(i_def + 1, i_kill):
             mid = b.ops[j]
             if _op_kills_src(mid, src, src_kind):
+                # Allow `Close(src)` after the last non-kill use of `d` when only pure `Close` ops precede `Close(d)`.
+                if (
+                    isinstance(mid, Close) and
+                    len(mid.args) == 1 and
+                    mid.args[0] is src and
+                    isinstance(b.ops[i_kill], Close) and
+                    all(
+                        isinstance(b.ops[k], Close) and not any(a is d for a in b.ops[k].args)
+                        for k in range(j + 1, i_kill)
+                    )
+                ):
+                    break
                 return False
 
             if not is_non_clobbering(mid):

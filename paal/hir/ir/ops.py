@@ -1434,8 +1434,9 @@ class StructUnpackBytes(Op):
 class StructUnpackByteArray(Op):
     """
     Free-threaded single-field scalar unpack from exact `bytearray` `args[0]` at `Rep.INT` offset `args[1]`
-    (`total_size` bounds-checked atomically under the `bytearray` lock, reading `kind` at `+offset`). Leaves
-    through `state` on out-of-bounds or >59-bit `i64`/`u64`. Runs no Python.
+    (`total_size` bounds-checked atomically under the `bytearray` lock, reading `kind` at `+offset`). Optional
+    hoisted `args[2]` (`ArrayBuf(typecode='ba')`) and `args[3]` (`ArrayLen`) provide a loop-hoisted direct buffer
+    fast path. Leaves through `state` on out-of-bounds or >59-bit `i64`/`u64`. Runs no Python.
     """
 
     total_size: int
@@ -1446,7 +1447,6 @@ class StructUnpackByteArray(Op):
     non_neg: bool = False
     rep: Rep | None = Rep.INT
 
-    ARG_REPS = (Rep.REF, Rep.INT)
     LEAVES = True
     SCRATCH = 1  # 8B scalar output slot
 
@@ -1814,10 +1814,10 @@ class TupleSplice(Op):
 @dc.class_struct_options(no_gc=True, arena=True)
 class ArrayBuf(Op):
     """
-    Raw C buffer pointer (`ob_item`) of a guarded `array.array` `args[0]` when single-threaded (or locked via
-    `lock_slot >= 0`) and matching `typecode` (`'d'` or `'i'`), else `0`. Pure within a non-clobbering loop that
-    cannot resize the array. When `check_type` is True, also verifies `ob_type == array.array` (returning `0` on
-    mismatch with zero deopt).
+    Raw C buffer pointer (`ob_item` / `ob_start`) of a guarded `array.array` or `bytearray` `args[0]` when
+    single-threaded (or locked via `lock_slot >= 0`) and matching `typecode` (`'d'`, `'i'`, or `'ba'`), else `0`.
+    Pure within a non-clobbering loop that cannot resize the container. When `check_type` is True, also verifies
+    exact type (returning `0` on mismatch with zero deopt).
     """
 
     typecode: str
@@ -3096,6 +3096,24 @@ class BuildEmptyDict(Op):
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
 @dc.class_struct_options(no_gc=True, arena=True)
+class BuildDict(Op):
+    """
+    Pure BUILD_MAP of 1..8 pure-key `(k, v)` pairs (`args = [k0, v0, ..., k_{n-1}, v_{n-1}]`): allocates a fresh
+    `dict` via `paal_build_map` and closes any `owned[i]` inputs without running Python.
+    """
+
+    owned: tuple[bool, ...] = ()
+    rep: Rep | None = Rep.REF
+    type: type | None = dict
+
+    SCRATCH = 16
+
+    def attrs(self) -> str:
+        return str(len(self.args) // 2)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
 class BuildEmptySet(Op):
     """Allocate a fresh empty `set` via `paal_build_set(NULL, 0)` (`PySet_New(NULL)`). Runs no Python."""
 
@@ -3196,6 +3214,46 @@ class VirtualRecord(Op):
     def attrs(self) -> str:
         nm = class_name(self.type) if self.type is not None else 'record'
         return f'{nm}?' if self.nullable else nm
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class VirtualList(Op):
+    """
+    Escape-analyzed non-escaping mutable `list` (`args = [e0, ..., e_{n-1}]`, or `[is_none_bool, e0, ...]` when
+    `nullable=True`): emits zero hot-path instructions and materializes via `PyList_New(0)` / `ll_make_list_steal`
+    only on cold leave/push paths.
+    """
+
+    nullable: bool = False
+    rep: Rep | None = Rep.REF
+    type: type | None = list
+
+    SCRATCH = 16
+
+    def attrs(self) -> str:
+        n = len(self.args) - (1 if self.nullable else 0)
+        return f'{n}?' if self.nullable else str(n)
+
+
+@dc.dataclass(eq=False, kw_only=True, slots=True)
+@dc.class_struct_options(no_gc=True, arena=True)
+class VirtualDict(Op):
+    """
+    Escape-analyzed non-escaping mutable `dict` (`args = [k0, v0, ..., k_{n-1}, v_{n-1}]` in exact insertion order,
+    or `[is_none_bool, k0, v0, ...]` when `nullable=True`): emits zero hot-path instructions and materializes via
+    `PyDict_New()` / `paal_build_map` only on cold leave/push paths.
+    """
+
+    nullable: bool = False
+    rep: Rep | None = Rep.REF
+    type: type | None = dict
+
+    SCRATCH = 16
+
+    def attrs(self) -> str:
+        n = (len(self.args) - (1 if self.nullable else 0)) // 2
+        return f'{n}?' if self.nullable else str(n)
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)

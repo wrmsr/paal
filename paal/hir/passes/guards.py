@@ -41,6 +41,7 @@ from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -188,9 +189,11 @@ from ..ir.ops import UnboxNumber
 from ..ir.ops import UnpackItem
 from ..ir.ops import UnpackList
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -322,10 +325,13 @@ _NON_CLOBBERING: frozenset[type[Op]] = frozenset({
     IterItem,
     BuildTuple,
     BuildList,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     AllocInstance,
     VirtualTuple,
+    VirtualList,
+    VirtualDict,
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualRecord,
@@ -468,6 +474,7 @@ _DEFINITELY_NON_NULL = (
     Chr,
     BuildList,
     BuildTuple,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     AllocInstance,
@@ -1106,6 +1113,7 @@ class EliminateGuards(Pass):
                     (isinstance(op, StoreMember) and op.state is None) or
                     isinstance(op, (
                         BuildList,
+                        BuildDict,
                         BuildEmptyDict,
                         BuildEmptySet,
                         Const,

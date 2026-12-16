@@ -13,8 +13,10 @@ from ...cpy.layout import lru_cache_layout
 from ...utils import dataclasses as dc
 from ..ir.ops import Dup
 from ..ir.ops import LoadStack
+from ..ir.ops import MaterializeLocal
 from ..ir.ops import Null
 from ..ir.ops import SetDiscard
+from ..ir.ops import StoreDictItem
 from ..ir.ops import StoreField
 from ..ir.ops import SwapLocal
 from ..ir.reps import Rep
@@ -84,7 +86,19 @@ def may_be_null(v: Value, st: State | None = None, _seen: set[Phi] | None = None
         seen.add(v)
         return any(may_be_null(inc, st, seen) for inc in v.incoming)
 
-    return isinstance(v, (Null, SwapLocal, SetDiscard, StoreField))
+    if isinstance(v, MaterializeLocal) and len(v.args) > 1:
+        return True
+
+    return isinstance(
+        v,
+        (
+            Null,
+            SwapLocal,
+            SetDiscard,
+            StoreField,
+            StoreDictItem,
+        ),
+    )
 
 
 @dc.dataclass(slots=True)

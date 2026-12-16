@@ -9,6 +9,7 @@ import typing as ta
 
 from ... import _rt
 from ...cpy.layout import array_layout
+from ...cpy.layout import bytearray_layout
 from ...cpy.layout import object_layout
 from ...llpy import emit_inline
 from ...llpy.lib.builtins import ord_fast_inline as _ll_ord_fast_inline
@@ -63,6 +64,7 @@ from ..ir.ops import BisectInt
 from ..ir.ops import BoolBitop
 from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -164,6 +166,7 @@ from .rules import lowers
 
 
 _OBJ = object_layout()
+_BA = bytearray_layout()
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
@@ -584,14 +587,103 @@ def _struct_pack(e: Emitter, op: StructPack) -> MirValue | None:
     return b.sr_steal(res)
 
 
+def _emit_copy_fixed(e: Emitter, dst: MirValue, src: MirValue, size: int) -> None:
+    """Emit an unrolled fixed-size byte copy from `src` to `dst` (`size` bytes)."""
+
+    b = e.b
+    i = 0
+    while i + 8 <= size:
+        s = src if i == 0 else b.add(src, i)
+        d = dst if i == 0 else b.add(dst, i)
+        b.store(b.load(s, ty=Ty.L), d, ty=Ty.L)
+        i += 8
+
+    if i + 4 <= size:
+        s = src if i == 0 else b.add(src, i)
+        d = dst if i == 0 else b.add(dst, i)
+        b.store(b.load(s, ty=Ty.W), d, ty=Ty.W)
+        i += 4
+
+    if i + 2 <= size:
+        s = src if i == 0 else b.add(src, i)
+        d = dst if i == 0 else b.add(dst, i)
+        b.store(b.load(s, ty=Ty.W, op='loaduh'), d, ty=Ty.W, op='storeh')
+        i += 2
+
+    if i < size:
+        s = src if i == 0 else b.add(src, i)
+        d = dst if i == 0 else b.add(dst, i)
+        b.store(b.load(s, ty=Ty.W, op='loadub'), d, ty=Ty.W, op='storeb')
+
+
+def _emit_struct_ba_eff_offset(
+        e: Emitter,
+        off: MirValue,
+        blen: MirValue,
+        size: int,
+        non_neg: bool,
+        state: FrameState,
+) -> MirValue:
+    """Bounds-check `off` against hoisted bytearray length `blen` for `size` bytes, leaving on OOB."""
+
+    b = e.b
+    lim = b.sub(blen, size)
+    e.must(b.cmp('csgel', lim, 0, ty=Ty.W), state)
+
+    if non_neg:
+        eff = off
+    else:
+        entry_blk = check.not_none(b.cur_block).label
+        neg_blk, chk_blk = e.cont(cold=True), e.cont()
+        b.jnz(b.cmp('csltl', off, 0, ty=Ty.W), neg_blk, chk_blk)
+
+        b.block(neg_blk, cold=True)
+        adj = b.add(off, blen)
+        b.jmp(chk_blk)
+
+        b.block(chk_blk)
+        eff = b.tmp()
+        b.emit(MirPhi(eff, Ty.L, ((entry_blk, off), (neg_blk, adj))))
+
+    e.must(b.cmp('culel', eff, lim, ty=Ty.W), state)
+    return eff
+
+
 @lowers(StructPackInto)
 def _struct_pack_into(e: Emitter, op: StructPackInto) -> MirValue | None:
     b = e.b
     state = check.not_none(op.state)
     ba = e.obj(op.args[0])
     off = e.val(op.args[1])
-    buf = _pack_fields_to_scratch(e, op, list(op.args[2:]), state)
+    nfields = len(op.plan.fields)
+    buf = _pack_fields_to_scratch(e, op, list(op.args[2:2 + nfields]), state)
     size = op.plan.size
+
+    if len(op.args) == 4 + nfields:
+        ba_buf = e.val(op.args[-2])
+        blen = e.val(op.args[-1])
+        fast_lbl, slow_lbl, done_lbl = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz_nonnull(ba_buf, fast_lbl, slow_lbl)
+
+        b.block(fast_lbl)
+        eff = _emit_struct_ba_eff_offset(e, off, blen, size, op.non_neg, state)
+        dst = ba_buf if (isinstance(eff, MirConst) and eff.value == 0) else b.add(ba_buf, eff)
+        _emit_copy_fixed(e, dst, buf, size)
+        b.jmp(done_lbl)
+
+        b.block(slow_lbl, cold=True)
+        _emit_array_slow_guard(e, state)
+        ok = check.not_none(b.call(
+            e.helper('ll_bytearray_write_buf'),
+            [(Ty.L, ba), (Ty.L, off), (Ty.L, buf), (Ty.L, MirConst(size))],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        b.jmp(done_lbl)
+
+        b.block(done_lbl)
+        return None
+
     if not e.inline_fast:
         ok = check.not_none(b.call(
             e.helper('ll_bytearray_write_buf'),
@@ -680,6 +772,51 @@ def _struct_unpack_bytearray(e: Emitter, op: StructUnpackByteArray) -> MirValue 
     off = e.val(op.args[1])
     out_slot = e.scratch
     width = MEMBER_BYTE_SIZES[op.kind]
+
+    if len(op.args) == 4:
+        ba_buf = e.val(op.args[2])
+        blen = e.val(op.args[3])
+        fast_lbl, slow_lbl, done_lbl = e.cont(), e.cont(cold=True), e.cont()
+        b.jnz_nonnull(ba_buf, fast_lbl, slow_lbl)
+
+        b.block(fast_lbl)
+        base = b.add(ba_buf, op.offset) if op.offset else ba_buf
+        if op.exact:
+            e.must(b.cmp('ceql', blen, op.total_size, ty=Ty.W), state)
+            addr = base
+        else:
+            eff = _emit_struct_ba_eff_offset(e, off, blen, op.total_size, op.non_neg, state)
+            addr = base if (isinstance(eff, MirConst) and eff.value == 0) else b.add(base, eff)
+        fast_val = _decode_struct_scalar(e, addr, op.kind, op.big_endian, state)
+        fast_end = check.not_none(b.cur_block).label
+        b.jmp(done_lbl)
+
+        b.block(slow_lbl, cold=True)
+        _emit_array_slow_guard(e, state)
+        ok = check.not_none(b.call(
+            e.helper('ll_bytearray_read_scalar'),
+            [
+                (Ty.L, ba),
+                (Ty.L, off),
+                (Ty.L, out_slot),
+                (Ty.L, MirConst(op.total_size)),
+                (Ty.L, MirConst(op.offset)),
+                (Ty.L, MirConst(width)),
+                (Ty.W, MirConst(1 if op.exact else 0)),
+            ],
+            ty=Ty.W,
+        ))
+        e.must(ok, state)
+        slow_val = _decode_struct_scalar(e, out_slot, op.kind, op.big_endian, state)
+        slow_end = check.not_none(b.cur_block).label
+        b.jmp(done_lbl)
+
+        b.block(done_lbl)
+        res_ty = Ty.D if op.kind in ('f32', 'f64') else Ty.W if op.kind == 'bool' else Ty.L
+        out = b.tmp()
+        b.emit(MirPhi(out, res_ty, ((fast_end, fast_val), (slow_end, slow_val))))
+        return out
+
     if not e.inline_fast:
         ok = check.not_none(b.call(
             e.helper('ll_bytearray_read_scalar'),
@@ -2743,6 +2880,46 @@ def _array_cache_suspend(e: Emitter, op: ArrayCacheSuspend) -> MirValue | None:
 @lowers(ArrayBuf)
 def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
     b = e.b
+    if op.typecode == 'ba':
+        if not _BA.valid:
+            return b.copy(0)
+
+        ba = e.obj(op.args[0])
+        ba_fail_unlocked = e.cont(cold=True)
+        if op.check_type:
+            type_ok = e.cont()
+            tp = b.load(b.add(ba, _OBJ.ob_type_offset), ty=Ty.L)
+            b.jnz(b.cmp('ceql', tp, id(bytearray), ty=Ty.W), type_ok, ba_fail_unlocked)
+            b.block(type_ok)
+
+        ok_lbl, fail_locked, done = e.cont(), e.cont(cold=True), e.cont()
+        use_lock = _emit_array_buf_guard(e, ba, op.lock_slot, ok_lbl, ba_fail_unlocked)
+
+        b.block(ok_lbl)
+        buf = b.load(b.add(ba, _BA.ob_start_offset), ty=Ty.L)
+        b.jnz_nonnull(buf, done, fail_locked if use_lock else ba_fail_unlocked)
+
+        if use_lock:
+            b.block(fail_locked, cold=True)
+            if e.can_resolve_helper('ll_unlock_array_slots'):
+                b.call(
+                    e.helper('ll_unlock_array_slots'),
+                    [(Ty.L, e.array_lock_slot(op.lock_slot)), (Ty.L, MirConst(1))],
+                    ty=None,
+                )
+            else:
+                e.emit_unlock_array_slot(op.lock_slot)
+            b.jmp(ba_fail_unlocked)
+
+        b.block(ba_fail_unlocked, cold=True)
+        zero = b.copy(0)
+        b.jmp(done)
+
+        b.block(done)
+        out = b.tmp()
+        b.emit(MirPhi(out, Ty.L, ((ok_lbl, buf), (ba_fail_unlocked, zero))))
+        return out
+
     if not _ARR.valid or op.typecode not in ('d', 'i') or (op.typecode == 'i' and _ARR.sizeof_c_int != 4):
         return b.copy(0)
 
@@ -2887,15 +3064,22 @@ def _array_buf(e: Emitter, op: ArrayBuf) -> MirValue | None:
 @lowers(ArrayLen)
 def _array_len(e: Emitter, op: ArrayLen) -> MirValue | None:
     b = e.b
-    if not _ARR.valid:
-        return b.copy(0)
+    is_ba = isinstance(op.args[1], ArrayBuf) and op.args[1].typecode == 'ba'
+    if is_ba:
+        if not _BA.valid:
+            return b.copy(0)
+        size_off = _BA.ob_size_offset
+    else:
+        if not _ARR.valid:
+            return b.copy(0)
+        size_off = _ARR.ob_size_offset
 
     arr = e.obj(op.args[0])
     buf = e.val(op.args[1])
     ok_lbl, fail_lbl, done = e.cont(), e.cont(cold=True), e.cont()
     b.jnz_nonnull(buf, ok_lbl, fail_lbl)
     b.block(ok_lbl)
-    n = b.load(b.add(arr, _ARR.ob_size_offset), ty=Ty.L)
+    n = b.load(b.add(arr, size_off), ty=Ty.L)
     b.jmp(done)
     b.block(fail_lbl, cold=True)
     zero = b.copy(0)
@@ -4807,6 +4991,24 @@ def _unpack_item(e: Emitter, op: UnpackItem) -> MirValue | None:
 def _build_empty_dict(e: Emitter, op: BuildEmptyDict) -> MirValue | None:
     b = e.b
     made = check.not_none(b.call(e.helper('PyDict_New'), [], ty=Ty.L))
+    ok = e.cont()
+    b.jnz_nonnull(made, ok, e.oom())
+    b.block(ok)
+    return b.sr_steal(made)
+
+
+@lowers(BuildDict)
+def _build_dict(e: Emitter, op: BuildDict) -> MirValue | None:
+    b = e.b
+    n_pairs = len(op.args) // 2
+    for i, arg in enumerate(op.args):
+        b.store(b.sr_borrow(e.val(arg)), b.add(e.scratch, 8 * i), ty=Ty.L)
+    made = check.not_none(b.call(
+        e.helper('paal_build_map'), [(Ty.L, e.scratch), (Ty.W, MirConst(n_pairs))], ty=Ty.L,
+    ))
+    for arg, is_owned in zip(op.args, op.owned, strict=True):
+        if is_owned:
+            b.sr_xclose(e.val(arg))
     ok = e.cont()
     b.jnz_nonnull(made, ok, e.oom())
     b.block(ok)

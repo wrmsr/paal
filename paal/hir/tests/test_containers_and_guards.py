@@ -416,10 +416,11 @@ def test_list_extend_pure_and_fallback() -> None:
         assert 'ListExtend' in g2, g2
         drive(extend_tuple_literal, [(3, 4)])
         g3 = graph_of(extend_tuple_literal)
-        assert 'ListExtend' in g3, g3
+        # PEA virtualizes both the initial `[a]` list and `(b, a + b)` tuple and materializes a single `BuildList 3`!
+        assert 'BuildList 3 ' in g3 and 'ListExtend' not in g3 and 'BuildTuple' not in g3, g3
         drive(call_spliced_varargs, [(3, 4)])
         g4 = graph_of(call_spliced_varargs)
-        assert 'ListAppend' in g4 and 'ListExtend' not in g4, g4
+        assert 'BuildList 3 ' in g4 and 'ListAppend' not in g4 and 'ListExtend' not in g4, g4
 
 
 def test_store_dict_item_pure_and_fallback() -> None:

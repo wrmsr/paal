@@ -27,6 +27,7 @@ from ..ir.ops import BoolToInt
 from ..ir.ops import BoxBool
 from ..ir.ops import BoxFloat
 from ..ir.ops import BoxInt
+from ..ir.ops import BuildDict
 from ..ir.ops import BuildEmptyDict
 from ..ir.ops import BuildEmptySet
 from ..ir.ops import BuildList
@@ -109,9 +110,11 @@ from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -176,6 +179,7 @@ _NEVER_NONE_OPS = (
     Chr,
     BuildTuple,
     BuildList,
+    BuildDict,
     BuildEmptyDict,
     BuildEmptySet,
     AllocInstance,
@@ -193,6 +197,8 @@ _NEVER_NONE_OPS = (
     TupleSlice,
     TupleSplice,
     VirtualTuple,
+    VirtualList,
+    VirtualDict,
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualRecord,
@@ -212,6 +218,7 @@ _BOX_UNBOX_BARRIER = (
     SwapLocal,
     BuildTuple,
     BuildList,
+    BuildDict,
     ListAppend,
     SetFuncAttr,
     StoreListInt,
@@ -240,6 +247,8 @@ _DEAD_PURE = (
     IntCompare,
     FloatCompare,
     VirtualTuple,
+    VirtualList,
+    VirtualDict,
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualRecord,
@@ -287,6 +296,18 @@ def _prune_dead_preds(graph: Graph) -> bool:
             changed = True
 
     return changed
+
+
+_DISJOINT_IMMUTABLE_TYPES = IMMUTABLE_TYPES | frozenset({object})
+
+_FRESH_UNIQUE_ALLOC_OPS: tuple[type[Op], ...] = (
+    AllocInstance,
+    BuildList,
+    BuildDict,
+    BuildEmptyDict,
+    BuildEmptySet,
+    MakeBoundMethod,
+)
 
 
 def _strip_dup(v: Value) -> Value:
@@ -726,6 +747,23 @@ class FoldConstants(Pass):
                     elif isinstance(a, Const) and isinstance(c, Const):
                         folded = graph.add(graph.arena.alloc(ConstBool, value=a.obj is c.obj))
                         new_ops.append(ta.cast(Op, folded))
+
+                    else:
+                        ta_ = type(a.obj) if isinstance(a, Const) else a.type
+                        tc_ = type(c.obj) if isinstance(c, Const) else c.type
+                        disjoint_types = (
+                            ta_ is not None and
+                            tc_ is not None and
+                            ta_ is not tc_ and
+                            (ta_ in _DISJOINT_IMMUTABLE_TYPES or tc_ in _DISJOINT_IMMUTABLE_TYPES)
+                        )
+                        fresh_vs_const = (
+                            (isinstance(a, _FRESH_UNIQUE_ALLOC_OPS) and isinstance(c, Const)) or
+                            (isinstance(c, _FRESH_UNIQUE_ALLOC_OPS) and isinstance(a, Const))
+                        )
+                        if disjoint_types or fresh_vs_const:
+                            folded = graph.add(graph.arena.alloc(ConstBool, value=False))
+                            new_ops.append(ta.cast(Op, folded))
 
                 elif isinstance(op, IsNone):
                     a = _strip_dup(op.args[0])

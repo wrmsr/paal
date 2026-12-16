@@ -2988,7 +2988,7 @@ class CallRules:
 
         window = st.stack[len(st.stack) - n_in:]
         callee, receiver = window[0].value, window[1].value
-        has_self = self._has_self(receiver)
+        has_self = has_self_pre if has_self_pre is not None else self._has_self(receiver)
         # (what every kind of call instruction is made with)
         common: dict[str, ta.Any] = dict(
             args=[e.value for e in window], instr=instr, state=lf.frame_state(instr, next_instr=then),
@@ -3542,8 +3542,7 @@ class CallRules:
                 return (Seen(1, cal.arg0_cls),)
         return ()
 
-    @staticmethod
-    def _has_self(receiver: Value) -> bool | None:
+    def _has_self(self, receiver: Value) -> bool | None:
         """Whether the self slot holds a self, where the graph says: None where only the frame does."""
 
         if isinstance(receiver, Null):
@@ -3552,7 +3551,7 @@ class CallRules:
         if isinstance(receiver, MaterializeLocal) and len(receiver.args) > 1:
             return None
 
-        if isinstance(receiver, _NEVER_NULL):
+        if isinstance(receiver, _NEVER_NULL) or not may_be_null(receiver, self._l.state):
             return True
 
         return None

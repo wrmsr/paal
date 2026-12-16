@@ -119,3 +119,50 @@ def test_garden_pure_py_collections_native_unboxed_hir() -> None:
         require_ops=('ArrayCacheLoad', 'ArrayIntItem'),
         leaves=False,
     )
+
+
+def test_garden_elide_loop_scalar_local_boxes_int_and_float() -> None:
+    """
+    Guards Opt 3.4 (`_elide_loop_scalar_local_boxes`): per-iteration `BoxFloat`/`BoxInt -> SwapLocal/StoreLocal`
+    inside non-clobbering loops (including multiple float locals and early-exit loops reading the local post-loop)
+    are eliminated in favor of `FrameState.pending` + exit `MaterializeLocal`.
+    """
+
+    def float_dot_locals(a: array.array, b: array.array, n: int) -> float:
+        acc = 0.0
+        for i in range(n):
+            x = a[i] * 0.5
+            y = b[i] * 0.25
+            acc += x * x + y * y
+        return acc
+
+    def int_local_with_break(a: array.array, limit: int) -> int:
+        last = -1
+        acc = 0
+        for i in range(len(a)):
+            v = a[i]
+            if v > limit:
+                last = v
+                break
+            acc += v * 2
+            last = v
+        return acc + last
+
+    assert_garden(
+        float_dot_locals,
+        [lambda: (
+            array.array('d', [float(i) for i in range(16)]),
+            array.array('d', [float(i + 1) for i in range(16)]),
+            16,
+        )],
+        [lambda: (array.array('d', [1.0]), array.array('d', [2.0]), 0)],
+        require_ops=('ArrayDoubleItem', 'FloatBinary'),
+        forbid_ops=('BoxFloat', 'BoxInt'),
+    )
+    assert_garden(
+        int_local_with_break,
+        [lambda: (array.array('q', range(16)), 100), lambda: (array.array('q', range(16)), 5)],
+        [lambda: (array.array('q'), 5), lambda: (array.array('q', [99]), 5)],
+        require_ops=('ArrayIntItem',),
+        forbid_ops=('BoxInt',),
+    )

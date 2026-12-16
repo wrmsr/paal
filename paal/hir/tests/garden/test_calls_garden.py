@@ -147,3 +147,129 @@ def test_garden_isinstance_concrete_and_abc_cache() -> None:
         [([],), ([_Rect(2, 2)],)],
         require_ops=('IsInstance abc-cached',),
     )
+
+
+class _Acc:
+    __slots__ = ('total',)
+
+    def __init__(self) -> None:
+        self.total = 0
+
+    def add_loop(self, n: int) -> int:
+        # Contains a loop so callers emit a direct frameless `CallKnown` instead of splicing.
+        t = self.total
+        for k in range(n):
+            t += k
+        self.total = t
+        return t
+
+
+def test_garden_frameless_has_self_from_container_and_phi() -> None:
+    """
+    `CallRules._has_self` uses `may_be_null` so method calls on receivers loaded from `list[i]` (`Item`),
+    `dict[k]` (`DictItem`), or `Phi` keep unboxed integer locals live across frameless `CallKnown`
+    (zero `MaterializeLocal` spills across the calls!).
+    """
+
+    def sum_via_list_and_phi(accs: list[_Acc], n: int) -> int:
+        s = 0
+        t = 1
+        a0 = accs[0]
+        a1 = accs[1]
+        for i in range(n):
+            dst = accs[i & 1]
+            r1 = dst.add_loop(3)
+            s += r1
+            t += i
+            other = a0 if (i & 1) == 0 else a1
+            r2 = other.add_loop(2)
+            s += r2
+        return s + t
+
+    assert_garden(
+        sum_via_list_and_phi,
+        [lambda: ([_Acc(), _Acc()], 6), lambda: ([_Acc(), _Acc()], 4)],
+        [lambda: ([_Acc(), _Acc()], 0)],
+        require_ops=('CallKnown',),
+        forbid_ops=('MaterializeLocal',),
+        require_frameless=True,
+    )
+
+
+class _GuardedPt:
+    __slots__ = ('x', 'y')
+
+    def __init__(self, x: int, y: int) -> None:
+        if x < 0:
+            raise ValueError('negative x')
+        self.x = x
+        self.y = y
+
+
+def _depth_leaf(p: _GuardedPt) -> int:
+    return p.x * 3 + p.y * 5
+
+
+def _depth_4(p: _GuardedPt) -> int:
+    return _depth_leaf(p) + 1
+
+
+def _depth_3(p: _GuardedPt) -> int:
+    return _depth_4(p) + 2
+
+
+def _depth_2(p: _GuardedPt) -> int:
+    return _depth_3(p) + 3
+
+
+def _depth_1(p: _GuardedPt) -> int:
+    return _depth_2(p) + 4
+
+
+def _ext_work(n: int) -> int:
+    # Two loops so `_ext_work` stays an out-of-line `CallKnown` callout inside `_non_escaping_callout_helper`.
+    t = 0
+    for i in range(n):
+        for j in range(2):
+            t += i + j
+    return t
+
+
+def _non_escaping_callout_helper(p: _GuardedPt) -> int:
+    # Calls an uninlined external function without escaping `p`: PEA-aware splicing keeps `p` virtual!
+    # Also includes a tiny local check so `pea_non_escaping_wrapper` (not `fl_wrapper`) is exercised.
+    w = _ext_work(4)
+    return w + p.x * 2 + p.y * 3
+
+
+def test_garden_pea_aware_virtual_arg_inlining_and_pure_ctor_resumed_drop() -> None:
+    """
+    PEA-aware splicing keeps fresh allocations virtual across:
+      1. Depth-5 virtual-arg helper chains (`_MAX_INLINE_DEPTH_VIRTUAL`),
+      2. Single non-escaping callout helpers (`pea_non_escaping_wrapper`), and
+      3. Pure guarded ctors whose error-only branches are dropped without a `Resumed` block.
+    """
+
+    def depth5_and_guarded_ctor(a: int, b: int) -> int:
+        p = _GuardedPt(a, b)
+        return _depth_1(p)
+
+    assert_garden(
+        depth5_and_guarded_ctor,
+        [(10, 20), (3, 7)],
+        [(0, 0), (-1, 5)],
+        forbid_ops=('AllocInstance', 'CallKnown', 'Resumed', 'CheckBreaker'),
+        require_frameless=True,
+    )
+
+    def non_escaping_callout(a: int, b: int) -> int:
+        p = _GuardedPt(a, b)
+        return _non_escaping_callout_helper(p)
+
+    assert_garden(
+        non_escaping_callout,
+        [(10, 20), (3, 7)],
+        [(0, 0), (-2, 4)],
+        require_ops=('CallKnown',),
+        forbid_ops=('AllocInstance',),
+    )

@@ -5,9 +5,8 @@ Designed around an extensible `ObjectDesc` hierarchy:
 - `AllocDesc`: heap instances from `AllocInstance` (slotted classes, `no_gc` structs, `PyMemberDef`, `SoaView`).
 - `RecordDesc`: dataclass instances from pure `CallRecord` (both frozen and mutable).
 - `TupleDesc`: fixed-length tuples from `BuildTuple`.
-
-Future mutable container descriptors (e.g., `BuildList`, `BuildEmptyDict`) plug directly into `ObjectDesc` without
-altering the analysis or commit engines.
+- `ListDesc`: bounded mutable lists from `BuildList`.
+- `DictDesc`: bounded constant-pure-key mutable dicts from `BuildEmptyDict` / `BuildDict`.
 """
 import dataclasses
 import typing as ta
@@ -20,6 +19,9 @@ from ....ir.ops import AllocInstance
 from ....ir.ops import BoxBool
 from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
+from ....ir.ops import BuildDict
+from ....ir.ops import BuildEmptyDict
+from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
 from ....ir.ops import CallRecord
 from ....ir.ops import Const
@@ -40,7 +42,34 @@ VId: ta.TypeAlias = int
 # - AllocDesc primitive:    ('m', offset, kind)
 # - RecordDesc field:       ('r', field_idx)
 # - TupleDesc element:      ('t', elem_idx)
+# - ListDesc element:       ('l', elem_idx)
+# - DictDesc entry:         ('d', canon_key)  # slot.meta holds the original first-inserted `Const` key `Value`
 FieldKey: ta.TypeAlias = tuple[ta.Any, ...]
+
+MAX_VIRTUAL_LIST_LEN: int = 16
+MAX_VIRTUAL_DICT_ITEMS: int = 8
+
+
+def canon_dict_key(v: Value) -> tuple[str, ta.Any] | None:
+    """
+    Canonical hashable key for a constant pure built-in dict key, preserving exact Python equality semantics
+    (`1 == True`, `0 == False`, distinct from `'1'` / `b'1'` / `None`). Returns `None` for non-const or float/custom
+    keys so dynamic or cross-numeric-type keys always escape soundly.
+    """
+
+    if not isinstance(v, Const):
+        return None
+    obj = v.obj
+    t = type(obj)
+    if t is str:
+        return ('str', obj)
+    if t is bytes:
+        return ('bytes', obj)
+    if obj is None:
+        return ('none', None)
+    if t is int or t is bool:
+        return ('int', int(obj))
+    return None
 
 
 @dataclasses.dataclass(slots=True)
@@ -154,6 +183,26 @@ class TupleDesc(ObjectDesc):
         return ('tuple', self.size)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ListDesc(ObjectDesc):
+    """Descriptor for bounded mutable `list` from `BuildList` (tracks length `0..MAX_VIRTUAL_LIST_LEN`)."""
+
+    init_size: int
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        return ('list',)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class DictDesc(ObjectDesc):
+    """Descriptor for bounded mutable `dict` from `BuildEmptyDict` / `BuildDict` (pure constant keys)."""
+
+    init_size: int
+
+    def merge_key(self) -> tuple[ta.Any, ...]:
+        return ('dict',)
+
+
 def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
     """Return an `ObjectDesc` if `op` is a virtualizable allocation site, else `None`."""
 
@@ -245,6 +294,38 @@ def make_desc(blk: Block, op: Op) -> ObjectDesc | None:
             size=len(op.args),
         )
 
+    if isinstance(op, BuildList):
+        # Leave `BuildList` with `state is not None` (`(*t[:i], x, ...)` unpacking) for `TupleSplice` fusion.
+        if op.state is not None or len(op.args) > 8:
+            return None
+        return ListDesc(
+            cls=list,
+            alloc_op=op,
+            alloc_block=blk,
+            init_size=len(op.args),
+        )
+
+    if isinstance(op, BuildEmptyDict):
+        return DictDesc(
+            cls=dict,
+            alloc_op=op,
+            alloc_block=blk,
+            init_size=0,
+        )
+
+    if isinstance(op, BuildDict):
+        if not (2 <= len(op.args) <= 2 * MAX_VIRTUAL_DICT_ITEMS) or len(op.args) % 2 != 0:
+            return None
+        n_pairs = len(op.args) // 2
+        if any(canon_dict_key(op.args[2 * i]) is None for i in range(n_pairs)):
+            return None
+        return DictDesc(
+            cls=dict,
+            alloc_op=op,
+            alloc_block=blk,
+            init_size=n_pairs,
+        )
+
     return None
 
 
@@ -315,6 +396,9 @@ class ObjState:
     init_rewind_clean: bool = False
     # True if this object has been externally mutated or cannot be read virtually.
     clobbered: bool = False
+    # Live owned SSA aliases of this virtual object (e.g. `alloc_op`, deleted `Dup`s, owned `SwapLocal`/reads).
+    # Tracks exact refcount token multiplicity so materialization never under-counts live references.
+    live_refs: set[Value] = dataclasses.field(default_factory=set)
 
     def clone(self) -> ObjState:
         return ObjState(
@@ -327,6 +411,7 @@ class ObjState:
             edge_states=dict(self.edge_states) if self.edge_states is not None else None,
             init_rewind_clean=self.init_rewind_clean,
             clobbered=self.clobbered,
+            live_refs=set(self.live_refs),
         )
 
 
@@ -379,9 +464,12 @@ class VirtualState:
     folded_vals: dict[Value, tuple[Value, VId]] = dataclasses.field(default_factory=dict)
     # Underlying field value for folded REF reads (for no-finalizer provenance tracking without rewriting uses).
     read_origin: dict[Value, Value] = dataclasses.field(default_factory=dict)
-    # Folded `SwapLocal` / `StoreField(keeps=True)` ops whose old value was NULL/virtual (strip Close/Release
-    # without ever aliasing the live object or triggering `release_dtors`!).
+    # Folded `SwapLocal` / `StoreField(keeps=True)` / `StoreListInt` / `StoreDictItem` ops whose old value was
+    # NULL/virtual (strip Close/Release without ever aliasing the live object or triggering `release_dtors`!).
     null_markers: dict[Value, VId] = dataclasses.field(default_factory=dict)
+    # Pending slots from a folded `UnpackList` awaiting its immediately following `UnpackItem [k]` ops in the same
+    # block: `(vid, [slot_{n-1}, ..., slot_0])` matching `UnpackList`'s reverse scratch order.
+    pending_unpack: tuple[VId, list[FieldSlot]] | None = None
 
     def clone(self) -> VirtualState:
         return VirtualState(
@@ -394,6 +482,7 @@ class VirtualState:
             folded_vals=dict(self.folded_vals),
             read_origin=dict(self.read_origin),
             null_markers=dict(self.null_markers),
+            pending_unpack=None,
         )
 
     def resolve_vid(self, v: Value) -> VId | None:

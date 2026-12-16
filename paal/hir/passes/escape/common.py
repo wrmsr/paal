@@ -39,9 +39,11 @@ from ...ir.ops import StoreLocal
 from ...ir.ops import SwapLocal
 from ...ir.ops import TupleItem
 from ...ir.ops import VirtualBoundMethod
+from ...ir.ops import VirtualDict
 from ...ir.ops import VirtualDictIter
 from ...ir.ops import VirtualEmptyDict
 from ...ir.ops import VirtualEnumIter
+from ...ir.ops import VirtualList
 from ...ir.ops import VirtualRangeIter
 from ...ir.ops import VirtualRecord
 from ...ir.ops import VirtualSeqIter
@@ -100,6 +102,8 @@ LOCAL_TOUCH_GENERICS: frozenset[str] = frozenset({
 
 VIRTUAL_OPS: tuple[type[Op], ...] = (
     VirtualTuple,
+    VirtualList,
+    VirtualDict,
     VirtualEmptyDict,
     VirtualBoundMethod,
     VirtualRecord,

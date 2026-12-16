@@ -126,9 +126,11 @@ from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxNumber
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -444,7 +446,7 @@ class Lowerer(Emitter):
         self._leave_labels: dict[ta.Any, str] = {}
         self._leave_off_home: Temp | None = None
         self._shared_leave_bodies: dict[ta.Any, str] = {}
-        self._virt_cache: dict[VirtualRecord | VirtualTuple, MirValue] | None = None
+        self._virt_cache: dict[VirtualRecord | VirtualTuple | VirtualList | VirtualDict, MirValue] | None = None
 
         # the cells the bodies spliced in read their globals through (GuardGlobal): one each, the runtime's own
         # memory - its dict watcher writes them - held with the compiled code; each filled now, so that the first
@@ -852,6 +854,10 @@ class Lowerer(Emitter):
         return self._force_side
 
     @property
+    def is_forced(self) -> bool:
+        return self._force_leave is not None or self._force_side is not None
+
+    @property
     def callee_home(self) -> Temp | None:
         return self._callee_home
 
@@ -890,7 +896,7 @@ class Lowerer(Emitter):
 
     def materialize_virtual(
             self,
-            v: VirtualTuple | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
+            v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
     ) -> MirValue:
         return self._materialize_virtual(v)
 
@@ -1843,7 +1849,7 @@ class Lowerer(Emitter):
 
     def _materialize_virtual(
             self,
-            v: VirtualTuple | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
+            v: VirtualTuple | VirtualList | VirtualDict | VirtualEmptyDict | VirtualBoundMethod | VirtualRecord,
     ) -> MirValue:
         b = self._b
         cold = bool(b.cur_block and b.cur_block.cold)
@@ -1869,7 +1875,7 @@ class Lowerer(Emitter):
                                 ptr = self._box(self._val(a), a.rep)
                             elif a.rep is Rep.BOOL:
                                 ptr = b.sr_as_obj_steal(self._bool_ref(self._val(a)))
-                            elif isinstance(a, (VirtualRecord, VirtualTuple)):
+                            elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
                                 ptr = b.sr_as_obj_steal(self._materialize_virtual(a))
                             elif isinstance(a, (Const, BoxBool)):
                                 ptr = b.sr_as_obj_steal(self._val(a))
@@ -1908,7 +1914,7 @@ class Lowerer(Emitter):
                     elif a.rep is Rep.BOOL:
                         vr_sr = self._bool_ref(self._val(a))
 
-                    elif isinstance(a, (VirtualRecord, VirtualTuple)):
+                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
                         vr_sr = self._materialize_virtual(a)
                         boxed_temps.append(vr_sr)
 
@@ -1964,6 +1970,149 @@ class Lowerer(Emitter):
                 self._virt_cache[v] = res
             return res
 
+        if isinstance(v, VirtualList):
+            if self._virt_cache is not None and v in self._virt_cache:
+                return b.sr_dup(self._virt_cache[v])
+
+            def _materialize_vl_body(elems: ta.Sequence[Value]) -> MirValue:
+                n_el = len(elems)
+                if n_el == 0:
+                    made_l = check.not_none(b.call(self.helper('PyList_New'), [(Ty.L, MirConst(0))], ty=Ty.L))
+                    ok_l = self._cont(cold=cold)
+                    b.jnz_nonnull(made_l, ok_l, self._out_of_memory())
+                    b.block(ok_l, cold=cold)
+                    return b.sr_steal(made_l)
+
+                vl_srs: list[MirValue] = []
+                for a in elems:
+                    el_sr: MirValue
+                    if a.rep in (Rep.INT, Rep.FLOAT):
+                        el_sr = b.sr_steal(self._box(self._val(a), a.rep))
+                    elif a.rep is Rep.BOOL:
+                        el_sr = self._bool_ref(self._val(a))
+                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                        el_sr = self._materialize_virtual(a)
+                    elif isinstance(a, (Const, Null, BoxBool)):
+                        el_sr = self._val(a)
+                    else:
+                        el_sr = b.sr_borrow(self._val(a))
+                    vl_srs.append(el_sr)
+                scratch = self.scratch
+                for i_el, sr_el in enumerate(vl_srs):
+                    b.store(sr_el, b.add(scratch, 8 * i_el), ty=Ty.L)
+                made_l = check.not_none(b.call(
+                    self.helper('ll_make_list_steal'),
+                    [(Ty.L, scratch), (Ty.L, MirConst(n_el)), (Ty.L, b.tid)],
+                    ty=Ty.L,
+                ))
+                ok_l = self._cont(cold=cold)
+                b.jnz_nonnull(made_l, ok_l, self._out_of_memory())
+                b.block(ok_l, cold=cold)
+                return b.sr_steal(made_l)
+
+            res_vl: MirValue
+            if v.nullable:
+                is_none_vl = self._val(v.args[0])
+                b_none_l = self._cont(cold=cold)
+                b_mat_l = self._cont(cold=cold)
+                b_join_l = self._cont(cold=cold)
+                b.jnz(is_none_vl, b_none_l, b_mat_l)
+                b.block(b_none_l, cold=cold)
+                none_sr_l = self._pinned(None)
+                b.jmp(b_join_l)
+                b.block(b_mat_l, cold=cold)
+                saved_vc = self._virt_cache
+                self._virt_cache = None
+                try:
+                    made_sr_l = _materialize_vl_body(v.args[1:])
+                finally:
+                    self._virt_cache = saved_vc
+                mat_end_l = check.not_none(b.cur_block).label
+                b.jmp(b_join_l)
+                b.block(b_join_l, cold=cold)
+                res_tl = b.tmp()
+                b.emit(MirPhi(res_tl, Ty.L, ((b_none_l, none_sr_l), (mat_end_l, made_sr_l))))
+                res_vl = res_tl
+            else:
+                res_vl = _materialize_vl_body(v.args)
+            if self._virt_cache is not None:
+                self._virt_cache[v] = res_vl
+            return res_vl
+
+        if isinstance(v, VirtualDict):
+            if self._virt_cache is not None and v in self._virt_cache:
+                return b.sr_dup(self._virt_cache[v])
+
+            def _materialize_vd_body(kv_args: ta.Sequence[Value]) -> MirValue:
+                n_pairs = len(kv_args) // 2
+                if n_pairs == 0:
+                    made_d = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
+                    ok_d = self._cont(cold=cold)
+                    b.jnz_nonnull(made_d, ok_d, self._out_of_memory())
+                    b.block(ok_d, cold=cold)
+                    return b.sr_steal(made_d)
+
+                vd_temps: list[MirValue] = []
+                vd_srs: list[MirValue] = []
+                for a in kv_args:
+                    d_sr: MirValue
+                    if a.rep in (Rep.INT, Rep.FLOAT):
+                        d_sr = b.sr_steal(self._box(self._val(a), a.rep))
+                        vd_temps.append(d_sr)
+                    elif a.rep is Rep.BOOL:
+                        d_sr = self._bool_ref(self._val(a))
+                    elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
+                        d_sr = self._materialize_virtual(a)
+                        vd_temps.append(d_sr)
+                    elif isinstance(a, (Const, Null, BoxBool)):
+                        d_sr = self._val(a)
+                    else:
+                        d_sr = b.sr_borrow(self._val(a))
+                    vd_srs.append(d_sr)
+                scratch = self.scratch
+                for i_kv, sr_kv in enumerate(vd_srs):
+                    b.store(sr_kv, b.add(scratch, 8 * i_kv), ty=Ty.L)
+                made_d = check.not_none(b.call(
+                    self.helper('paal_build_map'),
+                    [(Ty.L, scratch), (Ty.W, MirConst(n_pairs))],
+                    ty=Ty.L,
+                ))
+                for t in vd_temps:
+                    b.sr_close(t)
+                ok_d = self._cont(cold=cold)
+                b.jnz_nonnull(made_d, ok_d, self._out_of_memory())
+                b.block(ok_d, cold=cold)
+                return b.sr_steal(made_d)
+
+            res_vd: MirValue
+            if v.nullable:
+                is_none_vd = self._val(v.args[0])
+                b_none_d = self._cont(cold=cold)
+                b_mat_d = self._cont(cold=cold)
+                b_join_d = self._cont(cold=cold)
+                b.jnz(is_none_vd, b_none_d, b_mat_d)
+                b.block(b_none_d, cold=cold)
+                none_sr_d = self._pinned(None)
+                b.jmp(b_join_d)
+                b.block(b_mat_d, cold=cold)
+                saved_vc = self._virt_cache
+                self._virt_cache = None
+                try:
+                    made_sr_d = _materialize_vd_body(v.args[1:])
+                finally:
+                    self._virt_cache = saved_vc
+                mat_end_d = check.not_none(b.cur_block).label
+                b.jmp(b_join_d)
+                b.block(b_join_d, cold=cold)
+                res_td = b.tmp()
+                b.emit(MirPhi(res_td, Ty.L, ((b_none_d, none_sr_d), (mat_end_d, made_sr_d))))
+                res_vd = res_td
+            else:
+                res_vd = _materialize_vd_body(v.args)
+            if self._virt_cache is not None:
+                self._virt_cache[v] = res_vd
+            return res_vd
+
         if isinstance(v, VirtualEmptyDict):
             made = check.not_none(b.call(self.helper('PyDict_New'), [], ty=Ty.L))
             ok = self._cont(cold=cold)
@@ -1997,7 +2146,7 @@ class Lowerer(Emitter):
             elif a.rep is Rep.BOOL:
                 sr = self._bool_ref(self._val(a))
 
-            elif isinstance(a, (VirtualRecord, VirtualTuple)):
+            elif isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
                 sr = self._materialize_virtual(a)
 
             elif isinstance(a, (Const, Null, BoxBool)):
@@ -2032,7 +2181,7 @@ class Lowerer(Emitter):
         v = entry.value
         if entry.local is not None:
             return self._b.sr_borrow(check.not_none(objects)[entry.local])
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             return self._materialize_virtual(v)
         if isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
             return self._val(v.args[0])
@@ -2261,7 +2410,7 @@ class Lowerer(Emitter):
     def _materialize_vr(
             self,
             index: int,
-            vr: VirtualRecord | VirtualTuple,
+            vr: VirtualRecord | VirtualTuple | VirtualList | VirtualDict,
             live: MirValue | None = None,
     ) -> MirValue:
         b = self._b
@@ -2297,7 +2446,7 @@ class Lowerer(Emitter):
         out: dict[int, MirValue] = {}
         for index, v in state.pending:
             need = index in borrowed
-            if isinstance(v, (VirtualRecord, VirtualTuple)):
+            if isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
                 ref = self._materialize_vr(
                     index,
                     v,
@@ -2840,7 +2989,7 @@ class Lowerer(Emitter):
                 out = self._unbox_int(op)
 
         elif isinstance(op, MaterializeLocal):
-            if isinstance(op.args[0], (VirtualRecord, VirtualTuple)):
+            if isinstance(op.args[0], (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)):
                 out = self._materialize_vr(
                     op.index,
                     op.args[0],
@@ -3153,7 +3302,9 @@ class Lowerer(Emitter):
                 b.jnz_nonnull(frame_obj, self._leave(check.not_none(op.state)), none)
                 b.block(none)
 
-        elif isinstance(op, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        elif isinstance(op, (
+            VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord,
+        )):
             return
 
         elif isinstance(op, (VirtualSeqIter, VirtualEnumIter)):
@@ -3504,7 +3655,13 @@ class Lowerer(Emitter):
                 b.store(form, self._slot(slot), ty=Ty.L)
                 if (
                         entry.dup or
-                        isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)) or
+                        isinstance(
+                            entry.value,
+                            (
+                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
+                                VirtualBoundMethod, VirtualRecord,
+                            ),
+                        ) or
                         (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)
@@ -3746,7 +3903,10 @@ class Lowerer(Emitter):
                 not state.pending and
                 not any(
                     e.dup or
-                    isinstance(e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)) or
+                    isinstance(
+                        e.value,
+                        (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord),
+                    ) or
                     (e.local is None and e.value.rep in (Rep.INT, Rep.FLOAT))
                     for e in state.stack
                 )
@@ -3842,7 +4002,13 @@ class Lowerer(Emitter):
                 b.store(form, self._slot(slot), ty=Ty.L)
                 if (
                         entry.dup or
-                        isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)) or
+                        isinstance(
+                            entry.value,
+                            (
+                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
+                                VirtualBoundMethod, VirtualRecord,
+                            ),
+                        ) or
                         (entry.local is None and entry.value.rep in (Rep.INT, Rep.FLOAT))
                 ):
                     made.append(form)

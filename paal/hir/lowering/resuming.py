@@ -25,7 +25,9 @@ from ..ir.ops import Null
 from ..ir.ops import Op
 from ..ir.ops import Release
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -176,6 +178,8 @@ class CalleeResumer:
                                 Null,
                                 BoxBool,
                                 VirtualTuple,
+                                VirtualList,
+                                VirtualDict,
                                 VirtualEmptyDict,
                                 VirtualBoundMethod,
                                 VirtualRecord,
@@ -190,7 +194,7 @@ class CalleeResumer:
         """A reference to what `v` is, for a frame to own: a new one to an object, a machine number's own object."""
 
         lo = self._lo
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             return lo.materialize_virtual(v)
         if v.rep is Rep.INT or v.rep is Rep.FLOAT:
             return lo.b.sr_steal(lo.box(lo.val(v), v.rep))
@@ -216,7 +220,13 @@ class CalleeResumer:
                 1 <= len(v.args) <= 2 and
                 all(
                     a.rep is Rep.REF and
-                    not isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
+                    not isinstance(
+                        a,
+                        (
+                            VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict,
+                            VirtualBoundMethod, VirtualRecord,
+                        ),
+                    )
                     for a in v.args
                 )
             ):
@@ -227,7 +237,7 @@ class CalleeResumer:
             ref = lo.materialize_virtual(v)
             return ref, ref
 
-        if isinstance(v, (VirtualBoundMethod, VirtualRecord)):
+        if isinstance(v, (VirtualBoundMethod, VirtualRecord, VirtualList, VirtualDict)):
             ref = lo.materialize_virtual(v)
             return ref, ref
 
@@ -401,7 +411,18 @@ class CalleeResumer:
                     (isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)) or
                     not isinstance(
                         entry.value,
-                        (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
+                        (
+                            Const,
+                            Null,
+                            BoxBool,
+                            VirtualTuple,
+                            VirtualList,
+                            VirtualDict,
+                            VirtualEmptyDict,
+                            VirtualBoundMethod,
+                            VirtualRecord,
+                        ),
+                    )
                 )
             )
             owned_below = (
@@ -834,10 +855,18 @@ class CalleeResumer:
                 lo.set_sp(len(state.stack))
                 if not outermost.quiet:
                     # (counted as a leave of this code is, at the call - until the engine has held the count against
-                    # the site's executions and kept the splice: docs/81)
+                    # the site's executions and kept the splice: docs/81; also credit the spliced callee's own site
+                    # so cold-branch / guard exits inside spliced bodies propagate despecialization cleanly, except
+                    # under synthetic `Forcing` test builds so forced leaves do not pollute shared callee states!)
+                    callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
                     b.call(
                         lo.helper('paal_hir_note_resume'),
-                        [(Ty.L, tstate), (Ty.L, frame), (Ty.L, MirConst(0)), (Ty.W, MirConst(0))],
+                        [
+                            (Ty.L, tstate),
+                            (Ty.L, frame),
+                            (Ty.L, b.copy(callee_sa) if callee_sa else MirConst(0)),
+                            (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
+                        ],
                         ty=None,
                     )
 
@@ -1009,14 +1038,14 @@ class CalleeResumer:
             else:
                 lo.set_sp(base)
                 if not outermost.quiet:
-                    callee_sa = _rt.code_state_addr(callee.func.__code__)
+                    callee_sa = 0 if lo.is_forced else _rt.code_state_addr(callee.func.__code__)
                     b.call(
                         lo.helper('paal_hir_note_resume'),
                         [
                             (Ty.L, tstate),
                             (Ty.L, frame),
                             (Ty.L, b.copy(callee_sa) if callee_sa else MirConst(0)),
-                            (Ty.W, MirConst(callee.instr.offset)),
+                            (Ty.W, MirConst(callee.instr.offset if callee_sa else 0)),
                         ],
                         ty=None,
                     )

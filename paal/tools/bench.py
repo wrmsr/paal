@@ -36,6 +36,7 @@ from ..testing import wait_jit_idle
 from ..utils import dataclasses as dc
 from .bench_game import GAME_WORKLOADS
 from .bench_game import Expr
+from .bench_real import DEFAULT_EXCLUDED_REAL_WORKLOADS
 from .bench_real import REAL_WORKLOADS
 from .bench_real.registry import WorkloadModule
 from .interpreter import interpreter_build
@@ -724,6 +725,8 @@ def main(argv: ta.Sequence[str] | None = None) -> None:
     workloads = SUITES[suite]
     if args[1:]:  # just these workloads
         workloads = {name: w for name, w in workloads.items() if name in args[1:]}
+    elif suite == 'real':
+        workloads = {name: w for name, w in workloads.items() if name not in DEFAULT_EXCLUDED_REAL_WORKLOADS}
     own_process = suite in _OWN_PROCESS
 
     if column is not None:

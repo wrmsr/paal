@@ -119,9 +119,11 @@ from ..ir.ops import SwapLocal
 from ..ir.ops import UnboxInt
 from ..ir.ops import UnboxIntIndex
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualDictIter
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualEnumIter
+from ..ir.ops import VirtualList
 from ..ir.ops import VirtualRangeIter
 from ..ir.ops import VirtualRecord
 from ..ir.ops import VirtualSeqIter
@@ -1155,7 +1157,7 @@ class FramelessHelper:
         lo = self._lo
         b = lo.b
 
-        if isinstance(v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+        if isinstance(v, (VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
             ref = lo.materialize_virtual(v)
             temps.append(ref)
             return ref
@@ -1441,7 +1443,13 @@ class FramelessHelper:
 
                 elif (
                         entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
-                        not isinstance(v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord))
+                        not isinstance(
+                            v,
+                            (
+                                Const, Null, BoxBool,
+                                VirtualTuple, VirtualList, VirtualDict, VirtualEmptyDict, VirtualRecord,
+                            ),
+                        )
                 ):
                     b.sr_xclose(lo.val(v))
 
@@ -1607,7 +1615,17 @@ class FramelessHelper:
                     not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
                     not isinstance(
                         v,
-                        (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualRecord, VirtualRangeIter),
+                        (
+                            Const,
+                            Null,
+                            BoxBool,
+                            VirtualTuple,
+                            VirtualList,
+                            VirtualDict,
+                            VirtualEmptyDict,
+                            VirtualRecord,
+                            VirtualRangeIter,
+                        ),
                     )
             ):
                 b.sr_xclose(lo.val(v))

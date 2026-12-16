@@ -34,6 +34,7 @@ from ..ir.ops import AllocInstance
 from ..ir.ops import BackEdge
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
+from ..ir.ops import BuildDict
 from ..ir.ops import Call
 from ..ir.ops import CallBound
 from ..ir.ops import CallEx
@@ -71,6 +72,7 @@ from ..ir.ops import Truth
 from ..ir.ops import UnboxFloat
 from ..ir.ops import UnboxInt
 from ..ir.ops import VirtualBoundMethod
+from ..ir.ops import VirtualDict
 from ..ir.ops import VirtualEmptyDict
 from ..ir.ops import VirtualTuple
 from ..ir.reps import Rep
@@ -220,6 +222,7 @@ _PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
     _ops.PolyEq,
     # Pure reads (zero mutation, no dynamic __dict__ AttributeError fields)
     _ops.LoadMember,
+    _ops.DictGet,
     _ops.ReadGlobal,
     _ops.LoadClass,
     _ops.LoadTypeName,
@@ -247,6 +250,9 @@ _PURE_LEAF_ABORT_OPS: tuple[type[_ops.Op], ...] = (
     _ops.TupleCompare,
     _ops.StrEqual,
     _ops.BytesEqual,
+    # Zero-allocation virtual wrappers
+    _ops.VirtualTuple,
+    _ops.VirtualEmptyDict,
     # Constants / trivial
     _ops.Const,
     _ops.ConstInt,
@@ -280,15 +286,99 @@ _BOOKKEEPING_INLINE_OPS: tuple[type[_ops.Op], ...] = (
 )
 
 _MAX_INLINE_DEPTH = 4
+_MAX_INLINE_DEPTH_VIRTUAL = _MAX_INLINE_DEPTH + 1
+_VIRTUAL_ARG_EXTRA_DEPTH_INSTRS = 40
 _MAX_INLINE_INSTRS = 84
+_MAX_INLINE_INSTRS_VIRTUAL = 120
 _MAX_INLINE_INSTRS_WRAPPER = 130
 _MAX_INLINE_SOFT_INSTRS = 48
 _MAX_INLINE_LIFTED_OPS = 85
+_MAX_INLINE_LIFTED_OPS_VIRTUAL = 135
 _TINY_INLINE_INSTRS = 18
 _TINY_INLINE_LIFTED_OPS = 20
 _TINY_INLINE_EFF_OPS = 14
 _MAX_TOTAL_SPLICED_OPS_STRAIGHT = 400
 _MAX_TOTAL_SPLICED_OPS_LOOP = 1600
+_VIRTUAL_ARG_BUDGET_MAX_EFF_OPS = 55
+_VIRTUAL_ARG_BUDGET_BONUS_STRAIGHT = 400
+_VIRTUAL_ARG_BUDGET_BONUS_LOOP = 800
+_VIRTUAL_ARG_CALLOUT_MAX_EFF_OPS = 40
+
+# Fresh allocation ops in a caller that PEA can virtualize when kept from escaping into a call boundary.
+_VIRTUAL_ARG_OPS: tuple[type[_ops.Op], ...] = (
+    _ops.AllocInstance,
+    _ops.CallRecord,
+    _ops.BuildTuple,
+    _ops.BuildList,
+    _ops.BuildDict,
+    _ops.BuildEmptyDict,
+    _ops.VirtualTuple,
+    _ops.VirtualList,
+    _ops.VirtualDict,
+    _ops.VirtualEmptyDict,
+    _ops.VirtualRecord,
+)
+
+# Field/container ops on virtual arguments that PEA is expected to fold away after splicing.
+_PEA_ELIDABLE_OPS: tuple[type[_ops.Op], ...] = (
+    _ops.LoadField,
+    _ops.StoreField,
+    _ops.LoadMember,
+    _ops.StoreMember,
+    _ops.TupleItem,
+    _ops.LoadTupleItem,
+    _ops.Item,
+    _ops.ListAppend,
+    _ops.StoreListInt,
+    _ops.StoreDictItem,
+    _ops.DictItem,
+    _ops.DictGet,
+    _ops.DictPop,
+    _ops.Contains,
+    _ops.Length,
+    _ops.Truth,
+)
+
+# Callout ops that would escape any virtual argument passed as one of their operands.
+_ESCAPING_CALLOUT_OPS: tuple[type[_ops.Op], ...] = (
+    _ops.Call,
+    _ops.CallKnown,
+    _ops.CallBound,
+    _ops.CallC,
+    _ops.CallEx,
+    _ops.Generic,
+    _ops.Leaf,
+)
+
+# Pure container allocations that never mutate external state when dropped on caller-side abort.
+_PURE_LOCAL_CONTAINER_OPS: tuple[type[_ops.Op], ...] = (
+    _ops.BuildTuple,
+    _ops.BuildList,
+    _ops.BuildEmptyDict,
+    _ops.BuildDict,
+)
+
+
+def _is_virtual_arg(val: Value) -> bool:
+    """Whether `val` originates from a fresh PEA-virtualizable allocation in the caller."""
+
+    cur: Value = val
+    while isinstance(cur, _ops.Dup):
+        cur = cur.args[0]
+
+    if isinstance(cur, _VIRTUAL_ARG_OPS):
+        return True
+
+    if isinstance(cur, Phi) and cur.incoming:
+        for inc in cur.incoming:
+            c = inc
+            while isinstance(c, _ops.Dup):
+                c = c.args[0]
+            if isinstance(c, _VIRTUAL_ARG_OPS):
+                return True
+
+    return False
+
 
 _is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
@@ -689,19 +779,41 @@ class Inliner:
         args_v = self._lf.settle(2)
         recv_v = self._lf.settle(3)
         func_v = self._lf.settle(4)
+        # Extract compile-time known `(kwnames, kwvals)` when `kw_v` is `VirtualDict` or owned unique-str `BuildDict`.
+        kw_known: tuple[tuple[str, ...], tuple[Value, ...]] | None = None
         if (
-                isinstance(kw_v, (Null, VirtualEmptyDict)) and
-                isinstance(args_v, VirtualTuple) and
+            (isinstance(kw_v, VirtualDict) and not kw_v.nullable) or
+            (isinstance(kw_v, BuildDict) and st.stack[-1].owned)
+        ) and len(kw_v.args) % 2 == 0:
+            n_kd = len(kw_v.args) // 2
+            k_list: list[str] = []
+            for i in range(n_kd):
+                ka = kw_v.args[2 * i]
+                if isinstance(ka, Const) and type(ka.obj) is str:
+                    k_list.append(ka.obj)
+                else:
+                    break
+            if len(k_list) == n_kd and len(set(k_list)) == n_kd:
+                kw_known = (tuple(k_list), tuple(kw_v.args[2 * i + 1] for i in range(n_kd)))
+
+        args_empty_const = isinstance(args_v, Const) and type(args_v.obj) is tuple and not args_v.obj
+        if (
+                (isinstance(kw_v, (Null, VirtualEmptyDict)) or kw_known is not None) and
+                (isinstance(args_v, VirtualTuple) or args_empty_const) and
                 isinstance(recv_v, Null)
         ):
-            explicit = tuple(args_v.args)
+            explicit_pos = tuple(args_v.args) if isinstance(args_v, VirtualTuple) else ()
+            kwnames_ex = kw_known[0] if kw_known is not None else ()
+            explicit = (*explicit_pos, *(kw_known[1] if kw_known is not None else ()))
             if isinstance(func_v, Const):
                 obj = func_v.obj
                 if type(obj) is types.FunctionType:
-                    if self._lf.call_splice_function(instr, obj, len(explicit), 4, explicit_args=explicit):
+                    if self._lf.call_splice_function(
+                            instr, obj, len(explicit), 4, kwnames=kwnames_ex, explicit_args=explicit,
+                    ):
                         return True
 
-                    if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
+                    if not kwnames_ex and all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
                             instr, obj, len(explicit), 4, explicit_args=explicit):
                         return True
 
@@ -712,12 +824,13 @@ class Inliner:
                             fn,
                             len(explicit) + 1,
                             4,
+                            kwnames=kwnames_ex,
                             explicit_args=explicit,
                             bound_self=obj.__self__,
                     ):
                         return True
 
-                    if all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
+                    if not kwnames_ex and all(a.rep not in NUMBERS for a in explicit) and self._call_bound(
                             instr,
                             fn,
                             len(explicit) + 1,
@@ -728,10 +841,31 @@ class Inliner:
                         return True
 
                 elif isinstance(obj, type):
-                    if self._call_ctor(instr, func_v, obj, len(explicit), 4, explicit_args=explicit):
+                    if self._call_ctor(
+                            instr, func_v, obj, len(explicit), 4, kwnames=kwnames_ex, explicit_args=explicit,
+                    ):
+                        return True
+
+            elif (
+                func_v.rep is Rep.REF and
+                not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
+            ):
+                cal_ex = self._lf.profile.read(Callees, instr.offset)
+                if cal_ex is not None and cal_ex.kind == 'function' and type(cal_ex.func) is types.FunctionType:
+                    fn_ex = cal_ex.func
+                    if self._lf.call_splice_function(
+                        instr,
+                        fn_ex,
+                        len(explicit),
+                        4,
+                        kwnames=kwnames_ex,
+                        explicit_args=explicit,
+                        guard_is=(func_v, fn_ex),
+                    ):
                         return True
 
             if (
+                    not kwnames_ex and
                     isinstance(func_v, VirtualBoundMethod) and
                     len(explicit) <= 8 and
                     all(a.rep not in NUMBERS for a in explicit)
@@ -759,7 +893,7 @@ class Inliner:
                 to_release.extend(
                     e.value for e in window[1:]
                     if e.owned and e.value.rep is Rep.REF and not isinstance(
-                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
                 )
                 self._lf.release_at(instr, to_release)
                 if self._lf.inline is None:
@@ -768,9 +902,10 @@ class Inliner:
                 return True
 
             if (
+                    not kwnames_ex and
                     len(explicit) <= 8 and
                     all(a.rep not in NUMBERS for a in explicit) and
-                    not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                    not isinstance(func_v, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod)) and
                     func_v.rep is Rep.REF and st.stack[-4].local is None
             ):
                 self._lf.call_out(skip_top=4)
@@ -793,12 +928,17 @@ class Inliner:
                 self._lf.release_at(instr, [
                     e.value for e in window
                     if e.owned and e.value.rep is Rep.REF and not isinstance(
-                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                        e.value, (VirtualTuple, VirtualEmptyDict, VirtualDict, VirtualBoundMethod))
                 ])
                 if self._lf.inline is None:
                     self._lf.emit_at(self._lf.arena.alloc(CheckBreaker, instr=instr, state=self._lf.frame_state(then)))
                 self._lf.ran_python(then)
                 return True
+
+        # If `kw_v` was a `VirtualDict` and we couldn't splice, materialize an exact fresh copy before falling through!
+        if isinstance(kw_v, VirtualDict):
+            st.stack[-1] = self._lf.boxed(st.stack[-1])
+            kw_v = st.stack[-1].value
 
         if self._lf.observed:
             return False
@@ -2776,7 +2916,36 @@ class Inliner:
             else None
         )
         is_await_coro = False
-        if depth > _MAX_INLINE_DEPTH or not version:
+        if depth > _MAX_INLINE_DEPTH_VIRTUAL or not version:
+            return False
+
+        # Detect PEA-virtualizable arguments at this call site BEFORE sizing/depth gating so calls that would
+        # otherwise force a fresh object/container to escape receive PEA-aware priority and depth allowance.
+        virtual_arg_roots: set[Value] = set()
+        if ctor_inst is not None:
+            virtual_arg_roots.add(ctor_inst)
+
+        if bound_self_val is not None and _is_virtual_arg(bound_self_val):
+            virtual_arg_roots.add(bound_self_val)
+
+        if varargs_tuple is not None and _is_virtual_arg(varargs_tuple):
+            virtual_arg_roots.add(varargs_tuple)
+
+        if explicit_args is not None:
+            for ea in explicit_args:
+                if _is_virtual_arg(ea):
+                    virtual_arg_roots.add(ea)
+        else:
+            has_bound_pre = bound_self_val is not None or bound_self is not _NO_BOUND_SELF
+            args_end_pre = len(st.stack) - (1 if kwnames else 0)
+            n_stack_args_pre = nparams - (1 if has_bound_pre else 0)
+            for at in range(max(0, args_end_pre - n_stack_args_pre), args_end_pre):
+                sv = st.stack[at].value
+                if _is_virtual_arg(sv):
+                    virtual_arg_roots.add(sv)
+
+        has_virtual_arg = bool(virtual_arg_roots)
+        if depth > _MAX_INLINE_DEPTH and not has_virtual_arg:
             return False
 
         if not self.plain(code):
@@ -2813,13 +2982,14 @@ class Inliner:
         func_defaults = func.__defaults__
         defaults = func_defaults or ()
         func_kwdefaults = func.__kwdefaults__
-        kw_slots: list[int] = []
+        kw_slots: list[tuple[int, int]] = []
+        varkw_pairs: list[tuple[str, int]] = []
         param_names = code_varnames(code)
         filled = [False] * (argcount + kwonly)
         for i in range(min(npos, argcount)):
             filled[i] = True
 
-        for k_obj in kwnames:
+        for j_kw, k_obj in enumerate(kwnames):
             k_name = ta.cast(str, k_obj)
             idx = -1
             for cand in range(posonly, argcount + kwonly):
@@ -2827,10 +2997,18 @@ class Inliner:
                     idx = cand
                     break
 
-            if idx < 0 or filled[idx]:
-                return False  # (unknown/posonly/duplicate kwarg or non-empty **kwargs: runtime handles)
+            if idx < 0:
+                if has_varkw and len(varkw_pairs) < 8:
+                    varkw_pairs.append((k_name, j_kw))
+                    continue
+                return False  # (unknown/posonly kwarg: runtime handles)
+            if filled[idx]:
+                return False  # (duplicate kwarg: runtime handles)
             filled[idx] = True
-            kw_slots.append(idx)
+            kw_slots.append((idx, j_kw))
+
+        if varkw_pairs and is_await_coro:
+            return False
 
         first_default = argcount - len(defaults)
         pos_defaults: list[tuple[int, object]] = []
@@ -2888,7 +3066,14 @@ class Inliner:
 
         if ctor_inst is not None and not _returns_only_none(decoded, code):
             return False
-        max_instrs = _MAX_INLINE_INSTRS_WRAPPER if (kwonly or has_varargs or has_varkw) else _MAX_INLINE_INSTRS
+
+        if kwonly or has_varargs or has_varkw:
+            max_instrs = _MAX_INLINE_INSTRS_WRAPPER
+        elif has_virtual_arg:
+            max_instrs = _MAX_INLINE_INSTRS_VIRTUAL
+        else:
+            max_instrs = _MAX_INLINE_INSTRS
+
         order = self._body_of(decoded, handlers=True, max_instrs=max_instrs)
         if order is None:
             return False
@@ -2901,7 +3086,10 @@ class Inliner:
         ):
             return False
 
-        raw_instrs = sum(len(b.instrs) for b in order)
+        by_lbl_ord = {b.label: b for b in decoded.blocks}
+        live_instrs = sum(len(b.instrs) for b in order if not self._only_raises(by_lbl_ord, b))
+        if depth > _MAX_INLINE_DEPTH and live_instrs > _VIRTUAL_ARG_EXTRA_DEPTH_INSTRS:
+            return False
 
         # everything below is undone if the body turns out not to be one to splice
         outer = (
@@ -3011,8 +3199,8 @@ class Inliner:
             params: list[Local] = [UNBOUND] * (argcount + kwonly)
             for i in range(min(npos, argcount)):
                 params[i] = arg_vals[i]
-            for j, slot in enumerate(kw_slots):
-                params[slot] = arg_vals[npos + j]
+            for slot, j_kw in kw_slots:
+                params[slot] = arg_vals[npos + j_kw]
 
             for i, default in pos_defaults:
                 params[i] = self._lf.emit_at(self._lf.arena.alloc(Const, obj=default, type=fixed_type(default)))
@@ -3049,8 +3237,13 @@ class Inliner:
                     ]
                     params.append(self._lf.emit_at(self._lf.arena.alloc(VirtualTuple, args=clean_extra)))
 
+            varkw_slot = -1
             if has_varkw:
-                params.append(self._lf.emit_at(self._lf.arena.alloc(VirtualEmptyDict)))
+                varkw_slot = len(params)
+                if not varkw_pairs:
+                    params.append(self._lf.emit_at(self._lf.arena.alloc(VirtualEmptyDict)))
+                else:
+                    params.append(UNBOUND)  # populated inside spliced entry block with owned `BuildDict`
 
             total_params = len(params)
             if outer_inline is None:
@@ -3112,6 +3305,23 @@ class Inliner:
                     ctor_inst=ctor_inst,
                 )
 
+            if varkw_pairs and varkw_slot >= 0:
+                vk_args: list[Value] = []
+                vk_owned: list[bool] = []
+                for k_name, j_kw in varkw_pairs:
+                    k_const = self._lf.emit_at(self._lf.arena.alloc(Const, obj=k_name, type=str))
+                    v_entry = self._lf.boxed(Entry(arg_vals[npos + j_kw], owned=False))
+                    vk_args.append(k_const)
+                    vk_args.append(v_entry.value)
+                    vk_owned.append(False)
+                    vk_owned.append(v_entry.owned)
+                bd_kw = self._lf.emit_at(self._lf.arena.alloc(
+                    BuildDict, args=vk_args, owned=tuple(vk_owned),
+                ))
+                params[varkw_slot] = bd_kw
+                ctx.owned_locals.add(varkw_slot)
+                self._lf.fresh_varkw_dicts.add(bd_kw)
+
             inner = State(
                 [],
                 params + [UNBOUND] * (code.co_nlocals - total_params),
@@ -3119,6 +3329,13 @@ class Inliner:
                 dict(caller.floats),
                 dict(caller.types),
             )
+            if (
+                varkw_pairs and
+                varkw_slot >= 0 and
+                isinstance(vk_v := params[varkw_slot], Value) and
+                (dver := _rt.type_version(dict))
+            ):
+                inner.types[vk_v] = TypeFact(dict, dver)
             if va_slot >= 0 and isinstance(va_v := params[va_slot], Value) and (tver := _rt.type_version(tuple)):
                 inner.types[va_v] = TypeFact(tuple, tver)
             profile = self._lf.profiles(code) if self._lf.profiles is not None else None
@@ -3281,21 +3498,57 @@ class Inliner:
                 ):
                     raise NotInlinedError('unprofiled callee needs profile')
 
-            lifted_ops = sum(len(b.ops) for b in self._lf.graph.blocks[blocks_mark:])
-            eff_ops = sum(
-                1
+            spliced_all_ops = [
+                op
                 for b in self._lf.graph.blocks[blocks_mark:]
                 for op in b.ops
+            ]
+            lifted_ops = len(spliced_all_ops)
+            eff_ops = sum(
+                1
+                for op in spliced_all_ops
                 if not isinstance(op, _BOOKKEEPING_INLINE_OPS)
             )
-            if raw_instrs > _MAX_INLINE_SOFT_INSTRS and lifted_ops > _MAX_INLINE_LIFTED_OPS:
+
+            virt_aliases: set[Value] = set()
+            pea_eff_ops = eff_ops
+            if has_virtual_arg:
+                virt_aliases = set(virtual_arg_roots)
+                for op in spliced_all_ops:
+                    if isinstance(op, _ops.Dup) and op.args[0] in virt_aliases:
+                        virt_aliases.add(op)
+
+                pea_eff_ops = sum(
+                    1
+                    for op in spliced_all_ops
+                    if (
+                        not isinstance(op, _BOOKKEEPING_INLINE_OPS) and
+                        not (
+                            isinstance(op, _PEA_ELIDABLE_OPS) and (
+                                (isinstance(op, _ops.Contains) and len(op.args) >= 2 and op.args[1] in virt_aliases) or
+                                (not isinstance(op, _ops.Contains) and bool(op.args) and op.args[0] in virt_aliases)
+                            )
+                        )
+                    )
+                )
+
+            soft_lifted_cap = _MAX_INLINE_LIFTED_OPS_VIRTUAL if has_virtual_arg else _MAX_INLINE_LIFTED_OPS
+            soft_ops_val = pea_eff_ops if has_virtual_arg else lifted_ops
+            if live_instrs > _MAX_INLINE_SOFT_INSTRS and soft_ops_val > soft_lifted_cap:
                 raise NotInlinedError('body too large after folding')
 
             if outer_inline is None:
                 budget = _MAX_TOTAL_SPLICED_OPS_LOOP if self._lf.cur.loop else _MAX_TOTAL_SPLICED_OPS_STRAIGHT
+                if has_virtual_arg and pea_eff_ops <= _VIRTUAL_ARG_BUDGET_MAX_EFF_OPS:
+                    budget += (
+                        _VIRTUAL_ARG_BUDGET_BONUS_LOOP
+                        if self._lf.cur.loop
+                        else _VIRTUAL_ARG_BUDGET_BONUS_STRAIGHT
+                    )
+
                 if (
                         self._spliced_ops >= budget and
-                        raw_instrs > _TINY_INLINE_INSTRS and
+                        live_instrs > _TINY_INLINE_INSTRS and
                         lifted_ops > _TINY_INLINE_LIFTED_OPS and
                         eff_ops > _TINY_INLINE_EFF_OPS
                 ):
@@ -3315,17 +3568,12 @@ class Inliner:
                     if all(w.held.callouts > 0 for w in exits):
                         # Don't pay paal_hir_push_callee for a 1-callout wrapper whose call-out stayed an
                         # unspecialized generic `Call` (e.g. `PartTransform.__call__` -> `self._transform(part)`).
-                        spliced_ops = [
-                            op
-                            for b in self._lf.graph.blocks[blocks_mark:]
-                            for op in b.ops
-                        ]
                         has_unspec_call = any(
                             type(op) is Call and not op.vectorcall
-                            for op in spliced_ops
+                            for op in spliced_all_ops
                         )
                         mono_ok = any_mono and not has_unspec_call
-                        fl_calls = [op for op in spliced_ops if isinstance(op, (CallKnown, CallBound))]
+                        fl_calls = [op for op in spliced_all_ops if isinstance(op, (CallKnown, CallBound))]
                         fl_wrapper = (
                             max_co == 1 and
                             lifted_ops <= 20 and
@@ -3333,10 +3581,23 @@ class Inliner:
                             bool(fl_calls) and
                             all(self._lf.is_state_frameless(op.state_addr) for op in fl_calls)
                         )
+                        callee_has_loop = any(isinstance(op, BackEdge) for op in spliced_all_ops)
+                        pea_non_escaping_wrapper = (
+                            has_virtual_arg and
+                            not callee_has_loop and
+                            max_co == 1 and
+                            pea_eff_ops <= _VIRTUAL_ARG_CALLOUT_MAX_EFF_OPS and
+                            not has_unspec_call and
+                            not any(
+                                isinstance(op, _ESCAPING_CALLOUT_OPS) and
+                                any(a in virt_aliases for a in op.args)
+                                for op in spliced_all_ops
+                            )
+                        )
                         limit = max(
                             max_uncond,
                             max_mono if mono_ok else 0,
-                            1 if (varargs_wrapper or fl_wrapper) else 0,
+                            1 if (varargs_wrapper or fl_wrapper or pea_non_escaping_wrapper) else 0,
                         )
                         if max_co > limit:
                             raise NotInlinedError('unconditional call-outs')
@@ -3382,7 +3643,7 @@ class Inliner:
         resumed_at: Block | None = ctx.resumed if outer_inline is None else None
         if resumed_at is not None:
             self._try_drop_pure_leaf_resumed(
-                resumed_at, raw_instrs, eff_ops, decoded, exits, ctx, ctor_inst, only_raises_blks,
+                resumed_at, live_instrs, eff_ops, decoded, exits, ctx, ctor_inst, only_raises_blks,
             )
         if resumed_at is not None and not self._resumes_at(resumed_at):
             # (nothing of the body can fail to go on: the block is not one, and the body simply follows)
@@ -3566,7 +3827,7 @@ class Inliner:
     def _try_drop_pure_leaf_resumed(
             self,
             resumed_at: Block,
-            raw_instrs: int,
+            live_instrs: int,
             eff_ops: int,
             decoded: DecodedCode,
             exits: ta.Sequence[_Exit],
@@ -3583,15 +3844,27 @@ class Inliner:
         """
 
         if (
-                (raw_instrs > 16 and eff_ops > _TINY_INLINE_EFF_OPS) or
-                ctor_inst is not None or ctx.quiet or ctx.counting
+                (live_instrs > 96 and eff_ops > 64) or
+                ctx.quiet or
+                ctx.counting
         ):
             return
+
         if any(i.handler is not None for i in decoded.instrs):
             return
+
         if any(w.held.ran_python or w.held.callouts > 0 for w in exits):
             return
+
         local_allocs: set[Value] = set()
+        if ctor_inst is not None:
+            if not isinstance(ctor_inst, _ops.AllocInstance):
+                return
+            cls_c = ctor_inst.cls
+            if cls_c.__weakrefoffset__ != 0 or any('__del__' in base.__dict__ for base in cls_c.__mro__):
+                return
+            local_allocs.add(ctor_inst)
+
         written_slots: set[tuple[Value, int]] = set()
         ext_mut_ops: set[_ops.Op] = set()
         to_strip_ops: list[_ops.Op] = []
@@ -3601,22 +3874,52 @@ class Inliner:
             for op in b.ops:
                 if isinstance(op, BackEdge):
                     return
+
                 if isinstance(op, _ops.AllocInstance):
                     cls_a = op.cls
                     if cls_a.__weakrefoffset__ != 0 or any('__del__' in base.__dict__ for base in cls_a.__mro__):
                         return
                     local_allocs.add(op)
-                elif (
-                        isinstance(op, _ops.StoreField) and op.slot and
-                        op.args[0] in local_allocs and op.args[1] not in local_allocs and
-                        (op.args[0], op.offset) not in written_slots
-                ):
-                    written_slots.add((op.args[0], op.offset))
-                elif isinstance(op, (_ops.StoreArrayInt, _ops.StoreArrayDouble)):
+
+                elif isinstance(op, _ops.CallRecord) and op.pure:
+                    cls_r = op.type
+                    if (
+                            cls_r is None or
+                            cls_r.__weakrefoffset__ != 0 or
+                            any('__del__' in base.__dict__ for base in cls_r.__mro__)
+                    ):
+                        return
+                    local_allocs.add(op)
+
+                elif isinstance(op, _PURE_LOCAL_CONTAINER_OPS) and op.state is None:
+                    local_allocs.add(op)
+
+                elif isinstance(op, _ops.StoreField) and op.slot:
+                    if op.args[0] in local_allocs:
+                        if op.args[1] in local_allocs or (op.args[0], op.offset) in written_slots:
+                            return
+                        written_slots.add((op.args[0], op.offset))
+
+                    elif op.keeps and op.args[1] not in local_allocs and ctor_inst is None:
+                        ext_mut_ops.add(op)
+
+                    else:
+                        return
+
+                elif isinstance(op, _ops.ListAppend) and op.args[0] in local_allocs and op.args[1] not in local_allocs:
+                    pass
+
+                elif isinstance(op, (_ops.StoreArrayInt, _ops.StoreArrayDouble, _ops.StructPackInto)):
+                    if ctor_inst is not None:
+                        return
                     ext_mut_ops.add(op)
+
                 elif isinstance(op, _ops.StoreMember):
                     if op.args[0] not in local_allocs:
+                        if ctor_inst is not None:
+                            return
                         ext_mut_ops.add(op)
+
                 elif not (
                         isinstance(op, _PURE_LEAF_ABORT_OPS) or
                         (

@@ -160,6 +160,8 @@ class PeaPlan:
     active_vids: set[VId] = dataclasses.field(default_factory=set)
     # VIds that were completely dropped (escaped immediately with zero win)
     aborted_vids: set[VId] = dataclasses.field(default_factory=set)
+    # VIds rejected on their own merits before cascaded abort propagation
+    root_aborted_vids: set[VId] = dataclasses.field(default_factory=set)
     # Synthetic Phis created by analysis
     synth_phis: list[SyntheticPhi] = dataclasses.field(default_factory=list)
     # Materialization sites
@@ -178,6 +180,8 @@ class PeaPlan:
     field_releases: list[tuple[VId, Block, Op | None, Value, bool]] = dataclasses.field(default_factory=list)
     # Unwrapped BoxInt/BoxFloat/BoxBool ops whose boxing may become dead
     unwrapped_boxes: dict[VId, list[tuple[Block, Op]]] = dataclasses.field(default_factory=dict)
+    # `load_scalar_box` ops whose ref was stolen by an active virtual object (must close if Box* survives)
+    stolen_scalar_box_loads: set[Op] = dataclasses.field(default_factory=set)
     # Operand rewrites when an op/term/phi consumes an escaped/folded virtual value
     op_arg_rewrites: list[tuple[VId | None, Op, int, Value]] = dataclasses.field(default_factory=list)
     term_val_rewrites: list[tuple[VId | None, Block, Value, bool | None]] = dataclasses.field(default_factory=list)

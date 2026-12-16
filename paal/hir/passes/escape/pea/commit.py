@@ -37,6 +37,9 @@ from ....ir.ops import BoolNot
 from ....ir.ops import BoxBool
 from ....ir.ops import BoxFloat
 from ....ir.ops import BoxInt
+from ....ir.ops import BuildDict
+from ....ir.ops import BuildEmptyDict
+from ....ir.ops import BuildList
 from ....ir.ops import BuildTuple
 from ....ir.ops import CallRecord
 from ....ir.ops import Close
@@ -51,17 +54,21 @@ from ....ir.ops import GuardClassVersion
 from ....ir.ops import GuardFunction
 from ....ir.ops import IntCompare
 from ....ir.ops import IsNone
+from ....ir.ops import ListAppend
 from ....ir.ops import LoadLocal
 from ....ir.ops import MaterializeLocal
 from ....ir.ops import Null
 from ....ir.ops import Op
 from ....ir.ops import Release
+from ....ir.ops import Resumed
 from ....ir.ops import StoreField
 from ....ir.ops import StoreLocal
 from ....ir.ops import StoreMember
 from ....ir.ops import SwapLocal
 from ....ir.ops import Tuple2Eq
 from ....ir.ops import TupleCompare
+from ....ir.ops import VirtualDict
+from ....ir.ops import VirtualList
 from ....ir.ops import VirtualRecord
 from ....ir.ops import VirtualTuple
 from ....ir.reps import Rep
@@ -84,8 +91,10 @@ from .effects import ResumedCut
 from .effects import SnapshotReq
 from .effects import SyntheticPhi
 from .model import AllocDesc
+from .model import DictDesc
 from .model import FieldKey
 from .model import FieldSlot
+from .model import ListDesc
 from .model import ObjectDesc
 from .model import RecordDesc
 from .model import TupleDesc
@@ -702,7 +711,13 @@ class _Committer:
             ordered_in: list[Value] = []
             need_owned_ref = (
                 sp.rep is Rep.REF and
-                any(not self._is_always_alive_ref(v) for v in inc_by_pred.values())
+                any(
+                    (rv_i := self._resolve(v)) is not phi and (
+                        rv_i.rep in (Rep.INT, Rep.FLOAT) or
+                        not self._is_always_alive_ref(rv_i)
+                    )
+                    for v in inc_by_pred.values()
+                )
             )
             for pred in sp.block.preds:
                 raw_opt = inc_by_pred.get(pred)
@@ -903,14 +918,77 @@ class _Committer:
             owned_flags: list[bool] = []
             for k in range(desc.size):
                 slot = mr.fields[('t', k)]
+                n_before = len(out_ops)
                 ev = self._coerce_to_rep(out_ops, slot.val, Rep.REF)
                 elems.append(ev)
-                # BoxInt/BoxFloat/BoxBool created fresh above are owned; Const/param are borrowed
-                is_fresh_box = isinstance(ev, (BoxInt, BoxFloat, BoxBool)) and ev in out_ops
+                is_fresh_box = len(out_ops) > n_before and isinstance(ev, (BoxInt, BoxFloat, BoxBool))
                 owned_flags.append(is_fresh_box)
+
             bt = ta.cast(Op, g.add(g.arena.alloc(BuildTuple, args=elems, owned=tuple(owned_flags), type=tuple)))
             out_ops.append(bt)
             mat_op = bt
+
+        elif isinstance(desc, ListDesc):
+            n_lst = len(mr.fields)
+            elems_l: list[Value] = []
+            owned_l: list[bool] = []
+            for k in range(n_lst):
+                slot = mr.fields[('l', k)]
+                n_before = len(out_ops)
+                ev = self._coerce_to_rep(out_ops, slot.val, Rep.REF)
+                elems_l.append(ev)
+                is_fresh_box = len(out_ops) > n_before and isinstance(ev, (BoxInt, BoxFloat, BoxBool))
+                owned_l.append(is_fresh_box)
+
+            head_n = min(n_lst, 8)
+            bl = ta.cast(Op, g.add(g.arena.alloc(
+                BuildList,
+                args=elems_l[:head_n],
+                owned=tuple(owned_l[:head_n]),
+                type=list,
+            )))
+            out_ops.append(bl)
+
+            for k in range(head_n, n_lst):
+                out_ops.append(ta.cast(Op, g.add(g.arena.alloc(
+                    ListAppend,
+                    args=[bl, elems_l[k]],
+                    owned=owned_l[k],
+                ))))
+
+            mat_op = bl
+
+        elif isinstance(desc, DictDesc):
+            n_dct = len(mr.fields)
+            if n_dct == 0:
+                bd = ta.cast(Op, g.add(g.arena.alloc(BuildEmptyDict, type=dict)))
+                out_ops.append(bd)
+                mat_op = bd
+            else:
+                kv_args: list[Value] = []
+                kv_owned: list[bool] = []
+                for slot in mr.fields.values():
+                    k_meta = check.isinstance(slot.meta, Const)
+                    k_op = ta.cast(Op, g.add(g.arena.alloc(Const, obj=k_meta.obj, type=type(k_meta.obj))))
+                    out_ops.append(k_op)
+
+                    n_before = len(out_ops)
+                    vv = self._coerce_to_rep(out_ops, slot.val, Rep.REF)
+                    is_fresh_box = len(out_ops) > n_before and isinstance(vv, (BoxInt, BoxFloat, BoxBool))
+
+                    kv_args.append(k_op)
+                    kv_args.append(vv)
+                    kv_owned.append(False)
+                    kv_owned.append(is_fresh_box)
+
+                bd = ta.cast(Op, g.add(g.arena.alloc(
+                    BuildDict,
+                    args=kv_args,
+                    owned=tuple(kv_owned),
+                    type=dict,
+                )))
+                out_ops.append(bd)
+                mat_op = bd
 
         elif isinstance(desc, AllocDesc):
             ai = ta.cast(Op, g.add(g.arena.alloc(
@@ -1401,11 +1479,63 @@ class _Committer:
             if (cached := _lookup_dom_vr(dom_sig)) is not None:
                 cache[vid] = cached
                 return cached
+
             vt = ta.cast(Op, g.add(g.arena.alloc(VirtualTuple, args=targs)))
             out_ops.append(vt)
             cache[vid] = vt
             self._dom_vr_cache.setdefault(dom_sig, []).append((self._cur_blk, vt))
             return vt
+
+        if isinstance(desc, ListDesc):
+            n_lst_s = len(fields)
+            lvals = [_snap_val(fields[('l', k)]) for k in range(n_lst_s)]
+            dom_sig = ('list', nf_val, tuple(lvals))
+            if (cached := _lookup_dom_vr(dom_sig)) is not None:
+                if nf_val is None:
+                    cache[vid] = cached
+                return cached
+
+            largs = [nf_val, *lvals] if nf_val is not None else lvals
+            vl = ta.cast(Op, g.add(g.arena.alloc(
+                VirtualList,
+                args=largs,
+                nullable=(nf_val is not None),
+            )))
+            out_ops.append(vl)
+            if nf_val is None:
+                cache[vid] = vl
+            self._dom_vr_cache.setdefault(dom_sig, []).append((self._cur_blk, vl))
+            return vl
+
+        if isinstance(desc, DictDesc):
+            d_items: list[tuple[object, type, Value]] = []
+            for slot in fields.values():
+                k_meta = check.isinstance(slot.meta, Const)
+                d_items.append((k_meta.obj, type(k_meta.obj), _snap_val(slot)))
+
+            dom_sig = ('dict', nf_val, tuple(d_items))
+            if (cached := _lookup_dom_vr(dom_sig)) is not None:
+                if nf_val is None:
+                    cache[vid] = cached
+                return cached
+
+            dargs: list[Value] = [nf_val] if nf_val is not None else []
+            for k_obj, k_cls, v_snap in d_items:
+                k_op = ta.cast(Op, g.add(g.arena.alloc(Const, obj=k_obj, type=k_cls)))
+                out_ops.append(k_op)
+                dargs.append(k_op)
+                dargs.append(v_snap)
+
+            vd = ta.cast(Op, g.add(g.arena.alloc(
+                VirtualDict,
+                args=dargs,
+                nullable=(nf_val is not None),
+            )))
+            out_ops.append(vd)
+            if nf_val is None:
+                cache[vid] = vd
+            self._dom_vr_cache.setdefault(dom_sig, []).append((self._cur_blk, vd))
+            return vd
 
         if isinstance(desc, RecordDesc):
             fvals_r = [_snap_val(fields[('r', k)]) for k in range(desc.nfields)]
@@ -1583,16 +1713,18 @@ class _Committer:
             return
         order = compute_rpo(self._g)
         box_to_raw: dict[Op, tuple[Value, bool]] = {}
+        stolen_loads = self._plan.stolen_scalar_box_loads
         for orig_lf, (_, raw_v, is_borrowed) in scalar_box_loads.items():
             bx = self._repl.get(orig_lf)
             if isinstance(bx, (BoxInt, BoxFloat, BoxBool)):
-                box_to_raw[bx] = (self._resolve(raw_v), is_borrowed)
+                box_to_raw[bx] = (self._resolve(raw_v), is_borrowed or orig_lf in stolen_loads)
         if not box_to_raw:
             return
 
         # Count non-kill, non-cold-state uses of each `bx`
         dead_boxes: set[Op] = set(box_to_raw.keys())
         box_kills: dict[Op, list[Op]] = {bx: [] for bx in box_to_raw}
+        multi_rel_strips: dict[Op, list[Op]] = {bx: [] for bx in box_to_raw}
 
         for b in order:
             for phi in b.phis:
@@ -1605,6 +1737,14 @@ class _Committer:
                     if isinstance(a, Op) and a in dead_boxes:
                         if is_single_kill(op, a):
                             box_kills[a].append(op)
+
+                        elif (
+                                isinstance(op, Release) and
+                                not op.observed and
+                                (op.state is None or not any(sv is a for sv in op.state.values()))
+                        ):
+                            multi_rel_strips[a].append(op)
+
                         else:
                             dead_boxes.discard(a)
 
@@ -1623,18 +1763,27 @@ class _Committer:
                         if isinstance(v, Op) and v in dead_boxes:
                             dead_boxes.discard(v)
 
-        # Any surviving `Box*` from a `borrowed=True` read has no Close/Release -> manage via `_owned_captures`!
-        for bx, (_, is_borrowed) in box_to_raw.items():
-            if is_borrowed and bx not in dead_boxes:
+        # Any surviving `Box*` from a `borrowed=True` read or stolen virtual capture has no Close/Release ->
+        # manage via `_owned_captures`!
+        for bx, (_, needs_close) in box_to_raw.items():
+            if needs_close and bx not in dead_boxes:
                 self._owned_captures.add(bx)
 
         if not dead_boxes:
             return
 
         to_delete: set[Op] = set(dead_boxes)
+        rels_to_strip: dict[Op, set[Op]] = {}
         for bx in dead_boxes:
             self._state_unbox_repl[bx] = box_to_raw[bx][0]
             to_delete.update(box_kills[bx])
+            for rop in multi_rel_strips[bx]:
+                rels_to_strip.setdefault(rop, set()).add(bx)
+
+        for rop, strip_set in rels_to_strip.items():
+            rop.args = [a for a in rop.args if a not in strip_set]
+            if not rop.args:
+                to_delete.add(rop)
 
         for b in order:
             if any(op in to_delete for op in b.ops):
@@ -1748,7 +1897,15 @@ class _Committer:
                 v = stack.pop()
                 if v in owned:
                     res.add(v)
-                elif isinstance(v, (VirtualRecord, VirtualTuple)) and v not in seen_vr:
+                elif isinstance(
+                    v,
+                    (
+                        VirtualRecord,
+                        VirtualTuple,
+                        VirtualList,
+                        VirtualDict,
+                    ),
+                ) and v not in seen_vr:
                     seen_vr.add(v)
                     stack.extend(v.args)
             return res
@@ -1775,6 +1932,8 @@ class _Committer:
                             if inc in owned:
                                 out_s.add(inc)
 
+                out_s = {v for v in out_s if self._doms(def_blk[v], b)}
+
                 cur = set(out_s)
                 if b.term is not None:
                     cur.update(_collect_owned_uses(b.term.operands()))
@@ -1787,6 +1946,8 @@ class _Committer:
                 for phi in b.phis:
                     if phi in owned:
                         cur.discard(phi)
+
+                cur = {v for v in cur if self._doms(def_blk[v], b)}
 
                 if out_s != live_out[b] or cur != live_in[b]:
                     live_out[b] = out_s
@@ -1828,6 +1989,19 @@ class _Committer:
                 cf.discard_result,
             )
 
+        def _owned_on_state(st: FrameState) -> set[Value]:
+            # Values already owned by a Python stack slot (caller or any spliced callee) MUST NOT also be added
+            # to `state.drops`: on a leave before the stealing capture (e.g. virtual `BuildTuple`), the interpreter
+            # stack already owns the value's single refcount, so dropping it too would double-free it!
+            out = {e.value for e in st.stack if e.owned}
+            cf = st.callee
+            while cf is not None:
+                for e in cf.stack:
+                    if e.owned:
+                        out.add(e.value)
+                cf = cf.parent
+            return out
+
         edge_closes: list[tuple[Block, Block, list[Value]]] = []
         for b in order:
             # Find last use index in `b` for each owned value live in `b` that is NOT in `live_out[b]`
@@ -1843,10 +2017,16 @@ class _Committer:
                 # Add currently live owned refs to leaving op's `state.drops` (including spliced ops!)
                 if op.state is not None and cur_live:
                     rel_args = set(op.args) if isinstance(op, Release) else ()
+                    owned_on_st = _owned_on_state(op.state)
 
                     add_d = [
                         v for v in cur_live
-                        if v not in op.state.drops and v is not op and v not in rel_args
+                        if (
+                            v not in op.state.drops and
+                            v is not op and
+                            v not in rel_args and
+                            v not in owned_on_st
+                        )
                     ]
                     if add_d:
                         add_d_set = set(add_d)
@@ -1886,7 +2066,11 @@ class _Committer:
             # Handle terminator drops and outgoing-edge transitions
             term = b.term
             if isinstance(term, (Leave, Raise, ForIter)) and cur_live:
-                add_td = [v for v in cur_live if v not in term.state.drops]
+                owned_on_tst = _owned_on_state(term.state)
+                add_td = [
+                    v for v in cur_live
+                    if v not in term.state.drops and v not in owned_on_tst
+                ]
                 if add_td:
                     add_td_set = set(add_td)
                     new_tstack = tuple(
@@ -1943,6 +2127,12 @@ class _Committer:
 
         # Emit per-edge `Close` ops on multi-successor edges where an owned capture died on one arm
         for b, s, dying in edge_closes:
+            if s.ops and isinstance(s.ops[0], Resumed):
+                # Never emit a fake-edge `Close` into a `Resumed` block (`Branch(True) -> Resumed` is never taken;
+                # any live owned capture inside the spliced body is already closed via `op.state.drops` on leave,
+                # and `Resumed` must remain `s.ops[0]`!).
+                continue
+
             if len(s.preds) == 1 and s.preds[0] is b:
                 prefix_c = [ta.cast(Op, g.add(g.arena.alloc(Close, args=[v]))) for v in dying]
                 s.ops = prefix_c + s.ops

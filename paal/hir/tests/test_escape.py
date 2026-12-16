@@ -3392,3 +3392,157 @@ def test_nullable_inline_value_fields_and_jump_threading() -> None:
         ],
     )
     check(read_null_con_local, [(c_some,), (c_none,)], [(_TestNullCon(_TestNullSym(9, 8)),)])
+
+
+def _missing_field(name: str) -> ta.Callable[[], ta.Any]:
+    def _raise() -> ta.Any:
+        raise TypeError(f'missing {name}')
+
+    return _raise
+
+
+@dc.dataclass
+class _SeqNodeWithFactories:
+    start: int = dc.field(default_factory=_missing_field('start'))
+    end: int | None = None
+    is_flow: bool = dc.field(default_factory=_missing_field('is_flow'))
+    values: list[ta.Any] = dc.field(default_factory=_missing_field('values'))
+    comments: list[ta.Any] = dc.field(default_factory=list)
+    entries: list[ta.Any] = dc.field(default_factory=list)
+    extra: dict[str, ta.Any] = dc.field(default_factory=_missing_field('extra'))
+
+
+def test_pea_materialization_multi_owned_alias_no_uaf() -> None:
+    """
+    Regression test for PEA materialization refcount multiplicity (`ObjState.live_refs`):
+    when a virtual `BuildList` / `BuildEmptyDict` is passed to a spliced stdlib dataclass `__init__` with
+    `default_factory` sentinel branches (so PEA sees a deferred materialization block after cold branches,
+    an elided `Dup` stolen by `StoreField(fresh, owned=True)`, AND a surviving caller `Release`), materialization
+    MUST NOT under-count refcounts or cause list/dict freelist aliasing across sequentially created nodes.
+    """
+
+    def make_seq(start: int, is_flow: bool) -> _SeqNodeWithFactories:
+        return _SeqNodeWithFactories(start=start, is_flow=is_flow, values=[], extra={})
+
+    def make_seq_wrapper(start: int, is_flow: bool) -> _SeqNodeWithFactories:
+        node = make_seq(start, is_flow)
+        if node.end is not None:
+            return node
+        return node
+
+    def make_pair_distinct(n: int) -> tuple[bool, bool, int]:
+        nodes: list[_SeqNodeWithFactories] = []
+        for i in range(n):
+            nd = make_seq_wrapper(i, bool(i & 1))
+            nd.values.append(i)
+            nd.extra['k'] = i
+            nodes.append(nd)
+        same_list = any(nodes[i].values is nodes[j].values for i in range(n) for j in range(i + 1, n))
+        same_dict = any(nodes[i].extra is nodes[j].extra for i in range(n) for j in range(i + 1, n))
+        total = sum(nd.values[0] + nd.extra['k'] for nd in nodes)
+        return same_list, same_dict, total
+
+    check(make_seq_wrapper, [(1, True), (2, False)], [(0, False), (99, True)])
+    check(make_pair_distinct, [(6,), (8,)], [(2,), (10,)])
+    with hir_session(threshold=2, direct_entries=True):
+        drive(make_seq_wrapper, [(1, True), (2, False)])
+        drive(make_pair_distinct, [(8,)])
+        same_l, same_d, tot = make_pair_distinct(12)
+        assert not same_l, 'list freelist aliasing detected!'
+        assert not same_d, 'dict freelist aliasing detected!'
+        assert tot == sum(2 * i for i in range(12))
+
+
+class _AliasTag:
+    __slots__ = ('origin',)
+
+    def __init__(self, origin: object) -> None:
+        self.origin = origin
+
+
+_TAG_A = object()
+_TAG_B = object()
+_TAG_C = object()
+_TAG_D = object()
+
+
+def test_pea_edge_mat_locals_loop_phi_and_half_virtual_live_flag() -> None:
+    """
+    Regression tests for three PEA CFG/merge soundness invariants uncovered by 5-round stdlib soak:
+    1. Conditional `ListAppend` before merge (`materialize_on_preds` MUST emit per-pred `StoreLocal`).
+    2. Multi-entry loop header materialization + Round-2 merged synthetic `vid` abort (`add_synth_phi` carries
+       entry-merged `SyntheticPhi` across loop back-edges; `block_merge_couplings` aborts bidirectionally).
+    3. `half_virtual` + conditional local `live_flag` across a diamond and downstream flush (`IsInstance` must NOT
+       overwrite a real local slot with the virtual-path tuple when `live_flag == False`).
+    """
+
+    def cond_append_and_sort(flag: bool) -> list[str]:
+        items = ['B', 'A', 'C']
+        if flag:
+            items.append('NoValue')
+        items.sort()
+        return items
+
+    def multi_entry_loop_digits(x: int, base: int) -> str:
+        digits: list[int] = []
+        sign = 0
+        if x < 0:
+            sign, x = 1, -x
+        while x:
+            x, r = divmod(x, base)
+            digits.append(int(r))
+        digits.reverse()
+        digits = digits or [0]
+        return ('-' if sign else '') + ''.join('0123456789abcdef'[i] for i in digits)
+
+    def _spliced_identity(obj: object) -> object:
+        if obj is None:
+            return type(None)
+        if isinstance(obj, str):
+            return obj
+        return obj
+
+    def half_virtual_tuple_diamond(arg: object, allow: bool = False, is_arg: bool = True) -> str:
+        invalid: tuple[object, ...] = (_TAG_A, _TAG_B)
+        if not allow:
+            invalid += (_TAG_C,)
+            if is_arg:
+                invalid += (_TAG_D,)
+        arg = _spliced_identity(arg)
+        if isinstance(arg, _AliasTag) and arg.origin in invalid:
+            return 'bad'
+        return 'ok'
+
+    check(cond_append_and_sort, [(False,), (True,)], [(True,), (False,)])
+    check(
+        multi_entry_loop_digits,
+        [(12345, 10), (-12345, 16), (0, 2)],
+        [(1, 2), (-1, 8), ((1 << 80) + 7, 16), (-((1 << 80) + 7), 10)],
+    )
+    check(
+        half_virtual_tuple_diamond,
+        [(int, False, True), (str, False, False), (_TAG_C, True, True)],
+        [
+            (_AliasTag(_TAG_C), False, True),
+            (_AliasTag(_TAG_D), False, True),
+            (_AliasTag(_TAG_D), False, False),
+            (_AliasTag(_TAG_A), True, True),
+        ],
+    )
+
+    with hir_session(threshold=2, direct_entries=True):
+        drive(cond_append_and_sort, [(False,), (True,)])
+        assert cond_append_and_sort(False) == ['A', 'B', 'C']
+        assert cond_append_and_sort(True) == ['A', 'B', 'C', 'NoValue']
+
+        drive(multi_entry_loop_digits, [(12345, 10), (-12345, 16), (0, 2)])
+        assert multi_entry_loop_digits(-12345, 16) == '-3039'
+        assert multi_entry_loop_digits(0, 2) == '0'
+        assert multi_entry_loop_digits((1 << 70) + 5, 16) == f'{(1 << 70) + 5:x}'
+
+        drive(half_virtual_tuple_diamond, [(int, False, True), (str, False, False), (_TAG_C, True, True)])
+        assert half_virtual_tuple_diamond(_AliasTag(_TAG_C), False, True) == 'bad'
+        assert half_virtual_tuple_diamond(_AliasTag(_TAG_D), False, True) == 'bad'
+        assert half_virtual_tuple_diamond(_AliasTag(_TAG_D), False, False) == 'ok'
+        assert half_virtual_tuple_diamond(_AliasTag(_TAG_C), True, True) == 'ok'
+        assert half_virtual_tuple_diamond(_AliasTag(_TAG_A), True, True) == 'bad'

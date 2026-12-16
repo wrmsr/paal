@@ -610,3 +610,137 @@ def test_paal_asm_uses_struct_ops_and_frameless_linkers() -> None:
         assert md_arm.get('frameless_offset') is not None, md_arm
         assert _rt.get_code_state(Amd64Linker.apply.__code__)['deopts'] == 0
         assert _rt.get_code_state(Arm64Linker.apply.__code__)['deopts'] == 0
+
+
+_S_I32 = struct.Struct('<i')
+_PACK_I32_INTO = _S_I32.pack_into
+_UNPACK_I32_FROM = _S_I32.unpack_from
+_UNPACK_I32 = _S_I32.unpack
+
+
+def test_hoisted_bytearray_arraybuf_loop_and_edges() -> None:
+    """
+    Verify loop-hoisted `ArrayBuf(typecode='ba')` + `ArrayLen` + `ArrayUnlock` for `StructPackInto` and
+    `StructUnpackByteArray`, including negative offsets, exact `unpack`, empty `bytearray(0)` slow fallback,
+    OOB leaves, unsafe-op lock suppression (`ByteArrayItem`/`ByteArrayExtend`), and concurrent MT resizing.
+    """
+
+    def pack_and_sum(buf: bytearray, n: int) -> int:
+        for i in range(n):
+            struct.pack_into('<ii', buf, i * 8, i * 3, -i)
+        acc = 0
+        for i in range(n):
+            a = _UNPACK_I32_FROM(buf, i * 8)[0]
+            b = _UNPACK_I32_FROM(buf, i * 8 + 4)[0]
+            acc += a + b
+        return acc
+
+    def neg_offset_sum(buf: bytearray, offs: list[int]) -> int:
+        acc = 0
+        for o in offs:
+            acc += _UNPACK_I32_FROM(buf, o)[0]
+        return acc
+
+    def exact_unpack_sum(buf: bytearray, n: int) -> int:
+        acc = 0
+        for _ in range(n):
+            acc += _UNPACK_I32(buf)[0]
+        return acc
+
+    def with_ba_item(buf: bytearray, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            acc += _UNPACK_I32_FROM(buf, i * 4)[0] + buf[i * 4]
+        return acc
+
+    def with_ba_extend(buf: bytearray, n: int) -> int:
+        acc = 0
+        for i in range(n):
+            buf.extend(b'\x00\x00\x00\x00')
+            _PACK_I32_INTO(buf, i * 4, i)
+            acc += _UNPACK_I32_FROM(buf, i * 4)[0]
+        return acc
+
+    with hir_session(threshold=2):
+        ba64 = bytearray(64)
+        drive(pack_and_sum, [(ba64, 8)])
+        g_ps = graph_of(pack_and_sum)
+        assert "ArrayBuf 'ba'" in g_ps and 'ArrayLen' in g_ps and 'ArrayUnlock' in g_ps, g_ps
+        assert 'StructPackInto' in g_ps and 'StructUnpackByteArray' in g_ps, g_ps
+        assert pack_and_sum(bytearray(64), 8) == sum(i * 2 for i in range(8))
+
+        # Empty bytearray(0) (ob_start == NULL -> slow fallback) and OOB leave cleanly without lock leaks.
+        with pytest.raises(struct.error):
+            pack_and_sum(bytearray(0), 1)
+        with pytest.raises(struct.error):
+            pack_and_sum(bytearray(8), 2)
+        assert pack_and_sum(bytearray(32), 4) == sum(i * 2 for i in range(4))
+
+        ba16 = bytearray(struct.pack('<4i', 10, 20, 30, 40))
+        drive(neg_offset_sum, [(ba16, [0, 4, -8, -4])])
+        g_neg = graph_of(neg_offset_sum)
+        assert "ArrayBuf 'ba'" in g_neg and 'StructUnpackByteArray' in g_neg, g_neg
+        assert neg_offset_sum(ba16, [0, -16, 4, -4]) == 10 + 10 + 20 + 40
+        with pytest.raises(struct.error):
+            neg_offset_sum(ba16, [-20])
+
+        ba4 = bytearray(struct.pack('<i', 11))
+        drive(exact_unpack_sum, [(ba4, 6)])
+        g_ex = graph_of(exact_unpack_sum)
+        assert "ArrayBuf 'ba'" in g_ex and 'StructUnpackByteArray' in g_ex, g_ex
+        assert exact_unpack_sum(ba4, 5) == 55
+        with pytest.raises(struct.error):
+            exact_unpack_sum(bytearray(12), 1)
+
+        # `ByteArrayItem` inside loop must suppress `ArrayUnlock` (no self-deadlock on aliasing mutex).
+        drive(with_ba_item, [(ba16, 4)])
+        assert 'ArrayUnlock' not in graph_of(with_ba_item), graph_of(with_ba_item)
+        assert with_ba_item(ba16, 4) == (10 + 20 + 30 + 40) * 2
+
+        # `ByteArrayExtend` inside loop must suppress `ArrayBuf 'ba'` hoisting completely.
+        drive(with_ba_extend, [(bytearray(), 4)])
+        assert "ArrayBuf 'ba'" not in graph_of(with_ba_extend), graph_of(with_ba_extend)
+        assert with_ba_extend(bytearray(), 5) == 10
+
+        # Concurrent MT stress on hoisted locked `ArrayBuf 'ba'` loop + concurrent resizer.
+        shared = bytearray(64)
+        errs: list[BaseException] = []
+        bar = threading.Barrier(4)
+
+        def run_ps() -> None:
+            try:
+                bar.wait(timeout=10.0)
+                for _ in range(400):
+                    try:
+                        pack_and_sum(shared, 4)
+                    except struct.error:
+                        pass
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        def run_resize() -> None:
+            try:
+                bar.wait(timeout=10.0)
+                for k in range(400):
+                    try:
+                        if k & 1:
+                            shared.extend(b'\x00' * 32)
+                        else:
+                            del shared[16:]
+                    except BufferError:
+                        pass
+            except BaseException as exc:  # noqa: BLE001
+                errs.append(exc)
+
+        ts = [
+            threading.Thread(target=run_ps),
+            threading.Thread(target=run_ps),
+            threading.Thread(target=run_resize),
+            threading.Thread(target=run_resize),
+        ]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(timeout=30.0)
+            assert not t.is_alive()
+        assert not errs, errs

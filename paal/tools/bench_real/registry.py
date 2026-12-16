@@ -56,3 +56,8 @@ def _workloads() -> dict[str, tuple[WorkloadModule, int]]:
 
 
 REAL_WORKLOADS = _workloads()
+
+# Excluded from default `bench real` runs (still runnable explicitly via `bench real <name>`):
+# `astvm` executes 462 unique functions including 13 KB AST dispatchers (up to ~460 KB machine code / ~18s per
+# single-threaded un-jitted QBE compile), taking ~18-19 min to settle on 1 compile worker.
+DEFAULT_EXCLUDED_REAL_WORKLOADS: frozenset[str] = frozenset({'astvm'})
