@@ -411,11 +411,48 @@ def _viter_array_int_step(
         leave_lbl: str,
 ) -> None:
     b = e.b
-    chk_st, chk_uniq, chk_loc, chk_sh, chk_sz, chk_tc, chk_q, chk_l, chk_u8, chk_i = (
-        e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+    (
+        chk_st,
+        chk_uniq,
+        chk_loc,
+        chk_sh,
+        chk_sz,
+        chk_tc,
+        chk_q,
+        chk_l,
+        chk_u8,
+        chk_i,
+    ) = (
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
     )
-    fast_u32, fast_q, ok_q, fast_u8, fast_i, slow, slow_got, slow_nonpos, done = (
-        e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(cold=True), e.cont(cold=True), e.cont(cold=True),
+    (
+        fast_u32,
+        fast_q,
+        ok_q,
+        fast_u8,
+        fast_i,
+        slow,
+        slow_got,
+        slow_nonpos,
+        done,
+    ) = (
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(),
+        e.cont(cold=True),
+        e.cont(cold=True),
+        e.cont(cold=True),
         e.cont(),
     )
     # Uncontended fast path (matching `_emit_array_uncontended` in `builtins.py`)
@@ -701,8 +738,20 @@ def for_iter_virtual_dict(
 
     b = e.b
     if not frozen:
-        tid_ok, mtx_ok, chk_hd, uniq_chk, uniq_sh, fast_ok = (
-            e.cont(), e.cont(), e.cont(), e.cont(), e.cont(), e.cont(),
+        (
+            tid_ok,
+            mtx_ok,
+            chk_hd,
+            uniq_chk,
+            uniq_sh,
+            fast_ok,
+        ) = (
+            e.cont(),
+            e.cont(),
+            e.cont(),
+            e.cont(),
+            e.cont(),
+            e.cont(),
         )
         locked = e.cont(cold=True)
         b.jnz(

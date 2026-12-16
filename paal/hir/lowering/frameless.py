@@ -1550,8 +1550,8 @@ class FramelessHelper:
         drop_ids: set[int] = {id(v) for v in state.drops}
         stack_to_close = (
             state.stack[:len(state.stack) - pop_stack]
-            if (state.callee is None and pop_stack > 0 and not close_popped)
-            else state.stack
+            if (state.callee is None and pop_stack > 0 and not close_popped) else
+            state.stack
         )
         seen_vr_n: set[int] = set()
         seen_viter: set[int] = set()
@@ -1571,8 +1571,11 @@ class FramelessHelper:
                     b.sr_xclose(lo.val(v.args[1]))
 
             elif (
-                    entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
-                    v.owned_mask and id(v) not in seen_vr_n
+                    entry.owned and
+                    not entry.dup and
+                    isinstance(v, VirtualRecord) and
+                    v.owned_mask and
+                    id(v) not in seen_vr_n
             ):
                 seen_vr_n.add(id(v))
                 for k, a in enumerate(v.args[1:]):
@@ -1580,7 +1583,8 @@ class FramelessHelper:
                         b.sr_xclose(lo.val(a))
 
             elif (
-                    entry.owned and not entry.dup and
+                    entry.owned and
+                    not entry.dup and
                     isinstance(v, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and
                     id(v) not in seen_viter
             ):
@@ -1595,7 +1599,10 @@ class FramelessHelper:
                         b.sr_xclose(lo.val(a))
 
             elif (
-                    entry.owned and not entry.dup and entry.local is None and v.rep is Rep.REF and
+                    entry.owned and
+                    not entry.dup and
+                    entry.local is None and
+                    v.rep is Rep.REF and
                     id(v) not in drop_ids and
                     not (isinstance(v, LoadLocal) and v.index in self.unboxed_arg_set) and
                     not isinstance(

@@ -167,7 +167,14 @@ _OBJ = object_layout()
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
-_SCALAR_PURE_KEYS: frozenset[type] = frozenset({str, int, bytes, type, bool, type(None)})
+_SCALAR_PURE_KEYS: frozenset[type] = frozenset({
+    str,
+    int,
+    bytes,
+    type,
+    bool,
+    type(None),
+})
 
 
 def _exact(**types: type | None) -> dict[str, type] | None:
@@ -1824,20 +1831,23 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
         ascii_fsets: list[tuple[frozenset[str], int, int]] | None = None
         if op.kind is frozenset:
             if (
-                    isinstance(haystack_v, Const) and type(haystack_v.obj) is frozenset and
-                    all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in haystack_v.obj)
+                isinstance(haystack_v, Const) and
+                type(haystack_v.obj) is frozenset and
+                all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in haystack_v.obj)
             ):
                 fs0 = haystack_v.obj
                 lo0 = sum(1 << ord(c) for c in fs0 if ord(c) < 64)
                 hi0 = sum(1 << (ord(c) - 64) for c in fs0 if ord(c) >= 64)
                 ascii_fsets = [(fs0, lo0, hi0)]
             elif (
-                    isinstance(haystack_v, Phi) and 2 <= len(haystack_v.incoming) <= 4 and
-                    all(
-                        isinstance(inc, Const) and type(inc.obj) is frozenset and
-                        all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in inc.obj)
-                        for inc in haystack_v.incoming
-                    )
+                isinstance(haystack_v, Phi) and
+                2 <= len(haystack_v.incoming) <= 4 and
+                all(
+                    isinstance(inc, Const) and
+                    type(inc.obj) is frozenset and
+                    all(type(c) is str and len(c) == 1 and ord(c) < 128 for c in inc.obj)
+                    for inc in haystack_v.incoming
+                )
             ):
                 uniq_fs: list[tuple[frozenset[str], int, int]] = []
                 for inc in haystack_v.incoming:
@@ -1971,8 +1981,11 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
             ))
 
         ktp_s = type(needle_v.obj) if isinstance(needle_v, Const) else (op.key_type or needle_v.type)
-        if e.inline_fast and (ih_s := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None and \
-                (ih_s[1] or ih_s[2]):
+        if (
+            e.inline_fast and
+            (ih_s := _inline_dict_hash(e, needle_v, needle, op.key_type)) is not None and
+            (ih_s[1] or ih_s[2])
+        ):
             h_v, is_str_s, _ = ih_s
             probe_fn = _ll_set_probe0_str_inline if is_str_s else _ll_set_probe0_int_inline
             fast_rc = check.not_none(emit_inline(
@@ -2024,7 +2037,10 @@ def _contains(e: Emitter, op: Contains) -> MirValue | None:
 
     elif op.kind is list:
         rc = check.not_none(b.call(
-            e.helper('ll_contains_list_pure'), [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tstate)], ty=Ty.W))
+            e.helper('ll_contains_list_pure'),
+            [(Ty.L, haystack), (Ty.L, needle), (Ty.L, e.tstate)],
+            ty=Ty.W,
+        ))
         e.must(b.cmp('csgew', rc, 0, ty=Ty.W), check.not_none(op.state))
 
     elif op.kind in (dict, frozendict):
@@ -2898,7 +2914,9 @@ def _array_double_item(e: Emitter, op: ArrayDoubleItem) -> MirValue | None:
     state = check.not_none(op.state)
 
     if (
-            _ARR.valid and op.cache_slot >= 0 and op.cache_slot < e.array_cache_count and
+            _ARR.valid and
+            op.cache_slot >= 0 and
+            op.cache_slot < e.array_cache_count and
             e.can_resolve_helper('ll_array_cache_slow_get_double')
     ):
         slot_p = e.array_cache_slot(op.cache_slot)

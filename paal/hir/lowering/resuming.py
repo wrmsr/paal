@@ -112,7 +112,8 @@ class CalleeResumer:
             result = b.load(check.not_none(lo.resumed_home), ty=Ty.L)
             raised = lo.cont(cold=True)
             if (
-                    lo.frameless is None and state.pending and
+                    lo.frameless is None and
+                    state.pending and
                     not isinstance(outermost.resumed.term, Leave) and
                     call.opinfo.pushes(call.oparg) in (0, 1)
             ):
@@ -144,8 +145,11 @@ class CalleeResumer:
             for entry in state.stack[:base]:
                 v = entry.value
                 if (
-                        entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
-                        v.owned_mask and id(v) not in seen_vr
+                        entry.owned and
+                        not entry.dup and
+                        isinstance(v, VirtualRecord) and
+                        v.owned_mask and
+                        id(v) not in seen_vr
                 ):
                     seen_vr.add(id(v))
                     for k, a in enumerate(v.args[1:]):
@@ -161,8 +165,23 @@ class CalleeResumer:
                             if v.owned_mask & (1 << k):
                                 b.sr_xclose(lo.val(a))
 
-                elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
-                        v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+                elif (
+                        entry.owned and
+                        not entry.dup and
+                        v.rep is Rep.REF and
+                        not isinstance(
+                            v,
+                            (
+                                Const,
+                                Null,
+                                BoxBool,
+                                VirtualTuple,
+                                VirtualEmptyDict,
+                                VirtualBoundMethod,
+                                VirtualRecord,
+                            ),
+                        )
+                ):
                     b.sr_xclose(lo.val(v))
 
             b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
@@ -193,10 +212,13 @@ class CalleeResumer:
             return MirConst(_VIRT_EMPTY_DICT), None
 
         if isinstance(v, VirtualTuple):
-            if 1 <= len(v.args) <= 2 and all(
-                    a.rep is Rep.REF and not isinstance(
-                        a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
+            if (
+                1 <= len(v.args) <= 2 and
+                all(
+                    a.rep is Rep.REF and
+                    not isinstance(a, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
                     for a in v.args
+                )
             ):
                 for a in v.args:
                     extras.append(lo.val(a))
@@ -263,7 +285,10 @@ class CalleeResumer:
             at += 1
 
         shape = (
-            len(cf.locals) | (len(pushed_stack) << 16) | (offset << 32) | (take << 56) |
+            len(cf.locals) |
+            (len(pushed_stack) << 16) |
+            (offset << 32) |
+            (take << 56) |
             ((1 << 62) if has_virt else 0)
         )
         frame = check.not_none(b.call(
@@ -369,7 +394,10 @@ class CalleeResumer:
             owned_win = tuple(
                 entry.value.number
                 for entry in state.stack[base:]
-                if entry.owned and not entry.dup and entry.value.rep is Rep.REF and (
+                if entry.owned
+                and not entry.dup
+                and entry.value.rep is Rep.REF
+                and (
                     (isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)) or
                     not isinstance(
                         entry.value,
@@ -385,8 +413,10 @@ class CalleeResumer:
                 tuple(
                     entry.value.number
                     for entry in state.stack[:base]
-                    if entry.owned and not entry.dup and
-                    isinstance(entry.value, VirtualRecord) and bool(entry.value.owned_mask)
+                    if entry.owned
+                    and not entry.dup
+                    and isinstance(entry.value, VirtualRecord)
+                    and bool(entry.value.owned_mask)
                 ),
             )
             vti_below = tuple(
@@ -429,8 +459,11 @@ class CalleeResumer:
         for entry in state.stack[:base]:
             v = entry.value
             if (
-                    entry.owned and not entry.dup and isinstance(v, VirtualRecord) and
-                    v.owned_mask and id(v) not in seen_vr_r
+                    entry.owned and
+                    not entry.dup and
+                    isinstance(v, VirtualRecord) and
+                    v.owned_mask and
+                    id(v) not in seen_vr_r
             ):
                 seen_vr_r.add(id(v))
                 for k, a in enumerate(v.args[1:]):
@@ -446,14 +479,30 @@ class CalleeResumer:
                         if v.owned_mask & (1 << k):
                             b.sr_xclose(lo.val(a))
 
-            elif entry.owned and not entry.dup and v.rep is Rep.REF and not isinstance(
-                    v, (Const, Null, BoxBool, VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord)):
+            elif (
+                entry.owned and
+                not entry.dup and
+                v.rep is Rep.REF and
+                not isinstance(
+                    v,
+                    (
+                        Const,
+                        Null,
+                        BoxBool,
+                        VirtualTuple,
+                        VirtualEmptyDict,
+                        VirtualBoundMethod,
+                        VirtualRecord,
+                    ),
+                )
+            ):
                 b.sr_xclose(lo.val(v))
 
         b.jmp(lo.raised(call, state, taken=window, vrs_closed=True, drops_closed=True))
         b.block(returned, cold=True)
         if (
-                lo.frameless is None and state.pending and
+                lo.frameless is None and
+                state.pending and
                 not isinstance(outermost.resumed.term, Leave) and
                 call.opinfo.pushes(call.oparg) in (0, 1)
         ):
@@ -464,7 +513,12 @@ class CalleeResumer:
             b.block(fo_leave, cold=True)
             if call.opinfo.pushes(call.oparg) == 1:
                 lo.emit_leave_after_op(
-                    call, state, window, (b.sr_steal(result),), taken=False, drops_closed=True,
+                    call,
+                    state,
+                    window,
+                    (b.sr_steal(result),),
+                    taken=False,
+                    drops_closed=True,
                 )
             else:
                 b.sr_xclose(b.sr_steal(result))
@@ -497,10 +551,24 @@ class CalleeResumer:
                 if lo.held.get(lo.nlp + depth) != entry:
                     form = lo.frame_form(entry, objects)
                     b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
-                    if entry.dup or (entry.local is None and (
-                            entry.value.rep in (Rep.INT, Rep.FLOAT) or
-                            isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
-                    )):
+                    if (
+                        entry.dup or
+                        (
+                            entry.local is None and
+                            (
+                                entry.value.rep in (Rep.INT, Rep.FLOAT) or
+                                isinstance(
+                                    entry.value,
+                                    (
+                                        VirtualTuple,
+                                        VirtualEmptyDict,
+                                        VirtualBoundMethod,
+                                        VirtualRecord,
+                                    ),
+                                )
+                            )
+                        )
+                    ):
                         made.append(form)
 
             if not aside:
@@ -516,7 +584,13 @@ class CalleeResumer:
                 cf_take = take if idx == len(chain) - 1 else 0
                 cf_pop = pop if idx == len(chain) - 1 else 0
                 pushed, frame_has_virt = self._push_callee_frame(
-                    prev, cf, cf.instr.offset, take=cf_take, pop=cf_pop, temps_out=callee_temps)
+                    prev,
+                    cf,
+                    cf.instr.offset,
+                    take=cf_take,
+                    pop=cf_pop,
+                    temps_out=callee_temps,
+                )
                 if frame_has_virt:
                     chain_has_virt = True
                 ok, fail = lo.cont(cold=in_cold), lo.cont(cold=True)
@@ -718,10 +792,24 @@ class CalleeResumer:
                 if held.get(lo.nlp + depth) != entry:
                     form = lo.frame_form(entry, objects)
                     b.store(form, lo.slot(lo.nlp + depth), ty=Ty.L)
-                    if entry.dup or (entry.local is None and (
-                            entry.value.rep in (Rep.INT, Rep.FLOAT) or
-                            isinstance(entry.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod, VirtualRecord))
-                    )):
+                    if (
+                        entry.dup or
+                        (
+                            entry.local is None and
+                            (
+                                entry.value.rep in (Rep.INT, Rep.FLOAT) or
+                                isinstance(
+                                    entry.value,
+                                    (
+                                        VirtualTuple,
+                                        VirtualEmptyDict,
+                                        VirtualBoundMethod,
+                                        VirtualRecord,
+                                    ),
+                                )
+                            )
+                        )
+                    ):
                         made.append(form)
 
             b.set_instr_ptr(call.offset)

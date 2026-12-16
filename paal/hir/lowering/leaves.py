@@ -253,8 +253,12 @@ def _compare(e: Emitter, op: Compare) -> MirValue | None:
     state = check.not_none(op.state)
     left, right = e.obj(op.args[0]), e.obj(op.args[1])
     if (
-            op.identity_side in (0, 1) and op.as_bool and op.op in (2, 3) and
-            op.rep is Rep.BOOL and not op.observed and state.callee is None
+            op.identity_side in (0, 1) and
+            op.as_bool and
+            op.op in (2, 3) and
+            op.rep is Rep.BOOL and
+            not op.observed and
+            state.callee is None
     ):
         const_obj = right if op.identity_side == 1 else left
         other = left if op.identity_side == 1 else right
