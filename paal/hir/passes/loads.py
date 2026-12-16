@@ -344,13 +344,13 @@ def _find_scalar_unbox_kill(
                 u_op = op
 
             elif (
-                    u_op is not None and cl_op is None and (
-                        isinstance(op, Close) or
-                        (
-                            isinstance(op, Release) and not op.observed and len(op.args) == 1 and
-                            (op.state is None or not any(sv is lf for sv in op.state.values()))
-                        )
+                u_op is not None and cl_op is None and (
+                    isinstance(op, Close) or
+                    (
+                        isinstance(op, Release) and not op.observed and len(op.args) == 1 and
+                        (op.state is None or not any(sv is lf for sv in op.state.values()))
                     )
+                )
             ):
                 cl_op = op
                 i_cl = j
@@ -361,11 +361,12 @@ def _find_scalar_unbox_kill(
 
         if op.state is not None and any(sv is lf for sv in op.state.values()):
             if (
-                    isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                    _state_has_ctor_inst(op.state, lf) or
-                    any(pv is lf for _, pv in op.state.pending) or
-                    any(lv is lf for _, lv in op.state.live) or
-                    any(e.value is lf and e.local is not None for e in op.state.stack)
+                isinstance(op, Generic) or
+                (isinstance(op, Release) and op.observed) or
+                _state_has_ctor_inst(op.state, lf) or
+                any(pv is lf for _, pv in op.state.pending) or
+                any(lv is lf for _, lv in op.state.live) or
+                any(e.value is lf and e.local is not None for e in op.state.stack)
             ):
                 return None
             state_ops.append(op)
@@ -467,26 +468,38 @@ class ForwardLoads(Pass):
             for phi in b.phis:
                 for iv in phi.incoming:
                     phi_used.add(iv)
+
             for j, op in enumerate(b.ops):
                 if isinstance(op, AllocInstance):
                     allocs.append((b, j, op))
+
                 elif isinstance(op, LoadLocal):
                     loaded_locals.add(op.index)
+
                 elif isinstance(op, SwapLocal):
                     swap_locals.setdefault(op.index, []).append(op)
                     written_locals.add(op.index)
                     local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
                     val_store_locals.setdefault(op.args[0], set()).add(op.index)
+
                 elif isinstance(op, StoreLocal):
                     written_locals.add(op.index)
                     local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
                     val_store_locals.setdefault(op.args[0], set()).add(op.index)
+
                 elif isinstance(op, MaterializeLocal):
                     written_locals.add(op.index)
                     local_write_cnt[op.index] = local_write_cnt.get(op.index, 0) + 1
-                elif isinstance(op, Generic) and op.instr.opinfo.name in (
-                        'DELETE_FAST', 'STORE_FAST', 'STORE_FAST_MAYBE_NULL',
-                        'STORE_FAST_STORE_FAST', 'LOAD_FAST_AND_CLEAR',
+
+                elif (
+                    isinstance(op, Generic) and
+                    op.instr.opinfo.name in (
+                        'DELETE_FAST',
+                        'STORE_FAST',
+                        'STORE_FAST_MAYBE_NULL',
+                        'STORE_FAST_STORE_FAST',
+                        'LOAD_FAST_AND_CLEAR',
+                    )
                 ):
                     has_local_mut_gen = True
 
@@ -494,25 +507,32 @@ class ForwardLoads(Pass):
                 # `Dup(iv)` after `iv` was closed, released, or stolen.
                 if isinstance(op, Close) and op.args:
                     killed_vals.add(op.args[0])
+
                 elif isinstance(op, Release):
                     for a in op.args:
                         killed_vals.add(a)
+
                 elif isinstance(op, (StoreField, ListAppend, SetFuncAttr)) and op.owned and len(op.args) >= 2:
                     killed_vals.add(op.args[1])
+
                 elif isinstance(op, (StoreListInt, StoreDictItem)) and op.owned and len(op.args) >= 3:
                     killed_vals.add(op.args[2])
+
                 elif isinstance(op, (BuildTuple, BuildList)):
                     for a, is_own in zip(op.args, op.owned):
                         if is_own:
                             killed_vals.add(a)
+
                 elif isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)) and op.args:
                     killed_vals.add(op.args[0])
+
                 elif isinstance(op, VirtualTupleIter):
                     for a in op.args:
                         killed_vals.add(a)
 
                 for a in op.args:
                     arg_uses.setdefault(a, []).append((b, j, op))
+
             if b.term is not None:
                 for tv in b.term.operands():
                     term_used.add(tv)
@@ -533,8 +553,17 @@ class ForwardLoads(Pass):
 
         # Safe non-escaping read/guard/local/release ops for an `AllocInstance` alias.
         safe_read_ops = (
-            LoadField, LoadMember, GuardType, GuardUnshadowed, GuardIs, IsNone, IsSame, TypeOf,
-            Close, Release, Dup,
+            LoadField,
+            LoadMember,
+            GuardType,
+            GuardUnshadowed,
+            GuardIs,
+            IsNone,
+            IsSame,
+            TypeOf,
+            Close,
+            Release,
+            Dup,
         )
 
         # Map each candidate `(b_use, lf/lm)` -> replacement `('field', src) | ('member', src)`.
@@ -572,26 +601,32 @@ class ForwardLoads(Pass):
                 for ub, uj, uop in arg_uses.get(a, ()):
                     if isinstance(uop, StoreField) and uop.args[0] in aliases and uop.args[1] not in aliases:
                         field_writes.setdefault((uop.offset, uop.slot), []).append((ub, uj, uop))
+
                     elif isinstance(uop, StoreMember) and uop.args[0] in aliases and uop.args[1] not in aliases:
                         member_writes.setdefault((uop.offset, uop.kind), []).append((ub, uj, uop))
+
                     elif isinstance(uop, LoadField) and uop.args[0] in aliases:
                         if (
-                                uop.valid_offset == 0 and
-                                uop.landing is None and
-                                not uop.cold_attr and
-                                not uop.keys_version and
-                                not uop.has_default
+                            uop.valid_offset == 0 and
+                            uop.landing is None and
+                            not uop.cold_attr and
+                            not uop.keys_version and
+                            not uop.has_default
                         ):
                             field_reads.append((ub, uj, uop))
+
                     elif isinstance(uop, LoadMember) and uop.args[0] in aliases:
                         member_reads.append((ub, uj, uop))
+
                     elif isinstance(uop, (StoreLocal, SwapLocal)) and uop.args[0] in aliases:
                         local_store_ops.add(uop)
                         stored_locals.add(uop.index)
                         if uop.index in loaded_locals:
                             cant_local = True
+
                     elif isinstance(uop, safe_read_ops):
                         pass
+
                     else:
                         escape_ops.add(uop)
 
@@ -647,8 +682,10 @@ class ForwardLoads(Pass):
                 lo_b = mkey[0]
                 hi_b = lo_b + MEMBER_BYTE_SIZES[mkey[1]]
                 if any(
-                        ok != mkey and ok[0] < hi_b and lo_b < ok[0] + MEMBER_BYTE_SIZES[ok[1]]
-                        for ok in member_writes
+                    ok != mkey and
+                    ok[0] < hi_b and
+                    lo_b < ok[0] + MEMBER_BYTE_SIZES[ok[1]]
+                    for ok in member_writes
                 ):
                     continue
                 single_members[mkey] = (wb, wj, sm.args[1])
@@ -662,10 +699,13 @@ class ForwardLoads(Pass):
                 for rb, rj, lf in field_reads
                 if (lf.offset, True) in single_fields
                 and (
-                    (single_fields[(lf.offset, True)][0] is rb and single_fields[(lf.offset, True)][1] < rj)
-                    or (
-                        single_fields[(lf.offset, True)][0] is not rb
-                        and _dom(single_fields[(lf.offset, True)][0], rb)
+                    (
+                        single_fields[(lf.offset, True)][0] is rb and
+                        single_fields[(lf.offset, True)][1] < rj
+                    ) or
+                    (
+                        single_fields[(lf.offset, True)][0] is not rb and
+                        _dom(single_fields[(lf.offset, True)][0], rb)
                     )
                 )
             ]
@@ -674,10 +714,13 @@ class ForwardLoads(Pass):
                 for rb, rj, lm in member_reads
                 if (lm.offset, lm.kind) in single_members
                 and (
-                    (single_members[(lm.offset, lm.kind)][0] is rb and single_members[(lm.offset, lm.kind)][1] < rj)
+                    (
+                        single_members[(lm.offset, lm.kind)][0] is rb and
+                        single_members[(lm.offset, lm.kind)][1] < rj
+                    )
                     or (
-                        single_members[(lm.offset, lm.kind)][0] is not rb
-                        and _dom(single_members[(lm.offset, lm.kind)][0], rb)
+                        single_members[(lm.offset, lm.kind)][0] is not rb and
+                        _dom(single_members[(lm.offset, lm.kind)][0], rb)
                     )
                 )
             ]
@@ -704,9 +747,9 @@ class ForwardLoads(Pass):
                 if isinstance(op, GuardNoFrameObject):
                     bits &= ~4
                 elif (
-                        (bits & 2) and
-                        not is_non_clobbering(op) and
-                        not (isinstance(op, Release) and op.quiet and not op.observed)
+                    (bits & 2) and
+                    not is_non_clobbering(op) and
+                    not (isinstance(op, Release) and op.quiet and not op.observed)
                 ):
                     bits |= 4
                 return bits
@@ -807,8 +850,19 @@ class ForwardLoads(Pass):
         repl: dict[Value, Value] = {}
         changed = False
 
-        comm_int = frozenset(('add', 'mul', 'and', 'or', 'xor', 'min', 'max'))
-        comm_float = frozenset(('add', 'mul'))
+        comm_int = frozenset((
+            'add',
+            'mul',
+            'and',
+            'or',
+            'xor',
+            'min',
+            'max',
+        ))
+        comm_float = frozenset((
+            'add',
+            'mul',
+        ))
 
         def norm_val(v: Value) -> ta.Any:
             while v in repl:
@@ -1330,7 +1384,17 @@ class ForwardLoads(Pass):
             b.ops = kept
             if isinstance(b.term, NON_CLOBBERING_TERMS):
                 out_state[b] = (
-                    alive, fields, globs, titems, typeofs, mlens, sfields, ditems, dgets, dcontains, members,
+                    alive,
+                    fields,
+                    globs,
+                    titems,
+                    typeofs,
+                    mlens,
+                    sfields,
+                    ditems,
+                    dgets,
+                    dcontains,
+                    members,
                 )
             else:
                 out_state[b] = ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})

@@ -405,28 +405,41 @@ def _strip_dup(v: Value) -> Value:
 def _mutable_guard_key(op: Op) -> _GuardKey | None:
     if isinstance(op, GuardType):
         return ('type', _strip_dup(op.args[0]), id(op.cls), op.version)
+
     if isinstance(op, GuardVersionSet):
         return (
-            'vset', _strip_dup(op.args[0]), id(op.base), op.versions,
+            'vset',
+            _strip_dup(op.args[0]),
+            id(op.base),
+            op.versions,
             id(op.method_func) if op.kind == 'method' else 0,
         )
 
     if isinstance(op, GuardUnshadowed):
         return (
-            'unshadowed', _strip_dup(op.args[0]), id(op.cls), op.keys_version, op.valid_offset,
+            'unshadowed',
+            _strip_dup(op.args[0]),
+            id(op.cls),
+            op.keys_version,
+            op.valid_offset,
             op.attr if op.managed_dict else '',
         )
 
     if isinstance(op, GuardClassVersion):
         return ('clsver', _strip_dup(op.args[0]), op.version)
+
     if isinstance(op, GuardNoDict):
         return ('nodict', _strip_dup(op.args[0]), op.offset)
+
     if isinstance(op, GuardGlobal):
         return ('global', id(op.globals), id(op.builtins), op.global_name, id(op.obj))
 
     if isinstance(op, GuardFunction):
         return (
-            'func', id(op.func), op.version, id(op.code),
+            'func',
+            id(op.func),
+            op.version,
+            id(op.code),
             id(op.defaults) if op.defaults is not None else 0,
             id(op.kwdefaults) if op.kwdefaults is not None else 0,
             op.own,
@@ -434,12 +447,16 @@ def _mutable_guard_key(op: Op) -> _GuardKey | None:
 
     if isinstance(op, GuardCell):
         return ('cell', id(op.cell), id(op.obj))
+
     if isinstance(op, GuardFieldIs):
         return ('fieldis', _strip_dup(op.args[0]), op.offset, op.valid_offset, id(op.obj))
+
     if isinstance(op, GuardCFunction):
         return ('cfunc', _strip_dup(op.args[0]), id(op.func))
+
     if isinstance(op, GuardEmptyDict):
         return ('emptydict', _strip_dup(op.args[0]))
+
     return None
 
 
@@ -508,14 +525,19 @@ _NON_ESCAPING_USES = (
 def is_non_clobbering(op: Op) -> bool:
     if isinstance(op, Release):
         return op.quiet and not op.observed
+
     if isinstance(op, LoadField) and op.cold_attr:
         return False
+
     if type(op) in _NON_CLOBBERING:
         return True
+
     if isinstance(op, (CallC, CallRecord)) and op.pure:
         return True
+
     if isinstance(op, CallLruCache):
         return True
+
     return isinstance(op, StoreField) and (op.keeps or op.fresh)
 
 
@@ -553,7 +575,15 @@ class EliminateGuards(Pass):
         changed = False
 
         stack: list[
-            tuple[Block, tuple[list[tuple[Value, int]], list[Value], list[tuple[type, Value]], list[Value]] | None]
+            tuple[
+                Block,
+                tuple[
+                    list[tuple[Value, int]],
+                    list[Value],
+                    list[tuple[type, Value]],
+                    list[Value],
+                ] | None,
+            ]
         ] = [(order[0], None)]
         while stack:
             b, undo = stack.pop()
@@ -609,6 +639,7 @@ class EliminateGuards(Pass):
                     changed = True
 
             kept: list[Op] = []
+
             for op in b.ops:
                 if isinstance(op, GuardNonNull):
                     arg = _strip_dup(op.args[0])
@@ -749,7 +780,11 @@ class EliminateGuards(Pass):
         def _edge_state(
                 pred: Block,
                 succ: Block,
-        ) -> tuple[set[_GuardKey], dict[tuple[Value, int, int], Value], dict[tuple[Value, int, int], bool]]:
+        ) -> tuple[
+            set[_GuardKey],
+            dict[tuple[Value, int, int], Value],
+            dict[tuple[Value, int, int], bool],
+        ]:
             pf = out_facts[pred]
             piv = out_itv_vals[pred]
             pib = out_itv_bools[pred]
@@ -791,7 +826,10 @@ class EliminateGuards(Pass):
                     if cur_vsets:
                         pv = out_vsets[p]
                         cur_vsets = {
-                            k: (v | pv[k]) for k, v in cur_vsets.items() if k in facts and k in pv
+                            k: (v | pv[k])
+                            for k, v in cur_vsets.items()
+                            if k in facts
+                            and k in pv
                         }
                     if itv_vals:
                         itv_vals = {k: v for k, v in itv_vals.items() if piv.get(k) is v}
@@ -1034,8 +1072,11 @@ class EliminateGuards(Pass):
             for idx, op in enumerate(b.ops):
                 if first_i < 0:
                     if (
-                            isinstance(op, StoreField) and op.fresh and
-                            op.state is not None and op.state.callee is not None and not op.state.callee.done
+                        isinstance(op, StoreField) and
+                        op.fresh and
+                        op.state is not None and
+                        op.state.callee is not None and
+                        not op.state.callee.done
                     ):
                         first_i = idx
                         entry_state = op.state
@@ -1050,27 +1091,29 @@ class EliminateGuards(Pass):
                         continue
                     seen_cells.add(ckey)
                     if (
-                            op.state is not None and op.state.callee is not None and
-                            entry_state is not None and entry_state.callee is not None and
-                            op.state.callee.func is entry_state.callee.func and
-                            op.state.callee.parent is entry_state.callee.parent
+                        op.state is not None and
+                        op.state.callee is not None and
+                        entry_state is not None and
+                        entry_state.callee is not None and
+                        op.state.callee.func is entry_state.callee.func and
+                        op.state.callee.parent is entry_state.callee.parent
                     ):
                         hoist_indices.append(idx)
                     continue
 
                 if (
-                        (isinstance(op, StoreField) and op.fresh) or
-                        (isinstance(op, StoreMember) and op.state is None) or
-                        isinstance(op, (
-                            BuildList,
-                            BuildEmptyDict,
-                            BuildEmptySet,
-                            Const,
-                            ConstInt,
-                            ConstBool,
-                            Dup,
-                            Null,
-                        ))
+                    (isinstance(op, StoreField) and op.fresh) or
+                    (isinstance(op, StoreMember) and op.state is None) or
+                    isinstance(op, (
+                        BuildList,
+                        BuildEmptyDict,
+                        BuildEmptySet,
+                        Const,
+                        ConstInt,
+                        ConstBool,
+                        Dup,
+                        Null,
+                    ))
                 ):
                     continue
                 break

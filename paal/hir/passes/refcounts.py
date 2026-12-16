@@ -412,26 +412,35 @@ def _op_borrows_arg(op: Op, v: Value) -> bool:
 
     if isinstance(op, _BORROWING_OPS):
         return True
+
     if isinstance(op, StoreField) and op.keeps:
         return not (op.owned and op.args[1] is v)
+
     if isinstance(op, CallC) and op.pure:
         return True
+
     if isinstance(op, CallLruCache):
         return True
+
     if isinstance(op, CallRecord) and op.pure:
         return True
+
     if isinstance(op, (ListAppend, SetFuncAttr)):
         return not (op.owned and op.args[1] is v)
+
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return not (op.owned and op.args[2] is v)
+
     if isinstance(op, (BuildTuple, BuildList)):
         return all(not (owned and a is v) for a, owned in zip(op.args, op.owned))
+
     return False
 
 
 def _state_has_ctor_inst(op: Op, v: Value) -> bool:
     if op.state is None or op.state.callee is None:
         return False
+
     cf: CalleeFrame | None = op.state.callee
     while cf is not None:
         if cf.ctor_inst is v:
@@ -456,40 +465,52 @@ def _op_kills_src(op: Op, src: Value, src_kind: str | tuple[str, int]) -> bool:
 
     if isinstance(op, Close):
         return op.args[0] is src
+
     if isinstance(op, Release):
         return any(a is src for a in op.args)
 
     if isinstance(op, (StoreLocal, SwapLocal)):
         if op.args[0] is src and src_kind == 'ssa':
             return True
+
         if isinstance(src_kind, tuple) and op.index == src_kind[1]:
             return True
+
         if src_kind == 'any_local':
             return True
+
         return False
 
     if isinstance(op, MaterializeLocal):
         if isinstance(src_kind, tuple) and op.index == src_kind[1]:
             return True
+
         if src_kind == 'any_local':
             return True
+
         return False
 
     if isinstance(op, CopyFreeVars):
         if isinstance(src_kind, tuple) and op.base <= src_kind[1] < op.base + op.count:
             return True
+
         if src_kind == 'any_local':
             return True
+
         return False
 
     if isinstance(op, (BuildTuple, BuildList)):
         return any(owned and a is src for a, owned in zip(op.args, op.owned))
+
     if isinstance(op, (ListAppend, SetFuncAttr, StoreField)):
         return op.owned and op.args[1] is src
+
     if isinstance(op, (StoreListInt, StoreDictItem)):
         return op.owned and op.args[2] is src
+
     if isinstance(op, (VirtualSeqIter, VirtualEnumIter, VirtualDictIter, VirtualSetIter)):
         return op.args[0] is src
+
     if isinstance(op, VirtualTupleIter):
         return any(a is src for a in op.args)
 
@@ -508,6 +529,7 @@ def _classify_src(b: Block, i_def: int, src: Value) -> str | tuple[str, int]:
 
     if isinstance(src, (Const, Null, BoxBool)):
         return 'const'
+
     if isinstance(src, (LoadLocal, MaterializeLocal)):
         return ('local', src.index)
 
@@ -635,11 +657,11 @@ class OptimizeRefcounts(Pass):
             while i < len(b.ops):
                 lf = b.ops[i]
                 if not (
-                        isinstance(lf, LoadField) and
-                        not lf.has_default and
-                        lf.landing is None and
-                        not lf.cold_attr and
-                        lf.state is not None
+                    isinstance(lf, LoadField) and
+                    not lf.has_default and
+                    lf.landing is None and
+                    not lf.cold_attr and
+                    lf.state is not None
                 ):
                     i += 1
                     continue
@@ -650,8 +672,11 @@ class OptimizeRefcounts(Pass):
 
                 # Scan across pure non-leaving, non-`lf`-using ops to find `GuardIs(lf, target)`.
                 j = i + 1
-                while j < len(b.ops) and isinstance(b.ops[j], _PURE_NO_LEAVE) and \
-                        not any(v is lf for v in b.ops[j].operands()):
+                while (
+                    j < len(b.ops) and
+                    isinstance(b.ops[j], _PURE_NO_LEAVE) and
+                    not any(v is lf for v in b.ops[j].operands())
+                ):
                     j += 1
 
                 if j >= len(b.ops) or not (isinstance(b.ops[j], GuardIs) and b.ops[j].args[0] is lf):
@@ -758,9 +783,9 @@ class OptimizeRefcounts(Pass):
             if isinstance(v, Const) and _is_immortal(v.obj):
                 return True
             if (
-                    isinstance(v, BoxInt) and
-                    isinstance(v.args[0], ConstInt) and
-                    small_int_lo <= v.args[0].value < small_int_hi
+                isinstance(v, BoxInt) and
+                isinstance(v.args[0], ConstInt) and
+                small_int_lo <= v.args[0].value < small_int_hi
             ):
                 return True
             return v.type in _IMMORTAL_TYPES
@@ -824,8 +849,9 @@ class OptimizeRefcounts(Pass):
         local_writes: dict[int, list[tuple[Op, Value]]] = {}
         local_reads_swaps: dict[int, list[Value]] = {}
         unsafe_locals: set[int] = set()
-        can_infer_locals = not graph.observed and not (
-            isinstance(graph.entry.term, Dispatch) and bool(graph.entry.term.resumes)
+        can_infer_locals = (
+            not graph.observed and
+            not (isinstance(graph.entry.term, Dispatch) and bool(graph.entry.term.resumes))
         )
         local_mutating_generics = frozenset({
             'STORE_FAST',
@@ -838,14 +864,18 @@ class OptimizeRefcounts(Pass):
         })
         for b in order:
             if (
-                    len(b.preds) == 1 and b.ops and isinstance(b.ops[0], LoadStack) and
-                    isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b
+                len(b.preds) == 1 and
+                b.ops and
+                isinstance(b.ops[0], LoadStack) and
+                isinstance(b.preds[0].term, ForIter) and
+                b.preds[0].term.body is b
             ):
                 fi = b.preds[0].term
                 if len(fi.state.stack) >= 2 and b.ops[0].depth == len(fi.state.stack):
                     it_v = fi.state.stack[-2].value
-                    if (isinstance(it_v, GetIter) and it_v.kind in (range, str, bytes)) or (
-                            it_v.type is type(iter(range(0)))
+                    if (
+                        (isinstance(it_v, GetIter) and it_v.kind in (range, str, bytes)) or
+                        (it_v.type is type(iter(range(0))))
                     ):
                         pure_dtor.add(b.ops[0])
 
@@ -1063,12 +1093,15 @@ class OptimizeRefcounts(Pass):
                     grew = True
 
                 elif phi not in pure_dtor:
-                    if all(v in pure_dtor for v in inc) or (
+                    if (
+                        all(v in pure_dtor for v in inc) or
+                        (
                             len(pb.preds) == len(phi.incoming) and
                             all(
                                 v is phi or v in pure_dtor or v in exit_pure.get(pred, ())
                                 for pred, v in zip(pb.preds, phi.incoming)
                             )
+                        )
                     ):
                         pure_dtor.add(phi)
                         grew = True
@@ -1080,8 +1113,8 @@ class OptimizeRefcounts(Pass):
 
                     reads_of_idx = set(local_reads_swaps.get(idx, ()))
                     if all(
-                            v in pure_dtor or wop in store_pure_before or _strip_dup(v) in reads_of_idx
-                            for wop, v in writes
+                        v in pure_dtor or wop in store_pure_before or _strip_dup(v) in reads_of_idx
+                        for wop, v in writes
                     ):
                         pure_locals.add(idx)
                         for lv in local_reads_swaps.get(idx, ()):
@@ -1116,6 +1149,7 @@ class OptimizeRefcounts(Pass):
                 br = b.preds[0].term
                 if br.then is b and br.orelse is not b:
                     cond = br.cond
+
                     if isinstance(cond, IsNone):
                         for arg in (cond.args[0], _strip_dup(cond.args[0])):
                             if arg not in immortal and arg not in dom_immortal:
@@ -1124,31 +1158,40 @@ class OptimizeRefcounts(Pass):
                             if arg not in pure_dtor and arg not in dom_pure:
                                 dom_pure.add(arg)
                                 added_pure.append(arg)
+
                     elif isinstance(cond, IsSame):
                         c_pair2: tuple[Value, Const] | None = None
+
                         if isinstance(cond.args[1], Const):
                             c_pair2 = (cond.args[0], cond.args[1])
+
                         elif isinstance(cond.args[0], Const):
                             c_pair2 = (cond.args[1], cond.args[0])
+
                         if c_pair2 is not None:
                             s_arg, s_const = c_pair2
+
                             if _is_immortal(s_const.obj):
                                 for arg in (s_arg, _strip_dup(s_arg)):
                                     if arg not in immortal and arg not in dom_immortal:
                                         dom_immortal.add(arg)
                                         added_imm.append(arg)
+
                             if type(s_const.obj) in NO_FINALIZER or _is_immortal(s_const.obj):
                                 for arg in (s_arg, _strip_dup(s_arg)):
                                     if arg not in pure_dtor and arg not in dom_pure:
                                         dom_pure.add(arg)
                                         added_pure.append(arg)
+
                             s_base = _strip_dup(s_arg)
+
                             if isinstance(s_base, TypeOf) and isinstance(s_const.obj, type):
                                 if s_const.obj in _IMMORTAL_TYPES:
                                     for arg in (s_base.args[0], _strip_dup(s_base.args[0])):
                                         if arg not in immortal and arg not in dom_immortal:
                                             dom_immortal.add(arg)
                                             added_imm.append(arg)
+
                                 if s_const.obj in NO_FINALIZER:
                                     for arg in (s_base.args[0], _strip_dup(s_base.args[0])):
                                         if arg not in pure_dtor and arg not in dom_pure:
@@ -1313,9 +1356,13 @@ class OptimizeRefcounts(Pass):
         for_iter_seq_loads: dict[Value, tuple[str, Block]] = {}
         for b in order:
             if (
-                    len(b.preds) == 1 and b.ops and isinstance(b.ops[0], LoadStack) and
-                    isinstance(b.preds[0].term, ForIter) and b.preds[0].term.body is b and
-                    b.preds[0].term.state.callee is None and len(b.preds[0].term.state.stack) >= 2
+                len(b.preds) == 1 and
+                b.ops and
+                isinstance(b.ops[0], LoadStack) and
+                isinstance(b.preds[0].term, ForIter) and
+                b.preds[0].term.body is b and
+                b.preds[0].term.state.callee is None and
+                len(b.preds[0].term.state.stack) >= 2
             ):
                 it_v = b.preds[0].term.state.stack[-2].value
                 if isinstance(it_v, VirtualSeqIter) and it_v.kind in (list, tuple):
@@ -1341,8 +1388,11 @@ class OptimizeRefcounts(Pass):
                 term.state.callee is None and
                 len(term.state.stack) >= 2 and (
                     isinstance(term.state.stack[-2].value, (
-                        VirtualRangeIter, VirtualSeqIter, VirtualEnumIter,
-                        VirtualDictIter, VirtualSetIter,
+                        VirtualRangeIter,
+                        VirtualSeqIter,
+                        VirtualEnumIter,
+                        VirtualDictIter,
+                        VirtualSetIter,
                     )) or (
                         isinstance(it_l := term.state.stack[-2].value, GetIter) and
                         it_l.kind in (range, list, tuple, str, bytes)
@@ -1355,22 +1405,29 @@ class OptimizeRefcounts(Pass):
         has_dict_mut = False
         has_delete_field = False
         mutated_field_offsets: set[int] = set()
+
         for b in order:
             if isinstance(b.term, (Leave, Raise)):
                 continue
             if not isinstance(b.term, NON_CLOBBERING_TERMS) and not _is_clean_for_iter(b.term):
                 has_generic = has_list_mut = has_dict_mut = has_delete_field = True
+
             for op in b.ops:
-                if isinstance(op, Generic) or (
-                        not is_non_clobbering(op) and not isinstance(op, (Release, BackEdge))
+                if (
+                    isinstance(op, Generic) or
+                    (not is_non_clobbering(op) and not isinstance(op, (Release, BackEdge)))
                 ):
                     has_generic = has_list_mut = has_dict_mut = has_delete_field = True
+
                 if isinstance(op, list_mut_ops):
                     has_list_mut = True
+
                 if isinstance(op, dict_mut_ops):
                     has_dict_mut = True
+
                 if isinstance(op, DeleteField):
                     has_delete_field = True
+
                 if isinstance(op, StoreField) and not op.fresh:
                     mutated_field_offsets.add(op.offset)
 
@@ -1459,10 +1516,10 @@ class OptimizeRefcounts(Pass):
                     return False
 
                 if (
-                        isinstance(cur, LoadField) and
-                        cur.landing is None and
-                        not cur.cold_attr and
-                        not cur.keys_version
+                    isinstance(cur, LoadField) and
+                    cur.landing is None and
+                    not cur.cold_attr and
+                    not cur.keys_version
                 ):
                     if not del_field and cur.offset not in mut_fields:
                         continue
@@ -1482,15 +1539,15 @@ class OptimizeRefcounts(Pass):
                 continue
 
             if all(
-                    is_backed_write_val(
-                        v,
-                        list_mut=has_list_mut,
-                        dict_mut=has_dict_mut,
-                        del_field=has_delete_field,
-                        mut_fields=mutated_field_offsets,
-                        generic=has_generic,
-                    )
-                    for _, v in bvals
+                is_backed_write_val(
+                    v,
+                    list_mut=has_list_mut,
+                    dict_mut=has_dict_mut,
+                    del_field=has_delete_field,
+                    mut_fields=mutated_field_offsets,
+                    generic=has_generic,
+                )
+                for _, v in bvals
             ):
                 backed_locals.add(idx)
 
@@ -1499,7 +1556,10 @@ class OptimizeRefcounts(Pass):
         # (e.g. `for i in range(m): ...` followed by a cold `for i in range(m, na): ...`), a local written inside a
         # clean natural loop whose reaching writes are backed is safely backed within that loop body.
         loop_backed_locals: dict[Block, set[int]] = {}
-        if any(idx >= graph.argcount and idx not in bad_locals and idx not in backed_locals for idx in writes_by_local):
+        if any(
+            idx >= graph.argcount and idx not in bad_locals and idx not in backed_locals
+            for idx in writes_by_local
+        ):
             idom = dominators(order)
 
             def doms(a: Block, target: Block) -> bool:
@@ -1534,30 +1594,46 @@ class OptimizeRefcounts(Pass):
                 l_dict_mut = False
                 l_del_field = False
                 l_mut_fields: set[int] = set()
+
                 for eb in loop_body:
                     if isinstance(eb.term, (Leave, Raise)):
                         continue
+
                     if eb.ops and isinstance(eb.ops[0], Resumed):
                         continue
+
                     if not isinstance(eb.term, NON_CLOBBERING_TERMS):
                         if not (
-                                isinstance(eb.term, ForIter) and
-                                eb.term.state.callee is None and
-                                len(eb.term.state.stack) >= 2 and (
-                                    isinstance(eb.term.state.stack[-2].value, (
-                                        VirtualRangeIter, VirtualSeqIter, VirtualEnumIter,
-                                        VirtualDictIter, VirtualSetIter,
-                                    )) or (
-                                        isinstance(it_l := eb.term.state.stack[-2].value, GetIter) and
-                                        it_l.kind in (range, list, tuple, str, bytes)
-                                    )
+                            isinstance(eb.term, ForIter) and
+                            eb.term.state.callee is None and
+                            len(eb.term.state.stack) >= 2 and
+                            (
+                                isinstance(
+                                    eb.term.state.stack[-2].value,
+                                    (
+                                        VirtualRangeIter,
+                                        VirtualSeqIter,
+                                        VirtualEnumIter,
+                                        VirtualDictIter,
+                                        VirtualSetIter,
+                                    ),
+                                ) or
+                                (
+                                    isinstance(it_l := eb.term.state.stack[-2].value, GetIter) and
+                                    it_l.kind in (range, list, tuple, str, bytes)
                                 )
+                            )
                         ):
                             l_generic = True
                             break
+
                     for eop in eb.ops:
-                        if isinstance(eop, Generic) or (
-                                not is_non_clobbering(eop) and not isinstance(eop, (Release, BackEdge))
+                        if (
+                            isinstance(eop, Generic) or
+                            (
+                                not is_non_clobbering(eop) and
+                                not isinstance(eop, (Release, BackEdge))
+                            )
                         ):
                             l_generic = True
                             break
@@ -1632,19 +1708,21 @@ class OptimizeRefcounts(Pass):
             if dead_info is not None:
                 dtag, down = dead_info
                 if (
-                        dtag in ('tuple', 'list', 'dict', 'global', 'any_mut') or
-                        (isinstance(dtag, tuple) and dtag[0] in ('field', 'local', 'local_mut'))
+                    dtag in ('tuple', 'list', 'dict', 'global', 'any_mut') or
+                    (isinstance(dtag, tuple) and dtag[0] in ('field', 'local', 'local_mut'))
                 ):
                     rtag: ta.Any = (
                         ('local_mut', dtag[1])
-                        if (isinstance(dtag, tuple) and dtag[0] in ('local', 'local_mut'))
-                        else 'any_mut'
+                        if (isinstance(dtag, tuple) and dtag[0] in ('local', 'local_mut')) else
+                        'any_mut'
                     )
                     reparent_own = (True, down, rtag)
 
             stale = [
-                k for k, (_, own) in backed.items()
-                if own is not None and (own is dead or _strip_dup(own) is dead_base)
+                k
+                for k, (_, own) in backed.items()
+                if own is not None
+                and (own is dead or _strip_dup(own) is dead_base)
             ]
             for k in stale:
                 if reparent_own[0]:
@@ -1654,7 +1732,8 @@ class OptimizeRefcounts(Pass):
 
         def kill_local_owners(backed: dict[Value, tuple[ta.Any, Value | None]], idx: int) -> None:
             stale = [
-                k for k, (tag, own) in backed.items()
+                k
+                for k, (tag, own) in backed.items()
                 if (
                     tag in (('local', idx), ('local_mut', idx)) or
                     (isinstance(own, (LoadLocal, MaterializeLocal)) and own.index == idx)
@@ -1713,8 +1792,10 @@ class OptimizeRefcounts(Pass):
             for op in b.ops:
                 if isinstance(op, Release):
                     dup_arg_backed = (
-                        op.state is not None and op.state.callee is None and
-                        isinstance(op.args[0], Dup) and (
+                        op.state is not None and
+                        op.state.callee is None and
+                        isinstance(op.args[0], Dup) and
+                        (
                             (
                                 isinstance(dsrc := op.args[0].args[0], LoadLocal) and
                                 dsrc.index < graph.argcount and
@@ -1727,11 +1808,13 @@ class OptimizeRefcounts(Pass):
                         )
                     )
                     if (
-                            not op.observed and not op.quiet and
+                            not op.observed and
+                            not op.quiet and
                             op.state is not None and
                             op.at.offset not in despec and
                             op.state.instr.offset not in despec and
-                            op.state.instr.resume_offset not in despec and (
+                            op.state.instr.resume_offset not in despec and
+                            (
                                 is_scalar(op.args[0]) or
                                 dup_arg_backed or
                                 op.args[0] in backed
@@ -1765,14 +1848,22 @@ class OptimizeRefcounts(Pass):
 
                 elif isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)):
                     src_u = _strip_dup(op.args[0])
-                    if isinstance(src_u, LoadField) and src_u.landing is None and not src_u.cold_attr and \
-                            not src_u.keys_version:
+                    if (
+                        isinstance(src_u, LoadField) and
+                        src_u.landing is None and
+                        not src_u.cold_attr and
+                        not src_u.keys_version
+                    ):
                         sfields.add((_strip_dup(src_u.args[0]), src_u.offset))
 
                 elif isinstance(op, GuardType) and (op.cls in NO_FINALIZER or _is_pod_struct(op.cls)):
                     src_g = _strip_dup(op.args[0])
-                    if isinstance(src_g, LoadField) and src_g.landing is None and not src_g.cold_attr and \
-                            not src_g.keys_version:
+                    if (
+                        isinstance(src_g, LoadField) and
+                        src_g.landing is None and
+                        not src_g.cold_attr and
+                        not src_g.keys_version
+                    ):
                         sfields.add((_strip_dup(src_g.args[0]), src_g.offset))
 
                 elif isinstance(op, (TupleItem, LoadTupleItem)):
@@ -1801,10 +1892,15 @@ class OptimizeRefcounts(Pass):
                     elif src in backed:
                         backed[op] = (backed[src][0], src)
 
-                    elif isinstance(
-                            src,
-                            (Phi, AllocInstance, CallRecord, BuildTuple, BuildList, BuildEmptyDict, BuildEmptySet),
-                    ):
+                    elif isinstance(src, (
+                            Phi,
+                            AllocInstance,
+                            CallRecord,
+                            BuildTuple,
+                            BuildList,
+                            BuildEmptyDict,
+                            BuildEmptySet,
+                    )):
                         backed[op] = ('any_mut', src)
 
                 elif isinstance(op, Close):
@@ -1821,9 +1917,12 @@ class OptimizeRefcounts(Pass):
                         val_in_local[op.args[0]] = op.index
                         val_in_local[_strip_dup(op.args[0])] = op.index
 
-                    if isinstance(op, SwapLocal) and (
+                    if (
+                        isinstance(op, SwapLocal) and
+                        (
                             op.index in backed_locals or
                             op.index in loop_backed_locals.get(b, ())
+                        )
                     ):
                         backed[op] = ('overwritten_backed_local', None)
 
@@ -2080,7 +2179,8 @@ class OptimizeRefcounts(Pass):
                 return False
 
         is_none_on_then = (
-            isinstance(term.cond, IsNone) and (term.cond.args[0] is d or term.cond.args[0] is src)
+            isinstance(term.cond, IsNone) and
+            (term.cond.args[0] is d or term.cond.args[0] is src)
         )
 
         def check_mid(mid: Op) -> bool:
@@ -2142,10 +2242,10 @@ class OptimizeRefcounts(Pass):
             for j in range(last_use):
                 mid = arm.ops[j]
                 if (
-                        src_kind == 'ssa' and
-                        early_src_close < 0 and
-                        isinstance(mid, Close) and
-                        mid.args[0] is src
+                    src_kind == 'ssa' and
+                    early_src_close < 0 and
+                    isinstance(mid, Close) and
+                    mid.args[0] is src
                 ):
                     # Allow sinking pure `Close(src)` down to `Close(d)`/`Release(d)` if every op in between only
                     # mentions `d` as an extra drop on non-observed `Release` (where `d -> src` preserves cold closes)
@@ -2257,8 +2357,8 @@ class OptimizeRefcounts(Pass):
             while i < len(b.ops):
                 op = b.ops[i]
                 if not (
-                        (isinstance(op, (TupleItem, LoadTupleItem)) and not op.borrowed) or
-                        (isinstance(op, Item) and op.kind is tuple and not op.borrowed)
+                    (isinstance(op, (TupleItem, LoadTupleItem)) and not op.borrowed) or
+                    (isinstance(op, Item) and op.kind is tuple and not op.borrowed)
                 ):
                     i += 1
                     continue
@@ -2309,9 +2409,12 @@ class OptimizeRefcounts(Pass):
                         if _state_has_ctor_inst(mid, op):
                             ok = False
                             break
-                        if mid.state is not None and (
+                        if (
+                            mid.state is not None and
+                            (
                                 any(v is op for _, v in mid.state.pending) or
                                 any(v is op for _, v in mid.state.live)
+                            )
                         ):
                             ok = False
                             break
@@ -2323,9 +2426,12 @@ class OptimizeRefcounts(Pass):
                     if _state_has_ctor_inst(mid, op):
                         ok = False
                         break
-                    if mid.state is not None and (
+                    if (
+                        mid.state is not None and
+                        (
                             any(v is op for _, v in mid.state.pending) or
                             any(v is op for _, v in mid.state.live)
+                        )
                     ):
                         ok = False
                         break

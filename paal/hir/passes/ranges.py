@@ -221,7 +221,10 @@ def _extract_branch_facts(
         if pb is not None and len(pb.preds) == 2:
             p0, p1 = pb.preds
             v0, v1 = cond_v.incoming
-            for (p_short, v_short), (p_rhs, v_rhs) in (((p0, v0), (p1, v1)), ((p1, v1), (p0, v0))):
+            for (p_short, v_short), (p_rhs, v_rhs) in (
+                    ((p0, v0), (p1, v1)),
+                    ((p1, v1), (p0, v0)),
+            ):
                 if not (len(p_short.preds) == 1 and len(p_rhs.preds) == 1 and p_short.preds[0] is p_rhs.preds[0]):
                     continue
                 fork = p_short.preds[0]

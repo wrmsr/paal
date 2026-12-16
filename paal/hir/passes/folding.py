@@ -391,6 +391,7 @@ class FoldConstants(Pass):
 
         for b in order:
             # --- 1. Fuse `BytesSlice` -> `BytesToInt` into `BytesSliceToInt` ---
+
             i = 0
             while i < len(b.ops):
                 op = b.ops[i]
@@ -430,11 +431,11 @@ class FoldConstants(Pass):
 
                         if any(a is op for a in o.args):
                             if (
-                                    (isinstance(o, Close) and len(o.args) == 1) or
-                                    (
-                                        isinstance(o, Release) and not o.observed and len(o.args) == 1 and
-                                        (o.state is None or not any(sv is op for sv in o.state.values()))
-                                    )
+                                (isinstance(o, Close) and len(o.args) == 1) or
+                                (
+                                    isinstance(o, Release) and not o.observed and len(o.args) == 1 and
+                                    (o.state is None or not any(sv is op for sv in o.state.values()))
+                                )
                             ):
                                 kills.append(o)
                             else:
@@ -476,6 +477,7 @@ class FoldConstants(Pass):
                 i += len(guards_between) + 1
 
             # --- 2. Fuse `Item('str', s, idx)` consumed solely by `Ord` / `StrEqual(1-char)` into `StrOrdItem` ---
+
             i = 0
             while i < len(b.ops):
                 op = b.ops[i]
@@ -499,8 +501,10 @@ class FoldConstants(Pass):
                                 a0, a1 = o.args[0], o.args[1]
                                 other = a1 if a0 is op else a0
                                 if (
-                                        a0 is not a1 and isinstance(other, Const) and
-                                        type(other.obj) is str and len(other.obj) == 1
+                                    a0 is not a1 and
+                                    isinstance(other, Const) and
+                                    type(other.obj) is str and
+                                    len(other.obj) == 1
                                 ):
                                     consumers.append((ob, o))
                                 else:
@@ -508,11 +512,13 @@ class FoldConstants(Pass):
                                     break
 
                             elif (
-                                    (isinstance(o, Close) and len(o.args) == 1) or
-                                    (
-                                        isinstance(o, Release) and not o.observed and len(o.args) == 1 and
-                                        (o.state is None or not any(sv is op for sv in o.state.values()))
-                                    )
+                                (isinstance(o, Close) and len(o.args) == 1) or
+                                (
+                                    isinstance(o, Release) and
+                                    not o.observed and
+                                    len(o.args) == 1 and
+                                    (o.state is None or not any(sv is op for sv in o.state.values()))
+                                )
                             ):
                                 kills2.append(o)
 
@@ -968,8 +974,13 @@ class FoldConstants(Pass):
                     elif isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.FLOAT:
                         folded = a.args[0]
 
-                    elif isinstance(a, BoxInt) or (
-                            isinstance(a, MaterializeLocal) and len(a.args) == 1 and a.args[0].rep is Rep.INT
+                    elif (
+                        isinstance(a, BoxInt) or
+                        (
+                            isinstance(a, MaterializeLocal) and
+                            len(a.args) == 1 and
+                            a.args[0].rep is Rep.INT
+                        )
                     ):
                         iv = a.args[0]
                         if isinstance(iv, ConstInt):
@@ -1653,13 +1664,15 @@ class FoldConstants(Pass):
                     for uop in ub.ops:
                         if any(a is phi for a in uop.args):
                             if (
-                                    all_float and isinstance(uop, (UnboxFloat, UnboxNumber)) and
+                                    all_float and
+                                    isinstance(uop, (UnboxFloat, UnboxNumber)) and
                                     not getattr(uop, 'maybe_null', False)
                             ):
                                 unbox_ops.append(uop)
 
                             elif (
-                                    all_int and isinstance(uop, UnboxInt) and
+                                    all_int and
+                                    isinstance(uop, UnboxInt) and
                                     not getattr(uop, 'maybe_null', False)
                             ):
                                 unbox_ops.append(uop)
@@ -1671,8 +1684,10 @@ class FoldConstants(Pass):
                                 kill_ops.add(uop)
 
                             elif (
-                                    isinstance(uop, Release) and not uop.observed and
-                                    len(uop.args) == 1 and uop.args[0] is phi and
+                                    isinstance(uop, Release) and
+                                    not uop.observed and
+                                    len(uop.args) == 1 and
+                                    uop.args[0] is phi and
                                     (uop.state is None or not any(sv is phi for sv in uop.state.values()))
                             ):
                                 kill_ops.add(uop)
@@ -1738,8 +1753,12 @@ class FoldConstants(Pass):
                         if not lossy_ok:
                             break
                         for uop in ub.ops:
-                            if any(a in unbox_set for a in uop.args) and not (
-                                    isinstance(uop, FloatBinary) and uop.op in ('add', 'sub', 'mul')
+                            if (
+                                any(a in unbox_set for a in uop.args) and
+                                not (
+                                    isinstance(uop, FloatBinary) and
+                                    uop.op in ('add', 'sub', 'mul')
+                                )
                             ):
                                 lossy_ok = False
                                 break
@@ -1832,7 +1851,8 @@ class FoldConstants(Pass):
                 op
                 for b in order
                 for op in b.ops
-                if isinstance(op, (BoxInt, BoxFloat, BytesSlice, BytesConcat, StrConcat)) and op not in non_close_used
+                if isinstance(op, (BoxInt, BoxFloat, BytesSlice, BytesConcat, StrConcat))
+                and op not in non_close_used
             }
             step = False
             for b in order:
@@ -1847,13 +1867,17 @@ class FoldConstants(Pass):
                         step = True
 
                 kept = [
-                    op for op in b.ops
-                    if not ((
-                        (isinstance(op, _DEAD_PURE) and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
-                        (isinstance(op, IntToFloat) and not op.exact)
-                    ) and op not in used) and
-                    op not in dead_boxes and
-                    not (isinstance(op, Close) and op.args[0] in dead_boxes)
+                    op
+                    for op in b.ops
+                    if not (
+                        (
+                            (isinstance(op, _DEAD_PURE) and not (isinstance(op, ArrayBuf) and op.lock_slot >= 0)) or
+                            (isinstance(op, IntToFloat) and not op.exact)
+                        ) and
+                        op not in used
+                    )
+                    and op not in dead_boxes
+                    and not (isinstance(op, Close) and op.args[0] in dead_boxes)
                 ]
                 if len(kept) != len(b.ops):
                     b.ops = kept

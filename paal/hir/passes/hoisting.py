@@ -852,10 +852,10 @@ def _find_fused_unbox(
         op = b.ops[j]
         if any(a is src for a in op.args):
             if (
-                    unbox_op is None and
-                    isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and
-                    not getattr(op, 'maybe_null', False) and
-                    op.args[0] is src
+                unbox_op is None and
+                isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and
+                not getattr(op, 'maybe_null', False) and
+                op.args[0] is src
             ):
                 unbox_op = op
                 i_unbox = j
@@ -884,12 +884,15 @@ def _find_fused_unbox(
 
             if op.state is not None and any(v is src for v in op.state.values()):
                 if (
-                        not exact_unbox or ob is not b or not (idx < oj < i_kill) or
-                        isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                        _state_has_ctor_inst(op.state, src) or
-                        any(pv is src for _, pv in op.state.pending) or
-                        any(lv is src for _, lv in op.state.live) or
-                        any(e.value is src and e.local is not None for e in op.state.stack)
+                    not exact_unbox or
+                    ob is not b or
+                    not (idx < oj < i_kill) or
+                    isinstance(op, Generic) or
+                    (isinstance(op, Release) and op.observed) or
+                    _state_has_ctor_inst(op.state, src) or
+                    any(pv is src for _, pv in op.state.pending) or
+                    any(lv is src for _, lv in op.state.live) or
+                    any(e.value is src and e.local is not None for e in op.state.stack)
                 ):
                     return None
 
@@ -915,10 +918,10 @@ def _find_borrowed_tuple_unbox(
         op = b.ops[j]
         if any(a is src for a in op.args):
             if (
-                    unbox_op is None and
-                    isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and
-                    not getattr(op, 'maybe_null', False) and
-                    op.args[0] is src
+                unbox_op is None and
+                isinstance(op, (UnboxInt, UnboxFloat, UnboxNumber)) and
+                not getattr(op, 'maybe_null', False) and
+                op.args[0] is src
             ):
                 unbox_op = op
                 i_unbox = j
@@ -940,12 +943,16 @@ def _find_borrowed_tuple_unbox(
                 return None
             if op.state is not None and any(v is src for v in op.state.values()):
                 if (
-                        not exact_unbox or ob is not b or oj <= idx or oj > i_unbox or
-                        isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                        _state_has_ctor_inst(op.state, src) or
-                        any(pv is src for _, pv in op.state.pending) or
-                        any(lv is src for _, lv in op.state.live) or
-                        any(e.value is src and e.local is not None for e in op.state.stack)
+                    not exact_unbox or
+                    ob is not b or
+                    oj <= idx or
+                    oj > i_unbox or
+                    isinstance(op, Generic) or
+                    (isinstance(op, Release) and op.observed) or
+                    _state_has_ctor_inst(op.state, src) or
+                    any(pv is src for _, pv in op.state.pending) or
+                    any(lv is src for _, lv in op.state.live) or
+                    any(e.value is src and e.local is not None for e in op.state.stack)
                 ):
                     return None
                 state_ops.append(op)
@@ -1141,20 +1148,27 @@ def _is_frame_safe_loop(body: set[Block]) -> tuple[bool, list[BackEdge]]:
                 unverified_clobber = True
 
         term = b.term
+
         if isinstance(term, (Return, Leave, Raise)):
             continue
+
         if unverified_clobber:
             return False, []
+
         if isinstance(term, (Jump, Branch)):
             continue
+
         if isinstance(term, ForIter):
             if (
-                    term.state.callee is None and len(term.state.stack) >= 2 and (
-                        isinstance(term.state.stack[-2].value, _VIRTUAL_ITERS) or (
-                            isinstance(it := term.state.stack[-2].value, GetIter) and
-                            it.kind in (range, list, tuple, str, bytes)
-                        )
+                term.state.callee is None and
+                len(term.state.stack) >= 2 and
+                (
+                    isinstance(term.state.stack[-2].value, _VIRTUAL_ITERS) or
+                    (
+                        isinstance(it := term.state.stack[-2].value, GetIter) and
+                        it.kind in (range, list, tuple, str, bytes)
                     )
+                )
             ):
                 continue
 
@@ -1244,10 +1258,20 @@ def _is_local_nonescaping_array(
             if isinstance(op, GuardType) and op.cls is array.array and op.args[0] in aliases:
                 continue
             if (
-                    isinstance(op, (ArrayBuf, ArrayLen, Length, ArrayIntItem, ArrayDoubleItem,
-                                    StoreArrayInt, StoreArrayDouble)) and
-                    op.args[0] in aliases and
-                    not any(x in aliases for x in op.args[1:])
+                isinstance(
+                    op,
+                    (
+                        ArrayBuf,
+                        ArrayLen,
+                        Length,
+                        ArrayIntItem,
+                        ArrayDoubleItem,
+                        StoreArrayInt,
+                        StoreArrayDouble,
+                    ),
+                ) and
+                op.args[0] in aliases and
+                not any(x in aliases for x in op.args[1:])
             ):
                 continue
             return False
@@ -1271,11 +1295,11 @@ def _is_non_clobbering_loop(
                 back_edges.append(op)
 
             elif (
-                    quiet_release_vals is not None and
-                    isinstance(op, Release) and
-                    not op.observed and
-                    bool(op.args) and
-                    all(a in quiet_release_vals for a in op.args)
+                quiet_release_vals is not None and
+                isinstance(op, Release) and
+                not op.observed and
+                bool(op.args) and
+                all(a in quiet_release_vals for a in op.args)
             ):
                 continue
 
@@ -1288,12 +1312,15 @@ def _is_non_clobbering_loop(
 
         if isinstance(term, ForIter):
             if (
-                    term.state.callee is None and len(term.state.stack) >= 2 and (
-                        isinstance(term.state.stack[-2].value, _VIRTUAL_ITERS) or (
-                            isinstance(it := term.state.stack[-2].value, GetIter) and
-                            it.kind in (range, list, tuple, str, bytes)
-                        )
+                term.state.callee is None and
+                len(term.state.stack) >= 2 and
+                (
+                    isinstance(term.state.stack[-2].value, _VIRTUAL_ITERS) or
+                    (
+                        isinstance(it := term.state.stack[-2].value, GetIter) and
+                        it.kind in (range, list, tuple, str, bytes)
                     )
+                )
             ):
                 continue
 
@@ -1383,13 +1410,19 @@ def _eliminate_self_stores(graph: Graph) -> bool:
         while i < len(b.ops):
             op = b.ops[i]
             if (
-                    isinstance(op, StoreField) and op.keeps and not op.fresh and op.owned and
-                    isinstance(op.args[1], LoadField)
+                isinstance(op, StoreField) and
+                op.keeps and
+                not op.fresh and
+                op.owned and
+                isinstance(op.args[1], LoadField)
             ):
                 lf = op.args[1]
                 if (
-                        lf.landing is None and not lf.cold_attr and not lf.keys_version and
-                        lf.offset == op.offset and _strip_dup(lf.args[0]) is _strip_dup(op.args[0])
+                    lf.landing is None and
+                    not lf.cold_attr and
+                    not lf.keys_version and
+                    lf.offset == op.offset and
+                    _strip_dup(lf.args[0]) is _strip_dup(op.args[0])
                 ):
                     try:
                         i_lf = b.ops.index(lf)
@@ -1451,12 +1484,15 @@ def _eliminate_self_stores(graph: Graph) -> bool:
     for b_join in order:
         if len(b_join.preds) != 2 or not b_join.ops:
             continue
+
         sf = b_join.ops[0]
         if not (isinstance(sf, StoreField) and sf.keeps and not sf.fresh and sf.owned and sf.state is not None):
             continue
+
         p_val = sf.args[1]
         if not isinstance(p_val, Phi) or p_val not in b_join.phis or len(p_val.incoming) != 2:
             continue
+
         # Ensure `p_val` is ONLY used by `sf` (and `sf.state`).
         p_other = False
         for ob in order:
@@ -1485,11 +1521,16 @@ def _eliminate_self_stores(graph: Graph) -> bool:
             inc = p_val.incoming[k]
             pred = b_join.preds[k]
             if (
-                    isinstance(inc, LoadField) and inc.landing is None and not inc.cold_attr and
-                    not inc.keys_version and inc.offset == sf.offset and
-                    _strip_dup(inc.args[0]) is _strip_dup(sf.args[0]) and
-                    isinstance(pred.term, Jump) and pred.term.target is b_join and
-                    pred.ops and pred.ops[-1] is inc
+                isinstance(inc, LoadField) and
+                inc.landing is None and
+                not inc.cold_attr and
+                not inc.keys_version and
+                inc.offset == sf.offset and
+                _strip_dup(inc.args[0]) is _strip_dup(sf.args[0]) and
+                isinstance(pred.term, Jump) and
+                pred.term.target is b_join and
+                pred.ops and
+                pred.ops[-1] is inc
             ):
                 # Ensure `inc` has no other uses anywhere except `p_val`.
                 inc_other = False
@@ -1649,8 +1690,10 @@ def _cache_loop_scalar_fields(graph: Graph) -> bool:
                     stores_by_off.setdefault(op.offset, []).append((b, op))
 
                 elif (
-                        isinstance(op, LoadField) and op.landing is None and
-                        not op.cold_attr and not op.keys_version
+                    isinstance(op, LoadField) and
+                    op.landing is None and
+                    not op.cold_attr and
+                    not op.keys_version
                 ):
                     obj = op.args[0]
                     if obj in where and where[obj] not in body and obj in guarded_types:
@@ -2027,7 +2070,9 @@ def _is_cold_resumed_block(rb: Block, body: set[Block], order: list[Block]) -> t
     # Every op after `keep_count` must be pure local post-processing (e.g. UnboxFloat + Close feeding `b_after.phis`).
     tail_defs: set[Value] = {rb.ops[0]}
     for op in rb.ops[keep_count:]:
-        if not isinstance(op, (
+        if not isinstance(
+            op,
+            (
                 CheckBreaker,
                 UnboxInt,
                 UnboxFloat,
@@ -2041,7 +2086,8 @@ def _is_cold_resumed_block(rb: Block, body: set[Block], order: list[Block]) -> t
                 ConstInt,
                 ConstFloat,
                 ConstBool,
-        )):
+            ),
+        ):
             return None
         tail_defs.add(op)
 
@@ -2108,10 +2154,10 @@ def _detach_loop_resumed_blocks(graph: Graph) -> bool:
             for phi in b_after.phis:
                 rem = [phi.incoming[i] for i in keep_idxs]
                 if all(
-                        isinstance(v, (BoxInt, BoxFloat, BoxBool, Null)) or
-                        (isinstance(v, Const) and type(v.obj) in NO_FINALIZER) or
-                        v.type in NO_FINALIZER
-                        for v in rem
+                    isinstance(v, (BoxInt, BoxFloat, BoxBool, Null)) or
+                    (isinstance(v, Const) and type(v.obj) in NO_FINALIZER) or
+                    v.type in NO_FINALIZER
+                    for v in rem
                 ):
                     quiet_phis.add(phi)
 
@@ -2143,15 +2189,15 @@ def _detach_loop_resumed_blocks(graph: Graph) -> bool:
                 new_ops: list[Op] = []
                 for op in hb.ops:
                     if (
-                            isinstance(op, Release) and
-                            not op.observed and
-                            bool(op.args) and
-                            all(a in quiet_phis for a in op.args)
+                        isinstance(op, Release) and
+                        not op.observed and
+                        bool(op.args) and
+                        all(a in quiet_phis for a in op.args)
                     ):
                         if (
-                                len(op.args) == 1 and
-                                isinstance(rv := repl.get(op.args[0]), Const) and
-                                rv.obj in (None, True, False)
+                            len(op.args) == 1 and
+                            isinstance(rv := repl.get(op.args[0]), Const) and
+                            rv.obj in (None, True, False)
                         ):
                             continue
                         op.quiet = True
@@ -2190,11 +2236,11 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
 
         fi = header.term
         if (
-                fi.state.callee is not None or len(fi.state.stack) < 2 or
-                not (
-                    isinstance(fi.state.stack[-2].value, VirtualRangeIter) or
-                    (isinstance(fi.state.stack[-2].value, VirtualSeqIter) and fi.state.stack[-2].value.unboxed_int)
-                )
+            fi.state.callee is not None or len(fi.state.stack) < 2 or
+            not (
+                isinstance(fi.state.stack[-2].value, VirtualRangeIter) or
+                (isinstance(fi.state.stack[-2].value, VirtualSeqIter) and fi.state.stack[-2].value.unboxed_int)
+            )
         ):
             continue
 
@@ -2208,11 +2254,13 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
 
         body_blk = fi.body
         if (
-                body_blk not in body or body_blk is header or body_blk.preds != [header] or
-                len(body_blk.ops) < 3 or
-                not isinstance(body_blk.ops[0], RangeIdx) or
-                not isinstance(body_blk.ops[1], BoxInt) or
-                body_blk.ops[1].args[0] is not body_blk.ops[0]
+            body_blk not in body or
+            body_blk is header or
+            body_blk.preds != [header] or
+            len(body_blk.ops) < 3 or
+            not isinstance(body_blk.ops[0], RangeIdx) or
+            not isinstance(body_blk.ops[1], BoxInt) or
+            body_blk.ops[1].args[0] is not body_blk.ops[0]
         ):
             continue
 
@@ -2323,13 +2371,15 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
 
                 if op.state is not None and any(v is rbox for v in op.state.values()):
                     if (
-                            not ob_dom or ob is header or
-                            (ob is body_blk and oj <= 2) or
-                            isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                            _state_has_ctor_inst(op.state, rbox) or
-                            any(pv is rbox for _, pv in op.state.pending) or
-                            any(lv is rbox for _, lv in op.state.live) or
-                            any(e.value is rbox and e.local is not None for e in op.state.stack)
+                        not ob_dom or
+                        ob is header or
+                        (ob is body_blk and oj <= 2) or
+                        isinstance(op, Generic) or
+                        (isinstance(op, Release) and op.observed) or
+                        _state_has_ctor_inst(op.state, rbox) or
+                        any(pv is rbox for _, pv in op.state.pending) or
+                        any(lv is rbox for _, lv in op.state.live) or
+                        any(e.value is rbox and e.local is not None for e in op.state.stack)
                     ):
                         bad = True
                         break
@@ -2340,13 +2390,13 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
                 break
             if ob.term is not None and any(v is rbox for v in ob.term.operands()):
                 if (
-                        isinstance(ob.term, Leave) and
-                        ob_dom and
-                        ob is not header and
-                        not _state_has_ctor_inst(ob.term.state, rbox) and
-                        not any(pv is rbox for _, pv in ob.term.state.pending) and
-                        not any(lv is rbox for _, lv in ob.term.state.live) and
-                        not any(e.value is rbox and e.local is not None for e in ob.term.state.stack)
+                    isinstance(ob.term, Leave) and
+                    ob_dom and
+                    ob is not header and
+                    not _state_has_ctor_inst(ob.term.state, rbox) and
+                    not any(pv is rbox for _, pv in ob.term.state.pending) and
+                    not any(lv is rbox for _, lv in ob.term.state.live) and
+                    not any(e.value is rbox and e.local is not None for e in ob.term.state.stack)
                 ):
                     if not ob_in_body:
                         exit_state_terms.append(ob)
@@ -2453,11 +2503,15 @@ def _elide_range_idx_boxes(graph: Graph) -> bool:
         # Emit `MaterializeLocal` on every loop exit edge (or update `Leave.state.pending` on cold pure-`Leave` exits).
         handled_leave_dsts: set[Block] = set()
         for src_b, dst_b in exits:
-            if isinstance(dst_b.term, Leave) and (
-                    (dst_b.ops and isinstance(dst_b.ops[0], Resumed)) or (
+            if (
+                isinstance(dst_b.term, Leave) and
+                (
+                    (dst_b.ops and isinstance(dst_b.ops[0], Resumed)) or
+                    (
                         all(p in body and p is not header for p in dst_b.preds) and
                         all(isinstance(o, (Resumed, Release, Close)) for o in dst_b.ops)
                     )
+                )
             ):
                 if dst_b not in handled_leave_dsts:
                     handled_leave_dsts.add(dst_b)
@@ -2574,9 +2628,10 @@ def _can_hoist_owned_load_field(
 
             if op.state is not None and any(v is lf for v in op.state.values()):
                 if (
-                        (not in_body and not leave_exit) or
-                        isinstance(op, Generic) or (isinstance(op, Release) and op.observed) or
-                        not _state_safe_for_hoisted_ref(op.state, lf)
+                    (not in_body and not leave_exit) or
+                    isinstance(op, Generic) or
+                    (isinstance(op, Release) and op.observed) or
+                    not _state_safe_for_hoisted_ref(op.state, lf)
                 ):
                     return None
 
@@ -2684,8 +2739,13 @@ def _find_cond_len_field_uses(
                 elif ob is b and j > idx and isinstance(op, GuardType) and op.args[0] is lf and gt_op is None:
                     gt_op = op
                 elif (
-                        ob is b and j > idx and isinstance(op, Length) and op.args[0] is lf and
-                        len_op is None and gt_op is not None and op.kind is gt_op.cls
+                    ob is b and
+                    j > idx and
+                    isinstance(op, Length) and
+                    op.args[0] is lf and
+                    len_op is None and
+                    gt_op is not None and
+                    op.kind is gt_op.cls
                 ):
                     len_op = op
                 else:
@@ -2718,10 +2778,10 @@ def _find_cond_len_field_uses(
                 if op is not gt_op and op is not len_op:
                     # Only `drops` may reference `lf` (never `stack`, `pending`, `live`, or `callee`).
                     if (
-                            any(e.value is lf for e in op.state.stack) or
-                            any(pv is lf for _, pv in op.state.pending) or
-                            any(lv is lf for _, lv in op.state.live) or
-                            (op.state.callee is not None and any(cv is lf for cv in op.state.callee.values()))
+                        any(e.value is lf for e in op.state.stack) or
+                        any(pv is lf for _, pv in op.state.pending) or
+                        any(lv is lf for _, lv in op.state.live) or
+                        (op.state.callee is not None and any(cv is lf for cv in op.state.callee.values()))
                     ):
                         return None
                     drop_ops.append(op)
@@ -2730,10 +2790,10 @@ def _find_cond_len_field_uses(
                 return None
             tst = ob.term.state
             if (
-                    any(e.value is lf for e in tst.stack) or
-                    any(pv is lf for _, pv in tst.pending) or
-                    any(lv is lf for _, lv in tst.live) or
-                    (tst.callee is not None and any(cv is lf for cv in tst.callee.values()))
+                any(e.value is lf for e in tst.stack) or
+                any(pv is lf for _, pv in tst.pending) or
+                any(lv is lf for _, lv in tst.live) or
+                (tst.callee is not None and any(cv is lf for cv in tst.callee.values()))
             ):
                 return None
             drop_leaves.append(ob)
@@ -2747,7 +2807,11 @@ def _find_cond_array_field_uses(
         lf: LoadField,
         body: set[Block],
         order: list[Block],
-) -> tuple[Op, list[GuardType], list[ArrayIntItem | StoreArrayInt | ArrayDoubleItem | StoreArrayDouble]] | None:
+) -> tuple[
+    Op,
+    list[GuardType],
+    list[ArrayIntItem | StoreArrayInt | ArrayDoubleItem | StoreArrayDouble],
+] | None:
     """
     For a conditional-block slot `LoadField` (`doms_all_be == False`) whose result is only guarded as `array.array`,
     consumed by unhoisted `Array*Item`/`StoreArray*` ops in the same block `b`, and killed by a single `Release`/`Close`
@@ -2772,18 +2836,23 @@ def _find_cond_array_field_uses(
                 gts.append(op)
                 continue
             if (
-                    isinstance(op, (ArrayIntItem, ArrayDoubleItem)) and
-                    len(op.args) == 2 and op.args[0] is lf and op.args[1] is not lf and
-                    (not isinstance(op, ArrayIntItem) or _ARR.sizeof_c_int == 4)
+                isinstance(op, (ArrayIntItem, ArrayDoubleItem)) and
+                len(op.args) == 2 and
+                op.args[0] is lf and
+                op.args[1] is not lf and
+                (not isinstance(op, ArrayIntItem) or _ARR.sizeof_c_int == 4)
             ):
                 if not gts:
                     return None
                 arr_ops.append(op)
                 continue
             if (
-                    isinstance(op, (StoreArrayInt, StoreArrayDouble)) and
-                    len(op.args) == 3 and op.args[0] is lf and op.args[1] is not lf and op.args[2] is not lf and
-                    (not isinstance(op, StoreArrayInt) or _ARR.sizeof_c_int == 4)
+                isinstance(op, (StoreArrayInt, StoreArrayDouble)) and
+                len(op.args) == 3 and
+                op.args[0] is lf and
+                op.args[1] is not lf and
+                op.args[2] is not lf and
+                (not isinstance(op, StoreArrayInt) or _ARR.sizeof_c_int == 4)
             ):
                 if not gts:
                     return None
@@ -3066,7 +3135,8 @@ def _merge_cache_load(
     new_owners = list(prev.args)
     new_classes = list(prev.owner_classes)
     owner_idx: dict[tuple[Value, type | None], int] = {
-        (o, c): i for i, (o, c) in enumerate(zip(new_owners, new_classes))
+        (o, c): i
+        for i, (o, c) in enumerate(zip(new_owners, new_classes))
     }
     by_slot: dict[int, tuple[int, int, int, int]] = {s: (s, a, off, tc) for s, a, off, tc in prev.specs}
     for s, a, off, tc in specs:
@@ -3308,12 +3378,12 @@ def _acache_plan_loop(
     for b in sorted_body:
         for idx_op, op in enumerate(b.ops):
             if not (
-                    isinstance(op, LoadField) and
-                    op.valid_offset == 0 and
-                    op.landing is None and
-                    not op.cold_attr and
-                    not op.keys_version and
-                    not op.has_default
+                isinstance(op, LoadField) and
+                op.valid_offset == 0 and
+                op.landing is None and
+                not op.cold_attr and
+                not op.keys_version and
+                not op.has_default
             ):
                 continue
             own = _strip_dup(op.args[0])
@@ -3355,11 +3425,11 @@ def _acache_plan_loop(
                     gts.append(uop)
                     continue
                 if (
-                        isinstance(uop, _CACHE_ARR_OPS) and
-                        uop.cache_slot < 0 and
-                        len(uop.args) == (2 if isinstance(uop, (ArrayIntItem, ArrayDoubleItem)) else 3) and
-                        uop.args[0] is op and
-                        not any(a is op for a in uop.args[1:])
+                    isinstance(uop, _CACHE_ARR_OPS) and
+                    uop.cache_slot < 0 and
+                    len(uop.args) == (2 if isinstance(uop, (ArrayIntItem, ArrayDoubleItem)) else 3) and
+                    uop.args[0] is op and
+                    not any(a is op for a in uop.args[1:])
                 ):
                     tc_u = _acache_arr_op_tc(uop)
                     if tc_u is not None and (tc_lf is None or tc_lf == tc_u):
@@ -3711,16 +3781,24 @@ def _acache_commit_loop(
                     st = oop.state
                     oop.state = graph.arena.alloc(
                         FrameState,
-                        st.instr, st.stack, st.pending, st.live,
-                        tuple(v for v in st.drops if v not in strip_drop_vals), st.callee,
+                        st.instr,
+                        st.stack,
+                        st.pending,
+                        st.live,
+                        tuple(v for v in st.drops if v not in strip_drop_vals),
+                        st.callee,
                     )
             if ob.term is not None and isinstance(ob.term, Leave) and ob.term.state is not None:
                 tst = ob.term.state
                 if tst.drops and any(v in strip_drop_vals for v in tst.drops):
                     ob.term.state = graph.arena.alloc(
                         FrameState,
-                        tst.instr, tst.stack, tst.pending, tst.live,
-                        tuple(v for v in tst.drops if v not in strip_drop_vals), tst.callee,
+                        tst.instr,
+                        tst.stack,
+                        tst.pending,
+                        tst.live,
+                        tuple(v for v in tst.drops if v not in strip_drop_vals),
+                        tst.callee,
                     )
 
     # Mark all `BackEdge`s in `body` to deopt on pending signals/GC so arrays can never resize behind the cache.
@@ -3803,15 +3881,15 @@ def _acache_commit_loop(
                     continue
                 seen_exit_edges.add((b, succ))
                 if (
-                        isinstance(succ.term, Leave)
-                        and all(isinstance(o, (ArrayUnlock, ArrayCacheSuspend)) for o in succ.ops)
+                        isinstance(succ.term, Leave) and
+                        all(isinstance(o, (ArrayUnlock, ArrayCacheSuspend)) for o in succ.ops)
                 ):
                     continue
                 if succ.ops and isinstance(succ.ops[0], Resumed):
                     continue
                 if (
-                        all(p in body for p in succ.preds)
-                        and (not succ.ops or not isinstance(succ.ops[0], (LoadStack, Resumed)))
+                        all(p in body for p in succ.preds) and
+                        (not succ.ops or not isinstance(succ.ops[0], (LoadStack, Resumed)))
                 ):
                     if succ.ops and isinstance(succ.ops[0], ArrayCacheSuspend):
                         prev_s = succ.ops[0]
@@ -3892,22 +3970,25 @@ def _hoist_clobber_array_caches(graph: Graph) -> bool:
         if isinstance(header.term, ForIter):
             ft_st = header.term.state
             if not (
-                    ft_st.callee is None and len(ft_st.stack) >= 2 and (
-                        isinstance(ft_st.stack[-2].value, _VIRTUAL_ITERS) or (
-                            isinstance(it := ft_st.stack[-2].value, GetIter) and
-                            it.kind in (range, list, tuple, str, bytes)
-                        )
+                ft_st.callee is None and
+                len(ft_st.stack) >= 2 and
+                (
+                    isinstance(ft_st.stack[-2].value, _VIRTUAL_ITERS) or
+                    (
+                        isinstance(it := ft_st.stack[-2].value, GetIter) and
+                        it.kind in (range, list, tuple, str, bytes)
                     )
+                )
             ):
                 continue
 
         # Check exit edges can receive `ArrayCacheSuspend` safely (normal exits or `Leave`/`Return`/`Raise`).
         if any(
-                not isinstance(b.term, (Jump, Branch, ForIter, Leave, Return, Raise))
-                or (isinstance(b.term, Branch) and b.term.then is b.term.orelse)
-                for b in body
-                for s in b.successors()
-                if s not in body
+            not isinstance(b.term, (Jump, Branch, ForIter, Leave, Return, Raise))
+            or (isinstance(b.term, Branch) and b.term.then is b.term.orelse)
+            for b in body
+            for s in b.successors()
+            if s not in body
         ):
             continue
 
@@ -3915,7 +3996,18 @@ def _hoist_clobber_array_caches(graph: Graph) -> bool:
         plan = _acache_plan_loop(sorted_body, body, pre, index, idom, idx_info)
         if plan is None:
             continue
-        if _acache_commit_loop(graph, header, sorted_body, body, pre, index, idom, order, loops, *plan):
+        if _acache_commit_loop(
+                graph,
+                header,
+                sorted_body,
+                body,
+                pre,
+                index,
+                idom,
+                order,
+                loops,
+                *plan,
+        ):
             changed = True
 
     return changed
@@ -3990,9 +4082,9 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
         while i_m >= 0:
             m = b_m.ops[i_m]
             if (
-                    not isinstance(m, MaterializeLocal)
-                    or m in used
-                    or not (1 <= len(m.args) <= 2)
+                not isinstance(m, MaterializeLocal) or
+                m in used or
+                not (1 <= len(m.args) <= 2)
             ):
                 i_m -= 1
                 continue
@@ -4007,7 +4099,9 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                 continue
             idx = m.index
             vr_refs: set[Value] = (
-                {a for a in raw.args if a.rep is Rep.REF} if isinstance(raw, (VirtualRecord, VirtualTuple)) else set()
+                {a for a in raw.args if a.rep is Rep.REF}
+                if isinstance(raw, (VirtualRecord, VirtualTuple)) else
+                set()
             )
             vr_ref_locals: set[int] = {a.index for a in vr_refs if isinstance(a, LoadLocal)}
 
@@ -4032,21 +4126,25 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                     if isinstance(op, (Close, Release)) and op.args and op.args[0] in _vr_refs:
                         return -1
                     if (
-                            isinstance(op, (StoreField, ListAppend, SetFuncAttr))
-                            and op.owned and len(op.args) >= 2 and op.args[1] in _vr_refs
+                        isinstance(op, (StoreField, ListAppend, SetFuncAttr)) and
+                        op.owned and
+                        len(op.args) >= 2 and
+                        op.args[1] in _vr_refs
                     ):
                         return -1
                     if (
-                            isinstance(op, (StoreListInt, StoreDictItem))
-                            and op.owned and len(op.args) >= 3 and op.args[2] in _vr_refs
+                        isinstance(op, (StoreListInt, StoreDictItem)) and
+                        op.owned and
+                        len(op.args) >= 3 and
+                        op.args[2] in _vr_refs
                     ):
                         return -1
                     if isinstance(op, (StoreLocal, SwapLocal)) and op.args[0] in _vr_refs:
                         return -1
                     if (
-                            _vr_ref_locals
-                            and isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal))
-                            and op.index in _vr_ref_locals
+                        _vr_ref_locals and
+                        isinstance(op, (StoreLocal, SwapLocal, MaterializeLocal)) and
+                        op.index in _vr_ref_locals
                     ):
                         return -1
                 if isinstance(op, StoreLocal) and op.index == _idx:
@@ -4103,12 +4201,15 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                 if isinstance(term, ForIter):
                     tst = term.state
                     if (
-                            tst.callee is not None or len(tst.stack) < 2 or not (
-                                isinstance(tst.stack[-2].value, _VIRTUAL_ITERS) or (
-                                    isinstance(it := tst.stack[-2].value, GetIter) and
-                                    it.kind in (range, list, tuple, str, bytes)
-                                )
+                        tst.callee is not None or
+                        len(tst.stack) < 2 or
+                        not (
+                            isinstance(tst.stack[-2].value, _VIRTUAL_ITERS) or
+                            (
+                                isinstance(it := tst.stack[-2].value, GetIter) and
+                                it.kind in (range, list, tuple, str, bytes)
                             )
+                        )
                     ):
                         return None
                     if need_dom and not _dominates(idom, _b_m, blk):
@@ -4181,7 +4282,8 @@ def _elide_dead_materialize_locals(graph: Graph) -> bool:
                     tst = getattr(blk.term, 'state')
                     new_live = (
                         tuple(sorted((*tst.live, (idx, live)), key=lambda p: p[0]))
-                        if live is not None else tst.live
+                        if live is not None else
+                        tst.live
                     )
                     setattr(
                         blk.term,
@@ -4309,9 +4411,9 @@ class HoistInvariants(Pass):
                     kept_ll: list[Op] = []
                     for op in b.ops:
                         if (
-                                isinstance(op, LoadLocal) and
-                                op.index not in written_locals and
-                                op.index in bound_at_pre
+                            isinstance(op, LoadLocal) and
+                            op.index not in written_locals and
+                            op.index in bound_at_pre
                         ):
                             lkey: tuple[ta.Any, ...] = (LoadLocal, op.index)
                             first_ll = made.get(lkey)
@@ -4365,7 +4467,8 @@ class HoistInvariants(Pass):
             stored_offsets = {op.offset for b in body for op in b.ops if isinstance(op, StoreField)}
             stored_member_ranges = [
                 (op.offset, op.offset + MEMBER_BYTE_SIZES[op.kind])
-                for b in body for op in b.ops if isinstance(op, StoreMember)
+                for b in body
+                for op in b.ops if isinstance(op, StoreMember)
             ]
             has_dict_mut = any(isinstance(op, _DICT_MUT_OPS) for b in body for op in b.ops)
             has_list_mut = any(isinstance(op, _LIST_MUT_OPS) for b in body for op in b.ops)
@@ -4406,9 +4509,14 @@ class HoistInvariants(Pass):
                             for ca in cop.args:
                                 gt_conflict.add(ca)
                         elif (
-                                isinstance(cop, LoadField) and cop.landing is None and not cop.cold_attr and
-                                not cop.keys_version and cop.valid_offset == 0 and not cop.has_default and
-                                not has_delete_field and cop.offset not in stored_offsets
+                            isinstance(cop, LoadField) and
+                            cop.landing is None and
+                            not cop.cold_attr and
+                            not cop.keys_version and
+                            cop.valid_offset == 0 and
+                            not cop.has_default and
+                            not has_delete_field and
+                            cop.offset not in stored_offsets
                         ):
                             gt_has_load.add(cop.args[0])
                         elif isinstance(cop, (LoadMember, Item)):
@@ -4416,7 +4524,9 @@ class HoistInvariants(Pass):
                 cond_gt_cands = {
                     ca: gt_val
                     for ca, gt_val in gt_by_arg.items()
-                    if gt_val is not None and ca not in gt_conflict and ca in gt_has_load
+                    if gt_val is not None
+                    and ca not in gt_conflict
+                    and ca in gt_has_load
                 }
 
             # Track `Length(kind, LoadField(owner, off))` already computed in `pre` (unclobbered through the end of
@@ -4426,8 +4536,12 @@ class HoistInvariants(Pass):
             pre_field_lens: dict[tuple[Value, int, type | None], Op] = {}
             for pop in pre.ops:
                 if (
-                        isinstance(pop, LoadField) and pop.landing is None and not pop.cold_attr and
-                        not pop.keys_version and pop.valid_offset == 0 and not pop.has_default
+                    isinstance(pop, LoadField) and
+                    pop.landing is None and
+                    not pop.cold_attr and
+                    not pop.keys_version and
+                    pop.valid_offset == 0 and
+                    not pop.has_default
                 ):
                     pre_lf_src[pop] = (_strip_dup(pop.args[0]), pop.offset)
                 elif isinstance(pop, Length) and (lsrc := pre_lf_src.get(_strip_dup(pop.args[0]))) is not None:
@@ -4472,7 +4586,8 @@ class HoistInvariants(Pass):
                     if doms_all_be and isinstance(op, (LoadTupleItem, TupleItem)):
                         arg = op.args[0]
                         t_ok = (
-                            arg in where and where[arg] not in body and
+                            arg in where and
+                            where[arg] not in body and
                             imm_types.get(arg) is tuple and
                             (isinstance(op, LoadTupleItem) or op.index < tuple_lens.get(arg, -1))
                         )
@@ -4532,16 +4647,25 @@ class HoistInvariants(Pass):
                     if nc_ok and doms_all_be and isinstance(op, LoadField):
                         arg = op.args[0]
                         is_cell_load = (
-                            op.offset == _CELL_REF and not op.attr and op.valid_offset == 0 and (
+                            op.offset == _CELL_REF and
+                            not op.attr and
+                            op.valid_offset == 0 and
+                            (
                                 isinstance(arg, LoadLocal) or
                                 (isinstance(arg, Const) and isinstance(arg.obj, types.CellType))
                             )
                         )
                         lf_ok = (
-                            op.landing is None and not op.cold_attr and not op.keys_version and
-                            arg in where and where[arg] not in body and
+                            op.landing is None and
+                            not op.cold_attr and
+                            not op.keys_version and
+                            arg in where and
+                            where[arg] not in body and
                             (
-                                ((arg in guarded_types or arg in guarded_vsets) and arg not in skipped_guard_types) or
+                                (
+                                    (arg in guarded_types or arg in guarded_vsets) and
+                                    arg not in skipped_guard_types
+                                ) or
                                 is_cell_load
                             ) and
                             not has_delete_field and op.offset not in stored_offsets
@@ -4576,8 +4700,9 @@ class HoistInvariants(Pass):
                                 continue
 
                         if (
-                                lf_ok and not op.has_default and
-                                (fb := _find_fused_bool(b, j, op, order)) is not None
+                            lf_ok and
+                            not op.has_default and
+                            (fb := _find_fused_bool(b, j, op, order)) is not None
                         ):
                             b_op, cl_b = fb
                             if is_for_iter_loop or not _feeds_loop_exit(b_op, body):
@@ -4605,10 +4730,18 @@ class HoistInvariants(Pass):
                                 continue
 
                         if (
-                                lf_ok and exits_ok and not op.has_default and
-                                (ref_kill := _can_hoist_owned_load_field(
-                                    b, j, op, body, order, idom, back_edge_blks,
-                                )) is not None
+                            lf_ok and
+                            exits_ok and
+                            not op.has_default and
+                            (ref_kill := _can_hoist_owned_load_field(
+                                b,
+                                j,
+                                op,
+                                body,
+                                order,
+                                idom,
+                                back_edge_blks,
+                            )) is not None
                         ):
                             rkey: tuple[ta.Any, ...] = ('field_ref', arg, op.offset)
                             first_ref = made.get(rkey)
@@ -4633,18 +4766,25 @@ class HoistInvariants(Pass):
                             continue
 
                     if (
-                            nc_ok and not doms_all_be and exits_ok and _ARR.valid and
-                            not has_array_mut and not has_delete_field and
-                            isinstance(op, LoadField) and op.landing is None and not op.cold_attr and
-                            not op.keys_version and op.valid_offset == 0 and not op.has_default
+                        nc_ok and
+                        not doms_all_be and
+                        exits_ok and
+                        _ARR.valid and
+                        not has_array_mut and
+                        not has_delete_field and
+                        isinstance(op, LoadField) and op.landing is None and not op.cold_attr and
+                        not op.keys_version and
+                        op.valid_offset == 0 and
+                        not op.has_default
                     ):
                         arg = op.args[0]
                         if (
-                                arg in where and where[arg] not in body and
-                                (arg in guarded_types or arg in guarded_vsets) and
-                                arg not in skipped_guard_types and
-                                op.offset not in stored_offsets and
-                                (cond_arr := _find_cond_array_field_uses(b, j, op, body, order)) is not None
+                            arg in where and
+                            where[arg] not in body and
+                            (arg in guarded_types or arg in guarded_vsets) and
+                            arg not in skipped_guard_types and
+                            op.offset not in stored_offsets and
+                            (cond_arr := _find_cond_array_field_uses(b, j, op, body, order)) is not None
                         ):
                             c_kill, c_gts, c_aops = cond_arr
                             rkey = ('field_ref', arg, op.offset)
@@ -4681,11 +4821,12 @@ class HoistInvariants(Pass):
                             continue
 
                         if (
-                                arg in where and where[arg] not in body and
-                                (arg in guarded_types or arg in guarded_vsets) and
-                                arg not in skipped_guard_types and
-                                op.offset not in stored_offsets and
-                                (cond_len := _find_cond_len_field_uses(b, j, op, body, order, idom)) is not None
+                            arg in where and
+                            where[arg] not in body and
+                            (arg in guarded_types or arg in guarded_vsets) and
+                            arg not in skipped_guard_types and
+                            op.offset not in stored_offsets and
+                            (cond_len := _find_cond_len_field_uses(b, j, op, body, order, idom)) is not None
                         ):
                             cl_gt, cl_len, cl_kill, cl_dops, cl_dleaves = cond_len
                             cl_mut_ok = (
@@ -4720,16 +4861,24 @@ class HoistInvariants(Pass):
                                         dst = dop.state
                                         dop.state = graph.arena.alloc(
                                             FrameState,
-                                            dst.instr, dst.stack, dst.pending, dst.live,
-                                            tuple(v for v in dst.drops if v is not op), dst.callee,
+                                            dst.instr,
+                                            dst.stack,
+                                            dst.pending,
+                                            dst.live,
+                                            tuple(v for v in dst.drops if v is not op),
+                                            dst.callee,
                                         )
                                 for dlb in cl_dleaves:
                                     if isinstance(dlb.term, Leave) and any(v is op for v in dlb.term.state.drops):
                                         tst = dlb.term.state
                                         dlb.term.state = graph.arena.alloc(
                                             FrameState,
-                                            tst.instr, tst.stack, tst.pending, tst.live,
-                                            tuple(v for v in tst.drops if v is not op), tst.callee,
+                                            tst.instr,
+                                            tst.stack,
+                                            tst.pending,
+                                            tst.live,
+                                            tuple(v for v in tst.drops if v is not op),
+                                            tst.callee,
                                         )
 
                                 skip_ops.add(cl_gt)
@@ -4744,8 +4893,10 @@ class HoistInvariants(Pass):
                         m_lo = op.offset
                         m_hi = m_lo + MEMBER_BYTE_SIZES[op.kind]
                         lm_ok = (
-                            arg in where and where[arg] not in body and
-                            (arg in guarded_types or arg in guarded_vsets) and arg not in skipped_guard_types and
+                            arg in where and
+                            where[arg] not in body and
+                            (arg in guarded_types or arg in guarded_vsets) and
+                            arg not in skipped_guard_types and
                             not any(m_lo < s_hi and s_lo < m_hi for s_lo, s_hi in stored_member_ranges) and
                             (op.state is None or is_for_iter_loop or not _feeds_loop_exit(op, body))
                         )
@@ -4767,8 +4918,9 @@ class HoistInvariants(Pass):
                     if nc_ok and isinstance(op, ReadGlobal) and not has_dict_mut:
                         if (fused := _find_fused_unbox(b, j, op, order)) is not None:
                             u_op, cl_op, sops = fused
-                            if (doms_all_be or _global_is_compact_prim(op, u_op)) and (
-                                    is_for_iter_loop or not _feeds_loop_exit(u_op, body)
+                            if (
+                                (doms_all_be or _global_is_compact_prim(op, u_op)) and
+                                (is_for_iter_loop or not _feeds_loop_exit(u_op, body))
                             ):
                                 fkey = ('global_unbox', id(op.globals), id(op.builtins), op.global_name, type(u_op))
                                 first = made.get(fkey)
@@ -4823,10 +4975,17 @@ class HoistInvariants(Pass):
                                 continue
 
                         if (
-                                doms_all_be and exits_ok and
-                                (ref_kill := _can_hoist_owned_load_field(
-                                    b, j, op, body, order, idom, back_edge_blks,
-                                )) is not None
+                            doms_all_be and
+                            exits_ok and
+                            (ref_kill := _can_hoist_owned_load_field(
+                                b,
+                                j,
+                                op,
+                                body,
+                                order,
+                                idom,
+                                back_edge_blks,
+                            )) is not None
                         ):
                             rkey = ('global_ref', id(op.globals), id(op.builtins), op.global_name)
                             first_ref = made.get(rkey)
@@ -4851,8 +5010,9 @@ class HoistInvariants(Pass):
                             continue
 
                     if (
-                            doms_all_be and isinstance(op, (DictItem, DictGet)) and
-                            (op.frozen or (nc_ok and not has_dict_mut))
+                        doms_all_be and
+                        isinstance(op, (DictItem, DictGet)) and
+                        (op.frozen or (nc_ok and not has_dict_mut))
                     ):
                         d_arg, k_arg = op.args[0], op.args[1]
                         gt_d = guarded_types.get(d_arg)
@@ -4877,8 +5037,8 @@ class HoistInvariants(Pass):
                             dk_sig = _dict_hoist_key(k_arg)
                             d_base: tuple[ta.Any, ...] = (
                                 (DictItem, d_arg, dk_sig)
-                                if isinstance(op, DictItem)
-                                else (DictGet, d_arg, dk_sig, op.args[2])
+                                if isinstance(op, DictItem) else
+                                (DictGet, d_arg, dk_sig, op.args[2])
                             )
                             if (fused := _find_fused_unbox(b, j, op, order)) is not None:
                                 u_op, cl_op, sops = fused
@@ -4938,10 +5098,17 @@ class HoistInvariants(Pass):
                                     continue
 
                             if (
-                                    nc_ok and exits_ok and
-                                    (ref_kill := _can_hoist_owned_load_field(
-                                        b, j, op, body, order, idom, back_edge_blks,
-                                    )) is not None
+                                nc_ok and
+                                exits_ok and
+                                (ref_kill := _can_hoist_owned_load_field(
+                                    b,
+                                    j,
+                                    op,
+                                    body,
+                                    order,
+                                    idom,
+                                    back_edge_blks,
+                                )) is not None
                             ):
                                 rkey = ('dict_ref', d_base)
                                 first_ref = made.get(rkey)
@@ -5016,10 +5183,12 @@ class HoistInvariants(Pass):
                     elif doms_all_be and isinstance(op, Contains) and op.kind is frozendict:
                         n_arg, h_arg = op.args[0], op.args[1]
                         if (
-                                h_arg in where and where[h_arg] not in body and
-                                n_arg in where and where[n_arg] not in body and
-                                imm_types.get(h_arg) is frozendict and
-                                _is_pure_dict_key(n_arg, op.key_type, imm_types)
+                            h_arg in where and
+                            where[h_arg] not in body and
+                            n_arg in where and
+                            where[n_arg] not in body and
+                            imm_types.get(h_arg) is frozendict and
+                            _is_pure_dict_key(n_arg, op.key_type, imm_types)
                         ):
                             key = (Contains, frozendict, h_arg, _dict_hoist_key(n_arg), op.negate)
 
@@ -5063,15 +5232,20 @@ class HoistInvariants(Pass):
                             key = (IntBinary, op.op, a0, a1)
                             needs_state = op.state is not None
 
-                    elif frame_safe_ok and isinstance(op, GuardType) and (
+                    elif (
+                        frame_safe_ok and isinstance(op, GuardType) and
+                        (
                             (doms_all_be and (nc_ok or op.cls in _IMMUTABLE_OB_TYPE_CLASSES)) or
                             (nc_ok and cond_gt_cands.get(op.args[0]) == (op.cls, op.version))
+                        )
                     ):
                         arg = op.args[0]
                         prev_gt = guarded_types.get(arg)
                         if (
-                                arg in where and where[arg] not in body and arg in non_null and
-                                (prev_gt is None or prev_gt == (op.cls, op.version))
+                            arg in where and
+                            where[arg] not in body and
+                            arg in non_null and
+                            (prev_gt is None or prev_gt == (op.cls, op.version))
                         ):
                             key = (GuardType, arg, id(op.cls), op.version)
                             nc_needed = True
@@ -5087,9 +5261,10 @@ class HoistInvariants(Pass):
                             arg.type is array.array
                         )
                         if (
-                                arg in where and where[arg] not in body and
-                                is_arr and
-                                (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
+                            arg in where and
+                            where[arg] not in body and
+                            is_arr and
+                            (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
                         ):
                             key = (ArrayBuf, arg, op.typecode, op.fmt)
                             needs_state = False
@@ -5104,10 +5279,12 @@ class HoistInvariants(Pass):
                             arg.type is array.array
                         )
                         if (
-                                arg in where and where[arg] not in body and
-                                op.args[1] in where and where[op.args[1]] not in body and
-                                is_arr and
-                                (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
+                            arg in where and
+                            where[arg] not in body and
+                            op.args[1] in where and
+                            where[op.args[1]] not in body and
+                            is_arr and
+                            (nc_ok or _is_local_nonescaping_array(arg, order, body, graph.argcount))
                         ):
                             key = (ArrayLen, arg, op.args[1])
                             needs_state = False
@@ -5133,9 +5310,11 @@ class HoistInvariants(Pass):
                         nc_needed = True
 
                     elif (
-                            nc_ok and isinstance(op, GuardCell) and
-                            not has_delete_field and _CELL_REF not in stored_offsets and
-                            (doms_all_be or isinstance(op.obj, (type, types.FunctionType, types.BuiltinFunctionType)))
+                        nc_ok and
+                        isinstance(op, GuardCell) and
+                        not has_delete_field and
+                        _CELL_REF not in stored_offsets and
+                        (doms_all_be or isinstance(op.obj, (type, types.FunctionType, types.BuiltinFunctionType)))
                     ):
                         key = (GuardCell, id(op.cell), id(op.obj))
                         nc_needed = True
@@ -5154,20 +5333,30 @@ class HoistInvariants(Pass):
                             arg = op.args[0]
                             gt_info = guarded_types.get(arg)
                             if (
-                                    arg in where and where[arg] not in body and
-                                    gt_info is not None and gt_info[0] is op.cls and
-                                    arg not in skipped_guard_types
+                                arg in where and
+                                where[arg] not in body and
+                                gt_info is not None and
+                                gt_info[0] is op.cls and
+                                arg not in skipped_guard_types
                             ):
                                 key = (
-                                    GuardUnshadowed, arg, id(op.cls), op.keys_version,
-                                    op.valid_offset, op.attr if op.managed_dict else '',
+                                    GuardUnshadowed,
+                                    arg,
+                                    id(op.cls),
+                                    op.keys_version,
+                                    op.valid_offset,
+                                    op.attr if op.managed_dict else '',
                                 )
                                 nc_needed = True
 
                         elif isinstance(op, GuardNoDict) and not has_delete_field:
                             arg = op.args[0]
-                            if arg in where and where[arg] not in body and arg in guarded_types and \
-                                    arg not in skipped_guard_types:
+                            if (
+                                arg in where and
+                                where[arg] not in body and
+                                arg in guarded_types and
+                                arg not in skipped_guard_types
+                            ):
                                 key = (GuardNoDict, arg, op.offset)
                                 nc_needed = True
 
@@ -5187,11 +5376,15 @@ class HoistInvariants(Pass):
                             )
                             if mut_ok and arg in where and where[arg] not in body and type_ok:
                                 if (
-                                        isinstance(arg, LoadField) and arg.landing is None and not arg.cold_attr and
-                                        not arg.keys_version and arg.valid_offset == 0 and not arg.has_default and
-                                        (prev_len := pre_field_lens.get(
-                                            (_strip_dup(arg.args[0]), arg.offset, op.kind),
-                                        )) is not None
+                                    isinstance(arg, LoadField) and
+                                    arg.landing is None and
+                                    not arg.cold_attr and
+                                    not arg.keys_version and
+                                    arg.valid_offset == 0 and
+                                    not arg.has_default and
+                                    (prev_len := pre_field_lens.get(
+                                        (_strip_dup(arg.args[0]), arg.offset, op.kind),
+                                    )) is not None
                                 ):
                                     repl[op] = prev_len
                                     used_nc_hoist = True
@@ -5204,17 +5397,22 @@ class HoistInvariants(Pass):
                             needle, haystack = op.args[0], op.args[1]
                             gt_h = guarded_types.get(haystack)
                             if (
-                                    needle in where and where[needle] not in body and
-                                    haystack in where and where[haystack] not in body and
-                                    gt_h is not None and gt_h[0] is dict and haystack not in skipped_guard_types and
-                                    _is_pure_dict_key(needle, op.key_type, imm_types)
+                                needle in where and
+                                where[needle] not in body and
+                                haystack in where and
+                                where[haystack] not in body and
+                                gt_h is not None and
+                                gt_h[0] is dict and
+                                haystack not in skipped_guard_types and
+                                _is_pure_dict_key(needle, op.key_type, imm_types)
                             ):
                                 key = (Contains, dict, haystack, _dict_hoist_key(needle), op.negate)
                                 nc_needed = True
 
                     if key is None:
-                        if isinstance(op, GuardVersionSet) or (
-                                isinstance(op, GuardType) and guarded_types.get(op.args[0]) != (op.cls, op.version)
+                        if (
+                            isinstance(op, GuardVersionSet) or
+                            (isinstance(op, GuardType) and guarded_types.get(op.args[0]) != (op.cls, op.version))
                         ):
                             skipped_guard_types.add(op.args[0])
                         kept.append(op)
@@ -5365,8 +5563,10 @@ class HoistInvariants(Pass):
                         exact_arr = (gt is not None and gt[0] is array.array) or arr.type is array.array
                         is_arr = exact_arr or arr in cond_array_refs
                         if (
-                                arr not in where or where[arr] in body or
-                                not is_arr or arr in skipped_guard_types
+                            arr not in where or
+                            where[arr] in body or
+                            not is_arr or
+                            arr in skipped_guard_types
                         ):
                             continue
 
