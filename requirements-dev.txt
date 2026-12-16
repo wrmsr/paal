@@ -1,19 +1,18 @@
 setuptools==84.2.1
 
+pip==26.3.1
 uv==0.13.15
 
 build==1.6.1
 wheel==0.48.0
 packaging==26.4
 
-pip==26.3.1
-
 
 ##
 
 
-flake8-pyproject==1.2.4
 flake8==7.5.0
+flake8-pyproject==1.2.4
 ruff==0.17.7
 
 mypy==2.4.1
