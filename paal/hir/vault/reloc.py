@@ -670,8 +670,8 @@ def _seed_reloc_pins_and_hints(
                             pins_types.append(oc)
 
             elif (
-                    isinstance(op, (ArrayIntItem, StoreArrayInt, ArrayDoubleItem, StoreArrayDouble))
-                    and op.owner_cls is not None
+                isinstance(op, (ArrayIntItem, StoreArrayInt, ArrayDoubleItem, StoreArrayDouble)) and
+                op.owner_cls is not None
             ):
                 pins_by_id.setdefault(id(op.owner_cls), op.owner_cls)
                 if op.owner_cls not in pins_types:
@@ -3080,6 +3080,7 @@ def compile_relocatable(
             arch=arch,
             analysis=analysis,
         )
+
         try:
             ir = lowerer.lower()
 
@@ -3124,11 +3125,13 @@ def compile_relocatable(
             if lowerer.deps.has_deps:
                 lowerer.deps.release()
             lowerer.body_cells = None
+
         finally:
             lowerer.dispose()
 
         mir: MirFunction | None = None
         rewritten_mir: MirFunction | None = None
+
         try:
             inline_rc = inline_refcounts_for(ir, made.tier.speculates)
             mir = legalize(ir, helpers, inline_refcounts=inline_rc)
@@ -3159,6 +3162,7 @@ def compile_relocatable(
             text_bytes, pt_offset, arm64_relocs = _assemble_relocatable(
                 rewritten_mir, len(patch_slots), arch, worker=reloc_worker,
             )
+
         finally:
             if rewritten_mir is not None and rewritten_mir is not mir:
                 rewritten_mir.dispose()
@@ -3169,13 +3173,14 @@ def compile_relocatable(
         # Optional secondary frameless register-passing entry (mirrors `paal/hir/runtime/compiling.py`).
         frameless_part: FramelessPart | None = None
         fl_coro_start = None
+
         if (
-                direct_entries and made.tier.speculates and
-                len(text_bytes) <= FRAMELESS_MAX_MACHINE_BYTES and
-                (
-                    (has_direct_entry(code) and can_frameless(graph, code)) or
-                    (fl_coro_start := can_frameless_coro(graph, code)) is not None
-                )
+            direct_entries and made.tier.speculates and
+            len(text_bytes) <= FRAMELESS_MAX_MACHINE_BYTES and
+            (
+                (has_direct_entry(code) and can_frameless(graph, code)) or
+                (fl_coro_start := can_frameless_coro(graph, code)) is not None
+            )
         ):
             fl_analysis = _Analysis(
                 sym=analysis.sym,
@@ -3189,6 +3194,7 @@ def compile_relocatable(
                 watch_dicts_refs=analysis.watch_dicts_refs,
                 obj_by_id=analysis.obj_by_id,
             )
+
             fl_lowerer = RelocatingLowerer(
                 graph,
                 code,
@@ -3206,6 +3212,7 @@ def compile_relocatable(
                 coro_start=fl_coro_start,
                 analysis=fl_analysis,
             )
+
             try:
                 fl_ir: MirFunction | None = fl_lowerer.lower()
                 fl_sw = tuple(fl_lowerer.site_word_specs)
@@ -3231,6 +3238,7 @@ def compile_relocatable(
             if fl_ir is not None:
                 fl_mir: MirFunction | None = None
                 fl_rw: MirFunction | None = None
+
                 try:
                     fl_imm = fl_ir.meta.get('immortal')
                     if fl_imm:
@@ -3241,11 +3249,11 @@ def compile_relocatable(
                                 continue
                             imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
                             if (
-                                    isinstance(imm_ref, PrimitiveRef) and
-                                    not (
-                                        imm_ref.kind == 'int' and
-                                        -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
-                                    )
+                                isinstance(imm_ref, PrimitiveRef) and
+                                not (
+                                    imm_ref.kind == 'int' and
+                                    -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
+                                )
                             ):
                                 drop_fl_imm.add(imm_addr)
                                 continue
@@ -3300,8 +3308,10 @@ def compile_relocatable(
                         dep_funcs=fl_df,
                         subtype_tables=fl_st,
                     )
+
                 except (UncacheableError, QbeDieError):
                     frameless_part = None
+
                 finally:
                     if fl_rw is not None and fl_rw is not fl_mir:
                         fl_rw.dispose()
@@ -3318,6 +3328,7 @@ def compile_relocatable(
                 len(text_bytes) <= UNBOXED_MAX_MACHINE_BYTES
         ):
             cand_ub_sig = compute_unboxed_sig(graph, code)
+
             if cand_ub_sig != 0:
                 ub_analysis = _Analysis(
                     sym=analysis.sym,
@@ -3331,6 +3342,7 @@ def compile_relocatable(
                     watch_dicts_refs=analysis.watch_dicts_refs,
                     obj_by_id=analysis.obj_by_id,
                 )
+
                 ub_lowerer = RelocatingLowerer(
                     graph,
                     code,
@@ -3348,6 +3360,7 @@ def compile_relocatable(
                     unboxed_sig=cand_ub_sig,
                     analysis=ub_analysis,
                 )
+
                 try:
                     ub_ir: MirFunction | None = ub_lowerer.lower()
                     ub_sw = tuple(ub_lowerer.site_word_specs)
@@ -3359,6 +3372,7 @@ def compile_relocatable(
                     if ub_lowerer.deps.has_deps:
                         ub_lowerer.deps.release()
                     ub_lowerer.body_cells = None
+
                 except (UnsupportedError, UncacheableError):
                     ub_ir = None
                     ub_sw = ()
@@ -3367,6 +3381,7 @@ def compile_relocatable(
                     ub_dg = ()
                     ub_dt = ()
                     ub_df = ()
+
                 finally:
                     ub_lowerer.dispose()
 
@@ -3437,9 +3452,11 @@ def compile_relocatable(
                             subtype_tables=ub_st,
                         )
                         unboxed_sig = cand_ub_sig
+
                     except (UncacheableError, QbeDieError):
                         unboxed_part = None
                         unboxed_sig = 0
+
                     finally:
                         if ub_rw is not None and ub_rw is not ub_mir:
                             ub_rw.dispose()
@@ -3472,16 +3489,16 @@ def compile_relocatable(
                     if isinstance(op, (IntBinary, IntUnary, UnboxInt)) and op.state.callee is None:
                         int_binary_sites.add(op.state.instr.offset)
                         if (
-                                (isinstance(op, IntUnary) and op.op == 'invert') or
-                                (isinstance(op, IntBinary) and op.op in _bitop_ops)
+                            (isinstance(op, IntUnary) and op.op == 'invert') or
+                            (isinstance(op, IntBinary) and op.op in _bitop_ops)
                         ):
                             bitop_int_sites.add(op.state.instr.offset)
 
                     elif (
-                            isinstance(op, (LoadField, GuardUnshadowed)) and
-                            op.state.callee is None and
-                            op.valid_offset > 0 and
-                            not op.managed_dict
+                        isinstance(op, (LoadField, GuardUnshadowed)) and
+                        op.state.callee is None and
+                        op.valid_offset > 0 and
+                        not op.managed_dict
                     ):
                         inline_attr_sites.add(op.state.instr.offset)
 
@@ -3567,6 +3584,7 @@ def compile_relocatable(
             unboxed=unboxed_part,
             unboxed_sig=unboxed_sig,
         )
+
     finally:
         # Break Graph cycles cleanly across every allocated block and phi so non-GC IR frees immediately.
         graph.dispose()

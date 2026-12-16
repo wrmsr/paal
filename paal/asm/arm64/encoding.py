@@ -255,6 +255,7 @@ def _make_mem_uimm12_enc(scale: int) -> _ExtraEnc:
         bk = v.base.kind
         if bk is not _KX and bk is not _KSP:
             return None
+
         off = v.offset
         if type(off) is int:
             if (off & scale_mask) != 0:
@@ -263,6 +264,7 @@ def _make_mem_uimm12_enc(scale: int) -> _ExtraEnc:
             if 0 <= scaled <= 0xfff:
                 return (v.base.index << 5) | (scaled << 10)
             return None
+
         if type(off) is SymbolRef:
             mod = off.modifier
             if mod is SymbolRefModifier.PAGEOFF:
@@ -271,7 +273,9 @@ def _make_mem_uimm12_enc(scale: int) -> _ExtraEnc:
                 if off.addend:
                     raise UnsupportedFeatureError('GOT page-offset references cannot carry addends')
                 return v.base.index << 5, Relocation(0, Arm64RelocationKind.GOT_LO12, off.name, 0)
+
         return None
+
     return _enc
 
 
@@ -283,12 +287,15 @@ def _make_mem_pair_enc(scale: int) -> _ExtraEnc:
         bk = v.base.kind
         if bk is not _KX and bk is not _KSP:
             return None
+
         off = v.offset
         if type(off) is int and (off & scale_mask) == 0:
             scaled = off >> scale_shift
             if -64 <= scaled < 64:
                 return (v.base.index << 5) | ((scaled & 0x7f) << 15)
+
         return None
+
     return _enc
 
 
@@ -296,9 +303,11 @@ def _enc_mem_simm9(v: ta.Any) -> int | None:
     bk = v.base.kind
     if bk is not _KX and bk is not _KSP:
         return None
+
     off = v.offset
     if type(off) is int and -256 <= off < 256:
         return (v.base.index << 5) | ((off & 0x1ff) << 12)
+
     return None
 
 
@@ -313,70 +322,89 @@ def _make_cond_enc(shift: int, invert: bool) -> _ExtraEnc:
 
     def _enc(v: Arm64Condition) -> int:
         return v.value << shift
+
     return _enc
 
 
 # Map a field to {operand_kind: (reg_shift | None, extra_enc | None)}, or None if unknown.
 def _field_kinds(f: Arm64OperandField) -> ta.Mapping[ta.Any, tuple[int | None, _ExtraEnc | None]] | None:
     ft = type(f)
+
     if ft is RegField:
         rf = ta.cast(RegField, f)
         out: dict[ta.Any, tuple[int | None, _ExtraEnc | None]] = {rf.base: (rf.shift, None)}
         if rf.alt31 is not None:
             out[rf.alt31] = (rf.shift, None)
         return out
+
     if ft is MemUImm12Field:
         return {Arm64MemOffset: (None, _make_mem_uimm12_enc(ta.cast(MemUImm12Field, f).scale))}
+
     if ft is AddSubImmField:
         return {
             int: (None, _enc_addsub_int),
             Arm64ShiftedImmediate: (None, _enc_addsub_shifted),
             SymbolRef: (None, _enc_addsub_sym),
         }
+
     if ft is BranchField:
         bf = ta.cast(BranchField, f)
         out = {int: (None, _make_branch_int_enc(bf.bits, bf.shift))}
         if bf.symbol_kind is not None:
             out[SymbolRef] = (None, _make_branch_sym_enc(bf.symbol_kind))
         return out
+
     if ft is MovWideAliasField:
         mw = ta.cast(MovWideAliasField, f)
         return {int: (None, _make_movwide_enc(mw.width, mw.negated))}
+
     if ft is LogicalImmField:
         return {int: (None, _make_logimm_enc(ta.cast(LogicalImmField, f).width))}
+
     if ft is MovImmField:
         return {
             int: (None, _enc_movimm_int),
             Arm64ShiftedImmediate: (None, _make_movimm_shifted_enc(ta.cast(MovImmField, f).width)),
         }
+
     if ft is MemPairField:
         mp = ta.cast(MemPairField, f)
         return {mp.mode: (None, _make_mem_pair_enc(mp.scale))}
+
     if ft is MemSImm9Field:
         ms = ta.cast(MemSImm9Field, f)
         return {ms.mode: (None, _enc_mem_simm9)}
+
     if ft is MemBaseField:
         return {Arm64MemOffset: (None, _enc_mem_base)}
+
     if ft is ImmField:
         imf = ta.cast(ImmField, f)
         hi = imf.limit if imf.limit is not None else (1 << imf.bits)
         return {int: (None, _make_imm_enc(imf.shift, hi))}
+
     if ft is ShiftAmountField:
         return {int: (None, _make_shift_enc(ta.cast(ShiftAmountField, f).width))}
+
     if ft is BitHighField:
         return {int: (None, _enc_bit_high)}
+
     if ft is CondField:
         cf = ta.cast(CondField, f)
         return {Arm64Condition: (None, _make_cond_enc(cf.shift, cf.invert))}
+
     if ft is AdrpField:
         return {
             int: (None, _enc_adrp_int),
             SymbolRef: (None, _enc_adrp_sym),
         }
+
     if ft is BarrierField:
         return {Arm64Barrier: (None, _enc_barrier)}
+
     if ft is BtiField:
         return {Arm64BtiKind: (None, _enc_bti)}
+
     return None
 
 
@@ -401,17 +429,21 @@ def _build_index_for(specs: ta.Sequence[Arm64InstructionSpec]) -> _Index:
         fkinds = [_field_kinds(f) for f in spec.operands]
         if any(k is None for k in fkinds):
             return {}
+
         for combo in itertools.product(*(ta.cast('ta.Mapping', k).items() for k in fkinds)):
             key: list[ta.Any] = []
             reg_shifts: list[tuple[int, int]] = []
             extras: list[tuple[int, _ExtraEnc]] = []
             for idx, (kind, (rshift, enc)) in enumerate(combo):
+
                 key.append(kind)
                 if rshift is not None:
                     reg_shifts.append((idx, rshift))
                 elif enc is not None:
                     extras.append((idx, enc))
+
             index.setdefault(tuple(key), []).append((spec.bits, tuple(reg_shifts), tuple(extras)))
+
     return {k: tuple(v) for k, v in index.items()}
 
 
@@ -425,19 +457,25 @@ _INDEXES: ta.Mapping[str, _Index] = _build_indexes()
 
 def _pack_regs(word: int, reg_shifts: tuple[tuple[int, int], ...], operands: ta.Sequence[ta.Any]) -> int:
     nr = len(reg_shifts)
+
     if nr == 1:
         i0, s0 = reg_shifts[0]
         return word | (operands[i0].index << s0)
+
     if nr == 2:
         (i0, s0), (i1, s1) = reg_shifts
         return word | (operands[i0].index << s0) | (operands[i1].index << s1)
+
     if nr == 3:
         (i0, s0), (i1, s1), (i2, s2) = reg_shifts
         return word | (operands[i0].index << s0) | (operands[i1].index << s1) | (operands[i2].index << s2)
+
     if nr == 0:
         return word
+
     for idx, shift in reg_shifts:
         word |= operands[idx].index << shift
+
     return word
 
 
@@ -452,23 +490,28 @@ def encode_arm64(
         raise EncodingError(f'unknown arm64 mnemonic: {mnemonic!r}')
 
     n = len(operands)
+
     if n == 2:
         o0, o1 = operands
         k0 = o0.kind if type(o0) is Arm64Register else type(o0)
         k1 = o1.kind if type(o1) is Arm64Register else type(o1)
         candidates = index.get((k0, k1))
+
     elif n == 3:
         o0, o1, o2 = operands
         k0 = o0.kind if type(o0) is Arm64Register else type(o0)
         k1 = o1.kind if type(o1) is Arm64Register else type(o1)
         k2 = o2.kind if type(o2) is Arm64Register else type(o2)
         candidates = index.get((k0, k1, k2))
+
     elif n == 1:
         o0 = operands[0]
         k0 = o0.kind if type(o0) is Arm64Register else type(o0)
         candidates = index.get((k0,))
+
     elif n == 0:
         candidates = index.get(())
+
     elif n == 4:
         o0, o1, o2, o3 = operands
         k0 = o0.kind if type(o0) is Arm64Register else type(o0)
@@ -476,6 +519,7 @@ def encode_arm64(
         k2 = o2.kind if type(o2) is Arm64Register else type(o2)
         k3 = o3.kind if type(o3) is Arm64Register else type(o3)
         candidates = index.get((k0, k1, k2, k3))
+
     else:
         candidates = index.get(tuple(
             op.kind if type(op) is Arm64Register else type(op) for op in operands
@@ -484,8 +528,10 @@ def encode_arm64(
     if candidates is not None:
         for base_word, reg_shifts, extras in candidates:
             ne = len(extras)
+
             if ne == 0:
                 return _PACK_U32(_pack_regs(base_word, reg_shifts, operands)), ()
+
             if ne == 1:
                 ei, efn = extras[0]
                 res = efn(operands[ei])
@@ -498,6 +544,7 @@ def encode_arm64(
 
             word = base_word
             relocations: tuple[Relocation, ...] = ()
+
             for ei, efn in extras:
                 res = efn(operands[ei])
                 if res is None:
@@ -507,28 +554,36 @@ def encode_arm64(
                 else:
                     word |= res[0]
                     relocations += (res[1],)
+
             else:
                 if len(relocations) > 1:
                     inst = Arm64Instruction(mnemonic, tuple(operands))
                     raise EncodingError(f'instruction produced multiple relocations: {inst!r}')
+
                 return _PACK_U32(_pack_regs(word, reg_shifts, operands)), relocations
+
     else:
         by_count = _FORMS[mnemonic]
+
         if n < len(by_count):
             for word, matchers, encoders in by_count[n]:
                 for matches, v in zip(matchers, operands):
                     if not matches(v):
                         break
+
                 else:
                     relocations = ()
+
                     for encode, v in zip(encoders, operands):
                         bits, relocation = encode(v)
                         word |= bits
                         if relocation is not None:
                             relocations += (relocation,)
+
                     if len(relocations) > 1:
                         inst = Arm64Instruction(mnemonic, tuple(operands))
                         raise EncodingError(f'instruction produced multiple relocations: {inst!r}')
+
                     return _PACK_U32(word), relocations
 
     raise EncodingError(

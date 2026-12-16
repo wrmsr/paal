@@ -49,6 +49,7 @@ _DecodeEntry: ta.TypeAlias = tuple[int, int, ta.Callable[[int], bool] | None, _I
 def _compile_field_decoder(f: Arm64OperandField) -> _FieldDecoder:  # noqa: C901
     if type(f) is RegField:
         shift = f.shift
+
         if f.base in _GP_BASE_KINDS:
             if f.alt31 is not None:
                 regs: tuple[Arm64Register, ...] = (
@@ -163,6 +164,7 @@ def _compile_spec_maker(spec: Arm64InstructionSpec) -> _InstMaker:
     mn = spec.mnemonic
     decs = tuple(_compile_field_decoder(f) for f in spec.operands)
     n = len(decs)
+
     if n == 0:
         inst0 = Arm64Instruction(mn, ())
 
@@ -170,6 +172,7 @@ def _compile_spec_maker(spec: Arm64InstructionSpec) -> _InstMaker:
             return inst0
 
         return make0
+
     if n == 1:
         d0 = decs[0]
 
@@ -177,6 +180,7 @@ def _compile_spec_maker(spec: Arm64InstructionSpec) -> _InstMaker:
             return Arm64Instruction(mn, (d0(word),))
 
         return make1
+
     if n == 2:
         d0, d1 = decs
 
@@ -184,6 +188,7 @@ def _compile_spec_maker(spec: Arm64InstructionSpec) -> _InstMaker:
             return Arm64Instruction(mn, (d0(word), d1(word)))
 
         return make2
+
     if n == 3:
         d0, d1, d2 = decs
 
@@ -191,6 +196,7 @@ def _compile_spec_maker(spec: Arm64InstructionSpec) -> _InstMaker:
             return Arm64Instruction(mn, (d0(word), d1(word), d2(word)))
 
         return make3
+
     if n == 4:
         d0, d1, d2, d3 = decs
 
