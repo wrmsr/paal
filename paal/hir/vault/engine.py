@@ -511,6 +511,7 @@ class CachingHirEngine(HirEngine):
                     global_dicts=(id(dicts[0]), id(dicts[1])) if dicts is not None else None,
                     despecialize=plan.despecialize,
                 )
+
                 made = Inputs(
                     tier=tier,
                     profile=s_profile,
@@ -525,6 +526,7 @@ class CachingHirEngine(HirEngine):
                     spliced=spliced,
                     use_deps=plan.use_deps,
                 )
+
                 artifact = compile_relocatable(
                     code,
                     made,
@@ -535,9 +537,23 @@ class CachingHirEngine(HirEngine):
                     cache_store=self.store,
                     read_only=self.config.read_only,
                 )
+
                 if epoch_override is not None:
                     artifact = dc.replace(artifact, epoch=epoch_override)
-                return 'ok', (artifact, s_site_plans, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited)
+
+                return (
+                    'ok',
+                    (
+                        artifact,
+                        s_site_plans,
+                        s_callees,
+                        s_callee_big,
+                        s_callee_despec,
+                        s_callee_md,
+                        s_waited,
+                    ),
+                )
+
             except UncacheableError as e:
                 return 'uncacheable', e.reason
             except Exception as e:  # noqa: BLE001
@@ -555,7 +571,16 @@ class CachingHirEngine(HirEngine):
                     return status, (en, tb)
                 return status, payload
 
-            artifact, s_site_plans, s_callees, s_callee_big, s_callee_despec, s_callee_md, s_waited = payload
+            (
+                artifact,
+                s_site_plans,
+                s_callees,
+                s_callee_big,
+                s_callee_despec,
+                s_callee_md,
+                s_waited,
+            ) = payload
+
             try:
                 loaded = materialize_artifact(
                     artifact,
@@ -586,18 +611,21 @@ class CachingHirEngine(HirEngine):
                 saved_ok = True
 
             clean_md = clone_clean_metadata(loaded.metadata)
-            return 'ok', (
-                loaded.mem,
-                clean_md,
-                clone_clean(s_site_plans),
-                dict(s_callees) if s_callees else EMPTY_DICT,
-                {k: clone_clean(v) for k, v in s_callee_big.items()} if s_callee_big else EMPTY_DICT,
-                {k: clone_clean(v) for k, v in s_callee_despec.items()} if s_callee_despec else EMPTY_DICT,
-                {k: clone_clean(v) for k, v in s_callee_md.items()} if s_callee_md else EMPTY_DICT,
-                tuple(s_waited) if s_waited else (),
-                elapsed_local,
-                saved_ok,
-                save_dt,
+            return (
+                'ok',
+                (
+                    loaded.mem,
+                    clean_md,
+                    clone_clean(s_site_plans),
+                    dict(s_callees) if s_callees else EMPTY_DICT,
+                    {k: clone_clean(v) for k, v in s_callee_big.items()} if s_callee_big else EMPTY_DICT,
+                    {k: clone_clean(v) for k, v in s_callee_despec.items()} if s_callee_despec else EMPTY_DICT,
+                    {k: clone_clean(v) for k, v in s_callee_md.items()} if s_callee_md else EMPTY_DICT,
+                    tuple(s_waited) if s_waited else (),
+                    elapsed_local,
+                    saved_ok,
+                    save_dt,
+                ),
             )
 
         status, payload = runtime.run_scratch(
@@ -624,8 +652,17 @@ class CachingHirEngine(HirEngine):
             return False
 
         (
-            loaded_mem, md, site_plans, callees, callee_big_ints, callee_despecialized, callee_managed_dict,
-            waited_for, elapsed, saved_ok, save_dt,
+            loaded_mem,
+            md,
+            site_plans,
+            callees,
+            callee_big_ints,
+            callee_despecialized,
+            callee_managed_dict,
+            waited_for,
+            elapsed,
+            saved_ok,
+            save_dt,
         ) = payload
 
         if saved_ok:

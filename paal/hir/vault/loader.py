@@ -596,6 +596,7 @@ def materialize_artifact(
         # 9. Assemble `HirEngine`-compatible metadata dictionary!
         hm = artifact.hir_meta
         store = profile_store if profile_store is not None else ProfileStore()
+
         md: dict[str, ta.Any] = {
             'kind': hm.kind,
             'tier': hm.tier,
@@ -648,7 +649,9 @@ def materialize_artifact(
             'unboxed_keepalive': ub_keep,
             'from_disk_cache': True,
         }
+
         return LoadedCode(mem=mem, metadata=md, artifact=artifact)
+
     except Exception as e:
         if deps is not None:
             deps.release()

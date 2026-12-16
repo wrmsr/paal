@@ -351,8 +351,15 @@ def replan_single_record_ctor(
         version = _rt.type_version(cls)
         if version == 0:
             return None
-        ctor = RecordCtor(id(cls), version, nfields, id(fn), id(fn.__code__), meta_addr=meta_addr,
-                          meta_version=meta_version)
+        ctor = RecordCtor(
+            id(cls),
+            version,
+            nfields,
+            id(fn),
+            id(fn.__code__),
+            meta_addr=meta_addr,
+            meta_version=meta_version,
+        )
         cells = GlobalCacheCells((0,), alloc=_rt.global_cells_alloc, release=_rt.global_cells_release)
         keep.extend([cls, fn, fn.__code__])
         return ctor, keep, cells
@@ -368,9 +375,16 @@ def replan_single_record_ctor(
                     placed += [place[1] << 2, st.arg]
                 stores = (ctypes.c_int64 * len(placed))(*placed)
                 ctor = RecordCtor(
-                    id(cls), ta.cast('tuple', places[0])[0], len(field_stores), id(init), id(init.__code__),
-                    kind='dataclass', stores_addr=ctypes.addressof(stores), meta_addr=meta_addr,
-                    meta_version=meta_version)
+                    id(cls),
+                    ta.cast('tuple', places[0])[0],
+                    len(field_stores),
+                    id(init),
+                    id(init.__code__),
+                    kind='dataclass',
+                    stores_addr=ctypes.addressof(stores),
+                    meta_addr=meta_addr,
+                    meta_version=meta_version,
+                )
                 keep.extend([cls, init, init.__code__, stores])
                 return ctor, keep, None
 
@@ -387,9 +401,17 @@ def replan_single_record_ctor(
                 stores = (ctypes.c_int64 * len(words))(*words)
                 cell_addr = (id(cell) | (1 if is_setattr else 0)) if cell is not None else 0
                 ctor = RecordCtor(
-                    id(cls), ta.cast('tuple', planned[0])[1], len(field_stores), id(init), id(init.__code__),
-                    kind='dataclass', stores_addr=ctypes.addressof(stores), cell_addr=cell_addr,
-                    meta_addr=meta_addr, meta_version=meta_version)
+                    id(cls),
+                    ta.cast('tuple', planned[0])[1],
+                    len(field_stores),
+                    id(init),
+                    id(init.__code__),
+                    kind='dataclass',
+                    stores_addr=ctypes.addressof(stores),
+                    cell_addr=cell_addr,
+                    meta_addr=meta_addr,
+                    meta_version=meta_version,
+                )
                 keep.extend([cls, init, init.__code__, stores])
                 if cell is not None:
                     keep.append(cell)

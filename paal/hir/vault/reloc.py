@@ -321,6 +321,7 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     from ...llpy.lib.typechecks import INST_NO_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import INST_YES_ADDR  # noqa: PLC0415
     from ...llpy.lib.typechecks import PLAIN_CLASS_CACHE_ADDR  # noqa: PLC0415
+
     m[PLAIN_CLASS_CACHE_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:PLAIN_CLASS_CACHE_ADDR')
     m[INST_YES_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_YES_ADDR')
     m[INST_NO_ADDR] = RuntimeAddrSlot('mod_const:paal.llpy.lib.typechecks:INST_NO_ADDR')
@@ -334,8 +335,10 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             if isinstance(val, int) and val:
                 m.setdefault(val, RuntimeAddrSlot(f'obj_layout:{fname}'))
                 if fname.endswith('_addr'):
-                    m.setdefault(val | _OBJ.stackref_tag_refcnt,
-                                 RuntimeAddrSlot(f'obj_layout:{fname}', tag_or=_OBJ.stackref_tag_refcnt))
+                    m.setdefault(
+                        val | _OBJ.stackref_tag_refcnt,
+                        RuntimeAddrSlot(f'obj_layout:{fname}', tag_or=_OBJ.stackref_tag_refcnt),
+                    )
 
     # entry_layout() addresses
     ent_lay = entry_layout()
@@ -350,8 +353,10 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
         for k, v in d.items():
             if k.endswith('_addr') and isinstance(v, int) and v:
                 m.setdefault(v, RuntimeAddrSlot(f'{tag}:{k}'))
-                m.setdefault(v | _OBJ.stackref_tag_refcnt,
-                             RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_refcnt))
+                m.setdefault(
+                    v | _OBJ.stackref_tag_refcnt,
+                    RuntimeAddrSlot(f'{tag}:{k}', tag_or=_OBJ.stackref_tag_refcnt),
+                )
 
     # Pinned floats and C strings created by `@mir_inline` helpers in `paal.llpy.compiler` (if loaded)
     ll_comp = sys.modules.get('paal.llpy.compiler')
@@ -368,15 +373,19 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
     for ki in range(-_OBJ.small_int_neg_count, _OBJ.small_int_pos_count):
         a = _OBJ.small_int_addr(ki)
         m.setdefault(a, RuntimeAddrSlot('small_int', arg=ki, tag_or=0))
-        m.setdefault(a | _OBJ.stackref_tag_refcnt,
-                     RuntimeAddrSlot('small_int', arg=ki, tag_or=_OBJ.stackref_tag_refcnt))
+        m.setdefault(
+            a | _OBJ.stackref_tag_refcnt,
+            RuntimeAddrSlot('small_int', arg=ki, tag_or=_OBJ.stackref_tag_refcnt),
+        )
 
     # Booleans & None (raw + tagged stackref)
     for bkind, bobj in (('bool_false', False), ('bool_true', True), ('none', None)):
         a = id(bobj)
         m.setdefault(a, RuntimeAddrSlot(bkind, tag_or=0))
-        m.setdefault(a | _OBJ.stackref_tag_refcnt,
-                     RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_refcnt))
+        m.setdefault(
+            a | _OBJ.stackref_tag_refcnt,
+            RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_refcnt),
+        )
 
     return m
 
@@ -491,7 +500,14 @@ def _known_process_independent_imms() -> frozenset[int]:
                 vals.add(~v)
 
     # Virtual-form & resuming sentinel tags from `paal.hir.lowering.resuming` (pure bit constants, not addresses).
-    for rname in ('_DISCARD_RESULT', '_PUSH_NULL', '_VIRT_EMPTY_DICT', '_VIRT_TUPLE1', '_VIRT_TUPLE2', '_VIRT_RECORD'):
+    for rname in (
+            '_DISCARD_RESULT',
+            '_PUSH_NULL',
+            '_VIRT_EMPTY_DICT',
+            '_VIRT_TUPLE1',
+            '_VIRT_TUPLE2',
+            '_VIRT_RECORD',
+    ):
         rv = getattr(_resuming, rname, None)
         if isinstance(rv, int):
             vals.add(rv)
@@ -1030,17 +1046,25 @@ def _analyze_graph(
                 else:
                     owner_lf = op.cls or _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
                     if (
-                            op.valid_offset == 0 and owner_lf is not None and
-                            (
-                                (op.attr and (owner_lf, op.attr, 'slot', op.offset, '') in vset_specs) or
-                                (not op.attr and (owner_lf, op.offset) in vset_slot_specs)
-                            )
+                        op.valid_offset == 0 and
+                        owner_lf is not None and
+                        (
+                            (op.attr and (owner_lf, op.attr, 'slot', op.offset, '') in vset_specs) or
+                            (not op.attr and (owner_lf, op.offset) in vset_slot_specs)
+                        )
                     ):
                         add_pin(register_obj(owner_lf))
                     else:
                         _record_load_field_validation(
-                            op, code, guarded_types, pins_types, graph_candidate_names,
-                            register_obj, add_pin, add_val, def_ref,
+                            op,
+                            code,
+                            guarded_types,
+                            pins_types,
+                            graph_candidate_names,
+                            register_obj,
+                            add_pin,
+                            add_val,
+                            def_ref,
                         )
 
             elif isinstance(op, LoadTupleItem):
@@ -1091,7 +1115,12 @@ def _analyze_graph(
                     if pms is None or pms[1] != op.offset or pms[2] != op.kind:
                         raise UncacheableError('store_member_mismatch', f'{owner_cls}.{op.attr} +{op.offset} {op.kind}')
                     add_val(StorePlanCheck(
-                        cls_ref, op.attr, op.via_object_setattr, True, op.offset, member_kind=op.kind,
+                        cls_ref,
+                        op.attr,
+                        op.via_object_setattr,
+                        True,
+                        op.offset,
+                        member_kind=op.kind,
                     ))
 
             elif isinstance(op, GuardFieldIs):
@@ -1102,7 +1131,14 @@ def _analyze_graph(
                     add_pin(register_obj(owner_gfi))
                 else:
                     _record_guard_field_is_validation(
-                        op, code, guarded_types, pins_types, graph_candidate_names, register_obj, add_pin, add_val,
+                        op,
+                        code,
+                        guarded_types,
+                        pins_types,
+                        graph_candidate_names,
+                        register_obj,
+                        add_pin,
+                        add_val,
                     )
 
             elif isinstance(op, StoreField):
@@ -1113,11 +1149,15 @@ def _analyze_graph(
                 if not op.fresh:
                     if op.version == 0 and op.slot:
                         sf_vcls = op.cls or _find_owner_cls(
-                            op, op.args[0] if op.args else None, guarded_types, pins_types,
+                            op,
+                            op.args[0] if op.args else None,
+                            guarded_types,
+                            pins_types,
                         )
                         if (
-                                sf_vcls is None or not op.attr or
-                                (sf_vcls, op.attr, 'store_slot', op.offset, '') not in vset_specs
+                            sf_vcls is None or
+                            not op.attr or
+                            (sf_vcls, op.attr, 'store_slot', op.offset, '') not in vset_specs
                         ):
                             raise UncacheableError('store_field_vset_unverified', f'{sf_vcls}.{op.attr!r} +{op.offset}')
                         add_pin(register_obj(sf_vcls))
@@ -1232,8 +1272,8 @@ def _analyze_graph(
                     raise UncacheableError('delete_field_no_cls', op.attr)
                 pd = (
                     plan_delete_via_object(owner_cls, sys.intern(op.attr))
-                    if op.via_object_delattr
-                    else plan_delete(owner_cls, sys.intern(op.attr))
+                    if op.via_object_delattr else
+                    plan_delete(owner_cls, sys.intern(op.attr))
                 )
                 if pd is None or pd.offset != op.offset or pd.valid_offset != op.valid_offset:
                     raise UncacheableError('delete_field_mismatch', f'{owner_cls}.{op.attr}')
@@ -1417,8 +1457,8 @@ def _analyze_graph(
             elif isinstance(op, CallC):
                 if op.target is not None:
                     callee_obj = (
-                        op.bound_descr if op.bound_descr is not None
-                        else (op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None)
+                        op.bound_descr if op.bound_descr is not None else
+                        (op.args[0].obj if (op.args and isinstance(op.args[0], Const)) else None)
                     )
                     if callee_obj is None:
                         raise UncacheableError('call_c_target_no_const_callee')
@@ -1544,8 +1584,19 @@ def _analyze_graph(
                     if field_off >= 0:
                         oc = op.owner_classes[aidx] if 0 <= aidx < len(op.owner_classes) else None
                         _validate_field_read_common(
-                            op, field_off, 0, '', '', False, None,
-                            code, oc, graph_candidate_names, register_obj, add_pin, add_val,
+                            op,
+                            field_off,
+                            0,
+                            '',
+                            '',
+                            False,
+                            None,
+                            code,
+                            oc,
+                            graph_candidate_names,
+                            register_obj,
+                            add_pin,
+                            add_val,
                             err_prefix='array_cache_load',
                         )
 
@@ -1554,8 +1605,19 @@ def _analyze_graph(
                     add_pin(register_obj(op.owner_cls))
                     if op.field_off >= 0:
                         _validate_field_read_common(
-                            op, op.field_off, 0, '', '', False, None,
-                            code, op.owner_cls, graph_candidate_names, register_obj, add_pin, add_val,
+                            op,
+                            op.field_off,
+                            0,
+                            '',
+                            '',
+                            False,
+                            None,
+                            code,
+                            op.owner_cls,
+                            graph_candidate_names,
+                            register_obj,
+                            add_pin,
+                            add_val,
                             err_prefix='array_cache_op',
                         )
 
@@ -1787,12 +1849,14 @@ def _compute_flow_types(
                 cur_set = pcands.get(id(phi_arg), frozenset(range(len(phi_arg.incoming))))
                 if is_then:
                     new_set = frozenset(
-                        i for i in cur_set
+                        i
+                        for i in cur_set
                         if not (isinstance(inc := phi_arg.incoming[i], Const) and inc.obj is not target)
                     )
                 else:
                     new_set = frozenset(
-                        i for i in cur_set
+                        i
+                        for i in cur_set
                         if not (isinstance(inc := phi_arg.incoming[i], Const) and inc.obj is target)
                     )
 
@@ -1912,9 +1976,13 @@ def _record_guard_field_is_validation(
 
     # 2. `CellType.ob_ref` (fused from `LOAD_DEREF` / `LOAD_CLASSDEREF` — e.g. `super()` `__class__` cell!)
     sci_gfi = _state_code_and_instr(code, op)
-    if op.valid_offset == 0 and op.offset == _OBJ.cell_ref_offset and (
+    if (
+        op.valid_offset == 0 and
+        op.offset == _OBJ.cell_ref_offset and
+        (
             owner_cls is _CELL_TYPE or
             (sci_gfi is not None and sci_gfi[1].opinfo.name in ('LOAD_DEREF', 'LOAD_CLASSDEREF'))
+        )
     ):
         add_val(FieldPlanCheck(register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
         return
@@ -1923,7 +1991,8 @@ def _record_guard_field_is_validation(
     sga_lay = _rt.sga_origin_layout()
     if (
             sga_lay is not None and
-            sga_lay[1] == op.offset and sga_lay[2] == op.valid_offset and
+            sga_lay[1] == op.offset and
+            sga_lay[2] == op.valid_offset and
             owner_cls is getattr(ta, '_SpecialGenericAlias', None)
     ):
         add_val(RuntimeSetupCheck('abc'))
@@ -1932,8 +2001,19 @@ def _record_guard_field_is_validation(
 
     # 4. General field validation (covers `property.fget` and fused `LoadField + GuardIs` on instance/slot/own_value).
     _validate_field_read_common(
-        op, op.offset, op.valid_offset, '', '', False, None,
-        code, owner_cls, graph_names, register_obj, add_pin, add_val,
+        op,
+        op.offset,
+        op.valid_offset,
+        '',
+        '',
+        False,
+        None,
+        code,
+        owner_cls,
+        graph_names,
+        register_obj,
+        add_pin,
+        add_val,
         err_prefix='guard_field_is',
     )
 
@@ -1985,24 +2065,48 @@ def _record_load_field_validation(
     owner_cls = _find_owner_cls(op, op.args[0] if op.args else None, guarded_types, pins_types)
 
     # Special case 1: MethodType im_func / im_self loads from inlining._splice_profiled_call
-    if owner_cls is types.MethodType and op.valid_offset == 0 and op.offset in (_METHOD_FUNC, _METHOD_SELF):
-        add_val(FieldPlanCheck(register_obj(types.MethodType), '__func__' if op.offset == _METHOD_FUNC else '__self__',
-                               'method_field', op.offset, 0))
+    if (
+            owner_cls is types.MethodType and
+            op.valid_offset == 0 and
+            op.offset in (_METHOD_FUNC, _METHOD_SELF)
+    ):
+        add_val(FieldPlanCheck(
+            register_obj(types.MethodType),
+            '__func__' if op.offset == _METHOD_FUNC else '__self__',
+            'method_field',
+            op.offset,
+            0,
+        ))
         return
 
     # Special case 2: CellType `ob_ref` load (`LOAD_DEREF` top-level or spliced `_load_free` on `Const(cell)`)
     sci_lf = _state_code_and_instr(code, op)
-    if op.valid_offset == 0 and op.offset == _OBJ.cell_ref_offset and (
+    if (
+        op.valid_offset == 0 and
+        op.offset == _OBJ.cell_ref_offset and
+        (
             owner_cls is _CELL_TYPE or
             (sci_lf is not None and sci_lf[1].opinfo.name in ('LOAD_DEREF', 'LOAD_CLASSDEREF'))
+        )
     ):
         add_val(FieldPlanCheck(register_obj(_CELL_TYPE), 'cell_contents', 'cell_field', op.offset, 0))
         return
 
     # Determine attr name: explicit `op.attr` / `op.cold_attr`, or `LOAD_ATTR` co_names, or `own_value` `LOAD_CONST`.
     _validate_field_read_common(
-        op, op.offset, op.valid_offset, op.attr, op.cold_attr, op.has_default, def_ref,
-        code, owner_cls, graph_names, register_obj, add_pin, add_val,
+        op,
+        op.offset,
+        op.valid_offset,
+        op.attr,
+        op.cold_attr,
+        op.has_default,
+        def_ref,
+        code,
+        owner_cls,
+        graph_names,
+        register_obj,
+        add_pin,
+        add_val,
         err_prefix='load_field',
     )
 
@@ -2209,7 +2313,14 @@ class RelocatingLowerer(Lowerer):
 
     def subtype_table(self, op: GuardVersionSet) -> int:
         key = (
-            id(op.base), op.attr, op.kind, op.offset, op.member_kind, id(op.method_func), op.mask, op.extra_checks,
+            id(op.base),
+            op.attr,
+            op.kind,
+            op.offset,
+            op.member_kind,
+            id(op.method_func),
+            op.mask,
+            op.extra_checks,
         )
         existing = self._subtype_tables.get(key)
         if existing is not None:
@@ -3122,16 +3233,20 @@ def compile_relocatable(
                         for text, cbuf in list(getattr(ll_comp2, '_PINNED_CSTRS', {}).items()):
                             cstr_addr = (
                                 id(cbuf) + _LL['bytes_sval_offset']
-                                if isinstance(cbuf, bytes)
-                                else ctypes.addressof(cbuf)
+                                if isinstance(cbuf, bytes) else
+                                ctypes.addressof(cbuf)
                             )
                             fl_analysis.addr_map.setdefault(cstr_addr, CStrSlot(text))
 
                     fl_rw, fl_slots = _rewrite_mir_with_patch_table(
-                        fl_mir, fl_analysis.addr_map, fl_analysis.op_extra_imms,
+                        fl_mir,
+                        fl_analysis.addr_map,
+                        fl_analysis.op_extra_imms,
                     )
                     fl_text, fl_pt_off, fl_relocs = _assemble_relocatable(
-                        fl_rw, len(fl_slots), arch, worker=reloc_worker,
+                        fl_rw,
+                        len(fl_slots),
+                        arch, worker=reloc_worker,
                     )
                     frameless_part = FramelessPart(
                         text_bytes=fl_text,
