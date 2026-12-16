@@ -651,7 +651,12 @@ class _Jmp:
 
 
 def _jmpeq(a: _Jmp, b: _Jmp) -> bool:
-    return a.type == b.type and req(a.arg, b.arg) and a.s1 is b.s1 and a.s2 is b.s2
+    return (
+        a.type == b.type and
+        req(a.arg, b.arg) and
+        a.s1 is b.s1 and
+        a.s2 is b.s2
+    )
 
 
 def _jmpnophi(j: _Jmp) -> bool:

@@ -246,17 +246,17 @@ class _RegisterUsage:
 
 def _register_usage_to_call_arg_value(reg_usage: _RegisterUsage) -> int:
     return (
-        (int(reg_usage.rax_returned) << 0)
-        | (int(reg_usage.xmm0_returned) << 1)
-        | (int(reg_usage.regs_passed[0][0]) << 4)
-        | (int(reg_usage.regs_passed[0][1]) << 5)
-        | (int(reg_usage.regs_passed[0][2]) << 6)
-        | (int(reg_usage.regs_passed[0][3]) << 7)
-        | (int(reg_usage.regs_passed[1][0]) << 8)
-        | (int(reg_usage.regs_passed[1][1]) << 9)
-        | (int(reg_usage.regs_passed[1][2]) << 10)
-        | (int(reg_usage.regs_passed[1][3]) << 11)
-        | (int(reg_usage.has_env) << 12)
+        (int(reg_usage.rax_returned) << 0) |
+        (int(reg_usage.xmm0_returned) << 1) |
+        (int(reg_usage.regs_passed[0][0]) << 4) |
+        (int(reg_usage.regs_passed[0][1]) << 5) |
+        (int(reg_usage.regs_passed[0][2]) << 6) |
+        (int(reg_usage.regs_passed[0][3]) << 7) |
+        (int(reg_usage.regs_passed[1][0]) << 8) |
+        (int(reg_usage.regs_passed[1][1]) << 9) |
+        (int(reg_usage.regs_passed[1][2]) << 10) |
+        (int(reg_usage.regs_passed[1][3]) << 11) |
+        (int(reg_usage.has_env) << 12)
     )
 
 

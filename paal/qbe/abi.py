@@ -32,7 +32,8 @@ ABI_KIND: ta.Sequence[int] = tuple(
 
 # the op elimsb makes of a sub-word argument or parameter op (None: the op stays)
 _ELIMSB: ta.Sequence[int | None] = tuple(
-    O.arg if is_argbh(op) else O.par if is_parbh(op) else None for op in range(NOP)
+    O.arg if is_argbh(op) else O.par if is_parbh(op) else None
+    for op in range(NOP)
 )
 
 

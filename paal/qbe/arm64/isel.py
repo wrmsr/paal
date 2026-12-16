@@ -574,14 +574,14 @@ class _Arm64Isel:
                         sc = cmpop(sc)
 
                     if (
-                            sc in (CISLT, CISGE)
-                            and ref_type(a0) == RTMP
-                            and ref_val(a0) >= TMP0
-                            and fn.tmp[ref_val(a0)].slot == -1
-                            and ref_type(a1) == RCON
-                            and fn.con[ref_val(a1)].type == CBITS
-                            and type(fn.con[ref_val(a1)].bits) is int
-                            and (wrap32(fn.con[ref_val(a1)].bits) if ck == KW else fn.con[ref_val(a1)].bits) == 0
+                            sc in (CISLT, CISGE) and
+                            ref_type(a0) == RTMP and
+                            ref_val(a0) >= TMP0 and
+                            fn.tmp[ref_val(a0)].slot == -1 and
+                            ref_type(a1) == RCON and
+                            fn.con[ref_val(a1)].type == CBITS and
+                            type(fn.con[ref_val(a1)].bits) is int and
+                            (wrap32(fn.con[ref_val(a1)].bits) if ck == KW else fn.con[ref_val(a1)].bits) == 0
                     ):
                         b.jmp.type = J.jtbnz if sc == CISLT else J.jtbz
                         b.jmp.arg = a0

@@ -667,8 +667,9 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
             touches = ref_type(b.jmp.arg) == RTMP and ref_val(b.jmp.arg) in to_clone
             if not touches:
                 for i in ins:
-                    if (ref_type(i.arg0) == RTMP and ref_val(i.arg0) in to_clone) or (
-                            ref_type(i.arg1) == RTMP and ref_val(i.arg1) in to_clone
+                    if (
+                            (ref_type(i.arg0) == RTMP and ref_val(i.arg0) in to_clone) or
+                            (ref_type(i.arg1) == RTMP and ref_val(i.arg1) in to_clone)
                     ):
                         touches = True
                         break
@@ -743,7 +744,8 @@ def sink_cold_uses(ctx: Context, fn: Fn) -> bool:
                         break
                 if has_del:
                     b.ins = [
-                        i for i in ins_b
+                        i
+                        for i in ins_b
                         if not (ref_type(i.to) == RTMP and (tv := ref_val(i.to)) < ntmp and (flags[tv] & 16))
                     ]
 

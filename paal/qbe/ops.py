@@ -464,7 +464,16 @@ _ARGCLS_LETTERS: ta.Mapping[str, int] = {
 
 def _build_optab() -> list[Op]:
     # optab[O.xxx] mirrors C's zero-initialized row (argcls all Kw, empty name).
-    tab = [Op(name='', argcls=((KW, KW, KW, KW), (KW, KW, KW, KW)))]
+    tab = [
+        Op(
+            name='',
+            argcls=(
+                (KW, KW, KW, KW),
+                (KW, KW, KW, KW),
+            ),
+        ),
+    ]
+
     for i, (name, t, f, _, _) in enumerate(ALL_OPS):
         member = O(i + 1)
         pyname = name + '_' if name in ('and', 'or') else name

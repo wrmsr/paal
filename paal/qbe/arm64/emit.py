@@ -153,7 +153,12 @@ _CMP: ta.Sequence[tuple[int, str, str]] = (
 )
 
 # the instructions whose constant second argument is a bitmask immediate (isel's _IMM_LOGICAL), not an arithmetic one
-LOGICAL_OPS: ta.AbstractSet[int] = frozenset([O.and_, O.or_, O.xor, O.xtest])
+LOGICAL_OPS: ta.AbstractSet[int] = frozenset([
+    O.and_,
+    O.or_,
+    O.xor,
+    O.xtest,
+])
 
 # jnz and its kin (ops.J), which arm64 selection leaves where a branch tests a register itself: the branch taken to s1
 # when the test holds, the one taken to s2 when it does not, and the class the register is tested in
@@ -608,11 +613,13 @@ class _Arm64Emitfn:
             return
 
         if (
-                i.op == O.xor
-                and ref_type(i.arg1) == RCON
-                and e.fn.con[ref_val(i.arg1)].type == CBITS
-                and (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32))
-                == (MASK64 if i.cls == KL else MASK32)
+                i.op == O.xor and
+                ref_type(i.arg1) == RCON and
+                e.fn.con[ref_val(i.arg1)].type == CBITS and
+                (
+                    (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32)) ==
+                    (MASK64 if i.cls == KL else MASK32)
+                )
         ):
             self._emitf('mvn %=, %0', i, e)
             return
@@ -624,10 +631,10 @@ class _Arm64Emitfn:
             if rtype(i.to) == RSLOT:
                 r = i.to
                 if (
-                        kbase(i.cls) == 0
-                        and rtype(i.arg0) == RCON
-                        and e.fn.con[ref_val(i.arg0)].type == CBITS
-                        and e.fn.con[ref_val(i.arg0)].bits == 0
+                        kbase(i.cls) == 0 and
+                        rtype(i.arg0) == RCON and
+                        e.fn.con[ref_val(i.arg0)].type == CBITS and
+                        e.fn.con[ref_val(i.arg0)].bits == 0
                 ):
                     i.op = O.storew + i.cls
                     i.cls = KW

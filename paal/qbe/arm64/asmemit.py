@@ -108,7 +108,9 @@ from .types import V30
 
 
 _REGISTERS: ta.Mapping[str, Arm64Register] = {
-    r.name: r for r in vars(Arm64Registers).values() if isinstance(r, Arm64Register)
+    r.name: r
+    for r in vars(Arm64Registers).values()
+    if isinstance(r, Arm64Register)
 }
 
 _X16 = Arm64Registers.X16
@@ -384,11 +386,13 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             return
 
         if (
-                i.op == O.xor
-                and ref_type(i.arg1) == RCON
-                and e.fn.con[ref_val(i.arg1)].type == CBITS
-                and (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32))
-                == (MASK64 if i.cls == KL else MASK32)
+                i.op == O.xor and
+                ref_type(i.arg1) == RCON and
+                e.fn.con[ref_val(i.arg1)].type == CBITS and
+                (
+                    (e.fn.con[ref_val(i.arg1)].bits & (MASK64 if i.cls == KL else MASK32)) ==
+                    (MASK64 if i.cls == KL else MASK32)
+                )
         ):
             self._emitf('mvn %=, %0', i, e)
             return
@@ -400,10 +404,10 @@ class _Arm64AsmEmitfn(_Arm64Emitfn):
             if rtype(i.to) == RSLOT:
                 r = i.to
                 if (
-                        kbase(i.cls) == 0
-                        and rtype(i.arg0) == RCON
-                        and e.fn.con[ref_val(i.arg0)].type == CBITS
-                        and e.fn.con[ref_val(i.arg0)].bits == 0
+                        kbase(i.cls) == 0 and
+                        rtype(i.arg0) == RCON and
+                        e.fn.con[ref_val(i.arg0)].type == CBITS and
+                        e.fn.con[ref_val(i.arg0)].bits == 0
                 ):
                     i.op = O.storew + i.cls
                     i.cls = KW

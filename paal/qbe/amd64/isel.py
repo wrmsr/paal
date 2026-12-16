@@ -293,7 +293,13 @@ _SELKIND: ta.Sequence[int] = tuple(_selkind(op) for op in range(NOP))
 # the first of the addressing patterns _amatch tries, in its order, that a number matches (-1: none), and whether the
 # number matches the displacement pattern _adisp folds
 _FIRSTPAT: ta.Sequence[int] = tuple(
-    next((pat for pat in (_POBIS, _POBI1, _PBIS, _POIS, _PBI1) if m & (1 << pat)), -1) for m in _MATCH
+    next((pat for pat in (
+        _POBIS,
+        _POBI1,
+        _PBIS,
+        _POIS,
+        _PBI1,
+    ) if m & (1 << pat)), -1) for m in _MATCH
 )
 _HASPOB: ta.Sequence[bool] = tuple(bool(m & (1 << _POB)) for m in _MATCH)
 
@@ -302,11 +308,27 @@ _LFLAG: ta.Sequence[bool] = tuple(bool(o.lflag) for o in amd64_op())
 _SHIFTS: ta.AbstractSet[int] = frozenset((O.shl, O.shr, O.sar))
 _MEM_CLOBBER: ta.Sequence[bool] = tuple(
     is_store(op) or op in (
-        O.call, O.casb, O.xcasb, O.ldarl, O.stlrl, O.stlrb, O.salloc, O.blit0, O.blit1, O.vastart, O.vaarg,
+        O.call,
+        O.casb,
+        O.xcasb,
+        O.ldarl,
+        O.stlrl,
+        O.stlrb,
+        O.salloc,
+        O.blit0,
+        O.blit1,
+        O.vastart,
+        O.vaarg,
     )
     for op in range(NOP)
 )
-_FOLD_COMM_ALU: ta.AbstractSet[int] = frozenset((O.add, O.and_, O.or_, O.xor, O.mul))
+_FOLD_COMM_ALU: ta.AbstractSet[int] = frozenset((
+    O.add,
+    O.and_,
+    O.or_,
+    O.xor,
+    O.mul,
+))
 
 
 def _shift_sets_flags(i: Ins, fn: Fn) -> bool:
@@ -530,8 +552,9 @@ class _Amd64Isel:
     def _load_matches(self, li: Ins, k: int, byte_ok: bool) -> bool:
         op = li.op
         if byte_ok:
-            return op in (O.loadub, O.loadsb, O.loaduh, O.loadsh, O.loaduw, O.loadsw) or (
-                op == O.load and li.cls in (KW, KL)
+            return (
+                op in (O.loadub, O.loadsb, O.loaduh, O.loadsh, O.loaduw, O.loadsw) or
+                (op == O.load and li.cls in (KW, KL))
             )
         if op == O.load:
             return li.cls == k or (k == KW and li.cls == KL)
@@ -681,8 +704,8 @@ class _Amd64Isel:
             # an unused result, and no register among the operands
             a0, a1 = i.arg0, i.arg1
             if (
-                    not (ref_type(a0) == RTMP and 0 < ref_val(a0) < TMP0)
-                    and not (ref_type(a1) == RTMP and 0 < ref_val(a1) < TMP0)
+                    not (ref_type(a0) == RTMP and 0 < ref_val(a0) < TMP0) and
+                    not (ref_type(a1) == RTMP and 0 < ref_val(a1) < TMP0)
             ):
                 if ref_type(a0) == RTMP and ref_val(a0) != 0:
                     tmp[ref_val(a0)].nuse -= 1
@@ -1085,8 +1108,8 @@ class _Amd64Isel:
                     fused = False
                     if t.nuse == 1 and c2 in (CIEQ, CINE) and k2 in (KW, KL):
                         other = (
-                            fins.arg0 if req(fins.arg1, CON_Z)
-                            else (fins.arg1 if req(fins.arg0, CON_Z) else R)
+                            fins.arg0 if req(fins.arg1, CON_Z) else
+                            (fins.arg1 if req(fins.arg0, CON_Z) else R)
                         )
                         if not req(other, R) and (ta_res := self._find_and_test(b, other, k2, c2, fi, fn)) is not None:
                             di, tk, ta0, ta1 = ta_res
@@ -1273,8 +1296,8 @@ class _Amd64Isel:
             fi = -1
         if fi == -1 or not req(b.ins[fi].to, r):
             if (
-                    self._try_sel_and_test(b, r, KW, CINE, b.nins, b.nins, tn, fn)
-                    or self._try_sel_byte_zero(b, r, CINE, b.nins, tn, fn)
+                    self._try_sel_and_test(b, r, KW, CINE, b.nins, b.nins, tn, fn) or
+                    self._try_sel_byte_zero(b, r, CINE, b.nins, tn, fn)
             ):
                 b.jmp.type = J.jfieq + CINE
                 return
@@ -1289,8 +1312,8 @@ class _Amd64Isel:
             if t.nuse == 1 and c in (CIEQ, CINE) and k in (KW, KL):
                 other = fins.arg0 if req(fins.arg1, CON_Z) else (fins.arg1 if req(fins.arg0, CON_Z) else R)
                 if not req(other, R) and (
-                        self._try_sel_and_test(b, other, k, c, fi, b.nins, tn, fn)
-                        or self._try_sel_byte_zero(b, other, c, b.nins, tn, fn)
+                        self._try_sel_and_test(b, other, k, c, fi, b.nins, tn, fn) or
+                        self._try_sel_byte_zero(b, other, c, b.nins, tn, fn)
                 ):
                     nopify(fins)
                     b.jmp.type = J.jfieq + c
@@ -1637,17 +1660,19 @@ class _Amd64Isel:
             tmp = fn.tmp
             for b in reversed(fn.rpo[:fn.nblk]):
                 if not any(
-                        ref_type(i.to) == RTMP and ref_val(i.to) in global_keys and tmp[ref_val(i.to)].nuse == 0
+                        ref_type(i.to) == RTMP and
+                        ref_val(i.to) in global_keys and
+                        tmp[ref_val(i.to)].nuse == 0
                         for i in b.ins
                 ):
                     continue
                 out_ins: list[Ins] = []
                 for i in reversed(b.ins):
                     if (
-                            ref_type(i.to) == RTMP
-                            and ref_val(i.to) in global_keys
-                            and tmp[ref_val(i.to)].nuse == 0
-                            and i.op in (O.add, O.sub, O.shl, O.mul)
+                            ref_type(i.to) == RTMP and
+                            ref_val(i.to) in global_keys and
+                            tmp[ref_val(i.to)].nuse == 0 and
+                            i.op in (O.add, O.sub, O.shl, O.mul)
                     ):
                         ar0 = i.arg0
                         if ref_type(ar0) == RTMP and ref_val(ar0) >= TMP0:

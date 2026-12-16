@@ -133,6 +133,7 @@ def _build_kwmap() -> dict[str, int]:
         'z': TZ,
         '...': TDOTS,
     }
+
     for i in range(1, NOP):
         if not is_pub_op(i):
             continue
@@ -764,10 +765,12 @@ class Parser:
                 break
             if (size := _DATA_TOKS.get(t)) is None:
                 self.err(f'invalid size specifier {self._chr!r} in data')
+
             t = self._nextnl()
             while True:
                 iloc = self._lnum
                 v: il.DataValue
+
                 if t == TFLTS:
                     v = il.Single(self._flts)
 
@@ -854,6 +857,7 @@ class Parser:
         self._lnum = 1
         self._thead = TXXX
         self._head_comment = None
+
         while True:
             lnk, t = self._lnk()
             loc = self._lnum

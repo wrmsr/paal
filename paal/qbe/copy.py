@@ -256,9 +256,9 @@ def narrowpars(ctx: Context, fn: Fn) -> bool:
 
     ar = fn.arena
     ins = (
-        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar)]
-        + [ar.alloc(Ins, O.nop, 0, R, R, R) for _ in range(npar)]
-        + [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar, b.nins)]
+        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar)] +
+        [ar.alloc(Ins, O.nop, 0, R, R, R) for _ in range(npar)] +
+        [ar.alloc(Ins, (x := b.ins[j]).op, x.cls, x.to, x.arg0, x.arg1, x.iid) for j in range(npar, b.nins)]
     )
     b.ins = ins
 
@@ -293,7 +293,8 @@ def _narrower(fn: Fn, r: Ref, cls: int) -> bool:
 
 # the ops copyref has a rule for (but copy, which it takes first): every other op's result is no copy of anything
 _COPYREF: ta.Sequence[bool] = tuple(
-    (o := optab[op]).hasid or o.idemp or o.cmpeqwl or o.cmplgtewl or op == O.and_ or is_ext(op) for op in range(NOP)
+    (o := optab[op]).hasid or o.idemp or o.cmpeqwl or o.cmplgtewl or op == O.and_ or is_ext(op)
+    for op in range(NOP)
 )
 
 _OCOPY = int(O.copy)
@@ -322,11 +323,11 @@ def copyref(
 
     # op identity value
     if (
-            o.hasid
-            and kbase(i.cls) == 0  # integer only - fp NaN!
-            and req(a1, con01[o.idval])
-            and (not o.cmpeqwl or _isw1(fn, a0))
-            and not _narrower(fn, a0, i.cls)
+            o.hasid and
+            kbase(i.cls) == 0 and  # integer only - fp NaN!
+            req(a1, con01[o.idval]) and
+            (not o.cmpeqwl or _isw1(fn, a0)) and
+            not _narrower(fn, a0, i.cls)
     ):
         return a0
 
@@ -423,11 +424,11 @@ def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
     # can be replaced by a dominating jnz arg
     d = nn(b.idom)
     if (
-            p.narg != 2
-            or d.jmp.type != J.jnz
-            or kbase(p.cls) != 0
-            or _narrower(fn, d.jmp.arg, p.cls)
-            or not _isw1(fn, d.jmp.arg)
+            p.narg != 2 or
+            d.jmp.type != J.jnz or
+            kbase(p.cls) != 0 or
+            _narrower(fn, d.jmp.arg, p.cls) or
+            not _isw1(fn, d.jmp.arg)
     ):
         return R
 
@@ -439,10 +440,10 @@ def phicopyref(fn: Fn, b: Blk, p: Phi, con01: list[Ref]) -> Ref:
 
     # if s1 ends with a jnz on either b or s2; the inference below is wrong without the jump type checks
     if (
-            d.s1 is s[1]
-            and d.s2 is s[0]
-            and nn(d.s1).jmp.type == J.jmp
-            and nn(d.s2).jmp.type == J.jmp
+            d.s1 is s[1] and
+            d.s2 is s[0] and
+            nn(d.s1).jmp.type == J.jmp and
+            nn(d.s2).jmp.type == J.jmp
     ):
         return d.jmp.arg
 

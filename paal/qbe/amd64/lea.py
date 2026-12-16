@@ -72,6 +72,7 @@ def lea_adds(fn: Fn) -> int:
     arena = fn.arena
     n = 0
     b = fn.start
+
     while b is not None:
         ins = b.ins
         read = JJF <= b.jmp.type <= JJF1  # are the flags, as left here, read further on?

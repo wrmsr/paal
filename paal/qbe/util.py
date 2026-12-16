@@ -363,7 +363,16 @@ def igroup(b: Blk, n: int) -> tuple[int, int]:
 
 # the ops igroup groups with their neighbours; every other instruction is a group of its own
 GROUPED: ta.Sequence[bool] = tuple(
-    op in (O.blit0, O.blit1, O.call, O.sel0, O.sel1) or is_par(op) or is_arg(op) for op in range(NOP)
+    op in (
+        O.blit0,
+        O.blit1,
+        O.call,
+        O.sel0,
+        O.sel1,
+    ) or
+    is_par(op) or
+    is_arg(op)
+    for op in range(NOP)
 )
 
 
@@ -501,9 +510,7 @@ def new_tmp(ctx: Context, prfx: str | None, k: int, fn: Fn) -> Ref:
     else:
         name = ''
     # (name, def_, use_off, use_cap, ndef, nuse, bid, cost, slot, cls)
-    tmps.append(arena.alloc(
-        Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k,
-    ))
+    tmps.append(arena.alloc(Tmp, name, None, -1, 0, 1, 1, 0, 0, -1, k))
     return TMP(t)
 
 

@@ -145,7 +145,13 @@ _MEMKIND: ta.Sequence[int] = tuple(
     _MLOAD if is_load(op) else
     _MSTORE if is_store(op) else
     _MBLIT1 if op == O.blit1 else
-    _MBARRIER if op in (O.call, O.ldarl, O.stlrl, O.stlrb, O.casb) else
+    _MBARRIER if op in (
+        O.call,
+        O.ldarl,
+        O.stlrl,
+        O.stlrb,
+        O.casb,
+    ) else
     _MXXX
     for op in range(NOP)
 )
@@ -410,11 +416,11 @@ class _LoadOpt:
 
         for ist in ilog:
             if (
-                    ist.isphi
-                    and ist.bid == b.id
-                    and req(nn(ist.phi_m).ref, sl.ref)
-                    and nn(ist.phi_m).off == sl.off
-                    and nn(ist.phi_m).sz == sl.sz
+                    ist.isphi and
+                    ist.bid == b.id and
+                    req(nn(ist.phi_m).ref, sl.ref) and
+                    nn(ist.phi_m).off == sl.off and
+                    nn(ist.phi_m).sz == sl.sz
             ):
                 r = nn(ist.phi_p).to
                 if msk != msks:

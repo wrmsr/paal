@@ -154,7 +154,10 @@ class _Gvn:
         if index is None or tmp.nuse < index.nuse or tmp.nuse >= 2 * index.nuse:
             ordered = sorted((first[use_tag[uoff + n] & USE_BID_MASK], n) for n in range(tmp.nuse))
             index = self._use_indices[t] = _UseIndex(
-                tmp.nuse, [p for p, _ in ordered], [n for _, n in ordered])
+                tmp.nuse,
+                [p for p, _ in ordered],
+                [n for _, n in ordered],
+            )
 
         lo = bisect.bisect_left(index.positions, first[b.id])
         hi = bisect.bisect_right(index.positions, self._last[b.id])
@@ -166,7 +169,8 @@ class _Gvn:
         if index.nuse < tmp.nuse:
             start, end = first[b.id], self._last[b.id]
             out.extend(
-                n for n in range(index.nuse, tmp.nuse)
+                n
+                for n in range(index.nuse, tmp.nuse)
                 if start <= first[use_tag[uoff + n] & USE_BID_MASK] <= end
             )
 
@@ -303,10 +307,10 @@ class _Gvn:
             op = O.add
 
         if (
-                not optab[op].assoc
-                or kbase(i1.cls) != 0
-                or rtype(i1.arg0) != RTMP
-                or rtype(i1.arg1) != RCON
+                not optab[op].assoc or
+                kbase(i1.cls) != 0 or
+                rtype(i1.arg0) != RTMP or
+                rtype(i1.arg1) != RCON
         ):
             return
 
@@ -381,8 +385,12 @@ class _Gvn:
         if ref_type(i.to) == RTMP and ref_val(i.to) == 0:
             check(False)
         if (
-                not int_div and _ASSOC[op] and cls >> 1 == 0
-                and ref_type(a1) == RCON and ref_type(a0) == RTMP and ref_val(a0) != 0
+                not int_div and
+                _ASSOC[op] and
+                cls >> 1 == 0 and
+                ref_type(a1) == RCON and
+                ref_type(a0) == RTMP and
+                ref_val(a0) != 0
         ):
             self._assoccon(fn, b, i)
 

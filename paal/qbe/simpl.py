@@ -43,7 +43,12 @@ _BLIT_TBL: ta.Sequence[tuple[int, int, int, int]] = (
 
 
 # the ops _ins does something with (any op, once it has started a block anew: it emits the rest of it)
-_SIMPL: ta.Sequence[bool] = tuple(op in (O.blit1, O.udiv, O.urem, O.mul) for op in range(NOP))
+_SIMPL: ta.Sequence[bool] = tuple(op in (
+    O.blit1,
+    O.udiv,
+    O.urem,
+    O.mul,
+) for op in range(NOP))
 
 
 class _Simpl:

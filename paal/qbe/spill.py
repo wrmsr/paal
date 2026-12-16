@@ -334,9 +334,9 @@ class _Spill:
                         if end < 1048576:
                             tarr.sort(
                                 key=lambda t: (
-                                    ((1 if t >= TMP0 else 0) << 52)
-                                    | ((0xFFFFFFFF - tmp[t].cost) << 20)
-                                    | (nu_pos[t] if nu_stamp[t] == nu_cur and nu_pos[t] < end else end)
+                                    ((1 if t >= TMP0 else 0) << 52) |
+                                    ((0xFFFFFFFF - tmp[t].cost) << 20) |
+                                    (nu_pos[t] if nu_stamp[t] == nu_cur and nu_pos[t] < end else end)
                                 ),
                             )
                         else:
@@ -761,6 +761,7 @@ class _Spill:
             mem = fn.mem
             copy = O.copy
             idx = len(ins)
+
             while idx != 0:
                 idx -= 1
                 i = ins[idx]
@@ -781,6 +782,7 @@ class _Spill:
                 rt0 = ref_type(a0)
                 rt1 = ref_type(a1)
                 keep_to = tv >= TMP0 and rt1 == RMEM
+
                 if tv != 0:  # not req(i.to, R)
                     if keep_to:
                         # 2-addr ALU with RMEM in arg[1] may emit `mov arg[0], to` before reading arg[1];
@@ -803,6 +805,7 @@ class _Spill:
                         if mbv >= TMP0:
                             nu_pos[mbv] = idx
                             nu_stamp[mbv] = nu_cur
+
                     mi = m.index
                     if ref_type(mi) == RTMP and ref_val(mi) != 0:
                         miv = ref_val(mi)
@@ -828,6 +831,7 @@ class _Spill:
                         if mbv >= TMP0:
                             nu_pos[mbv] = idx
                             nu_stamp[mbv] = nu_cur
+
                     mi = m.index
                     if ref_type(mi) == RTMP and ref_val(mi) != 0:
                         miv = ref_val(mi)
@@ -835,6 +839,7 @@ class _Spill:
                         if miv >= TMP0:
                             nu_pos[miv] = idx
                             nu_stamp[miv] = nu_cur
+
                 elif rt1 == RTMP and ref_val(a1) != 0:
                     t = ref_val(a1)
                     if t >= TMP0:
@@ -846,6 +851,7 @@ class _Spill:
 
                 if keep_to or v.r.bit_count() + len(v.s) > fast_lim:
                     self._spill_ins_slow(i, keep_to, dead_to, lvarg0, lvarg1, u, v, w, mem)
+
                 if tv != 0:
                     self._store(to, self._tmp[tv].slot)
                     if tv >= TMP0:
@@ -1142,10 +1148,18 @@ def sink_cold_spills(fn: Fn, first_slot: int) -> dict[tuple[int, int], list[int]
         b.ins = [
             ins for ins in b.ins
             if not (
-                (is_store(ins.op) and ref_type(ins.arg1) == RSLOT and (sv := rsval(ins.arg1)) >= first_slot and
-                 sunk_slots.has(sv - first_slot))
-                or (ins.op == O.copy and ref_type(ins.to) == RSLOT and (sv2 := rsval(ins.to)) >= first_slot and
-                    sunk_slots.has(sv2 - first_slot))
+                (
+                    is_store(ins.op) and
+                    ref_type(ins.arg1) == RSLOT and
+                    (sv := rsval(ins.arg1)) >= first_slot and
+                    sunk_slots.has(sv - first_slot)
+                ) or
+                (
+                    ins.op == O.copy and
+                    ref_type(ins.to) == RSLOT and
+                    (sv2 := rsval(ins.to)) >= first_slot and
+                    sunk_slots.has(sv2 - first_slot)
+                )
             )
         ]
 

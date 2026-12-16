@@ -1153,49 +1153,46 @@ class _Rega:
                             i.to = TMP(rf)
                             if op == copy:
                                 if (
-                                        t0 == RTMP
-                                        and v0 >= TMP0
-                                        and cur_reg[v0] == -1
-                                        and self._tmp[v0].visit == -1
-                                        and self._hint(v0) == -1
-                                        and kbase(self._tmp[v0].cls) == kbase(i.cls)
+                                        t0 == RTMP and
+                                        v0 >= TMP0 and
+                                        cur_reg[v0] == -1 and
+                                        self._tmp[v0].visit == -1 and
+                                        self._hint(v0) == -1 and
+                                        kbase(self._tmp[v0].cls) == kbase(i.cls)
                                 ):
                                     h0 = self._tmp[phicls(v0, self._tmp)]
                                     if not (
-                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32
-                                            else ((h0.hint_m_hi >> (rf - 32)) & 1)
+                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32 else ((h0.hint_m_hi >> (rf - 32)) & 1)
                                     ):
                                         self._tmp[v0].visit = rf
 
                             elif self._two_addr and _TWO_ADDR[op]:
                                 if (
-                                        t0 == RTMP
-                                        and v0 >= TMP0
-                                        and cur_reg[v0] == -1
-                                        and self._tmp[v0].visit == -1
-                                        and self._hint(v0) == -1
-                                        and kbase(self._tmp[v0].cls) == kbase(i.cls)
+                                        t0 == RTMP and
+                                        v0 >= TMP0 and
+                                        cur_reg[v0] == -1 and
+                                        self._tmp[v0].visit == -1 and
+                                        self._hint(v0) == -1 and
+                                        kbase(self._tmp[v0].cls) == kbase(i.cls)
                                 ):
                                     h0 = self._tmp[phicls(v0, self._tmp)]
                                     if not (
-                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32
-                                            else ((h0.hint_m_hi >> (rf - 32)) & 1)
+                                            ((h0.hint_m_lo >> rf) & 1) if rf < 32 else ((h0.hint_m_hi >> (rf - 32)) & 1)
                                     ):
                                         self._tmp[v0].visit = rf
 
                                 elif (
-                                        _COMMUTES[op]
-                                        and ref_type(a1) == RTMP
-                                        and ref_val(a1) >= TMP0
-                                        and cur_reg[ref_val(a1)] == -1
-                                        and self._tmp[ref_val(a1)].visit == -1
-                                        and self._hint(ref_val(a1)) == -1
-                                        and kbase(self._tmp[ref_val(a1)].cls) == kbase(i.cls)
+                                        _COMMUTES[op] and
+                                        ref_type(a1) == RTMP and
+                                        ref_val(a1) >= TMP0 and
+                                        cur_reg[ref_val(a1)] == -1 and
+                                        self._tmp[ref_val(a1)].visit == -1 and
+                                        self._hint(ref_val(a1)) == -1 and
+                                        kbase(self._tmp[ref_val(a1)].cls) == kbase(i.cls)
                                 ):
                                     h1 = self._tmp[phicls(ref_val(a1), self._tmp)]
                                     if not (
-                                            ((h1.hint_m_lo >> rf) & 1) if rf < 32
-                                            else ((h1.hint_m_hi >> (rf - 32)) & 1)
+                                            ((h1.hint_m_lo >> rf) & 1) if rf < 32 else ((h1.hint_m_hi >> (rf - 32)) & 1)
                                     ):
                                         self._tmp[ref_val(a1)].visit = rf
                 else:
@@ -1243,9 +1240,9 @@ class _Rega:
 
                 if rf != -1 and (t := cur.w[rf]) != 0:
                     if (
-                            not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
-                            and self._hint(t) == rf
-                            and (rt2 := self._rfree(cur, t)) != -1
+                            not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1)) and
+                            self._hint(t) == rf and
+                            (rt2 := self._rfree(cur, t)) != -1
                     ):
                         self._tmp[t].visit = -1
                         self._ralloctry(cur, t, False)
@@ -1285,6 +1282,7 @@ class _Rega:
         m0: Mem | None = None
         m1: Mem | None = None
         need_disjoint = rf != -1 and self._two_addr and t1 == RMEM
+
         if need_disjoint:
             if t0 == RTMP and v0 != 0:
                 r0 = cur_reg[v0]
@@ -1297,6 +1295,7 @@ class _Rega:
                 ra_k[0] = 4
                 ra_v[0] = ref_val(mb)
                 nr = 1
+
             mi = m1.index
             if ref_type(mi) == RTMP and ref_val(mi) != 0:
                 miv = ref_val(mi)
@@ -1309,11 +1308,13 @@ class _Rega:
                     ra_k[nr] = 5
                     ra_v[nr] = miv
                 nr += 1
+
             if need_disjoint:
                 if rf < 32:
                     cur.rmask_lo = (cur.rmask_lo & _U32_MASK) | (1 << rf)
                 else:
                     cur.rmask_hi = (cur.rmask_hi & _U32_MASK) | (1 << (rf - 32))
+
             for x in range(nr):
                 rvx = ra_v[x]
                 rx = cur_reg[rvx]
@@ -1323,11 +1324,13 @@ class _Rega:
                     m1.base = res
                 else:
                     m1.index = res
+
             if need_disjoint:
                 if rf < 32:
                     cur.rmask_lo = (cur.rmask_lo & _U32_MASK) & (_U32_MASK ^ (1 << rf))
                 else:
                     cur.rmask_hi = (cur.rmask_hi & _U32_MASK) & (_U32_MASK ^ (1 << (rf - 32)))
+
         else:
             if t0 == RMEM:  # (rtype differs from .type only for the null ref, an RTMP)
                 m0 = mem[v0]
@@ -1348,6 +1351,7 @@ class _Rega:
                         ra_k[nr] = 3
                         ra_v[nr] = miv
                     nr += 1
+
             elif t0 == RTMP and v0 != 0:
                 ra_k[0] = 0
                 ra_v[0] = v0
@@ -1370,6 +1374,7 @@ class _Rega:
                         ra_k[nr] = 4
                         ra_v[nr] = mbv
                     nr += 1
+
                 mi = m1.index
                 if ref_type(mi) == RTMP and ref_val(mi) != 0:
                     miv = ref_val(mi)
@@ -1385,6 +1390,7 @@ class _Rega:
                         ra_k[nr] = 5
                         ra_v[nr] = miv
                     nr += 1
+
             elif t1 == RTMP and v1 != 0:
                 if nr > 0 and self._hint(v1) != -1:
                     k_i = nr
@@ -1424,9 +1430,9 @@ class _Rega:
         # try to change the register of a hinted temporary if rf is available
         if not need_disjoint and rf != -1 and (t := cur.w[rf]) != 0:
             if (
-                    not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1))
-                    and self._hint(t) == rf
-                    and (rt2 := self._rfree(cur, t)) != -1
+                    not (((cur.rmask_lo >> rf) & 1) if rf < 32 else ((cur.rmask_hi >> (rf - 32)) & 1)) and
+                    self._hint(t) == rf and
+                    (rt2 := self._rfree(cur, t)) != -1
             ):
                 self._tmp[t].visit = -1
                 self._ralloctry(cur, t, False)

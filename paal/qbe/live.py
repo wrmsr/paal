@@ -1103,10 +1103,12 @@ class _DenseLive:
         v = 0
         r2 = 0
         live = False
+
         for idx in range(len(ins) - 1, -1, -1):
             i = ins[idx]
             a0 = i.arg0
             a1 = i.arg1
+
             if i.op == call and ref_type(a1) == RCALL:
                 lr &= ~retregs(a1, m2)
                 # caller-save registers are used by the callee, in that sense, right in the middle of the call, they
@@ -1136,6 +1138,7 @@ class _DenseLive:
                             c0 -= 1
                     over_stamp[v] = cur_st
                     over_state[v] = 0
+
                 else:
                     if (lr >> v) & 1:
                         if kbase(tmp[v].cls):
@@ -1147,6 +1150,7 @@ class _DenseLive:
             ty = ref_type(a0)
             if ty == RTMP:
                 v = ref_val(a0)
+
                 if v >= TMP0:
                     if over_stamp[v] == cur_st:
                         live = over_state[v] != 0
@@ -1160,14 +1164,17 @@ class _DenseLive:
                             c0 += 1
                         over_stamp[v] = cur_st
                         over_state[v] = 1
+
                 elif v != 0 and not (lr >> v) & 1:
                     if kbase(tmp[v].cls):
                         c1 += 1
                     else:
                         c0 += 1
                     lr |= 1 << v
+
             elif ty == RMEM:
                 ma = mem[ref_val(a0)]
+
                 r2 = ma.base
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
@@ -1190,6 +1197,7 @@ class _DenseLive:
                         else:
                             c0 += 1
                         lr |= 1 << v
+
                 r2 = ma.index
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
@@ -1235,8 +1243,10 @@ class _DenseLive:
                     else:
                         c0 += 1
                     lr |= 1 << v
+
             elif ty == RMEM:
                 ma = mem[ref_val(a1)]
+
                 r2 = ma.base
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)
@@ -1259,6 +1269,7 @@ class _DenseLive:
                         else:
                             c0 += 1
                         lr |= 1 << v
+
                 r2 = ma.index
                 if ref_type(r2) == RTMP:
                     v = ref_val(r2)

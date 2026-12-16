@@ -50,7 +50,13 @@ RV64_RCLOB = (
     *range(FS0, FS0 + 12),
 )
 
-_RGLOB = bit(FP) | bit(SP) | bit(GP) | bit(TP) | bit(RA)
+_RGLOB = (
+    bit(FP) |
+    bit(SP) |
+    bit(GP) |
+    bit(TP) |
+    bit(RA)
+)
 
 
 def _rv64_memargs(op: int) -> int:

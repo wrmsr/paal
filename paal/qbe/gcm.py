@@ -58,19 +58,52 @@ NOBID = -1
 
 # Per op: 1 for one that is pinned to its place, 2 for a division - pinned when it is an integer one (it can trap).
 PIN: ta.Sequence[int] = tuple(
-    1 if optab[op].pinned else 2 if op in (O.div, O.rem, O.udiv, O.urem) else 0 for op in range(NOP)
+    1 if optab[op].pinned else
+    2 if op in (
+        O.div,
+        O.rem,
+        O.udiv,
+        O.urem,
+    ) else
+    0
+    for op in range(NOP)
 )
 
 # Per op, likewise: a pinned instruction that can be eliminated if unused.
 _ELIM: ta.Sequence[int] = tuple(
-    1 if is_load(op) or is_alloc(op) else 2 if op in (O.div, O.rem, O.udiv, O.urem) else 0 for op in range(NOP)
+    1 if is_load(op) or is_alloc(op) else
+    2 if op in (
+        O.div,
+        O.rem,
+        O.udiv,
+        O.urem,
+    ) else
+    0
+    for op in range(NOP)
 )
 
 # Per op: the argument that is an address _sink looks at (a load's first, a store's second), or -1.
-_ADDRARG: ta.Sequence[int] = tuple(0 if is_load(op) else 1 if is_store(op) else -1 for op in range(NOP))
+_ADDRARG: ta.Sequence[int] = tuple(
+    0 if is_load(op) else
+    1 if is_store(op) else
+    -1
+    for op in range(NOP)
+)
 
 _CHEAP: ta.Sequence[bool] = tuple(
-    op in (O.neg, O.add, O.sub, O.mul, O.and_, O.or_, O.xor, O.sar, O.shr, O.shl) or ISCMP[op][0] for op in range(NOP)
+    op in (
+        O.neg,
+        O.add,
+        O.sub,
+        O.mul,
+        O.and_,
+        O.or_,
+        O.xor,
+        O.sar,
+        O.shr,
+        O.shl,
+    ) or ISCMP[op][0]
+    for op in range(NOP)
 )
 
 _ONOP = int(O.nop)

@@ -377,13 +377,21 @@ def pair_block(
                 wj = work[j]
                 if isinstance(wj, MemPair):
                     if not wj.is_store and (
-                            c1.base in (wj.r1, wj.r2)
-                            or (c1.reg != XZR_REG and c1.reg in (wj.r1, wj.r2))
+                            c1.base in (wj.r1, wj.r2) or
+                            (c1.reg != XZR_REG and c1.reg in (wj.r1, wj.r2))
                     ):
                         break
                     if _spans_disjoint(
-                            c1.base, c1.off, 8, c1.is_slot, c1.is_spill,
-                            wj.base, wj.off, 16, wj.is_slot, wj.is_spill,
+                            c1.base,
+                            c1.off,
+                            8,
+                            c1.is_slot,
+                            c1.is_spill,
+                            wj.base,
+                            wj.off,
+                            16,
+                            wj.is_slot,
+                            wj.is_spill,
                     ):
                         continue
                     break
@@ -410,8 +418,16 @@ def pair_block(
                 if (ms := _mem_span(wj, fn, slot_fn)) is not None:
                     _, base_m, off_m, sz_m, is_slot_m, is_spill_m = ms
                     if _spans_disjoint(
-                            c1.base, c1.off, 8, c1.is_slot, c1.is_spill,
-                            base_m, off_m, sz_m, is_slot_m, is_spill_m,
+                            c1.base,
+                            c1.off,
+                            8,
+                            c1.is_slot,
+                            c1.is_spill,
+                            base_m,
+                            off_m,
+                            sz_m,
+                            is_slot_m,
+                            is_spill_m,
                     ):
                         continue
 
@@ -447,8 +463,16 @@ def pair_block(
                         if c2.reg not in mid_reads and c2.reg not in mid_writes:
                             mem_ok = all(
                                 _spans_disjoint(
-                                    c2.base, c2.off, 8, c2.is_slot, c2.is_spill,
-                                    bm, om, sm, ism, ispm,
+                                    c2.base,
+                                    c2.off,
+                                    8,
+                                    c2.is_slot,
+                                    c2.is_spill,
+                                    bm,
+                                    om,
+                                    sm,
+                                    ism,
+                                    ispm,
                                 )
                                 for bm, om, sm, ism, ispm in mid_mem_writes
                             )
@@ -476,9 +500,9 @@ def pair_block(
                     is_wr, base_m, off_m, sz_m, is_slot_m, is_spill_m = ms
                     if is_wr:
                         if not (
-                                (base_m == c1.base and is_slot_m == c1.is_slot)
-                                or (c1.is_spill and not is_slot_m)
-                                or (not c1.is_slot and is_spill_m)
+                                (base_m == c1.base and is_slot_m == c1.is_slot) or
+                                (c1.is_spill and not is_slot_m) or
+                                (not c1.is_slot and is_spill_m)
                         ):
                             break
                         mid_mem_writes.append((base_m, off_m, sz_m, is_slot_m, is_spill_m))
