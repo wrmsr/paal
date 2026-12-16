@@ -290,7 +290,7 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
                     fresh,
                     std::vector<bool>(chunk_units, false),
                     chunk_units,
-                    0
+                    0,
                 });
             }
             for (int pass = 0; pass < 2 && out == nullptr; pass++) {
@@ -327,7 +327,7 @@ paal_code_arena_alloc(size_t size, size_t page_size, size_t *rounded_out)
                         base,
                         std::vector<bool>(chunk_units, false),
                         chunk_units,
-                        0
+                        0,
                     });
                 }
             }

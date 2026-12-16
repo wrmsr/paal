@@ -1623,103 +1623,103 @@ static PyMethodDef paal_rt_methods[] = {
         "get_build_info",
          paal_rt_get_build_info,
          METH_NOARGS,
-        PyDoc_STR("Return build and platform information for the paal runtime.")
+        PyDoc_STR("Return build and platform information for the paal runtime."),
     },
     {
         "get_tsan_addrs",
         paal_rt_get_tsan_addrs,
         METH_NOARGS,
-        PyDoc_STR("Return ThreadSanitizer runtime entry-point addresses when built with TSan, else None.")
+        PyDoc_STR("Return ThreadSanitizer runtime entry-point addresses when built with TSan, else None."),
     },
     {
         "get_asan_addrs",
         paal_rt_get_asan_addrs,
         METH_NOARGS,
-        PyDoc_STR("Return AddressSanitizer runtime entry-point addresses when built with ASan, else None.")
+        PyDoc_STR("Return AddressSanitizer runtime entry-point addresses when built with ASan, else None."),
     },
     {
         "get_long_layout",
         paal_rt_get_long_layout,
         METH_NOARGS,
-        PyDoc_STR("Return the PyLongObject memory layout (offsets/constants) for the int-unbox fast path.")
+        PyDoc_STR("Return the PyLongObject memory layout (offsets/constants) for the int-unbox fast path."),
     },
     {
         "get_float_layout",
         paal_rt_get_float_layout,
         METH_NOARGS,
-        PyDoc_STR("Return the PyFloatObject memory layout for the float-unbox fast path.")
+        PyDoc_STR("Return the PyFloatObject memory layout for the float-unbox fast path."),
     },
     {
         "get_type_layout",
         paal_rt_get_type_layout,
         METH_NOARGS,
-        PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache.")
+        PyDoc_STR("Return the PyTypeObject layout (tp_version_tag offset, managed-dict flag) for the method cache."),
     },
     {
         "get_object_layout",
         paal_rt_get_object_layout,
         METH_NOARGS,
-        PyDoc_STR("Return the PyObject refcount / _PyStackRef / frame layout the inlined CPython internals use.")
+        PyDoc_STR("Return the PyObject refcount / _PyStackRef / frame layout the inlined CPython internals use."),
     },
     {
         "get_ll_layout",
         paal_rt_get_ll_layout,
         METH_NOARGS,
-        PyDoc_STR("Return CPython struct offsets, sizes, and slot addresses for pure-Python MIR intrinsics (paal/llpy).")
+        PyDoc_STR("Return CPython struct offsets, sizes, and slot addresses for pure-Python MIR intrinsics (paal/llpy)."),
     },
     {
         "get_entry_layout",
         paal_rt_get_entry_layout,
         METH_NOARGS,
-        PyDoc_STR("The offsets and constants a direct entry reads, from this build's headers (docs/80).")
+        PyDoc_STR("The offsets and constants a direct entry reads, from this build's headers (docs/80)."),
     },
     {
         "get_rote_layout",
         paal_rt_get_rote_layout,
         METH_NOARGS,
-        PyDoc_STR("Return the layout the rote engine's micro-ops read beyond get_object_layout.")
+        PyDoc_STR("Return the layout the rote engine's micro-ops read beyond get_object_layout."),
     },
     {
         "get_code_bytes",
         paal_rt_get_code_bytes,
         METH_O,
-        PyDoc_STR("Return deoptimized canonical bytecode bytes for a code object without racing on specialization.")
+        PyDoc_STR("Return deoptimized canonical bytecode bytes for a code object without racing on specialization."),
     },
     {
         "get_bytecode_copies",
          reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_get_bytecode_copies)),
         METH_FASTCALL,
-        PyDoc_STR("Return every copy of a code object's bytecode (its own, then each thread's), as bytes.")
+        PyDoc_STR("Return every copy of a code object's bytecode (its own, then each thread's), as bytes."),
     },
     {
         "get_deopt_sentinel",
         paal_rt_get_deopt_sentinel,
         METH_NOARGS,
-        PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result.")
+        PyDoc_STR("Return the address of the deopt-to-interpreter sentinel result."),
     },
     {
         "get_yield_tags",
         paal_rt_get_yield_tags,
         METH_NOARGS,
-        PyDoc_STR("Return the bits set in the value a generator's native code yields (docs/61): (yield, yield from).")
+        PyDoc_STR("Return the bits set in the value a generator's native code yields (docs/61): (yield, yield from)."),
     },
     {
         "get_code_info",
         paal_rt_get_code_info,
         METH_O,
-        PyDoc_STR("Return a stable code-object metadata snapshot.")
+        PyDoc_STR("Return a stable code-object metadata snapshot."),
     },
     {
         "get_frame_stack",
         paal_rt_get_frame_stack,
         METH_O,
-        PyDoc_STR("Return the raw stackref bits of a frame's GC-visible slots (a test hook).")
+        PyDoc_STR("Return the raw stackref bits of a frame's GC-visible slots (a test hook)."),
     },
     {
         "code_arena_stats",
         paal_rt_code_arena_stats,
         METH_NOARGS,
-        PyDoc_STR("The code arena's state: {forced, chunks, used_bytes, chunk_bytes, off} (docs/56).")
+        PyDoc_STR("The code arena's state: {forced, chunks, used_bytes, chunk_bytes, off} (docs/56)."),
     },
 
     // Session lifecycle, hookless mode & compile queue (rt.cc / eval.cc / codestate.cc)
@@ -1727,148 +1727,169 @@ static PyMethodDef paal_rt_methods[] = {
         "install",
         _PyCFunction_CAST(paal_rt_install),
         METH_VARARGS | METH_KEYWORDS,
-        PyDoc_STR("Install the paal eval-frame hook (or hookless vectorcall session).")},
+        PyDoc_STR("Install the paal eval-frame hook (or hookless vectorcall session)."),
+    },
     {
         "uninstall",
         paal_rt_uninstall,
         METH_NOARGS,
-        PyDoc_STR("Uninstall the paal eval-frame hook.")},
+        PyDoc_STR("Uninstall the paal eval-frame hook."),
+    },
     {
         "is_installed",
         paal_rt_is_installed,
         METH_NOARGS,
-        PyDoc_STR("Return whether paal is installed.")},
+        PyDoc_STR("Return whether paal is installed."),
+    },
     {
         "set_thread_disabled",
         paal_rt_set_thread_disabled,
         METH_O,
-        PyDoc_STR("Enable or disable paal eval-frame handling for this thread.")},
+        PyDoc_STR("Enable or disable paal eval-frame handling for this thread."),
+    },
     {
         "entry_mode",
         paal_rt_entry_mode,
         METH_NOARGS,
-        PyDoc_STR("How frames reach compiled code: 'hook', 'vectorcall', or None when nothing is installed.")},
+        PyDoc_STR("How frames reach compiled code: 'hook', 'vectorcall', or None when nothing is installed."),
+    },
     {
         "has_vectorcall_entry",
         paal_rt_has_vectorcall_entry,
         METH_O,
-        PyDoc_STR("Whether a function has been given paal's vectorcall entry.")},
+        PyDoc_STR("Whether a function has been given paal's vectorcall entry."),
+    },
     {
         "hookless_start",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_hookless_start)),
         METH_FASTCALL,
-        PyDoc_STR("sys.monitoring's PY_START callback for a session installed with no eval-frame hook.")},
+        PyDoc_STR("sys.monitoring's PY_START callback for a session installed with no eval-frame hook."),
+    },
     {
         "swap_vectorcalls",
         paal_rt_swap_vectorcalls,
         METH_NOARGS,
-        PyDoc_STR("Give every function put down by hookless_start the vectorcall entry, in one stop-the-world.")},
+        PyDoc_STR("Give every function put down by hookless_start the vectorcall entry, in one stop-the-world."),
+    },
     {
         "pending_swaps",
         paal_rt_pending_swaps,
         METH_NOARGS,
-        PyDoc_STR("How many functions are waiting for swap_vectorcalls.")},
+        PyDoc_STR("How many functions are waiting for swap_vectorcalls."),
+    },
     {
         "get_code_state",
         paal_rt_get_code_state,
         METH_O,
-        PyDoc_STR("Return paal runtime state for a code object.")},
+        PyDoc_STR("Return paal runtime state for a code object."),
+    },
     {
         "code_state_addr",
         paal_rt_code_state_addr,
         METH_O,
-        PyDoc_STR("The address of a code object's runtime state (created if need be): a known call's pin (docs/54).")},
+        PyDoc_STR("The address of a code object's runtime state (created if need be): a known call's pin (docs/54)."),
+    },
     {
         "disable_code",
         paal_rt_disable_code,
         METH_O,
-        PyDoc_STR("Disable paal runtime handling for a code object.")},
+        PyDoc_STR("Disable paal runtime handling for a code object."),
+    },
     {
         "enqueue_compile_request",
         paal_rt_enqueue_compile_request,
         METH_O,
-        PyDoc_STR("Queue a code object for compilation.")},
+        PyDoc_STR("Queue a code object for compilation."),
+    },
     {
         "get_compile_queue_length",
         paal_rt_get_compile_queue_length,
         METH_NOARGS,
-        PyDoc_STR("The number of code objects waiting in the compile queue.")},
+        PyDoc_STR("The number of code objects waiting in the compile queue."),
+    },
     {
         "request_tier_up",
         paal_rt_request_tier_up,
         METH_O,
-        PyDoc_STR("Queue an optimizing recompile of a READY code.")},
+        PyDoc_STR("Queue an optimizing recompile of a READY code."),
+    },
     {
         "arm_tier_up",
         paal_rt_arm_tier_up,
         METH_VARARGS,
-        PyDoc_STR("Arm a READY code's recompile request for `threshold` native entries from now (0: disarm).")},
+        PyDoc_STR("Arm a READY code's recompile request for `threshold` native entries from now (0: disarm)."),
+    },
     {
         "take_compile_request",
         _PyCFunction_CAST(paal_rt_take_compile_request),
         METH_VARARGS | METH_KEYWORDS,
-        PyDoc_STR("Take one queued code object for compilation, or None.")},
+        PyDoc_STR("Take one queued code object for compilation, or None."),
+    },
     {
         "take_compile_request_with_origin",
         paal_rt_take_compile_request_with_origin,
         METH_NOARGS,
-        nullptr
+        nullptr,
     },
     {
         "take_compile_request_for_worker",
         paal_rt_take_compile_request_for_worker,
         METH_NOARGS,
-        nullptr
+        nullptr,
     },
     {
         "finish_compile_request",
         paal_rt_finish_compile_request,
         METH_O,
-        nullptr
+        nullptr,
     },
     {
         "mark_failed",
         paal_rt_mark_failed,
         METH_VARARGS,
-        PyDoc_STR("Mark a code object as failed.")
+        PyDoc_STR("Mark a code object as failed."),
     },
     {
         "attach_code",
         paal_rt_attach_code,
         METH_VARARGS,
-        PyDoc_STR("Attach executable native code to a code object.")
+        PyDoc_STR("Attach executable native code to a code object."),
     },
     {
         "set_direct_entry",
         paal_rt_set_direct_entry,
         METH_VARARGS,
-        PyDoc_STR("Give a READY code its direct entry, by address (0 takes it away): docs/80.")
+        PyDoc_STR("Give a READY code its direct entry, by address (0 takes it away): docs/80."),
     },
     {
         "set_frameless_entry",
         paal_rt_set_frameless_entry,
         METH_VARARGS,
-        PyDoc_STR("Give a READY code its frameless register-passing entry, by address (0 takes it away).")},
+        PyDoc_STR("Give a READY code its frameless register-passing entry, by address (0 takes it away)."),
+    },
     {
         "state_frameless_status",
         paal_rt_state_frameless_status,
         METH_O,
-        PyDoc_STR("Probe a pinned code state's frameless status: 1=ready, -1=opt-without-frameless, 0=unsettled.")},
+        PyDoc_STR("Probe a pinned code state's frameless status: 1=ready, -1=opt-without-frameless, 0=unsettled."),
+    },
     {
         "set_unboxed_entry",
         paal_rt_set_unboxed_entry,
         METH_VARARGS,
-        PyDoc_STR("Give a READY code its typed unboxed-int frameless entry & signature (0 takes it away).")},
+        PyDoc_STR("Give a READY code its typed unboxed-int frameless entry & signature (0 takes it away)."),
+    },
     {
         "state_unboxed_sig",
         paal_rt_state_unboxed_sig,
         METH_O,
-        PyDoc_STR("Probe a pinned code state's typed unboxed-int frameless signature: >0=sig, -1=opt-without, 0=unsettled.")},
+        PyDoc_STR("Probe a pinned code state's typed unboxed-int frameless signature: >0=sig, -1=opt-without, 0=unsettled."),
+    },
     {
         "direct_entry_facts",
         paal_rt_direct_entry_facts,
         METH_O,
-        PyDoc_STR("What a code's direct entry is made from: sizes, addresses, the session's generation (docs/80).")
+        PyDoc_STR("What a code's direct entry is made from: sizes, addresses, the session's generation (docs/80)."),
     },
 
     // Diagnostics, watchers, ABC/SGA/partial setup, ST head & noted types
@@ -1876,145 +1897,145 @@ static PyMethodDef paal_rt_methods[] = {
         "set_diagnostics",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(paal_rt_set_diagnostics)),
         METH_VARARGS | METH_KEYWORDS,
-        PyDoc_STR("Turn the diagnostics counters on or off (attr_misses=bool).")
+        PyDoc_STR("Turn the diagnostics counters on or off (attr_misses=bool)."),
     },
     {
         "get_attr_misses",
         paal_rt_get_attr_misses,
         METH_VARARGS,
-        PyDoc_STR("The counted LOAD_ATTR generic-path sites: {(code, offset): count}; get_attr_misses(True) resets.")
+        PyDoc_STR("The counted LOAD_ATTR generic-path sites: {(code, offset): count}; get_attr_misses(True) resets."),
     },
     {
         "abc_setup",
         paal_rt_abc_setup,
         METH_VARARGS,
-        PyDoc_STR("Pin abc.ABCMeta, _abc._abc_instancecheck and the _abc module for isinstance against ABCs (docs/60).")
+        PyDoc_STR("Pin abc.ABCMeta, _abc._abc_instancecheck and the _abc module for isinstance against ABCs (docs/60)."),
     },
     {
         "abc_counter_addr",
         paal_rt_abc_counter_addr,
         METH_NOARGS,
-        PyDoc_STR("Address of _abcmodule_state.abc_invalidation_counter (0 if ABC setup has not succeeded).")
+        PyDoc_STR("Address of _abcmodule_state.abc_invalidation_counter (0 if ABC setup has not succeeded)."),
     },
     {
         "sga_setup",
         paal_rt_sga_setup,
         METH_VARARGS,
-        PyDoc_STR("Pin typing._SpecialGenericAlias at its unmodified version for fast isinstance/issubclass.")
+        PyDoc_STR("Pin typing._SpecialGenericAlias at its unmodified version for fast isinstance/issubclass."),
     },
     {
         "sga_origin_layout",
         paal_rt_sga_origin_layout,
         METH_NOARGS,
-        PyDoc_STR("Return (version, value_offset, valid_offset) for _SpecialGenericAlias.__origin__, or None.")
+        PyDoc_STR("Return (version, value_offset, valid_offset) for _SpecialGenericAlias.__origin__, or None."),
     },
     {
         "partial_setup",
         paal_rt_partial_setup,
         METH_O,
-        PyDoc_STR("Discover member offsets of functools.partial for fused CallMapCtor fast path.")
+        PyDoc_STR("Discover member offsets of functools.partial for fused CallMapCtor fast path."),
     },
     {
         "global_cells_alloc",
         paal_rt_global_cells_alloc,
         METH_O,
-        PyDoc_STR("A zeroed block of global cache cells, by size in bytes: its address (docs/55).")
+        PyDoc_STR("A zeroed block of global cache cells, by size in bytes: its address (docs/55)."),
     },
     {
         "global_cells_release",
         paal_rt_global_cells_release,
         METH_VARARGS,
-        PyDoc_STR("Take a cell block out of the watch registry and free it (docs/55).")
+        PyDoc_STR("Take a cell block out of the watch registry and free it (docs/55)."),
     },
     {
         "global_watch_available",
         paal_rt_global_watch_available,
         METH_NOARGS,
-        PyDoc_STR("Can this interpreter watch globals dicts (a dict watcher id to spare, docs/55)?")
+        PyDoc_STR("Can this interpreter watch globals dicts (a dict watcher id to spare, docs/55)?"),
     },
     {
         "deps_alloc",
         paal_rt_deps_alloc,
         METH_NOARGS,
-        PyDoc_STR("Allocate a per-compile watcher dependency block; returns the address of its validity word.")
+        PyDoc_STR("Allocate a per-compile watcher dependency block; returns the address of its validity word."),
     },
     {
         "deps_release",
         paal_rt_deps_release,
         METH_O,
-        PyDoc_STR("Unregister and free a per-compile watcher dependency block.")
+        PyDoc_STR("Unregister and free a per-compile watcher dependency block."),
     },
     {
         "deps_watch_global",
         paal_rt_deps_watch_global,
         METH_VARARGS,
-        PyDoc_STR("Watch (globals, builtins, name) == expected against a dependency block.")
+        PyDoc_STR("Watch (globals, builtins, name) == expected against a dependency block."),
     },
     {
         "deps_watch_type",
         paal_rt_deps_watch_type,
         METH_VARARGS,
-        PyDoc_STR("Watch type version against a dependency block.")
+        PyDoc_STR("Watch type version against a dependency block."),
     },
     {
         "deps_watch_func",
         paal_rt_deps_watch_func,
         METH_VARARGS,
-        PyDoc_STR("Watch function code/defaults/kwdefaults/version against a dependency block.")
+        PyDoc_STR("Watch function code/defaults/kwdefaults/version against a dependency block."),
     },
     {
         "deps_is_valid",
         paal_rt_deps_is_valid,
         METH_O,
-        PyDoc_STR("Whether a dependency block's validity word is still non-zero.")
+        PyDoc_STR("Whether a dependency block's validity word is still non-zero."),
     },
     {
         "refresh_st_head",
         paal_rt_refresh_st_head,
         METH_O,
-        PyDoc_STR("Snapshot interp->threads.head for lock-free single-threaded fast paths when no user threads exist.")
+        PyDoc_STR("Snapshot interp->threads.head for lock-free single-threaded fast paths when no user threads exist."),
     },
     {
         "set_workers_busy",
         paal_rt_set_workers_busy,
         METH_O,
-        PyDoc_STR("Disable/enable single-threaded fast-path head while compile workers are active.")
+        PyDoc_STR("Disable/enable single-threaded fast-path head while compile workers are active."),
     },
     {
         "noted_type",
         paal_rt_noted_type,
         METH_O,
-        nullptr
+        nullptr,
     },
     {
         "note_type",
         paal_rt_note_type,
         METH_O,
-        nullptr
+        nullptr,
     },
     {
         "settle_noted_types",
         paal_rt_settle_noted_types,
         METH_NOARGS,
-        nullptr
+        nullptr,
     },
     {
         "noted_types_count",
         paal_rt_noted_types_count,
         METH_NOARGS,
-        nullptr
+        nullptr,
     },
     {
         "atomic_read_u64",
         paal_rt_atomic_read_u64,
         METH_O,
-        PyDoc_STR("Relaxed-atomic 64-bit load from a raw memory address.")
+        PyDoc_STR("Relaxed-atomic 64-bit load from a raw memory address."),
     },
     {
         "atomic_write_u64",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_atomic_write_u64)),
         METH_FASTCALL,
-        PyDoc_STR("Relaxed-atomic 64-bit store to a raw memory address.")
+        PyDoc_STR("Relaxed-atomic 64-bit store to a raw memory address."),
     },
 
     // Compile-time fast-path planners (plans.cc)
@@ -2022,121 +2043,121 @@ static PyMethodDef paal_rt_methods[] = {
         "has_generic_getattr",
         paal_rt_has_generic_getattr,
         METH_O,
-        PyDoc_STR("Whether a type's tp_getattro is the generic PyObject_GenericGetAttr.")
+        PyDoc_STR("Whether a type's tp_getattro is the generic PyObject_GenericGetAttr."),
     },
     {
         "type_version",
         paal_rt_type_version,
         METH_O,
-        PyDoc_STR("A type's version tag, assigned if it had none; 0 when none can be.")
+        PyDoc_STR("A type's version tag, assigned if it had none; 0 when none can be."),
     },
     {
         "type_keys_overflowed",
         paal_rt_type_keys_overflowed,
         METH_O,
-        PyDoc_STR("Whether a heap type's inline split keys have hit SHARED_KEYS_MAX_SIZE.")
+        PyDoc_STR("Whether a heap type's inline split keys have hit SHARED_KEYS_MAX_SIZE."),
     },
     {
         "type_inline_keys",
         paal_rt_type_inline_keys,
         METH_O,
-        PyDoc_STR("Ordered tuple of attribute names in a heap type's inline split shared keys, or None.")
+        PyDoc_STR("Ordered tuple of attribute names in a heap type's inline split shared keys, or None."),
     },
     {
         "code_version",
         paal_rt_code_version,
         METH_O,
-        PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0.")
+        PyDoc_STR("The function version MAKE_FUNCTION gives functions of this code object, or 0."),
     },
     {
         "plan_instance_attr",
         paal_rt_plan_instance_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan an instance-value attribute cache: (version, value_offset, valid_offset, ...) or None.")
+        PyDoc_STR("Plan an instance-value attribute cache: (version, value_offset, valid_offset, ...) or None."),
     },
     {
         "plan_class_attr",
         paal_rt_plan_class_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan a class receiver's attribute read: (version, meta_version, value, value_type_version) or None.")
+        PyDoc_STR("Plan a class receiver's attribute read: (version, meta_version, value, value_type_version) or None."),
     },
     {
         "plan_class_value",
         paal_rt_plan_class_value,
         METH_VARARGS,
-        PyDoc_STR("Plan a class attribute read through an instance: (type_version, keys_version, valid_offset, value[, v]) or None.")
+        PyDoc_STR("Plan a class attribute read through an instance: (type_version, keys_version, valid_offset, value[, v]) or None."),
     },
     {
         "plan_instance_method",
         paal_rt_plan_instance_method,
         METH_VARARGS,
-        PyDoc_STR("Plan an ordinary-class method cache: (func, type_version, keys_version, valid_offset[, is_cm]) or None.")
+        PyDoc_STR("Plan an ordinary-class method cache: (func, type_version, keys_version, valid_offset[, is_cm]) or None."),
     },
     {
         "plan_slot_attr",
         paal_rt_plan_slot_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan a LOAD_ATTR_SLOT cache for type.name: (version, offset) or None.")
+        PyDoc_STR("Plan a LOAD_ATTR_SLOT cache for type.name: (version, offset) or None."),
     },
     {
         "plan_member_attr",
         paal_rt_plan_member_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan a primitive C PyMemberDef read for type.name: (version, offset, kind) or None.")
+        PyDoc_STR("Plan a primitive C PyMemberDef read for type.name: (version, offset, kind) or None."),
     },
     {
         "plan_getset_attr",
         paal_rt_plan_getset_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan a C getset_descriptor read for type.name: (version, getter_addr, closure_addr) or None.")
+        PyDoc_STR("Plan a C getset_descriptor read for type.name: (version, getter_addr, closure_addr) or None."),
     },
     {
         "plan_tuple_field",
         paal_rt_plan_tuple_field,
         METH_VARARGS,
-        PyDoc_STR("Plan a NamedTuple field read for type.name: (version, index) or None.")
+        PyDoc_STR("Plan a NamedTuple field read for type.name: (version, index) or None."),
     },
     {
         "plan_own_value",
         paal_rt_plan_own_value,
         METH_VARARGS,
-        PyDoc_STR("Plan `obj.__dict__[name]` for instances of a type: (version, value_offset, valid_offset) or None.")
+        PyDoc_STR("Plan `obj.__dict__[name]` for instances of a type: (version, value_offset, valid_offset) or None."),
     },
     {
         "plan_store_attr",
         paal_rt_plan_store_attr,
         METH_VARARGS,
-        PyDoc_STR("Plan a STORE_ATTR cache for type.name: (kind, version, offset) or None.")
+        PyDoc_STR("Plan a STORE_ATTR cache for type.name: (kind, version, offset) or None."),
     },
     {
         "plan_field_store",
         paal_rt_plan_field_store,
         METH_VARARGS,
-        PyDoc_STR("Plan a dataclass field's store into a fresh instance: (kind, version, offset) or None.")
+        PyDoc_STR("Plan a dataclass field's store into a fresh instance: (kind, version, offset) or None."),
     },
     {
         "plan_member_store",
         paal_rt_plan_member_store,
         METH_VARARGS,
-        PyDoc_STR("Plan a primitive C PyMemberDef write for type.name: (version, offset, kind) or None.")
+        PyDoc_STR("Plan a primitive C PyMemberDef write for type.name: (version, offset, kind) or None."),
     },
     {
         "plan_ctor_alloc",
         paal_rt_plan_ctor_alloc,
         METH_O,
-        PyDoc_STR("Can a constructor splice allocate this class (docs/54)?")
+        PyDoc_STR("Can a constructor splice allocate this class (docs/54)?"),
     },
     {
         "plan_list_subclass_alloc",
         paal_rt_plan_list_subclass_alloc,
         METH_O,
-        PyDoc_STR("Can a 0-arg list subclass constructor allocate via AllocInstance?")
+        PyDoc_STR("Can a 0-arg list subclass constructor allocate via AllocInstance?"),
     },
     {
         "immutable_vectorcall",
         paal_rt_immutable_vectorcall,
         METH_O,
-        PyDoc_STR("Return tp_vectorcall address for an immutable built-in type, or 0.")
+        PyDoc_STR("Return tp_vectorcall address for an immutable built-in type, or 0."),
     },
 
     // Struct type factory (structs.cc)
@@ -2144,37 +2165,37 @@ static PyMethodDef paal_rt_methods[] = {
         "make_struct_type",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_make_struct_type)),
         METH_VARARGS | METH_KEYWORDS,
-        PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation.")
+        PyDoc_STR("Build a heap struct type with explicit PyMemberDef kinds and optional non-GC allocation."),
     },
     {
         "is_pod_struct_type",
         paal_rt_is_pod_struct_type,
         METH_O,
-        PyDoc_STR("True if cls is a non-GC paal struct type with zero object slots, no weakrefs, and no finalizer.")
+        PyDoc_STR("True if cls is a non-GC paal struct type with zero object slots, no weakrefs, and no finalizer."),
     },
     {
         "is_arena_struct_type",
         paal_rt_is_arena_struct_type,
         METH_O,
-        PyDoc_STR("True if cls is an arena-enabled non-GC paal struct type.")
+        PyDoc_STR("True if cls is an arena-enabled non-GC paal struct type."),
     },
     {
         "arena_cage_stats",
         paal_rt_arena_cage_stats,
         METH_NOARGS,
-        PyDoc_STR("Return global and per-thread mmap VA Arena Cage statistics.")
+        PyDoc_STR("Return global and per-thread mmap VA Arena Cage statistics."),
     },
     {
         "arena_reclaim",
         paal_rt_arena_reclaim,
         METH_NOARGS,
-        PyDoc_STR("Poll QSBR quarantine and release unused TLS arena slabs back to the OS via madvise.")
+        PyDoc_STR("Poll QSBR quarantine and release unused TLS arena slabs back to the OS via madvise."),
     },
     {
         "arena_clear_list",
         paal_rt_arena_clear_list,
         METH_O,
-        PyDoc_STR("Clear a list, batching slab and type decrefs for sole-ref arena-caged POD/no_gc structs.")
+        PyDoc_STR("Clear a list, batching slab and type decrefs for sole-ref arena-caged POD/no_gc structs."),
     },
 
     // Helpers & low-level testing (helpers.cc / rt.cc)
@@ -2182,19 +2203,19 @@ static PyMethodDef paal_rt_methods[] = {
         "get_helper_addrs",
         paal_rt_get_helper_addrs,
         METH_NOARGS,
-        PyDoc_STR("Return runtime helper addresses for generated code.")
+        PyDoc_STR("Return runtime helper addresses for generated code."),
     },
     {
         "call_u64_func",
         paal_rt_call_u64_func,
         METH_O,
-        PyDoc_STR("Call a no-argument native function returning uint64_t.")
+        PyDoc_STR("Call a no-argument native function returning uint64_t."),
     },
     {
         "drain_thread_freelists",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_rt_drain_thread_freelists)),
         METH_FASTCALL,
-        PyDoc_STR("Drain this thread's CPython PyObject freelists (optionally disabling them and awaiting QSBR).")
+        PyDoc_STR("Drain this thread's CPython PyObject freelists (optionally disabling them and awaiting QSBR)."),
     },
     {nullptr, nullptr, 0, nullptr},
 };

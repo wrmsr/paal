@@ -12,6 +12,7 @@ Checks: >
   -bugprone-easily-swappable-parameters,
   -bugprone-multi-level-implicit-pointer-conversion,
   -bugprone-reserved-identifier,
+  -bugprone-signed-bitwise,
 
   -cppcoreguidelines-avoid-c-arrays,
   -cppcoreguidelines-avoid-do-while,
@@ -36,10 +37,13 @@ Checks: >
   -modernize-macro-to-enum,
   -modernize-redundant-void-arg,
   -modernize-use-auto,
+  -modernize-use-designated-initializers,
   -modernize-use-trailing-return-type,
   -modernize-use-using,
 
   -performance-no-int-to-ptr,
+
+  -portability-avoid-pragma-once,
 
   -readability-avoid-nested-conditional-operator,
   -readability-function-cognitive-complexity,
@@ -48,6 +52,8 @@ Checks: >
   -readability-implicit-bool-conversion,
   -readability-isolate-declaration,
   -readability-magic-numbers,
+  -readability-math-missing-parentheses,
+  -readability-redundant-nested-if,
   -readability-static-definition-in-anonymous-namespace,
   -readability-uppercase-literal-suffix,
   -readability-use-anyofallof,

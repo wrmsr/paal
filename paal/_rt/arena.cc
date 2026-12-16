@@ -1081,31 +1081,31 @@ static PyMethodDef paal_arena_methods[] = {
        "alloc",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_alloc_method)),
         METH_FASTCALL | METH_KEYWORDS,
-        PyDoc_STR("Allocate and initialize an arena-opted-in no_gc dataclass instance inside this Arena.")
+        PyDoc_STR("Allocate and initialize an arena-opted-in no_gc dataclass instance inside this Arena."),
     },
     {
         "close",
          paal_arena_close,
          METH_NOARGS,
-         PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects.")
+         PyDoc_STR("Seal all slabs in this Arena and reclaim any slabs with zero surviving objects."),
     },
     {
         "__enter__",
         paal_arena_enter,
         METH_NOARGS,
-        PyDoc_STR("Context manager entry returning this Arena.")
+        PyDoc_STR("Context manager entry returning this Arena."),
     },
     {
         "__exit__",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_arena_exit)),
         METH_FASTCALL,
-        PyDoc_STR("Context manager exit closing this Arena.")
+        PyDoc_STR("Context manager exit closing this Arena."),
     },
     {
         "stats",
         paal_arena_stats_method,
         METH_NOARGS,
-        PyDoc_STR("Return per-Arena allocation and slab statistics.")
+        PyDoc_STR("Return per-Arena allocation and slab statistics."),
     },
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1116,7 +1116,7 @@ static PyGetSetDef paal_arena_getset[] = {
         paal_arena_get_closed,
         nullptr,
         PyDoc_STR("True once this Arena has been closed."),
-        nullptr
+        nullptr,
     },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };

@@ -173,19 +173,19 @@ static PyMethodDef paal_raw_words_methods[] = {
         "write_u64",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_raw_words_write_u64)),
         METH_FASTCALL,
-        PyDoc_STR("Write a 64-bit word at index.")
+        PyDoc_STR("Write a 64-bit word at index."),
     },
     {
         "read_u64",
         paal_raw_words_read_u64,
         METH_O,
-        PyDoc_STR("Read a 64-bit word at index.")
+        PyDoc_STR("Read a 64-bit word at index."),
     },
     {
         "adopt_clean",
         paal_raw_words_adopt_clean,
         METH_NOARGS,
-        PyDoc_STR("Transfer ownership of the backing C buffer to a fresh RawWords on the current thread.")
+        PyDoc_STR("Transfer ownership of the backing C buffer to a fresh RawWords on the current thread."),
     },
     {nullptr, nullptr, 0, nullptr},
 };
@@ -197,14 +197,14 @@ static PyGetSetDef paal_raw_words_getsets[] = {
         paal_raw_words_get_addr,
         nullptr,
         const_cast<char *>("Base address as an integer."),
-        nullptr
+        nullptr,
     },
     {
         const_cast<char *>("nwords"),
         paal_raw_words_get_nwords,
         nullptr,
         const_cast<char *>("Number of 64-bit words."),
-        nullptr
+        nullptr,
     },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
@@ -1044,43 +1044,43 @@ static PyMethodDef paal_profile_store_methods[] = {
         "words",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_words)),
         METH_FASTCALL,
-        PyDoc_STR("Allocate or return probe words address for (probe, offset, count).")
+        PyDoc_STR("Allocate or return probe words address for (probe, offset, count)."),
     },
     {
         "read",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read)),
         METH_FASTCALL,
-        PyDoc_STR("Read probe words as a tuple of ints, or None.")
+        PyDoc_STR("Read probe words as a tuple of ints, or None."),
     },
     {
         "read_bytes",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_read_bytes)),
         METH_FASTCALL,
-        PyDoc_STR("Read raw little-endian probe word bytes, or None.")
+        PyDoc_STR("Read raw little-endian probe word bytes, or None."),
     },
     {
         "address_and_count",
          reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_address_and_count)),
         METH_FASTCALL,
-        PyDoc_STR("Return (addr, count) for (probe, offset), or (0, 0).")
+        PyDoc_STR("Return (addr, count) for (probe, offset), or (0, 0)."),
     },
     {
         "offsets",
         paal_profile_store_offsets,
         METH_O,
-        PyDoc_STR("Return sorted offsets recorded for probe.")
+        PyDoc_STR("Return sorted offsets recorded for probe."),
     },
     {
         "merge_miss",
         reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)(void)>(paal_profile_store_merge_miss)),
         METH_FASTCALL,
-        PyDoc_STR("Merge cold-path guard-miss observations from miss_store.")
+        PyDoc_STR("Merge cold-path guard-miss observations from miss_store."),
     },
     {
         "pin",
         paal_profile_store_pin,
         METH_O,
-        PyDoc_STR("Pin an object alive for this store's lifetime.")
+        PyDoc_STR("Pin an object alive for this store's lifetime."),
     },
     {nullptr, nullptr, 0, nullptr},
 };
@@ -1092,7 +1092,7 @@ static PyGetSetDef paal_profile_store_getsets[] = {
         paal_profile_store_has_entries,
         nullptr,
         const_cast<char *>("Whether any probe entries have been allocated."),
-        nullptr
+        nullptr,
     },
     {nullptr, nullptr, nullptr, nullptr, nullptr},
 };
