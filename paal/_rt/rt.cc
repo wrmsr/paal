@@ -1842,6 +1842,18 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Enable or disable paal eval-frame handling for this thread."),
     },
     {
+        "is_thread_disabled",
+        paal_rt_is_thread_disabled,
+        METH_NOARGS,
+        PyDoc_STR("Return whether paal eval-frame handling is disabled for this thread."),
+    },
+    {
+        "set_thread_self_accel",
+        paal_rt_set_thread_self_accel,
+        METH_O,
+        PyDoc_STR("Enable or disable live self-acceleration mode for this thread."),
+    },
+    {
         "entry_mode",
         paal_rt_entry_mode,
         METH_NOARGS,
@@ -1900,6 +1912,12 @@ static PyMethodDef paal_rt_methods[] = {
         paal_rt_get_compile_queue_length,
         METH_NOARGS,
         PyDoc_STR("The number of code objects waiting in the compile queue."),
+    },
+    {
+        "get_queue_stats",
+        paal_rt_get_queue_stats,
+        METH_NOARGS,
+        PyDoc_STR("Return per-queue lengths for user and self-accel compile/tier-up queues."),
     },
     {
         "request_tier_up",
