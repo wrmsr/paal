@@ -125,7 +125,7 @@ paal_rt_atomic_read_u64(PyObject *Py_UNUSED(module), PyObject *arg)
     if (addr == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
         return nullptr;
     }
-    auto *p = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(addr));
+    const auto *p = reinterpret_cast<const uint64_t *>(static_cast<uintptr_t>(addr));
     return PyLong_FromUnsignedLongLong(__atomic_load_n(p, __ATOMIC_RELAXED));
 }
 
@@ -900,8 +900,6 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
             }
             if (c == 0) {
                 cur[i] = m;
-            } else if (m == 1) {
-                cur[i] = 1;
             } else if (c == 5) {
                 cur[i] = (m == int_addr || m == 5) ? 5 : 1;
             } else if (m == 5) {
@@ -994,8 +992,6 @@ paal_profile_store_merge_miss(PyObject *obj, PyObject *const *args, Py_ssize_t n
             uint64_t m2 = missed[2];
             if (c2 == 0) {
                 cur[2] = m2;
-            } else if (m2 == 1) {
-                cur[2] = 1;
             } else if (c2 == 11) {
                 cur[2] = (m2 == tuple_addr || m2 == 11) ? 11 : 1;
             } else if (m2 == 11) {

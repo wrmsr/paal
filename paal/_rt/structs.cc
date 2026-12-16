@@ -152,7 +152,7 @@ get_struct_meta(PyTypeObject *tp)
     if ((tp->tp_flags & Py_TPFLAGS_HEAPTYPE) == 0 || !is_paal_struct_dealloc(tp->tp_dealloc)) {
         return nullptr;
     }
-    auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+    const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
     return (meta != nullptr && meta->magic == kPaalStructMetaMagic) ? meta : nullptr;
 }
 
@@ -364,7 +364,7 @@ paal_struct_dealloc_nogc(PyObject *self)
         if (tp->tp_weaklistoffset != 0) [[unlikely]] {
             PyObject_ClearWeakRefs(self);
         }
-        auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+        const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
         if (meta != nullptr) [[likely]] {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -404,7 +404,7 @@ paal_struct_dealloc_gc(PyObject *self)
         if (tp->tp_weaklistoffset != 0) [[unlikely]] {
             PyObject_ClearWeakRefs(self);
         }
-        auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+        const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
         if (meta != nullptr) [[likely]] {
             char *pbase = reinterpret_cast<char *>(self);
             const uint16_t *offs = meta->obj_offsets;
@@ -558,7 +558,7 @@ paal_struct_nogc_dealloc_fn()
 void
 paal_struct_clear_nogc_slots(PyObject *self, PyTypeObject *tp)
 {
-    auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
+    const auto *meta = static_cast<const PaalStructMeta *>(reinterpret_cast<PyHeapTypeObject *>(tp)->ht_token);
     if (meta != nullptr) [[likely]] {
         char *pbase = reinterpret_cast<char *>(self);
         const uint16_t *offs = meta->obj_offsets;

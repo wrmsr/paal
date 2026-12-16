@@ -665,6 +665,7 @@ paal_deps_watch_global(
     PaalDepBlock *b = reinterpret_cast<PaalDepBlock *>(addr);
     if (
         b == nullptr ||
+        expected == nullptr ||
         !paal_global_watch_available() ||
         !PyDict_CheckExact(globals) ||
         !PyDict_CheckExact(builtins) ||
@@ -695,7 +696,7 @@ paal_deps_watch_global(
             }
         }
     }
-    if (value == expected && !PyLazyImport_CheckExact(value)) {
+    if (value != nullptr && value == expected && !PyLazyImport_CheckExact(value)) {
         PyMutex_LockFlags(&w->mutex, _Py_LOCK_DONT_DETACH);
         ok = paal_global_watch_register(w, globals, name, hash, &b->valid) &&
             (!from_builtins || paal_global_watch_register(w, builtins, name, hash, &b->valid));

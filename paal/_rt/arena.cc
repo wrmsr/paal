@@ -219,6 +219,12 @@ struct PaalArenaTls {
     PaalArenaTls *tls_prev = nullptr;
     PaalArenaTls *tls_next = nullptr;
 
+    PaalArenaTls() = default;
+    PaalArenaTls(const PaalArenaTls &) = delete;
+    PaalArenaTls &operator=(const PaalArenaTls &) = delete;
+    PaalArenaTls(PaalArenaTls &&) = delete;
+    PaalArenaTls &operator=(PaalArenaTls &&) = delete;
+
     void ensure_registered(uintptr_t cur_tid)
     {
         if (registered || destroyed) {
@@ -1479,7 +1485,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
         uint32_t run_count = 0;
 
         auto flush_run = [&]() {
-            if (run_count == 0) {
+            if (run_count == 0 || run_slab == nullptr || run_tp == nullptr) {
                 return;
             }
             if (
@@ -1532,7 +1538,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
                         paal_struct_clear_nogc_slots(obj, tp);
                     }
                     PaalArenaSlab *slab = slab_from_ptr(obj);
-                    if (slab == run_slab && tp == run_tp) [[likely]] {
+                    if (run_count > 0 && slab == run_slab && tp == run_tp) [[likely]] {
                         ++run_count;
                     } else {
                         flush_run();
