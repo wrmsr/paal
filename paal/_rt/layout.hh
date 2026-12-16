@@ -14,6 +14,9 @@ PyObject *
 paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args));
 
 PyObject *
+paal_rt_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args));
+
+PyObject *
 paal_rt_get_long_layout(PyObject *module, PyObject *Py_UNUSED(args));
 
 PyObject *

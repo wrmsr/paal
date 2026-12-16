@@ -55,7 +55,26 @@ static inline size_t
 align_obj_size(Py_ssize_t basicsize)
 {
     size_t sz = static_cast<size_t>(basicsize);
+#ifdef _Py_ADDRESS_SANITIZER
+    // Reserve at least one 16-byte poisoned right redzone after every arena object.
+    return (sz + PAAL_ARENA_OBJ_ALIGN + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
+#else
     return (sz + PAAL_ARENA_OBJ_ALIGN - 1) & ~(PAAL_ARENA_OBJ_ALIGN - 1);
+#endif
+}
+
+
+static inline void
+asan_poison_slab_payload(PaalArenaSlab *slab)
+{
+#ifdef _Py_ADDRESS_SANITIZER
+    __asan_poison_memory_region(
+        reinterpret_cast<char *>(slab) + PAAL_ARENA_HEADER_SIZE,
+        PAAL_ARENA_SLAB_SIZE - PAAL_ARENA_HEADER_SIZE
+    );
+#else
+    (void)slab;
+#endif
 }
 
 
@@ -190,6 +209,7 @@ static void
 return_slab_to_cage(PaalArenaSlab *slab)
 {
     uint32_t idx = slab->slab_idx;
+    asan_poison_slab_payload(slab);
     release_slab_pages(slab);
     PyMutex_Lock(&g_cage_mutex);
     return_slab_to_cage_locked(slab, idx);
@@ -323,6 +343,7 @@ push_global_quarantine(PaalArenaSlab *slab)
 static void
 push_tls_ready_or_release(PaalArenaSlab *slab, PaalArenaTls *tls)
 {
+    asan_poison_slab_payload(slab);
     if (tls != nullptr && !tls->destroyed && tls->ready_count < kPerThreadReadyCap) {
         slab->next = tls->ready_head;
         tls->ready_head = slab;
@@ -571,6 +592,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
     if (__atomic_load_n(&g_global_quarantine_count, __ATOMIC_RELAXED) > 0) {
         PaalArenaSlab *s = drain_global_quarantine_for_slab(true, true);
         if (s != nullptr) {
+            asan_poison_slab_payload(s);
             s->magic = PAAL_ARENA_SLAB_MAGIC;
             __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
             s->local_live = 1;
@@ -629,6 +651,7 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
         PyMutex_Unlock(&g_cage_mutex);
     }
 
+    asan_poison_slab_payload(s);
     s->magic = PAAL_ARENA_SLAB_MAGIC;
     __atomic_store_n(&s->owner_tid, tid, __ATOMIC_RELEASE);
     s->local_live = 1;
@@ -646,6 +669,9 @@ acquire_slab(PaalArenaTls *tls, uintptr_t tid)
 static inline PyObject *
 init_arena_object(void *mem, PyTypeObject *cls, size_t basicsize)
 {
+#ifdef _Py_ADDRESS_SANITIZER
+    __asan_unpoison_memory_region(mem, basicsize);
+#endif
     if (basicsize > sizeof(PyObject)) {
         std::memset(reinterpret_cast<char *>(mem) + sizeof(PyObject), 0, basicsize - sizeof(PyObject));
     }
@@ -1537,6 +1563,7 @@ paal_rt_arena_clear_list(PyObject *module, PyObject *arg)
                         }
                         paal_struct_clear_nogc_slots(obj, tp);
                     }
+                    paal_asan_poison_obj_payload(obj, tp);
                     PaalArenaSlab *slab = slab_from_ptr(obj);
                     if (run_count > 0 && slab == run_slab && tp == run_tp) [[likely]] {
                         ++run_count;

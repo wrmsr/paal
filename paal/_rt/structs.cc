@@ -318,6 +318,7 @@ paal_struct_dealloc_slow(PyObject *self)
         }
     }
     if (paal_arena_in_cage(self)) {
+        paal_asan_poison_obj_payload(self, tp);
         paal_arena_obj_dealloc_finish(self);
     } else {
         tp->tp_free(self);
@@ -336,6 +337,7 @@ paal_struct_dealloc_pod(PyObject *self)
             }
         }
         if (paal_arena_in_cage(self)) {
+            paal_asan_poison_obj_payload(self, tp);
             paal_arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);
@@ -344,6 +346,7 @@ paal_struct_dealloc_pod(PyObject *self)
         return;
     }
     if (paal_arena_in_cage(self)) {
+        paal_asan_poison_obj_payload(self, tp);
         paal_arena_obj_dealloc_fast(self);
     } else {
         tp->tp_free(self);
@@ -380,6 +383,7 @@ paal_struct_dealloc_nogc(PyObject *self)
             paal_struct_clear_slots_slow(self, tp);
         }
         if (paal_arena_in_cage(self)) {
+            paal_asan_poison_obj_payload(self, tp);
             paal_arena_obj_dealloc_fast(self);
         } else {
             PyObject_Free(self);

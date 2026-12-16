@@ -6,7 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#ifdef _Py_THREAD_SANITIZER
+#if defined(_Py_THREAD_SANITIZER) || defined(_Py_ADDRESS_SANITIZER)
 #include <dlfcn.h>
 #endif
 
@@ -114,8 +114,14 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
     PyObject *tsan = Py_False;
 #endif
 
+#ifdef _Py_ADDRESS_SANITIZER
+    PyObject *asan = Py_True;
+#else
+    PyObject *asan = Py_False;
+#endif
+
     return Py_BuildValue(
-        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O}",
+        "{s:s,s:s,s:O,s:s,s:s,s:O,s:s,s:s,s:k,s:O,s:O}",
         "python_version", Py_GetVersion(),
         "python_platform", Py_GetPlatform(),
         "py_gil_disabled", Py_True,  // always - python.hh refuses to build otherwise
@@ -125,7 +131,8 @@ paal_rt_get_build_info(PyObject *module, PyObject *Py_UNUSED(args))
         "internal_api", "cpython-3.15",
         "pinned_python_version", PAAL_PY_VERSION,
         "pinned_python_hexversion", static_cast<unsigned long>(PAAL_PY_VERSION_HEX),
-        "tsan", tsan
+        "tsan", tsan,
+        "asan", asan
     );
 }
 
@@ -179,6 +186,56 @@ paal_rt_get_tsan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
         if (addr == nullptr) {
             Py_DECREF(dict);
             PyErr_Format(PyExc_RuntimeError, "TSan runtime symbol not found: %s", entry.sym);
+            return nullptr;
+        }
+        PyObject *v = PyLong_FromUnsignedLongLong(
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(addr)));
+        if (v == nullptr) {
+            Py_DECREF(dict);
+            return nullptr;
+        }
+        int rc = PyDict_SetItemString(dict, entry.key, v);
+        Py_DECREF(v);
+        if (rc < 0) {
+            Py_DECREF(dict);
+            return nullptr;
+        }
+    }
+    return dict;
+#endif
+}
+
+
+PyObject *
+paal_rt_get_asan_addrs(PyObject *module, PyObject *Py_UNUSED(args))
+{
+    if (paal_rt_get_state(module) == nullptr) {
+        return nullptr;
+    }
+
+#ifndef _Py_ADDRESS_SANITIZER
+    Py_RETURN_NONE;
+#else
+    static const struct {
+        const char *key;
+        const char *sym;
+    } kSyms[] = {
+        {"load1", "__asan_load1_noabort"},
+        {"loadN", "__asan_loadN_noabort"},
+        {"store1", "__asan_store1_noabort"},
+        {"storeN", "__asan_storeN_noabort"},
+        {"poison", "__asan_poison_memory_region"},
+        {"unpoison", "__asan_unpoison_memory_region"},
+    };
+    PyObject *dict = PyDict_New();
+    if (dict == nullptr) {
+        return nullptr;
+    }
+    for (const auto &entry : kSyms) {
+        void *addr = dlsym(RTLD_DEFAULT, entry.sym);
+        if (addr == nullptr) {
+            Py_DECREF(dict);
+            PyErr_Format(PyExc_RuntimeError, "ASan runtime symbol not found: %s", entry.sym);
             return nullptr;
         }
         PyObject *v = PyLong_FromUnsignedLongLong(

@@ -137,10 +137,11 @@ paal_code_forced_write(void *addr, const void *data, size_t len)
 
 
 // Where forced writes can be tried at all: /proc/self/mem is Linux's, and the probe needs a function to install.
-// Everywhere else - macOS above all, and ThreadSanitizer builds (where kernel pwrite bypasses TSan's memory tracking) -
-// the arena is the page-flipping fallback, and the probe's code is not compiled (an unused static function is an error
-// under this extension's -Werror: it broke the darwin build once).
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && !defined(_Py_THREAD_SANITIZER)
+// Everywhere else - macOS above all, and ThreadSanitizer / AddressSanitizer builds (where kernel pwrite bypasses
+// sanitizer memory tracking) - the arena is the page-flipping fallback, and the probe's code is not compiled (an
+// unused static function is an error under this extension's -Werror: it broke the darwin build once).
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__)) && \
+    !defined(_Py_THREAD_SANITIZER) && !defined(_Py_ADDRESS_SANITIZER)
 #define PAAL_CODE_FORCED_WRITES 1
 #else
 #define PAAL_CODE_FORCED_WRITES 0

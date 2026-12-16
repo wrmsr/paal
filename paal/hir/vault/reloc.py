@@ -48,6 +48,8 @@ from ...bytecode.decoding import UnsupportedError
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
 from ...cpy.pipeline import legalize
+from ...mir.asan import asan_addrs
+from ...mir.asan import instrument_asan
 from ...mir.nodes import Add
 from ...mir.nodes import Alloc
 from ...mir.nodes import Arg
@@ -387,19 +389,54 @@ def _build_runtime_addr_map(helpers: ta.Mapping[str, int]) -> dict[int, PatchSlo
             RuntimeAddrSlot(bkind, tag_or=_OBJ.stackref_tag_refcnt),
         )
 
+    # ASan MIR instrumentation runtime hooks (only present on ASan builds).
+    asan_map = asan_addrs()
+    if asan_map is not None:
+        for aname, aaddr in asan_map.items():
+            m.setdefault(aaddr, RuntimeAddrSlot(f'asan:{aname}'))
+
     return m
+
+
+def _asan_shadow_offset() -> int | None:
+    if not _rt.get_build_info()['asan']:
+        return None
+    fn = getattr(ct.CDLL(None), '__asan_get_shadow_mapping', None)
+    if fn is None:
+        return None
+    fn.argtypes = [ct.POINTER(ct.c_size_t), ct.POINTER(ct.c_size_t)]
+    scale = ct.c_size_t()
+    offset = ct.c_size_t()
+    fn(ct.byref(scale), ct.byref(offset))
+    return int(offset.value)
+
+
+_ASAN_SHADOW_OFFSET = _asan_shadow_offset()
 
 
 def _read_proc_maps() -> tuple[tuple[int, int], ...]:
     """Read live virtual memory ranges from `/proc/self/maps` for fail-closed pointer-leak auditing."""
 
     ranges: list[tuple[int, int]] = []
+    shadow_off = _ASAN_SHADOW_OFFSET
     try:
         with open('/proc/self/maps', encoding='ascii') as f:
             for line in f:
-                span = line.split(' ', 1)[0]
-                lo_s, hi_s = span.split('-')
-                ranges.append((int(lo_s, 16), int(hi_s, 16)))
+                parts = line.split(None, 5)
+                if len(parts) < 2 or parts[1].startswith('---'):
+                    continue
+                lo_s, hi_s = parts[0].split('-')
+                lo = int(lo_s, 16)
+                hi = int(hi_s, 16)
+                # Exclude ASan shadow mappings (low shadow containing `shadow_off` and multi-TB anonymous high shadow)
+                # so process-independent bitmasks (`1 << 31`, `1 << 40`, etc.) are not misclassified as leaked pointers.
+                if (
+                    shadow_off is not None and
+                    len(parts) < 6 and
+                    ((lo <= shadow_off < hi) or (hi - lo) >= (1 << 36))
+                ):
+                    continue
+                ranges.append((lo, hi))
     except OSError:
         return ()
 
@@ -2392,6 +2429,9 @@ def _rewrite_mir_with_patch_table(
     Replace every relocated `MirConst` / `RelocConst` in `fn` with a load from `.rodata` symbol `$__pt`,
     then run the fail-closed constant auditor over every remaining `MirConst`.
     """
+
+    if asan_addrs() is not None:
+        fn = instrument_asan(fn)
 
     slots: list[PatchSlot] = []
     slot_to_idx: dict[PatchSlot, int] = {}

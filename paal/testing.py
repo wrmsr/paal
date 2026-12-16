@@ -21,10 +21,18 @@ from . import get_code_state
 ##
 
 
+_BUILD_INFO = _rt.get_build_info()
+_SANITIZER_TIMEOUT_SCALE = 4.0 if (_BUILD_INFO['asan'] or _BUILD_INFO['tsan']) else 1.0
+
+
+def _default_timeout(timeout: float | None, base: float = 60.0) -> float:
+    return base * _SANITIZER_TIMEOUT_SCALE if timeout is None else timeout
+
+
 def native_backend() -> bool:
     """True when this arch has a baseline backend (arm64 / amd64); e2e tests skip otherwise."""
 
-    return _rt.get_build_info()['machine'] in ('arm64', 'amd64')
+    return _BUILD_INFO['machine'] in ('arm64', 'amd64')
 
 
 def instrumented() -> bool:
@@ -36,7 +44,7 @@ def instrumented() -> bool:
     return any(mon.get_events(t) for t in range(6))  # the six reserved monitoring tool ids
 
 
-def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
+def wait_compiled(fn: ta.Any, *, timeout: float | None = None) -> str:
     """
     Poll `fn`'s compile state until READY or FAILED, returning it. The default timeout is generous because the very
     first compile in a process pays a one-time cold start (lazily importing the qbe/asm backend), and under
@@ -45,7 +53,7 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
     never gives up early.
     """
 
-    deadline = time.monotonic() + (math.inf if instrumented() else timeout)
+    deadline = time.monotonic() + (math.inf if instrumented() else _default_timeout(timeout))
     state = get_code_state(fn)
     while state['state'] not in ('READY', 'FAILED') and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -53,7 +61,7 @@ def wait_compiled(fn: ta.Any, *, timeout: float = 60.0) -> str:
     return state['state']
 
 
-def wait_jit_idle(*, timeout: float = 60.0) -> bool:
+def wait_jit_idle(*, timeout: float | None = None) -> bool:
     """
     Wait until the JIT thread has nothing queued and nothing in progress (seen twice in a row, so a request queued by
     the poll loop's own first run is caught). For measurements: a compile running concurrently allocates heavily, and
@@ -62,7 +70,7 @@ def wait_jit_idle(*, timeout: float = 60.0) -> bool:
 
     from .runtime import is_runtime_idle  # deferred: the runtime module imports the compiler stack
 
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + _default_timeout(timeout)
     calm = 0
     while time.monotonic() < deadline:
         calm = calm + 1 if is_runtime_idle() else 0
@@ -77,7 +85,7 @@ def settle_jit(
         fns: ta.Iterable[ta.Any] = (),
         *,
         passes: int = 40,
-        timeout: float = 60.0,
+        timeout: float | None = None,
 ) -> bool:
     """
     Call `run` - a batch of the workload - until a whole batch leaves the JIT nothing to do: no compile was asked
@@ -139,7 +147,11 @@ def jit_session(**install_kwargs: ta.Any) -> ta.Iterator[None]:
         shutdown()
 
 
-def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: float = 60.0) -> ta.Mapping[str, ta.Any]:
+def drive_to_optimized(
+        fn: ta.Callable[..., ta.Any],
+        *args: ta.Any,
+        timeout: float | None = None,
+) -> ta.Mapping[str, ta.Any]:
     """
     Call fn(*args) until the active engine's optimized compile is attached; return its metadata.
     Exceptions from fn are swallowed (a case may raise by design). Raises AssertionError on timeout.
@@ -148,7 +160,7 @@ def drive_to_optimized(fn: ta.Callable[..., ta.Any], *args: ta.Any, timeout: flo
     from .api import get_default_engine  # noqa: PLC0415
     from .engines import DEFAULT_ENGINE  # noqa: PLC0415
 
-    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, timeout)
+    return _drive_engine(fn, args, get_default_engine() or DEFAULT_ENGINE, _default_timeout(timeout))
 
 
 def _drive_engine(

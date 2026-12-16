@@ -1632,6 +1632,12 @@ static PyMethodDef paal_rt_methods[] = {
         PyDoc_STR("Return ThreadSanitizer runtime entry-point addresses when built with TSan, else None.")
     },
     {
+        "get_asan_addrs",
+        paal_rt_get_asan_addrs,
+        METH_NOARGS,
+        PyDoc_STR("Return AddressSanitizer runtime entry-point addresses when built with ASan, else None.")
+    },
+    {
         "get_long_layout",
         paal_rt_get_long_layout,
         METH_NOARGS,

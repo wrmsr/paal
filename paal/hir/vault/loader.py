@@ -27,6 +27,7 @@ from ...asm.linking import Arm64Linker
 from ...asm.relocations import Relocation
 from ...cpy.conventions import DEOPT_SENTINEL
 from ...cpy.layout import object_layout
+from ...mir.asan import asan_addrs
 from ...sites.caches import GlobalCacheCells
 from ...sites.caches import RecordCtor
 from ...symbols import SymbolTable
@@ -211,6 +212,13 @@ def _resolve_runtime_addr(slot: RuntimeAddrSlot) -> int:  # noqa: PLR0911
         if type(val) is not int:
             raise LoadError(f'mod_const {mod_name}.{attr_name} is not int')
         return (val + slot.arg) | slot.tag_or
+
+    if k.startswith('asan:'):
+        aname = k.split(':', 1)[1]
+        amap = asan_addrs()
+        if amap is None or aname not in amap:
+            raise LoadError(f'missing asan helper {aname!r}')
+        return int(amap[aname]) | slot.tag_or
 
     raise LoadError(f'unknown RuntimeAddrSlot kind {k!r}')
 

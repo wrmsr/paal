@@ -8,6 +8,7 @@ import array
 import ctypes as ct
 import sys
 
+from ... import _rt
 from ...cpy.layout import array_layout
 from ...utils import check
 from ..compiler import StubRegistry
@@ -132,6 +133,7 @@ ARENA_ALLOC_COUNT_OFF: int = LL['arena_alloc_count_offset']
 ARENA_SLAB_LOCAL_LIVE_OFF: int = LL['arena_slab_local_live_offset']
 ARENA_SLAB_OWNER_TID_OFF: int = LL['arena_slab_owner_tid_offset']
 ARENA_ALLOC_SLOW_ADDR: int = LL['arena_alloc_slow_addr']
+ASAN_ENABLED: bool = bool(_rt.get_build_info()['asan'])
 
 TPFLAGS_HAVE_GC: int = LL['tpflags_have_gc']
 TPFLAGS_HEAPTYPE: int = ROTE['tpflags_heaptype']
@@ -1105,36 +1107,37 @@ def ll_arena_alloc_fast(tstate: ptr, arena: ptr, cls: ptr, basicsize: i64, tid: 
     and falls back to `paal_arena_alloc_raw_slow` on slab exhaustion, foreign thread, closed arena, or ref tracer.
     """
 
-    aligned: i64 = (basicsize + 15) & ~15
-    if likely(
-            aligned <= ARENA_MAX_OBJ_SIZE
-            and load_u64(arena, ARENA_OWNER_TID_OFF) == tid
-            and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
-    ):
-        cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
-        lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
-        if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
-            store_ptr(arena, ARENA_CURSOR_OFF, cur + aligned)
-            slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
-            store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
-            store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
-            atomic_store_u64_relaxed(cur, 0, tid)
-            atomic_store_u64_relaxed(cur, 8, u64(1) << 32)
-            atomic_store_i64_relaxed(cur, 16, 0)
-            store_ptr(cur, 24, cls)
-            if likely((PyType(cls).tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)):
-                rc_idx: u64 = u64(load_i64(cls, HEAPTYPE_UNIQUE_ID_OFF) - 1)
-                if likely(rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))):
-                    rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
-                    store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) + 1)
-                else:
-                    cpy._PyObject_ThreadIncrefSlow(cls, rc_idx)  # noqa: SLF001
-            p: ptr = cur + 32
-            end: ptr = cur + basicsize
-            while u64(p) < u64(end):
-                store_i64(p, 0)
-                p = p + 8
-            return cur
+    if not ASAN_ENABLED:
+        aligned: i64 = (basicsize + 15) & ~15
+        if likely(
+                aligned <= ARENA_MAX_OBJ_SIZE
+                and load_u64(arena, ARENA_OWNER_TID_OFF) == tid
+                and load_ptr(REF_TRACER_FUNC_ADDR) == NULL,
+        ):
+            cur: ptr = load_ptr(arena, ARENA_CURSOR_OFF)
+            lim: ptr = load_ptr(arena, ARENA_LIMIT_OFF)
+            if likely(cur != NULL and (u64(lim) - u64(cur)) >= u64(aligned)):
+                store_ptr(arena, ARENA_CURSOR_OFF, cur + aligned)
+                slab: ptr = load_ptr(arena, ARENA_CUR_SLAB_OFF)
+                store_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF, load_u32(slab, ARENA_SLAB_LOCAL_LIVE_OFF) + u32(1))
+                store_u64(arena, ARENA_ALLOC_COUNT_OFF, load_u64(arena, ARENA_ALLOC_COUNT_OFF) + u64(1))
+                atomic_store_u64_relaxed(cur, 0, tid)
+                atomic_store_u64_relaxed(cur, 8, u64(1) << 32)
+                atomic_store_i64_relaxed(cur, 16, 0)
+                store_ptr(cur, 24, cls)
+                if likely((PyType(cls).tp_flags & u64(TPFLAGS_HEAPTYPE)) != u64(0)):
+                    rc_idx: u64 = u64(load_i64(cls, HEAPTYPE_UNIQUE_ID_OFF) - 1)
+                    if likely(rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))):
+                        rc_vals: ptr = load_ptr(tstate, TSTATE_REFCOUNTS_VALUES_OFF)
+                        store_i64(rc_vals, i64(rc_idx) * 8, load_i64(rc_vals, i64(rc_idx) * 8) + 1)
+                    else:
+                        cpy._PyObject_ThreadIncrefSlow(cls, rc_idx)  # noqa: SLF001
+                p: ptr = cur + 32
+                end: ptr = cur + basicsize
+                while u64(p) < u64(end):
+                    store_i64(p, 0)
+                    p = p + 8
+                return cur
     return call_ptr(ptr(ARENA_ALLOC_SLOW_ADDR), ptr, (ptr, arena), (ptr, cls))
 
 
@@ -1241,7 +1244,7 @@ def ll_close_sr_if_nofin(ref: sr, tstate: ptr, tid: u64) -> i32:
         )
         rc_has_slot: bool_ = rc_idx < u64(load_i64(tstate, TSTATE_REFCOUNTS_SIZE_OFF))
         if rc_has_slot or tp_loc == u32(IMMORTAL_LOCAL) or (tp_o.ob_tid == tid and tp_loc > u32(1)):
-            if likely(
+            if not ASAN_ENABLED and likely(
                     o.ob_tid == tid and local == u32(1)
                     and atomic_load_u64_acquire(obj + OB_REF_SHARED_OFF) == u64(0)
                     and load_ptr(REF_TRACER_FUNC_ADDR) == NULL

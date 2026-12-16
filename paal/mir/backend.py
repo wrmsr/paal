@@ -18,6 +18,8 @@ import typing as ta
 
 from .. import diag
 from ..utils import check
+from .asan import asan_addrs
+from .asan import instrument_asan
 from .nodes import Function
 from .render import build_qbe_fn
 from .render import render_function
@@ -244,6 +246,7 @@ def assemble(
         fast: bool = False,
         check_abort: ta.Callable[[], None] | None = None,
         tsan: bool | None = None,
+        asan: bool | None = None,
 ) -> bytes:
     """
     A MIR Function to self-contained machine code bytes (one .text, no relocations) for `arch`. In-process, qbe is
@@ -252,6 +255,11 @@ def assemble(
     diagnostics do one each. A worker is always sent the IL text, and a dump of the asm goes through the asm text. The
     code is the same every way (docs/56, docs/57).
     """
+
+    if asan is None:
+        asan = asan_addrs() is not None
+    if asan:
+        fn = instrument_asan(fn)
 
     if tsan is None:
         tsan = tsan_addrs() is not None

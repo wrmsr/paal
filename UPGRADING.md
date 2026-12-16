@@ -78,6 +78,8 @@ Read **every line** of the diff for:
      > `HAVE_COMPUTED_GOTOS` undefined). Wrap `conftest` (excluding `BIGenDianSyS`/`LiTTleEnDian`/`noonsees` probes),
      > `FREEZE_MODULE_BOOTSTRAP`, and `HOSTRUNNER` in an ASLR-retry exec wrapper, and verify `grep -c "FATAL:
      > ThreadSanitizer" config.log == 0` before running `make`.
+   - [ ] ASan `~/.pyenv/versions/X.Y.Zt-asan` + `.venv-asan` + `/tmp/paal-asan-run` overlay (see
+     [`paal/docs/110-asan-support.md`](paal/docs/110-asan-support.md)).
    - [ ] On minor upgrades (or when cross-testing arm64): update `x/a64/` cross-compiled CPython.
 
 4. Recreate `.venv` from `X.Y.Zt-pgo-lto`:
@@ -291,8 +293,8 @@ in typed MIR-compiled Python. Every `@mir_fn` and `@mir_inline` function in `paa
 
 ## 9. Full Verification Matrix
 
-Run every check below on the newly built **PGO+LTO** interpreter (and TSan interpreter) before declaring the upgrade
-done:
+Run every check below on the newly built **PGO+LTO** interpreter (and TSan/ASan interpreters) before declaring the
+upgrade done:
 
 - [ ] **Static checks:** `make fix && make check` (`flake8`, `ruff`, `mypy` — 0 issues).
 - [ ] **Pin & `llpy` annotation checks:**
@@ -333,10 +335,19 @@ done:
     paal/mir/tests/test_tsan.py paal/tests/test_tsan.py paal/utils/tests/test_arena.py
   ls -la /tmp/tsan_report* 2>/dev/null || echo "ZERO TSAN REPORTS"
   ```
+- [ ] **ASan verification** (using `X.Y.Zt-asan` + `/tmp/paal-asan-run`, 0 ASan reports):
+  ```bash
+  cd /tmp/paal-asan-run
+  rm -f /tmp/asan_report*
+  ASAN_OPTIONS="detect_leaks=0:log_path=/tmp/asan_report" \
+    /work/git/.venv-asan/bin/python -m pytest -n 4 \
+    paal/mir/tests/test_asan.py paal/tests/test_asan.py paal/utils/tests/test_arena.py
+  ls -la /tmp/asan_report* 2>/dev/null || echo "ZERO ASAN REPORTS"
+  ```
 - [ ] **Stdlib soak & cross-arch check:**
   ```bash
   ./python -m paal.tools.soak --jobs 8            # use --full on minor upgrades
   ./python x/selfcompile.py --arch both --jobs 8  # cross-arch amd64 + arm64 sanity
   ```
-- [ ] **Confirm main `_rt` is clean non-TSan** (`get_build_info()['tsan'] is False`) and `ref/cpython` has a clean
-  working tree (`git -C ref/cpython status -s` empty).
+- [ ] **Confirm main `_rt` is clean non-sanitizer** (`get_build_info()['tsan'] is False and get_build_info()['asan'] is
+  False`) and `ref/cpython` has a clean working tree (`git -C ref/cpython status -s` empty).

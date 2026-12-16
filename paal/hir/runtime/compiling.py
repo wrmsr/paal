@@ -730,7 +730,9 @@ def warm_compiler(
                     from ...cpy.layout import lru_cache_layout as _lru_cache_layout  # noqa: PLC0415
                     from ...cpy.layout import object_layout as _object_layout  # noqa: PLC0415
                     from ...llpy.stubs import ensure_loaded as _ensure_ll_loaded  # noqa: PLC0415
+                    from ...mir.asan import asan_addrs as _asan_addrs  # noqa: PLC0415
                     from ...mir.backend import _ensure_backend_loaded  # noqa: PLC0415
+                    from ...mir.tsan import tsan_addrs as _tsan_addrs  # noqa: PLC0415
                     from ...symbols import _get_resolve_stub  # noqa: PLC0415
 
                     arch = get_native_target().arch
@@ -741,6 +743,8 @@ def warm_compiler(
                     _bytearray_layout()
                     _lru_cache_layout()
                     _get_resolve_stub()
+                    _asan_addrs()
+                    _tsan_addrs()
                     _ensure_ll_loaded()
                     codecs.lookup('ascii')
                     codecs.lookup('utf-8')

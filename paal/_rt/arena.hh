@@ -4,6 +4,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#ifdef _Py_ADDRESS_SANITIZER
+#include <sanitizer/asan_interface.h>
+#endif
 
 #pragma GCC visibility push(hidden)
 
@@ -71,6 +74,24 @@ size_t paal_arena_cage_size();
 
 // Called by `paal_struct_dealloc_{pod,nogc,slow}` when `paal_arena_in_cage(self)` is true.
 void paal_arena_obj_dealloc_finish(void *p);
+
+static inline void
+paal_asan_poison_obj_payload(PyObject *self, PyTypeObject *tp)
+{
+#ifdef _Py_ADDRESS_SANITIZER
+    size_t basicsize = static_cast<size_t>(tp->tp_basicsize);
+    if (basicsize > sizeof(PyObject)) {
+        size_t payload = ((basicsize - sizeof(PyObject)) + 7) & ~size_t(7);
+        __asan_poison_memory_region(
+            reinterpret_cast<char *>(self) + sizeof(PyObject),
+            payload
+        );
+    }
+#else
+    (void)self;
+    (void)tp;
+#endif
+}
 
 static inline void
 paal_arena_obj_dealloc_fast(void *p)
