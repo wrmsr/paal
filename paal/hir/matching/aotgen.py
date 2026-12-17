@@ -174,7 +174,7 @@ def generate_matchers(
             rkey = ruleset_key(rs)
             tree = compile_ruleset(rs)
             src = generate_source(tree, fingerprint=rkey)
-            code = src.render_aot_module()
+            code = src.render_aot_module(target_module=mdef.aot_module)
 
             if print_code:
                 print(code)

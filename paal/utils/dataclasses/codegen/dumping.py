@@ -3,7 +3,6 @@ Dataclass AOT dumper supporting both shared in-process batching (`codegen_inproc
 
 Invoked directly as `python -m paal.utils.dataclasses.codegen.dumping` for subprocess isolation.
 """
-import argparse
 import dataclasses as dc
 import json
 import os
@@ -267,6 +266,8 @@ def dump_package_subprocess(
 
 
 def _subproc_main(argv: ta.Sequence[str] | None = None) -> int:
+    import argparse  # noqa: PLC0415
+
     parser = argparse.ArgumentParser(description='Internal dataclass AOT dumper subprocess entrypoint.')
     parser.add_argument('--pkg-name', required=True)
     parser.add_argument('--pkg-dir', required=True)

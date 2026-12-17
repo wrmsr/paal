@@ -11,6 +11,7 @@ import pytest
 
 from .. import BindingTable
 from .. import Call
+from .. import ImportBinding
 from .. import Item
 from .. import NameScope
 from .. import PyWriter
@@ -21,6 +22,8 @@ from .. import clone_code
 from .. import exec_module
 from .. import implementation_key
 from .. import literal_key
+from .. import relative_import_spec
+from .. import render_binding_imports
 from .. import render_path
 from .. import repr_key
 from .. import resolve_path
@@ -174,6 +177,62 @@ def test_binding_table_and_paths():
     path = (Item('items'), 0, 'name', Call('upper'))
     assert resolve_path(obj, path) == 'A'
     assert render_path('root', path) == "root['items'][0].name.upper()"
+
+
+def test_relative_import_spec_and_grouped_rendering():
+    assert relative_import_spec('paal.hir.passes._matchers_foldrules', 'paal.hir.passes.foldrules') == '.foldrules'
+    assert relative_import_spec('paal.hir.passes._matchers_foldrules', 'paal.hir.ir.ops') == '..ir.ops'
+    assert relative_import_spec('paal.hir.passes.escape.pea._matchers_steprules', 'paal.hir.ir.ops') == '....ir.ops'
+    assert relative_import_spec('paal.hir.passes._matchers_foo', 'paal.hir.passes') == '.'
+    assert relative_import_spec('paal.hir.passes._matchers_foo', 'paal.hir') == '..'
+    assert relative_import_spec('paal.hir.passes._matchers_foo', 'builtins') is None
+    assert relative_import_spec('extpkg._matchers_foo', 'paal.hir.ir.ops') is None
+    assert relative_import_spec('top_level_mod', 'paal.hir.ir.ops') is None
+
+    # Internal generation: stdlib + relative internal separated by blank line, dotted qualname via _Q_ alias.
+    bindings = [
+        ImportBinding(sym='_T_int', value=int, import_module='builtins', import_qualname='int'),
+        ImportBinding(sym='_T_Op', value=object, import_module='paal.hir.ir.ops', import_qualname='Op'),
+        ImportBinding(sym='_h_r', value=object, import_module='paal.hir.passes.foldrules', import_qualname='_r'),
+        ImportBinding(sym='_E_Rep_INT', value=object, import_module='paal.hir.ir.reps', import_qualname='Rep.INT'),
+    ]
+    w_int = PyWriter()
+    render_binding_imports(
+        w_int,
+        bindings,
+        target_module='paal.hir.passes._matchers_foldrules',
+        extra_stdlib_imports=('import typing as ta',),
+    )
+    assert w_int.render() == '\n'.join([
+        'import typing as ta',
+        'from builtins import int as _T_int',
+        '',
+        'from ..ir.ops import Op as _T_Op',
+        'from ..ir.reps import Rep as _Q_Rep',
+        'from .foldrules import _r as _h_r',
+        '',
+        '_E_Rep_INT = _Q_Rep.INT',
+    ])
+
+    # External generation: stdlib, external `paal.*` absolute, and external package's own relative imports!
+    ext_bindings = [
+        ImportBinding(sym='_T_Op', value=object, import_module='paal.hir.ir.ops', import_qualname='Op'),
+        ImportBinding(sym='_h_ext', value=object, import_module='myext.rules', import_qualname='_ext'),
+    ]
+    w_ext = PyWriter()
+    render_binding_imports(
+        w_ext,
+        ext_bindings,
+        target_module='myext._matchers_rules',
+        extra_stdlib_imports=('import typing as ta',),
+    )
+    assert w_ext.render() == '\n'.join([
+        'import typing as ta',
+        '',
+        'from paal.hir.ir.ops import Op as _T_Op',
+        '',
+        'from .rules import _ext as _h_ext',
+    ])
 
 
 def test_keys_strategies_and_implementation_key():

@@ -10,9 +10,11 @@ import abc
 import dataclasses as dc
 import enum
 import math
+import sys
 import typing as ta
 
 from ..abstract import Abstract
+from .names import NameScope
 from .names import sanitize_ident
 from .writer import PyWriter
 
@@ -140,10 +142,56 @@ class BindingTable:
             w: PyWriter,
             *,
             context_name: str = '',
+            target_module: str | None = None,
+            extra_stdlib_imports: ta.Sequence[str] = (),
     ) -> None:
         """Render top-level import statements and qualified aliases; fail closed on non-importable locals."""
 
-        render_binding_imports(w, self._entries, context_name=context_name)
+        render_binding_imports(
+            w,
+            self._entries,
+            context_name=context_name,
+            target_module=target_module,
+            extra_stdlib_imports=extra_stdlib_imports,
+        )
+
+
+def relative_import_spec(from_module: str, target_module: str) -> str | None:
+    """
+    Compute a relative import module spec from `from_module` to `target_module` when they share a top-level package.
+
+    Returns `None` when `from_module` is not inside a package or the two modules have different top-level roots
+    (e.g. stdlib or an external package), in which case callers keep an absolute import.
+    """
+
+    from_parts = from_module.split('.')
+    if len(from_parts) < 2:
+        return None
+    from_pkg = from_parts[:-1]
+    target_parts = target_module.split('.')
+    if not target_parts or from_pkg[0] != target_parts[0]:
+        return None
+
+    common = 0
+    limit = min(len(from_pkg), len(target_parts))
+    while common < limit and from_pkg[common] == target_parts[common]:
+        common += 1
+
+    dots = '.' * (len(from_pkg) - common + 1)
+    rest = '.'.join(target_parts[common:])
+    return f'{dots}{rest}'
+
+
+def _is_stdlib_module(mod_name: str) -> bool:
+    top = mod_name.split('.', 1)[0]
+    return top == 'builtins' or top in sys.stdlib_module_names
+
+
+def _relative_sort_key(stmt: str) -> tuple[int, str, str]:
+    # Sort relative imports deepest-upward first (`....`, `...`, `..`, `.`), then alphabetically (matches ruff I001).
+    spec = stmt.split(' ', 2)[1]
+    dots = len(spec) - len(spec.lstrip('.'))
+    return (-dots, spec, stmt)
 
 
 def render_binding_imports(
@@ -151,10 +199,34 @@ def render_binding_imports(
         bindings: ta.Sequence[ImportBinding],
         *,
         context_name: str = '',
+        target_module: str | None = None,
+        extra_stdlib_imports: ta.Sequence[str] = (),
 ) -> None:
-    import_lines: list[str] = []
+    """
+    Render grouped import statements (`stdlib`, `external`, `internal relative`, and qualified attribute aliases).
+
+    When `target_module` is provided, bindings belonging to the same top-level package are rendered as relative imports
+    separated by a blank line from stdlib/external imports. When `target_module` is `None` (or for cross-package
+    bindings), absolute imports are emitted so standalone `exec()` and external package generation both work cleanly.
+    """
+
+    stdlib_imports: set[str] = set(extra_stdlib_imports)
+    external_imports: set[str] = set()
+    relative_imports: set[str] = set()
     alias_lines: list[str] = []
-    seen_imports: set[str] = set()
+
+    used_syms = {b.sym for b in bindings}
+    qual_scope = NameScope('_Q_', reserved=used_syms)
+    qual_sym_cache: dict[tuple[str, str], str] = {}
+
+    def _add_stmt(mod_name: str, top_name: str, as_sym: str) -> None:
+        rel_spec = relative_import_spec(target_module, mod_name) if target_module is not None else None
+        if rel_spec is not None:
+            relative_imports.add(f'from {rel_spec} import {top_name} as {as_sym}')
+        elif _is_stdlib_module(mod_name):
+            stdlib_imports.add(f'from {mod_name} import {top_name} as {as_sym}')
+        else:
+            external_imports.add(f'from {mod_name} import {top_name} as {as_sym}')
 
     for b in bindings:
         if b.import_module is None or b.import_qualname is None or '<locals>' in b.import_qualname:
@@ -162,24 +234,36 @@ def render_binding_imports(
             raise ValueError(
                 f'Cannot render AOT module{ctx}: binding {b.sym!r} ({b.value!r}) is not top-level importable',
             )
-        top = b.import_qualname.split('.', 1)[0]
         if '.' not in b.import_qualname:
-            stmt = f'from {b.import_module} import {top} as {b.sym}'
-            if stmt not in seen_imports:
-                seen_imports.add(stmt)
-                import_lines.append(stmt)
+            _add_stmt(b.import_module, b.import_qualname, b.sym)
         else:
-            mod_alias = f'_mod_{sanitize_ident(b.import_module)}'
-            stmt = f'import {b.import_module} as {mod_alias}'
-            if stmt not in seen_imports:
-                seen_imports.add(stmt)
-                import_lines.append(stmt)
-            alias_lines.append(f'{b.sym} = {mod_alias}.{b.import_qualname}')
+            top, rest = b.import_qualname.split('.', 1)
+            qkey = (b.import_module, top)
+            qsym = qual_sym_cache.get(qkey)
+            if qsym is None:
+                qsym = qual_scope.local(top)
+                qual_sym_cache[qkey] = qsym
+                _add_stmt(b.import_module, top, qsym)
+            alias_lines.append(f'{b.sym} = {qsym}.{rest}')
 
-    for stmt in sorted(import_lines):
-        w.line(stmt)
+    groups: list[list[str]] = []
+    if stdlib_imports:
+        # Plain `import ...` statements first, then `from ... import ...` (matches ruff I001 / isort).
+        groups.append(sorted(stdlib_imports, key=lambda s: (0 if s.startswith('import ') else 1, s)))
+    if external_imports:
+        groups.append(sorted(external_imports, key=lambda s: (0 if s.startswith('import ') else 1, s)))
+    if relative_imports:
+        groups.append(sorted(relative_imports, key=_relative_sort_key))
+
+    for i, grp in enumerate(groups):
+        if i:
+            w.blank()
+        for stmt in grp:
+            w.line(stmt)
+
     if alias_lines:
-        w.blank()
+        if groups:
+            w.blank()
         for al in alias_lines:
             w.line(al)
 

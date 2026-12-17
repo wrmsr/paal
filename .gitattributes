@@ -1,0 +1,13 @@
+#### begin @paal-generated ####
+
+paal/asm/_dataclasses.py linguist-generated
+paal/asm/amd64/_dataclasses.py linguist-generated
+paal/asm/arm64/_dataclasses.py linguist-generated
+paal/hir/lowering/_matchers_corerules.py linguist-generated
+paal/hir/passes/_matchers_foldrules.py linguist-generated
+paal/hir/passes/_matchers_rangerules.py linguist-generated
+paal/hir/passes/escape/pea/_matchers_steprules.py linguist-generated
+paal/opinfo/_op_infos.py linguist-generated
+paal/rote/_dataclasses.py linguist-generated
+
+#### end @paal-generated ####

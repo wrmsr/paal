@@ -18,6 +18,7 @@ from .bindings import (
     ValStep,
     import_info,
     inline_literal,
+    relative_import_spec,
     render_binding_imports,
     render_path,
     resolve_path,

@@ -232,8 +232,8 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
     def dispatch_for(self, cls: type) -> ta.Callable[..., ResT | None] | None:
         return self.table.get(cls)
 
-    def render_aot_module(self) -> str:
-        return self.source.render_aot_module()
+    def render_aot_module(self, *, target_module: str | None = None) -> str:
+        return self.source.render_aot_module(target_module=target_module)
 
 
 ##

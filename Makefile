@@ -155,15 +155,22 @@ clang-tidy: venv
 ### Gen
 
 .PHONY: gen
-gen: gen-dataclasses gen-matchers
+gen: gen-dataclasses gen-matchers gen-gitattributes
 
 .PHONY: gen-dataclasses
 gen-dataclasses: venv
-	${PYTHON} -m paal.utils.dataclasses.cli gen paal
+	${PYTHON} -m paal.utils.dataclasses.cli gen ${SRCS}
 
 .PHONY: gen-matchers
 gen-matchers: venv
 	${PYTHON} -m paal.hir.matching.cli gen paal/hir
+
+.PHONY: gen-gitattributes
+gen-gitattributes: venv
+	${PYTHON} -m paal.tools.gitgenerated ${SRCS}
+
+.PHONY: update-generated
+update-generated: gen-gitattributes
 
 .PHONY: gen-opinfo
 gen-opinfo: venv

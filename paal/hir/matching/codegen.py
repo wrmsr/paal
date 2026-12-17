@@ -74,20 +74,26 @@ class CompiledSource:
     fallback_source: str | None
     module_source: str
 
-    def render_aot_module(self) -> str:
+    def render_aot_module(self, *, target_module: str | None = None) -> str:
         """
         Render a standalone importable Python module for build-time AOT compilation.
 
-        Raises `ValueError` if any bound handler, type, or value is a non-importable local object/lambda.
+        When `target_module` is provided, bindings within the same top-level package (e.g. `paal.*`) are rendered as
+        relative imports separated from stdlib/external imports by a blank line. Raises `ValueError` if any bound
+        handler, type, or value is a non-importable local object/lambda.
         """
 
         w = PyWriter()
         for line in AOT_HEADER_LINES:
             w.line(line)
         w.line(f'"""Prebuilt compiled matcher for {self.name!r} (fingerprint={self.fingerprint[:16]})."""')
-        w.line('import typing as ta')
-        w.blank()
-        render_binding_imports(w, self.bindings, context_name=self.name)
+        render_binding_imports(
+            w,
+            self.bindings,
+            context_name=self.name,
+            target_module=target_module,
+            extra_stdlib_imports=('import typing as ta',),
+        )
         w.blanks(2)
         w.line('##')
         w.blanks(2)
