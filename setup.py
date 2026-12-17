@@ -78,6 +78,68 @@ class ParallelBuildExt(st.command.build_ext.build_ext):
 ##
 
 
+COMPILE_ARGS = [
+    '-std=c++20',
+
+    '-fno-strict-aliasing',
+
+    '-fno-omit-frame-pointer',
+    '-mno-omit-leaf-frame-pointer',
+
+    '-fvisibility=hidden',
+    '-fvisibility-inlines-hidden',
+
+    '-flto=auto',
+
+    '-Wall',
+    '-Wextra',
+    '-Wno-unused-parameter',
+
+    *(['-Werror'] if _WERROR else []),
+
+    *(
+        [
+            '-fno-plt',
+            '-fno-semantic-interposition',
+        ]
+        if _IS_LINUX else []
+    ),
+
+    *(['-fsanitize=thread'] if _TSAN else []),
+    *(['-fsanitize=address'] if _ASAN else []),
+
+    *(
+        [
+            '-Og',
+            '-g',
+            '-UNDEBUG',
+            '-fno-optimize-sibling-calls',
+        ] if _DEBUG else [
+            '-O3',
+        ]
+    ),
+]
+
+
+LINK_ARGS = [
+    '-flto=auto',
+
+    *(['-fsanitize=thread'] if _TSAN else []),
+    *(['-fsanitize=address'] if _ASAN else []),
+
+    *(
+        [
+            '-Wl,-z,noexecstack',
+            '-Wl,-Bsymbolic-functions',
+        ]
+        if _IS_LINUX else []
+    ),
+]
+
+
+##
+
+
 st.setup(
 
     cmdclass={  # noqa
@@ -99,58 +161,8 @@ st.setup(
                 'paal/_rt',
             ],
 
-            extra_compile_args=[
-                '-std=c++20',
-
-                '-fno-strict-aliasing',
-
-                '-fno-omit-frame-pointer',
-                '-mno-omit-leaf-frame-pointer',
-
-                '-fvisibility=hidden',
-                '-fvisibility-inlines-hidden',
-
-                '-flto=auto',
-
-                '-Wall',
-                '-Wextra',
-                '-Wno-unused-parameter',
-
-                *(['-Werror'] if _WERROR else []),
-
-                *([
-                      '-fno-plt',
-                      '-fno-semantic-interposition',
-                ] if _IS_LINUX else []),
-
-                *(['-fsanitize=thread'] if _TSAN else []),
-                *([
-                      '-fsanitize=address',
-                      '-fno-omit-frame-pointer'
-                ] if _ASAN else []),
-
-                *([
-                    '-Og',
-                    '-g',
-                    '-UNDEBUG',
-                    '-fno-optimize-sibling-calls',
-                ] if _DEBUG else [
-                    '-O3',
-                ]),
-            ],
-
-            extra_link_args=[
-                '-flto=auto',
-
-                *(['-fsanitize=thread'] if _TSAN else []),
-                *(['-fsanitize=address'] if _ASAN else []),
-
-                *([
-                      '-Wl,-z,noexecstack',
-                      '-Wl,-Bsymbolic-functions',
-                ] if _IS_LINUX else []),
-            ],
-
+            extra_compile_args=COMPILE_ARGS,
+            extra_link_args=LINK_ARGS,
         ),
     ],
 
