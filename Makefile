@@ -219,6 +219,12 @@ _ci-test:
 		--junitxml="${PYTEST_JUNIT_XML_PATH}" \
 		${CI_TESTS}
 
+CI_BASE_IMAGE:=ubuntu:24.04
+
+.PHONY: ci-base-image-sha
+ci-base-image-sha:
+	docker buildx imagetools inspect --format '{{.Manifest.Digest}}' ${CI_BASE_IMAGE}
+
 
 ### Package
 
