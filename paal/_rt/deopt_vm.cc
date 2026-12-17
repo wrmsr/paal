@@ -309,6 +309,7 @@ read_loc(const PaalDeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, c
     uint8_t cls = static_cast<uint8_t>(loc.word & 3U);
     uint8_t kind = static_cast<uint8_t>((loc.word >> 2) & 7U);
     int64_t sval = static_cast<int64_t>(static_cast<int32_t>(loc.word) >> 5);
+
     switch (kind) {
         case PAAL_LOC_REG: {
             uint64_t v = reg_save[sval];
@@ -317,6 +318,7 @@ read_loc(const PaalDeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, c
             }
             return v;
         }
+
         case PAAL_LOC_SLOT: {
             const uint8_t *addr = fp + sval;
             if (cls == PAAL_CLS_W || cls == PAAL_CLS_S) {
@@ -328,14 +330,19 @@ read_loc(const PaalDeoptLoc &loc, const uint8_t *fp, const uint64_t *reg_save, c
             std::memcpy(&q, addr, sizeof(q));
             return q;
         }
+
         case PAAL_LOC_CONST:
             return static_cast<uint64_t>(sval);
+
         case PAAL_LOC_UNDEF:
             return 0ULL;
+
         case PAAL_LOC_SLOT_ADDR:
             return reinterpret_cast<uintptr_t>(fp + sval);
+
         case PAAL_LOC_CONST_WIDE:
             return wide_consts[sval];
+
         default:
             Py_FatalError("paal: invalid deopt stackmap location kind");
     }
@@ -484,64 +491,90 @@ paal_hir_deopt_vm(
     auto eval_val = [&](uint16_t vr) -> uint64_t {
         uint16_t tag = vr >> 13;
         uint16_t idx = vr & 0x1FFFU;
+
         switch (tag) {
             case VREF_LOC:
                 return read_loc(site_locs[idx], fp, reg_save, wide_consts);
+
             case VREF_CONST:
                 return consts[idx];
+
             case VREF_CONST_BORROW:
                 return PyStackRef_FromPyObjectBorrow(reinterpret_cast<PyObject *>(consts[idx])).bits;
+
             case VREF_TEMP:
                 return temps[idx];
+
             case VREF_LOCAL:
                 return frame->localsplus[idx].bits;
+
             case VREF_LOCAL_BORROW:
                 return sr_borrow_safe(frame->localsplus[idx]).bits;
+
             case VREF_SPECIAL:
                 switch (idx) {
                     case SPEC_NULL:
                         return 0ULL;
+
                     case SPEC_NONE_SR:
                         return PyStackRef_None.bits;
+
                     case SPEC_TRUE_SR:
                         return PyStackRef_True.bits;
+
                     case SPEC_FALSE_SR:
                         return PyStackRef_False.bits;
+
                     case SPEC_NO_RESULT:
                         return 1ULL;
+
                     case SPEC_DEOPT_SENTINEL:
                         return reinterpret_cast<uintptr_t>(PAAL_DEOPT_SENTINEL);
+
                     case SPEC_NONE_OBJ:
                         return reinterpret_cast<uintptr_t>(Py_None);
+
                     case SPEC_TRUE_OBJ:
                         return reinterpret_cast<uintptr_t>(Py_True);
+
                     case SPEC_FALSE_OBJ:
                         return reinterpret_cast<uintptr_t>(Py_False);
+
                     case SPEC_FL_DEOPT:
                         return 2ULL;
+
                     case SPEC_FL_RESUME:
                         return 4ULL;
+
                     case SPEC_UB_INT_RESUME:
                         return static_cast<uint64_t>(std::numeric_limits<int64_t>::min() + 4);
+
                     case SPEC_UB_INT_DEOPT:
                         return static_cast<uint64_t>(std::numeric_limits<int64_t>::min() + 2);
+
                     case SPEC_TSTATE:
                         return reinterpret_cast<uintptr_t>(tstate);
+
                     case SPEC_FRAME:
                         return reinterpret_cast<uintptr_t>(frame);
+
                     case SPEC_TID:
                         return static_cast<uint64_t>(_Py_ThreadId());
+
                     case SPEC_SR_NULL:
                         return PyStackRef_NULL.bits;
+
                     default:
                         Py_FatalError("paal: invalid deopt VM special ValRef");
                 }
+
             case VREF_DEREF_LOC: {
                 uintptr_t addr = static_cast<uintptr_t>(read_loc(site_locs[idx], fp, reg_save, wide_consts));
                 uint64_t q = 0;
                 std::memcpy(&q, reinterpret_cast<const void *>(addr), sizeof(q));
                 return q;
             }
+
             default:
                 Py_FatalError("paal: invalid deopt VM ValRef tag");
         }
@@ -552,6 +585,7 @@ paal_hir_deopt_vm(
 
     while (pc < end) {
         uint8_t op = rd_u8(pc);
+
         switch (op) {
             case OP_SET_CTX: {
                 uint16_t v_ts = rd_u16(pc);
@@ -685,31 +719,39 @@ paal_hir_deopt_vm(
                 uint8_t sub = rd_u8(pc);
                 uint64_t raw = eval_val(v_src);
                 _PyStackRef sr{static_cast<uintptr_t>(raw)};
+
                 switch (sub) {
                     case SR_SUB_BORROW:
                         temps[dst] = sr_borrow_safe(sr).bits;
                         break;
+
                     case SR_SUB_DUP:
                         temps[dst] = sr_dup_safe(sr).bits;
                         break;
+
                     case SR_SUB_NEW_NULLABLE:
                         temps[dst] = sr_from_obj_new_nullable(sr_as_obj_borrow_safe(sr)).bits;
                         break;
+
                     case SR_SUB_STEAL_OBJ:
                         temps[dst] = raw == 0ULL
                             ? PyStackRef_NULL.bits
                             : PyStackRef_FromPyObjectSteal(reinterpret_cast<PyObject *>(static_cast<uintptr_t>(raw)))
                                   .bits;
                         break;
+
                     case SR_SUB_AS_OBJ_BORROW:
                         temps[dst] = reinterpret_cast<uintptr_t>(sr_as_obj_borrow_safe(sr));
                         break;
+
                     case SR_SUB_AS_OBJ_STEAL:
                         temps[dst] = reinterpret_cast<uintptr_t>(sr_as_obj_steal_safe(sr));
                         break;
+
                     default:
                         Py_FatalError("paal: invalid deopt VM OP_SR_OP subop");
                 }
+
                 break;
             }
 
@@ -766,28 +808,35 @@ paal_hir_deopt_vm(
                 uint8_t mode = rd_u8(pc);
                 uint64_t raw = eval_val(v_val);
                 _PyStackRef sr{static_cast<uintptr_t>(raw)};
+
                 switch (mode) {
                     case STORE_MODE_RAW:
                         frame->localsplus[slot_idx] = sr;
                         break;
+
                     case STORE_MODE_BORROW:
                         frame->localsplus[slot_idx] = sr_borrow_safe(sr);
                         break;
+
                     case STORE_MODE_DUP:
                         frame->localsplus[slot_idx] = sr_dup_safe(sr);
                         break;
+
                     case STORE_MODE_STEAL_OBJ:
                         frame->localsplus[slot_idx] = raw == 0ULL
                             ? PyStackRef_NULL
                             : PyStackRef_FromPyObjectSteal(
                                   reinterpret_cast<PyObject *>(static_cast<uintptr_t>(raw)));
                         break;
+
                     case STORE_MODE_NEW_NULLABLE:
                         frame->localsplus[slot_idx] = sr_from_obj_new_nullable(sr_as_obj_borrow_safe(sr));
                         break;
+
                     default:
                         Py_FatalError("paal: invalid deopt VM OP_STORE_FRAME mode");
                 }
+
                 break;
             }
 
@@ -889,11 +938,13 @@ paal_hir_deopt_vm(
                     deopt_oom();
                 }
                 auto *obj_bytes = reinterpret_cast<uint8_t *>(made);
+
                 for (uint16_t i = 0; i < n_fields; i++) {
                     uint16_t off = rd_u16(pc);
                     uint8_t kind = rd_u8(pc);
                     uint16_t va = rd_u16(pc);
                     uint64_t raw = eval_val(va);
+
                     switch (kind) {
                         case REC_FIELD_OBJ: {
                             PyObject *fobj = Py_NewRef(
@@ -901,25 +952,30 @@ paal_hir_deopt_vm(
                             std::memcpy(obj_bytes + off, &fobj, sizeof(fobj));
                             break;
                         }
+
                         case REC_FIELD_U8: {
                             uint8_t b = static_cast<uint8_t>(raw);
                             std::memcpy(obj_bytes + off, &b, sizeof(b));
                             break;
                         }
+
                         case REC_FIELD_U16: {
                             uint16_t h = static_cast<uint16_t>(raw);
                             std::memcpy(obj_bytes + off, &h, sizeof(h));
                             break;
                         }
+
                         case REC_FIELD_U32: {
                             uint32_t w = static_cast<uint32_t>(raw);
                             std::memcpy(obj_bytes + off, &w, sizeof(w));
                             break;
                         }
+
                         case REC_FIELD_U64: {
                             std::memcpy(obj_bytes + off, &raw, sizeof(raw));
                             break;
                         }
+
                         case REC_FIELD_F32: {
                             double d = 0.0;
                             std::memcpy(&d, &raw, sizeof(d));
@@ -927,10 +983,12 @@ paal_hir_deopt_vm(
                             std::memcpy(obj_bytes + off, &f, sizeof(f));
                             break;
                         }
+
                         default:
                             Py_FatalError("paal: invalid deopt VM record field kind");
                     }
                 }
+
                 temps[dst] = PyStackRef_FromPyObjectSteal(made).bits;
                 break;
             }
@@ -1113,14 +1171,17 @@ paal_hir_deopt_vm(
                     case RERUN_CALL:
                         res = paal_rt_call_py(tstate, frame, win, static_cast<int>(oparg));
                         break;
+
                     case RERUN_CALL_KW:
                         res = paal_rt_call_kw_py(tstate, frame, win, static_cast<int>(oparg));
                         break;
+
                     case RERUN_CALL_EX:
                         res = paal_helpers_call_ex(tstate, frame, win);
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_STORE_ATTR: {
                         int rc = PyObject_SetAttr(
                             PyStackRef_AsPyObjectBorrow(win[1]),
@@ -1132,6 +1193,7 @@ paal_hir_deopt_vm(
                         res = (rc == 0) ? Py_NewRef(Py_None) : nullptr;
                         break;
                     }
+
                     case RERUN_STORE_SUBSCR: {
                         int rc = PyObject_SetItem(
                             PyStackRef_AsPyObjectBorrow(win[1]),
@@ -1143,36 +1205,42 @@ paal_hir_deopt_vm(
                         res = (rc == 0) ? Py_NewRef(Py_None) : nullptr;
                         break;
                     }
+
                     case RERUN_BINOP_ADD:
                         res = PyNumber_Add(
                             PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_BINOP_MUL:
                         res = PyNumber_Multiply(
                             PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_BINOP_SUB:
                         res = PyNumber_Subtract(
                             PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_BINOP_TRUEDIV:
                         res = PyNumber_TrueDivide(
                             PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_BINOP_GETITEM:
                         res = PyObject_GetItem(
                             PyStackRef_AsPyObjectBorrow(win[0]), PyStackRef_AsPyObjectBorrow(win[1]));
                         close_frame_slots(win, static_cast<Py_ssize_t>(window));
                         frame->stackpointer = win;
                         break;
+
                     case RERUN_COMPARE_OP: {
                         PyObject *cmp_res = PyObject_RichCompare(
                             PyStackRef_AsPyObjectBorrow(win[0]),
@@ -1196,6 +1264,7 @@ paal_hir_deopt_vm(
                         }
                         break;
                     }
+
                     case RERUN_LOAD_ATTR_GETTER: {
                         if (oparg != 0U) {
                             // LOAD_SUPER_ATTR: drop [super, type] and slide receiver to win[0]
@@ -1215,6 +1284,7 @@ paal_hir_deopt_vm(
                         );
                         break;
                     }
+
                     case RERUN_LOAD_ATTR_GENERIC: {
                         auto fn = reinterpret_cast<PyObject *(*)(
                             PyThreadState *, _PyInterpreterFrame *, PyObject *, uint32_t
@@ -1228,9 +1298,11 @@ paal_hir_deopt_vm(
                         PyStackRef_XCLOSE(saved);
                         break;
                     }
+
                     default:
                         Py_FatalError("paal: invalid deopt VM OP_RERUN_CALL kind");
                 }
+
                 temps[dst] = reinterpret_cast<uintptr_t>(res);
                 break;
             }

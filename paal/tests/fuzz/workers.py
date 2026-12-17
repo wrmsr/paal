@@ -41,7 +41,7 @@ _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..',
 
 def _current_rss_mb() -> float:
     usage = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    if sys.platform == 'darwin':
+    if getattr(sys, 'platform') == 'darwin':
         return usage / (1024.0 * 1024.0)
     return usage / 1024.0
 
