@@ -3,11 +3,15 @@
 
 SHELL:=/bin/bash
 
+
 PYTHON_VERSION:=3.15.3
 
 BOOTSTRAP_PYTHON?=~/.pyenv/versions/${PYTHON_VERSION}t/bin/python
 
 PYTHON:=.venv/bin/python
+
+ABS_PYTHON:=$$(${PYTHON} -c 'import sys; print(sys.executable)')
+
 
 SRCS:=\
 	paal \
@@ -266,6 +270,13 @@ package: venv
 		${PYTHON} -m build ; \
 	fi
 
+.PHONY: package-autoload
+package-autoload: venv
+	_PYTHON=${ABS_PYTHON} && \
+	(cd paal_autoload && "$$_PYTHON" -m build) && \
+	mkdir -p dist && \
+	cp paal_autoload/dist/* dist/
+
 
 ### Docker Wheel
 
@@ -325,7 +336,11 @@ dist: clean-dist package docker-build-wheels stamp-dist
 
 .PHONY: clean-dist
 clean-dist:
-	rm -rf dist || true
+	rm -rf \
+		dist \
+		paal_autoload/dist \
+		\
+		|| true
 
 .PHONY: stamp-dist
 stamp-dist: venv
