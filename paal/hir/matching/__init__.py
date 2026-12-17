@@ -1,4 +1,18 @@
+# flake8: noqa: E402
 """Typed declarative pattern matching, decision-tree compilation, AOT codegen, and composable rule sets for HIR."""
+from ...utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)
+
+
+##
+
+
 from .codegen import BindingEntry as BindingEntry
 from .codegen import CompiledSource as CompiledSource
 from .codegen import RootFunctionSpec as RootFunctionSpec
