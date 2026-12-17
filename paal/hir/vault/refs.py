@@ -35,6 +35,20 @@ from .keys import code_digest
 _OBJ = object_layout()
 _SMALL_INT_LO = -_OBJ.small_int_neg_count
 _SMALL_INT_HI = _OBJ.small_int_pos_count
+_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+
+
+def _is_canonical_primitive(obj: object) -> bool:
+    """True for CPython process-wide immortal canonical primitives (small ints, already-immortal interned strs)."""
+
+    tp = type(obj)
+    if tp is int:
+        v = ta.cast(int, obj)
+        return _SMALL_INT_LO <= v < _SMALL_INT_HI
+    if tp is str:
+        s = ta.cast(str, obj)
+        return _is_immortal(s) and sys.intern(s) is s
+    return False
 
 
 # Read class metadata through `type`'s own descriptors so custom metaclasses never run Python.
@@ -680,6 +694,10 @@ def _resolve_uncached(ref: ObjRef, ctx: ResolveContext) -> object:  # noqa: C901
             return bytes(ref.data)
         if k == 'tuple':
             return tuple(resolve_ref(item, ctx) for item in ref.data)
+        if k == 'frozenset':
+            return frozenset(resolve_ref(item, ctx) for item in ref.data)
+        if k == 'frozendict':
+            return frozendict((resolve_ref(kr, ctx), resolve_ref(vr, ctx)) for kr, vr in ref.data)
         raise ResolveError(f'unknown primitive kind {k!r}')
 
     raise ResolveError(f'unsupported ObjRef: {ref!r}')
@@ -716,6 +734,7 @@ class RefSymbolizer:
         self._own_builtins = own_builtins
         self._verify_ctx = ResolveContext(code, own_globals=own_globals, own_builtins=own_builtins)
         self._hints: dict[int, ObjRef] = {}
+        self._fallback_hints: dict[int, ObjRef] = {}
         self._memo: dict[int, ObjRef] = {}
         self._in_progress: set[int] = set()
         self._deep_globals_index: dict[int, ObjRef] | None = None
@@ -723,7 +742,8 @@ class RefSymbolizer:
         # Seed code self, co_names, co_consts (including nested tuples), and own dicts.
         self._hints[id(code)] = CodeSelfRef()
         for idx, name in enumerate(code.co_names):
-            self._hints.setdefault(id(name), CodeNameRef(idx))
+            if not _is_canonical_primitive(name):
+                self._hints.setdefault(id(name), CodeNameRef(idx))
         self._seed_consts(code.co_consts, ())
         if own_globals is not None:
             gref = self._module_dict_ref_or_own(own_globals, is_own_globals=True)
@@ -739,9 +759,9 @@ class RefSymbolizer:
         for idx, val in enumerate(tup):
             path = (*prefix, idx)
 
-            # Only hint non-singleton or code-local objects (don't shadow None/True/False/() singletons unnecessarily;
-            # prefer SingletonRef for universal singletons so profiles stay clean).
-            if id(val) not in SINGLETON_BY_ID:
+            # Only hint non-singleton, non-canonical objects (prefer SingletonRef / PrimitiveRef so canonical
+            # primitives never alias to code constants or mutable module globals).
+            if id(val) not in SINGLETON_BY_ID and not _is_canonical_primitive(val):
                 self._hints.setdefault(id(val), CodeConstRef(path))
             if type(val) is tuple:
                 self._seed_consts(val, path)
@@ -762,13 +782,28 @@ class RefSymbolizer:
         raise SymbolizeError('dict is neither a sys.modules dict nor own_globals/own_builtins')
 
     def add_hint(self, obj: object, ref: ObjRef) -> None:
-        """Register a verified provenance hint `id(obj) -> ref` (first valid hint wins)."""
+        """Register a verified structural provenance hint `id(obj) -> ref` (first valid hint wins)."""
 
         oid = id(obj)
-        if oid in self._hints or oid in SINGLETON_BY_ID:
+        if oid in self._hints or oid in SINGLETON_BY_ID or _is_canonical_primitive(obj):
             return
         if self._verify(ref, obj):
             self._hints[oid] = ref
+
+    def add_fallback_hint(self, obj: object, ref: ObjRef) -> None:
+        """
+        Register a verified mutable-dict fallback hint `id(obj) -> ref`.
+
+        Consulted only AFTER canonical identity resolution (modules, types, functions, codes, builtins, descriptors,
+        enums) so aliased globals (e.g. `F = fn_b` or `CLS = Sub`) resolve to their canonical `QualnameRef` rather than
+        a tautological lookup of the global slot itself.
+        """
+
+        oid = id(obj)
+        if oid in self._fallback_hints or oid in SINGLETON_BY_ID or _is_canonical_primitive(obj):
+            return
+        if self._verify(ref, obj):
+            self._fallback_hints[oid] = ref
 
     def hint_dict(self, d: dict[str, ta.Any]) -> ObjRef | None:
         oid = id(d)
@@ -789,44 +824,44 @@ class RefSymbolizer:
         return None
 
     def hint_global_lookup(self, gdict: dict[str, ta.Any], bdict: dict[str, ta.Any], name: str, obj: object) -> None:
-        """Record that `obj` was found as `name` in `(gdict, bdict)` (from `GuardGlobal`)."""
+        """Record a fallback provenance hint that `obj` was found as `name` in `(gdict, bdict)` (from `GuardGlobal`)."""
 
-        if id(obj) in self._hints or id(obj) in SINGLETON_BY_ID:
+        if id(obj) in self._fallback_hints or id(obj) in SINGLETON_BY_ID or _is_canonical_primitive(obj):
             return
 
         if type(gdict) is dict and name in gdict and gdict[name] is obj:
             dref = self.hint_dict(gdict)
             if isinstance(dref, ModuleDictRef):
-                self.add_hint(obj, ModuleAttrRef(dref.module, name))
+                self.add_fallback_hint(obj, ModuleAttrRef(dref.module, name))
                 return
 
             if isinstance(dref, OwnGlobalsDictRef):
-                self.add_hint(obj, OwnGlobalAttrRef(name, from_builtins=False))
+                self.add_fallback_hint(obj, OwnGlobalAttrRef(name, from_builtins=False))
                 return
 
             if dref is not None:
-                self.add_hint(obj, DictItemRef(dref, name))
+                self.add_fallback_hint(obj, DictItemRef(dref, name))
                 return
 
         if type(bdict) is dict and name in bdict and bdict[name] is obj:
             bref = self.hint_dict(bdict)
             if isinstance(bref, SingletonRef) and bref.name == 'builtins.dict':
-                self.add_hint(obj, ModuleAttrRef('builtins', name))
+                self.add_fallback_hint(obj, ModuleAttrRef('builtins', name))
                 return
 
             if isinstance(bref, ModuleDictRef):
-                self.add_hint(obj, ModuleAttrRef(bref.module, name))
+                self.add_fallback_hint(obj, ModuleAttrRef(bref.module, name))
                 return
 
             if isinstance(bref, OwnBuiltinsDictRef):
-                self.add_hint(obj, OwnGlobalAttrRef(name, from_builtins=True))
+                self.add_fallback_hint(obj, OwnGlobalAttrRef(name, from_builtins=True))
                 return
 
             if bref is not None:
-                self.add_hint(obj, DictItemRef(bref, name))
+                self.add_fallback_hint(obj, DictItemRef(bref, name))
 
     def hint_code_consts(self, code_obj: types.CodeType, code_ref: ObjRef) -> None:
-        """Seed immortal `co_consts` entries of a spliced/callee `CodeType` via `InstanceSlotAttrRef`."""
+        """Seed non-primitive `co_consts` entries of a spliced/callee `CodeType` via `InstanceSlotAttrRef`."""
 
         cc_ref = InstanceSlotAttrRef(code_ref, 'co_consts')
         stack: list[tuple[tuple[object, ...], ObjRef, int]] = [(code_obj.co_consts, cc_ref, 0)]
@@ -837,7 +872,12 @@ class RefSymbolizer:
             for idx, val in enumerate(tup):
                 oid = id(val)
                 item_ref = TupleItemRef(parent_ref, idx)
-                if oid not in SINGLETON_BY_ID and oid not in self._hints:
+                if (
+                        oid not in SINGLETON_BY_ID and
+                        oid not in self._hints and
+                        not _is_canonical_primitive(val) and
+                        type(val) is not str
+                ):
                     self._hints[oid] = item_ref
                 if type(val) is tuple and len(val) <= 32:
                     stack.append((val, item_ref, depth + 1))
@@ -863,8 +903,13 @@ class RefSymbolizer:
 
             if id(g) in self._hints:
                 for gk, gv in list(g.items()):
-                    if type(gk) is str and id(gv) not in SINGLETON_BY_ID and id(gv) not in self._hints:
-                        self.add_hint(gv, DictItemRef(self._hints[id(g)], gk))
+                    if (
+                            type(gk) is str and
+                            id(gv) not in SINGLETON_BY_ID and
+                            id(gv) not in self._fallback_hints and
+                            not _is_canonical_primitive(gv)
+                    ):
+                        self.add_fallback_hint(gv, DictItemRef(self._hints[id(g)], gk))
 
         fb = object.__getattribute__(fn, '__builtins__')
         if type(fb) is dict and id(fb) not in SINGLETON_BY_ID and id(fb) not in self._hints:
@@ -934,13 +979,24 @@ class RefSymbolizer:
         if oid in SINGLETON_BY_ID:
             return SingletonRef(SINGLETON_BY_ID[oid])
 
-        # 2. Pre-seeded hints (code self, co_consts, co_names, own dicts, GuardGlobal targets, function internals)
+        # 1b. Canonical process-wide immortal primitives (small ints, already-immortal interned strs).
+        # Must precede hints and own_globals scans so constants never alias mutable globals or unrelated co_consts.
+        tp = type(obj)
+        if tp is int:
+            v = ta.cast(int, obj)
+            if _SMALL_INT_LO <= v < _SMALL_INT_HI:
+                return PrimitiveRef('int', v)
+        if tp is str:
+            s = ta.cast(str, obj)
+            if _is_immortal(s) and sys.intern(s) is s:
+                return PrimitiveRef('str', s)
+
+        # 2. Pre-seeded structural hints (code self, co_consts, co_names, own dicts, function internals)
         if oid in self._hints:
             href = self._hints[oid]
             if self._verify(href, obj):
                 return href
 
-        tp = type(obj)
         if tp is types.LazyImportType:
             raise SymbolizeError('cannot symbolize LazyImportType')
 
@@ -1033,6 +1089,13 @@ class RefSymbolizer:
                     qcand = QualnameRef(mod, qname)
                     if self._verify(qcand, obj):
                         return qcand
+
+        # 10d. Mutable-dict fallback provenance hints (from GuardGlobal / function globals; checked after canonical
+        # refs so aliased functions/classes/enums/primitives resolve to their canonical identity, not the mutable slot).
+        if oid in self._fallback_hints:
+            fhref = self._fallback_hints[oid]
+            if self._verify(fhref, obj):
+                return fhref
 
         # 11. Own-globals direct scan fallback (O(|own_globals|), ONLY when own_globals is a single module dict)
         if self._own_globals is not None:

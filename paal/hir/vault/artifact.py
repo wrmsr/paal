@@ -62,6 +62,7 @@ from .validation import StorePlanCheck
 from .validation import TypeCheck
 from .validation import UnshadowedCheck
 from .validation import ValidationRecord
+from .validation import ValueEqualCheck
 
 
 ##
@@ -460,6 +461,7 @@ _DC_CLASSES: tuple[type, ...] = (
     ImmortalCheck,
     ImmutableVectorcallCheck,
     InlineKeysPreseed,
+    ValueEqualCheck,
 )
 
 _DC_TO_TAG: dict[type, int] = {cls: i for i, cls in enumerate(_DC_CLASSES)}

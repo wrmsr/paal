@@ -141,7 +141,14 @@ def _decode_raw(code: types.CodeType) -> list[_Raw]:
 
     raw: list[_Raw] = []
     prefix = -1  # the offset of a pending EXTENDED_ARG run's first instruction
-    for ins in code_instructions(code):
+    it = iter(code_instructions(code))
+    while True:
+        try:
+            ins = next(it)
+        except StopIteration:
+            break
+        except (IndexError, KeyError, ValueError) as e:
+            raise UnsupportedError('bad_bytecode', f'malformed instruction stream: {e}') from e
         op = ins.opname
         if op == 'EXTENDED_ARG':
             if prefix < 0:

@@ -8318,3 +8318,108 @@ def _process_dataclass__b9f513f8db242337eeb62123b1a111e273def02c():
         __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
 
     return _process_dataclass
+
+
+@_register(
+    installer_sha1='7ee143b50a7683bb3d2b70498703212c019f1527',
+    spec_keys=(
+        (
+            "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
+            ", False, False), ((('target', True, True, None, True, False, None, False, None), 'instance', 'missing', Fa"
+            "lse), (('expected', True, True, None, True, False, None, False, None), 'instance', 'missing', False)), Fal"
+            "se), ((False,), (), ('add', False), (False, False), ((), (), False, False), (), (False,), (False,), (None,"
+            ")))"
+        ),
+    ),
+    cls_names=(
+        ('paal.hir.vault.validation', 'ValueEqualCheck'),
+    ),
+)
+def _process_dataclass__7ee143b50a7683bb3d2b70498703212c019f1527():
+    def _process_dataclass(
+        __class__,
+        __paal_dataclass__spec__,
+        __paal_dataclass__ctx__,
+        __paal_dataclass__globals__,
+    ):
+        __paal_dataclass__FrozenInstanceError__ = __paal_dataclass__globals__['__paal_dataclass__FrozenInstanceError__']
+        __paal_dataclass__object_setattr__ = __paal_dataclass__globals__['__paal_dataclass__object_setattr__']
+        __paal_dataclass__recursive_repr__ = __paal_dataclass__globals__['__paal_dataclass__recursive_repr__']
+        __paal_dataclass__set_cls_attr__ = __paal_dataclass__globals__['__paal_dataclass__set_cls_attr__']
+
+        def __eq__(
+            self,
+            other,
+        ):
+            if self is other:
+                return True
+            if other.__class__ is self.__class__:
+                return (
+                    self.target == other.target and
+                    self.expected == other.expected
+                )
+            return NotImplemented
+
+        __paal_dataclass__set_cls_attr__(__class__, '__eq__', __eq__, 'skip', set_qualname=True)
+
+        __paal_dataclass__frozen_field_names__ = frozenset(('target', 'expected'))
+
+        def __setattr__(
+            self,
+            name,
+            value,
+        ):
+            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
+                raise __paal_dataclass__FrozenInstanceError__(f"cannot assign to field {name!r}")
+            super(__class__, self).__setattr__(name, value)
+
+        __paal_dataclass__set_cls_attr__(__class__, '__setattr__', __setattr__, 'raise', set_qualname=True)
+
+        def __delattr__(
+            self,
+            name,
+        ):
+            if type(self) is __class__ or name in __paal_dataclass__frozen_field_names__:
+                raise __paal_dataclass__FrozenInstanceError__(f"cannot delete field {name!r}")
+            super(__class__, self).__delattr__(name)
+
+        __paal_dataclass__set_cls_attr__(__class__, '__delattr__', __delattr__, 'raise', set_qualname=True)
+
+        def __hash__(self):
+            return hash((
+                self.target,
+                self.expected,
+            ))
+
+        __paal_dataclass__set_cls_attr__(__class__, '__hash__', __hash__, 'replace', set_qualname=True)
+
+        def __init__(
+            self,
+            target,
+            expected,
+        ):
+            __paal_dataclass__object_setattr__(self, 'target', target)
+            __paal_dataclass__object_setattr__(self, 'expected', expected)
+
+        __paal_dataclass__set_cls_attr__(
+            __class__,
+            '__init__',
+            __init__,
+            'skip',
+            set_qualname=True,
+            annotation_fields=('target', 'expected'),
+            return_type=None,
+        )
+
+        @__paal_dataclass__recursive_repr__()
+        def __repr__(self):
+            return (
+                f"{self.__class__.__qualname__}("
+                f"target={self.target!r}, "
+                f"expected={self.expected!r}"
+                ")"
+            )
+
+        __paal_dataclass__set_cls_attr__(__class__, '__repr__', __repr__, 'skip', set_qualname=True)
+
+    return _process_dataclass

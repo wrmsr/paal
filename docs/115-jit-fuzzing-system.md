@@ -189,7 +189,7 @@ for follow-up.
 
 ---
 
-## 5. Discovered `paal` Bugs (Documented, Unfixed)
+## 5. Discovered `paal` Bugs (Fixed - See Section 7)
 
 ### Bug 1 [CRITICAL - Silent Wrong-Code Miscompilation]: `paal.hir.vault` tautological global validation
 
@@ -316,3 +316,40 @@ The burn-in also caught and fixed four fuzzer-harness issues (all strictly insid
    `mutate_state` monkey-patches methods in Process 1 and `FuncCheck` rejects stale artifacts in Process 2) from
    `EngineTap.collect_errors()`, keeping `HirError` and `VaultError` (`_cache_errors`), and updated
    `render_repro_script` to dispatch `mode.vault` findings via `run_vault_roundtrip`.
+
+---
+
+## 7. Fixes & Post-Fix Verification
+
+All three bugs documented in Section 5 have now been fixed and verified:
+
+1. **Vault canonical ref symbolization & fallback hint priority (`paal/hir/vault/refs.py`):**
+   - Added `_is_canonical_primitive()` (small `int`s in `[_SMALL_INT_LO, _SMALL_INT_HI)` and already-immortal interned
+     `str`s) and promoted Step 1b ahead of `_hints` and `own_globals` scans. Canonical primitives are never seeded into
+     `_hints`, `_fallback_hints`, or callee `hint_code_consts`, fixing both Bug 1 (for small ints / interned strings)
+     and Bug 2 (`FieldPlanCheck` default small ints no longer aliasing to unrelated `co_consts`).
+   - Split mutable-dict provenance hints (`hint_global_lookup` and `hint_function` global scans) into `_fallback_hints`,
+     consulted only at Step 10d after canonical `ModuleRef` / `QualnameRef` / `TypeAttrRef` / `FuncCodeRef` resolution,
+     so aliased functions, classes, and enums always validate against their canonical identities.
+2. **Non-tautological constant & type validation (`paal/hir/vault/{validation,artifact,reloc}.py`):**
+   - Added `ValueEqualCheck(target, expected)` with 100% side-effect-free exact-type/bit-pattern validation covering
+     non-small `int`s, `float`s (exact IEEE-754 bits distinguishing `-0.0` vs `+0.0`), `str`, `bytes`, `tuple`,
+     `frozenset`, `frozendict`, and `ObjTypeRef(oref)` exact runtime type checks on dynamic global/cell slots.
+   - Prevents stale reloads not only for small ints but also for mutated big ints, floats, strings, frozendicts,
+     aliased callables, and swapped opaque object types.
+3. **Malformed bytecode fail-closed decoding (`paal/bytecode/decoding.py`):**
+   - Wrapped `next(iter(code_instructions(code)))` in `_decode_raw()` to catch `(IndexError, KeyError, ValueError)` from
+     CPython's `dis` iterator and raise `UnsupportedError('bad_bytecode', ...)`.
+
+### Verification
+
+- **Lint & typecheck:** `flake8 -j 8 paal`, `RAYON_NUM_THREADS=8 ruff check paal`, and `mypy paal` (895 source files)
+  all exit 0.
+- **Unit & soundness regression tests:** Added `test_refs_canonical_primitives_and_fallback_priority`
+  (`paal/hir/vault/tests/test_unit.py`), `test_mutated_globals_reject_stale_vault_artifacts_cross_process`
+  (`paal/hir/vault/tests/test_soundness.py`), and `test_malformed_opargs_fail_closed`
+  (`paal/bytecode/tests/test_decoding.py`). Full `paal/bytecode/tests/` + `paal/hir/vault/tests/`: **64/64 passed**.
+- **Fuzzer re-verification (4 slots):**
+  - `malformed` (`seed=4004`, 45s): **46,504 / 46,504 passed** (1,023/s, 0 findings; previously 299 `IndexError`s).
+  - `hir-vault` (`seed=6006`, 3m): **36 / 36 passed** (546 vault hits, 86 vault saves, 516 compiles, 2,472 deopts,
+    0 findings; previously 3 unique silent wrong-code mismatches).

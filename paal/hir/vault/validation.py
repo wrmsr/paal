@@ -10,6 +10,7 @@ Any mismatch fails closed -> clean cache miss and normal JIT compilation.
 """
 import ctypes as ct
 import functools
+import struct
 import sys
 import threading
 import types
@@ -31,6 +32,7 @@ from ..lifting.plans import plan_method_behind_dict
 from ..lowering.entries import layout as entry_layout
 from .keys import code_digest
 from .refs import ObjRef
+from .refs import PrimitiveRef
 from .refs import ResolveContext
 from .refs import ResolveError
 from .refs import resolve_ref
@@ -277,6 +279,18 @@ class ImmutableVectorcallCheck(ValidationRecord):
     """Verify `_rt.immutable_vectorcall(obj)` is non-zero in Process 2."""
 
     callable_ref: ObjRef
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ValueEqualCheck(ValidationRecord):
+    """
+    Verify `resolve(target)` matches `expected` with exact type and value/bits (for `PrimitiveRef` values such as
+    non-small ints, floats by IEEE-754 bits, strings, bytes, tuples, frozensets, frozendicts) or exact identity (for
+    non-`PrimitiveRef` refs such as `ObjTypeRef(oref)` against a class). Prevents tautological global/cell checks.
+    """
+
+    target: ObjRef
+    expected: ObjRef
 
 
 ##
@@ -766,7 +780,127 @@ def _validate_inner(rec: ValidationRecord, ctx: ResolveContext) -> None:  # noqa
             raise ValidationError(f'immutable_vectorcall returned 0 for {type(obj).__name__}')
         return
 
+    if isinstance(rec, ValueEqualCheck):
+        val_got = resolve_ref(rec.target, ctx)
+        if not _value_matches(val_got, rec.expected, ctx):
+            raise ValidationError(f'ValueEqualCheck mismatch for {rec.target!r}')
+        return
+
     raise ValidationError(f'unknown validation record: {type(rec).__name__}')
+
+
+_PURE_KEY_TYPES: frozenset[type] = frozenset({
+    type(None),
+    bool,
+    int,
+    float,
+    str,
+    bytes,
+})
+
+_PRIM_KIND_TYPE: dict[str, type] = {
+    'int': int,
+    'float': float,
+    'str': str,
+    'bytes': bytes,
+}
+
+
+def _pure_key_token(obj: object) -> tuple[type, object] | None:
+    tp = type(obj)
+    if tp not in _PURE_KEY_TYPES:
+        return None
+    if tp is float:
+        return (float, struct.pack('<d', ta.cast(float, obj)))
+    return (tp, obj)
+
+
+def _value_matches(got: object, expected: ObjRef, ctx: ResolveContext) -> bool:  # noqa: C901, PLR0911, PLR0912
+    """Side-effect-free exact-type value/identity matcher for `ValueEqualCheck`."""
+
+    if not isinstance(expected, PrimitiveRef):
+        return got is resolve_ref(expected, ctx)
+
+    k = expected.kind
+    if k == 'int':
+        return type(got) is int and got == expected.data
+    if k == 'float':
+        return type(got) is float and struct.pack('<d', got) == expected.data
+    if k == 'str':
+        return type(got) is str and got == expected.data
+    if k == 'bytes':
+        return type(got) is bytes and got == expected.data
+    if k == 'tuple':
+        if type(got) is not tuple:
+            return False
+        exp_items = ta.cast('tuple[ObjRef, ...]', expected.data)
+        got_t = ta.cast('tuple[object, ...]', got)
+        return len(got_t) == len(exp_items) and all(_value_matches(g, e, ctx) for g, e in zip(got_t, exp_items))
+
+    if k == 'frozenset':
+        if type(got) is not frozenset:
+            return False
+        exp_items = ta.cast('tuple[ObjRef, ...]', expected.data)
+        got_fs = ta.cast('frozenset[object]', got)
+        if len(got_fs) != len(exp_items):
+            return False
+        got_pure: set[tuple[type, object]] = set()
+        got_ids: set[int] = set()
+        for elem in got_fs:
+            tok = _pure_key_token(elem)
+            if tok is not None:
+                got_pure.add(tok)
+            else:
+                got_ids.add(id(elem))
+        matched_pure: set[tuple[type, object]] = set()
+        matched_ids: set[int] = set()
+        for exp_item in exp_items:
+            if isinstance(exp_item, PrimitiveRef) and exp_item.kind in _PRIM_KIND_TYPE:
+                etok = (_PRIM_KIND_TYPE[exp_item.kind], exp_item.data)
+                if etok not in got_pure or etok in matched_pure:
+                    return False
+                matched_pure.add(etok)
+            else:
+                eobj = resolve_ref(exp_item, ctx)
+                etok2 = _pure_key_token(eobj)
+                if etok2 is not None:
+                    if etok2 not in got_pure or etok2 in matched_pure:
+                        return False
+                    matched_pure.add(etok2)
+                else:
+                    eid = id(eobj)
+                    if eid not in got_ids or eid in matched_ids:
+                        return False
+                    matched_ids.add(eid)
+        return len(matched_pure) + len(matched_ids) == len(got_fs)
+
+    if k == 'frozendict':
+        if type(got) is not frozendict:
+            return False
+        exp_pairs = ta.cast('tuple[tuple[ObjRef, ObjRef], ...]', expected.data)
+        got_fd = ta.cast('frozendict[object, object]', got)
+        if len(got_fd) != len(exp_pairs):
+            return False
+        got_map: dict[tuple[type, object], object] = {}
+        for gk, gv in got_fd.items():
+            tok = _pure_key_token(gk)
+            if tok is None:
+                return False
+            got_map[tok] = gv
+        if len(got_map) != len(got_fd):
+            return False
+        for k_ref, v_ref in exp_pairs:
+            if isinstance(k_ref, PrimitiveRef) and k_ref.kind in _PRIM_KIND_TYPE:
+                ktok: tuple[type, object] | None = (_PRIM_KIND_TYPE[k_ref.kind], k_ref.data)
+            else:
+                ktok = _pure_key_token(resolve_ref(k_ref, ctx))
+            if ktok is None or ktok not in got_map:
+                return False
+            if not _value_matches(got_map[ktok], v_ref, ctx):
+                return False
+        return True
+
+    return False
 
 
 def validate_all(records: ta.Sequence[ValidationRecord], ctx: ResolveContext) -> None:

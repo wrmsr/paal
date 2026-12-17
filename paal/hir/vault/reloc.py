@@ -227,9 +227,21 @@ from .epoch import current_epoch
 from .keys import VariantSpec
 from .keys import code_digest
 from .refs import _CELL_TYPE
+from .refs import CellContentsRef
+from .refs import CodeConstRef
+from .refs import CodeNameRef
+from .refs import CodeSelfRef
+from .refs import DictItemRef
+from .refs import ModuleAttrRef
 from .refs import ObjRef
+from .refs import ObjTypeRef
+from .refs import OwnGlobalAttrRef
+from .refs import PrimitiveRef
+from .refs import QualnameRef
 from .refs import RefSymbolizer
+from .refs import SingletonRef
 from .refs import SymbolizeError
+from .refs import TupleItemRef
 from .refs import TypeAttrRef
 from .validation import CellValueCheck
 from .validation import CTargetCheck
@@ -249,6 +261,7 @@ from .validation import StorePlanCheck
 from .validation import TypeCheck
 from .validation import UnshadowedCheck
 from .validation import ValidationRecord
+from .validation import ValueEqualCheck
 from .validation import extract_c_target
 from .validation import get_unshadowed_keys_version
 
@@ -258,6 +271,161 @@ from .validation import get_unshadowed_keys_version
 
 _OBJ = object_layout()
 _TYPE = _rt.get_type_layout()
+_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
+
+_CONST_VALUE_TYPES: frozenset[type] = frozenset({
+    type(None),
+    bool,
+    int,
+    float,
+    str,
+    bytes,
+    tuple,
+    frozenset,
+    frozendict,
+})
+
+_PURE_KEY_SORT_RANK: dict[type, int] = {
+    type(None): 0,
+    bool: 1,
+    int: 2,
+    float: 3,
+    str: 4,
+    bytes: 5,
+}
+
+_IMMUTABLE_SELF_VALID_REFS: tuple[type[ObjRef], ...] = (
+    SingletonRef,
+    PrimitiveRef,
+    CodeConstRef,
+    CodeNameRef,
+    CodeSelfRef,
+)
+
+_DYNAMIC_SLOT_REFS: tuple[type[ObjRef], ...] = (
+    ModuleAttrRef,
+    OwnGlobalAttrRef,
+    DictItemRef,
+    CellContentsRef,
+    TupleItemRef,
+)
+
+
+def _pure_sort_key(obj: object) -> tuple[int, ta.Any] | None:
+    tp = type(obj)
+    rank = _PURE_KEY_SORT_RANK.get(tp)
+    if rank is None:
+        return None
+    if tp is type(None):
+        return (rank, 0)
+    if tp is bool:
+        return (rank, int(ta.cast(bool, obj)))
+    if tp is float:
+        return (rank, struct.pack('<d', ta.cast(float, obj)))
+    return (rank, obj)
+
+
+def _encode_const_value(obj: object, sym: RefSymbolizer, *, depth: int = 0) -> ObjRef | None:  # noqa: C901, PLR0911
+    """Encode an immutable value constant into a process-independent `ObjRef` for `ValueEqualCheck`."""
+
+    if depth > 4:
+        return None
+    tp = type(obj)
+    if tp is type(None):
+        return SingletonRef('None')
+    if tp is bool:
+        return SingletonRef('True' if obj else 'False')
+    if tp is int:
+        return PrimitiveRef('int', ta.cast(int, obj))
+    if tp is float:
+        return PrimitiveRef('float', struct.pack('<d', ta.cast(float, obj)))
+    if tp is str:
+        return PrimitiveRef('str', ta.cast(str, obj))
+    if tp is bytes:
+        return PrimitiveRef('bytes', ta.cast(bytes, obj))
+
+    if tp is tuple:
+        tup = ta.cast('tuple[object, ...]', obj)
+        if len(tup) > 64:
+            return None
+        items: list[ObjRef] = []
+        for elem in tup:
+            if type(elem) in _CONST_VALUE_TYPES:
+                eref = _encode_const_value(elem, sym, depth=depth + 1)
+                if eref is None:
+                    return None
+                items.append(eref)
+            else:
+                try:
+                    cref = sym.symbolize(elem)
+                except SymbolizeError:
+                    return None
+                if isinstance(cref, _DYNAMIC_SLOT_REFS):
+                    return None
+                items.append(cref)
+        return PrimitiveRef('tuple', tuple(items))
+
+    if tp is frozenset:
+        fs = ta.cast('frozenset[object]', obj)
+        if len(fs) > 64:
+            return None
+        keyed_elems: list[tuple[tuple[int, ta.Any], ObjRef]] = []
+        for elem in fs:
+            skey = _pure_sort_key(elem)
+            if skey is not None:
+                eref = _encode_const_value(elem, sym, depth=depth + 1)
+                if eref is None:
+                    return None
+                keyed_elems.append((skey, eref))
+            else:
+                try:
+                    cref = sym.symbolize(elem)
+                except SymbolizeError:
+                    return None
+                if not isinstance(cref, (SingletonRef, QualnameRef, TypeAttrRef)):
+                    return None
+                keyed_elems.append(((6, repr(cref)), cref))
+        keyed_elems.sort(key=lambda pair: pair[0])
+        return PrimitiveRef('frozenset', tuple(r for _, r in keyed_elems))
+
+    if tp is frozendict:
+        fd = ta.cast('frozendict[object, object]', obj)
+        if len(fd) > 64:
+            return None
+        keyed_pairs: list[tuple[tuple[int, ta.Any], tuple[ObjRef, ObjRef]]] = []
+        for dk, dv in fd.items():
+            skey = _pure_sort_key(dk)
+            if skey is None:
+                return None
+            kref = _encode_const_value(dk, sym, depth=depth + 1)
+            if kref is None:
+                return None
+            if type(dv) in _CONST_VALUE_TYPES:
+                vref = _encode_const_value(dv, sym, depth=depth + 1)
+                if vref is None:
+                    return None
+            else:
+                try:
+                    vref = sym.symbolize(dv)
+                except SymbolizeError:
+                    return None
+                if isinstance(vref, _DYNAMIC_SLOT_REFS):
+                    return None
+            keyed_pairs.append((skey, (kref, vref)))
+        keyed_pairs.sort(key=lambda pair: pair[0])
+        return PrimitiveRef('frozendict', tuple(p for _, p in keyed_pairs))
+
+    return None
+
+
+def _is_immortal_primitive_ref(imm_ref: ObjRef, imm_obj: object) -> bool:
+    if not isinstance(imm_ref, PrimitiveRef):
+        return True
+    if imm_ref.kind == 'int' and -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count:
+        return True
+    return imm_ref.kind == 'str' and _is_immortal(imm_obj)
+
+
 _LONG = _rt.get_long_layout()
 _FLOAT = _rt.get_float_layout()
 _LL = _rt.get_ll_layout()
@@ -265,7 +433,6 @@ _IMMUTABLETYPE = 1 << 8
 _WATCHED_WORD = 3 * 8
 _METHOD_FUNC = _OBJ.method_func_offset
 _METHOD_SELF = _OBJ.method_self_offset
-_is_immortal: ta.Callable[[ta.Any], bool] = getattr(sys, '_is_immortal', lambda obj: False)
 
 _PT_SYM = '__pt'
 # Optional loop-invariant `$__pt` hoisting: hoist up to N hot loop-used `$__pt` slots into entry block (0 = disabled).
@@ -1351,6 +1518,14 @@ def _analyze_graph(
                 add_pin(cell_ref)
                 add_pin(obj_ref)
                 add_val(CellValueCheck(cell_ref, obj_ref))
+                if not isinstance(obj_ref, _IMMUTABLE_SELF_VALID_REFS):
+                    if type(op.obj) in _CONST_VALUE_TYPES:
+                        eval_ref = _encode_const_value(op.obj, sym)
+                        if eval_ref is None:
+                            raise UncacheableError('unvalidatable_const_cell', type(op.obj).__name__)
+                        add_val(ValueEqualCheck(obj_ref, eval_ref))
+                    elif isinstance(obj_ref, _DYNAMIC_SLOT_REFS):
+                        add_val(ValueEqualCheck(ObjTypeRef(obj_ref), register_obj(type(op.obj))))
 
             elif isinstance(op, GuardGlobal):
                 gref = register_obj(op.globals)
@@ -1360,6 +1535,14 @@ def _analyze_graph(
                 add_pin(oref)
                 add_pin(nref)
                 add_val(GlobalValueCheck(gref, bref, op.global_name, oref))
+                if not isinstance(oref, _IMMUTABLE_SELF_VALID_REFS):
+                    if type(op.obj) in _CONST_VALUE_TYPES:
+                        eval_ref = _encode_const_value(op.obj, sym)
+                        if eval_ref is None:
+                            raise UncacheableError('unvalidatable_const_global', type(op.obj).__name__)
+                        add_val(ValueEqualCheck(oref, eval_ref))
+                    elif isinstance(oref, _DYNAMIC_SLOT_REFS):
+                        add_val(ValueEqualCheck(ObjTypeRef(oref), register_obj(type(op.obj))))
 
             elif isinstance(op, ReadGlobal):
                 register_obj(op.globals)
@@ -3226,8 +3409,6 @@ def compile_relocatable(
             # If an object was symbolized as a value-reconstructed `PrimitiveRef` that won't be immortal in Process 2
             # (e.g. non-small `int`, `float`, `bytes`, `tuple`), remove it from `ir.meta['immortal']` BEFORE `legalize`
             # so `legalize` emits normal refcounting instead of assuming immortality across processes!
-            from .refs import PrimitiveRef  # noqa: PLC0415
-
             imm_set = ir.meta.get('immortal')
             if imm_set:
                 drop_imm: set[int] = set()
@@ -3236,10 +3417,7 @@ def compile_relocatable(
                     if imm_obj is None:
                         continue
                     imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
-                    if isinstance(imm_ref, PrimitiveRef) and not (
-                            imm_ref.kind == 'int' and
-                            -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
-                    ):
+                    if not _is_immortal_primitive_ref(imm_ref, imm_obj):
                         drop_imm.add(imm_addr)
                         continue
 
@@ -3388,13 +3566,7 @@ def compile_relocatable(
                             if imm_obj is None:
                                 continue
                             imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
-                            if (
-                                isinstance(imm_ref, PrimitiveRef) and
-                                not (
-                                    imm_ref.kind == 'int' and
-                                    -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
-                                )
-                            ):
+                            if not _is_immortal_primitive_ref(imm_ref, imm_obj):
                                 drop_fl_imm.add(imm_addr)
                                 continue
 
@@ -3540,13 +3712,7 @@ def compile_relocatable(
                                 if imm_obj is None:
                                     continue
                                 imm_ref = analysis.sym.symbolize(imm_obj, allow_value=True)
-                                if (
-                                        isinstance(imm_ref, PrimitiveRef) and
-                                        not (
-                                            imm_ref.kind == 'int' and
-                                            -_OBJ.small_int_neg_count <= imm_ref.data < _OBJ.small_int_pos_count
-                                        )
-                                ):
+                                if not _is_immortal_primitive_ref(imm_ref, imm_obj):
                                     drop_ub_imm.add(imm_addr)
                                     continue
                                 chk = ImmortalCheck(imm_ref)

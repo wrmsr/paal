@@ -1,6 +1,8 @@
 """Unit tests for epoch, keys, symbolic ObjRef resolution, artifact binary codec, disk store, and profiles."""
 import ctypes as ct
+import struct
 import tempfile
+import types
 import typing as ta
 
 import pytest
@@ -35,11 +37,20 @@ from ..keys import code_digest
 from ..keys import code_key_hex
 from ..profiles import deserialize_profile
 from ..profiles import serialize_profile
+from ..refs import ModuleAttrRef
+from ..refs import ObjTypeRef
+from ..refs import PrimitiveRef
+from ..refs import QualnameRef
 from ..refs import RefSymbolizer
 from ..refs import ResolveContext
+from ..refs import SingletonRef
 from ..refs import SymbolizeError
+from ..refs import TypeAttrRef
 from ..refs import resolve_ref
 from ..store import DiskCacheStore
+from ..validation import ValidationError
+from ..validation import ValueEqualCheck
+from ..validation import validate_record
 from . import _fixtures
 from ._phases import EpochChangedError
 from ._phases import EpochReport
@@ -406,3 +417,126 @@ def test_profile_symbolic_roundtrip() -> None:
     assert c44 is not None and c44[0] == id(callee_code)
     assert c44[2] == IMPURE_TUPLE
     assert restored.read(Executions.name, 50) == (42,)
+
+
+def test_refs_canonical_primitives_and_fallback_priority() -> None:
+    import builtins
+    import sys
+
+    code = _fixtures.fn_globals_and_module.__code__
+    gdict = dict(_fixtures.__dict__)
+    gdict['__name__'] = _fixtures.__name__
+    # Simulate aliased mutable globals pointing at small ints, interned strs, functions, classes, and enums.
+    mod_name = '_paal_vault_test_alias_mod'
+    mod = types.ModuleType(mod_name)
+    mod.__dict__.update({
+        'G_SMALL': 7,
+        'G_STR': 'alpha_tag',
+        'G_BIG': 20_000,
+        'G_FLT': 2.5,
+        'G_FD': frozendict({'k': 1, 1: 'one'}),
+        'ALIAS_CLS': _fixtures.Point,
+        'ALIAS_FN': _fixtures.fn_attrs_and_slots,
+        'ALIAS_ENUM': _fixtures.Color.BLUE,
+        'G_OBJ': _fixtures.Point(1, 2),
+    })
+    sys.modules[mod_name] = mod
+    try:
+        bdict = builtins.__dict__
+        sym = RefSymbolizer(code, own_globals=mod.__dict__, own_builtins=bdict)
+        ctx = ResolveContext(code, own_globals=mod.__dict__, own_builtins=bdict)
+
+        # Seed global lookup hints + function globals + callee co_consts containing small ints / strs.
+        sym.hint_global_lookup(mod.__dict__, bdict, 'G_SMALL', mod.__dict__['G_SMALL'])
+        sym.hint_global_lookup(mod.__dict__, bdict, 'G_STR', mod.__dict__['G_STR'])
+        sym.hint_global_lookup(mod.__dict__, bdict, 'ALIAS_CLS', _fixtures.Point)
+        sym.hint_global_lookup(mod.__dict__, bdict, 'ALIAS_FN', _fixtures.fn_attrs_and_slots)
+        sym.hint_global_lookup(mod.__dict__, bdict, 'ALIAS_ENUM', _fixtures.Color.BLUE)
+        assert isinstance(_fixtures.fn_attrs_and_slots, types.FunctionType)
+        sym.hint_function(_fixtures.fn_attrs_and_slots)
+
+        # Canonical small ints & immortal interned strings MUST serialize as PrimitiveRef, never global slots/co_consts.
+        assert sym.symbolize(7) == PrimitiveRef('int', 7)
+        assert sym.symbolize(1) == PrimitiveRef('int', 1)
+        assert sym.symbolize(-5) == PrimitiveRef('int', -5)
+        assert sym.symbolize('alpha_tag') == PrimitiveRef('str', 'alpha_tag')
+
+        # Canonical class, function, and enum aliases MUST resolve to QualnameRef / TypeAttrRef, never ModuleAttrRef.
+        assert sym.symbolize(_fixtures.Point) == QualnameRef(_fixtures.__name__, 'Point')
+        assert sym.symbolize(_fixtures.fn_attrs_and_slots) == QualnameRef(_fixtures.__name__, 'fn_attrs_and_slots')
+        assert sym.symbolize(_fixtures.Color.BLUE) == TypeAttrRef(QualnameRef(_fixtures.__name__, 'Color'), 'BLUE')
+
+        # ValueEqualCheck: exact type & bit-pattern matching (int/bool/float/-0.0/frozendict/ObjTypeRef).
+        validate_record(ValueEqualCheck(ModuleAttrRef(mod_name, 'G_BIG'), PrimitiveRef('int', 20_000)), ctx)
+        with pytest.raises(ValidationError):
+            validate_record(ValueEqualCheck(ModuleAttrRef(mod_name, 'G_BIG'), PrimitiveRef('int', 10_000)), ctx)
+        with pytest.raises(ValidationError):
+            validate_record(
+                ValueEqualCheck(ModuleAttrRef(mod_name, 'G_BIG'), PrimitiveRef('float', struct.pack('<d', 20_000.0))),
+                ctx,
+            )
+
+        validate_record(
+            ValueEqualCheck(ModuleAttrRef(mod_name, 'G_FLT'), PrimitiveRef('float', struct.pack('<d', 2.5))),
+            ctx,
+        )
+        with pytest.raises(ValidationError):
+            validate_record(
+                ValueEqualCheck(ModuleAttrRef(mod_name, 'G_FLT'), PrimitiveRef('float', struct.pack('<d', 1.5))),
+                ctx,
+            )
+
+        mod.__dict__['G_ZERO'] = -0.0
+        validate_record(
+            ValueEqualCheck(ModuleAttrRef(mod_name, 'G_ZERO'), PrimitiveRef('float', struct.pack('<d', -0.0))),
+            ctx,
+        )
+        with pytest.raises(ValidationError):
+            validate_record(
+                ValueEqualCheck(ModuleAttrRef(mod_name, 'G_ZERO'), PrimitiveRef('float', struct.pack('<d', 0.0))),
+                ctx,
+            )
+
+        validate_record(
+            ValueEqualCheck(
+                ModuleAttrRef(mod_name, 'G_FD'),
+                PrimitiveRef(
+                    'frozendict',
+                    (
+                        (PrimitiveRef('int', 1), PrimitiveRef('str', 'one')),
+                        (PrimitiveRef('str', 'k'), PrimitiveRef('int', 1)),
+                    ),
+                ),
+            ),
+            ctx,
+        )
+        # Exact key type: bool True != int 1 in frozendict ValueEqualCheck.
+        with pytest.raises(ValidationError):
+            validate_record(
+                ValueEqualCheck(
+                    ModuleAttrRef(mod_name, 'G_FD'),
+                    PrimitiveRef(
+                        'frozendict',
+                        (
+                            (SingletonRef('True'), PrimitiveRef('str', 'one')),
+                            (PrimitiveRef('str', 'k'), PrimitiveRef('int', 1)),
+                        ),
+                    ),
+                ),
+                ctx,
+            )
+
+        validate_record(
+            ValueEqualCheck(ObjTypeRef(ModuleAttrRef(mod_name, 'G_OBJ')), QualnameRef(_fixtures.__name__, 'Point')),
+            ctx,
+        )
+        with pytest.raises(ValidationError):
+            validate_record(
+                ValueEqualCheck(
+                    ObjTypeRef(ModuleAttrRef(mod_name, 'G_OBJ')),
+                    QualnameRef(_fixtures.__name__, 'SlottedVec'),
+                ),
+                ctx,
+            )
+    finally:
+        sys.modules.pop(mod_name, None)

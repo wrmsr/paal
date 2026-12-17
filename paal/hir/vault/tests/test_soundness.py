@@ -1,6 +1,7 @@
 """Soundness, invalidation, determinism, refcount-leak, arm64 relocation, and multi-process concurrency tests."""
 import concurrent.futures
 import json
+import os
 import tempfile
 import textwrap
 
@@ -482,3 +483,180 @@ def test_concurrent_8_processes_shared_cache() -> None:
             results = list(ex.map(run_one, range(8)))
         for wid, (rc, out, err) in enumerate(results):
             assert rc == 0, f'worker {wid} failed rc={rc}\nSTDOUT:\n{out}\nSTDERR:\n{err}'
+
+
+##
+# 7. Mutated globals in Process 1 must NEVER produce tautological reloads in Process 2
+
+
+def test_mutated_globals_reject_stale_vault_artifacts_cross_process() -> None:
+    """
+    Regression test for tautological `GlobalValueCheck` / `DepGlobalSpec` and `FieldPlanCheck` small-int aliasing:
+    Process 1 mutates watched globals (small int, big int, float, interned str, frozendict, aliased function,
+    opaque object type) and monkey-patches a method whose `co_consts` contains `1`, then persists recompiled artifacts.
+    Process 2 imports the module fresh with the original globals and MUST reject stale artifacts (exact results, zero
+    silent wrong-code miscompilations, and zero spurious `resolve failed for FieldPlanCheck` load failures).
+    """
+
+    mod_src = textwrap.dedent("""
+        import dataclasses
+
+        G_SMALL = 3
+        G_BIG = 10_000
+        G_FLT = 1.5
+        G_TAG = 'alpha'
+        G_FD = frozendict({'k': 1, 0: 10})
+
+        def fn_a(x):
+            return x + 100
+
+        def fn_b(x):
+            return x + 900
+
+        G_FN = fn_a
+
+        class BoxA:
+            __slots__ = ('v',)
+            def __init__(self, v):
+                self.v = v
+
+        class BoxB:
+            __slots__ = ('pad', 'v')
+            def __init__(self, v):
+                self.pad = 777
+                self.v = v
+
+        G_OBJ = BoxA(5)
+
+        @dataclasses.dataclass(frozen=True, slots=False)
+        class RecDC:
+            a: object
+            b: object = 1
+
+        class SlotNode:
+            __slots__ = ('x',)
+            def __init__(self, x):
+                self.x = x
+            def bump(self, d):
+                self.x = self.x + d
+                return self.x
+
+        def use_small(x):
+            return x * G_SMALL + 1
+
+        def use_big(x):
+            return x + G_BIG
+
+        def use_flt(x):
+            return x + G_FLT
+
+        def use_tag():
+            return G_TAG
+
+        def use_fd():
+            return G_FD['k'] + G_FD[0]
+
+        def use_fn(x):
+            return G_FN(x)
+
+        def use_obj():
+            return G_OBJ.v
+
+        def use_rec(x):
+            r = RecDC(x)
+            return r.a + r.b
+
+        def run_all(x):
+            return (
+                use_small(x),
+                use_big(x),
+                use_flt(float(x)),
+                use_tag(),
+                use_fd(),
+                use_fn(x),
+                use_obj(),
+                use_rec(x),
+            )
+    """)
+
+    runner = textwrap.dedent("""
+        import json, sys
+        import paal
+        from paal.hir.vault import CacheConfig, register_engine
+        from paal.testing import wait_jit_idle
+
+        mod_dir, cache_dir, phase = sys.argv[1], sys.argv[2], sys.argv[3]
+        sys.path.insert(0, mod_dir)
+        import mut_g_mod as m
+
+        cfg = CacheConfig(cache_dir=cache_dir, read_only=(phase != 'train'))
+        eng = register_engine(cfg, name='hir_mut_globals')
+        paal.install(threshold=2, engine='hir_mut_globals', direct_entries=True)
+        try:
+            if phase == 'train':
+                for _ in range(16):
+                    m.run_all(1)
+                    wait_jit_idle(timeout=30.0)
+                # Now mutate every global and monkey-patch SlotNode.bump (with const `1`), then re-warm & save!
+                m.G_SMALL = 7
+                m.G_BIG = 20_000
+                m.G_FLT = 2.5
+                m.G_TAG = 'beta'
+                m.G_FD = frozendict({'k': 9, 0: 90})
+                m.G_FN = m.fn_b
+                m.G_OBJ = m.BoxB(5)
+                orig_bump = m.SlotNode.bump
+                def patched_bump(self, d):
+                    return orig_bump(self, d + 1)
+                m.SlotNode.bump = patched_bump
+                sn = m.SlotNode(1)
+                for _ in range(20):
+                    mut_out = m.run_all(1)
+                    sn.bump(1)
+                    wait_jit_idle(timeout=30.0)
+                print('JSON_RESULT:' + json.dumps({
+                    'out': list(mut_out),
+                    'stats': eng.stats.snapshot(),
+                    'errors': eng._cache_errors,
+                }))
+            else:
+                for _ in range(12):
+                    fresh_out = m.run_all(1)
+                    wait_jit_idle(timeout=30.0)
+                print('JSON_RESULT:' + json.dumps({
+                    'out': list(fresh_out),
+                    'stats': eng.stats.snapshot(),
+                    'errors': eng._cache_errors,
+                }))
+        finally:
+            paal.shutdown()
+    """)
+
+    with tempfile.TemporaryDirectory() as d:
+        mod_dir = os.path.join(d, 'mod')
+        cache_dir = os.path.join(d, 'cache')
+        os.makedirs(mod_dir)
+        with open(os.path.join(mod_dir, 'mut_g_mod.py'), 'w', encoding='utf-8') as f:
+            f.write(mod_src)
+
+        phases = Phases()
+
+        def run(phase: str) -> dict:
+            p = phases.run(runner, mod_dir, cache_dir, phase, label=phase)
+            assert p.returncode == 0, f'[{phase}] rc={p.returncode}\n{p.stdout}\n{p.stderr}'
+            for ln in p.stdout.splitlines():
+                if ln.startswith('JSON_RESULT:'):
+                    return json.loads(ln[len('JSON_RESULT:'):])
+            raise AssertionError(p.stdout + p.stderr)
+
+        tr = run('train')
+        assert not tr['errors'], tr
+        assert tr['out'] == [8, 20_001, 3.5, 'beta', 99, 901, 5, 2], tr
+        assert tr['stats']['saved'] >= 1, tr
+
+        rl = run('reload')
+        assert not rl['errors'], rl
+        # Process 2 MUST see original module globals, NEVER Process 1's mutated baked constants!
+        assert rl['out'] == [4, 10_001, 2.5, 'alpha', 11, 101, 5, 2], rl
+        lfr = rl['stats'].get('load_failure_reasons', {})
+        assert 'resolve failed for FieldPlanCheck' not in lfr, lfr

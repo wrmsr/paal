@@ -1,4 +1,6 @@
+import opcode
 import sys
+import types
 
 import pytest
 
@@ -165,3 +167,40 @@ def test_refuse_when_traced() -> None:
         assert ei.value.reason == 'instrumented'
     finally:
         sys.settrace(old)
+
+
+def test_malformed_opargs_fail_closed() -> None:
+    def _tmpl(x):
+        return x
+
+    base = _tmpl.__code__
+
+    # 1. Out-of-range varname/const/name oparg (EXTENDED_ARG + LOAD_FAST past co_varnames): must raise
+    #    UnsupportedError rather than leaking raw IndexError from dis._get_name_info.
+    bad_local_code = base.replace(
+        co_code=bytes([
+            opcode.opmap['RESUME'], 0, 0, 0,
+            opcode.opmap['EXTENDED_ARG'], 1,
+            opcode.opmap['LOAD_FAST'], 5,
+            opcode.opmap['RETURN_VALUE'], 0,
+        ]),
+        co_exceptiontable=b'',
+    )
+    assert isinstance(bad_local_code, types.CodeType)
+    with pytest.raises(UnsupportedError) as ei1:
+        decode(bad_local_code, refuse_instrumented=False)
+    assert ei1.value.reason == 'bad_bytecode'
+
+    # 2. Out-of-range LOAD_SPECIAL oparg (past opcode._special_method_names): must raise UnsupportedError
+    #    rather than leaking raw IndexError from dis.
+    bad_special_code = base.replace(
+        co_code=bytes([
+            opcode.opmap['RESUME'], 0, 0, 0,
+            opcode.opmap['LOAD_SPECIAL'], 200,
+            opcode.opmap['RETURN_VALUE'], 0,
+        ]),
+        co_exceptiontable=b'',
+    )
+    with pytest.raises(UnsupportedError) as ei2:
+        decode(bad_special_code, refuse_instrumented=False)
+    assert ei2.value.reason == 'bad_bytecode'
