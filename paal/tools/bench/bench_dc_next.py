@@ -3114,18 +3114,12 @@ def _run_mode_worker(
 def _run_subprocess(mode: str, group: str, scale: float, warmups: int, repeats: int) -> dict[str, dict[str, ta.Any]]:
     cmd = [
         sys.executable,
-        '-m',
-        __spec__.name,
-        '--child',
-        mode,
-        '--group',
-        group,
-        '--scale',
-        str(scale),
-        '--warmups',
-        str(warmups),
-        '--repeats',
-        str(repeats),
+        '-m', __spec__.name,  # noqa
+        '--child', mode,
+        '--group', group,
+        '--scale', str(scale),
+        '--warmups', str(warmups),
+        '--repeats', str(repeats),
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
@@ -3135,20 +3129,48 @@ def _run_subprocess(mode: str, group: str, scale: float, warmups: int, repeats: 
 
 def _print_inspect(rows: list[dict[str, ta.Any]]) -> None:
     hdr = (
-        f'{"group/name":<34} {"tier":<10} {"FL":>2} {"UB":>2} {"bytes":>6} {"dpt":>3} '
-        f'{"Alloc":>5} {"Rec":>3} {"CallK":>5} {"CallB":>5} {"Leaf":>4} {"BoxI":>4} {"Dict":>4} '
-        f'{"ABuf":>4} {"SPk":>3} {"SUp":>3} {"IsSm":>4} {"Rsm":>3}'
+        f'{"group/name":<34} '
+        f'{"tier":<10} '
+        f'{"FL":>2} '
+        f'{"UB":>2} '
+        f'{"bytes":>6} '
+        f'{"dpt":>3} '
+        f'{"Alloc":>5} '
+        f'{"Rec":>3} '
+        f'{"CallK":>5} '
+        f'{"CallB":>5} '
+        f'{"Leaf":>4} '
+        f'{"BoxI":>4} '
+        f'{"Dict":>4} '
+        f'{"ABuf":>4} '
+        f'{"SPk":>3} '
+        f'{"SUp":>3} '
+        f'{"IsSm":>4} '
+        f'{"Rsm":>3}'
     )
     print(hdr)
     print('-' * len(hdr))
     for r in rows:
         key = f'{r["group"]}/{r["name"]}'
         print(
-            f'{key:<34} {r["tier"]:<10} {("Y" if r["frameless"] else "."):>2} '
-            f'{("Y" if r["unboxed"] else "."):>2} {r["code_bytes"]:>6} {r["hot_deopts"]:>3} '
-            f'{r["AllocInstance"]:>5} {r["CallRecord"]:>3} {r["CallKnown"]:>5} {r["CallBound"]:>5} '
-            f'{r["Leaf"]:>4} {r["BoxInt"]:>4} {r["BuildDict"]:>4} {r["ArrayBuf"]:>4} '
-            f'{r["StructPackInto"]:>3} {r["StructUnpackByteArray"]:>3} {r["IsSame"]:>4} {r["Resumed"]:>3}',
+            f'{key:<34} '
+            f'{r["tier"]:<10} '
+            f'{("Y" if r["frameless"] else "."):>2} '
+            f'{("Y" if r["unboxed"] else "."):>2} '
+            f'{r["code_bytes"]:>6} '
+            f'{r["hot_deopts"]:>3} '
+            f'{r["AllocInstance"]:>5} '
+            f'{r["CallRecord"]:>3} '
+            f'{r["CallKnown"]:>5} '
+            f'{r["CallBound"]:>5} '
+            f'{r["Leaf"]:>4} '
+            f'{r["BoxInt"]:>4} '
+            f'{r["BuildDict"]:>4} '
+            f'{r["ArrayBuf"]:>4} '
+            f'{r["StructPackInto"]:>3} '
+            f'{r["StructUnpackByteArray"]:>3} '
+            f'{r["IsSame"]:>4} '
+            f'{r["Resumed"]:>3}',
         )
 
 
