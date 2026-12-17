@@ -20,7 +20,7 @@ class Amd64RegisterClass(Enum):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Amd64Register:
     name: str
     cls: Amd64RegisterClass

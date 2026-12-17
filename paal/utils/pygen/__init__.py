@@ -36,6 +36,7 @@ from .names import (
     sanitize_ident,
 )
 from .runtime import (
+    call_with_cloned_code,
     clone_attr_code,
     clone_code,
     clone_function_code,

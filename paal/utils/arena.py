@@ -4,9 +4,9 @@ Explicit, `ParamSpec`-typed bump-allocation `Arena` backed by the zero-naughty-w
 Classes explicitly opt in with `@dc.arena(True)` (which requires `@dc.no_gc(True)` and `slots=True`):
 
     @dc.dataclass(slots=True)
-    @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+    @dc.class_options(no_gc=True, arena=True, unboxed=True)
     class Node:
-        op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+        op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
         arg: object | None = None
 
     with Arena() as a:

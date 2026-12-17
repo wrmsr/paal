@@ -39,7 +39,7 @@ _GPR64_REGS: tuple[Amd64Register, ...] = find_register_table(Amd64RegisterClass.
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class EncodedRm:
     rex_x: int
     rex_b: int
@@ -222,7 +222,7 @@ def _i32(v: int) -> bytes:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class DecodedRm:
     rm: Amd64Register | Amd64Memory
     length: int  # bytes consumed (modrm + sib + disp)

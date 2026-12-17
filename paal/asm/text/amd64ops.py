@@ -32,7 +32,7 @@ _REGISTERS_PCT: ta.Mapping[str, Amd64Register] = {
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Indirect:
     """An AT&T ``*operand`` indirect call/jump target."""
 

@@ -258,6 +258,26 @@ class ModelB:
         assert stor_a.__getitem__.__code__ is not stor_b.__getitem__.__code__
         assert stor_a.append.__code__ is not stor_b.append.__code__
 
+        # Verify pre-call factory cloning preserved valid `func_version == co_version` (never FUNC_VERSION_CLEARED=1).
+        import ctypes  # noqa: PLC0415
+
+        from .... import _rt  # noqa: PLC0415
+
+        ver_off = _rt.get_object_layout()['function_version_offset']
+        for fn in (
+            model_a.__dict__['__init__'],
+            model_b.__dict__['__init__'],
+            model_a.__dict__['__eq__'],
+            model_b.__dict__['__eq__'],
+            repr_a.__wrapped__,
+            repr_b.__wrapped__,
+            model_a.__dict__['inner'].fget,
+            stor_a.append,
+        ):
+            fver = ctypes.c_uint32.from_address(id(fn) + ver_off).value
+            cver = _rt.code_version(fn.__code__)
+            assert fver >= 2 and fver == cver, (fn, fver, cver)
+
         # Verify SoA views work with their distinct inline target types.
         sa = dc.Soa(model_a, [a])
         sb = dc.Soa(model_b, [b])

@@ -360,11 +360,11 @@ class _Words:
 
 
 @dc.dataclass(slots=True, eq=False)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class BSet:
     # `cap`: capacity in bits (whole words); `r`: members under NBIT (up to bit 63 on arm64)
-    cap: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    r: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
+    cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    r: int = dc.field(default=0) | dc.field_options(unboxed=False)
     s: SparseBitIntSet = dc.field(default_factory=SparseBitIntSet)  # members >= NBIT, stored shifted by -NBIT
 
     def __post_init__(self) -> None:
@@ -465,7 +465,7 @@ class BSet:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Op:
     name: str
     argcls: tuple[tuple[int, int, int, int], tuple[int, int, int, int]]
@@ -486,17 +486,17 @@ class Op:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Ins:
-    op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    to: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    arg0: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    arg1: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
+    op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    to: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    arg0: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    arg1: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
 
     # not in C: the per-block index stamped by fill_use, standing in for C pointer order between two Ins of one
     # block (ssacheck use-after-def, coalesce def order, gcm grouping)
-    iid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    iid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     def copy(self) -> Ins:
         return Ins(self.op, self.cls, self.to, self.arg0, self.arg1, self.iid)
@@ -516,11 +516,11 @@ class Ins:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Phi:
-    to: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    visit: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    to: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     arg: list[Ref] = dc.field(default_factory=list)
     blk: list[Blk] = dc.field(default_factory=list)
     link: Phi | None = None
@@ -535,11 +535,11 @@ class Phi:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Jmp:
-    type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    arg: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    bit: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    arg: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    bit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 ##
@@ -547,10 +547,10 @@ class Jmp:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Use:
-    type: int = dc.field(default=UXXX) | dc.field_struct_options(unboxed='i32')
-    bid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=UXXX) | dc.field_options(unboxed='i32')
+    bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     u_ins: Ins | None = None  # union u.ins
     u_phi: Phi | None = None  # union u.phi
 
@@ -560,11 +560,10 @@ class Use:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_extra_options(cache_hash=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, cache_hash=True)
 class Sym:
-    type: int = dc.field(default=SGLO) | dc.field_struct_options(unboxed='i32')
-    id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=SGLO) | dc.field_options(unboxed='i32')
+    id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 SYM_ZERO = Sym()
@@ -579,12 +578,12 @@ def symeq(s0: Sym, s1: Sym) -> bool:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Con:
-    type: int = dc.field(default=CUNDEF) | dc.field_struct_options(unboxed='i32')
-    sym: Sym = dc.field(default=SYM_ZERO) | dc.field_extra_options(inline=True)
+    type: int = dc.field(default=CUNDEF) | dc.field_options(unboxed='i32')
+    sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)
     bits: int = 0
-    flt: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')  # 1 -> print as single, 2 -> double
+    flt: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # 1 -> print as single, 2 -> double
 
     def copy(self) -> Con:
         return Con(self.type, self.sym, self.bits, self.flt)
@@ -595,13 +594,13 @@ class Con:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Num:
-    n: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    nl: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    nr: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    l: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    r: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
+    n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    nl: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    nr: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    l: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    r: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
 
 
 class NumTable:
@@ -631,13 +630,13 @@ class NumTable:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Alias:
-    type: int = dc.field(default=ABOT) | dc.field_struct_options(unboxed='i32')
-    base: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    offset: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    sym: Sym = dc.field(default=SYM_ZERO) | dc.field_extra_options(inline=True)  # union u.sym
-    loc_sz: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')  # union u.loc.sz (-1 if > NBit)
+    type: int = dc.field(default=ABOT) | dc.field_options(unboxed='i32')
+    base: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    offset: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)  # union u.sym
+    loc_sz: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # union u.loc.sz (-1 if > NBit)
     loc_m: int = 0  # union u.loc.m (64-bit unsigned bitmask, e.g. MASK64; stays boxed)
     slot: Alias | None = None
 
@@ -656,47 +655,47 @@ class Alias:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Hint:
     # all-zero defaults mirror C's memset; rega initializes r/w itself
-    r: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')  # register or -1
-    w: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')  # weight (up to 2**31 - 1)
-    m_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')  # bits 0..31 to avoid
-    m_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')  # bits 32..63 to avoid
+    r: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # register or -1
+    w: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # weight (up to 2**31 - 1)
+    m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')  # bits 0..31 to avoid
+    m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')  # bits 32..63 to avoid
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Tmp:
     name: str = ''
     def_: Ins | None = None
     # -1 mirrors NULL use vector (uses not tracked)
-    use_off: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    use_cap: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    ndef: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    nuse: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    bid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cost: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    slot: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    phi: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    width: int = dc.field(default=WFULL) | dc.field_struct_options(unboxed='i32')
-    visit: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    gcmbid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    use_off: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    use_cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    ndef: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    nuse: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cost: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    slot: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    phi: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    width: int = dc.field(default=WFULL) | dc.field_options(unboxed='i32')
+    visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    gcmbid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     # Flattened Hint (all-zero defaults mirror C's memset; rega initializes hint_r/hint_w itself)
-    hint_r: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    hint_w: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    hint_m_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    hint_m_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
+    hint_r: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    hint_w: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    hint_m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    hint_m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
     # Flattened Alias (`alias_slot == -1` means None; non-negative is an index into `fn.tmp` — zero cycles!)
-    alias_type: int = dc.field(default=ABOT) | dc.field_struct_options(unboxed='i32')
-    alias_base: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_offset: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    alias_sym: Sym = dc.field(default=SYM_ZERO) | dc.field_extra_options(inline=True)
-    alias_loc_sz: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_loc_m_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    alias_loc_m_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    alias_slot: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
+    alias_type: int = dc.field(default=ABOT) | dc.field_options(unboxed='i32')
+    alias_base: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_offset: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    alias_sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)
+    alias_loc_sz: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_loc_m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    alias_loc_m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    alias_slot: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
 
 
 ##
@@ -704,12 +703,12 @@ class Tmp:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Addr:
     offset: Con = dc.field(default_factory=Con)
-    base: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    index: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    scale: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    base: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    index: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    scale: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 Mem: ta.TypeAlias = Addr
@@ -720,12 +719,12 @@ Mem: ta.TypeAlias = Addr
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Lnk:
     export: bool = False
     thread: bool = False
     common: bool = False
-    align: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    align: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     sec: str | None = None
     secf: str | None = None
 
@@ -742,7 +741,7 @@ LOC_SLOT_ADDR = 4
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class StackMapLoc:
     """Resolved physical location of one observed value at an `O.coldmap` site."""
 
@@ -752,7 +751,7 @@ class StackMapLoc:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ColdSite:
     """
     Generic cold stackmap site attached to `Fn.cold_sites` (referenced by `Ins(O.coldmap, ..., arg0=INT(idx))`).
@@ -882,14 +881,14 @@ class Fn:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Field:
-    type: int = dc.field(default=FEND) | dc.field_struct_options(unboxed='i32')
-    len: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')  # or index in typ[] for FTyp
+    type: int = dc.field(default=FEND) | dc.field_options(unboxed='i32')
+    len: int = dc.field(default=0) | dc.field_options(unboxed='i32')  # or index in typ[] for FTyp
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Typ:
     name: str = ''
     isdark: bool = False
@@ -908,13 +907,13 @@ class Typ:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Dat:
     type: int = DSTART
     name: str = ''
     lnk: Lnk | None = None
     # u.num; floats land here as their bit patterns
-    num: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
+    num: int = dc.field(default=0) | dc.field_options(unboxed=False)
     str_: str = ''  # u.str
     ref_name: str = ''  # u.ref.name
     ref_off: int = 0  # u.ref.off
@@ -927,7 +926,7 @@ class Dat:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Blk:
     phi: Phi | None = None
     ins: list[Ins] = dc.field(default_factory=list)
@@ -936,22 +935,22 @@ class Blk:
     s2: Blk | None = None
     link: Blk | None = None
 
-    id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    visit: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     idom: Blk | None = None
     dom: Blk | None = None
     dlink: Blk | None = None
     fron: list[Blk] | None = None
-    depth: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    depth: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     pred: list[Blk] = dc.field(default_factory=list)
     in_: BSet = dc.field(default_factory=BSet)
     out: BSet = dc.field(default_factory=BSet)
     gen: BSet = dc.field(default_factory=BSet)
-    nlive0: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    nlive1: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    loop: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    nlive0: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    nlive1: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    loop: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     name: str = ''
 
     # the IL comments kept for this block (options['comments']): written after its label, never part of the IR
@@ -975,7 +974,7 @@ class Blk:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Target:
     name: str
     apple: bool = False

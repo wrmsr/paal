@@ -29,27 +29,27 @@ class SymbolKind(Enum):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class SymbolDef(Abstract):
     pass
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class SectionSymbolDef(SymbolDef):
     section: Section
     offset: int
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class CommonSymbolDef(SymbolDef):
     size: int
     alignment: int
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class UndefinedSymbolDef(SymbolDef):
     pass
 
@@ -58,7 +58,7 @@ class UndefinedSymbolDef(SymbolDef):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Symbol:
     name: str
     binding: SymbolBinding

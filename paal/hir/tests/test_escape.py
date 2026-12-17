@@ -2854,7 +2854,7 @@ def test_wave4_unboxed_dict_int_borrowed_tuple_and_virtual_unboxed_struct(monkey
         x: ta.Any
         y: ta.Any
 
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     @dc.dataclass(slots=True)
     class Vec2U:
         x: int
@@ -2988,45 +2988,45 @@ def test_wave4_unboxed_dict_int_borrowed_tuple_and_virtual_unboxed_struct(monkey
 
 
 @pdc.dataclass(frozen=True, slots=True)
-@pdc.class_struct_options(no_gc=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestInlineSym:
-    type: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
-    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    type: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    id: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
 
 _TEST_INLINE_SYM_ZERO = _TestInlineSym(0, 0)
 
 
 @pdc.dataclass(slots=True)
-@pdc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@pdc.class_options(no_gc=True, arena=True, unboxed='auto')
 class _TestInlineCon:
-    kind: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
-    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_extra_options(inline=True)
-    bits: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i64')
+    kind: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_options(inline=True)
+    bits: int = pdc.field(default=0) | pdc.field_options(unboxed='i64')
 
 
 @pdc.dataclass(frozen=True, slots=True)
-@pdc.class_struct_options(no_gc=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestInlineRecMid:
-    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_extra_options(inline=True)
-    tag: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    sym: _TestInlineSym = pdc.field(default=_TEST_INLINE_SYM_ZERO) | pdc.field_options(inline=True)
+    tag: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
 
 @pdc.dataclass(slots=True)
-@pdc.class_struct_options(no_gc=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestInlineRecOuter:
-    mid: _TestInlineRecMid = pdc.field(default_factory=_TestInlineRecMid) | pdc.field_extra_options(inline=True)
+    mid: _TestInlineRecMid = pdc.field(default_factory=_TestInlineRecMid) | pdc.field_options(inline=True)
 
 
 @pdc.dataclass(frozen=True, slots=True)
 class _TestInlineTaggedSym:
     name: str
-    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    id: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
 
 @pdc.dataclass(slots=True)
 class _TestInlineNamedCon:
-    ts: _TestInlineTaggedSym = pdc.field() | pdc.field_extra_options(inline=True)
+    ts: _TestInlineTaggedSym = pdc.field() | pdc.field_options(inline=True)
 
 
 def _test_inline_make_pair(a: int, b: int) -> _TestInlineSym:
@@ -3035,7 +3035,7 @@ def _test_inline_make_pair(a: int, b: int) -> _TestInlineSym:
 
 def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
     """
-    Verify pure-Python `field_extra_options(inline=True)` + multi-block / spliced-join / cold-`FrameState`
+    Verify pure-Python `field_options(inline=True)` + multi-block / spliced-join / cold-`FrameState`
     `AllocInstance` scalar replacement (`VirtualRecord(ctor=None)`):
     - `read_sym`, `copy_sym`, `set_new_sym`, `set_new_sym_masked`, `cmp_syms`, recursive `read_rec`, boxed-slot
       `read_named`/`copy_named`, and non-inline helper `use_helper_sym` eliminate `AllocInstance` completely (0).
@@ -3194,36 +3194,36 @@ def test_inline_value_fields_and_multiblock_alloc_instance_escape() -> None:
 
 
 @pdc.dataclass(frozen=True, slots=True)
-@pdc.class_struct_options(no_gc=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestNullSym:
-    type: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
-    id: int = pdc.field(default=0) | pdc.field_struct_options(unboxed='i32')
+    type: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
+    id: int = pdc.field(default=0) | pdc.field_options(unboxed='i32')
 
 
 @pdc.dataclass(frozen=True, slots=True)
-@pdc.class_struct_options(no_gc=True)
+@pdc.class_options(no_gc=True)
 class _TestNullDef:
     name: str
     cls: int
 
 
 @pdc.dataclass(frozen=True, slots=True)
-@pdc.class_struct_options(no_gc=True)
+@pdc.class_options(no_gc=True)
 class _TestNullIns:
     op: int
     args: tuple[int, ...] = ()
-    dst: _TestNullDef | None = pdc.field(default=None) | pdc.field_extra_options(inline=True)
+    dst: _TestNullDef | None = pdc.field(default=None) | pdc.field_options(inline=True)
 
 
 @pdc.dataclass(slots=True)
-@pdc.class_struct_options(no_gc=True, unboxed='auto')
+@pdc.class_options(no_gc=True, unboxed='auto')
 class _TestNullCon:
-    sym: _TestNullSym | None = pdc.field(default=None) | pdc.field_extra_options(inline=True)
+    sym: _TestNullSym | None = pdc.field(default=None) | pdc.field_options(inline=True)
 
 
 def test_nullable_inline_value_fields_and_jump_threading() -> None:
     """
-    Verify nullable `field_extra_options(inline=True)` (`T | None`), HIR jump-threading,
+    Verify nullable `field_options(inline=True)` (`T | None`), HIR jump-threading,
     and frozen-dataclass `CallRecord` (`ctor.cell_addr != 0`) scalar replacement:
     - Producers (`make_null_ins_some`, `make_null_ins_none`) keep ONLY `AllocInstance _TestNullIns` (0 `_TestNullDef`).
     - Consumers (`read_null_ins_local`, `read_null_ins_attr`, `read_null_ins_with_dict`, `read_null_ins_direct`,

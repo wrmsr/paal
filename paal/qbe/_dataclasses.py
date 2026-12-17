@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
 
 
 @_register(
-    installer_sha1='60641e26355bc4e99eac19209b686d4693c7b82f',
+    installer_sha1='c8279d51874a0ef0bf72668475a931dcd1c660a5',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -43,7 +43,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
         ('paal.qbe.amd64.types', 'Amd64Op'),
     ),
 )
-def _process_dataclass__60641e26355bc4e99eac19209b686d4693c7b82f():
+def _process_dataclass__c8279d51874a0ef0bf72668475a931dcd1c660a5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -122,7 +122,11 @@ def _process_dataclass__60641e26355bc4e99eac19209b686d4693c7b82f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('nmem', 'zflag', 'lflag'),
+            annotation_fields=(
+                'nmem',
+                'zflag',
+                'lflag',
+            ),
             return_type=None,
         )
 
@@ -142,7 +146,7 @@ def _process_dataclass__60641e26355bc4e99eac19209b686d4693c7b82f():
 
 
 @_register(
-    installer_sha1='2fe453ef32542603b4a179ee54dbeaa26fa8c3a9',
+    installer_sha1='573cc1aa52e1e416b5e14d346f1692790ecdb52b',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -161,7 +165,7 @@ def _process_dataclass__60641e26355bc4e99eac19209b686d4693c7b82f():
         ('paal.qbe.arm64.pair', 'MemPair'),
     ),
 )
-def _process_dataclass__2fe453ef32542603b4a179ee54dbeaa26fa8c3a9():
+def _process_dataclass__573cc1aa52e1e416b5e14d346f1692790ecdb52b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -259,7 +263,16 @@ def _process_dataclass__2fe453ef32542603b4a179ee54dbeaa26fa8c3a9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('is_store', 'cls', 'r1', 'r2', 'base', 'off', 'is_slot', 'is_spill'),
+            annotation_fields=(
+                'is_store',
+                'cls',
+                'r1',
+                'r2',
+                'base',
+                'off',
+                'is_slot',
+                'is_spill',
+            ),
             return_type=None,
         )
 
@@ -284,7 +297,7 @@ def _process_dataclass__2fe453ef32542603b4a179ee54dbeaa26fa8c3a9():
 
 
 @_register(
-    installer_sha1='fc86adb0deef6e6220020ec7f021aa886c4a6253',
+    installer_sha1='afbe5e9bf3bea0f6617afac9f79b2405badd276a',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, True, False, False, False,"
@@ -299,7 +312,7 @@ def _process_dataclass__2fe453ef32542603b4a179ee54dbeaa26fa8c3a9():
         ('paal.qbe.cfg', '_Jmp'),
     ),
 )
-def _process_dataclass__fc86adb0deef6e6220020ec7f021aa886c4a6253():
+def _process_dataclass__afbe5e9bf3bea0f6617afac9f79b2405badd276a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -350,7 +363,12 @@ def _process_dataclass__fc86adb0deef6e6220020ec7f021aa886c4a6253():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('type', 'arg', 's1', 's2'),
+            annotation_fields=(
+                'type',
+                'arg',
+                's1',
+                's2',
+            ),
             return_type=None,
         )
 
@@ -371,7 +389,7 @@ def _process_dataclass__fc86adb0deef6e6220020ec7f021aa886c4a6253():
 
 
 @_register(
-    installer_sha1='b31696bf74cbc616d3f34aa2241fd6fc0a592bd5',
+    installer_sha1='f874ab229c1eb4fcbb15936dc97d687f1f34b047',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -385,7 +403,7 @@ def _process_dataclass__fc86adb0deef6e6220020ec7f021aa886c4a6253():
         ('paal.qbe.copy', '_Ext'),
     ),
 )
-def _process_dataclass__b31696bf74cbc616d3f34aa2241fd6fc0a592bd5():
+def _process_dataclass__f874ab229c1eb4fcbb15936dc97d687f1f34b047():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -461,7 +479,11 @@ def _process_dataclass__b31696bf74cbc616d3f34aa2241fd6fc0a592bd5():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('zext', 'nopw', 'usew'),
+            annotation_fields=(
+                'zext',
+                'nopw',
+                'usew',
+            ),
             return_type=None,
         )
 
@@ -481,7 +503,7 @@ def _process_dataclass__b31696bf74cbc616d3f34aa2241fd6fc0a592bd5():
 
 
 @_register(
-    installer_sha1='60f96f0899700a57d669ae07f94668564c98b631',
+    installer_sha1='9d7d0bc5a0057290a2e20548d46f48442d6718ec',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -499,7 +521,7 @@ def _process_dataclass__b31696bf74cbc616d3f34aa2241fd6fc0a592bd5():
         ('paal.qbe.emit', 'ColdTramp'),
     ),
 )
-def _process_dataclass__60f96f0899700a57d669ae07f94668564c98b631():
+def _process_dataclass__9d7d0bc5a0057290a2e20548d46f48442d6718ec():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -556,7 +578,15 @@ def _process_dataclass__60f96f0899700a57d669ae07f94668564c98b631():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('tid', 'is_ret', 'handler', 'handler_indirect', 'ctx', 'ctx_indirect', 'uses_fpr'),
+            annotation_fields=(
+                'tid',
+                'is_ret',
+                'handler',
+                'handler_indirect',
+                'ctx',
+                'ctx_indirect',
+                'uses_fpr',
+            ),
             return_type=None,
         )
 
@@ -580,7 +610,7 @@ def _process_dataclass__60f96f0899700a57d669ae07f94668564c98b631():
 
 
 @_register(
-    installer_sha1='dbfb41ee90943ae7c523501620d79b2aa27748ab',
+    installer_sha1='52162a6c37fa98948f79217c1f4feb2fb78f9492',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -593,7 +623,7 @@ def _process_dataclass__60f96f0899700a57d669ae07f94668564c98b631():
         ('paal.qbe.emit', '_Asmbits'),
     ),
 )
-def _process_dataclass__dbfb41ee90943ae7c523501620d79b2aa27748ab():
+def _process_dataclass__52162a6c37fa98948f79217c1f4feb2fb78f9492():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -634,7 +664,10 @@ def _process_dataclass__dbfb41ee90943ae7c523501620d79b2aa27748ab():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('n', 'size'),
+            annotation_fields=(
+                'n',
+                'size',
+            ),
             return_type=None,
         )
 
@@ -653,7 +686,7 @@ def _process_dataclass__dbfb41ee90943ae7c523501620d79b2aa27748ab():
 
 
 @_register(
-    installer_sha1='01c80af3a951b45929164810d707801c9bd58654',
+    installer_sha1='58a4be4945e74a89662c7e993650567183b8f794',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, 'auto', False, False, Fal"
@@ -698,7 +731,7 @@ def _process_dataclass__dbfb41ee90943ae7c523501620d79b2aa27748ab():
         ('paal.qbe.live', '_DenseLive'),
     ),
 )
-def _process_dataclass__01c80af3a951b45929164810d707801c9bd58654():
+def _process_dataclass__58a4be4945e74a89662c7e993650567183b8f794():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -845,7 +878,45 @@ def _process_dataclass__01c80af3a951b45929164810d707801c9bd58654():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('tmp', 'mem', 'cold_sites', 'retregs', 'argregs', 'use_r', 'kill_r', 'gen_r', 'in_r', 'out_r', 'use_w', 'kill_w', 'gen_w', 'in_w', 'out_w', 'zero_blk', 'has_phi', 'phidef_r', 'phidef_w', 'phiarg_r', 'phiarg_w', 'stamp', 'seen1', 'seen2', 'f_w', 'over_state', 'over_stamp', 'm2', 'nlv', 'rglob', 'freg', 'nblk', 'nw', 'nrglob', 'nrsave0', 'nrsave1', 'has_f'),
+            annotation_fields=(
+                'tmp',
+                'mem',
+                'cold_sites',
+                'retregs',
+                'argregs',
+                'use_r',
+                'kill_r',
+                'gen_r',
+                'in_r',
+                'out_r',
+                'use_w',
+                'kill_w',
+                'gen_w',
+                'in_w',
+                'out_w',
+                'zero_blk',
+                'has_phi',
+                'phidef_r',
+                'phidef_w',
+                'phiarg_r',
+                'phiarg_w',
+                'stamp',
+                'seen1',
+                'seen2',
+                'f_w',
+                'over_state',
+                'over_stamp',
+                'm2',
+                'nlv',
+                'rglob',
+                'freg',
+                'nblk',
+                'nw',
+                'nrglob',
+                'nrsave0',
+                'nrsave1',
+                'has_f',
+            ),
             return_type=None,
         )
 
@@ -899,7 +970,7 @@ def _process_dataclass__01c80af3a951b45929164810d707801c9bd58654():
 
 
 @_register(
-    installer_sha1='d13dba738b405a63a4fa64e60e53b190769fdf2b',
+    installer_sha1='aca0660a4e90f2360da007257611933bf0f2b173',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, 'auto', False, False, Fal"
@@ -941,7 +1012,7 @@ def _process_dataclass__01c80af3a951b45929164810d707801c9bd58654():
         ('paal.qbe.live', '_SparseLive'),
     ),
 )
-def _process_dataclass__d13dba738b405a63a4fa64e60e53b190769fdf2b():
+def _process_dataclass__aca0660a4e90f2360da007257611933bf0f2b173():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1079,7 +1150,42 @@ def _process_dataclass__d13dba738b405a63a4fa64e60e53b190769fdf2b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('tmp', 'mem', 'cold_sites', 'retregs', 'argregs', 'use_r', 'kill_r', 'gen_r', 'in_r', 'out_r', 'use_s', 'kill_s', 'gen_s', 'out_s', 'has_phi', 'phidef_r', 'phidef_s', 'phiarg_r', 'phiarg_s', 'stamp', 'seen1', 'seen2', 'f_set', 'over_state', 'over_stamp', 'm2', 'nlv', 'rglob', 'freg', 'nblk', 'nrglob', 'nrsave0', 'nrsave1', 'has_f'),
+            annotation_fields=(
+                'tmp',
+                'mem',
+                'cold_sites',
+                'retregs',
+                'argregs',
+                'use_r',
+                'kill_r',
+                'gen_r',
+                'in_r',
+                'out_r',
+                'use_s',
+                'kill_s',
+                'gen_s',
+                'out_s',
+                'has_phi',
+                'phidef_r',
+                'phidef_s',
+                'phiarg_r',
+                'phiarg_s',
+                'stamp',
+                'seen1',
+                'seen2',
+                'f_set',
+                'over_state',
+                'over_stamp',
+                'm2',
+                'nlv',
+                'rglob',
+                'freg',
+                'nblk',
+                'nrglob',
+                'nrsave0',
+                'nrsave1',
+                'has_f',
+            ),
             return_type=None,
         )
 
@@ -1130,7 +1236,7 @@ def _process_dataclass__d13dba738b405a63a4fa64e60e53b190769fdf2b():
 
 
 @_register(
-    installer_sha1='2d6ff574d396a3e08dc81982f193cb4d50005da6',
+    installer_sha1='1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1148,7 +1254,7 @@ def _process_dataclass__d13dba738b405a63a4fa64e60e53b190769fdf2b():
         ('paal.qbe.load', '_Insert'),
     ),
 )
-def _process_dataclass__2d6ff574d396a3e08dc81982f193cb4d50005da6():
+def _process_dataclass__1e4bfa4482ee88bb2ac67ac150b5a2ef4ed85d2b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1211,7 +1317,15 @@ def _process_dataclass__2d6ff574d396a3e08dc81982f193cb4d50005da6():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('isphi', 'num', 'bid', 'off', 'ins', 'phi_m', 'phi_p'),
+            annotation_fields=(
+                'isphi',
+                'num',
+                'bid',
+                'off',
+                'ins',
+                'phi_m',
+                'phi_p',
+            ),
             return_type=None,
         )
 
@@ -1235,7 +1349,7 @@ def _process_dataclass__2d6ff574d396a3e08dc81982f193cb4d50005da6():
 
 
 @_register(
-    installer_sha1='99222ab99045674d742ef99ac1debe237820252b',
+    installer_sha1='55d5784e88a97b47914afa0d34d5f7b726172771',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1249,7 +1363,7 @@ def _process_dataclass__2d6ff574d396a3e08dc81982f193cb4d50005da6():
         ('paal.qbe.load', '_Loc'),
     ),
 )
-def _process_dataclass__99222ab99045674d742ef99ac1debe237820252b():
+def _process_dataclass__55d5784e88a97b47914afa0d34d5f7b726172771():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1296,7 +1410,11 @@ def _process_dataclass__99222ab99045674d742ef99ac1debe237820252b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('type', 'off', 'blk'),
+            annotation_fields=(
+                'type',
+                'off',
+                'blk',
+            ),
             return_type=None,
         )
 
@@ -1316,7 +1434,7 @@ def _process_dataclass__99222ab99045674d742ef99ac1debe237820252b():
 
 
 @_register(
-    installer_sha1='050ae9eb36e89a7f6dd47cd7bed872d9d46fae4b',
+    installer_sha1='54a682786ffe52efb30f4bfa307521b4afda5bc2',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -1331,7 +1449,7 @@ def _process_dataclass__99222ab99045674d742ef99ac1debe237820252b():
         ('paal.qbe.load', '_Slice'),
     ),
 )
-def _process_dataclass__050ae9eb36e89a7f6dd47cd7bed872d9d46fae4b():
+def _process_dataclass__54a682786ffe52efb30f4bfa307521b4afda5bc2():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1382,7 +1500,12 @@ def _process_dataclass__050ae9eb36e89a7f6dd47cd7bed872d9d46fae4b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('ref', 'off', 'sz', 'cls'),
+            annotation_fields=(
+                'ref',
+                'off',
+                'sz',
+                'cls',
+            ),
             return_type=None,
         )
 
@@ -1403,7 +1526,7 @@ def _process_dataclass__050ae9eb36e89a7f6dd47cd7bed872d9d46fae4b():
 
 
 @_register(
-    installer_sha1='719a2c211856c2f5e3d9f24d5a80cbb8fac5bbd3',
+    installer_sha1='fe94808135089165aeb8f48ecd79d6ddc81a7069',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1416,7 +1539,7 @@ def _process_dataclass__050ae9eb36e89a7f6dd47cd7bed872d9d46fae4b():
         ('paal.qbe.mem', '_Range'),
     ),
 )
-def _process_dataclass__719a2c211856c2f5e3d9f24d5a80cbb8fac5bbd3():
+def _process_dataclass__fe94808135089165aeb8f48ecd79d6ddc81a7069():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1459,7 +1582,10 @@ def _process_dataclass__719a2c211856c2f5e3d9f24d5a80cbb8fac5bbd3():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('a', 'b'),
+            annotation_fields=(
+                'a',
+                'b',
+            ),
             return_type=None,
         )
 
@@ -1478,7 +1604,7 @@ def _process_dataclass__719a2c211856c2f5e3d9f24d5a80cbb8fac5bbd3():
 
 
 @_register(
-    installer_sha1='33366e6d31a3908c97b938c0ac86ffc1d2f0ff88',
+    installer_sha1='caf0407d13ef2fd0a59686f3ef2d5ebccd18649b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, False, True, False, False, False, None, False, False, Fal"
@@ -1496,7 +1622,7 @@ def _process_dataclass__719a2c211856c2f5e3d9f24d5a80cbb8fac5bbd3():
         ('paal.qbe.mem', '_Slot'),
     ),
 )
-def _process_dataclass__33366e6d31a3908c97b938c0ac86ffc1d2f0ff88():
+def _process_dataclass__caf0407d13ef2fd0a59686f3ef2d5ebccd18649b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1538,7 +1664,15 @@ def _process_dataclass__33366e6d31a3908c97b938c0ac86ffc1d2f0ff88():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('t', 'sz', 'm', 'l', 'r', 's', 'st'),
+            annotation_fields=(
+                't',
+                'sz',
+                'm',
+                'l',
+                'r',
+                's',
+                'st',
+            ),
             return_type=None,
         )
 
@@ -1562,7 +1696,7 @@ def _process_dataclass__33366e6d31a3908c97b938c0ac86ffc1d2f0ff88():
 
 
 @_register(
-    installer_sha1='007a099dd5d1ff2be14aa02cb0ba852f94bc0517',
+    installer_sha1='aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1576,7 +1710,7 @@ def _process_dataclass__33366e6d31a3908c97b938c0ac86ffc1d2f0ff88():
         ('paal.qbe.mem', '_Store'),
     ),
 )
-def _process_dataclass__007a099dd5d1ff2be14aa02cb0ba852f94bc0517():
+def _process_dataclass__aa2b9c1cd46cc6a470eb2d56cbaf5dba9d271ce0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1623,7 +1757,11 @@ def _process_dataclass__007a099dd5d1ff2be14aa02cb0ba852f94bc0517():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('ip', 'i', 'i1'),
+            annotation_fields=(
+                'ip',
+                'i',
+                'i1',
+            ),
             return_type=None,
         )
 
@@ -1643,7 +1781,7 @@ def _process_dataclass__007a099dd5d1ff2be14aa02cb0ba852f94bc0517():
 
 
 @_register(
-    installer_sha1='17f92b00992c8acdc2b610d6b7a116ed75e9b17f',
+    installer_sha1='328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1657,7 +1795,7 @@ def _process_dataclass__007a099dd5d1ff2be14aa02cb0ba852f94bc0517():
         ('paal.qbe.rega', '_Pm'),
     ),
 )
-def _process_dataclass__17f92b00992c8acdc2b610d6b7a116ed75e9b17f():
+def _process_dataclass__328279b11b4bbd2b8e274c0d9e00dc8eaa029b8f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1704,7 +1842,11 @@ def _process_dataclass__17f92b00992c8acdc2b610d6b7a116ed75e9b17f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('src', 'dst', 'cls'),
+            annotation_fields=(
+                'src',
+                'dst',
+                'cls',
+            ),
             return_type=None,
         )
 
@@ -1724,7 +1866,7 @@ def _process_dataclass__17f92b00992c8acdc2b610d6b7a116ed75e9b17f():
 
 
 @_register(
-    installer_sha1='e6bcdf5f712f57e520041c894b25b270dfe6f8c4',
+    installer_sha1='5a4039a371869ed1eb776ce2cb4ae02629a3a2a3',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1744,7 +1886,7 @@ def _process_dataclass__17f92b00992c8acdc2b610d6b7a116ed75e9b17f():
         ('paal.qbe.rega', '_RMap'),
     ),
 )
-def _process_dataclass__e6bcdf5f712f57e520041c894b25b270dfe6f8c4():
+def _process_dataclass__5a4039a371869ed1eb776ce2cb4ae02629a3a2a3():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1811,7 +1953,17 @@ def _process_dataclass__e6bcdf5f712f57e520041c894b25b270dfe6f8c4():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('reg', 'ts', 'rt', 'w', 'n', 'wmask_lo', 'wmask_hi', 'rmask_lo', 'rmask_hi'),
+            annotation_fields=(
+                'reg',
+                'ts',
+                'rt',
+                'w',
+                'n',
+                'wmask_lo',
+                'wmask_hi',
+                'rmask_lo',
+                'rmask_hi',
+            ),
             return_type=None,
         )
 
@@ -1837,7 +1989,7 @@ def _process_dataclass__e6bcdf5f712f57e520041c894b25b270dfe6f8c4():
 
 
 @_register(
-    installer_sha1='766a341b5d95172e13e06f185099f988827e299b',
+    installer_sha1='b8dc62b1635127ae5f521a768cf3b0af45971656',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -1881,7 +2033,7 @@ def _process_dataclass__e6bcdf5f712f57e520041c894b25b270dfe6f8c4():
         ('paal.qbe.rega', '_Rega'),
     ),
 )
-def _process_dataclass__766a341b5d95172e13e06f185099f988827e299b():
+def _process_dataclass__b8dc62b1635127ae5f521a768cf3b0af45971656():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2046,7 +2198,44 @@ def _process_dataclass__766a341b5d95172e13e06f185099f988827e299b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('_ctx', '_tmp', '_mem', '_pm', '_pm_status', '_pm_cyc', '_m0_ts', '_m0_rs', '_ra_k', '_ra_v', '_prio_keys', '_rl_buf', '_snap_ts', '_snap_rs', '_rsave_mask', '_gpr_mask', '_fpr_mask', '_regu_lo', '_regu_hi', '_npm', '_pm_k', '_snap_pos', '_loop', '_stmov', '_stblk', '_gpr0', '_gpr1', '_fpr0', '_fpr1', '_nreg', '_gpr_lo', '_gpr_hi', '_fpr_lo', '_fpr_hi', '_two_addr', '_fn'),
+            annotation_fields=(
+                '_ctx',
+                '_tmp',
+                '_mem',
+                '_pm',
+                '_pm_status',
+                '_pm_cyc',
+                '_m0_ts',
+                '_m0_rs',
+                '_ra_k',
+                '_ra_v',
+                '_prio_keys',
+                '_rl_buf',
+                '_snap_ts',
+                '_snap_rs',
+                '_rsave_mask',
+                '_gpr_mask',
+                '_fpr_mask',
+                '_regu_lo',
+                '_regu_hi',
+                '_npm',
+                '_pm_k',
+                '_snap_pos',
+                '_loop',
+                '_stmov',
+                '_stblk',
+                '_gpr0',
+                '_gpr1',
+                '_fpr0',
+                '_fpr1',
+                '_nreg',
+                '_gpr_lo',
+                '_gpr_hi',
+                '_fpr_lo',
+                '_fpr_hi',
+                '_two_addr',
+                '_fn',
+            ),
             return_type=None,
         )
 
@@ -2099,7 +2288,7 @@ def _process_dataclass__766a341b5d95172e13e06f185099f988827e299b():
 
 
 @_register(
-    installer_sha1='9a46bafa359485c18e7c8eb76fd272ecaf858fd1',
+    installer_sha1='eab37c14112b6a08fd1bf06ac396f3cfa966fdfd',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, True, False, False, False,"
@@ -2114,7 +2303,7 @@ def _process_dataclass__766a341b5d95172e13e06f185099f988827e299b():
         ('paal.qbe.rega', '_SavedMap'),
     ),
 )
-def _process_dataclass__9a46bafa359485c18e7c8eb76fd272ecaf858fd1():
+def _process_dataclass__eab37c14112b6a08fd1bf06ac396f3cfa966fdfd():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2165,7 +2354,12 @@ def _process_dataclass__9a46bafa359485c18e7c8eb76fd272ecaf858fd1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('off', 'n', 'rmask_lo', 'rmask_hi'),
+            annotation_fields=(
+                'off',
+                'n',
+                'rmask_lo',
+                'rmask_hi',
+            ),
             return_type=None,
         )
 
@@ -2186,7 +2380,7 @@ def _process_dataclass__9a46bafa359485c18e7c8eb76fd272ecaf858fd1():
 
 
 @_register(
-    installer_sha1='51dd3b6d7cfa5c00cef2fc55921007250e2a0c3d',
+    installer_sha1='664c84edebc109b0c0c5b5e412fab0473b195fd5',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -2199,7 +2393,7 @@ def _process_dataclass__9a46bafa359485c18e7c8eb76fd272ecaf858fd1():
         ('paal.qbe.rv64.targ', 'Rv64Op'),
     ),
 )
-def _process_dataclass__51dd3b6d7cfa5c00cef2fc55921007250e2a0c3d():
+def _process_dataclass__664c84edebc109b0c0c5b5e412fab0473b195fd5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2268,7 +2462,9 @@ def _process_dataclass__51dd3b6d7cfa5c00cef2fc55921007250e2a0c3d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('imm',),
+            annotation_fields=(
+                'imm',
+            ),
             return_type=None,
         )
 
@@ -2286,7 +2482,7 @@ def _process_dataclass__51dd3b6d7cfa5c00cef2fc55921007250e2a0c3d():
 
 
 @_register(
-    installer_sha1='827c7e5de7662c0dffeb545bf43f53b7861720c7',
+    installer_sha1='079b46d8c240ff8ae8f86cdc51ca7874a402d367',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, True, None, False, False, False,"
@@ -2300,7 +2496,7 @@ def _process_dataclass__51dd3b6d7cfa5c00cef2fc55921007250e2a0c3d():
         ('paal.qbe.ssa', '_Name'),
     ),
 )
-def _process_dataclass__827c7e5de7662c0dffeb545bf43f53b7861720c7():
+def _process_dataclass__079b46d8c240ff8ae8f86cdc51ca7874a402d367():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2345,7 +2541,11 @@ def _process_dataclass__827c7e5de7662c0dffeb545bf43f53b7861720c7():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('r', 'b', 'up'),
+            annotation_fields=(
+                'r',
+                'b',
+                'up',
+            ),
             return_type=None,
         )
 
@@ -2365,7 +2565,7 @@ def _process_dataclass__827c7e5de7662c0dffeb545bf43f53b7861720c7():
 
 
 @_register(
-    installer_sha1='c63327961a6e786d3986c96459771228a3a584b3',
+    installer_sha1='b684b4600b9b7fae4001bda3fb1b296586919e91',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, True, False, True, False, False, False"
@@ -2400,7 +2600,7 @@ def _process_dataclass__827c7e5de7662c0dffeb545bf43f53b7861720c7():
         ('paal.qbe.stack', '_WideState'),
     ),
 )
-def _process_dataclass__c63327961a6e786d3986c96459771228a3a584b3():
+def _process_dataclass__b684b4600b9b7fae4001bda3fb1b296586919e91():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2540,7 +2740,34 @@ def _process_dataclass__c63327961a6e786d3986c96459771228a3a584b3():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('first_slot', 'fn_slot', 'nw', 'ew', 'tail_mask1', 'tail_mask2', 'cold_sites', 'mem', 'idx_arr', 'widths_arr', 'used_arr', 'use_w', 'kill_w', 'interf_w', 'live_w', 'slot_wi', 'slot_bit', 'all_ops', 'blk_jmp', 'colored_w', 'placed_pos', 'busy_w', 'pos_wi', 'pos_bit1', 'pos_bit2', 'loc_arr'),
+            annotation_fields=(
+                'first_slot',
+                'fn_slot',
+                'nw',
+                'ew',
+                'tail_mask1',
+                'tail_mask2',
+                'cold_sites',
+                'mem',
+                'idx_arr',
+                'widths_arr',
+                'used_arr',
+                'use_w',
+                'kill_w',
+                'interf_w',
+                'live_w',
+                'slot_wi',
+                'slot_bit',
+                'all_ops',
+                'blk_jmp',
+                'colored_w',
+                'placed_pos',
+                'busy_w',
+                'pos_wi',
+                'pos_bit1',
+                'pos_bit2',
+                'loc_arr',
+            ),
             return_type=None,
         )
 

@@ -158,6 +158,7 @@ def test_codegen_cascading_cross_pkg_courtesy_and_cleanup(
         assert 'CascadedModel' in root_src
         assert 'OwnedRow' not in root_src
         assert 'IgnoredTestModel' not in root_src
+        assert "annotation_fields=(\n                'x',\n                'ref',\n            )," in root_src
         assert 'OwnedRow' in own_src
         assert '_process_dataclass_post' in own_src
 

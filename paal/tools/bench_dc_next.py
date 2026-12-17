@@ -126,16 +126,16 @@ class InsSlot:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
 class InsNoGcArena:
     """Current self-accel champion: `no_gc` + unboxed C members + `Arena`."""
 
-    op: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    cls: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    to: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='u32')
-    arg0: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='u32')
-    arg1: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='u32')
-    iid: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
+    op: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    cls: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    to: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    arg0: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    arg1: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    iid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
 
 
 class FlatInsView:
@@ -1699,25 +1699,25 @@ class TmpSlot:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
 class TmpNoGcArena:
     """Current self-accel `Tmp` champion (`no_gc` + unboxed C members + `Arena`)."""
 
     name: str = ''
-    use_off: int = paal_dc.field(default=-1) | paal_dc.field_struct_options(unboxed='i32')
-    use_cap: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    ndef: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    nuse: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    bid: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    cost: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='u32')
-    slot: int = paal_dc.field(default=-1) | paal_dc.field_struct_options(unboxed='i32')
-    cls: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    phi: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    width: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    visit: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    hint_r: int = paal_dc.field(default=-1) | paal_dc.field_struct_options(unboxed='i32')
-    hint_w: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    alias_type: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
+    use_off: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    use_cap: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    ndef: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    nuse: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    bid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    cost: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    slot: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    cls: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    phi: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    width: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    visit: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    hint_r: int = paal_dc.field(default=-1) | paal_dc.field_options(unboxed='i32')
+    hint_w: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    alias_type: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
 
 
 class FlatTmpView:
@@ -2418,18 +2418,18 @@ class SynthBlkBaseline:
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
 class SynthJmpNoGc:
-    type: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    arg: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='u32')
-    bit: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
-    flags: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
+    type: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    arg: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='u32')
+    bit: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
+    flags: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
 
 
 @paal_dc.dataclass(slots=True)
-@paal_dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@paal_dc.class_options(no_gc=True, arena=True, unboxed=True)
 class SynthBlkNoGc:
-    bid: int = paal_dc.field(default=0) | paal_dc.field_struct_options(unboxed='i32')
+    bid: int = paal_dc.field(default=0) | paal_dc.field_options(unboxed='i32')
     ins: list[InsNoGcArena] = paal_dc.field(default_factory=list)
     jmp: SynthJmpNoGc = paal_dc.field(default_factory=SynthJmpNoGc)
 

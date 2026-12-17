@@ -141,7 +141,7 @@ class Cls(enum.IntEnum):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Agg:
     """An aggregate class, ``:name``: a type from a TypeDef."""
 
@@ -171,14 +171,14 @@ class Size(Enum):
 
 
 @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Operand:
     def render(self) -> str:
         raise NotImplementedError
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Temp(Operand):
     name: str
 
@@ -187,7 +187,7 @@ class Temp(Operand):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Int(Operand):
     """An integer constant as a signed 64-bit value: the lexer reads ``18446744073709551615`` as -1."""
 
@@ -202,7 +202,7 @@ class Int(Operand):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Single(Operand):
     """``s_<float>``: the value as read, before rounding to single precision (the Builder rounds)."""
 
@@ -213,7 +213,7 @@ class Single(Operand):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Double(Operand):
     value: float
 
@@ -222,7 +222,7 @@ class Double(Operand):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Global(Operand):
     """A symbol's address, ``[extern] [thread] $name``."""
 
@@ -239,7 +239,7 @@ class Global(Operand):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Def:
     """An instruction's result, ``%name =cls``."""
 
@@ -251,7 +251,7 @@ class Def:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Arg:
     cls: ClsSpec
     value: Operand
@@ -261,7 +261,7 @@ class Arg:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class EnvArg:
     value: Operand
 
@@ -270,7 +270,7 @@ class EnvArg:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class VarArgs:
     """``...`` in a call's arguments: where the variadic ones start."""
 
@@ -279,7 +279,7 @@ class VarArgs:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Param:
     cls: ClsSpec
     name: str
@@ -289,7 +289,7 @@ class Param:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class EnvParam:
     name: str
 
@@ -298,7 +298,7 @@ class EnvParam:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Linkage:
     export: bool = False
     thread: bool = False
@@ -329,7 +329,7 @@ class Linkage:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class TypeField:
     size: Size | Agg
     count: int = 1
@@ -340,7 +340,7 @@ class TypeField:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class SymRef:
     """A symbol's address (plus an offset) as a data item."""
 
@@ -353,7 +353,7 @@ class SymRef:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Str:
     """A string data item: the literal as written, quotes and escapes included."""
 
@@ -368,7 +368,7 @@ class Str:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Record:
     loc: int = dc.field(default=0, kw_only=True, compare=False, repr=False)  # source line (0: no source)
 
@@ -377,7 +377,7 @@ class Record:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Comment(Record):
     """A ``#`` comment's text, stripped. Kept on the block it appears in (``options['comments']``), never in the IR."""
 
@@ -390,7 +390,7 @@ class Comment(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class DbgFile(Record):
     name: str  # a string literal
 
@@ -399,7 +399,7 @@ class DbgFile(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class TypeDef(Record):
     """
     ``type :name = [align N] {...}``: one variant of fields, one or more for a union (``union``), or none for an opaque
@@ -433,7 +433,7 @@ class TypeDef(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class DataBegin(Record):
     name: str
     align: int | None = None
@@ -445,7 +445,7 @@ class DataBegin(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class DataItem(Record):
     size: Size
     value: DataValue
@@ -455,14 +455,14 @@ class DataItem(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class DataEnd(Record):
     def render(self) -> str:
         return '}'
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class FuncBegin(Record):
     name: str
     ret: ClsSpec | None = None  # None: returns nothing
@@ -477,14 +477,14 @@ class FuncBegin(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class FuncEnd(Record):
     def render(self) -> str:
         return '}'
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Label(Record):
     name: str
 
@@ -493,9 +493,9 @@ class Label(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Phi(Record):
-    dst: Def = dc.field() | dc.field_extra_options(inline=True)
+    dst: Def = dc.field() | dc.field_options(inline=True)
     incoming: tuple[tuple[str, Operand], ...]  # type: ignore[misc]  # (predecessor label, value)
 
     def render(self) -> str:
@@ -504,7 +504,7 @@ class Phi(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Ins(Record):
     """
     Any instruction but phi, call and blit. Without ``dst`` it is a store or ``vastart``. Operands past the second are
@@ -513,7 +513,7 @@ class Ins(Record):
 
     op: int
     args: tuple[Operand, ...] = ()
-    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
 
     def render(self) -> str:
         s = op_name(self.op)
@@ -523,11 +523,11 @@ class Ins(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Call(Record):
     fn: Operand
     args: tuple[CallArg, ...] = ()
-    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
 
     def render(self) -> str:
         s = f'call {self.fn.render()}({", ".join(a.render() for a in self.args)})'
@@ -535,7 +535,7 @@ class Call(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Blit(Record):
     """Copy ``size`` bytes (a constant) from address ``src`` to address ``dst``."""
 
@@ -548,7 +548,7 @@ class Blit(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class DbgLoc(Record):
     line: int
     col: int = 0
@@ -558,7 +558,7 @@ class DbgLoc(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Jmp(Record):
     target: str
 
@@ -567,7 +567,7 @@ class Jmp(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Jnz(Record):
     cond: Operand
     if_true: str
@@ -578,7 +578,7 @@ class Jnz(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Ret(Record):
     value: Operand | None = None
 
@@ -587,7 +587,7 @@ class Ret(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ColdTarget:
     """
     A constant handler or context specifier for `ColdMap`: either a direct `Int` / `SymRef` (`indirect=False`) or an
@@ -606,7 +606,7 @@ class ColdTarget:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ColdMap(Record):
     """
     Generic cold stackmap site:
@@ -619,7 +619,7 @@ class ColdMap(Record):
     ctx: ColdTarget
     vals: tuple[Operand, ...] = ()
     is_ret: bool = True
-    dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
 
     def render(self) -> str:
         vs = ', '.join(v.render() for v in self.vals)
@@ -632,7 +632,7 @@ class ColdMap(Record):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Hlt(Record):
     def render(self) -> str:
         return 'hlt'

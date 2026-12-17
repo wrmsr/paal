@@ -159,7 +159,7 @@ def _count_words_f(out_w: array.array, f_w: array.array, base: int, nw: int) -> 
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _SparseLive:
     tmp: list[Tmp]
     mem: list[Addr]
@@ -188,12 +188,12 @@ class _SparseLive:
     over_stamp: array.array
     m2: list[int]
     nlv: list[int]
-    rglob: int = dc.field() | dc.field_struct_options(unboxed=False)
-    freg: int = dc.field() | dc.field_struct_options(unboxed=False)
-    nblk: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrglob: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrsave0: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrsave1: int = dc.field() | dc.field_struct_options(unboxed='i32')
+    rglob: int = dc.field() | dc.field_options(unboxed=False)
+    freg: int = dc.field() | dc.field_options(unboxed=False)
+    nblk: int = dc.field() | dc.field_options(unboxed='i32')
+    nrglob: int = dc.field() | dc.field_options(unboxed='i32')
+    nrsave0: int = dc.field() | dc.field_options(unboxed='i32')
+    nrsave1: int = dc.field() | dc.field_options(unboxed='i32')
     has_f: bool = False
 
     def scan_blk(self, b: Blk) -> None:
@@ -797,7 +797,7 @@ def _fill_live_sparse(ctx: Context, f: Fn) -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _DenseLive:
     tmp: list[Tmp]
     mem: list[Addr]
@@ -828,13 +828,13 @@ class _DenseLive:
     over_stamp: array.array
     m2: list[int]
     nlv: list[int]
-    rglob: int = dc.field() | dc.field_struct_options(unboxed=False)
-    freg: int = dc.field() | dc.field_struct_options(unboxed=False)
-    nblk: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nw: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrglob: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrsave0: int = dc.field() | dc.field_struct_options(unboxed='i32')
-    nrsave1: int = dc.field() | dc.field_struct_options(unboxed='i32')
+    rglob: int = dc.field() | dc.field_options(unboxed=False)
+    freg: int = dc.field() | dc.field_options(unboxed=False)
+    nblk: int = dc.field() | dc.field_options(unboxed='i32')
+    nw: int = dc.field() | dc.field_options(unboxed='i32')
+    nrglob: int = dc.field() | dc.field_options(unboxed='i32')
+    nrsave0: int = dc.field() | dc.field_options(unboxed='i32')
+    nrsave1: int = dc.field() | dc.field_options(unboxed='i32')
     has_f: bool = False
 
     def scan_blk(self, b: Blk) -> None:

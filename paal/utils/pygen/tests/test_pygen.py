@@ -17,6 +17,7 @@ from .. import NameScope
 from .. import PyWriter
 from .. import UncacheableKeyError
 from .. import aot
+from .. import call_with_cloned_code
 from .. import clone_attr_code
 from .. import clone_code
 from .. import exec_module
@@ -303,6 +304,14 @@ def test_runtime_exec_module_and_code_cloning():
     assert h1.x.fget.__code__ is not h2.x.fget.__code__
     assert r1(None) == 'ok'
     assert h1().x == 1
+
+    # Test call_with_cloned_code clones nested code objects before MAKE_FUNCTION runs
+    r3, h3 = call_with_cloned_code(make_pair)
+    r4, h4 = call_with_cloned_code(make_pair)
+    assert r3.__wrapped__.__code__ is not r4.__wrapped__.__code__
+    assert h3.x.fget.__code__ is not h4.x.fget.__code__
+    assert r3(None) == 'ok' and r4(None) == 'ok'
+    assert h3().x == 1 and h4().x == 1
 
 
 def test_aot_courteous_file_io():

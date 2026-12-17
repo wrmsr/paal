@@ -402,16 +402,16 @@ def test_wave5b_frameless_nested_ctor_dead_end_cold_branch_and_wrapper(monkeypat
 from paal.utils import dataclasses as dc
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Inner:
-    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    val: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Outer:
     label: str
-    code: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    code: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     inner: Inner = dc.field(default_factory=Inner)
 
 def make_outer(label: str, code: int) -> Outer:

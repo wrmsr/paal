@@ -65,18 +65,18 @@ _COMMUTES: ta.Sequence[bool] = tuple(bool(optab[op].commutes) for op in range(NO
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _SavedMap:
     """Compact POD boundary map referencing slices of `_Rega._snap_ts` / `_Rega._snap_rs`."""
 
-    off: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    n: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    rmask_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    rmask_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
+    off: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    rmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    rmask_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _RMap:
     """Active register map backed by flat `array('i')` buffers (`reg[t] -> r` or `-1`) plus unboxed u32 bitmasks."""
 
@@ -84,11 +84,11 @@ class _RMap:
     ts: array.array
     rt: array.array
     w: array.array
-    n: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    wmask_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    wmask_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    rmask_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    rmask_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
+    n: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    wmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    wmask_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    rmask_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    rmask_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
 
 
 def _make_rmap(ntmp: int) -> _RMap:
@@ -101,11 +101,11 @@ def _make_rmap(ntmp: int) -> _RMap:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _Pm:
-    src: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    dst: Ref = dc.field(default=R) | dc.field_struct_options(unboxed='u32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    src: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    dst: Ref = dc.field(default=R) | dc.field_options(unboxed='u32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 _TO_MOVE = 0
@@ -122,7 +122,7 @@ def _sfind(snap_ts: array.array, snap_rs: array.array, off: int, n: int, t: int)
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _Rega:
     _ctx: Context
     _tmp: list[Tmp]
@@ -138,27 +138,27 @@ class _Rega:
     _rl_buf: array.array
     _snap_ts: array.array
     _snap_rs: array.array
-    _rsave_mask: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
-    _gpr_mask: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
-    _fpr_mask: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
-    _regu_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _regu_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _npm: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _pm_k: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _snap_pos: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _loop: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _stmov: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _stblk: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _gpr0: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _gpr1: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _fpr0: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _fpr1: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _nreg: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    _gpr_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _gpr_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _fpr_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _fpr_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    _two_addr: bool = dc.field(default=False) | dc.field_struct_options(unboxed='bool')
+    _rsave_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
+    _gpr_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
+    _fpr_mask: int = dc.field(default=0) | dc.field_options(unboxed=False)
+    _regu_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _regu_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _npm: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _pm_k: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _snap_pos: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _loop: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _stmov: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _stblk: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _gpr0: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _gpr1: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _fpr0: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _fpr1: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _nreg: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    _gpr_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _gpr_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _fpr_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _fpr_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    _two_addr: bool = dc.field(default=False) | dc.field_options(unboxed='bool')
     _fn: Fn | None = None
 
     @classmethod

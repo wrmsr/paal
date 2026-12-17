@@ -35,7 +35,7 @@ _ARCH: ta.Mapping[int, Arch] = {
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ReadMachoSymbol:
     name: str
     binding: SymbolBinding
@@ -46,7 +46,7 @@ class ReadMachoSymbol:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ReadMachoRelocation:
     address: int
     symbol: str | None
@@ -58,7 +58,7 @@ class ReadMachoRelocation:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class ReadMachoSection:
     sectname: str
     segname: str

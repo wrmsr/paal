@@ -12,7 +12,6 @@ import typing as ta
 from ...cached import cached_nullary
 from ...check import check
 from ...pygen import GlobalRef
-from ...pygen import clone_attr_code
 from .. import internals as dci
 from ..names import IDENT_PREFIX
 from ..names import STD_GENERATED_ATTR
@@ -33,18 +32,13 @@ def _mark_generated_and_qualname(
         obj: ta.Any,
         *,
         set_qualname: bool,
-        clone: bool,
 ) -> None:
     if isinstance(obj, types.FunctionType):
-        if clone:
-            clone_attr_code(obj)
         if set_qualname:
             obj.__qualname__ = f'{owner_qualname}.{obj.__name__}'
         setattr(obj, STD_GENERATED_ATTR, True)
 
     elif isinstance(obj, property):
-        if clone:
-            clone_attr_code(obj)
         if obj.fget is not None:
             if set_qualname:
                 obj.fget.__qualname__ = f'{owner_qualname}.{name}'
@@ -59,8 +53,6 @@ def _mark_generated_and_qualname(
             setattr(obj.fdel, STD_GENERATED_ATTR, True)
 
     elif isinstance(obj, (classmethod, staticmethod)):
-        if clone:
-            clone_attr_code(obj)
         fn = obj.__func__
         if isinstance(fn, types.FunctionType):
             if set_qualname:
@@ -77,11 +69,10 @@ def _mark_generated_and_qualname(
                     mname,
                     mval,
                     set_qualname=set_qualname,
-                    clone=clone,
                 )
 
 
-def _set_cls_attr_impl(
+def set_cls_attr(
         cls: type,
         name: str,
         value: ta.Any,
@@ -91,7 +82,6 @@ def _set_cls_attr_impl(
         set_qualname: bool = False,
         annotation_fields: tuple[str, ...] | None = None,
         return_type: ta.Any = NO_RETURN_TYPE,
-        clone: bool = False,
 ) -> None:
     if name in cls.__dict__:
         if if_present == 'skip':
@@ -112,7 +102,6 @@ def _set_cls_attr_impl(
         name,
         value,
         set_qualname=set_qualname,
-        clone=clone,
     )
 
     if annotation_fields is not None and isinstance(value, types.FunctionType):
@@ -120,54 +109,6 @@ def _set_cls_attr_impl(
         value.__annotate__ = dci.make_annotate_function(cls, name, annotation_fields, rt)
 
     setattr(cls, name, value)
-
-
-def set_cls_attr_jit(
-        cls: type,
-        name: str,
-        value: ta.Any,
-        if_present: IfAttrPresent = 'skip',
-        *,
-        overwrite_error_suffix: str | None = None,
-        set_qualname: bool = False,
-        annotation_fields: tuple[str, ...] | None = None,
-        return_type: ta.Any = NO_RETURN_TYPE,
-) -> None:
-    _set_cls_attr_impl(
-        cls,
-        name,
-        value,
-        if_present,
-        overwrite_error_suffix=overwrite_error_suffix,
-        set_qualname=set_qualname,
-        annotation_fields=annotation_fields,
-        return_type=return_type,
-        clone=False,
-    )
-
-
-def set_cls_attr_aot(
-        cls: type,
-        name: str,
-        value: ta.Any,
-        if_present: IfAttrPresent = 'skip',
-        *,
-        overwrite_error_suffix: str | None = None,
-        set_qualname: bool = False,
-        annotation_fields: tuple[str, ...] | None = None,
-        return_type: ta.Any = NO_RETURN_TYPE,
-) -> None:
-    _set_cls_attr_impl(
-        cls,
-        name,
-        value,
-        if_present,
-        overwrite_error_suffix=overwrite_error_suffix,
-        set_qualname=set_qualname,
-        annotation_fields=annotation_fields,
-        return_type=return_type,
-        clone=True,
-    )
 
 
 ##
@@ -189,27 +130,14 @@ def all_fn_globals() -> ta.Mapping[GlobalRef, ta.Any]:
 
 
 @cached_nullary
-def _fn_global_values_jit() -> ta.Mapping[str, ta.Any]:
-    out = {ref.ident: val for ref, val in all_fn_globals().items()}
-    out[SET_CLS_ATTR_GLOBAL.ident] = set_cls_attr_jit
-    return out
-
-
-@cached_nullary
-def _fn_global_values_aot() -> ta.Mapping[str, ta.Any]:
-    out = {ref.ident: val for ref, val in all_fn_globals().items()}
-    out[SET_CLS_ATTR_GLOBAL.ident] = set_cls_attr_aot
-    return out
-
-
-def fn_global_values(*, clone_code: bool = False) -> ta.Mapping[str, ta.Any]:
-    return _fn_global_values_aot() if clone_code else _fn_global_values_jit()
+def fn_global_values() -> ta.Mapping[str, ta.Any]:
+    return {ref.ident: val for ref, val in all_fn_globals().items()}
 
 
 ##
 # Core shared runtime globals (all derived from `IDENT_PREFIX`).
 
-SET_CLS_ATTR_GLOBAL = register_fn_global('set_cls_attr', set_cls_attr_jit)
+SET_CLS_ATTR_GLOBAL = register_fn_global('set_cls_attr', set_cls_attr)
 
 TYPE_GLOBAL = register_fn_global('type', type)
 INT_GLOBAL = register_fn_global('int', int)

@@ -506,7 +506,7 @@ def _phiins(ctx: Context, fn: Fn) -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class _Name:
     r: Ref
     b: Blk

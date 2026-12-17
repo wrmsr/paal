@@ -15,7 +15,7 @@ from .values import Value
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Term:
     """How a block ends."""
 
@@ -33,7 +33,7 @@ class Term:
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Jump(Term):
     target: Block
 
@@ -46,7 +46,7 @@ class Jump(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Branch(Term):
     """To `then` when the flag `cond` is set, else to `orelse`."""
 
@@ -71,7 +71,7 @@ class Branch(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Return(Term):
     """Return `value`; `owned`: its reference is this code's to hand over."""
 
@@ -86,7 +86,7 @@ class Return(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Leave(Term):
     """The interpreter takes the frame over at `state`: an instruction this code does not run itself."""
 
@@ -100,7 +100,7 @@ class Leave(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class ForIter(Term):
     """
     FOR_ITER on the frame as `state` has it (lowering.loops): to `body` with the next item left on the frame's stack
@@ -135,7 +135,7 @@ class ForIter(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Raise(Term):
     """
     RAISE_VARARGS or RERAISE as the interpreter runs it, on the frame as `state` has it: the exception goes out of
@@ -153,7 +153,7 @@ class Raise(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Yield(Term):
     """
     YIELD_VALUE on the frame as `state` has it (lowering.ends): the frame is left as the interpreter leaves it - to
@@ -171,7 +171,7 @@ class Yield(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class Send(Term):
     """
     SEND on the frame as `state` has it (lowering.ends): the receiver given the value on top of the stack. To
@@ -205,7 +205,7 @@ class ResumePoint(ta.NamedTuple):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class Dispatch(Term):
     """
     The ways into code that has more than one - the graph's first block ends in this.
@@ -221,7 +221,7 @@ class Dispatch(Term):
     """
 
     start: Block
-    start_offset: int = dc.field() | dc.field_struct_options(unboxed='i32')
+    start_offset: int = dc.field() | dc.field_options(unboxed='i32')
     resumes: list[ResumePoint] = dc.field(default_factory=list)
     handlers: list[ResumePoint] = dc.field(default_factory=list)
     # Where a raise this code elides goes on (ops.Landing): past a handler's match, with the frame as the match
@@ -246,9 +246,9 @@ class Dispatch(Term):
 
 
 @dc.dataclass(eq=False, kw_only=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class Block:
-    number: int = dc.field() | dc.field_struct_options(unboxed='i32')
+    number: int = dc.field() | dc.field_options(unboxed='i32')
     note: str = ''
     phis: list[Phi] = dc.field(default_factory=list)
     ops: list[Op] = dc.field(default_factory=list)

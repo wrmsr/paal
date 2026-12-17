@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
 
 
 @_register(
-    installer_sha1='ac9567c9f20b9dd8966c5d739405351e24d43f19',
+    installer_sha1='17bd928993e44f6985db014138cb5d4d4a02d439',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, True, True, False, False, False, None, False, False, False,"
@@ -47,7 +47,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
         ('paal.opinfo.recipes', 'Recipe'),
     ),
 )
-def _process_dataclass__ac9567c9f20b9dd8966c5d739405351e24d43f19():
+def _process_dataclass__17bd928993e44f6985db014138cb5d4d4a02d439():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -145,7 +145,15 @@ def _process_dataclass__ac9567c9f20b9dd8966c5d739405351e24d43f19():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('semantic_uop', 'body', 'dsl_fingerprint', 'control', 'branch_flag', 'also_uops', 'stack'),
+            annotation_fields=(
+                'semantic_uop',
+                'body',
+                'dsl_fingerprint',
+                'control',
+                'branch_flag',
+                'also_uops',
+                'stack',
+            ),
             return_type=None,
         )
 
@@ -169,7 +177,7 @@ def _process_dataclass__ac9567c9f20b9dd8966c5d739405351e24d43f19():
 
 
 @_register(
-    installer_sha1='b9c164047b8d5ddef1ad4f48b6d317e1fd729cb1',
+    installer_sha1='76951c69e400bf9febb40a68f88dadf2d5ad0efd',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -182,7 +190,7 @@ def _process_dataclass__ac9567c9f20b9dd8966c5d739405351e24d43f19():
         ('paal.opinfo.recognizer', 'Unrecognized'),
     ),
 )
-def _process_dataclass__b9c164047b8d5ddef1ad4f48b6d317e1fd729cb1():
+def _process_dataclass__76951c69e400bf9febb40a68f88dadf2d5ad0efd():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -255,7 +263,10 @@ def _process_dataclass__b9c164047b8d5ddef1ad4f48b6d317e1fd729cb1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('reason', 'detail'),
+            annotation_fields=(
+                'reason',
+                'detail',
+            ),
             return_type=None,
         )
 
@@ -274,7 +285,7 @@ def _process_dataclass__b9c164047b8d5ddef1ad4f48b6d317e1fd729cb1():
 
 
 @_register(
-    installer_sha1='f9694330f8b70c459ac1ee0145ef26f84c14b6fa',
+    installer_sha1='ef59759facbea2dfe5c944d70e28f227e920be08',
     spec_keys=(
         (
             "(((True, True, True, False, False, False, True, False, True, False, False, False, None, False, False, Fals"
@@ -289,7 +300,7 @@ def _process_dataclass__b9c164047b8d5ddef1ad4f48b6d317e1fd729cb1():
         ('paal.opinfo.recognizer', '_Env'),
     ),
 )
-def _process_dataclass__f9694330f8b70c459ac1ee0145ef26f84c14b6fa():
+def _process_dataclass__ef59759facbea2dfe5c944d70e28f227e920be08():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -340,7 +351,12 @@ def _process_dataclass__f9694330f8b70c459ac1ee0145ef26f84c14b6fa():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('stack_inputs', 'values', 'opargs', 'inverts'),
+            annotation_fields=(
+                'stack_inputs',
+                'values',
+                'opargs',
+                'inverts',
+            ),
             return_type=None,
         )
 

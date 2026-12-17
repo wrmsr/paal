@@ -61,7 +61,7 @@ class OpCompiler:
             return_type: ta.Any = NO_RETURN_TYPE,
             refs: set[Ref],
     ) -> None:
-        args = [
+        args: list[str | tuple[str, tuple[str, ...]]] = [
             CLS_IDENT,
             repr(attr_name),
             value_src,
@@ -71,8 +71,12 @@ class OpCompiler:
             args.append(f'overwrite_error_suffix={overwrite_error_suffix!r}')
         if set_qualname:
             args.append('set_qualname=True')
+        has_multiline_ann = bool(annotation_fields)
         if annotation_fields is not None:
-            args.append(f'annotation_fields={annotation_fields!r}')
+            if has_multiline_ann:
+                args.append(('annotation_fields', annotation_fields))
+            else:
+                args.append('annotation_fields=()')
         if return_type is not NO_RETURN_TYPE:
             lit = inline_literal(return_type)
             if lit is None:
@@ -80,12 +84,21 @@ class OpCompiler:
             args.append(f'return_type={lit}')
 
         fn_ident = add_ref(SET_CLS_ATTR_GLOBAL, refs).ident
-        single = f'{fn_ident}({", ".join(args)})'
-        if len(single) + w.level * 4 <= 120:
-            w.line(single)
-        else:
-            with w.parens(f'{fn_ident}(', ')'):
-                for a in args:
+        if not has_multiline_ann:
+            str_args = ta.cast('list[str]', args)
+            single = f'{fn_ident}({", ".join(str_args)})'
+            if len(single) + w.level * 4 <= 120:
+                w.line(single)
+                return
+
+        with w.parens(f'{fn_ident}(', ')'):
+            for a in args:
+                if isinstance(a, tuple):
+                    kw, items = a
+                    with w.parens(f'{kw}=(', '),'):
+                        for item in items:
+                            w.line(f'{item!r},')
+                else:
                     w.line(f'{a},')
 
     def _compile_stage(

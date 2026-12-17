@@ -165,7 +165,7 @@ def _process_dataclass__b45e2c5291130a8b5affad319f6ca81bf051445a():
 
 
 @_register(
-    installer_sha1='f8f594853c9b05efdd3e81a2feef502c9a080ee4',
+    installer_sha1='0bc9753c375a26661ae1a5ee74b34e52a93bc4b3',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -179,7 +179,7 @@ def _process_dataclass__b45e2c5291130a8b5affad319f6ca81bf051445a():
         ('paal.asm.arm64.fields', 'BranchField'),
     ),
 )
-def _process_dataclass__f8f594853c9b05efdd3e81a2feef502c9a080ee4():
+def _process_dataclass__0bc9753c375a26661ae1a5ee74b34e52a93bc4b3():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -252,7 +252,10 @@ def _process_dataclass__f8f594853c9b05efdd3e81a2feef502c9a080ee4():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('bits', 'symbol_kind'),
+            annotation_fields=(
+                'bits',
+                'symbol_kind',
+            ),
             return_type=None,
         )
 
@@ -271,7 +274,7 @@ def _process_dataclass__f8f594853c9b05efdd3e81a2feef502c9a080ee4():
 
 
 @_register(
-    installer_sha1='e9f2d78ff5572a21ca3c82e2a33b89c7660a60fc',
+    installer_sha1='6d3fa2234cfff9a9fe034301a231aeace1124913',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -284,7 +287,7 @@ def _process_dataclass__f8f594853c9b05efdd3e81a2feef502c9a080ee4():
         ('paal.asm.arm64.fields', 'CondField'),
     ),
 )
-def _process_dataclass__e9f2d78ff5572a21ca3c82e2a33b89c7660a60fc():
+def _process_dataclass__6d3fa2234cfff9a9fe034301a231aeace1124913():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -357,7 +360,10 @@ def _process_dataclass__e9f2d78ff5572a21ca3c82e2a33b89c7660a60fc():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('shift', 'invert'),
+            annotation_fields=(
+                'shift',
+                'invert',
+            ),
             return_type=None,
         )
 
@@ -376,7 +382,7 @@ def _process_dataclass__e9f2d78ff5572a21ca3c82e2a33b89c7660a60fc():
 
 
 @_register(
-    installer_sha1='bc758a41cb25ae5f9a7f824da53e2ac67e256cab',
+    installer_sha1='f7607e3134bc8d169ec1d1f54973401603c4295f',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -390,7 +396,7 @@ def _process_dataclass__e9f2d78ff5572a21ca3c82e2a33b89c7660a60fc():
         ('paal.asm.arm64.fields', 'ImmField'),
     ),
 )
-def _process_dataclass__bc758a41cb25ae5f9a7f824da53e2ac67e256cab():
+def _process_dataclass__f7607e3134bc8d169ec1d1f54973401603c4295f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -467,7 +473,11 @@ def _process_dataclass__bc758a41cb25ae5f9a7f824da53e2ac67e256cab():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('shift', 'bits', 'limit'),
+            annotation_fields=(
+                'shift',
+                'bits',
+                'limit',
+            ),
             return_type=None,
         )
 
@@ -487,7 +497,7 @@ def _process_dataclass__bc758a41cb25ae5f9a7f824da53e2ac67e256cab():
 
 
 @_register(
-    installer_sha1='24e2962a734a166c8deb1d2382fd58e43f0a9d32',
+    installer_sha1='ccefdcef99a780d08aff546024ce8d8cdd9c3972',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -502,7 +512,7 @@ def _process_dataclass__bc758a41cb25ae5f9a7f824da53e2ac67e256cab():
         ('paal.asm.arm64.fields', 'ShiftAmountField'),
     ),
 )
-def _process_dataclass__24e2962a734a166c8deb1d2382fd58e43f0a9d32():
+def _process_dataclass__ccefdcef99a780d08aff546024ce8d8cdd9c3972():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -570,7 +580,9 @@ def _process_dataclass__24e2962a734a166c8deb1d2382fd58e43f0a9d32():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('width',),
+            annotation_fields=(
+                'width',
+            ),
             return_type=None,
         )
 
@@ -588,7 +600,7 @@ def _process_dataclass__24e2962a734a166c8deb1d2382fd58e43f0a9d32():
 
 
 @_register(
-    installer_sha1='324fed8946857a16ca6567146b5e357f95c29d85',
+    installer_sha1='8b1eba97d67d5fcda9aa18624afad330e4993650',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -601,7 +613,7 @@ def _process_dataclass__24e2962a734a166c8deb1d2382fd58e43f0a9d32():
         ('paal.asm.arm64.fields', 'MemPairField'),
     ),
 )
-def _process_dataclass__324fed8946857a16ca6567146b5e357f95c29d85():
+def _process_dataclass__8b1eba97d67d5fcda9aa18624afad330e4993650():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -673,7 +685,10 @@ def _process_dataclass__324fed8946857a16ca6567146b5e357f95c29d85():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('scale', 'mode'),
+            annotation_fields=(
+                'scale',
+                'mode',
+            ),
             return_type=None,
         )
 
@@ -692,7 +707,7 @@ def _process_dataclass__324fed8946857a16ca6567146b5e357f95c29d85():
 
 
 @_register(
-    installer_sha1='c55f3f76f8bafb53702fb17cb8bb0017af8d1b4c',
+    installer_sha1='71b45b1a86e70e3e5b886e8930cd3a343886be43',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -705,7 +720,7 @@ def _process_dataclass__324fed8946857a16ca6567146b5e357f95c29d85():
         ('paal.asm.arm64.fields', 'MemSImm9Field'),
     ),
 )
-def _process_dataclass__c55f3f76f8bafb53702fb17cb8bb0017af8d1b4c():
+def _process_dataclass__71b45b1a86e70e3e5b886e8930cd3a343886be43():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -773,7 +788,9 @@ def _process_dataclass__c55f3f76f8bafb53702fb17cb8bb0017af8d1b4c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('mode',),
+            annotation_fields=(
+                'mode',
+            ),
             return_type=None,
         )
 
@@ -791,7 +808,7 @@ def _process_dataclass__c55f3f76f8bafb53702fb17cb8bb0017af8d1b4c():
 
 
 @_register(
-    installer_sha1='d70b8172d215d4942b653677eab2d5d8ccc216d3',
+    installer_sha1='af35eb4adc12a98a272311637bd7126cb99a0510',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -804,7 +821,7 @@ def _process_dataclass__c55f3f76f8bafb53702fb17cb8bb0017af8d1b4c():
         ('paal.asm.arm64.fields', 'MemUImm12Field'),
     ),
 )
-def _process_dataclass__d70b8172d215d4942b653677eab2d5d8ccc216d3():
+def _process_dataclass__af35eb4adc12a98a272311637bd7126cb99a0510():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -872,7 +889,9 @@ def _process_dataclass__d70b8172d215d4942b653677eab2d5d8ccc216d3():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('scale',),
+            annotation_fields=(
+                'scale',
+            ),
             return_type=None,
         )
 
@@ -890,7 +909,7 @@ def _process_dataclass__d70b8172d215d4942b653677eab2d5d8ccc216d3():
 
 
 @_register(
-    installer_sha1='714596956878c683919754394fb7f7897588ba6c',
+    installer_sha1='d331729035a2dcaa84d5bf533a7d6fc9557afb12',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -904,7 +923,7 @@ def _process_dataclass__d70b8172d215d4942b653677eab2d5d8ccc216d3():
         ('paal.asm.arm64.fields', 'MovWideAliasField'),
     ),
 )
-def _process_dataclass__714596956878c683919754394fb7f7897588ba6c():
+def _process_dataclass__d331729035a2dcaa84d5bf533a7d6fc9557afb12():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -976,7 +995,10 @@ def _process_dataclass__714596956878c683919754394fb7f7897588ba6c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('width', 'negated'),
+            annotation_fields=(
+                'width',
+                'negated',
+            ),
             return_type=None,
         )
 
@@ -995,7 +1017,7 @@ def _process_dataclass__714596956878c683919754394fb7f7897588ba6c():
 
 
 @_register(
-    installer_sha1='d8af61ba5f89a446bdbb78b26064927072eadfa6',
+    installer_sha1='c69116d3d0b5704e1c4372b064306f2386943195',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1009,7 +1031,7 @@ def _process_dataclass__714596956878c683919754394fb7f7897588ba6c():
         ('paal.asm.arm64.fields', 'RegField'),
     ),
 )
-def _process_dataclass__d8af61ba5f89a446bdbb78b26064927072eadfa6():
+def _process_dataclass__c69116d3d0b5704e1c4372b064306f2386943195():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1087,7 +1109,11 @@ def _process_dataclass__d8af61ba5f89a446bdbb78b26064927072eadfa6():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('shift', 'base', 'alt31'),
+            annotation_fields=(
+                'shift',
+                'base',
+                'alt31',
+            ),
             return_type=None,
         )
 
@@ -1107,7 +1133,7 @@ def _process_dataclass__d8af61ba5f89a446bdbb78b26064927072eadfa6():
 
 
 @_register(
-    installer_sha1='801b9cd7a71b22769dd127ddd935e4faaae01790',
+    installer_sha1='d6a497056bb37d5c90eebfa005aaf9b057409b9d',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
@@ -1120,7 +1146,7 @@ def _process_dataclass__d8af61ba5f89a446bdbb78b26064927072eadfa6():
         ('paal.asm.arm64.immediates', 'WideMovMatch'),
     ),
 )
-def _process_dataclass__801b9cd7a71b22769dd127ddd935e4faaae01790():
+def _process_dataclass__d6a497056bb37d5c90eebfa005aaf9b057409b9d():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1192,7 +1218,10 @@ def _process_dataclass__801b9cd7a71b22769dd127ddd935e4faaae01790():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('mnemonic', 'imm'),
+            annotation_fields=(
+                'mnemonic',
+                'imm',
+            ),
             return_type=None,
         )
 
@@ -1211,7 +1240,7 @@ def _process_dataclass__801b9cd7a71b22769dd127ddd935e4faaae01790():
 
 
 @_register(
-    installer_sha1='79592458380ca4c07b1b1fc590172bfde61bf4d9',
+    installer_sha1='f4c28a980dd974bb532d2b3d332210ebe68737ff',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
@@ -1225,7 +1254,7 @@ def _process_dataclass__801b9cd7a71b22769dd127ddd935e4faaae01790():
         ('paal.asm.arm64.instructions', 'Arm64Instruction'),
     ),
 )
-def _process_dataclass__79592458380ca4c07b1b1fc590172bfde61bf4d9():
+def _process_dataclass__f4c28a980dd974bb532d2b3d332210ebe68737ff():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1297,7 +1326,10 @@ def _process_dataclass__79592458380ca4c07b1b1fc590172bfde61bf4d9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('mnemonic', 'operands'),
+            annotation_fields=(
+                'mnemonic',
+                'operands',
+            ),
             return_type=None,
         )
 
@@ -1305,7 +1337,7 @@ def _process_dataclass__79592458380ca4c07b1b1fc590172bfde61bf4d9():
 
 
 @_register(
-    installer_sha1='7511dc75e3f74f6e2e058e682e594ddd9e710e1d',
+    installer_sha1='25f170280f74ba4648713836afe4fb6598c2d944',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, None, False, False, False,"
@@ -1318,7 +1350,7 @@ def _process_dataclass__79592458380ca4c07b1b1fc590172bfde61bf4d9():
         ('paal.asm.arm64.operands', 'Arm64MemOffset'),
     ),
 )
-def _process_dataclass__7511dc75e3f74f6e2e058e682e594ddd9e710e1d():
+def _process_dataclass__25f170280f74ba4648713836afe4fb6598c2d944():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1391,7 +1423,10 @@ def _process_dataclass__7511dc75e3f74f6e2e058e682e594ddd9e710e1d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('base', 'offset'),
+            annotation_fields=(
+                'base',
+                'offset',
+            ),
             return_type=None,
         )
 
@@ -1410,7 +1445,7 @@ def _process_dataclass__7511dc75e3f74f6e2e058e682e594ddd9e710e1d():
 
 
 @_register(
-    installer_sha1='6021b8dcf9f155c9d1ef97bc321bc7aa154904b8',
+    installer_sha1='dd8836488942d3c57c05617508556bb84f64c65e',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1424,7 +1459,7 @@ def _process_dataclass__7511dc75e3f74f6e2e058e682e594ddd9e710e1d():
         ('paal.asm.arm64.operands', 'Arm64MemPreIndex'),
     ),
 )
-def _process_dataclass__6021b8dcf9f155c9d1ef97bc321bc7aa154904b8():
+def _process_dataclass__dd8836488942d3c57c05617508556bb84f64c65e():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1496,7 +1531,10 @@ def _process_dataclass__6021b8dcf9f155c9d1ef97bc321bc7aa154904b8():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('base', 'offset'),
+            annotation_fields=(
+                'base',
+                'offset',
+            ),
             return_type=None,
         )
 
@@ -1515,7 +1553,7 @@ def _process_dataclass__6021b8dcf9f155c9d1ef97bc321bc7aa154904b8():
 
 
 @_register(
-    installer_sha1='ba3240984739600461b725dff19a47d7e4742763',
+    installer_sha1='8593b00913438cf5af734620e1d534bd67643548',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1528,7 +1566,7 @@ def _process_dataclass__6021b8dcf9f155c9d1ef97bc321bc7aa154904b8():
         ('paal.asm.arm64.operands', 'Arm64ShiftedImmediate'),
     ),
 )
-def _process_dataclass__ba3240984739600461b725dff19a47d7e4742763():
+def _process_dataclass__8593b00913438cf5af734620e1d534bd67643548():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1602,7 +1640,10 @@ def _process_dataclass__ba3240984739600461b725dff19a47d7e4742763():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('value', 'shift'),
+            annotation_fields=(
+                'value',
+                'shift',
+            ),
             return_type=None,
         )
 
@@ -1621,7 +1662,7 @@ def _process_dataclass__ba3240984739600461b725dff19a47d7e4742763():
 
 
 @_register(
-    installer_sha1='f7409f2ca50187a40402ec6199af68706392609f',
+    installer_sha1='29f72f168c963f0efc3f82cb7e8d616d618753f5',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1635,7 +1676,7 @@ def _process_dataclass__ba3240984739600461b725dff19a47d7e4742763():
         ('paal.asm.arm64.registers', 'Arm64Register'),
     ),
 )
-def _process_dataclass__f7409f2ca50187a40402ec6199af68706392609f():
+def _process_dataclass__29f72f168c963f0efc3f82cb7e8d616d618753f5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1710,7 +1751,11 @@ def _process_dataclass__f7409f2ca50187a40402ec6199af68706392609f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('name', 'kind', 'index'),
+            annotation_fields=(
+                'name',
+                'kind',
+                'index',
+            ),
             return_type=None,
         )
 
@@ -1718,7 +1763,7 @@ def _process_dataclass__f7409f2ca50187a40402ec6199af68706392609f():
 
 
 @_register(
-    installer_sha1='9dd7a9c23a85e5f8900a9e49476c9bc0fd1d20fa',
+    installer_sha1='947db9c8eb042d8ce9e297cffd8b9422c85de2e0',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, False, 'auto', False, False, Fals"
@@ -1735,7 +1780,7 @@ def _process_dataclass__f7409f2ca50187a40402ec6199af68706392609f():
         ('paal.asm.arm64.specs', 'Arm64InstructionSpec'),
     ),
 )
-def _process_dataclass__9dd7a9c23a85e5f8900a9e49476c9bc0fd1d20fa():
+def _process_dataclass__947db9c8eb042d8ce9e297cffd8b9422c85de2e0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1825,7 +1870,14 @@ def _process_dataclass__9dd7a9c23a85e5f8900a9e49476c9bc0fd1d20fa():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('mnemonic', 'operands', 'bits', 'mask', 'priority', 'decode_when'),
+            annotation_fields=(
+                'mnemonic',
+                'operands',
+                'bits',
+                'mask',
+                'priority',
+                'decode_when',
+            ),
             return_type=None,
         )
 

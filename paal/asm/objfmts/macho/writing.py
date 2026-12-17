@@ -70,7 +70,7 @@ def _log2_align(alignment: int) -> int:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _Sec:
     kind: SectionKind
     index: int          # 1-based

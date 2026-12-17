@@ -62,7 +62,7 @@ class Linker(Abstract):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class LinkedImage:
     data: bytes
     base: int

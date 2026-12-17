@@ -1733,10 +1733,10 @@ def test_layer5_unbox_int_index_and_ctor_leave_frameless() -> None:
     from ...utils import dataclasses as dc  # noqa: PLC0415
 
     @dc.dataclass(slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class _UnboxedCell:
-        val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-        tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+        val: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+        tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     def set_cell(c: _UnboxedCell, v: int, t: int) -> None:
         c.val = v

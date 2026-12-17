@@ -46,25 +46,24 @@ _G_BIAS = 3
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _InlineLeaf:
     x: int = 0
     y: int = 0
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, arena=True, unboxed='auto', soa=True)
 class _SoaRow:
     tag: int = 0
     weight: float = 0.0
-    leaf: _InlineLeaf = dc.field(default_factory=_InlineLeaf) | dc.field_extra_options(inline=True)
-    opt_leaf: _InlineLeaf | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    leaf: _InlineLeaf = dc.field(default_factory=_InlineLeaf) | dc.field_options(inline=True)
+    opt_leaf: _InlineLeaf | None = dc.field(default=None) | dc.field_options(inline=True)
     note: object = None
 
 
 @dc.dataclass(slots=True, weakref_slot=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class _WeakArenaRec:
     val: int = 0
     payload: object = None

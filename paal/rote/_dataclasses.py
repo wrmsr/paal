@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
 
 
 @_register(
-    installer_sha1='8ade7b9657f729bed76868ffd302c2d3d17162bc',
+    installer_sha1='64b1ffe3f0d25c53f32c470b7c22788dcb952c5f',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, False, False, None, False, False, False"
@@ -46,7 +46,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
         ('paal.rote.lowering', '_PadSpec'),
     ),
 )
-def _process_dataclass__8ade7b9657f729bed76868ffd302c2d3d17162bc():
+def _process_dataclass__64b1ffe3f0d25c53f32c470b7c22788dcb952c5f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -135,7 +135,14 @@ def _process_dataclass__8ade7b9657f729bed76868ffd302c2d3d17162bc():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('label', 'handler', 'fault_depth', 'offset', 'traceback', 'restored'),
+            annotation_fields=(
+                'label',
+                'handler',
+                'fault_depth',
+                'offset',
+                'traceback',
+                'restored',
+            ),
             return_type=None,
         )
 

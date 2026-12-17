@@ -674,15 +674,15 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Point:
             x: float
             y: float
-            tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
             active: bool = True
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class Box:
             a: object
             b: object
@@ -703,7 +703,7 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Point:
             x: float
             y: float
@@ -712,7 +712,7 @@ def test_no_gc_unboxed_dataclass_cross_process_vault_reload_and_layout_invalidat
             pad: int = 0
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class Box:
             a: object
             b: object
@@ -1009,11 +1009,11 @@ def test_wave5_guard_version_set_cached_cross_process() -> None:
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Base:
             tag: object
-            num: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            mark: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            num: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            mark: int = dc.field(default=0) | dc.field_options(unboxed='i32')
             note: object = None
 
             def score(self, k: int) -> int:
@@ -1026,7 +1026,7 @@ def test_wave5_guard_version_set_cached_cross_process() -> None:
         EMPTY_SUBS = []
         for _i in range(10):
             @dc.dataclass(slots=True)
-            @dc.class_struct_options(no_gc=True)
+            @dc.class_options(no_gc=True)
             class _S(Base):
                 extra: int = _i
             _S.__name__ = f'Sub{_i}'
@@ -1249,15 +1249,15 @@ def test_arena_alloc_cached_cross_process() -> None:
         from paal.utils.arena import Arena
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+        @dc.class_options(no_gc=True, arena=True, unboxed=True)
         class ArenaPod:
-            a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+            a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            b: int = dc.field(default=0) | dc.field_options(unboxed='i64')
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+        @dc.class_options(no_gc=True, arena=True, unboxed=True)
         class ArenaObj:
-            tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
             payload: object = None
             __EXTRA_FIELD__
 
@@ -1555,7 +1555,7 @@ def test_unboxed_int_frameless_cached_cross_process() -> None:
 
 def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation() -> None:
     """
-    Verify cross-process Vault reload of functions using `field_extra_options(inline=True)` + `VirtualRecord(ctor=None)`
+    Verify cross-process Vault reload of functions using `field_options(inline=True)` + `VirtualRecord(ctor=None)`
     (both primitive `StoreMember` and boxed slot `StoreField` materialization on cold exits), AND verify that changing
     the inlined target dataclass layout in Process 3 fails validation closed and cleanly recompiles.
     """
@@ -1564,27 +1564,27 @@ def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Sym:
-            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
         SYM_ZERO = Sym(0, 0)
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Con:
-            kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            sym: Sym = dc.field(default=SYM_ZERO) | dc.field_extra_options(inline=True)
+            kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            sym: Sym = dc.field(default=SYM_ZERO) | dc.field_options(inline=True)
 
         @dc.dataclass(frozen=True, slots=True)
         class TaggedSym:
             name: str
-            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
         @dc.dataclass(slots=True)
         class NamedCon:
-            ts: TaggedSym = dc.field() | dc.field_extra_options(inline=True)
+            ts: TaggedSym = dc.field() | dc.field_options(inline=True)
 
         class Sink:
             def __init__(self):
@@ -1603,8 +1603,8 @@ def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation
 
     # V2 swaps/widens `Sym.type` to `i64` (shifting `Sym` member offsets & kind) with identical caller bytecode!
     mod_src_v2 = mod_src_v1.replace(
-        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
-        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+        "type: int = dc.field(default=0) | dc.field_options(unboxed='i32')",
+        "type: int = dc.field(default=0) | dc.field_options(unboxed='i64')",
     )
 
     runner = textwrap.dedent("""\
@@ -1714,7 +1714,7 @@ def test_inline_field_virtual_record_cross_process_vault_reload_and_invalidation
 
 def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> None:
     """
-    Cross-process Vault round-trip for nullable `field_extra_options(inline=True)` (`T | None`), jump-threaded
+    Cross-process Vault round-trip for nullable `field_options(inline=True)` (`T | None`), jump-threaded
     nullable consumers, and frozen-dataclass `CallRecord` (`ctor.cell_addr != 0`) scalar replacement (`GuardCell` +
     `VirtualRecord`):
     - Trains `make_ins`, `read_ins_local`, `read_ins_attr`, and `copy_null_sym` to Tier 2 (frameless, zero temp allocs).
@@ -1727,28 +1727,28 @@ def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> 
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class Def:
             name: str
             cls: int
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class Ins:
             op: int
             args: tuple[int, ...] = ()
-            dst: Def | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+            dst: Def | None = dc.field(default=None) | dc.field_options(inline=True)
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Sym:
-            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class NullCon:
-            sym: Sym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+            sym: Sym | None = dc.field(default=None) | dc.field_options(inline=True)
 
         class Sink:
             def __init__(self):
@@ -1773,8 +1773,8 @@ def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> 
     """)
 
     mod_src_v2 = mod_src_v1.replace(
-        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
-        "type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+        "type: int = dc.field(default=0) | dc.field_options(unboxed='i32')",
+        "type: int = dc.field(default=0) | dc.field_options(unboxed='i64')",
     )
 
     runner = textwrap.dedent("""\
@@ -1882,7 +1882,7 @@ def test_nullable_inline_fields_and_frozen_callrecord_cached_cross_process() -> 
 
 def test_soa_views_and_len_dunder_cached_cross_process() -> None:
     """
-    `dc.Soa[T]` (`@dc.class_extra_options(soa=True)`) views, hoisted `ArrayBuf` loops, spliced `__len__`,
+    `dc.Soa[T]` (`@dc.class_options(soa=True)`) views, hoisted `ArrayBuf` loops, spliced `__len__`,
     and nested inline `Sym` fields survive cross-process Vault save/reload with zero deopts, and invalidate
     cleanly when the underlying dataclass field layout changes.
     """
@@ -1891,20 +1891,19 @@ def test_soa_views_and_len_dunder_cached_cross_process() -> None:
         from paal.utils import dataclasses as dc
 
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed=True)
+        @dc.class_options(no_gc=True, unboxed=True)
         class Sym:
-            type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+            type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
         SYM0 = Sym()
 
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-        @dc.class_extra_options(soa=True)
+        @dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
         class Row:
-            op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-            arg0: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-            sym: Sym = dc.field(default=SYM0) | dc.field_extra_options(inline=True)
+            op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+            arg0: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+            sym: Sym = dc.field(default=SYM0) | dc.field_options(inline=True)
 
         def make_rows(n):
             s = dc.Soa(Row)
@@ -1928,15 +1927,15 @@ def test_soa_views_and_len_dunder_cached_cross_process() -> None:
     """)
 
     mod_src_v2_width = mod_src_v1.replace(
-        "op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')",
-        "op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')",
+        "op: int = dc.field(default=0) | dc.field_options(unboxed='i32')",
+        "op: int = dc.field(default=0) | dc.field_options(unboxed='i64')",
     )
 
     mod_src_v3_layout = mod_src_v1.replace(
         'class Row:\n    op:',
         (
             'class Row:\n'
-            "    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')\n"
+            "    tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')\n"
             '    op:'
         ),
     ).replace(

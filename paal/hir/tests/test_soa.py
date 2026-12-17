@@ -18,81 +18,77 @@ from ..testing import hir_session
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _Sym:
-    type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 _SYM0 = _Sym()
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
 class _InsLike:
-    op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    to: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    arg0: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    arg1: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    iid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    to: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    arg0: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    arg1: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    iid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
 class _TmpLike:
     name: str = ''
-    use_off: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    nuse: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    bid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cost: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    slot: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    phi: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_sym: _Sym = dc.field(default=_SYM0) | dc.field_extra_options(inline=True)
-    opt_sym: _Sym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    use_off: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    nuse: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cost: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    slot: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    phi: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_sym: _Sym = dc.field(default=_SYM0) | dc.field_options(inline=True)
+    opt_sym: _Sym | None = dc.field(default=None) | dc.field_options(inline=True)
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
 class _FullTmpLike:
     name: str = ''
     def_: object | None = None
-    use_off: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    use_cap: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    ndef: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    nuse: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    bid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cost: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    slot: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
-    cls: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    phi: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    width: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    visit: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    gcmbid: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    hint_r: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    hint_w: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    hint_m_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    hint_m_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    alias_type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_base: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_offset: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    alias_sym: _Sym = dc.field(default=_SYM0) | dc.field_extra_options(inline=True)
-    alias_loc_sz: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    alias_loc_m_lo: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    alias_loc_m_hi: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    alias_slot: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
+    use_off: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    use_cap: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    ndef: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    nuse: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    bid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cost: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    slot: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
+    cls: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    phi: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    width: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    visit: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    gcmbid: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    hint_r: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    hint_w: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    hint_m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    hint_m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    alias_type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_base: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_offset: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    alias_sym: _Sym = dc.field(default=_SYM0) | dc.field_options(inline=True)
+    alias_loc_sz: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    alias_loc_m_lo: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    alias_loc_m_hi: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    alias_slot: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _FrozenRow:
-    x: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    y: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    x: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    y: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(slots=True)
@@ -673,15 +669,14 @@ def test_soa_hir_while_loop_helpers_parity_and_refcounts(
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, soa=True)
 class _MixedRow:
-    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    b: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _LinkedBlk:
     ins: dc.Soa[_InsLike]
     jmp_arg: int = 0
@@ -1136,10 +1131,10 @@ def test_clobber_array_cache_ir_semantics_and_edge_cases() -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _PtRec:
-    x: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    y: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    x: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    y: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 def _multi_backedge_soa_loop(rows: dc.Soa[_MixedRow]) -> int:
@@ -1251,11 +1246,11 @@ def test_escape_multi_backedge_loop_lem_pending_and_dead_mat_elision() -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _WriteOnceObj:
     box: object
-    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cnt: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    val: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cnt: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 def _clobber_opaque(x: int) -> int:

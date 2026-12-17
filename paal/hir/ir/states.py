@@ -11,7 +11,7 @@ from .values import Value
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class StackEntry:
     """
     One operand-stack entry. `owned`: the entry holds a reference of its own, which whoever consumes the entry gives
@@ -28,7 +28,7 @@ class StackEntry:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
+@dc.class_options(no_gc=True, arena=True, unboxed='auto')
 class CalleeFrame:
     """
     The frame the body of a call spliced into its caller would have - it has none - on arriving at `instr`, an
@@ -50,7 +50,7 @@ class CalleeFrame:
     done: bool = False
     # how many entries of the caller's stack, from the top, the spliced instruction takes: a CALL's window, the
     # one owner of an attribute read whose getter is the body
-    window: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    window: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     # the way out is not counted (docs/81): the engine has counted this site's ways out against its executions once,
     # in code made for that, and kept the splice
     quiet: bool = False
@@ -58,7 +58,7 @@ class CalleeFrame:
     parent: CalleeFrame | None = None
     # byte offset of the instruction following `instr` in this callee's code (for resuming in the interpreter after
     # an in-body call-out or nested splice returns); -1 where none is needed
-    next_offset: int = dc.field(default=-1) | dc.field_struct_options(unboxed='i32')
+    next_offset: int = dc.field(default=-1) | dc.field_options(unboxed='i32')
     # whether an extra NULL is pushed after the call's result on resuming this frame (method-form LOAD_ATTR property,
     # or 3.15 2-slot GET_ITER leaf)
     push_null: bool = False
@@ -171,7 +171,7 @@ class CalleeFrame:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True)
+@dc.class_options(no_gc=True, arena=True)
 class FrameState:
     """
     The frame as the interpreter would have it on arriving at `instr`: what is on the operand stack, bottom first.

@@ -1471,23 +1471,23 @@ PyInit__paal_test_members(void)
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _TestNoGcVec:
     x: float
     y: float
-    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     active: bool = True
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _TestNoGcPair:
     a: object
     b: object
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _TestNoGcCounter:
     total: float = 0.0
     n: int = 0
@@ -1587,12 +1587,12 @@ class _TestIntOp(enum.IntEnum):
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _TestWideMemberNode:
-    op: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    cost: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    offset: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    mask: int = dc.field(default=0) | dc.field_struct_options(unboxed='u64')
+    op: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    cost: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    offset: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    mask: int = dc.field(default=0) | dc.field_options(unboxed='u64')
 
 
 def test_unboxed_member_s59_and_intenum_store_and_compare() -> None:
@@ -1757,12 +1757,12 @@ def test_unboxed_member_s59_and_intenum_store_and_compare() -> None:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _W5Base:
     tag: object
-    num: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    num: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     weight: float = 0.0
-    mark: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    mark: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     note: object = None
 
     def score(self, k: int) -> int:
@@ -1793,7 +1793,7 @@ def test_wave5_guard_version_set_megamorphic_slots_members_methods_and_invalidat
     subs: list[type] = []
     for i in range(10):
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class _Sub(_W5Base):
             extra: int = i
 
@@ -1936,7 +1936,7 @@ def test_wave5_guard_version_set_megamorphic_slots_members_methods_and_invalidat
 
         # Dynamic runtime subclass created AFTER compilation leaves cleanly with exact result.
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class _LateSub(_W5Base):
             late: int = 99
 

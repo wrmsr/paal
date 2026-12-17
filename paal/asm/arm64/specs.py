@@ -44,7 +44,7 @@ from .registers import Arm64RegisterKind
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Arm64InstructionSpec:
     mnemonic: str
     operands: tuple[Arm64OperandField, ...]

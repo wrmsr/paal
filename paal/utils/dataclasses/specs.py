@@ -2,8 +2,7 @@
 Unified dataclass options (`ClassOptions`, `FieldOptions`) and normalized structural specs (`ClassSpec`, `FieldSpec`).
 
 `class_options(...)` and `field_options(...)` are stackable (every option defaults to `None` and merges non-`None`
-values cleanly). Compatibility proxy functions (`class_struct_options`, `field_struct_options`, `class_extra_options`,
-`field_extra_options`) delegate directly to them.
+values cleanly).
 """
 import dataclasses as dc
 import enum
@@ -178,63 +177,6 @@ def field_options(
         return f
 
     return inner
-
-
-##
-# Backwards-compatibility proxies (redirect directly to `class_options` / `field_options`).
-
-def class_struct_options(
-        *,
-        no_gc: bool | None = None,
-        arena: bool | None = None,
-        unboxed: bool | ta.Literal['auto'] | None = None,
-) -> ta.Callable[[T], T]:
-    return class_options(
-        no_gc=no_gc,
-        arena=arena,
-        unboxed=unboxed,
-    )
-
-
-def field_struct_options(
-        *,
-        unboxed: UnboxedType | ta.Literal[False] | None = None,
-) -> field_modifier:
-    return field_options(
-        unboxed=unboxed,
-    )
-
-
-def class_extra_options(
-        *,
-        cache_hash: bool | None = None,
-        soa: bool | None = None,
-        gen_replace: bool | None = None,
-        repr_id: bool | None = None,
-        terse_repr: bool | None = None,
-        default_repr_fn: ReprFn | None = None,
-) -> ta.Callable[[T], T]:
-    return class_options(
-        cache_hash=cache_hash,
-        soa=soa,
-        gen_replace=gen_replace,
-        repr_id=repr_id,
-        terse_repr=terse_repr,
-        default_repr_fn=default_repr_fn,
-    )
-
-
-def field_extra_options(
-        *,
-        repr_fn: ReprFn | None = None,
-        repr_priority: int | None = None,
-        inline: bool | None = None,
-) -> field_modifier:
-    return field_options(
-        repr_fn=repr_fn,
-        repr_priority=repr_priority,
-        inline=inline,
-    )
 
 
 ##

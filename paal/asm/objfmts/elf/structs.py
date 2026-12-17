@@ -20,7 +20,7 @@ RELA_SIZE = _RELA.size
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Elf64Header:
     e_type: int
     e_machine: int
@@ -85,7 +85,7 @@ class Elf64Header:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Elf64SectionHeader:
     sh_name: int
     sh_type: int
@@ -118,7 +118,7 @@ class Elf64SectionHeader:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Elf64Symbol:
     st_name: int
     st_info: int
@@ -143,7 +143,7 @@ class Elf64Symbol:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Elf64Rela:
     r_offset: int
     r_info: int

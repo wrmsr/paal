@@ -199,10 +199,10 @@ def _compile(fn):
     return mem
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _ArenaPod:
-    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    a: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    b: int = dc.field(default=0) | dc.field_options(unboxed='i64')
 
 if mode == 'heap_oob_read':
     # Unaligned 8-byte load at buf + 4 on a 10-byte allocation (bytes 4..11 straddle 8B granule into redzone!)

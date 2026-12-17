@@ -73,6 +73,35 @@ def clone_code(code: types.CodeType) -> types.CodeType:
     return code.replace(co_consts=new_consts)
 
 
+def call_with_cloned_code(
+        fn: ta.Callable[..., ta.Any],
+        *args: ta.Any,
+        **kwargs: ta.Any,
+) -> ta.Any:
+    """
+    Invoke `fn(*args, **kwargs)` with a recursively cloned `CodeType` so every inner function/class constructed by
+    `MAKE_FUNCTION` inside `fn` gets its own fresh `PyCodeObject` and a valid `func_version == co_version`.
+
+    Post-hoc `f.__code__ = clone_code(f.__code__)` clears `PyFunctionObject.func_version` to `FUNC_VERSION_CLEARED` (1)
+    in CPython 3.15, which breaks function-version guards; cloning the enclosing factory before invocation avoids any
+    post-creation `__code__` mutation.
+    """
+
+    if not isinstance(fn, types.FunctionType):
+        raise TypeError(f'Expected Python function, got {type(fn).__name__}')
+
+    cloned = types.FunctionType(
+        clone_code(fn.__code__),
+        fn.__globals__,
+        fn.__name__,
+        fn.__defaults__,
+        fn.__closure__,
+    )
+    if fn.__kwdefaults__ is not None:
+        cloned.__kwdefaults__ = fn.__kwdefaults__
+    return cloned(*args, **kwargs)
+
+
 def clone_function_code(fn: types.FunctionType) -> types.FunctionType:
     """Clone `fn.__code__` (and any wrapped inner function's `__code__`) in-place."""
 

@@ -2,8 +2,9 @@
 `GeneratorProcessor` (`GENERATION` phase) and `PostSlotsGeneratorProcessor` (`POST_SLOTS` phase).
 
 Checks AOT `_dataclasses.py` modules BEFORE running any `Generator.generate()` method. On cache hit, invokes the
-prebuilt installer with per-class `PyCodeObject` cloning (`fn_global_values(clone_code=True)`). On cache miss, compiles
-via `OpCompiler`, executes once, and optionally invokes a codegen capture callback.
+prebuilt installer factory via `call_with_cloned_code` so every inner generated function gets its own fresh
+`PyCodeObject` and valid `func_version == co_version`. On cache miss, compiles via `OpCompiler`, executes once, and
+optionally invokes a codegen capture callback.
 """
 import dataclasses as dc
 import sys
@@ -11,6 +12,7 @@ import typing as ta
 import warnings
 
 from ...check import check
+from ...pygen import call_with_cloned_code
 from ..processing.base import ProcessingContext
 from ..processing.base import ProcessingOption
 from ..processing.base import Processor
@@ -80,7 +82,6 @@ class PreparedGeneration:
 @dc.dataclass()
 class _GenerationRunState:
     post_fn: ta.Callable[..., ta.Any] | None = None
-    clone_code: bool = False
 
 
 @register_processing_context_item_factory(_GenerationRunState)
@@ -170,18 +171,16 @@ class GeneratorProcessor(Processor):
             return False
 
         _, factory = entry
-        inst = factory()
+        inst = call_with_cloned_code(factory)
         if isinstance(inst, tuple):
             pre_fn, post_fn = inst
         else:
             pre_fn, post_fn = inst, None
 
-        aot_globals = fn_global_values(clone_code=True)
-        pre_fn(cls, self._ctx.cs, self._ctx, aot_globals)
+        pre_fn(cls, self._ctx.cs, self._ctx, fn_global_values())
 
         run_state = self._ctx[_GenerationRunState]
         run_state.post_fn = post_fn
-        run_state.clone_code = True
         return True
 
     def _run_jit(self, cls: type) -> None:
@@ -213,12 +212,10 @@ class GeneratorProcessor(Processor):
         pre_fn = ns[comp.pre_fn_name]
         post_fn = ns[comp.post_fn_name] if comp.post_fn_name is not None else None
 
-        jit_globals = fn_global_values(clone_code=False)
-        pre_fn(cls, self._ctx.cs, self._ctx, jit_globals)
+        pre_fn(cls, self._ctx.cs, self._ctx, fn_global_values())
 
         run_state = self._ctx[_GenerationRunState]
         run_state.post_fn = post_fn
-        run_state.clone_code = False
 
         if (cg := self._ctx.option(Codegen)) is not None and (cb := cg.callback) is not None:
             cb(self._ctx, prepared, comp)
@@ -246,6 +243,6 @@ class PostSlotsGeneratorProcessor(Processor):
                 cls,
                 self._ctx.cs,
                 self._ctx,
-                fn_global_values(clone_code=run_state.clone_code),
+                fn_global_values(),
             )
         return cls

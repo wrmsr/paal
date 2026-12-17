@@ -15,32 +15,31 @@ from .... import dataclasses as dc
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _SoaSym:
-    type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _SoaTag:
     label: str
     code: int
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto', soa=True)
 class _SoaRow:
-    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
-    big: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    b: int = dc.field(default=0) | dc.field_options(unboxed='u32')
+    big: int = dc.field(default=0) | dc.field_options(unboxed='i64')
     flag: bool = False
     score: float = 0.0
     name: str = ''
     payload: ta.Any = None
-    sym: _SoaSym = dc.field(default=_SoaSym(0, 0)) | dc.field_extra_options(inline=True)
-    tag: _SoaTag | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    sym: _SoaSym = dc.field(default=_SoaSym(0, 0)) | dc.field_options(inline=True)
+    tag: _SoaTag | None = dc.field(default=None) | dc.field_options(inline=True)
 
     def copy(self) -> _SoaRow:
         return _SoaRow(
@@ -65,30 +64,29 @@ class _SoaRow:
 
 
 @dc.dataclass(frozen=True, slots=True, order=True)
-@dc.class_extra_options(soa=True, cache_hash=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto', soa=True, cache_hash=True)
 class _SoaFrozen:
-    x: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    x: int = dc.field(default=0) | dc.field_options(unboxed='i32')
     y: str = ''
-    sym: _SoaSym = dc.field(default=_SoaSym(0, 0)) | dc.field_extra_options(inline=True)
-    opt: _SoaSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    sym: _SoaSym = dc.field(default=_SoaSym(0, 0)) | dc.field_options(inline=True)
+    opt: _SoaSym | None = dc.field(default=None) | dc.field_options(inline=True)
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(soa=True)
 class _SoaGcRow:
     x: int = 0
     ref: ta.Any = None
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(soa=True)
 class _SoaEmpty:
     pass
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(soa=True)
 class _SoaInitFalse:
     x: int
     derived: int = dc.field(init=False)
@@ -98,11 +96,10 @@ class _SoaInitFalse:
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto', soa=True)
 class _SoaBase:
-    base_i: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    base_sym: _SoaSym = dc.field(default=_SoaSym(1, 2)) | dc.field_extra_options(inline=True)
+    base_i: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    base_sym: _SoaSym = dc.field(default=_SoaSym(1, 2)) | dc.field_options(inline=True)
 
 
 @dc.dataclass(slots=True)
@@ -111,10 +108,9 @@ class _SoaChildNotOptedIn(_SoaBase):
 
 
 @dc.dataclass(slots=True)
-@dc.class_extra_options(soa=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto', soa=True)
 class _SoaChild(_SoaBase):
-    child_u: int = dc.field(default=0) | dc.field_struct_options(unboxed='u32')
+    child_u: int = dc.field(default=0) | dc.field_options(unboxed='u32')
 
 
 class _WeakBox:
@@ -127,7 +123,7 @@ class _WeakBox:
 def test_soa_validation() -> None:
     with pytest.raises(TypeError, match='soa requires slots=True'):
         @dc.dataclass()
-        @dc.class_extra_options(soa=True)
+        @dc.class_options(soa=True)
         class _BadNoSlots:
             x: int = 0
 

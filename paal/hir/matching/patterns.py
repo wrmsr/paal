@@ -55,7 +55,7 @@ def _match_getitem_slow(keys: tuple[Var[ta.Any], ...], vals: tuple[ta.Any, ...],
 
 @ta.final
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class Match:
     """
     Typed, zero-dict match bindings passed to Layer 2B handlers (`lambda ctx, m: m[x]`).

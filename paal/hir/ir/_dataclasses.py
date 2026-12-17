@@ -29,7 +29,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
 
 
 @_register(
-    installer_sha1='8a466d44bd54d58b7af732820d11cb05b6479ec6',
+    installer_sha1='c6ddc565290b3e62d4ac709c0f2f4abe7650033a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, 'auto', False, False, Fals"
@@ -47,7 +47,7 @@ IMPLEMENTATION_KEY = '12630520d04c8733a800cf144fb900b26b7d044ab1293c6bbfaada87b8
         ('paal.hir.ir.graphs', 'Block'),
     ),
 )
-def _process_dataclass__8a466d44bd54d58b7af732820d11cb05b6479ec6():
+def _process_dataclass__c6ddc565290b3e62d4ac709c0f2f4abe7650033a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -89,7 +89,15 @@ def _process_dataclass__8a466d44bd54d58b7af732820d11cb05b6479ec6():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('number', 'note', 'phis', 'ops', 'term', 'preds', 'loop'),
+            annotation_fields=(
+                'number',
+                'note',
+                'phis',
+                'ops',
+                'term',
+                'preds',
+                'loop',
+            ),
             return_type=None,
         )
 
@@ -113,7 +121,7 @@ def _process_dataclass__8a466d44bd54d58b7af732820d11cb05b6479ec6():
 
 
 @_register(
-    installer_sha1='56c612f407aa31b9ef83e217c13afe8732d7144c',
+    installer_sha1='f01873ae4f561ea0bd77d11ce0e398b3082d706c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -127,7 +135,7 @@ def _process_dataclass__8a466d44bd54d58b7af732820d11cb05b6479ec6():
         ('paal.hir.ir.graphs', 'Branch'),
     ),
 )
-def _process_dataclass__56c612f407aa31b9ef83e217c13afe8732d7144c():
+def _process_dataclass__f01873ae4f561ea0bd77d11ce0e398b3082d706c():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -154,7 +162,11 @@ def _process_dataclass__56c612f407aa31b9ef83e217c13afe8732d7144c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('cond', 'then', 'orelse'),
+            annotation_fields=(
+                'cond',
+                'then',
+                'orelse',
+            ),
             return_type=None,
         )
 
@@ -174,7 +186,7 @@ def _process_dataclass__56c612f407aa31b9ef83e217c13afe8732d7144c():
 
 
 @_register(
-    installer_sha1='3c313af5caaf4cf2d6b6782bfba7b7544c75ebb9',
+    installer_sha1='e5a2a9ef24506ff42306b597da0e84bd6b2c7930',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, True, False, False, False,"
@@ -190,7 +202,7 @@ def _process_dataclass__56c612f407aa31b9ef83e217c13afe8732d7144c():
         ('paal.hir.ir.graphs', 'Dispatch'),
     ),
 )
-def _process_dataclass__3c313af5caaf4cf2d6b6782bfba7b7544c75ebb9():
+def _process_dataclass__e5a2a9ef24506ff42306b597da0e84bd6b2c7930():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -225,7 +237,13 @@ def _process_dataclass__3c313af5caaf4cf2d6b6782bfba7b7544c75ebb9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('start', 'start_offset', 'resumes', 'handlers', 'landings'),
+            annotation_fields=(
+                'start',
+                'start_offset',
+                'resumes',
+                'handlers',
+                'landings',
+            ),
             return_type=None,
         )
 
@@ -247,7 +265,7 @@ def _process_dataclass__3c313af5caaf4cf2d6b6782bfba7b7544c75ebb9():
 
 
 @_register(
-    installer_sha1='38a4c4a6a2307bc73527d8b58a73c05964592e5a',
+    installer_sha1='36fbd91b19e56c872af1a937e19bc802e5d37cbb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -265,7 +283,7 @@ def _process_dataclass__3c313af5caaf4cf2d6b6782bfba7b7544c75ebb9():
         ('paal.hir.ir.graphs', 'ForIter'),
     ),
 )
-def _process_dataclass__38a4c4a6a2307bc73527d8b58a73c05964592e5a():
+def _process_dataclass__36fbd91b19e56c872af1a937e19bc802e5d37cbb():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -301,7 +319,15 @@ def _process_dataclass__38a4c4a6a2307bc73527d8b58a73c05964592e5a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('instr', 'state', 'exhausted', 'body', 'exhausted_at', 'body_at', 'kind'),
+            annotation_fields=(
+                'instr',
+                'state',
+                'exhausted',
+                'body',
+                'exhausted_at',
+                'body_at',
+                'kind',
+            ),
             return_type=None,
         )
 
@@ -325,7 +351,7 @@ def _process_dataclass__38a4c4a6a2307bc73527d8b58a73c05964592e5a():
 
 
 @_register(
-    installer_sha1='e9fa0d82d19c5b712eaf7bbb20765a50702b0a15',
+    installer_sha1='94c08ec140ae0b985447152e57d1cff6cfd8335c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, False, False, None, False, False, Fals"
@@ -351,7 +377,7 @@ def _process_dataclass__38a4c4a6a2307bc73527d8b58a73c05964592e5a():
         ('paal.hir.ir.graphs', 'Graph'),
     ),
 )
-def _process_dataclass__e9fa0d82d19c5b712eaf7bbb20765a50702b0a15():
+def _process_dataclass__94c08ec140ae0b985447152e57d1cff6cfd8335c():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -419,7 +445,24 @@ def _process_dataclass__e9fa0d82d19c5b712eaf7bbb20765a50702b0a15():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('decoded', 'nlocalsplus', 'entry', 'argcount', 'blocks', 'next_value', 'pins', 'synth_tuples', 'observed', 'despecialized', 'never_called', 'held_back', 'spliced', '_all_blocks', '_all_phis', 'arena'),
+            annotation_fields=(
+                'decoded',
+                'nlocalsplus',
+                'entry',
+                'argcount',
+                'blocks',
+                'next_value',
+                'pins',
+                'synth_tuples',
+                'observed',
+                'despecialized',
+                'never_called',
+                'held_back',
+                'spliced',
+                '_all_blocks',
+                '_all_phis',
+                'arena',
+            ),
             return_type=None,
         )
 
@@ -449,7 +492,7 @@ def _process_dataclass__e9fa0d82d19c5b712eaf7bbb20765a50702b0a15():
 
 
 @_register(
-    installer_sha1='abefb1cf1e977aa09bfd8d97ce2edd48741cc32f',
+    installer_sha1='e1b01ab8ea76dde61ca034d523ff67c7e91ed032',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -462,7 +505,7 @@ def _process_dataclass__e9fa0d82d19c5b712eaf7bbb20765a50702b0a15():
         ('paal.hir.ir.graphs', 'Jump'),
     ),
 )
-def _process_dataclass__abefb1cf1e977aa09bfd8d97ce2edd48741cc32f():
+def _process_dataclass__e1b01ab8ea76dde61ca034d523ff67c7e91ed032():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -485,7 +528,9 @@ def _process_dataclass__abefb1cf1e977aa09bfd8d97ce2edd48741cc32f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('target',),
+            annotation_fields=(
+                'target',
+            ),
             return_type=None,
         )
 
@@ -503,7 +548,7 @@ def _process_dataclass__abefb1cf1e977aa09bfd8d97ce2edd48741cc32f():
 
 
 @_register(
-    installer_sha1='b5c6ea085ee9619ccd20a025626bfdb38acf59e0',
+    installer_sha1='3fecf0ad348f8de1db6d931d40eb5bf31ed61b10',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -516,7 +561,7 @@ def _process_dataclass__abefb1cf1e977aa09bfd8d97ce2edd48741cc32f():
         ('paal.hir.ir.graphs', 'Leave'),
     ),
 )
-def _process_dataclass__b5c6ea085ee9619ccd20a025626bfdb38acf59e0():
+def _process_dataclass__3fecf0ad348f8de1db6d931d40eb5bf31ed61b10():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -539,7 +584,9 @@ def _process_dataclass__b5c6ea085ee9619ccd20a025626bfdb38acf59e0():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('state',),
+            annotation_fields=(
+                'state',
+            ),
             return_type=None,
         )
 
@@ -557,7 +604,7 @@ def _process_dataclass__b5c6ea085ee9619ccd20a025626bfdb38acf59e0():
 
 
 @_register(
-    installer_sha1='c7bd88d18ceaae64c15885a93a43d3ed09c85eb9',
+    installer_sha1='f15ed0f6151ceadd9354194c2176d720c499e7c7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -571,7 +618,7 @@ def _process_dataclass__b5c6ea085ee9619ccd20a025626bfdb38acf59e0():
         ('paal.hir.ir.graphs', 'Yield'),
     ),
 )
-def _process_dataclass__c7bd88d18ceaae64c15885a93a43d3ed09c85eb9():
+def _process_dataclass__f15ed0f6151ceadd9354194c2176d720c499e7c7():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -596,7 +643,10 @@ def _process_dataclass__c7bd88d18ceaae64c15885a93a43d3ed09c85eb9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('instr', 'state'),
+            annotation_fields=(
+                'instr',
+                'state',
+            ),
             return_type=None,
         )
 
@@ -615,7 +665,7 @@ def _process_dataclass__c7bd88d18ceaae64c15885a93a43d3ed09c85eb9():
 
 
 @_register(
-    installer_sha1='2d9b9f133cbeabb84efe7ff94931bfde2997252c',
+    installer_sha1='65cdf4bf7f1f30c8b12d53a85129ebbe80217e87',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, 'auto', False, False, Fals"
@@ -628,7 +678,7 @@ def _process_dataclass__c7bd88d18ceaae64c15885a93a43d3ed09c85eb9():
         ('paal.hir.ir.graphs', 'Return'),
     ),
 )
-def _process_dataclass__2d9b9f133cbeabb84efe7ff94931bfde2997252c():
+def _process_dataclass__65cdf4bf7f1f30c8b12d53a85129ebbe80217e87():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -653,7 +703,10 @@ def _process_dataclass__2d9b9f133cbeabb84efe7ff94931bfde2997252c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('value', 'owned'),
+            annotation_fields=(
+                'value',
+                'owned',
+            ),
             return_type=None,
         )
 
@@ -672,7 +725,7 @@ def _process_dataclass__2d9b9f133cbeabb84efe7ff94931bfde2997252c():
 
 
 @_register(
-    installer_sha1='c1d1b22dbd4584c95d41e818ae87b056fc8bfd11',
+    installer_sha1='2a6a661fc03502a0b28e9e521877cbcb92f6dcad',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -687,7 +740,7 @@ def _process_dataclass__2d9b9f133cbeabb84efe7ff94931bfde2997252c():
         ('paal.hir.ir.graphs', 'Send'),
     ),
 )
-def _process_dataclass__c1d1b22dbd4584c95d41e818ae87b056fc8bfd11():
+def _process_dataclass__2a6a661fc03502a0b28e9e521877cbcb92f6dcad():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -716,7 +769,12 @@ def _process_dataclass__c1d1b22dbd4584c95d41e818ae87b056fc8bfd11():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('instr', 'state', 'finished', 'yielded'),
+            annotation_fields=(
+                'instr',
+                'state',
+                'finished',
+                'yielded',
+            ),
             return_type=None,
         )
 
@@ -782,7 +840,7 @@ def _process_dataclass__ea946bdfda02e5d5073083af9e8cf37ce0d91609():
 
 
 @_register(
-    installer_sha1='3f728bedefdcfca0fd865375642e602038db97f5',
+    installer_sha1='19bf14e054aa05a135316972d644b11645134d9a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -805,7 +863,7 @@ def _process_dataclass__ea946bdfda02e5d5073083af9e8cf37ce0d91609():
         ('paal.hir.ir.ops', 'AbcToken'),
     ),
 )
-def _process_dataclass__3f728bedefdcfca0fd865375642e602038db97f5():
+def _process_dataclass__19bf14e054aa05a135316972d644b11645134d9a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -844,7 +902,14 @@ def _process_dataclass__3f728bedefdcfca0fd865375642e602038db97f5():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'addr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'addr',
+            ),
             return_type=None,
         )
 
@@ -867,7 +932,7 @@ def _process_dataclass__3f728bedefdcfca0fd865375642e602038db97f5():
 
 
 @_register(
-    installer_sha1='de714c4aed80d5ddd88de3c8e91c55921e622944',
+    installer_sha1='cfd952e30b28e241276bf6c75be37ecf28e983a1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -892,7 +957,7 @@ def _process_dataclass__3f728bedefdcfca0fd865375642e602038db97f5():
         ('paal.hir.ir.ops', 'AllocInstance'),
     ),
 )
-def _process_dataclass__de714c4aed80d5ddd88de3c8e91c55921e622944():
+def _process_dataclass__cfd952e30b28e241276bf6c75be37ecf28e983a1():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -936,7 +1001,16 @@ def _process_dataclass__de714c4aed80d5ddd88de3c8e91c55921e622944():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cls', 'instr', 'version'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cls',
+                'instr',
+                'version',
+            ),
             return_type=None,
         )
 
@@ -961,7 +1035,7 @@ def _process_dataclass__de714c4aed80d5ddd88de3c8e91c55921e622944():
 
 
 @_register(
-    installer_sha1='32d8e0be9e4b8ba74832af2226fc090bb4360176',
+    installer_sha1='0e7f9994c0bc18302e277797a40edb3d4fd24fd7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -984,7 +1058,7 @@ def _process_dataclass__de714c4aed80d5ddd88de3c8e91c55921e622944():
         ('paal.hir.ir.ops', 'ArrayAppendInt'),
     ),
 )
-def _process_dataclass__32d8e0be9e4b8ba74832af2226fc090bb4360176():
+def _process_dataclass__0e7f9994c0bc18302e277797a40edb3d4fd24fd7():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1024,7 +1098,14 @@ def _process_dataclass__32d8e0be9e4b8ba74832af2226fc090bb4360176():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'val_fits'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'val_fits',
+            ),
             return_type=None,
         )
 
@@ -1047,7 +1128,7 @@ def _process_dataclass__32d8e0be9e4b8ba74832af2226fc090bb4360176():
 
 
 @_register(
-    installer_sha1='3a510792a5002f08bc103d9b200ed9836f2fb8ef',
+    installer_sha1='fda2a16c6640ef1dfb382a9406283713281818db',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1073,7 +1154,7 @@ def _process_dataclass__32d8e0be9e4b8ba74832af2226fc090bb4360176():
         ('paal.hir.ir.ops', 'ArrayBuf'),
     ),
 )
-def _process_dataclass__3a510792a5002f08bc103d9b200ed9836f2fb8ef():
+def _process_dataclass__fda2a16c6640ef1dfb382a9406283713281818db():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1121,7 +1202,17 @@ def _process_dataclass__3a510792a5002f08bc103d9b200ed9836f2fb8ef():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'typecode', 'fmt', 'lock_slot', 'check_type'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'typecode',
+                'fmt',
+                'lock_slot',
+                'check_type',
+            ),
             return_type=None,
         )
 
@@ -1147,7 +1238,7 @@ def _process_dataclass__3a510792a5002f08bc103d9b200ed9836f2fb8ef():
 
 
 @_register(
-    installer_sha1='7726965dc7b4c1927a167e150c78b19f70e5fa37',
+    installer_sha1='860705ee9460cc6a2c77169669b69cdcc6ddcb06',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1171,7 +1262,7 @@ def _process_dataclass__3a510792a5002f08bc103d9b200ed9836f2fb8ef():
         ('paal.hir.ir.ops', 'ArrayCacheLoad'),
     ),
 )
-def _process_dataclass__7726965dc7b4c1927a167e150c78b19f70e5fa37():
+def _process_dataclass__860705ee9460cc6a2c77169669b69cdcc6ddcb06():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1212,7 +1303,15 @@ def _process_dataclass__7726965dc7b4c1927a167e150c78b19f70e5fa37():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'owner_classes', 'specs'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'owner_classes',
+                'specs',
+            ),
             return_type=None,
         )
 
@@ -1236,7 +1335,7 @@ def _process_dataclass__7726965dc7b4c1927a167e150c78b19f70e5fa37():
 
 
 @_register(
-    installer_sha1='80eaabdf2658425c5bd90e4451d23d46014170df',
+    installer_sha1='4b92666ba8efb4549c0ed1546b491768eb4f0a8c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1260,7 +1359,7 @@ def _process_dataclass__7726965dc7b4c1927a167e150c78b19f70e5fa37():
         ('paal.hir.ir.ops', 'ArrayCacheSuspend'),
     ),
 )
-def _process_dataclass__80eaabdf2658425c5bd90e4451d23d46014170df():
+def _process_dataclass__4b92666ba8efb4549c0ed1546b491768eb4f0a8c():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1301,7 +1400,15 @@ def _process_dataclass__80eaabdf2658425c5bd90e4451d23d46014170df():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'lo', 'count'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'lo',
+                'count',
+            ),
             return_type=None,
         )
 
@@ -1325,7 +1432,7 @@ def _process_dataclass__80eaabdf2658425c5bd90e4451d23d46014170df():
 
 
 @_register(
-    installer_sha1='d5698781de2cb107ccbb5a5ba0f067088c25a6ff',
+    installer_sha1='513795dc174f85b6be4bc96519125814f5d4c776',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1352,7 +1459,7 @@ def _process_dataclass__80eaabdf2658425c5bd90e4451d23d46014170df():
         ('paal.hir.ir.ops', 'StoreArrayDouble'),
     ),
 )
-def _process_dataclass__d5698781de2cb107ccbb5a5ba0f067088c25a6ff():
+def _process_dataclass__513795dc174f85b6be4bc96519125814f5d4c776():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1401,7 +1508,17 @@ def _process_dataclass__d5698781de2cb107ccbb5a5ba0f067088c25a6ff():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'check_type', 'cache_slot', 'field_off', 'owner_cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'check_type',
+                'cache_slot',
+                'field_off',
+                'owner_cls',
+            ),
             return_type=None,
         )
 
@@ -1427,7 +1544,7 @@ def _process_dataclass__d5698781de2cb107ccbb5a5ba0f067088c25a6ff():
 
 
 @_register(
-    installer_sha1='7b38368b1ed361774247275ffb1d62afde9a258a',
+    installer_sha1='5c42f7c557d00a17ecf435026ead95c3da70ed51',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1454,7 +1571,7 @@ def _process_dataclass__d5698781de2cb107ccbb5a5ba0f067088c25a6ff():
         ('paal.hir.ir.ops', 'ArrayIntItem'),
     ),
 )
-def _process_dataclass__7b38368b1ed361774247275ffb1d62afde9a258a():
+def _process_dataclass__5c42f7c557d00a17ecf435026ead95c3da70ed51():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1506,7 +1623,18 @@ def _process_dataclass__7b38368b1ed361774247275ffb1d62afde9a258a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'fmt', 'check_type', 'cache_slot', 'field_off', 'owner_cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'fmt',
+                'check_type',
+                'cache_slot',
+                'field_off',
+                'owner_cls',
+            ),
             return_type=None,
         )
 
@@ -1533,7 +1661,7 @@ def _process_dataclass__7b38368b1ed361774247275ffb1d62afde9a258a():
 
 
 @_register(
-    installer_sha1='ee25dbf82e767bbcc95ece4ce8daa76d9049de5a',
+    installer_sha1='ee9c0708a9529c18968b7afadad5967d37114e88',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, None, False, False, False"
@@ -1626,7 +1754,7 @@ def _process_dataclass__7b38368b1ed361774247275ffb1d62afde9a258a():
         ('paal.hir.ir.ops', 'WeakrefGet'),
     ),
 )
-def _process_dataclass__ee25dbf82e767bbcc95ece4ce8daa76d9049de5a():
+def _process_dataclass__ee9c0708a9529c18968b7afadad5967d37114e88():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1663,7 +1791,13 @@ def _process_dataclass__ee25dbf82e767bbcc95ece4ce8daa76d9049de5a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+            ),
             return_type=None,
         )
 
@@ -1685,7 +1819,7 @@ def _process_dataclass__ee25dbf82e767bbcc95ece4ce8daa76d9049de5a():
 
 
 @_register(
-    installer_sha1='8fd2f93ee52486272b694b69afe418c960d7cf81',
+    installer_sha1='001128d26daf70c11d43d544eed910c1199dcd0e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1708,7 +1842,7 @@ def _process_dataclass__ee25dbf82e767bbcc95ece4ce8daa76d9049de5a():
         ('paal.hir.ir.ops', 'ArrayUnlock'),
     ),
 )
-def _process_dataclass__8fd2f93ee52486272b694b69afe418c960d7cf81():
+def _process_dataclass__001128d26daf70c11d43d544eed910c1199dcd0e():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1747,7 +1881,14 @@ def _process_dataclass__8fd2f93ee52486272b694b69afe418c960d7cf81():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'slot'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'slot',
+            ),
             return_type=None,
         )
 
@@ -1770,7 +1911,7 @@ def _process_dataclass__8fd2f93ee52486272b694b69afe418c960d7cf81():
 
 
 @_register(
-    installer_sha1='5112e3ccff812a83a7a19685a45ff6d991198ab2',
+    installer_sha1='07d18bad6216d7da629450b70a8c264f3753803e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1794,7 +1935,7 @@ def _process_dataclass__8fd2f93ee52486272b694b69afe418c960d7cf81():
         ('paal.hir.ir.ops', 'BackEdge'),
     ),
 )
-def _process_dataclass__5112e3ccff812a83a7a19685a45ff6d991198ab2():
+def _process_dataclass__07d18bad6216d7da629450b70a8c264f3753803e():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1836,7 +1977,15 @@ def _process_dataclass__5112e3ccff812a83a7a19685a45ff6d991198ab2():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'deopt_on_pending'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'deopt_on_pending',
+            ),
             return_type=None,
         )
 
@@ -1860,7 +2009,7 @@ def _process_dataclass__5112e3ccff812a83a7a19685a45ff6d991198ab2():
 
 
 @_register(
-    installer_sha1='751967e7b913564159db4d742f0e743b69a11005',
+    installer_sha1='f222b5c6b1fb03b787cd9dd717da8d66db2894a9',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1883,7 +2032,7 @@ def _process_dataclass__5112e3ccff812a83a7a19685a45ff6d991198ab2():
         ('paal.hir.ir.ops', 'BisectInt'),
     ),
 )
-def _process_dataclass__751967e7b913564159db4d742f0e743b69a11005():
+def _process_dataclass__f222b5c6b1fb03b787cd9dd717da8d66db2894a9():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -1923,7 +2072,14 @@ def _process_dataclass__751967e7b913564159db4d742f0e743b69a11005():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'right'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'right',
+            ),
             return_type=None,
         )
 
@@ -1946,7 +2102,7 @@ def _process_dataclass__751967e7b913564159db4d742f0e743b69a11005():
 
 
 @_register(
-    installer_sha1='e3ef88898a77d541f4f7ccf91474d023eba2759f',
+    installer_sha1='c7545db97775b6ed7fdcd4272cb368dfe8dc5313',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -1975,7 +2131,7 @@ def _process_dataclass__751967e7b913564159db4d742f0e743b69a11005():
         ('paal.hir.ir.ops', 'SetBinop'),
     ),
 )
-def _process_dataclass__e3ef88898a77d541f4f7ccf91474d023eba2759f():
+def _process_dataclass__c7545db97775b6ed7fdcd4272cb368dfe8dc5313():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2014,7 +2170,14 @@ def _process_dataclass__e3ef88898a77d541f4f7ccf91474d023eba2759f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'op'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'op',
+            ),
             return_type=None,
         )
 
@@ -2037,7 +2200,7 @@ def _process_dataclass__e3ef88898a77d541f4f7ccf91474d023eba2759f():
 
 
 @_register(
-    installer_sha1='a8a88ceedba16971e345bae7662723d16d051b86',
+    installer_sha1='7e089001b03663122f75b2a9b67c51a8a4800e80',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2064,7 +2227,7 @@ def _process_dataclass__e3ef88898a77d541f4f7ccf91474d023eba2759f():
         ('paal.hir.ir.ops', 'StoreListInt'),
     ),
 )
-def _process_dataclass__a8a88ceedba16971e345bae7662723d16d051b86():
+def _process_dataclass__7e089001b03663122f75b2a9b67c51a8a4800e80():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2104,7 +2267,14 @@ def _process_dataclass__a8a88ceedba16971e345bae7662723d16d051b86():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'owned'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'owned',
+            ),
             return_type=None,
         )
 
@@ -2127,7 +2297,7 @@ def _process_dataclass__a8a88ceedba16971e345bae7662723d16d051b86():
 
 
 @_register(
-    installer_sha1='46267e311d7b447b5f3f864f6367d74828e241c3',
+    installer_sha1='47f1a24cf144f1c8ab0fd08b3c6cf2609a986033',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2155,7 +2325,7 @@ def _process_dataclass__a8a88ceedba16971e345bae7662723d16d051b86():
         ('paal.hir.ir.ops', 'TupleSlice'),
     ),
 )
-def _process_dataclass__46267e311d7b447b5f3f864f6367d74828e241c3():
+def _process_dataclass__47f1a24cf144f1c8ab0fd08b3c6cf2609a986033():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2195,7 +2365,14 @@ def _process_dataclass__46267e311d7b447b5f3f864f6367d74828e241c3():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'none_mask'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'none_mask',
+            ),
             return_type=None,
         )
 
@@ -2218,7 +2395,7 @@ def _process_dataclass__46267e311d7b447b5f3f864f6367d74828e241c3():
 
 
 @_register(
-    installer_sha1='f3387d6234428e52f733da89cb079ce37f1577c0',
+    installer_sha1='e62e8f77602b06612df23d6f655994eb54a0b746',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2245,7 +2422,7 @@ def _process_dataclass__46267e311d7b447b5f3f864f6367d74828e241c3():
         ('paal.hir.ir.ops', 'TupleEqual'),
     ),
 )
-def _process_dataclass__f3387d6234428e52f733da89cb079ce37f1577c0():
+def _process_dataclass__e62e8f77602b06612df23d6f655994eb54a0b746():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2285,7 +2462,14 @@ def _process_dataclass__f3387d6234428e52f733da89cb079ce37f1577c0():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'negate'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'negate',
+            ),
             return_type=None,
         )
 
@@ -2308,7 +2492,7 @@ def _process_dataclass__f3387d6234428e52f733da89cb079ce37f1577c0():
 
 
 @_register(
-    installer_sha1='1fe7f8502cc6900c2802e16c06b85cac4dcfbbe2',
+    installer_sha1='d88485085d4720130b10550761d571e320e3885b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2332,7 +2516,7 @@ def _process_dataclass__f3387d6234428e52f733da89cb079ce37f1577c0():
         ('paal.hir.ir.ops', 'BytesSliceToInt'),
     ),
 )
-def _process_dataclass__1fe7f8502cc6900c2802e16c06b85cac4dcfbbe2():
+def _process_dataclass__d88485085d4720130b10550761d571e320e3885b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2375,7 +2559,15 @@ def _process_dataclass__1fe7f8502cc6900c2802e16c06b85cac4dcfbbe2():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'big_endian', 'none_mask'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'big_endian',
+                'none_mask',
+            ),
             return_type=None,
         )
 
@@ -2399,7 +2591,7 @@ def _process_dataclass__1fe7f8502cc6900c2802e16c06b85cac4dcfbbe2():
 
 
 @_register(
-    installer_sha1='02f08505ac237ae751d8bc5796b6fbc483a7aa17',
+    installer_sha1='3322dd238f2b0b90603a9dddd6508eca7818810b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2422,7 +2614,7 @@ def _process_dataclass__1fe7f8502cc6900c2802e16c06b85cac4dcfbbe2():
         ('paal.hir.ir.ops', 'BytesToInt'),
     ),
 )
-def _process_dataclass__02f08505ac237ae751d8bc5796b6fbc483a7aa17():
+def _process_dataclass__3322dd238f2b0b90603a9dddd6508eca7818810b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2462,7 +2654,14 @@ def _process_dataclass__02f08505ac237ae751d8bc5796b6fbc483a7aa17():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'big_endian'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'big_endian',
+            ),
             return_type=None,
         )
 
@@ -2485,7 +2684,7 @@ def _process_dataclass__02f08505ac237ae751d8bc5796b6fbc483a7aa17():
 
 
 @_register(
-    installer_sha1='1e6bb6fa6015c2e754691ea10f4b7d3608e9038f',
+    installer_sha1='c30aa117306004ff577b61ad1331251a0a509c58',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2511,7 +2710,7 @@ def _process_dataclass__02f08505ac237ae751d8bc5796b6fbc483a7aa17():
         ('paal.hir.ir.ops', 'Call'),
     ),
 )
-def _process_dataclass__1e6bb6fa6015c2e754691ea10f4b7d3608e9038f():
+def _process_dataclass__c30aa117306004ff577b61ad1331251a0a509c58():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2559,7 +2758,17 @@ def _process_dataclass__1e6bb6fa6015c2e754691ea10f4b7d3608e9038f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+            ),
             return_type=None,
         )
 
@@ -2585,7 +2794,7 @@ def _process_dataclass__1e6bb6fa6015c2e754691ea10f4b7d3608e9038f():
 
 
 @_register(
-    installer_sha1='d99c8c59774cf571be9d9216518a06e037125eba',
+    installer_sha1='9b5feac6eccc9823a4556357cfe13c6bb80d20ae',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2614,7 +2823,7 @@ def _process_dataclass__1e6bb6fa6015c2e754691ea10f4b7d3608e9038f():
         ('paal.hir.ir.ops', 'CallBound'),
     ),
 )
-def _process_dataclass__d99c8c59774cf571be9d9216518a06e037125eba():
+def _process_dataclass__9b5feac6eccc9823a4556357cfe13c6bb80d20ae():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2672,7 +2881,21 @@ def _process_dataclass__d99c8c59774cf571be9d9216518a06e037125eba():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'window_size', 'state_addr', 'ctor', 'unboxed_sig'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'window_size',
+                'state_addr',
+                'ctor',
+                'unboxed_sig',
+            ),
             return_type=None,
         )
 
@@ -2702,7 +2925,7 @@ def _process_dataclass__d99c8c59774cf571be9d9216518a06e037125eba():
 
 
 @_register(
-    installer_sha1='184680a75b83590b423666e1e4afdc9fa3275a6f',
+    installer_sha1='8fbead3dd2f857ba064e5e557569c05a140da585',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2730,7 +2953,7 @@ def _process_dataclass__d99c8c59774cf571be9d9216518a06e037125eba():
         ('paal.hir.ir.ops', 'CallBuiltin'),
     ),
 )
-def _process_dataclass__184680a75b83590b423666e1e4afdc9fa3275a6f():
+def _process_dataclass__8fbead3dd2f857ba064e5e557569c05a140da585():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2785,7 +3008,20 @@ def _process_dataclass__184680a75b83590b423666e1e4afdc9fa3275a6f():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'kind', 'func_addr', 'sure'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'kind',
+                'func_addr',
+                'sure',
+            ),
             return_type=None,
         )
 
@@ -2814,7 +3050,7 @@ def _process_dataclass__184680a75b83590b423666e1e4afdc9fa3275a6f():
 
 
 @_register(
-    installer_sha1='cec08ca0d53542fa7b2c39152db39f38b87f642e',
+    installer_sha1='1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2847,7 +3083,7 @@ def _process_dataclass__184680a75b83590b423666e1e4afdc9fa3275a6f():
         ('paal.hir.ir.ops', 'CallC'),
     ),
 )
-def _process_dataclass__cec08ca0d53542fa7b2c39152db39f38b87f642e():
+def _process_dataclass__1ca6cc39ae1f7b087b468bb9a03f4a8fa5b2d7b0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -2918,7 +3154,25 @@ def _process_dataclass__cec08ca0d53542fa7b2c39152db39f38b87f642e():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'method', 'target', 'pure', 'mutates', 'll_helper', 'arg_guards', 'bound_descr', 'bound_ml'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'method',
+                'target',
+                'pure',
+                'mutates',
+                'll_helper',
+                'arg_guards',
+                'bound_descr',
+                'bound_ml',
+            ),
             return_type=None,
         )
 
@@ -2952,7 +3206,7 @@ def _process_dataclass__cec08ca0d53542fa7b2c39152db39f38b87f642e():
 
 
 @_register(
-    installer_sha1='2dc4393e577b08d61819e1d5abba409086dba0cb',
+    installer_sha1='67d904ce13633142d23146c376e6b353be9c8ea7',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -2979,7 +3233,7 @@ def _process_dataclass__cec08ca0d53542fa7b2c39152db39f38b87f642e():
         ('paal.hir.ir.ops', 'CallEx'),
     ),
 )
-def _process_dataclass__2dc4393e577b08d61819e1d5abba409086dba0cb():
+def _process_dataclass__67d904ce13633142d23146c376e6b353be9c8ea7():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3033,7 +3287,19 @@ def _process_dataclass__2dc4393e577b08d61819e1d5abba409086dba0cb():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'virtual', 'bound'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'virtual',
+                'bound',
+            ),
             return_type=None,
         )
 
@@ -3061,7 +3327,7 @@ def _process_dataclass__2dc4393e577b08d61819e1d5abba409086dba0cb():
 
 
 @_register(
-    installer_sha1='90e4f10362ab3a64d9585cdad4e01a3ffdfcac0d',
+    installer_sha1='07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3087,7 +3353,7 @@ def _process_dataclass__2dc4393e577b08d61819e1d5abba409086dba0cb():
         ('paal.hir.ir.ops', 'CallGetter'),
     ),
 )
-def _process_dataclass__90e4f10362ab3a64d9585cdad4e01a3ffdfcac0d():
+def _process_dataclass__07e66e27671ceb3dbfe3b80ee79cd8f38ccd1ccf():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3133,7 +3399,17 @@ def _process_dataclass__90e4f10362ab3a64d9585cdad4e01a3ffdfcac0d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'func_addr', 'state_addr', 'observed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'func_addr',
+                'state_addr',
+                'observed',
+            ),
             return_type=None,
         )
 
@@ -3159,7 +3435,7 @@ def _process_dataclass__90e4f10362ab3a64d9585cdad4e01a3ffdfcac0d():
 
 
 @_register(
-    installer_sha1='d2a96afb14f0ef104cd41fc3421d9a642fcec36d',
+    installer_sha1='205386124bcb2dfeb773b5c0e65eb66b70c41077',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3193,7 +3469,7 @@ def _process_dataclass__90e4f10362ab3a64d9585cdad4e01a3ffdfcac0d():
         ('paal.hir.ir.ops', 'CallKnown'),
     ),
 )
-def _process_dataclass__d2a96afb14f0ef104cd41fc3421d9a642fcec36d():
+def _process_dataclass__205386124bcb2dfeb773b5c0e65eb66b70c41077():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3265,7 +3541,26 @@ def _process_dataclass__d2a96afb14f0ef104cd41fc3421d9a642fcec36d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'code_addr', 'state_addr', 'exact', 'has_self', 'is_function', 'self_known', 'is_generator', 'await_coro', 'unboxed_sig'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'code_addr',
+                'state_addr',
+                'exact',
+                'has_self',
+                'is_function',
+                'self_known',
+                'is_generator',
+                'await_coro',
+                'unboxed_sig',
+            ),
             return_type=None,
         )
 
@@ -3300,7 +3595,7 @@ def _process_dataclass__d2a96afb14f0ef104cd41fc3421d9a642fcec36d():
 
 
 @_register(
-    installer_sha1='a69d3409f4cf8fc489eb18de0d77f941750a096a',
+    installer_sha1='5d23be9d4b4cf0890071e09600879ece40b09a2f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3327,7 +3622,7 @@ def _process_dataclass__d2a96afb14f0ef104cd41fc3421d9a642fcec36d():
         ('paal.hir.ir.ops', 'CallLruCache'),
     ),
 )
-def _process_dataclass__a69d3409f4cf8fc489eb18de0d77f941750a096a():
+def _process_dataclass__5d23be9d4b4cf0890071e09600879ece40b09a2f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3380,7 +3675,19 @@ def _process_dataclass__a69d3409f4cf8fc489eb18de0d77f941750a096a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'wrapper', 'key_cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'wrapper',
+                'key_cls',
+            ),
             return_type=None,
         )
 
@@ -3408,7 +3715,7 @@ def _process_dataclass__a69d3409f4cf8fc489eb18de0d77f941750a096a():
 
 
 @_register(
-    installer_sha1='600cb8f073905c7e0e3943882c9493cfe1f75094',
+    installer_sha1='829acb72205e71db4516c625ec09787884fc3438',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3434,7 +3741,7 @@ def _process_dataclass__a69d3409f4cf8fc489eb18de0d77f941750a096a():
         ('paal.hir.ir.ops', 'CallMapCtor'),
     ),
 )
-def _process_dataclass__600cb8f073905c7e0e3943882c9493cfe1f75094():
+def _process_dataclass__829acb72205e71db4516c625ec09787884fc3438():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3481,7 +3788,17 @@ def _process_dataclass__600cb8f073905c7e0e3943882c9493cfe1f75094():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'owned', 'window_size', 'observed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'owned',
+                'window_size',
+                'observed',
+            ),
             return_type=None,
         )
 
@@ -3507,7 +3824,7 @@ def _process_dataclass__600cb8f073905c7e0e3943882c9493cfe1f75094():
 
 
 @_register(
-    installer_sha1='ad6fb45fac17cc4bb6c9bfcfc065c0b0439c9723',
+    installer_sha1='b197d9574734cb6175c10e0b60c6db8d8e1d672d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3535,7 +3852,7 @@ def _process_dataclass__600cb8f073905c7e0e3943882c9493cfe1f75094():
         ('paal.hir.ir.ops', 'CallRecord'),
     ),
 )
-def _process_dataclass__ad6fb45fac17cc4bb6c9bfcfc065c0b0439c9723():
+def _process_dataclass__b197d9574734cb6175c10e0b60c6db8d8e1d672d():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3590,7 +3907,20 @@ def _process_dataclass__ad6fb45fac17cc4bb6c9bfcfc065c0b0439c9723():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'observed', 'kw', 'vectorcall', 'ctor', 'cell', 'pure'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'observed',
+                'kw',
+                'vectorcall',
+                'ctor',
+                'cell',
+                'pure',
+            ),
             return_type=None,
         )
 
@@ -3619,7 +3949,7 @@ def _process_dataclass__ad6fb45fac17cc4bb6c9bfcfc065c0b0439c9723():
 
 
 @_register(
-    installer_sha1='de6f393307921c7b3ce337f38d8cc1a8af0e22bc',
+    installer_sha1='5e48a04ae2d740aa938e70b4702e65c2c5bb982a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3645,7 +3975,7 @@ def _process_dataclass__ad6fb45fac17cc4bb6c9bfcfc065c0b0439c9723():
         ('paal.hir.ir.ops', 'WeakrefNew'),
     ),
 )
-def _process_dataclass__de6f393307921c7b3ce337f38d8cc1a8af0e22bc():
+def _process_dataclass__5e48a04ae2d740aa938e70b4702e65c2c5bb982a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3684,7 +4014,14 @@ def _process_dataclass__de6f393307921c7b3ce337f38d8cc1a8af0e22bc():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+            ),
             return_type=None,
         )
 
@@ -3707,7 +4044,7 @@ def _process_dataclass__de6f393307921c7b3ce337f38d8cc1a8af0e22bc():
 
 
 @_register(
-    installer_sha1='63d6d71589104b5fc2ff97561fe78b3f9df7281c',
+    installer_sha1='913bf56e927b960a6f80e8b2e186bdd7b3500da3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3734,7 +4071,7 @@ def _process_dataclass__de6f393307921c7b3ce337f38d8cc1a8af0e22bc():
         ('paal.hir.ir.ops', 'Compare'),
     ),
 )
-def _process_dataclass__63d6d71589104b5fc2ff97561fe78b3f9df7281c():
+def _process_dataclass__913bf56e927b960a6f80e8b2e186bdd7b3500da3():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3787,7 +4124,19 @@ def _process_dataclass__63d6d71589104b5fc2ff97561fe78b3f9df7281c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'op', 'as_bool', 'gives_up', 'observed', 'identity_side'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'op',
+                'as_bool',
+                'gives_up',
+                'observed',
+                'identity_side',
+            ),
             return_type=None,
         )
 
@@ -3815,7 +4164,7 @@ def _process_dataclass__63d6d71589104b5fc2ff97561fe78b3f9df7281c():
 
 
 @_register(
-    installer_sha1='6a300f4ba68d9a6c1ea2949a26fb963606825926',
+    installer_sha1='ba0ad6a539084d756022c93611000898f2e29f83',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3840,7 +4189,7 @@ def _process_dataclass__63d6d71589104b5fc2ff97561fe78b3f9df7281c():
         ('paal.hir.ir.ops', 'GuardIs'),
     ),
 )
-def _process_dataclass__6a300f4ba68d9a6c1ea2949a26fb963606825926():
+def _process_dataclass__ba0ad6a539084d756022c93611000898f2e29f83():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3879,7 +4228,14 @@ def _process_dataclass__6a300f4ba68d9a6c1ea2949a26fb963606825926():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'obj'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'obj',
+            ),
             return_type=None,
         )
 
@@ -3902,7 +4258,7 @@ def _process_dataclass__6a300f4ba68d9a6c1ea2949a26fb963606825926():
 
 
 @_register(
-    installer_sha1='2f28fb83c9419d3018fda6068eeefe550aefa4d7',
+    installer_sha1='e86ee8603caa03b6d179791563ac85b3b8c7a362',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -3926,7 +4282,7 @@ def _process_dataclass__6a300f4ba68d9a6c1ea2949a26fb963606825926():
         ('paal.hir.ir.ops', 'ConstInt'),
     ),
 )
-def _process_dataclass__2f28fb83c9419d3018fda6068eeefe550aefa4d7():
+def _process_dataclass__e86ee8603caa03b6d179791563ac85b3b8c7a362():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -3965,7 +4321,14 @@ def _process_dataclass__2f28fb83c9419d3018fda6068eeefe550aefa4d7():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'value'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'value',
+            ),
             return_type=None,
         )
 
@@ -3988,7 +4351,7 @@ def _process_dataclass__2f28fb83c9419d3018fda6068eeefe550aefa4d7():
 
 
 @_register(
-    installer_sha1='6c7c3b45881277354d2ebebd4631a646cebb2bc1',
+    installer_sha1='ab3dcefadff0737cf73b3be53fa48d0e3b9a0715',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4013,7 +4376,7 @@ def _process_dataclass__2f28fb83c9419d3018fda6068eeefe550aefa4d7():
         ('paal.hir.ir.ops', 'Contains'),
     ),
 )
-def _process_dataclass__6c7c3b45881277354d2ebebd4631a646cebb2bc1():
+def _process_dataclass__ab3dcefadff0737cf73b3be53fa48d0e3b9a0715():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4059,7 +4422,16 @@ def _process_dataclass__6c7c3b45881277354d2ebebd4631a646cebb2bc1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kind', 'negate', 'key_type'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kind',
+                'negate',
+                'key_type',
+            ),
             return_type=None,
         )
 
@@ -4084,7 +4456,7 @@ def _process_dataclass__6c7c3b45881277354d2ebebd4631a646cebb2bc1():
 
 
 @_register(
-    installer_sha1='12b8ee2c1986cca69e94d8c0e762b6efbd91e086',
+    installer_sha1='08fac5e770e9347e13a208ebe8100a0e091a15a5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4109,7 +4481,7 @@ def _process_dataclass__6c7c3b45881277354d2ebebd4631a646cebb2bc1():
         ('paal.hir.ir.ops', 'ContainsSetInt'),
     ),
 )
-def _process_dataclass__12b8ee2c1986cca69e94d8c0e762b6efbd91e086():
+def _process_dataclass__08fac5e770e9347e13a208ebe8100a0e091a15a5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4152,7 +4524,15 @@ def _process_dataclass__12b8ee2c1986cca69e94d8c0e762b6efbd91e086():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'negate', 'frozen'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'negate',
+                'frozen',
+            ),
             return_type=None,
         )
 
@@ -4176,7 +4556,7 @@ def _process_dataclass__12b8ee2c1986cca69e94d8c0e762b6efbd91e086():
 
 
 @_register(
-    installer_sha1='aab7c0614f7d543f6f33c23dbc1eeb0cd6d8b724',
+    installer_sha1='f3ed0f8fa385f578c31fde6605f7a3750552005e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4200,7 +4580,7 @@ def _process_dataclass__12b8ee2c1986cca69e94d8c0e762b6efbd91e086():
         ('paal.hir.ir.ops', 'CopyFreeVars'),
     ),
 )
-def _process_dataclass__aab7c0614f7d543f6f33c23dbc1eeb0cd6d8b724():
+def _process_dataclass__f3ed0f8fa385f578c31fde6605f7a3750552005e():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4241,7 +4621,15 @@ def _process_dataclass__aab7c0614f7d543f6f33c23dbc1eeb0cd6d8b724():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'count', 'base'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'count',
+                'base',
+            ),
             return_type=None,
         )
 
@@ -4265,7 +4653,7 @@ def _process_dataclass__aab7c0614f7d543f6f33c23dbc1eeb0cd6d8b724():
 
 
 @_register(
-    installer_sha1='aea3839ef99e9d8fa83e582630c39d15b57c9210',
+    installer_sha1='259728dd775ac80dc91d17d029e8d435ab50bd55',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4293,7 +4681,7 @@ def _process_dataclass__aab7c0614f7d543f6f33c23dbc1eeb0cd6d8b724():
         ('paal.hir.ir.ops', 'DeleteField'),
     ),
 )
-def _process_dataclass__aea3839ef99e9d8fa83e582630c39d15b57c9210():
+def _process_dataclass__259728dd775ac80dc91d17d029e8d435ab50bd55():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4347,7 +4735,20 @@ def _process_dataclass__aea3839ef99e9d8fa83e582630c39d15b57c9210():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'attr', 'offset', 'valid_offset', 'landing', 'consumed', 'via_object_delattr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'attr',
+                'offset',
+                'valid_offset',
+                'landing',
+                'consumed',
+                'via_object_delattr',
+            ),
             return_type=None,
         )
 
@@ -4376,7 +4777,7 @@ def _process_dataclass__aea3839ef99e9d8fa83e582630c39d15b57c9210():
 
 
 @_register(
-    installer_sha1='f3242e06993ec130dae285fef686c6ade2cb6977',
+    installer_sha1='32807e8cbc9655421aa5bfbdb5ab900d4d138162',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4400,7 +4801,7 @@ def _process_dataclass__aea3839ef99e9d8fa83e582630c39d15b57c9210():
         ('paal.hir.ir.ops', 'DictGet'),
     ),
 )
-def _process_dataclass__f3242e06993ec130dae285fef686c6ade2cb6977():
+def _process_dataclass__32807e8cbc9655421aa5bfbdb5ab900d4d138162():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4443,7 +4844,15 @@ def _process_dataclass__f3242e06993ec130dae285fef686c6ade2cb6977():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'key_type', 'frozen'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'key_type',
+                'frozen',
+            ),
             return_type=None,
         )
 
@@ -4467,7 +4876,7 @@ def _process_dataclass__f3242e06993ec130dae285fef686c6ade2cb6977():
 
 
 @_register(
-    installer_sha1='864717bdf61bb79b08916270f0be73fe50347f27',
+    installer_sha1='4e268616e6f40a9276ed54c77bcdfa99d6e205a3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4492,7 +4901,7 @@ def _process_dataclass__f3242e06993ec130dae285fef686c6ade2cb6977():
         ('paal.hir.ir.ops', 'DictItem'),
     ),
 )
-def _process_dataclass__864717bdf61bb79b08916270f0be73fe50347f27():
+def _process_dataclass__4e268616e6f40a9276ed54c77bcdfa99d6e205a3():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4538,7 +4947,16 @@ def _process_dataclass__864717bdf61bb79b08916270f0be73fe50347f27():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'landing', 'key_type', 'frozen'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'landing',
+                'key_type',
+                'frozen',
+            ),
             return_type=None,
         )
 
@@ -4563,7 +4981,7 @@ def _process_dataclass__864717bdf61bb79b08916270f0be73fe50347f27():
 
 
 @_register(
-    installer_sha1='a921cc1f481ed2912eb1c9ae3ac12f6d1b5eca7c',
+    installer_sha1='bee48502d48900d8fbdae94924188dc7cfa5866c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4589,7 +5007,7 @@ def _process_dataclass__864717bdf61bb79b08916270f0be73fe50347f27():
         ('paal.hir.ir.ops', 'DictLookupTuple2'),
     ),
 )
-def _process_dataclass__a921cc1f481ed2912eb1c9ae3ac12f6d1b5eca7c():
+def _process_dataclass__bee48502d48900d8fbdae94924188dc7cfa5866c():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4640,7 +5058,18 @@ def _process_dataclass__a921cc1f481ed2912eb1c9ae3ac12f6d1b5eca7c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'mode', 'frozen', 'negate', 'k0_cls', 'k1_cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'mode',
+                'frozen',
+                'negate',
+                'k0_cls',
+                'k1_cls',
+            ),
             return_type=None,
         )
 
@@ -4667,7 +5096,7 @@ def _process_dataclass__a921cc1f481ed2912eb1c9ae3ac12f6d1b5eca7c():
 
 
 @_register(
-    installer_sha1='45e05f14916fddb0fa59b361a05ef8c872bf72c1',
+    installer_sha1='73eb93261d58e32255e8fc5e526e9c1ef0d7a697',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4691,7 +5120,7 @@ def _process_dataclass__a921cc1f481ed2912eb1c9ae3ac12f6d1b5eca7c():
         ('paal.hir.ir.ops', 'DictPop'),
     ),
 )
-def _process_dataclass__45e05f14916fddb0fa59b361a05ef8c872bf72c1():
+def _process_dataclass__73eb93261d58e32255e8fc5e526e9c1ef0d7a697():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4734,7 +5163,15 @@ def _process_dataclass__45e05f14916fddb0fa59b361a05ef8c872bf72c1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'has_default', 'key_type'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'has_default',
+                'key_type',
+            ),
             return_type=None,
         )
 
@@ -4758,7 +5195,7 @@ def _process_dataclass__45e05f14916fddb0fa59b361a05ef8c872bf72c1():
 
 
 @_register(
-    installer_sha1='c326f74b37a0bbe09239f87baef2c299ae8acd04',
+    installer_sha1='03d313988e6406ff7ec463ef858183cfa658a650',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4782,7 +5219,7 @@ def _process_dataclass__45e05f14916fddb0fa59b361a05ef8c872bf72c1():
         ('paal.hir.ir.ops', 'IntCompare'),
     ),
 )
-def _process_dataclass__c326f74b37a0bbe09239f87baef2c299ae8acd04():
+def _process_dataclass__03d313988e6406ff7ec463ef858183cfa658a650():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4821,7 +5258,14 @@ def _process_dataclass__c326f74b37a0bbe09239f87baef2c299ae8acd04():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cond'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cond',
+            ),
             return_type=None,
         )
 
@@ -4844,7 +5288,7 @@ def _process_dataclass__c326f74b37a0bbe09239f87baef2c299ae8acd04():
 
 
 @_register(
-    installer_sha1='1f23704392f4e06de69043b553d18731fa32f28e',
+    installer_sha1='f809288fb934b3517c00ffd4b244e378668520c3',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4867,7 +5311,7 @@ def _process_dataclass__c326f74b37a0bbe09239f87baef2c299ae8acd04():
         ('paal.hir.ir.ops', 'GetIter'),
     ),
 )
-def _process_dataclass__1f23704392f4e06de69043b553d18731fa32f28e():
+def _process_dataclass__f809288fb934b3517c00ffd4b244e378668520c3():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4906,7 +5350,14 @@ def _process_dataclass__1f23704392f4e06de69043b553d18731fa32f28e():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kind'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kind',
+            ),
             return_type=None,
         )
 
@@ -4929,7 +5380,7 @@ def _process_dataclass__1f23704392f4e06de69043b553d18731fa32f28e():
 
 
 @_register(
-    installer_sha1='f35d6ad7913a6790fb3d9d0bc2f509528cfb8a52',
+    installer_sha1='55411d7f5d2dc6432f7afec46491a7a392083a9c',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -4952,7 +5403,7 @@ def _process_dataclass__1f23704392f4e06de69043b553d18731fa32f28e():
         ('paal.hir.ir.ops', 'GuardCFunction'),
     ),
 )
-def _process_dataclass__f35d6ad7913a6790fb3d9d0bc2f509528cfb8a52():
+def _process_dataclass__55411d7f5d2dc6432f7afec46491a7a392083a9c():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -4992,7 +5443,14 @@ def _process_dataclass__f35d6ad7913a6790fb3d9d0bc2f509528cfb8a52():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'func'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'func',
+            ),
             return_type=None,
         )
 
@@ -5015,7 +5473,7 @@ def _process_dataclass__f35d6ad7913a6790fb3d9d0bc2f509528cfb8a52():
 
 
 @_register(
-    installer_sha1='cb6b2d7021b75080a3073f19ab8538fa5eaf42c2',
+    installer_sha1='0e8b6a09bfe639837753b7ae547e3bb2fdfd656d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5039,7 +5497,7 @@ def _process_dataclass__f35d6ad7913a6790fb3d9d0bc2f509528cfb8a52():
         ('paal.hir.ir.ops', 'GuardCell'),
     ),
 )
-def _process_dataclass__cb6b2d7021b75080a3073f19ab8538fa5eaf42c2():
+def _process_dataclass__0e8b6a09bfe639837753b7ae547e3bb2fdfd656d():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5082,7 +5540,15 @@ def _process_dataclass__cb6b2d7021b75080a3073f19ab8538fa5eaf42c2():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cell', 'obj'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cell',
+                'obj',
+            ),
             return_type=None,
         )
 
@@ -5106,7 +5572,7 @@ def _process_dataclass__cb6b2d7021b75080a3073f19ab8538fa5eaf42c2():
 
 
 @_register(
-    installer_sha1='24a4441ff64173e8e3dc0b4ae55fbc3934db8c1b',
+    installer_sha1='924e2e73b361fa219ce0e7a65dcdec5547631ba1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5129,7 +5595,7 @@ def _process_dataclass__cb6b2d7021b75080a3073f19ab8538fa5eaf42c2():
         ('paal.hir.ir.ops', 'GuardClassVersion'),
     ),
 )
-def _process_dataclass__24a4441ff64173e8e3dc0b4ae55fbc3934db8c1b():
+def _process_dataclass__924e2e73b361fa219ce0e7a65dcdec5547631ba1():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5168,7 +5634,14 @@ def _process_dataclass__24a4441ff64173e8e3dc0b4ae55fbc3934db8c1b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'version'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'version',
+            ),
             return_type=None,
         )
 
@@ -5191,7 +5664,7 @@ def _process_dataclass__24a4441ff64173e8e3dc0b4ae55fbc3934db8c1b():
 
 
 @_register(
-    installer_sha1='018215d09cb9360f1b5c044c58def4393e1283b1',
+    installer_sha1='c7b1638623540cc734957eaf511a6a4472cfea7e',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5216,7 +5689,7 @@ def _process_dataclass__24a4441ff64173e8e3dc0b4ae55fbc3934db8c1b():
         ('paal.hir.ir.ops', 'GuardFieldIs'),
     ),
 )
-def _process_dataclass__018215d09cb9360f1b5c044c58def4393e1283b1():
+def _process_dataclass__c7b1638623540cc734957eaf511a6a4472cfea7e():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5260,7 +5733,16 @@ def _process_dataclass__018215d09cb9360f1b5c044c58def4393e1283b1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset', 'valid_offset', 'obj'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+                'valid_offset',
+                'obj',
+            ),
             return_type=None,
         )
 
@@ -5285,7 +5767,7 @@ def _process_dataclass__018215d09cb9360f1b5c044c58def4393e1283b1():
 
 
 @_register(
-    installer_sha1='94f2d4221afbcd2781cc522b2d5ac7c127deb1a1',
+    installer_sha1='c54a00552aa05906a7f92ff1a7f87a418c6c4910',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5312,7 +5794,7 @@ def _process_dataclass__018215d09cb9360f1b5c044c58def4393e1283b1():
         ('paal.hir.ir.ops', 'GuardFunction'),
     ),
 )
-def _process_dataclass__94f2d4221afbcd2781cc522b2d5ac7c127deb1a1():
+def _process_dataclass__c54a00552aa05906a7f92ff1a7f87a418c6c4910():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5363,7 +5845,19 @@ def _process_dataclass__94f2d4221afbcd2781cc522b2d5ac7c127deb1a1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'func', 'version', 'code', 'defaults', 'kwdefaults', 'own'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'func',
+                'version',
+                'code',
+                'defaults',
+                'kwdefaults',
+                'own',
+            ),
             return_type=None,
         )
 
@@ -5391,7 +5885,7 @@ def _process_dataclass__94f2d4221afbcd2781cc522b2d5ac7c127deb1a1():
 
 
 @_register(
-    installer_sha1='6853aa7dafbef20f13e2576a835762fd0a152988',
+    installer_sha1='1f03d0cef787afc555b8218905ac3863c1d13dca',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5418,7 +5912,7 @@ def _process_dataclass__94f2d4221afbcd2781cc522b2d5ac7c127deb1a1():
         ('paal.hir.ir.ops', 'GuardGlobal'),
     ),
 )
-def _process_dataclass__6853aa7dafbef20f13e2576a835762fd0a152988():
+def _process_dataclass__1f03d0cef787afc555b8218905ac3863c1d13dca():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5466,7 +5960,18 @@ def _process_dataclass__6853aa7dafbef20f13e2576a835762fd0a152988():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'global_name', 'obj', 'globals', 'builtins', 'own'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'global_name',
+                'obj',
+                'globals',
+                'builtins',
+                'own',
+            ),
             return_type=None,
         )
 
@@ -5493,7 +5998,7 @@ def _process_dataclass__6853aa7dafbef20f13e2576a835762fd0a152988():
 
 
 @_register(
-    installer_sha1='06e66d320b1ad37d913df1b984abb75cbb9fa881',
+    installer_sha1='93e878bc06cdbf0d6c50ced09bc744ec4b2576ed',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5516,7 +6021,7 @@ def _process_dataclass__6853aa7dafbef20f13e2576a835762fd0a152988():
         ('paal.hir.ir.ops', 'GuardNoDict'),
     ),
 )
-def _process_dataclass__06e66d320b1ad37d913df1b984abb75cbb9fa881():
+def _process_dataclass__93e878bc06cdbf0d6c50ced09bc744ec4b2576ed():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5556,7 +6061,14 @@ def _process_dataclass__06e66d320b1ad37d913df1b984abb75cbb9fa881():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+            ),
             return_type=None,
         )
 
@@ -5579,7 +6091,7 @@ def _process_dataclass__06e66d320b1ad37d913df1b984abb75cbb9fa881():
 
 
 @_register(
-    installer_sha1='d6cc8165aeb3d6d9713b953faf03e9e190b0d721',
+    installer_sha1='b447b88df68759b0c737fc1a7af2638c78809f4d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5603,7 +6115,7 @@ def _process_dataclass__06e66d320b1ad37d913df1b984abb75cbb9fa881():
         ('paal.hir.ir.ops', 'UnpackList'),
     ),
 )
-def _process_dataclass__d6cc8165aeb3d6d9713b953faf03e9e190b0d721():
+def _process_dataclass__b447b88df68759b0c737fc1a7af2638c78809f4d():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5642,7 +6154,14 @@ def _process_dataclass__d6cc8165aeb3d6d9713b953faf03e9e190b0d721():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'size'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'size',
+            ),
             return_type=None,
         )
 
@@ -5665,7 +6184,7 @@ def _process_dataclass__d6cc8165aeb3d6d9713b953faf03e9e190b0d721():
 
 
 @_register(
-    installer_sha1='f5f25965aa02586b66ec57fd7458d6e9813e2180',
+    installer_sha1='6082a339926d11fae04c65577bd9a240b995ed23',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5690,7 +6209,7 @@ def _process_dataclass__d6cc8165aeb3d6d9713b953faf03e9e190b0d721():
         ('paal.hir.ir.ops', 'IsTypeVersion'),
     ),
 )
-def _process_dataclass__f5f25965aa02586b66ec57fd7458d6e9813e2180():
+def _process_dataclass__6082a339926d11fae04c65577bd9a240b995ed23():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5731,7 +6250,15 @@ def _process_dataclass__f5f25965aa02586b66ec57fd7458d6e9813e2180():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cls', 'version'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cls',
+                'version',
+            ),
             return_type=None,
         )
 
@@ -5755,7 +6282,7 @@ def _process_dataclass__f5f25965aa02586b66ec57fd7458d6e9813e2180():
 
 
 @_register(
-    installer_sha1='c8ab4fcc1043dd45f8bf45004622fc555ca4c968',
+    installer_sha1='1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5782,7 +6309,7 @@ def _process_dataclass__f5f25965aa02586b66ec57fd7458d6e9813e2180():
         ('paal.hir.ir.ops', 'GuardUnshadowed'),
     ),
 )
-def _process_dataclass__c8ab4fcc1043dd45f8bf45004622fc555ca4c968():
+def _process_dataclass__1ee2ae8ab0fbea964bfa6497484fbfa7feb319a2():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5831,7 +6358,18 @@ def _process_dataclass__c8ab4fcc1043dd45f8bf45004622fc555ca4c968():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cls', 'keys_version', 'valid_offset', 'attr', 'managed_dict'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cls',
+                'keys_version',
+                'valid_offset',
+                'attr',
+                'managed_dict',
+            ),
             return_type=None,
         )
 
@@ -5858,7 +6396,7 @@ def _process_dataclass__c8ab4fcc1043dd45f8bf45004622fc555ca4c968():
 
 
 @_register(
-    installer_sha1='85fd0015537b0e922aea6a0702fe01c1fc56c530',
+    installer_sha1='344844d078388d6af0a63d8f1d5ccb7f487e63ee',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -5888,7 +6426,7 @@ def _process_dataclass__c8ab4fcc1043dd45f8bf45004622fc555ca4c968():
         ('paal.hir.ir.ops', 'GuardVersionSet'),
     ),
 )
-def _process_dataclass__85fd0015537b0e922aea6a0702fe01c1fc56c530():
+def _process_dataclass__344844d078388d6af0a63d8f1d5ccb7f487e63ee():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -5949,7 +6487,22 @@ def _process_dataclass__85fd0015537b0e922aea6a0702fe01c1fc56c530():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'base', 'attr', 'kind', 'offset', 'member_kind', 'method_func', 'versions', 'mask', 'extra_checks'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'base',
+                'attr',
+                'kind',
+                'offset',
+                'member_kind',
+                'method_func',
+                'versions',
+                'mask',
+                'extra_checks',
+            ),
             return_type=None,
         )
 
@@ -5980,7 +6533,7 @@ def _process_dataclass__85fd0015537b0e922aea6a0702fe01c1fc56c530():
 
 
 @_register(
-    installer_sha1='2b6f0c4dd3f05894c9572cf14ee34e51b944c693',
+    installer_sha1='dd114c22bb11a3883b7432f954a7164a4b4ea851',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6003,7 +6556,7 @@ def _process_dataclass__85fd0015537b0e922aea6a0702fe01c1fc56c530():
         ('paal.hir.ir.ops', 'IntAbs'),
     ),
 )
-def _process_dataclass__2b6f0c4dd3f05894c9572cf14ee34e51b944c693():
+def _process_dataclass__dd114c22bb11a3883b7432f954a7164a4b4ea851():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6043,7 +6596,14 @@ def _process_dataclass__2b6f0c4dd3f05894c9572cf14ee34e51b944c693():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'checked'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'checked',
+            ),
             return_type=None,
         )
 
@@ -6066,7 +6626,7 @@ def _process_dataclass__2b6f0c4dd3f05894c9572cf14ee34e51b944c693():
 
 
 @_register(
-    installer_sha1='6fdf6ab6baa409c4c8cbc6128db9dfcdf9adbb1c',
+    installer_sha1='cacda4d18b72c3722af1d9026fc0fa760fc9b5c6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6090,7 +6650,7 @@ def _process_dataclass__2b6f0c4dd3f05894c9572cf14ee34e51b944c693():
         ('paal.hir.ir.ops', 'IntBinary'),
     ),
 )
-def _process_dataclass__6fdf6ab6baa409c4c8cbc6128db9dfcdf9adbb1c():
+def _process_dataclass__cacda4d18b72c3722af1d9026fc0fa760fc9b5c6():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6132,7 +6692,15 @@ def _process_dataclass__6fdf6ab6baa409c4c8cbc6128db9dfcdf9adbb1c():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'op', 'checked'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'op',
+                'checked',
+            ),
             return_type=None,
         )
 
@@ -6156,7 +6724,7 @@ def _process_dataclass__6fdf6ab6baa409c4c8cbc6128db9dfcdf9adbb1c():
 
 
 @_register(
-    installer_sha1='678a208013a3b4d065748e216dcb26cd72c2396e',
+    installer_sha1='89d20be721ce6da8c120cac179e0818c20225875',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6180,7 +6748,7 @@ def _process_dataclass__6fdf6ab6baa409c4c8cbc6128db9dfcdf9adbb1c():
         ('paal.hir.ir.ops', 'IntBitLength'),
     ),
 )
-def _process_dataclass__678a208013a3b4d065748e216dcb26cd72c2396e():
+def _process_dataclass__89d20be721ce6da8c120cac179e0818c20225875():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6220,7 +6788,14 @@ def _process_dataclass__678a208013a3b4d065748e216dcb26cd72c2396e():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'unboxed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'unboxed',
+            ),
             return_type=None,
         )
 
@@ -6243,7 +6818,7 @@ def _process_dataclass__678a208013a3b4d065748e216dcb26cd72c2396e():
 
 
 @_register(
-    installer_sha1='2af023b1ef9a3476482ba5c2efdaee9ec251e317',
+    installer_sha1='dd592640d4a126f4a0bc70dd7e043c18f636b596',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6268,7 +6843,7 @@ def _process_dataclass__678a208013a3b4d065748e216dcb26cd72c2396e():
         ('paal.hir.ir.ops', 'IntCompareObj'),
     ),
 )
-def _process_dataclass__2af023b1ef9a3476482ba5c2efdaee9ec251e317():
+def _process_dataclass__dd592640d4a126f4a0bc70dd7e043c18f636b596():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6313,7 +6888,16 @@ def _process_dataclass__2af023b1ef9a3476482ba5c2efdaee9ec251e317():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cond', 'cls_l', 'cls_r'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cond',
+                'cls_l',
+                'cls_r',
+            ),
             return_type=None,
         )
 
@@ -6338,7 +6922,7 @@ def _process_dataclass__2af023b1ef9a3476482ba5c2efdaee9ec251e317():
 
 
 @_register(
-    installer_sha1='3d9b65597bb8287ada549a20a0539f189df50e26',
+    installer_sha1='77d57d71b9b8a3cc683f0f48c747ab5169c9edc6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6361,7 +6945,7 @@ def _process_dataclass__2af023b1ef9a3476482ba5c2efdaee9ec251e317():
         ('paal.hir.ir.ops', 'IntToFloat'),
     ),
 )
-def _process_dataclass__3d9b65597bb8287ada549a20a0539f189df50e26():
+def _process_dataclass__77d57d71b9b8a3cc683f0f48c747ab5169c9edc6():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6401,7 +6985,14 @@ def _process_dataclass__3d9b65597bb8287ada549a20a0539f189df50e26():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'exact'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'exact',
+            ),
             return_type=None,
         )
 
@@ -6424,7 +7015,7 @@ def _process_dataclass__3d9b65597bb8287ada549a20a0539f189df50e26():
 
 
 @_register(
-    installer_sha1='ee4d82089d5922612bb538e0be105642ce6ca29b',
+    installer_sha1='ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6450,7 +7041,7 @@ def _process_dataclass__3d9b65597bb8287ada549a20a0539f189df50e26():
         ('paal.hir.ir.ops', 'IsInstance'),
     ),
 )
-def _process_dataclass__ee4d82089d5922612bb538e0be105642ce6ca29b():
+def _process_dataclass__ad2748dd4eef27a7e6d0c80b3bc5dacbc198821d():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6498,7 +7089,17 @@ def _process_dataclass__ee4d82089d5922612bb538e0be105642ce6ca29b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'cached', 'abc_cached', 'exact_types'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'cached',
+                'abc_cached',
+                'exact_types',
+            ),
             return_type=None,
         )
 
@@ -6524,7 +7125,7 @@ def _process_dataclass__ee4d82089d5922612bb538e0be105642ce6ca29b():
 
 
 @_register(
-    installer_sha1='fb1a1abda84283ff5c58ab42be61d546a838a2f9',
+    installer_sha1='dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6549,7 +7150,7 @@ def _process_dataclass__ee4d82089d5922612bb538e0be105642ce6ca29b():
         ('paal.hir.ir.ops', 'IsInstanceKnown'),
     ),
 )
-def _process_dataclass__fb1a1abda84283ff5c58ab42be61d546a838a2f9():
+def _process_dataclass__dbe5a9cd5361b49caa7e31b94fd7b30cfc12fe54():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6595,7 +7196,16 @@ def _process_dataclass__fb1a1abda84283ff5c58ab42be61d546a838a2f9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cached', 'abc_cached', 'exact_types'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cached',
+                'abc_cached',
+                'exact_types',
+            ),
             return_type=None,
         )
 
@@ -6620,7 +7230,7 @@ def _process_dataclass__fb1a1abda84283ff5c58ab42be61d546a838a2f9():
 
 
 @_register(
-    installer_sha1='cb032a9a244e68f74fe38ced9572bd135bdff6c7',
+    installer_sha1='746c65d22091fe2e14202f1e0e8d6af643d63c07',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6644,7 +7254,7 @@ def _process_dataclass__fb1a1abda84283ff5c58ab42be61d546a838a2f9():
         ('paal.hir.ir.ops', 'Item'),
     ),
 )
-def _process_dataclass__cb032a9a244e68f74fe38ced9572bd135bdff6c7():
+def _process_dataclass__746c65d22091fe2e14202f1e0e8d6af643d63c07():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6687,7 +7297,15 @@ def _process_dataclass__cb032a9a244e68f74fe38ced9572bd135bdff6c7():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kind', 'borrowed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kind',
+                'borrowed',
+            ),
             return_type=None,
         )
 
@@ -6711,7 +7329,7 @@ def _process_dataclass__cb032a9a244e68f74fe38ced9572bd135bdff6c7():
 
 
 @_register(
-    installer_sha1='259919f2be29e7d20dbb482c0c1a8cf80b6affbe',
+    installer_sha1='5f39b1c47f9729e922947df41ca5493af22b3849',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6737,7 +7355,7 @@ def _process_dataclass__cb032a9a244e68f74fe38ced9572bd135bdff6c7():
         ('paal.hir.ir.ops', 'Leaf'),
     ),
 )
-def _process_dataclass__259919f2be29e7d20dbb482c0c1a8cf80b6affbe():
+def _process_dataclass__5f39b1c47f9729e922947df41ca5493af22b3849():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6786,7 +7404,18 @@ def _process_dataclass__259919f2be29e7d20dbb482c0c1a8cf80b6affbe():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'names', 'pops', 'gives_up', 'observed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'names',
+                'pops',
+                'gives_up',
+                'observed',
+            ),
             return_type=None,
         )
 
@@ -6813,7 +7442,7 @@ def _process_dataclass__259919f2be29e7d20dbb482c0c1a8cf80b6affbe():
 
 
 @_register(
-    installer_sha1='22275d135731057476c0b120fd580105d4bb4de4',
+    installer_sha1='3359ba426c788937707cd1891e61c73928319ce6',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6839,7 +7468,7 @@ def _process_dataclass__259919f2be29e7d20dbb482c0c1a8cf80b6affbe():
         ('paal.hir.ir.ops', 'VirtualEnumIter'),
     ),
 )
-def _process_dataclass__22275d135731057476c0b120fd580105d4bb4de4():
+def _process_dataclass__3359ba426c788937707cd1891e61c73928319ce6():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -6879,7 +7508,14 @@ def _process_dataclass__22275d135731057476c0b120fd580105d4bb4de4():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kind'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kind',
+            ),
             return_type=None,
         )
 
@@ -6902,7 +7538,7 @@ def _process_dataclass__22275d135731057476c0b120fd580105d4bb4de4():
 
 
 @_register(
-    installer_sha1='d3bdaef1f89a8b0e9d648dfbb303a8d1f03bc5a5',
+    installer_sha1='a835648683f757e9a07d8cfcaae51132a1c64d7b',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -6936,7 +7572,7 @@ def _process_dataclass__22275d135731057476c0b120fd580105d4bb4de4():
         ('paal.hir.ir.ops', 'LoadField'),
     ),
 )
-def _process_dataclass__d3bdaef1f89a8b0e9d648dfbb303a8d1f03bc5a5():
+def _process_dataclass__a835648683f757e9a07d8cfcaae51132a1c64d7b():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7010,7 +7646,26 @@ def _process_dataclass__d3bdaef1f89a8b0e9d648dfbb303a8d1f03bc5a5():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset', 'valid_offset', 'attr', 'managed_dict', 'has_default', 'default', 'landing', 'cold_attr', 'cold_instr', 'cold_method_form', 'cold_next_offset', 'keys_version', 'cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+                'valid_offset',
+                'attr',
+                'managed_dict',
+                'has_default',
+                'default',
+                'landing',
+                'cold_attr',
+                'cold_instr',
+                'cold_method_form',
+                'cold_next_offset',
+                'keys_version',
+                'cls',
+            ),
             return_type=None,
         )
 
@@ -7045,7 +7700,7 @@ def _process_dataclass__d3bdaef1f89a8b0e9d648dfbb303a8d1f03bc5a5():
 
 
 @_register(
-    installer_sha1='e91b0cfe0c3e9be761ab30ab9bb7216f20fa58d1',
+    installer_sha1='5e118bd0dc0a79efe0813589767b53800973caa1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7070,7 +7725,7 @@ def _process_dataclass__d3bdaef1f89a8b0e9d648dfbb303a8d1f03bc5a5():
         ('paal.hir.ir.ops', 'LoadGetSet'),
     ),
 )
-def _process_dataclass__e91b0cfe0c3e9be761ab30ab9bb7216f20fa58d1():
+def _process_dataclass__5e118bd0dc0a79efe0813589767b53800973caa1():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7113,7 +7768,16 @@ def _process_dataclass__e91b0cfe0c3e9be761ab30ab9bb7216f20fa58d1():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'attr', 'getter_addr', 'closure_addr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'attr',
+                'getter_addr',
+                'closure_addr',
+            ),
             return_type=None,
         )
 
@@ -7138,7 +7802,7 @@ def _process_dataclass__e91b0cfe0c3e9be761ab30ab9bb7216f20fa58d1():
 
 
 @_register(
-    installer_sha1='f0bfd4b3b46927b8c35e9ce4ad8db4883d069435',
+    installer_sha1='504dcb319393624055b6892d96ccba80f405feb0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7165,7 +7829,7 @@ def _process_dataclass__e91b0cfe0c3e9be761ab30ab9bb7216f20fa58d1():
         ('paal.hir.ir.ops', 'UnpackItem'),
     ),
 )
-def _process_dataclass__f0bfd4b3b46927b8c35e9ce4ad8db4883d069435():
+def _process_dataclass__504dcb319393624055b6892d96ccba80f405feb0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7204,7 +7868,14 @@ def _process_dataclass__f0bfd4b3b46927b8c35e9ce4ad8db4883d069435():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'index'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'index',
+            ),
             return_type=None,
         )
 
@@ -7227,7 +7898,7 @@ def _process_dataclass__f0bfd4b3b46927b8c35e9ce4ad8db4883d069435():
 
 
 @_register(
-    installer_sha1='face8b34fb455c79cf0cf42d264f12703de36d57',
+    installer_sha1='2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7253,7 +7924,7 @@ def _process_dataclass__f0bfd4b3b46927b8c35e9ce4ad8db4883d069435():
         ('paal.hir.ir.ops', 'LoadMember'),
     ),
 )
-def _process_dataclass__face8b34fb455c79cf0cf42d264f12703de36d57():
+def _process_dataclass__2fbf67d7e430f98aef8a2758a69e4cf49ea6bccb():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7300,7 +7971,17 @@ def _process_dataclass__face8b34fb455c79cf0cf42d264f12703de36d57():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset', 'kind', 'attr', 'cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+                'kind',
+                'attr',
+                'cls',
+            ),
             return_type=None,
         )
 
@@ -7326,7 +8007,7 @@ def _process_dataclass__face8b34fb455c79cf0cf42d264f12703de36d57():
 
 
 @_register(
-    installer_sha1='a235415bd92396d121e6293fc1135e2713264018',
+    installer_sha1='e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7350,7 +8031,7 @@ def _process_dataclass__face8b34fb455c79cf0cf42d264f12703de36d57():
         ('paal.hir.ir.ops', 'LoadStack'),
     ),
 )
-def _process_dataclass__a235415bd92396d121e6293fc1135e2713264018():
+def _process_dataclass__e58c1593dab9f5e1c2b96e5b25a9c93aa617f4f8():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7392,7 +8073,15 @@ def _process_dataclass__a235415bd92396d121e6293fc1135e2713264018():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'depth', 'non_null'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'depth',
+                'non_null',
+            ),
             return_type=None,
         )
 
@@ -7416,7 +8105,7 @@ def _process_dataclass__a235415bd92396d121e6293fc1135e2713264018():
 
 
 @_register(
-    installer_sha1='48bca6b06c9523933f7e763e1355589e619448cd',
+    installer_sha1='f3d26cc3c879ff3e36eba5f3ecf598227a61d698',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7441,7 +8130,7 @@ def _process_dataclass__a235415bd92396d121e6293fc1135e2713264018():
         ('paal.hir.ir.ops', 'TupleItem'),
     ),
 )
-def _process_dataclass__48bca6b06c9523933f7e763e1355589e619448cd():
+def _process_dataclass__f3d26cc3c879ff3e36eba5f3ecf598227a61d698():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7483,7 +8172,15 @@ def _process_dataclass__48bca6b06c9523933f7e763e1355589e619448cd():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'index', 'borrowed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'index',
+                'borrowed',
+            ),
             return_type=None,
         )
 
@@ -7507,7 +8204,7 @@ def _process_dataclass__48bca6b06c9523933f7e763e1355589e619448cd():
 
 
 @_register(
-    installer_sha1='ee4c814fb97d7f92ffdfab4721faa54caaf5c081',
+    installer_sha1='2a423e1212565db3b337e0972637bd6cd76b2a20',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7530,7 +8227,7 @@ def _process_dataclass__48bca6b06c9523933f7e763e1355589e619448cd():
         ('paal.hir.ir.ops', 'LoadTypeName'),
     ),
 )
-def _process_dataclass__ee4c814fb97d7f92ffdfab4721faa54caaf5c081():
+def _process_dataclass__2a423e1212565db3b337e0972637bd6cd76b2a20():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7570,7 +8267,14 @@ def _process_dataclass__ee4c814fb97d7f92ffdfab4721faa54caaf5c081():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'qualname'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'qualname',
+            ),
             return_type=None,
         )
 
@@ -7593,7 +8297,7 @@ def _process_dataclass__ee4c814fb97d7f92ffdfab4721faa54caaf5c081():
 
 
 @_register(
-    installer_sha1='a3ba42581434e3ac99c4e4b530e841dfb9316105',
+    installer_sha1='a0b19aad32f64136a36ffc6cc2f8de7bbee663d1',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7616,7 +8320,7 @@ def _process_dataclass__ee4c814fb97d7f92ffdfab4721faa54caaf5c081():
         ('paal.hir.ir.ops', 'MakeBoundMethod'),
     ),
 )
-def _process_dataclass__a3ba42581434e3ac99c4e4b530e841dfb9316105():
+def _process_dataclass__a0b19aad32f64136a36ffc6cc2f8de7bbee663d1():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7655,7 +8359,14 @@ def _process_dataclass__a3ba42581434e3ac99c4e4b530e841dfb9316105():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'func'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'func',
+            ),
             return_type=None,
         )
 
@@ -7678,7 +8389,7 @@ def _process_dataclass__a3ba42581434e3ac99c4e4b530e841dfb9316105():
 
 
 @_register(
-    installer_sha1='154571e4fcc3586cc29181d863d72e360c481bb2',
+    installer_sha1='136a59911db27aee278491629cfd4bd76cbf2859',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7704,7 +8415,7 @@ def _process_dataclass__a3ba42581434e3ac99c4e4b530e841dfb9316105():
         ('paal.hir.ir.ops', 'MakeContainer'),
     ),
 )
-def _process_dataclass__154571e4fcc3586cc29181d863d72e360c481bb2():
+def _process_dataclass__136a59911db27aee278491629cfd4bd76cbf2859():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7751,7 +8462,17 @@ def _process_dataclass__154571e4fcc3586cc29181d863d72e360c481bb2():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'shim', 'gives_up', 'observed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'shim',
+                'gives_up',
+                'observed',
+            ),
             return_type=None,
         )
 
@@ -7777,7 +8498,7 @@ def _process_dataclass__154571e4fcc3586cc29181d863d72e360c481bb2():
 
 
 @_register(
-    installer_sha1='c94aaa61fc3759b77a318ecea0ac486f13be8151',
+    installer_sha1='244157c90e326faa41e674c4f14b03025071a803',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7801,7 +8522,7 @@ def _process_dataclass__154571e4fcc3586cc29181d863d72e360c481bb2():
         ('paal.hir.ir.ops', 'MakeGen1'),
     ),
 )
-def _process_dataclass__c94aaa61fc3759b77a318ecea0ac486f13be8151():
+def _process_dataclass__244157c90e326faa41e674c4f14b03025071a803():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7844,7 +8565,15 @@ def _process_dataclass__c94aaa61fc3759b77a318ecea0ac486f13be8151():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'func', 'state_addr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'func',
+                'state_addr',
+            ),
             return_type=None,
         )
 
@@ -7868,7 +8597,7 @@ def _process_dataclass__c94aaa61fc3759b77a318ecea0ac486f13be8151():
 
 
 @_register(
-    installer_sha1='329e2fc8534fd8ae9c2ad03a2a127589f4bc6a11',
+    installer_sha1='c19ba49c5203851aa522ddfc6cb186e7eedc0edd',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7892,7 +8621,7 @@ def _process_dataclass__c94aaa61fc3759b77a318ecea0ac486f13be8151():
         ('paal.hir.ir.ops', 'PolyEq'),
     ),
 )
-def _process_dataclass__329e2fc8534fd8ae9c2ad03a2a127589f4bc6a11():
+def _process_dataclass__c19ba49c5203851aa522ddfc6cb186e7eedc0edd():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -7935,7 +8664,15 @@ def _process_dataclass__329e2fc8534fd8ae9c2ad03a2a127589f4bc6a11():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'mode', 'negate'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'mode',
+                'negate',
+            ),
             return_type=None,
         )
 
@@ -7959,7 +8696,7 @@ def _process_dataclass__329e2fc8534fd8ae9c2ad03a2a127589f4bc6a11():
 
 
 @_register(
-    installer_sha1='a03abc7e90b4ea4677be0a0a9f800613779fef4d',
+    installer_sha1='ac87e2f9c0f383948ff5890d1d9ba4a0d147b949',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -7985,7 +8722,7 @@ def _process_dataclass__329e2fc8534fd8ae9c2ad03a2a127589f4bc6a11():
         ('paal.hir.ir.ops', 'ReadGlobal'),
     ),
 )
-def _process_dataclass__a03abc7e90b4ea4677be0a0a9f800613779fef4d():
+def _process_dataclass__ac87e2f9c0f383948ff5890d1d9ba4a0d147b949():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8031,7 +8768,17 @@ def _process_dataclass__a03abc7e90b4ea4677be0a0a9f800613779fef4d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'global_name', 'globals', 'builtins', 'own'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'global_name',
+                'globals',
+                'builtins',
+                'own',
+            ),
             return_type=None,
         )
 
@@ -8057,7 +8804,7 @@ def _process_dataclass__a03abc7e90b4ea4677be0a0a9f800613779fef4d():
 
 
 @_register(
-    installer_sha1='1fcd6cbe0421fb4781652c486d43488943f8c9a8',
+    installer_sha1='520e9bb59d1061822574f794a9d2675fe3fe3799',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8082,7 +8829,7 @@ def _process_dataclass__a03abc7e90b4ea4677be0a0a9f800613779fef4d():
         ('paal.hir.ir.ops', 'Release'),
     ),
 )
-def _process_dataclass__1fcd6cbe0421fb4781652c486d43488943f8c9a8():
+def _process_dataclass__520e9bb59d1061822574f794a9d2675fe3fe3799():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8127,7 +8874,16 @@ def _process_dataclass__1fcd6cbe0421fb4781652c486d43488943f8c9a8():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'at', 'observed', 'quiet'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'at',
+                'observed',
+                'quiet',
+            ),
             return_type=None,
         )
 
@@ -8152,7 +8908,7 @@ def _process_dataclass__1fcd6cbe0421fb4781652c486d43488943f8c9a8():
 
 
 @_register(
-    installer_sha1='6057ac66dc32dfafe0d293fb8ea34deec66599f5',
+    installer_sha1='4977e94c7eeebcc9f2b1434ed951fbd7472b7100',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8176,7 +8932,7 @@ def _process_dataclass__1fcd6cbe0421fb4781652c486d43488943f8c9a8():
         ('paal.hir.ir.ops', 'Resumed'),
     ),
 )
-def _process_dataclass__6057ac66dc32dfafe0d293fb8ea34deec66599f5():
+def _process_dataclass__4977e94c7eeebcc9f2b1434ed951fbd7472b7100():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8218,7 +8974,15 @@ def _process_dataclass__6057ac66dc32dfafe0d293fb8ea34deec66599f5():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'depth', 'observed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'depth',
+                'observed',
+            ),
             return_type=None,
         )
 
@@ -8242,7 +9006,7 @@ def _process_dataclass__6057ac66dc32dfafe0d293fb8ea34deec66599f5():
 
 
 @_register(
-    installer_sha1='5da25da37f5b1277cae572b2af9187d42df8729e',
+    installer_sha1='c52203e67d3e2965b36e56155c7f91c71740e5ad',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8266,7 +9030,7 @@ def _process_dataclass__6057ac66dc32dfafe0d293fb8ea34deec66599f5():
         ('paal.hir.ir.ops', 'SetDiscard'),
     ),
 )
-def _process_dataclass__5da25da37f5b1277cae572b2af9187d42df8729e():
+def _process_dataclass__c52203e67d3e2965b36e56155c7f91c71740e5ad():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8306,7 +9070,14 @@ def _process_dataclass__5da25da37f5b1277cae572b2af9187d42df8729e():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'key_type'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'key_type',
+            ),
             return_type=None,
         )
 
@@ -8329,7 +9100,7 @@ def _process_dataclass__5da25da37f5b1277cae572b2af9187d42df8729e():
 
 
 @_register(
-    installer_sha1='4bd585dbd7e01c0ff22d623fba9f90469d051437',
+    installer_sha1='3b4cb01b64258f3eafcfb407b123fc49e450830f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8353,7 +9124,7 @@ def _process_dataclass__5da25da37f5b1277cae572b2af9187d42df8729e():
         ('paal.hir.ir.ops', 'SetFuncAttr'),
     ),
 )
-def _process_dataclass__4bd585dbd7e01c0ff22d623fba9f90469d051437():
+def _process_dataclass__3b4cb01b64258f3eafcfb407b123fc49e450830f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8396,7 +9167,15 @@ def _process_dataclass__4bd585dbd7e01c0ff22d623fba9f90469d051437():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'oparg', 'owned'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'oparg',
+                'owned',
+            ),
             return_type=None,
         )
 
@@ -8420,7 +9199,7 @@ def _process_dataclass__4bd585dbd7e01c0ff22d623fba9f90469d051437():
 
 
 @_register(
-    installer_sha1='b381193e398e7dc89bb7aa7c519ccf3f41ad02fb',
+    installer_sha1='a63169b66a8c8f8537977f31a7f23cb6ad352322',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8447,7 +9226,7 @@ def _process_dataclass__4bd585dbd7e01c0ff22d623fba9f90469d051437():
         ('paal.hir.ir.ops', 'StoreArrayInt'),
     ),
 )
-def _process_dataclass__b381193e398e7dc89bb7aa7c519ccf3f41ad02fb():
+def _process_dataclass__a63169b66a8c8f8537977f31a7f23cb6ad352322():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8502,7 +9281,19 @@ def _process_dataclass__b381193e398e7dc89bb7aa7c519ccf3f41ad02fb():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'fmt', 'val_fits', 'check_type', 'cache_slot', 'field_off', 'owner_cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'fmt',
+                'val_fits',
+                'check_type',
+                'cache_slot',
+                'field_off',
+                'owner_cls',
+            ),
             return_type=None,
         )
 
@@ -8530,7 +9321,7 @@ def _process_dataclass__b381193e398e7dc89bb7aa7c519ccf3f41ad02fb():
 
 
 @_register(
-    installer_sha1='42c9066e820c3d260e0aae9f0c319b161723ea10',
+    installer_sha1='96cc6c851a81520e9126a07d4630e6076caee0d0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8554,7 +9345,7 @@ def _process_dataclass__b381193e398e7dc89bb7aa7c519ccf3f41ad02fb():
         ('paal.hir.ir.ops', 'StoreDictItem'),
     ),
 )
-def _process_dataclass__42c9066e820c3d260e0aae9f0c319b161723ea10():
+def _process_dataclass__96cc6c851a81520e9126a07d4630e6076caee0d0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8597,7 +9388,15 @@ def _process_dataclass__42c9066e820c3d260e0aae9f0c319b161723ea10():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'owned', 'key_type'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'owned',
+                'key_type',
+            ),
             return_type=None,
         )
 
@@ -8621,7 +9420,7 @@ def _process_dataclass__42c9066e820c3d260e0aae9f0c319b161723ea10():
 
 
 @_register(
-    installer_sha1='0cc3dc03227853a12db7c14c98083856c9fca9b5',
+    installer_sha1='f2974d05031240b1898d536ae2ba79c2b0106153',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8652,7 +9451,7 @@ def _process_dataclass__42c9066e820c3d260e0aae9f0c319b161723ea10():
         ('paal.hir.ir.ops', 'StoreField'),
     ),
 )
-def _process_dataclass__0cc3dc03227853a12db7c14c98083856c9fca9b5():
+def _process_dataclass__f2974d05031240b1898d536ae2ba79c2b0106153():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8716,7 +9515,23 @@ def _process_dataclass__0cc3dc03227853a12db7c14c98083856c9fca9b5():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'instr', 'version', 'offset', 'attr', 'cls', 'slot', 'keeps', 'fresh', 'owned', 'consumed'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'instr',
+                'version',
+                'offset',
+                'attr',
+                'cls',
+                'slot',
+                'keeps',
+                'fresh',
+                'owned',
+                'consumed',
+            ),
             return_type=None,
         )
 
@@ -8748,7 +9563,7 @@ def _process_dataclass__0cc3dc03227853a12db7c14c98083856c9fca9b5():
 
 
 @_register(
-    installer_sha1='a1a0f075015fcd39e0a91cce4eb42055c9d92649',
+    installer_sha1='2e252dcc35b7e47034b4953a70d04ce8c1ba9f90',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8775,7 +9590,7 @@ def _process_dataclass__0cc3dc03227853a12db7c14c98083856c9fca9b5():
         ('paal.hir.ir.ops', 'StoreMember'),
     ),
 )
-def _process_dataclass__a1a0f075015fcd39e0a91cce4eb42055c9d92649():
+def _process_dataclass__2e252dcc35b7e47034b4953a70d04ce8c1ba9f90():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8828,7 +9643,19 @@ def _process_dataclass__a1a0f075015fcd39e0a91cce4eb42055c9d92649():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset', 'kind', 'attr', 'checked', 'cls', 'via_object_setattr'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+                'kind',
+                'attr',
+                'checked',
+                'cls',
+                'via_object_setattr',
+            ),
             return_type=None,
         )
 
@@ -8856,7 +9683,7 @@ def _process_dataclass__a1a0f075015fcd39e0a91cce4eb42055c9d92649():
 
 
 @_register(
-    installer_sha1='604a6410c306a60c9321be7782530248df154c52',
+    installer_sha1='7f63ff8c58691ee6af19f768761135316eabeb25',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8881,7 +9708,7 @@ def _process_dataclass__a1a0f075015fcd39e0a91cce4eb42055c9d92649():
         ('paal.hir.ir.ops', 'StructCheckOffset'),
     ),
 )
-def _process_dataclass__604a6410c306a60c9321be7782530248df154c52():
+def _process_dataclass__7f63ff8c58691ee6af19f768761135316eabeb25():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -8926,7 +9753,16 @@ def _process_dataclass__604a6410c306a60c9321be7782530248df154c52():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'size', 'exact', 'non_neg'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'size',
+                'exact',
+                'non_neg',
+            ),
             return_type=None,
         )
 
@@ -8951,7 +9787,7 @@ def _process_dataclass__604a6410c306a60c9321be7782530248df154c52():
 
 
 @_register(
-    installer_sha1='d50c1ec3913cfe0d01405507918c42243740d4cf',
+    installer_sha1='e01c26faa8359594c71cd33fe647e95a309af2bb',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -8975,7 +9811,7 @@ def _process_dataclass__604a6410c306a60c9321be7782530248df154c52():
         ('paal.hir.ir.ops', 'StructPack'),
     ),
 )
-def _process_dataclass__d50c1ec3913cfe0d01405507918c42243740d4cf():
+def _process_dataclass__e01c26faa8359594c71cd33fe647e95a309af2bb():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9017,7 +9853,15 @@ def _process_dataclass__d50c1ec3913cfe0d01405507918c42243740d4cf():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'plan', 'checked_mask'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'plan',
+                'checked_mask',
+            ),
             return_type=None,
         )
 
@@ -9041,7 +9885,7 @@ def _process_dataclass__d50c1ec3913cfe0d01405507918c42243740d4cf():
 
 
 @_register(
-    installer_sha1='96a56965c3b1c6484b8051a05ef01d3d1dbfbf9a',
+    installer_sha1='919c5ffde6cefe232d3416c4ee3df55e669716fc',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9066,7 +9910,7 @@ def _process_dataclass__d50c1ec3913cfe0d01405507918c42243740d4cf():
         ('paal.hir.ir.ops', 'StructPackInto'),
     ),
 )
-def _process_dataclass__96a56965c3b1c6484b8051a05ef01d3d1dbfbf9a():
+def _process_dataclass__919c5ffde6cefe232d3416c4ee3df55e669716fc():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9111,7 +9955,16 @@ def _process_dataclass__96a56965c3b1c6484b8051a05ef01d3d1dbfbf9a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'plan', 'checked_mask', 'non_neg'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'plan',
+                'checked_mask',
+                'non_neg',
+            ),
             return_type=None,
         )
 
@@ -9136,7 +9989,7 @@ def _process_dataclass__96a56965c3b1c6484b8051a05ef01d3d1dbfbf9a():
 
 
 @_register(
-    installer_sha1='03f0b3092a05d1f2139f17e51243d23e4f08c8c9',
+    installer_sha1='aaefa9c587d8dcc50436517c5e14f618a1b2e9bf',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9163,7 +10016,7 @@ def _process_dataclass__96a56965c3b1c6484b8051a05ef01d3d1dbfbf9a():
         ('paal.hir.ir.ops', 'StructUnpackByteArray'),
     ),
 )
-def _process_dataclass__03f0b3092a05d1f2139f17e51243d23e4f08c8c9():
+def _process_dataclass__aaefa9c587d8dcc50436517c5e14f618a1b2e9bf():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9215,7 +10068,19 @@ def _process_dataclass__03f0b3092a05d1f2139f17e51243d23e4f08c8c9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'total_size', 'offset', 'kind', 'big_endian', 'exact', 'non_neg'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'total_size',
+                'offset',
+                'kind',
+                'big_endian',
+                'exact',
+                'non_neg',
+            ),
             return_type=None,
         )
 
@@ -9243,7 +10108,7 @@ def _process_dataclass__03f0b3092a05d1f2139f17e51243d23e4f08c8c9():
 
 
 @_register(
-    installer_sha1='9b5d374a4f5217736d1c35d5cff78985261557bf',
+    installer_sha1='6fda829b976cc829ae3ecf099d04244823ca82ba',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9268,7 +10133,7 @@ def _process_dataclass__03f0b3092a05d1f2139f17e51243d23e4f08c8c9():
         ('paal.hir.ir.ops', 'StructUnpackBytes'),
     ),
 )
-def _process_dataclass__9b5d374a4f5217736d1c35d5cff78985261557bf():
+def _process_dataclass__6fda829b976cc829ae3ecf099d04244823ca82ba():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9312,7 +10177,16 @@ def _process_dataclass__9b5d374a4f5217736d1c35d5cff78985261557bf():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'offset', 'kind', 'big_endian'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'offset',
+                'kind',
+                'big_endian',
+            ),
             return_type=None,
         )
 
@@ -9337,7 +10211,7 @@ def _process_dataclass__9b5d374a4f5217736d1c35d5cff78985261557bf():
 
 
 @_register(
-    installer_sha1='7ce74fcf130d76346ab7baf1b0a5867ac3d295ee',
+    installer_sha1='0bf503dcdb350bdea80572b979bfd5f839bcc9f5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9362,7 +10236,7 @@ def _process_dataclass__9b5d374a4f5217736d1c35d5cff78985261557bf():
         ('paal.hir.ir.ops', 'TupleCompare'),
     ),
 )
-def _process_dataclass__7ce74fcf130d76346ab7baf1b0a5867ac3d295ee():
+def _process_dataclass__0bf503dcdb350bdea80572b979bfd5f839bcc9f5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9407,7 +10281,16 @@ def _process_dataclass__7ce74fcf130d76346ab7baf1b0a5867ac3d295ee():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'op', 'left_n', 'right_n'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'op',
+                'left_n',
+                'right_n',
+            ),
             return_type=None,
         )
 
@@ -9432,7 +10315,7 @@ def _process_dataclass__7ce74fcf130d76346ab7baf1b0a5867ac3d295ee():
 
 
 @_register(
-    installer_sha1='3a207a15a383e5c280f0cd6de3fa16d07a965b1d',
+    installer_sha1='a9e3de8b03bde8516039d7b295a6318fd8038797',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9455,7 +10338,7 @@ def _process_dataclass__7ce74fcf130d76346ab7baf1b0a5867ac3d295ee():
         ('paal.hir.ir.ops', 'TupleSplice'),
     ),
 )
-def _process_dataclass__3a207a15a383e5c280f0cd6de3fa16d07a965b1d():
+def _process_dataclass__a9e3de8b03bde8516039d7b295a6318fd8038797():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9495,7 +10378,14 @@ def _process_dataclass__3a207a15a383e5c280f0cd6de3fa16d07a965b1d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kinds'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kinds',
+            ),
             return_type=None,
         )
 
@@ -9518,7 +10408,7 @@ def _process_dataclass__3a207a15a383e5c280f0cd6de3fa16d07a965b1d():
 
 
 @_register(
-    installer_sha1='df7147086cbdb08c44ca729f5c6077f1d8b0372a',
+    installer_sha1='d9ada87299d1022a3f1a09425bfa2b836ea2cc6f',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9542,7 +10432,7 @@ def _process_dataclass__3a207a15a383e5c280f0cd6de3fa16d07a965b1d():
         ('paal.hir.ir.ops', 'UnboxInt'),
     ),
 )
-def _process_dataclass__df7147086cbdb08c44ca729f5c6077f1d8b0372a():
+def _process_dataclass__d9ada87299d1022a3f1a09425bfa2b836ea2cc6f():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9582,7 +10472,14 @@ def _process_dataclass__df7147086cbdb08c44ca729f5c6077f1d8b0372a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'maybe_null'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'maybe_null',
+            ),
             return_type=None,
         )
 
@@ -9605,7 +10502,7 @@ def _process_dataclass__df7147086cbdb08c44ca729f5c6077f1d8b0372a():
 
 
 @_register(
-    installer_sha1='a397e09044d253c2831639fbf32f793e09e5eee7',
+    installer_sha1='b4b854b1e14192d8a69e9d570bf802db0b662537',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9628,7 +10525,7 @@ def _process_dataclass__df7147086cbdb08c44ca729f5c6077f1d8b0372a():
         ('paal.hir.ir.ops', 'UnboxIntIndex'),
     ),
 )
-def _process_dataclass__a397e09044d253c2831639fbf32f793e09e5eee7():
+def _process_dataclass__b4b854b1e14192d8a69e9d570bf802db0b662537():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9668,7 +10565,14 @@ def _process_dataclass__a397e09044d253c2831639fbf32f793e09e5eee7():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'cls'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'cls',
+            ),
             return_type=None,
         )
 
@@ -9691,7 +10595,7 @@ def _process_dataclass__a397e09044d253c2831639fbf32f793e09e5eee7():
 
 
 @_register(
-    installer_sha1='59bae1145cbf1da9382371de0bd5c3182fe2a775',
+    installer_sha1='b01296a132da4ee5f34962ead9915e3c57e7a660',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9714,7 +10618,7 @@ def _process_dataclass__a397e09044d253c2831639fbf32f793e09e5eee7():
         ('paal.hir.ir.ops', 'VirtualBoundMethod'),
     ),
 )
-def _process_dataclass__59bae1145cbf1da9382371de0bd5c3182fe2a775():
+def _process_dataclass__b01296a132da4ee5f34962ead9915e3c57e7a660():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9754,7 +10658,14 @@ def _process_dataclass__59bae1145cbf1da9382371de0bd5c3182fe2a775():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'obj_owned'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'obj_owned',
+            ),
             return_type=None,
         )
 
@@ -9777,7 +10688,7 @@ def _process_dataclass__59bae1145cbf1da9382371de0bd5c3182fe2a775():
 
 
 @_register(
-    installer_sha1='33a6aaa834151982ccbe8e30cec0945eafb215c3',
+    installer_sha1='1f93cca2e197b14b9e2d3370be675097f1b06e3a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9801,7 +10712,7 @@ def _process_dataclass__59bae1145cbf1da9382371de0bd5c3182fe2a775():
         ('paal.hir.ir.ops', 'VirtualList'),
     ),
 )
-def _process_dataclass__33a6aaa834151982ccbe8e30cec0945eafb215c3():
+def _process_dataclass__1f93cca2e197b14b9e2d3370be675097f1b06e3a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9841,7 +10752,14 @@ def _process_dataclass__33a6aaa834151982ccbe8e30cec0945eafb215c3():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'nullable'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'nullable',
+            ),
             return_type=None,
         )
 
@@ -9864,7 +10782,7 @@ def _process_dataclass__33a6aaa834151982ccbe8e30cec0945eafb215c3():
 
 
 @_register(
-    installer_sha1='6325911e8696daaa4a0227320dea2d9cb01012d6',
+    installer_sha1='f79529068e4c1e27f52a8d7ccb16d158b1df883a',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9888,7 +10806,7 @@ def _process_dataclass__33a6aaa834151982ccbe8e30cec0945eafb215c3():
         ('paal.hir.ir.ops', 'VirtualDictIter'),
     ),
 )
-def _process_dataclass__6325911e8696daaa4a0227320dea2d9cb01012d6():
+def _process_dataclass__f79529068e4c1e27f52a8d7ccb16d158b1df883a():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -9931,7 +10849,15 @@ def _process_dataclass__6325911e8696daaa4a0227320dea2d9cb01012d6():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'mode', 'frozen'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'mode',
+                'frozen',
+            ),
             return_type=None,
         )
 
@@ -9955,7 +10881,7 @@ def _process_dataclass__6325911e8696daaa4a0227320dea2d9cb01012d6():
 
 
 @_register(
-    installer_sha1='a7f9b103216509d1863ac11521920a46e88b3cf9',
+    installer_sha1='fc398423121e05d7cb00dd388c0a583bf5f8e1e0',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -9981,7 +10907,7 @@ def _process_dataclass__6325911e8696daaa4a0227320dea2d9cb01012d6():
         ('paal.hir.ir.ops', 'VirtualRecord'),
     ),
 )
-def _process_dataclass__a7f9b103216509d1863ac11521920a46e88b3cf9():
+def _process_dataclass__fc398423121e05d7cb00dd388c0a583bf5f8e1e0():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10030,7 +10956,17 @@ def _process_dataclass__a7f9b103216509d1863ac11521920a46e88b3cf9():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'ctor', 'alloc_stores', 'owned_mask', 'nullable'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'ctor',
+                'alloc_stores',
+                'owned_mask',
+                'nullable',
+            ),
             return_type=None,
         )
 
@@ -10056,7 +10992,7 @@ def _process_dataclass__a7f9b103216509d1863ac11521920a46e88b3cf9():
 
 
 @_register(
-    installer_sha1='33fe7a0eb35cdce1ae394b5fc77be0206f592755',
+    installer_sha1='3fe9a8cd581852433eac79ef44776af736e5a374',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10082,7 +11018,7 @@ def _process_dataclass__a7f9b103216509d1863ac11521920a46e88b3cf9():
         ('paal.hir.ir.ops', 'VirtualSeqIter'),
     ),
 )
-def _process_dataclass__33fe7a0eb35cdce1ae394b5fc77be0206f592755():
+def _process_dataclass__3fe9a8cd581852433eac79ef44776af736e5a374():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10134,7 +11070,18 @@ def _process_dataclass__33fe7a0eb35cdce1ae394b5fc77be0206f592755():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'kind', 'reverse', 'sliced', 'none_mask', 'unboxed_int'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'kind',
+                'reverse',
+                'sliced',
+                'none_mask',
+                'unboxed_int',
+            ),
             return_type=None,
         )
 
@@ -10161,7 +11108,7 @@ def _process_dataclass__33fe7a0eb35cdce1ae394b5fc77be0206f592755():
 
 
 @_register(
-    installer_sha1='b271a447d64b3d2358a049151fa6cb98eba5586a',
+    installer_sha1='94bc1d03bac9cae178808a9250a6e4c3db4c8d29',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10184,7 +11131,7 @@ def _process_dataclass__33fe7a0eb35cdce1ae394b5fc77be0206f592755():
         ('paal.hir.ir.ops', 'VirtualSetIter'),
     ),
 )
-def _process_dataclass__b271a447d64b3d2358a049151fa6cb98eba5586a():
+def _process_dataclass__94bc1d03bac9cae178808a9250a6e4c3db4c8d29():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10224,7 +11171,14 @@ def _process_dataclass__b271a447d64b3d2358a049151fa6cb98eba5586a():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'frozen'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'frozen',
+            ),
             return_type=None,
         )
 
@@ -10247,7 +11201,7 @@ def _process_dataclass__b271a447d64b3d2358a049151fa6cb98eba5586a():
 
 
 @_register(
-    installer_sha1='9ecce62913d91e7faf9a2b671300531dcdb8de34',
+    installer_sha1='8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10270,7 +11224,7 @@ def _process_dataclass__b271a447d64b3d2358a049151fa6cb98eba5586a():
         ('paal.hir.ir.ops', 'VirtualTupleIter'),
     ),
 )
-def _process_dataclass__9ecce62913d91e7faf9a2b671300531dcdb8de34():
+def _process_dataclass__8359b2c8bd2419474eb1354671ce7a4e0c1a6bc8():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10310,7 +11264,14 @@ def _process_dataclass__9ecce62913d91e7faf9a2b671300531dcdb8de34():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'args', 'state', 'reverse'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'args',
+                'state',
+                'reverse',
+            ),
             return_type=None,
         )
 
@@ -10333,7 +11294,7 @@ def _process_dataclass__9ecce62913d91e7faf9a2b671300531dcdb8de34():
 
 
 @_register(
-    installer_sha1='2bcbd5f3209592b81b7fb56e3c22685b491fa87d',
+    installer_sha1='d209368cb58d18fe81e85349a7e02eca3d435743',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, 'auto', False, False, False"
@@ -10356,7 +11317,7 @@ def _process_dataclass__9ecce62913d91e7faf9a2b671300531dcdb8de34():
         ('paal.hir.ir.states', 'CalleeFrame'),
     ),
 )
-def _process_dataclass__2bcbd5f3209592b81b7fb56e3c22685b491fa87d():
+def _process_dataclass__d209368cb58d18fe81e85349a7e02eca3d435743():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10480,7 +11441,21 @@ def _process_dataclass__2bcbd5f3209592b81b7fb56e3c22685b491fa87d():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('func', 'instr', 'locals', 'stack', 'resumed', 'done', 'window', 'quiet', 'parent', 'next_offset', 'push_null', 'ctor_inst', 'discard_result'),
+            annotation_fields=(
+                'func',
+                'instr',
+                'locals',
+                'stack',
+                'resumed',
+                'done',
+                'window',
+                'quiet',
+                'parent',
+                'next_offset',
+                'push_null',
+                'ctor_inst',
+                'discard_result',
+            ),
             return_type=None,
         )
 
@@ -10510,7 +11485,7 @@ def _process_dataclass__2bcbd5f3209592b81b7fb56e3c22685b491fa87d():
 
 
 @_register(
-    installer_sha1='54efc66ca788cac2be36b73d493214c06cbb2c67',
+    installer_sha1='db5b750b65000becf5e799ff99090d8a3dbb7fb1',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, None, False, False, False, "
@@ -10527,7 +11502,7 @@ def _process_dataclass__2bcbd5f3209592b81b7fb56e3c22685b491fa87d():
         ('paal.hir.ir.states', 'FrameState'),
     ),
 )
-def _process_dataclass__54efc66ca788cac2be36b73d493214c06cbb2c67():
+def _process_dataclass__db5b750b65000becf5e799ff99090d8a3dbb7fb1():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10620,7 +11595,14 @@ def _process_dataclass__54efc66ca788cac2be36b73d493214c06cbb2c67():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('instr', 'stack', 'pending', 'live', 'drops', 'callee'),
+            annotation_fields=(
+                'instr',
+                'stack',
+                'pending',
+                'live',
+                'drops',
+                'callee',
+            ),
             return_type=None,
         )
 
@@ -10643,7 +11625,7 @@ def _process_dataclass__54efc66ca788cac2be36b73d493214c06cbb2c67():
 
 
 @_register(
-    installer_sha1='eba7142ad6a4e95ac4e667e63fcc69785d6c8779',
+    installer_sha1='f7a110db372663ab89af99f139a92ec0c5b267b6',
     spec_keys=(
         (
             "(((True, True, True, False, False, True, True, False, True, False, True, True, 'auto', False, False, False"
@@ -10658,7 +11640,7 @@ def _process_dataclass__54efc66ca788cac2be36b73d493214c06cbb2c67():
         ('paal.hir.ir.states', 'StackEntry'),
     ),
 )
-def _process_dataclass__eba7142ad6a4e95ac4e667e63fcc69785d6c8779():
+def _process_dataclass__f7a110db372663ab89af99f139a92ec0c5b267b6():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10741,7 +11723,12 @@ def _process_dataclass__eba7142ad6a4e95ac4e667e63fcc69785d6c8779():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('value', 'owned', 'local', 'dup'),
+            annotation_fields=(
+                'value',
+                'owned',
+                'local',
+                'dup',
+            ),
             return_type=None,
         )
 
@@ -10762,7 +11749,7 @@ def _process_dataclass__eba7142ad6a4e95ac4e667e63fcc69785d6c8779():
 
 
 @_register(
-    installer_sha1='6449b13bee8a203b14cfa9cba87d8a373b33f89e',
+    installer_sha1='4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, True, None, False, False, False,"
@@ -10777,7 +11764,7 @@ def _process_dataclass__eba7142ad6a4e95ac4e667e63fcc69785d6c8779():
         ('paal.hir.ir.values', 'Phi'),
     ),
 )
-def _process_dataclass__6449b13bee8a203b14cfa9cba87d8a373b33f89e():
+def _process_dataclass__4a6e150ea3c4fea5e8ad41d6d5ba825070a00ed5():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10811,7 +11798,12 @@ def _process_dataclass__6449b13bee8a203b14cfa9cba87d8a373b33f89e():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number', 'incoming'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+                'incoming',
+            ),
             return_type=None,
         )
 
@@ -10832,7 +11824,7 @@ def _process_dataclass__6449b13bee8a203b14cfa9cba87d8a373b33f89e():
 
 
 @_register(
-    installer_sha1='a9cef7b8f4aae0334c96229e6ae2e15743ce6e2b',
+    installer_sha1='852f2213ab849fc21157447163f1f7af5da22677',
     spec_keys=(
         (
             "(((True, True, False, False, False, False, True, True, True, False, True, False, True, False, False, False"
@@ -10846,7 +11838,7 @@ def _process_dataclass__6449b13bee8a203b14cfa9cba87d8a373b33f89e():
         ('paal.hir.ir.values', 'Value'),
     ),
 )
-def _process_dataclass__a9cef7b8f4aae0334c96229e6ae2e15743ce6e2b():
+def _process_dataclass__852f2213ab849fc21157447163f1f7af5da22677():
     def _process_dataclass(
         __class__,
         __paal_dataclass__spec__,
@@ -10876,7 +11868,11 @@ def _process_dataclass__a9cef7b8f4aae0334c96229e6ae2e15743ce6e2b():
             __init__,
             'skip',
             set_qualname=True,
-            annotation_fields=('rep', 'type', 'number'),
+            annotation_fields=(
+                'rep',
+                'type',
+                'number',
+            ),
             return_type=None,
         )
 

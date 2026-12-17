@@ -48,7 +48,7 @@ class UnsupportedError(Exception):
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class HandlerInfo:
     """
     The exception handler protecting an instruction (from co_exceptiontable). On an error the lowerer unwinds the
@@ -61,7 +61,7 @@ class HandlerInfo:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class DecodedInstr:
     offset: int         # bytecode offset (identifies jump targets)
     opinfo: OpInfo
@@ -81,7 +81,7 @@ class DecodedInstr:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class Block:
     label: str        # 'bb{leader_offset}'
     offset: int       # leader (first) bytecode offset
@@ -91,7 +91,7 @@ class Block:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class DecodedCode:
     blocks: tuple[Block, ...]  # reachable blocks, entry first, in a deterministic order
     entry_label: str

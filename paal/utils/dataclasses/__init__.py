@@ -105,17 +105,6 @@ from .specs import (  # noqa
 
     get_class_options,
     get_field_options,
-
-    # Compatibility aliases & proxy decorators
-    ClassOptions as ClassStructOptions,
-    FieldOptions as FieldStructOptions,
-    ClassOptions as ClassExtraOptions,
-    FieldOptions as FieldExtraOptions,
-
-    class_struct_options,
-    field_struct_options,
-    class_extra_options,
-    field_extra_options,
 )
 
 from .unboxed import (  # noqa

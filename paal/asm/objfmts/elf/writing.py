@@ -59,7 +59,7 @@ _SYMBOL_TYPES: ta.Mapping[SymbolKind, int] = {
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _Blob:
     name: str
     sh_type: int

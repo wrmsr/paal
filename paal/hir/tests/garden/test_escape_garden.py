@@ -65,25 +65,24 @@ class _CustomInitPair:
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _InlineSym:
-    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    val: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    kind: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    val: int = dc.field(default=0) | dc.field_options(unboxed='i64')
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True)
+@dc.class_options(no_gc=True)
 class _InlineHolder:
-    sym: _InlineSym = dc.field() | dc.field_extra_options(inline=True)
-    opt: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    sym: _InlineSym = dc.field() | dc.field_options(inline=True)
+    opt: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
-@dc.class_extra_options(soa=True)
+@dc.class_options(no_gc=True, unboxed=True, soa=True)
 class _SoaItem:
-    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
-    b: int = dc.field(default=0) | dc.field_struct_options(unboxed='i64')
+    a: int = dc.field(default=0) | dc.field_options(unboxed='i64')
+    b: int = dc.field(default=0) | dc.field_options(unboxed='i64')
 
 
 class _WithFinalizer:

@@ -157,14 +157,14 @@ def test_replace_is_dataclasses_replace() -> None:
 def test_unboxed():
     @dc.dataclass()
     class Foo:
-        x: int = dc.field() | dc.field_struct_options(unboxed='i32')
+        x: int = dc.field() | dc.field_options(unboxed='i32')
 
     print(Foo(420))
     assert dc.get_field_options(dc.fields_by_name(Foo)['x']).unboxed == 'i32'
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, unboxed='auto')
+@dc.class_options(no_gc=True, unboxed='auto')
 class _PicklableNoGcFrozen:
     x: int
     y: float
@@ -173,10 +173,10 @@ class _PicklableNoGcFrozen:
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, unboxed=True)
+@dc.class_options(no_gc=True, unboxed=True)
 class _PicklableNoGcMutable:
-    a: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    b: float = dc.field(default=0.0) | dc.field_struct_options(unboxed='f64')
+    a: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    b: float = dc.field(default=0.0) | dc.field_options(unboxed='f64')
     tag: str = 'm'
 
 
@@ -184,22 +184,22 @@ def test_no_gc_and_unboxed_validation() -> None:
     # no_gc requires slots=True.
     with pytest.raises(TypeError, match='no_gc requires slots=True'):
         @dc.dataclass()
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class _BadNoSlots:
             x: int
 
     # Explicit class-level unboxed requires slots=True.
     with pytest.raises(TypeError, match='unboxed requires slots=True'):
         @dc.dataclass()
-        @dc.class_struct_options(unboxed='auto')
+        @dc.class_options(unboxed='auto')
         class _BadUnboxedAuto:
             x: int
 
     with pytest.raises(TypeError, match='unboxed requires slots=True'):
         @dc.dataclass()
-        @dc.class_struct_options(unboxed=True)
+        @dc.class_options(unboxed=True)
         class _BadUnboxedTrue:
-            x: int = dc.field() | dc.field_struct_options(unboxed='i32')
+            x: int = dc.field() | dc.field_options(unboxed='i32')
 
     # Invalid class or field options fail fast.
     with pytest.raises(TypeError):
@@ -214,7 +214,7 @@ def test_no_gc_and_unboxed_validation() -> None:
 
     with pytest.raises(TypeError, match='GC-tracked base'):
         @dc.dataclass(slots=True)
-        @dc.class_struct_options(no_gc=True)
+        @dc.class_options(no_gc=True)
         class _BadBase(_PyGcBase):
             x: int
 
@@ -235,20 +235,20 @@ def test_no_gc_and_unboxed_all_types_packing() -> None:
     @dc.class_options(unboxed=True)
     class RawAll:
         i8: int = dc.field(metadata={'keep': 123}) | dc.field_options(unboxed='i8')
-        u8: int = dc.field() | dc.field_struct_options(unboxed='u8')
-        i16: int = dc.field() | dc.field_struct_options(unboxed='i16')
-        u16: int = dc.field() | dc.field_struct_options(unboxed='u16')
-        i32: int = dc.field() | dc.field_struct_options(unboxed='i32')
-        u32: int = dc.field() | dc.field_struct_options(unboxed='u32')
-        i64: int = dc.field() | dc.field_struct_options(unboxed='i64')
-        u64: int = dc.field() | dc.field_struct_options(unboxed='u64')
-        f32: float = dc.field() | dc.field_struct_options(unboxed='f32')
-        f64: float = dc.field() | dc.field_struct_options(unboxed='f64')
-        b: bool = dc.field() | dc.field_struct_options(unboxed='bool')
+        u8: int = dc.field() | dc.field_options(unboxed='u8')
+        i16: int = dc.field() | dc.field_options(unboxed='i16')
+        u16: int = dc.field() | dc.field_options(unboxed='u16')
+        i32: int = dc.field() | dc.field_options(unboxed='i32')
+        u32: int = dc.field() | dc.field_options(unboxed='u32')
+        i64: int = dc.field() | dc.field_options(unboxed='i64')
+        u64: int = dc.field() | dc.field_options(unboxed='u64')
+        f32: float = dc.field() | dc.field_options(unboxed='f32')
+        f64: float = dc.field() | dc.field_options(unboxed='f64')
+        b: bool = dc.field() | dc.field_options(unboxed='bool')
         obj: str = 'hello'
 
     # Preserves existing field metadata keys alongside `FieldOptions`.
-    f_tagged = dc.field(metadata={'other': 'yes'}) | dc.field_struct_options(unboxed='i32')
+    f_tagged = dc.field(metadata={'other': 'yes'}) | dc.field_options(unboxed='i32')
     assert f_tagged.metadata['other'] == 'yes'
     assert dc.get_field_options(f_tagged).unboxed == 'i32'
     assert dc.fields_by_name(RawAll)['i8'].metadata['keep'] == 123
@@ -270,7 +270,7 @@ def test_no_gc_and_unboxed_all_types_packing() -> None:
 
     # Alignment packing shrinks interleaved bool/i64/bool/i64 from 32B payload down to 24B.
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class Packed:
         a: bool
         b: int
@@ -281,14 +281,14 @@ def test_no_gc_and_unboxed_all_types_packing() -> None:
 
     # unboxed('auto') unboxes int/float/bool, keeps IntEnum, int|None, str, and unboxed_as(False) boxed.
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class AutoMix:
         n: int
         x: float
         flag: bool
         code: _Code
         opt: int | None
-        big: int = dc.field(default=0) | dc.field_struct_options(unboxed=False)
+        big: int = dc.field(default=0) | dc.field_options(unboxed=False)
 
     am = AutoMix(10, 2.5, True, _Code.B, None, 1 << 200)
     assert not gc.is_tracked(am)
@@ -303,9 +303,9 @@ def test_no_gc_and_unboxed_all_types_packing() -> None:
 
     # unboxed(False) explicitly disables field-level unboxing.
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed=False)
+    @dc.class_options(no_gc=True, unboxed=False)
     class DisabledUnbox:
-        x: int = dc.field() | dc.field_struct_options(unboxed='i32')
+        x: int = dc.field() | dc.field_options(unboxed='i32')
 
     du = DisabledUnbox(1 << 100)
     assert not gc.is_tracked(du)
@@ -346,12 +346,12 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
 
     # Weakrefs + inheritance + super() + empty leaf + plain Python subclass.
     @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-    @dc.class_struct_options(no_gc=True)
+    @dc.class_options(no_gc=True)
     class Marker:
         pass
 
     @dc.dataclass(frozen=True, slots=True, weakref_slot=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class Base(Marker):
         k: int
         name: str
@@ -360,7 +360,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
             return f'{self.name}:{self.k}'
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class Sub(Base):
         scale: float = 2.0
 
@@ -368,7 +368,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
             return super().describe() + f'*{self.scale}'
 
     @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-    @dc.class_struct_options(no_gc=True)
+    @dc.class_options(no_gc=True)
     class EmptyLeaf(Base):
         pass
 
@@ -395,7 +395,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     # GC-tracked unboxed struct breaks cycles cleanly via tp_traverse/tp_clear.
     def make_gc_cycle() -> weakref.ref[ta.Any]:
         @dc.dataclass(slots=True, weakref_slot=True)
-        @dc.class_struct_options(unboxed='auto')
+        @dc.class_options(unboxed='auto')
         class GcNode:
             val: int
             nxt: ta.Any = None
@@ -413,7 +413,7 @@ def test_no_gc_inheritance_copy_pickle_weakref_cycles_and_compiler_nodes() -> No
     # Local no_gc struct class itself collects cleanly (no C/ht_slots leak).
     def make_local_cls() -> weakref.ref[type]:
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Tmp:
             x: int
             s: str
@@ -451,7 +451,7 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
     # Nested no_gc dataclass preserves outer qualname.
     class Outer:
         @dc.dataclass(frozen=True, slots=True)
-        @dc.class_struct_options(no_gc=True, unboxed='auto')
+        @dc.class_options(no_gc=True, unboxed='auto')
         class Inner:
             x: int = 0
 
@@ -470,7 +470,7 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
 
     # no_gc dataclasses can inherit from Abstract while preserving abstract-method enforcement.
     @dc.dataclass(frozen=True, init=False, repr=False, eq=False, match_args=False, slots=True)
-    @dc.class_struct_options(no_gc=True)
+    @dc.class_options(no_gc=True)
     class NoGcRole(Abstract):
         @abc.abstractmethod
         def compute(self) -> int:
@@ -484,7 +484,7 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
             pass
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class ConcreteRole(NoGcRole):
         n: int
 
@@ -500,7 +500,7 @@ def test_paal_struct_type_refcount_balanced_and_nested_qualname_and_abstract():
 @pytest.mark.parametrize('slots', [False, True])
 def test_cached_hash_new(slots):
     @dc.dataclass(frozen=True, slots=slots)  # type: ignore
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(cache_hash=True)
     class Foo:
         x: int
         y: int
@@ -520,43 +520,38 @@ def test_cached_hash_structs_and_inheritance():
     from .... import _rt
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, arena=True, unboxed='auto')
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, arena=True, unboxed='auto', cache_hash=True)
     class PodCached:
         x: int
         y: int
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, arena=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, arena=True, cache_hash=True)
     class ObjCached:
         name: str
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, unboxed='auto', cache_hash=True)
     class SubCached(PodCached):
         z: int
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class SubUncached(PodCached):
         z: int
 
     @dc.dataclass(frozen=True, slots=True, eq=False)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class SubInheritHash(PodCached):
         z: int
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, cache_hash=True)
     class EmptyCached:
         pass
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, cache_hash=True)
     class ExplicitEqCached:  # noqa: PLW1641
         x: int
 
@@ -564,13 +559,12 @@ def test_cached_hash_structs_and_inheritance():
             return isinstance(other, ExplicitEqCached) and self.x == other.x
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(unboxed='auto')
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(unboxed='auto', cache_hash=True)
     class StrOnlyAutoUnboxed:
         s: str
 
     @dc.dataclass(frozen=True, slots=True, init=False)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(cache_hash=True)
     class InitFalseCached:
         x: int
 
@@ -663,15 +657,13 @@ def test_cached_hash_structs_and_inheritance():
             return -1
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, cache_hash=True)
     class EdgeHash:
         v: object
 
     # Override __paal_compute_hash__ to directly exercise 0 and -1 boundary values on the ~h bijection.
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, cache_hash=True)
     class DirectEdgeHash:
         val: int
 
@@ -727,42 +719,41 @@ def test_cached_hash_structs_and_inheritance():
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
-@dc.class_extra_options(cache_hash=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True, cache_hash=True)
 class _InlineSym:
-    type: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    id: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+    type: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    id: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _InlineFrozenOuter:
-    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_extra_options(inline=True)
+    tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_options(inline=True)
     label: str = ''
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _InlineMutableOuter:
-    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_extra_options(inline=True)
+    kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    sym: _InlineSym = dc.field(default=_InlineSym()) | dc.field_options(inline=True)
     bits: int = 0
 
 
 @dc.dataclass(frozen=True, slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _InlineFrozenNullableOuter:
-    tag: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    tag: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    sym: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
     label: str = ''
 
 
 @dc.dataclass(slots=True)
-@dc.class_struct_options(no_gc=True, arena=True, unboxed=True)
+@dc.class_options(no_gc=True, arena=True, unboxed=True)
 class _InlineMutableNullableOuter:
-    kind: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
-    sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+    kind: int = dc.field(default=0) | dc.field_options(unboxed='i32')
+    sym: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
     bits: int = 0
 
 
@@ -808,48 +799,46 @@ def test_inline_field_validation() -> None:
     with pytest.raises(TypeError, match='inline requires slots=True'):
         @dc.dataclass()
         class _BadContainerNoSlots:
-            x: FrozenTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: FrozenTarget = dc.field() | dc.field_options(inline=True)
 
     # 2. inline cannot be combined with unboxed.
     with pytest.raises(TypeError, match='inline cannot be combined with unboxed'):
         @dc.dataclass(slots=True)
         class _BadCombo:
-            x: FrozenTarget = (
-                dc.field() | dc.field_struct_options(unboxed='i32') | dc.field_extra_options(inline=True)
-            )
+            x: FrozenTarget = dc.field() | dc.field_options(unboxed='i32', inline=True)
 
     # 3. Target must be frozen=True.
     with pytest.raises(TypeError, match='must be frozen=True'):
         @dc.dataclass(slots=True)
         class _BadMutTarget:
-            x: MutableTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: MutableTarget = dc.field() | dc.field_options(inline=True)
 
     # 4. Target must have slots=True and no __dict__.
     with pytest.raises(TypeError, match='must have slots=True'):
         @dc.dataclass(slots=True)
         class _BadNoSlotsTarget:
-            x: NoSlotsTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: NoSlotsTarget = dc.field() | dc.field_options(inline=True)
 
     # 5. Target must not have __post_init__, custom __init__, InitVar, or init=False fields.
     with pytest.raises(TypeError, match='must not define __post_init__'):
         @dc.dataclass(slots=True)
         class _BadPostInit:
-            x: PostInitTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: PostInitTarget = dc.field() | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='default generated __init__'):
         @dc.dataclass(slots=True)
         class _BadCustomInit:
-            x: CustomInitTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: CustomInitTarget = dc.field() | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='must not have InitVar'):
         @dc.dataclass(slots=True)
         class _BadInitVar:
-            x: InitVarTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: InitVarTarget = dc.field() | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='must have init=True'):
         @dc.dataclass(slots=True)
         class _BadNoInitField:
-            x: NoInitFieldTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: NoInitFieldTarget = dc.field() | dc.field_options(inline=True)
 
     # 6. Multi-type unions and non-dataclass targets rejected (while `T | None` is allowed).
     @dc.dataclass(frozen=True, slots=True)
@@ -859,22 +848,22 @@ def test_inline_field_validation() -> None:
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
         class _BadMultiUnion:
-            x: FrozenTarget | OtherFrozenTarget | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+            x: FrozenTarget | OtherFrozenTarget | None = dc.field(default=None) | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
         class _BadNonOptionalUnion:
-            x: FrozenTarget | OtherFrozenTarget = dc.field() | dc.field_extra_options(inline=True)
+            x: FrozenTarget | OtherFrozenTarget = dc.field() | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
         class _BadPrimitive:
-            x: int = dc.field(default=0) | dc.field_extra_options(inline=True)
+            x: int = dc.field(default=0) | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='concrete dataclass type'):
         @dc.dataclass(slots=True)
         class _BadOptionalPrimitive:
-            x: int | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+            x: int | None = dc.field(default=None) | dc.field_options(inline=True)
 
     # 7. Default value must be exact target type (or None if nullable).
     @dc.dataclass(frozen=True, slots=True)
@@ -884,31 +873,31 @@ def test_inline_field_validation() -> None:
     with pytest.raises(TypeError, match='inline default must be exact'):
         @dc.dataclass(slots=True)
         class _BadDefaultSub:
-            x: FrozenTarget = dc.field(default=SubFrozen(1)) | dc.field_extra_options(inline=True)
+            x: FrozenTarget = dc.field(default=SubFrozen(1)) | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='inline default must be exact'):
         @dc.dataclass(slots=True)
         class _BadDefaultNoneOnNonNull:
-            x: FrozenTarget = dc.field(default=None) | dc.field_extra_options(inline=True)  # type: ignore[assignment]
+            x: FrozenTarget = dc.field(default=None) | dc.field_options(inline=True)  # type: ignore[assignment]
 
     with pytest.raises(TypeError, match='inline default must be exact'):
         @dc.dataclass(slots=True)
         class _BadDefaultSubOnNullable:
-            x: FrozenTarget | None = dc.field(default=SubFrozen(1)) | dc.field_extra_options(inline=True)
+            x: FrozenTarget | None = dc.field(default=SubFrozen(1)) | dc.field_options(inline=True)
 
     # 8. Inherited nullability mismatch rejected.
     @dc.dataclass(slots=True)
     class _BaseNull:
-        x: FrozenTarget | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        x: FrozenTarget | None = dc.field(default=None) | dc.field_options(inline=True)
 
     with pytest.raises(TypeError, match='different type'):
         @dc.dataclass(slots=True)
         class _SubNonNull(_BaseNull):
-            x: FrozenTarget = dc.field(default=FrozenTarget(1)) | dc.field_extra_options(inline=True)
+            x: FrozenTarget = dc.field(default=FrozenTarget(1)) | dc.field_options(inline=True)
 
-    # 9. FieldExtraOptions.inline must be bool | None.
+    # 9. FieldOptions.inline must be bool | None.
     with pytest.raises(TypeError):
-        _ = dc.field() | dc.field_extra_options(inline='yes')  # type: ignore[arg-type]
+        _ = dc.field() | dc.field_options(inline='yes')  # type: ignore[arg-type]
 
 
 def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> None:
@@ -947,9 +936,9 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     assert m.sym == _InlineSym(4, 55)
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _SubSym(_InlineSym):
-        extra: int = dc.field(default=9) | dc.field_struct_options(unboxed='i32')
+        extra: int = dc.field(default=9) | dc.field_options(unboxed='i32')
 
     with pytest.raises(TypeError, match='expected _InlineSym'):
         m.sym = _SubSym(1, 2, 3)
@@ -986,26 +975,25 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
 
     # 3. Recursive 2-level inlining + kw_only + default_factory + order=True/False + inheritance + 0-field target!
     @dc.dataclass(frozen=True, slots=True, order=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _OrdPair:
-        x: int = dc.field() | dc.field_struct_options(unboxed='i32')
+        x: int = dc.field() | dc.field_options(unboxed='i32')
         _: dc.KW_ONLY
-        y: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+        y: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     @dc.dataclass(frozen=True, slots=True, order=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _RecMid:
-        pair: _OrdPair = dc.field() | dc.field_extra_options(inline=True)
-        z: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+        pair: _OrdPair = dc.field() | dc.field_options(inline=True)
+        z: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     @dc.dataclass(frozen=True, slots=True, order=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, unboxed=True, cache_hash=True)
     class _RecOuter:
-        mid: _RecMid = dc.field(default_factory=lambda: _RecMid(_OrdPair(1, y=2), 3)) | dc.field_extra_options(
+        mid: _RecMid = dc.field(default_factory=lambda: _RecMid(_OrdPair(1, y=2), 3)) | dc.field_options(
             inline=True,
         )
-        w: int = dc.field(default=0) | dc.field_struct_options(unboxed='i32')
+        w: int = dc.field(default=0) | dc.field_options(unboxed='i32')
 
     ro0 = _RecOuter()
     ro1 = _RecOuter(_RecMid(_OrdPair(1, y=3), 3), 0)
@@ -1020,16 +1008,16 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     # Ordering when target has order=False must still raise TypeError (same as ceval).
     @dc.dataclass(frozen=True, slots=True, order=True)
     class _OrdWithUnorderedTarget:
-        s: _InlineSym = dc.field() | dc.field_extra_options(inline=True)
+        s: _InlineSym = dc.field() | dc.field_options(inline=True)
 
     with pytest.raises(TypeError):
         _ = _OrdWithUnorderedTarget(_InlineSym(1, 2)) < _OrdWithUnorderedTarget(_InlineSym(1, 3))
 
     # Inheritance of inline field on frozen & mutable subclasses.
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _InlineFrozenSub(_InlineFrozenOuter):
-        extra: int = dc.field(default=42) | dc.field_struct_options(unboxed='i32')
+        extra: int = dc.field(default=42) | dc.field_options(unboxed='i32')
 
     fs = _InlineFrozenSub(1, _InlineSym(2, 3), 'hi', 99)
     assert fs.sym == _InlineSym(2, 3) and fs.extra == 99
@@ -1042,7 +1030,7 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     @dc.dataclass(slots=True)
     class _TypeNamedField:
         type: int = 0
-        sym: _InlineSym = dc.field(default=_InlineSym(1, 2)) | dc.field_extra_options(inline=True)
+        sym: _InlineSym = dc.field(default=_InlineSym(1, 2)) | dc.field_options(inline=True)
 
     tnf = _TypeNamedField(7, _InlineSym(3, 4))
     assert tnf.type == 7 and tnf.sym == _InlineSym(3, 4)
@@ -1063,8 +1051,8 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
 
     @dc.dataclass(slots=True)
     class _EdgeHolder:
-        u: _EmptyFrozen = dc.field(default=_EmptyFrozen()) | dc.field_extra_options(inline=True)
-        c: _CustomEqTarget = dc.field(default=_CustomEqTarget(1)) | dc.field_extra_options(inline=True)
+        u: _EmptyFrozen = dc.field(default=_EmptyFrozen()) | dc.field_options(inline=True)
+        c: _CustomEqTarget = dc.field(default=_CustomEqTarget(1)) | dc.field_options(inline=True)
 
     eh1 = _EdgeHolder(_EmptyFrozen(), _CustomEqTarget(-5))
     eh2 = _EdgeHolder(_EmptyFrozen(), _CustomEqTarget(5))
@@ -1119,9 +1107,9 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert m1.sym == _InlineSym(5, 6)
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _SubSym(_InlineSym):
-        extra: int = dc.field(default=9) | dc.field_struct_options(unboxed='i32')
+        extra: int = dc.field(default=9) | dc.field_options(unboxed='i32')
 
     with pytest.raises(TypeError, match='expected _InlineSym or None'):
         m1.sym = _SubSym(1, 2, 3)
@@ -1172,9 +1160,9 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
         score: float = 0.0
 
     @dc.dataclass(slots=True)
-    @dc.class_struct_options(unboxed='auto')
+    @dc.class_options(unboxed='auto')
     class _BoxedHolder:
-        item: ta.Optional[_BoxedTarget] = dc.field(default=None) | dc.field_extra_options(inline=True)  # noqa: UP045
+        item: ta.Optional[_BoxedTarget] = dc.field(default=None) | dc.field_options(inline=True)  # noqa: UP045
 
     obj_ref_holder = _TrackedObj()
     wr = weakref.ref(obj_ref_holder)
@@ -1196,17 +1184,17 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     # 5. All Optional annotation spellings + string/ForwardRef + unboxed=False container + field named `present`!
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class _HasPresentField:
         present: bool
         val: int
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(unboxed=False)
+    @dc.class_options(unboxed=False)
     class _SpellingAndPresentHolder:
-        a: None | _HasPresentField = dc.field(default=None) | dc.field_extra_options(inline=True)
-        b: '_InlineSym | None' = dc.field(default=_InlineSym(7, 8)) | dc.field_extra_options(inline=True)  # noqa: UP037
-        c: ta.Optional['_InlineSym'] = dc.field(default=None) | dc.field_extra_options(inline=True)  # noqa: UP037,UP045
+        a: None | _HasPresentField = dc.field(default=None) | dc.field_options(inline=True)
+        b: '_InlineSym | None' = dc.field(default=_InlineSym(7, 8)) | dc.field_options(inline=True)  # noqa: UP037
+        c: ta.Optional['_InlineSym'] = dc.field(default=None) | dc.field_options(inline=True)  # noqa: UP037,UP045
         type: int = 0
 
     sp0 = _SpellingAndPresentHolder()
@@ -1218,23 +1206,21 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     # 6. Recursive nullable combinations: (non-null -> null), (null -> non-null), (null -> null)!
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class _RecMidNull:
-        sym: _InlineSym | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        sym: _InlineSym | None = dc.field(default=None) | dc.field_options(inline=True)
         z: int = 0
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, unboxed='auto', cache_hash=True)
     class _RecOuterNonNullMidNull:
-        mid: _RecMidNull = dc.field() | dc.field_extra_options(inline=True)
+        mid: _RecMidNull = dc.field() | dc.field_options(inline=True)
         w: int = 0
 
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
-    @dc.class_extra_options(cache_hash=True)
+    @dc.class_options(no_gc=True, unboxed='auto', cache_hash=True)
     class _RecOuterBothNull:
-        mid: _RecMidNull | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        mid: _RecMidNull | None = dc.field(default=None) | dc.field_options(inline=True)
         w: int = 0
 
     for mid_val in (_RecMidNull(None, 3), _RecMidNull(_InlineSym(1, 2), 3)):
@@ -1267,14 +1253,14 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
         pass
 
     @dc.dataclass(frozen=True, slots=True, order=True)
-    @dc.class_struct_options(no_gc=True, unboxed='auto')
+    @dc.class_options(no_gc=True, unboxed='auto')
     class _OrdBox:
         v: int
 
     @dc.dataclass(frozen=True, slots=True, order=True)
     class _OrdNullHolder:
-        b: _OrdBox | None = dc.field(default=None) | dc.field_extra_options(inline=True)
-        e: _OrdEmpty | None = dc.field(default=None) | dc.field_extra_options(inline=True)
+        b: _OrdBox | None = dc.field(default=None) | dc.field_options(inline=True)
+        e: _OrdEmpty | None = dc.field(default=None) | dc.field_options(inline=True)
 
     on0 = _OrdNullHolder(None, None)
     on1 = _OrdNullHolder(None, _OrdEmpty())
@@ -1299,8 +1285,8 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     @dc.dataclass(slots=True)
     class _FactoryAndNoInit:
-        s: _InlineSym | None = dc.field(default_factory=_mk_sym) | dc.field_extra_options(inline=True)
-        h: _InlineSym | None = dc.field(default=None, init=False) | dc.field_extra_options(inline=True)
+        s: _InlineSym | None = dc.field(default_factory=_mk_sym) | dc.field_options(inline=True)
+        h: _InlineSym | None = dc.field(default=None, init=False) | dc.field_options(inline=True)
 
     fni1 = _FactoryAndNoInit()
     fni2 = _FactoryAndNoInit()
@@ -1310,9 +1296,9 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     # Inheritance of nullable inline field (including matching redeclaration).
     @dc.dataclass(frozen=True, slots=True)
-    @dc.class_struct_options(no_gc=True, unboxed=True)
+    @dc.class_options(no_gc=True, unboxed=True)
     class _InlineFrozenNullSub(_InlineFrozenNullableOuter):
-        extra: int = dc.field(default=42) | dc.field_struct_options(unboxed='i32')
+        extra: int = dc.field(default=42) | dc.field_options(unboxed='i32')
 
     fns = _InlineFrozenNullSub(1, None, 'hi', 99)
     assert fns.sym is None and fns.extra == 99
@@ -1324,14 +1310,14 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 ##
 
 
-def test_unified_options_stacking_and_compat_proxies() -> None:
+def test_unified_options_stacking() -> None:
     @dc.dataclass(frozen=True, slots=True)
     @dc.class_options(cache_hash=True)
-    @dc.class_struct_options(no_gc=True)
-    @dc.class_extra_options(gen_replace=True, repr_id=True)
+    @dc.class_options(no_gc=True)
+    @dc.class_options(gen_replace=True, repr_id=True)
     class Stacked:
-        x: int = dc.field(default=1) | dc.field_options(repr_priority=2) | dc.field_struct_options(unboxed='i32')
-        y: str = dc.field(default='hi') | dc.field_extra_options(repr_priority=-1)
+        x: int = dc.field(default=1) | dc.field_options(repr_priority=2) | dc.field_options(unboxed='i32')
+        y: str = dc.field(default='hi') | dc.field_options(repr_priority=-1)
 
     co = dc.get_class_options(Stacked)
     assert co.cache_hash is True
