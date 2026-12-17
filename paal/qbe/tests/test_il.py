@@ -290,14 +290,16 @@ def test_il_def_fields_are_inlined():
     import pickle  # noqa: PLC0415
 
     from ... import _rt  # noqa: PLC0415
+    from ...utils.dataclasses.names import inline_present_slot_name  # noqa: PLC0415
+    from ...utils.dataclasses.names import inline_slot_name  # noqa: PLC0415
 
     for cls in (il.Phi, il.Ins, il.Call):
         assert isinstance(cls.__dict__['dst'], property)
         assert _rt.plan_slot_attr(cls, 'dst') is None
-        assert _rt.plan_slot_attr(cls, '__dataclass_inline_dst__name__') is not None
-        assert _rt.plan_slot_attr(cls, '__dataclass_inline_dst__cls__') is not None
+        assert _rt.plan_slot_attr(cls, inline_slot_name(('dst', 'name'))) is not None
+        assert _rt.plan_slot_attr(cls, inline_slot_name(('dst', 'cls'))) is not None
     for cls in (il.Ins, il.Call):
-        pm = _rt.plan_member_attr(cls, '__dataclass_has_inline_dst__')
+        pm = _rt.plan_member_attr(cls, inline_present_slot_name(('dst',)))
         assert pm is not None and pm[2] == 'bool'
 
     d = il.Def('x', il.Cls.L)

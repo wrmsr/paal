@@ -21,6 +21,8 @@ namespace {
 
 static constexpr uint32_t kPaalStructMetaMagic = 0x50414153u;  // "PAAS"
 static const char kPaalStructMetaCapName[] = "paal._rt.struct_meta";
+static const char kCachedHashAttrName[] = "__paal_dataclass__cached_hash__";
+static const char kComputeHashAttrName[] = "__paal_dataclass__compute_hash__";
 
 static constexpr uint8_t kMetaNoGc = 1u << 0;
 static constexpr uint8_t kMetaPod = 1u << 1;
@@ -239,8 +241,9 @@ paal_struct_cached_hash_get(PyObject *self, void *closure)
     if (off == 0) {
         PyErr_Format(
             PyExc_AttributeError,
-            "'%s' object has no attribute '__dataclass_cached_hash__'",
-            Py_TYPE(self)->tp_name
+            "'%s' object has no attribute '%s'",
+            Py_TYPE(self)->tp_name,
+            kCachedHashAttrName
         );
         return nullptr;
     }
@@ -249,8 +252,9 @@ paal_struct_cached_hash_get(PyObject *self, void *closure)
     if (raw == 0) {
         PyErr_Format(
             PyExc_AttributeError,
-            "'%s' object has no attribute '__dataclass_cached_hash__'",
-            Py_TYPE(self)->tp_name
+            "'%s' object has no attribute '%s'",
+            Py_TYPE(self)->tp_name,
+            kCachedHashAttrName
         );
         return nullptr;
     }
@@ -259,7 +263,7 @@ paal_struct_cached_hash_get(PyObject *self, void *closure)
 
 static PyGetSetDef paal_struct_cached_hash_getset[] = {
     {
-        "__dataclass_cached_hash__",
+        kCachedHashAttrName,
         paal_struct_cached_hash_get,
         nullptr,
         nullptr,
@@ -643,7 +647,7 @@ paal_structs_init()
     }
     PyMutex_Lock(&g_structs_init_mutex);
     if (_Py_atomic_load_ptr_relaxed(&g_compute_hash_name) == nullptr) {
-        PyObject *s = PyUnicode_InternFromString("__paal_compute_hash__");
+        PyObject *s = PyUnicode_InternFromString(kComputeHashAttrName);
         if (s == nullptr) {
             PyMutex_Unlock(&g_structs_init_mutex);
             return -1;

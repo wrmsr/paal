@@ -101,10 +101,11 @@ def test_ref_values_across_table_boundaries(name, kind, signed):
 
 def test_symbol_values_are_inlined_without_sharing_mutable_payloads():
     from ...utils import dataclasses as dc
+    from ...utils.dataclasses.names import inline_slot_name
 
     assert 'sym' not in types.Con.__slots__
-    assert '__dataclass_inline_sym__type__' in types.Con.__slots__
-    assert '__dataclass_inline_sym__id__' in types.Con.__slots__
+    assert inline_slot_name(('sym', 'type')) in types.Con.__slots__
+    assert inline_slot_name(('sym', 'id')) in types.Con.__slots__
     assert 'sym' not in types.Alias.__slots__
     assert 'alias_sym' not in types.Tmp.__slots__
 

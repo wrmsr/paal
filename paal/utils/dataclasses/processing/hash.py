@@ -1,25 +1,150 @@
-# ruff: noqa: SLF001
+"""`HashPlan`, `_hash_slot_contributor`, and `HashGenerator` (including `_rt` C-level `cache_hash` support)."""
 import dataclasses as dc
+import typing as ta
 
+from ...pygen import PyWriter
 from .. import internals as dci
 from ..fields_ import make_field
-from ..inline.inline import render_inline_tuple_expr
+from ..generation.base import Generation
+from ..generation.base import Generator
+from ..generation.globals import OBJECT_SETATTR_GLOBAL
+from ..generation.ops import AddMethodOp
+from ..generation.ops import Ref
+from ..generation.ops import SetAttrOp
+from ..generation.ops import add_ref
+from ..generation.registry import register_generator_type
+from ..inline.planning import InlinePlans
+from ..inline.rendering import render_inline_tuple_expr
 from ..names import CACHED_HASH_ATTR
 from ..names import COMPUTE_HASH_ATTR
-from ..names import OBJECT_SETATTR_LOCAL
-from ..structs import field_struct_options
-from .base import ProcessingAspect
-from .codegen import FuncSrc
-from .codegen import GenFunc
+from ..specs import field_options
+from .base import ProcessingContext
+from .fields import InstanceFields
+from .registry import SlotPurpose
+from .registry import register_processing_context_item_factory
+from .registry import register_slot_contributor
+from .slots import get_inherited_slots
+from .structs import has_struct_layout
 
 
 ##
 
 
-class HashProcessor(ProcessingAspect):
-    def _build_src(self, *, use_struct_cache: bool = False) -> FuncSrc:
-        flds = [f for f in self._ctx.instance_fields() if (f.compare if f.hash is None else f.hash)]
-        inline_plans = self._ctx.inline_plans()
+HashActionKind: ta.TypeAlias = ta.Literal['none', 'set_none', 'exception', 'add']
+
+
+@dc.dataclass(frozen=True, kw_only=True)
+class HashPlan:
+    action: HashActionKind
+    use_cache: bool
+    use_struct_cache_hash: bool
+
+    @property
+    def needs_python_cache_slot(self) -> bool:
+        return self.action == 'add' and self.use_cache and not self.use_struct_cache_hash
+
+
+def plan_hash(ctx: ProcessingContext) -> HashPlan:
+    cls = ctx.cls
+    params = ctx.params
+
+    # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then Python
+    # automatically sets __hash__ to None.
+    class_hash = cls.__dict__.get('__hash__', dc.MISSING)
+    has_explicit_hash = not (class_hash is dc.MISSING or (class_hash is None and '__eq__' in cls.__dict__))
+
+    raw_action = dci.hash_action[
+        bool(params.unsafe_hash),
+        bool(params.eq),
+        bool(params.frozen),
+        has_explicit_hash,
+    ]
+
+    action: HashActionKind
+    if not raw_action:
+        action = 'none'
+    elif raw_action is dci.hash_set_none:
+        action = 'set_none'
+    elif raw_action is dci.hash_exception:
+        action = 'exception'
+    elif raw_action is dci.hash_add:
+        action = 'add'
+    else:
+        raise ValueError(raw_action)
+
+    use_cache = bool(ctx.cs.cache_hash)
+    use_struct_cache_hash = (
+        action == 'add' and
+        use_cache and
+        has_struct_layout(ctx) and
+        CACHED_HASH_ATTR not in get_inherited_slots(cls)
+    )
+
+    return HashPlan(
+        action=action,
+        use_cache=use_cache,
+        use_struct_cache_hash=use_struct_cache_hash,
+    )
+
+
+@register_processing_context_item_factory(HashPlan)
+def _hash_plan_factory(ctx: ProcessingContext) -> HashPlan:
+    return plan_hash(ctx)
+
+
+@register_slot_contributor('hash_cache', priority=90)
+def _hash_slot_contributor(
+        ctx: ProcessingContext,
+        flds: list[dc.Field],
+        purpose: SlotPurpose,
+) -> list[dc.Field]:
+    if purpose != 'class_slots':
+        return flds
+    if ctx[HashPlan].needs_python_cache_slot:
+        return [*flds, field_options(unboxed=False)(make_field(CACHED_HASH_ATTR, int))]
+    return flds
+
+
+##
+
+
+@dc.dataclass(frozen=True)
+class _HashCacheKey:
+    action: HashActionKind
+    use_struct_cache_hash: bool
+
+
+@register_generator_type
+class HashGenerator(Generator):
+    cache_version = 1
+    cache_schema = (_HashCacheKey,)
+
+    def check(self, ctx: ProcessingContext) -> None:
+        if ctx[HashPlan].action == 'exception':
+            raise TypeError(f'Cannot overwrite attribute __hash__ in class {ctx.cls.__name__}')
+
+    def cache_key(self, ctx: ProcessingContext) -> _HashCacheKey:
+        hp = ctx[HashPlan]
+        return _HashCacheKey(
+            action=hp.action,
+            use_struct_cache_hash=hp.use_struct_cache_hash,
+        )
+
+    def generate(self, ctx: ProcessingContext) -> Generation | None:
+        hp = ctx[HashPlan]
+        if hp.action == 'none':
+            return None
+
+        if hp.action == 'set_none':
+            return Generation([
+                SetAttrOp('__hash__', None, if_present='replace'),
+            ])
+
+        if hp.action != 'add':
+            raise ValueError(hp.action)
+
+        flds = [f for f in ctx[InstanceFields] if (f.compare if f.hash is None else f.hash)]
+        inline_plans = ctx[InlinePlans]
 
         hash_exprs: list[str] = []
         for f in flds:
@@ -28,97 +153,35 @@ class HashProcessor(ProcessingAspect):
             else:
                 hash_exprs.append(f'self.{f.name}')
 
-        if not hash_exprs:
-            body = ['        return hash(())']
+        fn_name = COMPUTE_HASH_ATTR if hp.use_struct_cache_hash else '__hash__'
+        use_py_cache = hp.use_cache and not hp.use_struct_cache_hash and bool(hash_exprs)
 
-        elif self._ctx.class_extra_options().cache_hash and not use_struct_cache:
-            body = [
-                f'        try:',
-                f'            return self.{CACHED_HASH_ATTR}',
-                f'        except AttributeError:',
-                f'            pass',
-                f'        h = hash((',
-                *[f'            {expr},' for expr in hash_exprs],
-                f'        ))',
-                f'        {OBJECT_SETATTR_LOCAL}(self, {CACHED_HASH_ATTR!r}, h)',
-                f'        return h',
-            ]
+        refs: set[Ref] = set()
+        w = PyWriter()
+        with w.def_(fn_name, ('self',)):
+            if not hash_exprs:
+                w.line('return hash(())')
+            elif use_py_cache:
+                setattr_id = add_ref(OBJECT_SETATTR_GLOBAL, refs).ident
+                with w.block('try:'):
+                    w.line(f'return self.{CACHED_HASH_ATTR}')
+                with w.block('except AttributeError:'):
+                    w.line('pass')
+                with w.parens('h = hash((', '))'):
+                    for expr in hash_exprs:
+                        w.line(f'{expr},')
+                w.line(f'{setattr_id}(self, {CACHED_HASH_ATTR!r}, h)')
+                w.line('return h')
+            else:
+                with w.parens('return hash((', '))'):
+                    for expr in hash_exprs:
+                        w.line(f'{expr},')
 
-        else:
-            body = [
-                '        return hash((',
-                *[f'            {expr},' for expr in hash_exprs],
-                '        ))',
-            ]
-
-        return FuncSrc(
-            ('self',),
-            body,
-        )
-
-    def process(self) -> ProcessingAspect._ProcessResult | None:
-        ctx = self._ctx
-        cls = ctx._cls
-        params = ctx._params
-
-        # Was this class defined with an explicit __hash__? Note that if __eq__ is defined in this class, then python
-        # will automatically set __hash__ to None. This is a heuristic, as it's possible that such a __hash__ == None
-        # was not auto-generated, but it's close enough.
-        class_hash = cls.__dict__.get('__hash__', dc.MISSING)
-        has_explicit_hash = not (class_hash is dc.MISSING or (class_hash is None and '__eq__' in cls.__dict__))
-
-        # Decide if/how we're going to create a hash function.
-        hash_action = dci.hash_action[
-            bool(params.unsafe_hash),
-            bool(params.eq),
-            bool(params.frozen),
-            has_explicit_hash,
-        ]
-
-        funcs: list[GenFunc] = []
-
-        if not hash_action:
-            return None
-
-        elif hash_action is dci.hash_set_none:
-            # It's sort of a hack that I'm setting this here, instead of at func_builder.add_fns_to_class time, but
-            # since this is an exceptional case (it's not setting an attribute to a function, but to a scalar value),
-            # just do it directly here. I might come to regret this.
-            cls.__hash__ = None  # type: ignore
-            return None
-
-        elif hash_action is dci.hash_exception:
-            # Raise an exception.
-            raise TypeError(f'Cannot overwrite attribute __hash__ in class {cls.__name__}')
-
-        elif hash_action is not dci.hash_add:
-            raise ValueError(hash_action)
-
-        use_cache = bool(ctx.class_extra_options().cache_hash)
-        if use_cache and ctx.use_struct_cache_hash():
-            funcs.append(GenFunc(
-                COMPUTE_HASH_ATTR,
-                lambda: self._build_src(use_struct_cache=True),
-                unconditional_add=True,
-            ))
-
-            return ProcessingAspect._ProcessResult(
-                funcs=funcs,
-                use_struct_cache_hash=True,
-            )
-
-        funcs.append(GenFunc(
-            '__hash__',
-            self._build_src,
-            locals={OBJECT_SETATTR_LOCAL: object.__setattr__} if use_cache else None,
-            unconditional_add=True,
-        ))
-
-        cls.__hash__ = None  # type: ignore
-
-        return ProcessingAspect._ProcessResult(
-            funcs=funcs,
-            extra_slots=(
-                [field_struct_options(unboxed=False)(make_field(CACHED_HASH_ATTR, int))] if use_cache else None
+        return Generation([
+            AddMethodOp(
+                fn_name,
+                tuple(w.get_lines()),
+                frozenset(refs),
+                if_present='replace',
             ),
-        )
+        ])

@@ -6,6 +6,7 @@ import pytest
 
 from ... import dataclasses as dc
 from ..names import CACHED_HASH_ATTR
+from ..names import COMPUTE_HASH_ATTR
 
 
 ##
@@ -159,7 +160,7 @@ def test_unboxed():
         x: int = dc.field() | dc.field_struct_options(unboxed='i32')
 
     print(Foo(420))
-    assert dc.fields_by_name(Foo)['x'].metadata['__paal_struct__']['unboxed'] == 'i32'
+    assert dc.get_field_options(dc.fields_by_name(Foo)['x']).unboxed == 'i32'
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -200,18 +201,12 @@ def test_no_gc_and_unboxed_validation() -> None:
         class _BadUnboxedTrue:
             x: int = dc.field() | dc.field_struct_options(unboxed='i32')
 
-    # Unknown class or field __paal_struct__ keys / invalid types fail fast.
+    # Invalid class or field options fail fast.
     with pytest.raises(TypeError):
-        @dc.dataclass(slots=True)
-        class _BadClassKey:
-            __paal_struct__: ta.ClassVar[dict[str, ta.Any]] = {'bogus': True}
-            x: int
+        dc.class_options(bogus=True)  # type: ignore[call-arg]
 
     with pytest.raises(ValueError):  # noqa
-        @dc.dataclass(slots=True)
-        @dc.class_struct_options(unboxed=True)
-        class _BadFieldType:
-            x: int = dc.field(metadata={'__paal_struct__': {'unboxed': 'f128'}})
+        dc.field_options(unboxed='f128')  # type: ignore[arg-type]
 
     # no_gc cannot inherit from a GC-tracked base.
     class _PyGcBase:
@@ -224,7 +219,7 @@ def test_no_gc_and_unboxed_validation() -> None:
             x: int
 
 
-def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
+def test_no_gc_and_unboxed_all_types_packing() -> None:
     import enum  # noqa: PLC0415
     import gc  # noqa: PLC0415
 
@@ -234,12 +229,12 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
         A = 1
         B = 2
 
-    # Source-of-truth raw __paal_struct__ dicts work identically without importing decorators.
+    # Stackable unified `class_options` and `field_options` merge cleanly alongside compat proxies.
     @dc.dataclass(frozen=True, slots=True)
+    @dc.class_options(no_gc=True)
+    @dc.class_options(unboxed=True)
     class RawAll:
-        __paal_struct__: ta.ClassVar = {'no_gc': True, 'unboxed': True}
-
-        i8: int = dc.field(metadata={'__paal_struct__': {'unboxed': 'i8'}, 'keep': 123})
+        i8: int = dc.field(metadata={'keep': 123}) | dc.field_options(unboxed='i8')
         u8: int = dc.field() | dc.field_struct_options(unboxed='u8')
         i16: int = dc.field() | dc.field_struct_options(unboxed='i16')
         u16: int = dc.field() | dc.field_struct_options(unboxed='u16')
@@ -252,10 +247,10 @@ def test_no_gc_and_unboxed_all_types_packing_and_raw_dict() -> None:
         b: bool = dc.field() | dc.field_struct_options(unboxed='bool')
         obj: str = 'hello'
 
-    # Preserves existing field metadata keys alongside '__paal_struct__'.
+    # Preserves existing field metadata keys alongside `FieldOptions`.
     f_tagged = dc.field(metadata={'other': 'yes'}) | dc.field_struct_options(unboxed='i32')
     assert f_tagged.metadata['other'] == 'yes'
-    assert f_tagged.metadata['__paal_struct__']['unboxed'] == 'i32'
+    assert dc.get_field_options(f_tagged).unboxed == 'i32'
     assert dc.fields_by_name(RawAll)['i8'].metadata['keep'] == 123
 
     r = RawAll(-128, 255, -32768, 65535, -(1 << 31), (1 << 32) - 1, -(1 << 63), (1 << 64) - 1, 0.5, 3.25, True, 'z')
@@ -680,8 +675,8 @@ def test_cached_hash_structs_and_inheritance():
     class DirectEdgeHash:
         val: int
 
-    orig_compute = DirectEdgeHash.__paal_compute_hash__  # type: ignore[attr-defined]
-    DirectEdgeHash.__paal_compute_hash__ = lambda self: self.val  # type: ignore[attr-defined]
+    orig_compute = getattr(DirectEdgeHash, COMPUTE_HASH_ATTR)
+    setattr(DirectEdgeHash, COMPUTE_HASH_ATTR, lambda self: self.val)
     try:
         z0 = DirectEdgeHash(0)
         assert not hasattr(z0, CACHED_HASH_ATTR)
@@ -703,7 +698,7 @@ def test_cached_hash_structs_and_inheritance():
         assert hash(zhuge) == hash(1 << 100)
         assert getattr(zhuge, CACHED_HASH_ATTR) == hash(1 << 100)
     finally:
-        DirectEdgeHash.__paal_compute_hash__ = orig_compute  # type: ignore[attr-defined]
+        setattr(DirectEdgeHash, COMPUTE_HASH_ATTR, orig_compute)
 
     eh0 = EdgeHash(HashZero())
     assert hash(eh0) == hash((HashZero(),))
@@ -923,11 +918,12 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
 
     from .... import _rt  # noqa: PLC0415
     from ...arena import Arena  # noqa: PLC0415
+    from ..names import inline_slot_name  # noqa: PLC0415
 
     # 1. Physical layout: backing unboxed i32 slots live directly on `_InlineMutableOuter`, no `sym` slot!
     assert isinstance(_InlineMutableOuter.__dict__['sym'], property)
-    pm_t = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline__sym__type__')
-    pm_i = _rt.plan_member_attr(_InlineMutableOuter, '__dataclass_inline__sym__id__')
+    pm_t = _rt.plan_member_attr(_InlineMutableOuter, inline_slot_name(('sym', 'type')))
+    pm_i = _rt.plan_member_attr(_InlineMutableOuter, inline_slot_name(('sym', 'id')))
     assert pm_t is not None and pm_t[2] == 'i32'
     assert pm_i is not None and pm_i[2] == 'i32'
     assert _rt.plan_slot_attr(_InlineMutableOuter, 'sym') is None
@@ -980,7 +976,7 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     with pytest.raises(dc.FrozenInstanceError):
         fo.sym = _InlineSym(0, 0)  # type: ignore[misc]
     with pytest.raises(dc.FrozenInstanceError):
-        fo.__dataclass_inline_sym__type__ = 9  # type: ignore[attr-defined]
+        setattr(fo, inline_slot_name(('sym', 'type')), 9)
     assert copy.copy(fo) == fo
     assert copy.deepcopy(fo) == fo
     assert pickle.loads(pickle.dumps(fo)) == fo  # noqa: S301
@@ -1017,9 +1013,9 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     assert ro0.mid == _RecMid(_OrdPair(1, y=2), 3)
     assert ro0 < ro1 and ro1 > ro0 and ro0 <= ro0_dup and ro0 >= ro0_dup
     assert hash(ro0) == hash((_RecMid(_OrdPair(1, y=2), 3), 0))
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__pair__x__')[2] == 'i32'  # type: ignore[index]
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__pair__y__')[2] == 'i32'  # type: ignore[index]
-    assert _rt.plan_member_attr(_RecOuter, '__dataclass_inline__mid__z__')[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, inline_slot_name(('mid', 'pair', 'x')))[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, inline_slot_name(('mid', 'pair', 'y')))[2] == 'i32'  # type: ignore[index]
+    assert _rt.plan_member_attr(_RecOuter, inline_slot_name(('mid', 'z')))[2] == 'i32'  # type: ignore[index]
 
     # Ordering when target has order=False must still raise TypeError (same as ceval).
     @dc.dataclass(frozen=True, slots=True, order=True)
@@ -1040,7 +1036,7 @@ def test_inline_field_semantics_layout_recursive_inheritance_and_pickle() -> Non
     assert hash(fs) == hash((1, _InlineSym(2, 3), 'hi', 99))
     assert 'sym' not in _InlineFrozenSub.__slots__
     with pytest.raises(dc.FrozenInstanceError):
-        fs.__dataclass_inline_sym__id__ = 7  # type: ignore[attr-defined]
+        setattr(fs, inline_slot_name(('sym', 'id')), 7)
 
     # Field named `type` must not shadow builtin `type()` in generated inline `__init__`.
     @dc.dataclass(slots=True)
@@ -1084,12 +1080,14 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
 
     from .... import _rt  # noqa: PLC0415
     from ...arena import Arena  # noqa: PLC0415
+    from ..names import inline_present_slot_name  # noqa: PLC0415
+    from ..names import inline_slot_name  # noqa: PLC0415
 
     # 1. Physical layout: presence flag is unboxed 1-byte `bool`, leaves are unboxed `i32`.
     assert isinstance(_InlineMutableNullableOuter.__dict__['sym'], property)
-    pm_p = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_has_inline__sym__')
-    pm_t = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline__sym__type__')
-    pm_i = _rt.plan_member_attr(_InlineMutableNullableOuter, '__dataclass_inline__sym__id__')
+    pm_p = _rt.plan_member_attr(_InlineMutableNullableOuter, inline_present_slot_name(('sym',)))
+    pm_t = _rt.plan_member_attr(_InlineMutableNullableOuter, inline_slot_name(('sym', 'type')))
+    pm_i = _rt.plan_member_attr(_InlineMutableNullableOuter, inline_slot_name(('sym', 'id')))
     assert pm_p is not None and pm_p[2] == 'bool'
     assert pm_t is not None and pm_t[2] == 'i32'
     assert pm_i is not None and pm_i[2] == 'i32'
@@ -1114,8 +1112,8 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert m1.sym is None
     assert m1 == _InlineMutableNullableOuter(2, None, 99)
     # Zeroing leaves ensures equality after None transition matches fresh None!
-    assert getattr(m1, '__dataclass_inline__sym__type__') == 0
-    assert getattr(m1, '__dataclass_inline__sym__id__') == 0
+    assert getattr(m1, inline_slot_name(('sym', 'type'))) == 0
+    assert getattr(m1, inline_slot_name(('sym', 'id'))) == 0
 
     m1.sym = _InlineSym(5, 6)
     assert m1.sym == _InlineSym(5, 6)
@@ -1158,7 +1156,7 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     with pytest.raises(dc.FrozenInstanceError):
         fn_none.sym = _InlineSym(1, 2)  # type: ignore[misc]
     with pytest.raises(dc.FrozenInstanceError):
-        fn_none.__dataclass_has_inline_sym__ = True  # type: ignore[attr-defined]
+        setattr(fn_none, inline_present_slot_name(('sym',)), True)
     for obj in (fn_none, fn_zero, fn_some, m0, m1):
         assert copy.copy(obj) == obj
         assert copy.deepcopy(obj) == obj
@@ -1258,8 +1256,8 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert hash(r_none) == hash((None, 5))
     assert hash(r_mid_none) == hash((_RecMidNull(None, 0), 5))
     assert hash(r_mid_sym) == hash((_RecMidNull(_InlineSym(1, 2), 7), 5))
-    pm_mid = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline__mid__')
-    pm_mid_sym = _rt.plan_member_attr(_RecOuterBothNull, '__dataclass_has_inline__mid__sym__')
+    pm_mid = _rt.plan_member_attr(_RecOuterBothNull, inline_present_slot_name(('mid',)))
+    pm_mid_sym = _rt.plan_member_attr(_RecOuterBothNull, inline_present_slot_name(('mid', 'sym')))
     assert pm_mid is not None and pm_mid[2] == 'bool'
     assert pm_mid_sym is not None and pm_mid_sym[2] == 'bool'
 
@@ -1320,4 +1318,136 @@ def test_nullable_inline_field_semantics_layout_recursive_refs_and_pickle() -> N
     assert fns.sym is None and fns.extra == 99
     assert hash(fns) == hash((1, None, 'hi', 99))
     with pytest.raises(dc.FrozenInstanceError):
-        fns.__dataclass_has_inline_sym__ = True  # type: ignore[attr-defined]
+        setattr(fns, inline_present_slot_name(('sym',)), True)
+
+
+##
+
+
+def test_unified_options_stacking_and_compat_proxies() -> None:
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_options(cache_hash=True)
+    @dc.class_struct_options(no_gc=True)
+    @dc.class_extra_options(gen_replace=True, repr_id=True)
+    class Stacked:
+        x: int = dc.field(default=1) | dc.field_options(repr_priority=2) | dc.field_struct_options(unboxed='i32')
+        y: str = dc.field(default='hi') | dc.field_extra_options(repr_priority=-1)
+
+    co = dc.get_class_options(Stacked)
+    assert co.cache_hash is True
+    assert co.no_gc is True
+    assert co.gen_replace is True
+    assert co.repr_id is True
+
+    fx = dc.get_field_options(dc.fields_by_name(Stacked)['x'])
+    fy = dc.get_field_options(dc.fields_by_name(Stacked)['y'])
+    assert fx.unboxed == 'i32' and fx.repr_priority == 2
+    assert fy.repr_priority == -1
+
+
+def test_repr_options_omcore_semantics() -> None:
+    # 1. repr_id appends @{id(self):x} right after qualname.
+    @dc.dataclass()
+    @dc.class_options(repr_id=True)
+    class WithId:
+        x: int
+
+    w = WithId(7)
+    assert repr(w) == f'{WithId.__qualname__}@{id(w):x}(x=7)'
+
+    # 2. repr_priority reorders fields stably (negative first, 0 default, positive last).
+    @dc.dataclass()
+    class WithPriority:
+        a: int
+        b: int = dc.field() | dc.field_options(repr_priority=5)
+        c: int = dc.field() | dc.field_options(repr_priority=-2)
+        d: int = dc.field() | dc.field_options(repr_priority=-2)
+
+    assert repr(WithPriority(1, 2, 3, 4)) == f'{WithPriority.__qualname__}(c=3, d=4, a=1, b=2)'
+
+    # 3. terse_repr omits names on positional fields, keeps names on kw_only fields.
+    @dc.dataclass()
+    @dc.class_options(terse_repr=True)
+    class Terse:
+        a: int
+        b: str
+        _: dc.KW_ONLY
+        c: int = 3
+
+    assert repr(Terse(1, 'x', c=9)) == f"{Terse.__qualname__}(1, 'x', c=9)"
+
+    # 4. repr_fn & default_repr_fn format values directly (without extra !r) and omit None results.
+    @dc.dataclass()
+    @dc.class_options(default_repr_fn=lambda v: repr(v) if v is not None else None)
+    class CustomRepr:
+        x: int | None
+        y: str = dc.field() | dc.field_options(repr_fn=lambda s: s + '!')
+        z: int | None = dc.field(default=None) | dc.field_options(repr_fn=lambda n: f'#{n}' if n else None)
+
+    assert repr(CustomRepr(1, 'hi', 3)) == f'{CustomRepr.__qualname__}(x=1, y=hi!, z=#3)'
+    assert repr(CustomRepr(None, 'bye', 0)) == f'{CustomRepr.__qualname__}(y=bye!)'
+
+
+def test_gen_replace_opt_in_and_semantics() -> None:
+    import copy  # noqa: PLC0415
+
+    from ..names import STD_GENERATED_ATTR  # noqa: PLC0415
+
+    # Default off: uses shared generic misc.replace, NOT a generated method.
+    @dc.dataclass(frozen=True, slots=True)
+    class DefaultOff:
+        x: int
+        y: int = 2
+
+    assert not getattr(DefaultOff.__dict__['__replace__'], STD_GENERATED_ATTR, False)
+
+    # Opt-in gen_replace=True: generates direct keyword-only __replace__ method.
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_options(gen_replace=True)
+    class GenRep:
+        x: int
+        y: int = 2
+        z: int = dc.field(init=False, default=99)
+
+    assert getattr(GenRep.__dict__['__replace__'], STD_GENERATED_ATTR, False) is True
+
+    g = GenRep(1, 5)
+    assert dc.replace(g) == GenRep(1, 5)
+    assert dc.replace(g, x=10) == GenRep(10, 5)
+    assert copy.replace(g, y=20) == GenRep(1, 20)
+    assert g.__replace__(x=7, y=8) == GenRep(7, 8)
+    with pytest.raises(TypeError, match='init=False'):
+        dc.replace(g, z=1)
+    with pytest.raises(TypeError, match='unexpected keyword'):
+        dc.replace(g, bogus=1)  # type: ignore[call-arg]
+
+    # InitVar without default (required) and with default (optional) on gen_replace=True.
+    @dc.dataclass(slots=True)
+    @dc.class_options(gen_replace=True)
+    class GenRepInitVar:
+        x: int
+        req: dc.InitVar[int]
+        opt: dc.InitVar[int] = 10
+
+        def __post_init__(self, req: int, opt: int) -> None:
+            self.x = self.x * req + opt
+
+    gi = GenRepInitVar(2, 3)
+    assert gi.x == 16
+    with pytest.raises(TypeError, match="InitVar 'req' must be specified"):
+        dc.replace(gi, x=5)  # type: ignore[call-arg]
+    gi2 = dc.replace(gi, x=5, req=4)
+    assert gi2.x == 30
+    gi3 = dc.replace(gi, x=5, req=4, opt=1)
+    assert gi3.x == 21
+
+    # Field named `self` with gen_replace=True works without collision.
+    @dc.dataclass(frozen=True, slots=True)
+    @dc.class_options(gen_replace=True)
+    class SelfField:
+        self: int
+        other: int
+
+    sf = SelfField(1, 2)
+    assert dc.replace(sf, self=9) == SelfField(9, 2)
+    assert dc.replace(sf, other=8) == SelfField(1, 8)

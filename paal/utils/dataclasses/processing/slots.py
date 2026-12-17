@@ -1,3 +1,4 @@
+"""`SlotsProcessor` and stdlib-aligned `add_slots` / `_pre_add_slots` / `_post_add_slots` helpers."""
 import annotationlib
 import dataclasses as dc
 import inspect
@@ -6,7 +7,12 @@ import types
 import typing as ta
 
 from .. import internals as dci
-from ..names import GENERATED_ATTR
+from ..names import CLASS_SPEC_ATTR
+from ..names import STD_GENERATED_ATTR
+from .base import Processor
+from .fields import SlotFields
+from .phases import ProcessorPhase
+from .registry import register_processor_type
 
 
 ##
@@ -36,7 +42,7 @@ def _pre_add_slots(
     cls_dict = dict(cls.__dict__)
 
     for field_name in tuple(f.name for f in slot_fields):
-        # Remove our attributes, if present. They'll still be  available in _MARKER.
+        # Remove our attributes, if present. They'll still be available in _MARKER.
         cls_dict.pop(field_name, None)
 
     # Remove __dict__ and `__weakref__` descriptors. They'll be added back if applicable.
@@ -107,9 +113,9 @@ def _post_add_slots(
         if '__setstate__' not in cls_dict:
             setattr(newcls, '__setstate__', dci.dataclass_setstate)
 
-    # Fix up any closures which reference __class__.  This is used to fix zero argument super so that it points to the
-    # correct class (the newly created one, which we're returning) and not the original class.  We can break out of this
-    # loop as soon as we make an update, since all closures for a class will share a given cell.
+    # Fix up any closures which reference __class__. This fixes both zero-arg super() in user methods AND generated
+    # frozen __setattr__/__delattr__ (which live in a separate installer closure cell, so we must NOT break on first
+    # match).
     for member in newcls.__dict__.values():
         if isinstance(member, (classmethod, staticmethod)):
             member = member.__func__
@@ -119,15 +125,11 @@ def _post_add_slots(
             member = inspect.unwrap(member)
 
         if isinstance(member, types.FunctionType):
-            if dci.update_func_cell_for__class__(member, cls, newcls):
-                break
+            dci.update_func_cell_for__class__(member, cls, newcls)
         elif isinstance(member, property):
-            if (
-                    dci.update_func_cell_for__class__(member.fget, cls, newcls) or
-                    dci.update_func_cell_for__class__(member.fset, cls, newcls) or
-                    dci.update_func_cell_for__class__(member.fdel, cls, newcls)
-            ):
-                break
+            dci.update_func_cell_for__class__(member.fget, cls, newcls)
+            dci.update_func_cell_for__class__(member.fset, cls, newcls)
+            dci.update_func_cell_for__class__(member.fdel, cls, newcls)
 
     newcls_ann = annotationlib.get_annotations(
         newcls,
@@ -143,8 +145,57 @@ def _post_add_slots(
         else:
             f.type = ann
 
+    # Fix forward-ref owner references stored on ClassSpec so the pre-slots class can be GC'd (gh-135228).
+    # Note `newcls.__annotate__` may hold a closure reference to the discarded `cls.__dict__`, so replace/clear it on
+    # `cls` as well as `newcls`.
+    if (cs := newcls.__dict__.get(CLASS_SPEC_ATTR)) is not None:
+        new_flds = tuple(
+            dc.replace(fs, annotation=newcls_ann[fs.name]) if fs.name in newcls_ann else fs
+            for fs in cs.fields
+        )
+        new_cs = dc.replace(cs, fields=new_flds)
+        setattr(newcls, CLASS_SPEC_ATTR, new_cs)
+        if CLASS_SPEC_ATTR in cls.__dict__:
+            delattr(cls, CLASS_SPEC_ATTR)
+
     # Fix the class reference in the __annotate__ method
     init = getattr(newcls, '__init__', None)
     if (init_annotate := getattr(init, '__annotate__', None)) is not None:
-        if getattr(init_annotate, GENERATED_ATTR, False):
+        if getattr(init_annotate, STD_GENERATED_ATTR, False):
             dci.update_func_cell_for__class__(init_annotate, cls, newcls)
+
+
+##
+
+
+@register_processor_type(phase=ProcessorPhase.SLOTS)
+class SlotsProcessor(Processor):
+    def process(self, cls: type) -> type:
+        if not self._ctx.cs.slots:
+            return cls
+
+        from .hash import HashPlan
+        from .structs import StructPlan
+        from .structs import make_struct_class
+
+        slot_fields = self._ctx[SlotFields]
+        struct_plan = ta.cast('StructPlan | None', self._ctx[StructPlan])
+
+        if struct_plan is not None:
+            return make_struct_class(
+                cls,
+                slot_fields,
+                struct_plan,
+                is_frozen=self._ctx.cs.frozen,
+                weakref_slot=self._ctx.cs.weakref_slot,
+                no_gc=self._ctx.cs.no_gc,
+                arena=self._ctx.cs.arena,
+                cache_hash=self._ctx[HashPlan].use_struct_cache_hash,
+            )
+
+        return add_slots(
+            cls,
+            slot_fields,
+            is_frozen=self._ctx.cs.frozen,
+            weakref_slot=self._ctx.cs.weakref_slot,
+        )

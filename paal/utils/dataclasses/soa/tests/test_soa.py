@@ -144,7 +144,11 @@ def test_soa_validation() -> None:
 
 
 def test_soa_mutable_layout_views_dc_utils_and_inline_fields() -> None:
-    view_cls = getattr(_SoaRow, '__dataclass_soa_view__')
+    from ...names import SOA_VIEW_ATTR  # noqa: PLC0415
+    from ...names import inline_present_slot_name  # noqa: PLC0415
+    from ...names import inline_slot_name  # noqa: PLC0415
+
+    view_cls = getattr(_SoaRow, SOA_VIEW_ATTR)
     assert getattr(view_cls, '__final__', False) is True
     assert view_cls.__slots__ == ('_soa', '_idx')
     assert getattr(view_cls, '__dictoffset__', 0) == 0
@@ -162,9 +166,9 @@ def test_soa_mutable_layout_views_dc_utils_and_inline_fields() -> None:
     assert isinstance(getattr(s, '_col_score'), array.array) and getattr(s, '_col_score').typecode == 'd'
     assert isinstance(getattr(s, '_col_name'), list)
     assert isinstance(getattr(s, '_col_payload'), list)
-    assert isinstance(getattr(s, '_col___dataclass_inline__sym__type__'), array.array)
-    assert isinstance(getattr(s, '_col___dataclass_has_inline__tag__'), array.array)
-    assert isinstance(getattr(s, '_col___dataclass_inline__tag__label__'), list)
+    assert isinstance(getattr(s, f'_col_{inline_slot_name(("sym", "type"))}'), array.array)
+    assert isinstance(getattr(s, f'_col_{inline_present_slot_name(("tag",))}'), array.array)
+    assert isinstance(getattr(s, f'_col_{inline_slot_name(("tag", "label"))}'), list)
 
     r0 = _SoaRow(-7, 42, 1 << 40, True, 2.5, 'alpha', [1, 2], _SoaSym(3, 4), _SoaTag('t0', 9))
     r1 = _SoaRow(10, 20, -5, False, -1.25, 'beta', None, _SoaSym(5, 6), None)
@@ -248,7 +252,7 @@ def test_soa_mutable_layout_views_dc_utils_and_inline_fields() -> None:
     assert s[0].sym == _SoaSym(77, 88)
     s[0].tag = None
     assert s[0].tag is None
-    assert getattr(s, '_col___dataclass_inline__tag__label__')[0] is None
+    assert getattr(s, f'_col_{inline_slot_name(("tag", "label"))}')[0] is None
     s[0].tag = _SoaTag('restored', 123)
     assert s[0].tag == _SoaTag('restored', 123)
     with pytest.raises(TypeError, match='_SoaTag'):

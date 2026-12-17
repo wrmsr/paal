@@ -1,0 +1,128 @@
+"""
+Runtime JIT module execution and per-class `PyCodeObject` cloning helpers.
+
+Intentionally has zero imports of `paal._rt` or `paal.clean`: callers pass `ephemeral=True` when running on a scratch
+thread that must not pin GC-tracked modules into `sys.modules`.
+"""
+import inspect
+import sys
+import types
+import typing as ta
+
+
+##
+
+
+def _ensure_parent_package(pkg_name: str) -> None:
+    if not pkg_name or pkg_name in sys.modules:
+        return
+    parent, _, _ = pkg_name.rpartition('.')
+    if parent:
+        _ensure_parent_package(parent)
+    pkg = types.ModuleType(pkg_name)
+    pkg.__package__ = pkg_name
+    pkg.__path__ = []
+    sys.modules[pkg_name] = pkg
+
+
+def exec_module(
+        mod_name: str,
+        source: str,
+        *,
+        package: str | None = None,
+        filename: str | None = None,
+        namespace: ta.Mapping[str, ta.Any] | None = None,
+        ephemeral: bool = False,
+) -> types.ModuleType:
+    """
+    Execute generated Python source into a `types.ModuleType`.
+
+    When `ephemeral=False`, registers the module (and any synthetic parent package) in `sys.modules` so module globals
+    remain real watched module namespaces. When `ephemeral=True`, leaves `sys.modules` untouched.
+    """
+
+    mod = types.ModuleType(mod_name)
+    if package is not None:
+        mod.__package__ = package
+    ns = mod.__dict__
+    if namespace:
+        ns.update(namespace)
+
+    if source:
+        code = compile(source, filename or f'<pygen:{mod_name}>', 'exec')
+        exec(code, ns)  # noqa: S102
+
+    if not ephemeral:
+        if package:
+            _ensure_parent_package(package)
+        sys.modules[mod_name] = mod
+
+    return mod
+
+
+##
+
+
+def clone_code(code: types.CodeType) -> types.CodeType:
+    """Return a fresh `CodeType` (recursively cloning nested code constants) with empty runtime extra state."""
+
+    new_consts = tuple(
+        clone_code(c) if isinstance(c, types.CodeType) else c
+        for c in code.co_consts
+    )
+    return code.replace(co_consts=new_consts)
+
+
+def clone_function_code(fn: types.FunctionType) -> types.FunctionType:
+    """Clone `fn.__code__` (and any wrapped inner function's `__code__`) in-place."""
+
+    fn.__code__ = clone_code(fn.__code__)
+    if hasattr(fn, '__wrapped__'):
+        unwrapped = inspect.unwrap(fn)
+        if isinstance(unwrapped, types.FunctionType) and unwrapped is not fn:
+            unwrapped.__code__ = clone_code(unwrapped.__code__)
+    return fn
+
+
+def clone_attr_code(
+        obj: ta.Any,
+        *,
+        generated_attr: str | None = None,
+) -> ta.Any:
+    """
+    Clone `CodeType`s on a generated function, property, descriptor, or companion class.
+
+    Ensures distinct classes sharing a deduplicated AOT installer receive independent `PyCodeObject`s for monomorphic
+    per-class profiling and specialization.
+    """
+
+    if isinstance(obj, types.FunctionType):
+        if generated_attr is None or getattr(obj, generated_attr, False):
+            clone_function_code(obj)
+        elif hasattr(obj, '__wrapped__'):
+            unwrapped = inspect.unwrap(obj)
+            if isinstance(unwrapped, types.FunctionType) and getattr(unwrapped, generated_attr, False):
+                unwrapped.__code__ = clone_code(unwrapped.__code__)
+        return obj
+
+    if isinstance(obj, property):
+        if isinstance(obj.fget, types.FunctionType):
+            clone_attr_code(obj.fget, generated_attr=generated_attr)
+        if isinstance(obj.fset, types.FunctionType):
+            clone_attr_code(obj.fset, generated_attr=generated_attr)
+        if isinstance(obj.fdel, types.FunctionType):
+            clone_attr_code(obj.fdel, generated_attr=generated_attr)
+        return obj
+
+    if isinstance(obj, (classmethod, staticmethod)):
+        if isinstance(obj.__func__, types.FunctionType):
+            clone_attr_code(obj.__func__, generated_attr=generated_attr)
+        return obj
+
+    if isinstance(obj, type):
+        for val in obj.__dict__.values():
+            if isinstance(val, (types.FunctionType, property, classmethod, staticmethod)):
+                clone_attr_code(val, generated_attr=generated_attr)
+        return obj
+
+    return obj

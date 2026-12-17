@@ -248,7 +248,7 @@ def test_aot_render_and_prebuilt_loader_hook() -> None:
 
     m = compile_matcher(rs)
     aot_src = m.render_aot_module()
-    assert '# @omlish-generated' in aot_src
+    assert '# @paal-generated' in aot_src
     assert m.fingerprint in aot_src
 
     mod = types.ModuleType('paal.hir.matching._test_aot_demo')

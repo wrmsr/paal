@@ -50,12 +50,12 @@ from dataclasses import (  # type: ignore[attr-defined]  # noqa
     dataclass,
 )
 
-from .extras import (
-    ClassExtraOptions,
-    FieldExtraOptions,
+from .configs import (
+    CodegenMode,
+    PackageConfig,
+    NamedPackageConfig,
 
-    class_extra_options,
-    field_extra_options,
+    init_package,
 )
 
 from .fields_ import (
@@ -82,20 +82,40 @@ from .misc import (  # noqa
     dataclass_descriptor_method,
 )
 
-from .processing.processing import (  # noqa
+from .processing.driving import (  # noqa
     dataclass as _dataclass,
+    processing_options_context,
 )
 
-from .soa.soa import (  # noqa
+from .soa import (  # noqa
     Soa,
 )
 
-from .structs import (  # noqa
-    ClassStructOptions,
-    FieldStructOptions,
+from .specs import (  # noqa
+    ReprFn,
+    FieldType,
+
+    ClassOptions,
+    FieldOptions,
+    ClassSpec,
+    FieldSpec,
+
+    class_options,
+    field_options,
+
+    get_class_options,
+    get_field_options,
+
+    # Compatibility aliases & proxy decorators
+    ClassOptions as ClassStructOptions,
+    FieldOptions as FieldStructOptions,
+    ClassOptions as ClassExtraOptions,
+    FieldOptions as FieldExtraOptions,
 
     class_struct_options,
     field_struct_options,
+    class_extra_options,
+    field_extra_options,
 )
 
 from .unboxed import (  # noqa

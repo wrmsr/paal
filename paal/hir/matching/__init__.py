@@ -1,4 +1,4 @@
-"""Typed declarative pattern matching, decision-tree compilation, and composable rule sets for HIR."""
+"""Typed declarative pattern matching, decision-tree compilation, AOT codegen, and composable rule sets for HIR."""
 from .codegen import BindingEntry as BindingEntry
 from .codegen import CompiledSource as CompiledSource
 from .codegen import RootFunctionSpec as RootFunctionSpec
@@ -15,6 +15,9 @@ from .fusions import run_fusions as run_fusions
 from .fusions import scan_graph_uses as scan_graph_uses
 from .fusions import scrub_drops_in_range as scrub_drops_in_range
 from .fusions import state_mentions_non_drop as state_mentions_non_drop
+from .keys import MATCHER_FORMAT_VERSION as MATCHER_FORMAT_VERSION
+from .keys import matcher_implementation_key as matcher_implementation_key
+from .keys import ruleset_key as ruleset_key
 from .patterns import STRIP_DUP as STRIP_DUP
 from .patterns import AnyPat as AnyPat
 from .patterns import AttrEq as AttrEq
@@ -51,10 +54,14 @@ from .rules import Rule as Rule
 from .rules import RuleBuilder as RuleBuilder
 from .rules import RuleSet as RuleSet
 from .runtime import CompiledMatcher as CompiledMatcher
+from .runtime import MatcherDefinition as MatcherDefinition
 from .runtime import MatcherStats as MatcherStats
+from .runtime import ModulePrebuiltLoader as ModulePrebuiltLoader
 from .runtime import PrebuiltLoader as PrebuiltLoader
 from .runtime import RuleStat as RuleStat
 from .runtime import compile_matcher as compile_matcher
+from .runtime import define_matcher as define_matcher
+from .runtime import sibling_aot_module_name as sibling_aot_module_name
 from .tree import CompiledRuleTree as CompiledRuleTree
 from .tree import DecisionNode as DecisionNode
 from .tree import FailNode as FailNode

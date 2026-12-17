@@ -38,3 +38,7 @@ Everything it shares with hir - the eval-frame hook and compile queue (_rt), byt
 the CPython-specific IR and its expansion (paal.cpy), MIR and the backend - lives in shared packages; rote never
 imports hir.
 """
+from ..utils import dataclasses as _dc
+
+
+_dc.init_package(globals(), codegen=True, codegen_inproc=True)

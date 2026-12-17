@@ -10,7 +10,6 @@ import enum
 import typing as ta
 
 from ... import _rt
-from ...utils.cached import locked_cached_nullary
 from ..ir.graphs import Block
 from ..ir.graphs import ForIter
 from ..ir.graphs import Graph
@@ -56,7 +55,7 @@ from ..matching import CompiledMatcher
 from ..matching import RepIs
 from ..matching import RuleBuilder
 from ..matching import RuleSet
-from ..matching import compile_matcher
+from ..matching import define_matcher
 
 
 ##
@@ -621,6 +620,7 @@ def default_range_rules() -> RuleSet[RangeCtx, RangeResult]:
     )
 
 
-@locked_cached_nullary
-def default_range_matcher() -> CompiledMatcher[RangeCtx, RangeResult]:
-    return compile_matcher(default_range_rules())
+default_range_matcher: ta.Callable[[], CompiledMatcher[RangeCtx, RangeResult]] = define_matcher(
+    default_range_rules,
+    module=__name__,
+)

@@ -1,19 +1,22 @@
 """
-Standalone, AOT-ready Python source code generator for `CompiledRuleTree`.
+AOT-ready Python source code generator for `CompiledRuleTree`, built on `paal.utils.pygen`.
 
 Generates small, flat, JIT-friendly per-root-Op Python functions (`def _match_<OpName>(ctx, op): ...`) using exact
 `type(x) is _T_Cls` checks, hoisted path locals, `SwitchNode` `if`/`elif` chains, direct positional calls for Layer 2C
-rules, and zero-dict `Match` construction for Layer 2B rules. Completely self-contained (shares zero machinery with
-`paal.utils.dataclasses`).
+rules, and zero-dict `Match` construction for Layer 2B rules.
 """
-import enum
 import hashlib
-import math
-import re
 import typing as ta
 
 from ...utils import check
 from ...utils import dataclasses as dc
+from ...utils.pygen import AOT_HEADER_LINES
+from ...utils.pygen import BindingTable
+from ...utils.pygen import ImportBinding
+from ...utils.pygen import PyWriter
+from ...utils.pygen import render_binding_imports
+from ...utils.pygen import sanitize_ident
+from .keys import matcher_implementation_key
 from .patterns import Match
 from .rules import Rule
 from .tree import ROOT_PATH
@@ -39,24 +42,7 @@ from .tree import ValTest
 ##
 
 
-_IDENT_RE = re.compile(r'[^0-9A-Za-z_]')
-
-
-def _sanitize_ident(raw: str) -> str:
-    s = _IDENT_RE.sub('_', raw)
-    if not s or s[0].isdigit():
-        s = '_' + s
-    return s
-
-
-@dc.dataclass(frozen=True, slots=True)
-class BindingEntry:
-    """An external runtime object referenced by a generated matcher module."""
-
-    sym: str
-    value: ta.Any
-    import_module: str | None = None
-    import_qualname: str | None = None
+BindingEntry: ta.TypeAlias = ImportBinding
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -83,168 +69,61 @@ class CompiledSource:
     trace: bool
     rule_names: tuple[str, ...]
     root_specs: tuple[RootFunctionSpec, ...]
-    bindings: tuple[BindingEntry, ...]
+    bindings: tuple[ImportBinding, ...]
     fallback_fn_name: str | None
     fallback_source: str | None
     module_source: str
 
     def render_aot_module(self) -> str:
         """
-        Render a standalone importable Python module for future build-time AOT codegen.
+        Render a standalone importable Python module for build-time AOT compilation.
 
         Raises `ValueError` if any bound handler, type, or value is a non-importable local object/lambda.
         """
 
-        lines: list[str] = [
-            '# @omlish-generated',
-            f'"""Prebuilt compiled matcher for {self.name!r} (fingerprint={self.fingerprint[:16]})."""',
-            'import typing as ta',
-            '',
-        ]
-
-        import_lines: list[str] = []
-        alias_lines: list[str] = []
-        for b in self.bindings:
-            if b.import_module is None or b.import_qualname is None or '<locals>' in b.import_qualname:
-                raise ValueError(
-                    f'Cannot render AOT module for {self.name!r}: binding {b.sym!r} ({b.value!r}) is not '
-                    f'top-level importable',
-                )
-            top = b.import_qualname.split('.', 1)[0]
-            if '.' not in b.import_qualname:
-                import_lines.append(f'from {b.import_module} import {top} as {b.sym}')
-            else:
-                mod_alias = f'_mod_{_sanitize_ident(b.import_module)}'
-                imp_stmt = f'import {b.import_module} as {mod_alias}'
-                if imp_stmt not in import_lines:
-                    import_lines.append(imp_stmt)
-                alias_lines.append(f'{b.sym} = {mod_alias}.{b.import_qualname}')
-
-        lines.extend(sorted(set(import_lines)))
-        if alias_lines:
-            lines.append('')
-            lines.extend(alias_lines)
-
-        lines.extend([
-            '',
-            '',
-            '##',
-            '',
-            '',
-            f'FINGERPRINT: str = {self.fingerprint!r}',
-            f'RULE_NAMES: tuple[str, ...] = {self.rule_names!r}',
-            '',
-            self.module_source,
-            '',
-            'DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({',
-        ])
-        for spec in self.root_specs:
-            cls_sym = next(b.sym for b in self.bindings if b.value is spec.root_cls)
-            target = spec.direct_sym if spec.direct_sym is not None else spec.fn_name
-            lines.append(f'    {cls_sym}: {target},')
-        lines.append('})')
-        lines.append(f'FALLBACK = {self.fallback_fn_name or "None"}')
-        lines.append('')
-        return '\n'.join(lines)
+        w = PyWriter()
+        for line in AOT_HEADER_LINES:
+            w.line(line)
+        w.line(f'"""Prebuilt compiled matcher for {self.name!r} (fingerprint={self.fingerprint[:16]})."""')
+        w.line('import typing as ta')
+        w.blank()
+        render_binding_imports(w, self.bindings, context_name=self.name)
+        w.blanks(2)
+        w.line('##')
+        w.blanks(2)
+        w.line(f'MATCHER_NAME: str = {self.name!r}')
+        w.line(f'IMPLEMENTATION_KEY: str = {matcher_implementation_key()!r}')
+        w.line(f'FINGERPRINT: str = {self.fingerprint!r}')
+        if self.rule_names:
+            with w.parens('RULE_NAMES: tuple[str, ...] = (', ')'):
+                for rn in self.rule_names:
+                    w.line(f'{rn!r},')
+        else:
+            w.line('RULE_NAMES: tuple[str, ...] = ()')
+        if self.module_source:
+            w.blanks(2)
+            w.embed(self.module_source.splitlines())
+        w.blanks(2)
+        with w.parens('DISPATCH: ta.Mapping[type, ta.Callable[..., ta.Any]] = frozendict({', '})'):
+            for spec in self.root_specs:
+                cls_sym = next(b.sym for b in self.bindings if b.value is spec.root_cls)
+                target = spec.direct_sym if spec.direct_sym is not None else spec.fn_name
+                w.line(f'{cls_sym}: {target},')
+        w.line(f'FALLBACK = {self.fallback_fn_name or "None"}')
+        return w.render() + '\n'
 
 
-# Internal binding table & emitter
-
-
-def _import_info(obj: ta.Any) -> tuple[str | None, str | None]:
-    if isinstance(obj, enum.Enum):
-        cls = type(obj)
-        mod = getattr(cls, '__module__', None)
-        qn = getattr(cls, '__qualname__', None)
-        if mod and qn and '<locals>' not in qn:
-            return mod, f'{qn}.{obj.name}'
-        return None, None
-    mod = getattr(obj, '__module__', None)
-    qn = getattr(obj, '__qualname__', None)
-    if mod and qn and '<locals>' not in qn:
-        return mod, qn
-    return None, None
-
-
-def _inline_literal(val: ta.Any) -> str | None:
-    if val is None:
-        return 'None'
-    if val is True:
-        return 'True'
-    if val is False:
-        return 'False'
-    tp = type(val)
-    if tp is int:
-        return repr(val)
-    if tp is str:
-        return repr(val)
-    if tp is bytes:
-        return repr(val)
-    if tp is float and math.isfinite(val):
-        return repr(val)
-    return None
-
-
-class _Bindings:
-    def __init__(self) -> None:
-        super().__init__()
-
-        self._by_id: dict[tuple[str, int], str] = {}
-        self._entries: list[BindingEntry] = []
-        self._used_syms: set[str] = set()
-
-    def _alloc_sym(self, prefix: str, hint: str) -> str:
-        base = f'_{prefix}_{_sanitize_ident(hint)}'
-        sym = base
-        idx = 1
-        while sym in self._used_syms:
-            sym = f'{base}_{idx}'
-            idx += 1
-        self._used_syms.add(sym)
-        return sym
-
-    def bind(self, prefix: str, hint: str, value: ta.Any) -> str:
-        key = (prefix, id(value))
-        existing = self._by_id.get(key)
-        if existing is not None:
-            return existing
-        sym = self._alloc_sym(prefix, hint)
-        mod, qn = _import_info(value)
-        self._entries.append(BindingEntry(sym=sym, value=value, import_module=mod, import_qualname=qn))
-        self._by_id[key] = sym
-        return sym
-
-    def bind_type(self, cls: type) -> str:
-        return self.bind('T', cls.__name__, cls)
-
-    def bind_value(self, val: ta.Any, hint: str = 'val') -> str:
-        lit = _inline_literal(val)
-        if lit is not None:
-            return lit
-        if isinstance(val, type):
-            return self.bind_type(val)
-        if isinstance(val, enum.Enum):
-            return self.bind('E', f'{type(val).__name__}_{val.name}', val)
-        return self.bind('C', hint, val)
-
-    def bind_in_tuple(self, vals: tuple[ta.Any, ...]) -> str:
-        parts = [self.bind_value(v) for v in vals]
-        if len(parts) == 1:
-            return f'({parts[0]},)'
-        return '(' + ', '.join(parts) + ')'
-
-    def entries(self) -> tuple[BindingEntry, ...]:
-        return tuple(self._entries)
+##
 
 
 class _FnEmitter:
-    """Emits one flat Python matcher function from a `DecisionNode`."""
+    """Emits one flat Python matcher function from a `DecisionNode` using `PyWriter`."""
 
     def __init__(
             self,
             fn_name: str,
             rules: tuple[Rule[ta.Any, ta.Any], ...],
-            bindings: _Bindings,
+            bindings: BindingTable,
             *,
             pass_ctx: bool,
             trace: bool,
@@ -257,36 +136,31 @@ class _FnEmitter:
         self._pass_ctx = pass_ctx
         self._trace = trace
         self._tmp_idx = 0
-        self._lines: list[str] = []
+        self._w = PyWriter()
 
     def _fresh(self, prefix: str = 'v') -> str:
         name = f'_{prefix}{self._tmp_idx}'
         self._tmp_idx += 1
         return name
 
-    def _emit_line(self, indent: int, text: str) -> None:
-        self._lines.append(('    ' * indent) + text)
-
     def _ensure_args(
             self,
             path: Path,
-            indent: int,
             env: dict[Path, str],
             args_env: dict[Path, str],
     ) -> str:
         existing = args_env.get(path)
         if existing is not None:
             return existing
-        base_var = self._ensure_path(path, indent, env, args_env)
+        base_var = self._ensure_path(path, env, args_env)
         avar = self._fresh('args')
-        self._emit_line(indent, f'{avar} = {base_var}.args')
+        self._w.line(f'{avar} = {base_var}.args')
         args_env[path] = avar
         return avar
 
     def _ensure_path(
             self,
             path: Path,
-            indent: int,
             env: dict[Path, str],
             args_env: dict[Path, str],
     ) -> str:
@@ -297,27 +171,27 @@ class _FnEmitter:
         parent = path[:-1]
         step = path[-1]
         if isinstance(step, ArgStep):
-            avar = self._ensure_args(parent, indent, env, args_env)
+            avar = self._ensure_args(parent, env, args_env)
             var_name = self._fresh('a')
-            self._emit_line(indent, f'{var_name} = {avar}[{step.index}]')
+            self._w.line(f'{var_name} = {avar}[{step.index}]')
             env[path] = var_name
             return var_name
         if isinstance(step, AttrStep):
-            pvar = self._ensure_path(parent, indent, env, args_env)
+            pvar = self._ensure_path(parent, env, args_env)
             var_name = self._fresh('f')
-            self._emit_line(indent, f'{var_name} = {pvar}.{step.name}')
+            self._w.line(f'{var_name} = {pvar}.{step.name}')
             env[path] = var_name
             return var_name
         if isinstance(step, ExtractStep):
-            pvar = self._ensure_path(parent, indent, env, args_env)
+            pvar = self._ensure_path(parent, env, args_env)
             ext = step.extractor
             ext_sym = self._bindings.bind('ext', ext.name, ext.fn)
             var_name = self._fresh('e')
             if ext.identity_unless_type is not None:
                 tsym = self._bindings.bind_type(ext.identity_unless_type)
-                self._emit_line(indent, f'{var_name} = {ext_sym}({pvar}) if type({pvar}) is {tsym} else {pvar}')
+                self._w.line(f'{var_name} = {ext_sym}({pvar}) if type({pvar}) is {tsym} else {pvar}')
             else:
-                self._emit_line(indent, f'{var_name} = {ext_sym}({pvar})')
+                self._w.line(f'{var_name} = {ext_sym}({pvar})')
             env[path] = var_name
             return var_name
         raise TypeError(step)
@@ -325,17 +199,16 @@ class _FnEmitter:
     def _render_test(
             self,
             t: Test,
-            indent: int,
             env: dict[Path, str],
             args_env: dict[Path, str],
     ) -> str:
         if isinstance(t, LenTest):
-            avar = self._ensure_args(t.path, indent, env, args_env)
+            avar = self._ensure_args(t.path, env, args_env)
             op_s = '==' if t.op == 'eq' else '>='
             return f'len({avar}) {op_s} {t.length}'
 
         if isinstance(t, TypeTest):
-            v = self._ensure_path(t.path, indent, env, args_env)
+            v = self._ensure_path(t.path, env, args_env)
             if t.exact:
                 if len(t.types) == 1:
                     tsym = self._bindings.bind_type(t.types[0])
@@ -349,7 +222,7 @@ class _FnEmitter:
             return f'isinstance({v}, ({tsyms}))'
 
         if isinstance(t, ValTest):
-            v = self._ensure_path(t.path, indent, env, args_env)
+            v = self._ensure_path(t.path, env, args_env)
             if t.op == 'is':
                 rhs = self._bindings.bind_value(t.value)
                 return f'{v} is {rhs}'
@@ -362,16 +235,16 @@ class _FnEmitter:
             raise ValueError(t.op)
 
         if isinstance(t, SameTest):
-            va = self._ensure_path(t.path, indent, env, args_env)
-            vb = self._ensure_path(t.other, indent, env, args_env)
+            va = self._ensure_path(t.path, env, args_env)
+            vb = self._ensure_path(t.other, env, args_env)
             return f'{va} is {vb}'
 
         if isinstance(t, NotNoneTest):
-            v = self._ensure_path(t.path, indent, env, args_env)
+            v = self._ensure_path(t.path, env, args_env)
             return f'{v} is not None'
 
         if isinstance(t, PredTest):
-            v = self._ensure_path(t.path, indent, env, args_env)
+            v = self._ensure_path(t.path, env, args_env)
             psym = self._bindings.bind('pred', t.name, t.fn)
             return f'{psym}({v})'
 
@@ -380,7 +253,6 @@ class _FnEmitter:
     def _emit_node(
             self,
             node: DecisionNode,
-            indent: int,
             env: dict[Path, str],
             args_env: dict[Path, str],
     ) -> None:
@@ -390,7 +262,7 @@ class _FnEmitter:
         if isinstance(node, TryActionNode):
             rule = self._rules[node.rule_index]
             hsym = self._bindings.bind('h', rule.name, rule.handler)
-            bound_vars = [self._ensure_path(p, indent, env, args_env) for p in node.arg_paths]
+            bound_vars = [self._ensure_path(p, env, args_env) for p in node.arg_paths]
 
             if rule.call_mode == 'direct':
                 call_args = (['ctx', *bound_vars] if rule.pass_ctx else bound_vars)
@@ -408,41 +280,38 @@ class _FnEmitter:
 
             call_expr = f'{hsym}({", ".join(call_args)})'
             if self._trace:
-                self._emit_line(indent, f'_trace_attempts[{node.rule_index}] += 1')
+                self._w.line(f'_trace_attempts[{node.rule_index}] += 1')
 
             has_ft = not isinstance(node.fallthrough, FailNode)
             if node.infallible and not has_ft:
                 if self._trace:
-                    self._emit_line(indent, f'_r = {call_expr}')
-                    self._emit_line(indent, f'_trace_hits[{node.rule_index}] += 1')
-                    self._emit_line(indent, 'return _r')
+                    self._w.line(f'_r = {call_expr}')
+                    self._w.line(f'_trace_hits[{node.rule_index}] += 1')
+                    self._w.line('return _r')
                 else:
-                    self._emit_line(indent, f'return {call_expr}')
+                    self._w.line(f'return {call_expr}')
             else:
-                self._emit_line(indent, f'_r = {call_expr}')
-                self._emit_line(indent, 'if _r is not None:')
-                if self._trace:
-                    self._emit_line(indent + 1, f'_trace_hits[{node.rule_index}] += 1')
-                self._emit_line(indent + 1, 'return _r')
+                self._w.line(f'_r = {call_expr}')
+                with self._w.block('if _r is not None:'):
+                    if self._trace:
+                        self._w.line(f'_trace_hits[{node.rule_index}] += 1')
+                    self._w.line('return _r')
                 if has_ft:
-                    self._emit_node(node.fallthrough, indent, env, args_env)
+                    self._emit_node(node.fallthrough, env, args_env)
             return
 
         if isinstance(node, GuardNode):
-            cond = self._render_test(node.test, indent, env, args_env)
-            self._emit_line(indent, f'if {cond}:')
-            body_start = len(self._lines)
-            self._emit_node(node.body, indent + 1, dict(env), dict(args_env))
-            if len(self._lines) == body_start:
-                self._emit_line(indent + 1, 'pass')
-            self._emit_node(node.fallthrough, indent, env, args_env)
+            cond = self._render_test(node.test, env, args_env)
+            with self._w.block(f'if {cond}:'):
+                self._emit_node(node.body, dict(env), dict(args_env))
+            self._emit_node(node.fallthrough, env, args_env)
             return
 
         if isinstance(node, SwitchNode):
-            val_var = self._ensure_path(node.path, indent, env, args_env)
+            val_var = self._ensure_path(node.path, env, args_env)
             if node.kind == 'type_is':
                 disc_var = self._fresh('tp')
-                self._emit_line(indent, f'{disc_var} = type({val_var})')
+                self._w.line(f'{disc_var} = type({val_var})')
             else:
                 disc_var = val_var
 
@@ -450,34 +319,32 @@ class _FnEmitter:
                 kw = 'if' if bi == 0 else 'elif'
                 if node.kind == 'type_is':
                     rhs = self._bindings.bind_type(br.key)
-                    self._emit_line(indent, f'{kw} {disc_var} is {rhs}:')
+                    header = f'{kw} {disc_var} is {rhs}:'
                 elif node.kind == 'val_is':
                     rhs = self._bindings.bind_value(br.key)
-                    self._emit_line(indent, f'{kw} {disc_var} is {rhs}:')
+                    header = f'{kw} {disc_var} is {rhs}:'
                 else:
                     rhs = self._bindings.bind_value(br.key)
-                    self._emit_line(indent, f'{kw} {disc_var} == {rhs}:')
+                    header = f'{kw} {disc_var} == {rhs}:'
 
-                b_start = len(self._lines)
-                self._emit_node(br.body, indent + 1, dict(env), dict(args_env))
-                if len(self._lines) == b_start:
-                    self._emit_line(indent + 1, 'pass')
+                with self._w.block(header):
+                    self._emit_node(br.body, dict(env), dict(args_env))
 
-            self._emit_node(node.fallthrough, indent, env, args_env)
+            self._emit_node(node.fallthrough, env, args_env)
             return
 
         raise TypeError(node)
 
     def emit(self, root: DecisionNode) -> str:
         sig = '(ctx, op)' if self._pass_ctx else '(op)'
-        self._emit_line(0, f'def {self._fn_name}{sig}:')
-        env: dict[Path, str] = {ROOT_PATH: 'op'}
-        args_env: dict[Path, str] = {}
-        self._emit_node(root, 1, env, args_env)
-        # Emit trailing `return None` unless the last emitted top-level body statement already returned unconditionally.
-        if not self._lines or not self._lines[-1].startswith('    return '):
-            self._emit_line(1, 'return None')
-        return '\n'.join(self._lines)
+        with self._w.block(f'def {self._fn_name}{sig}:', allow_empty=True):
+            env: dict[Path, str] = {ROOT_PATH: 'op'}
+            args_env: dict[Path, str] = {}
+            self._emit_node(root, env, args_env)
+            lines = self._w.get_lines()
+            if not lines or not lines[-1].startswith('    return '):
+                self._w.line('return None')
+        return self._w.render()
 
 
 def _is_direct_passthrough(
@@ -501,15 +368,16 @@ def _is_direct_passthrough(
     return rule
 
 
-def _compute_fingerprint(
+def _compute_fallback_fingerprint(
         name: str,
         trace: bool,
         rule_names: tuple[str, ...],
         module_source: str,
-        bindings: tuple[BindingEntry, ...],
+        bindings: tuple[ImportBinding, ...],
 ) -> str:
     h = hashlib.sha256()
-    h.update(name.encode('utf-8'))
+    h.update(matcher_implementation_key().encode('utf-8'))
+    h.update(b'\x00' + name.encode('utf-8'))
     h.update(b'\x00trace=' + (b'1' if trace else b'0'))
     for rn in rule_names:
         h.update(b'\x00r:' + rn.encode('utf-8'))
@@ -528,10 +396,11 @@ def generate_source(
         tree: CompiledRuleTree,
         *,
         trace: bool = False,
+        fingerprint: str | None = None,
 ) -> CompiledSource:
     """Generate clean, deterministic, AOT-ready Python source for `tree`."""
 
-    bindings = _Bindings()
+    bindings = BindingTable()
     pass_ctx = tree.rules[0].pass_ctx if tree.rules else True
     for r in tree.rules:
         if r.pass_ctx != pass_ctx:
@@ -554,7 +423,7 @@ def generate_source(
             ))
             continue
 
-        fn_name = f'_match_{_sanitize_ident(cls.__name__)}'
+        fn_name = f'_match_{sanitize_ident(cls.__name__)}'
         emitter = _FnEmitter(fn_name, tree.rules, bindings, pass_ctx=pass_ctx, trace=trace)
         src = emitter.emit(node)
         root_specs.append(RootFunctionSpec(root_cls=cls, fn_name=fn_name, source=src))
@@ -571,7 +440,11 @@ def generate_source(
     module_source = '\n\n\n'.join(fn_sources)
     rule_names = tuple(r.name for r in tree.rules)
     bound_entries = bindings.entries()
-    fp = _compute_fingerprint(tree.name, trace, rule_names, module_source, bound_entries)
+    fp = (
+        fingerprint
+        if fingerprint is not None
+        else _compute_fallback_fingerprint(tree.name, trace, rule_names, module_source, bound_entries)
+    )
 
     return CompiledSource(
         name=tree.name,

@@ -1,63 +1,63 @@
-CACHED_HASH_ATTR = '__dataclass_cached_hash__'
+"""
+Centralized attribute and generated-identifier naming for dataclasses.
+
+Every stdlib-defined attribute name matches CPython's `dataclasses` module identically. All paal-specific attribute
+names and generated code identifiers derive from the single `IDENT_PREFIX` constant below.
+"""
+import typing as ta
+
 
 ##
+# Single centralized prefix for all non-stdlib attributes and generated identifiers.
 
-EXTRA_OPTIONS_ATTR = '__paal_dataclass_extra__'
+IDENT_PREFIX = '__paal_dataclass__'
 
-##
-
-FIELD_NAMES_ATTR = '__paal_dataclass_field_names__'
 
 ##
+# Stdlib-defined names (must match CPython `dataclasses` identically).
 
-INLINE_PLANS_ATTR = '__paal_dataclass_inline_plans__'
-COMPUTE_HASH_ATTR = '__paal_compute_hash__'
+STD_GENERATED_ATTR = '__generated_by_dataclasses__'
+STD_SELF_PARAM = '__dataclass_self__'
 
-GENERATED_ATTR = '__generated_by_dataclasses__'
+# Class ident must stay `__class__` for zero-arg `super()` and CPython's `_post_add_slots` closure-cell rebinding.
+CLS_IDENT = '__class__'
+# Non-shadowed alias for `CLS_IDENT` used inside nested `AddClassOp` bodies (where Python binds its own `__class__`).
+OWNER_CLS_IDENT = f'{IDENT_PREFIX}cls__'
 
-INLINE_SLOT_ATTR_PREFIX = 'dataclass_inline'
-HAS_INLINE_ATTR_PREFIX = 'dataclass_has_inline'
-INLINE_CLS_ATTR_PREFIX = 'dataclass_inline_cls'
-INLINE_VAL_ATTR_PREFIX = 'dataclass_inline_val'
-
-##
-
-SELF_LOCAL = '__dataclass_self__'
-
-DEFAULT_VALUE_LOCAL_PREFIX = 'dataclass_dflt'
-HAS_DEFAULT_VALUE_FACTORY_LOCAL = '__dataclass_HAS_DEFAULT_FACTORY__'
-
-OBJECT_SETATTR_LOCAL = '__dataclass_builtins_object_setattr__'
-BUILTIN_TYPE_LOCAL = '__dataclass_builtins_type__'
-BUILTIN_TYPE_ERROR_LOCAL = '__dataclass_builtins_TypeError__'
-
-RECURSIVE_REPR_LOCAL = '__dataclasses_recursive_repr'
 
 ##
+# Internal protocol & metadata attributes (derived from `IDENT_PREFIX`).
 
-SOA_VIEW_ATTR = '__dataclass_soa_view__'
-SOA_STORAGE_ATTR = '__dataclass_soa_storage__'
+CLASS_OPTIONS_ATTR = f'{IDENT_PREFIX}options__'
+CLASS_SPEC_ATTR = f'{IDENT_PREFIX}spec__'
+FIELD_NAMES_ATTR = f'{IDENT_PREFIX}field_names__'
+INLINE_PLANS_ATTR = f'{IDENT_PREFIX}inline_plans__'
 
-SOA_CLS_ATTR = '__dataclass_soa_cls__'
-SOA_CLS_LOCAL = '__dataclass_soa_cls__'
-SOA_ARRAY_LOCAL = '__dataclass_soa_array__'
-SOA_BASE_LOCAL = '__dataclass_soa_base__'
-SOA_OBJ_NEW_LOCAL = '__dataclass_soa_obj_new__'
-SOA_OBJ_SETATTR_LOCAL = '__dataclass_soa_obj_setattr__'
-SOA_TYPE_LOCAL = '__dataclass_soa_type__'
-SOA_INT_LOCAL = '__dataclass_soa_int__'
-SOA_BOOL_LOCAL = '__dataclass_soa_bool__'
-SOA_SLICE_LOCAL = '__dataclass_soa_slice__'
-SOA_TYPE_ERROR_LOCAL = '__dataclass_soa_TypeError__'
-SOA_INDEX_ERROR_LOCAL = '__dataclass_soa_IndexError__'
-SOA_FROZEN_ERROR_LOCAL = '__dataclass_soa_FrozenInstanceError__'
-SOA_RECURSIVE_REPR_LOCAL = '__dataclass_soa_recursive_repr__'
-SOA_REPLACE_LOCAL = '__dataclass_soa_replace__'
-SOA_DEEPCOPY_LOCAL = '__dataclass_soa_deepcopy__'
-SOA_UNPICKLE_LOCAL = '__dataclass_soa_unpickle__'
-SOA_SLOT_NAMES_ATTR = '__dataclass_soa_slot_names__'
-SOA_EMPTY_ATTR_PREFIX = 'dataclass_soa_empty'
+# Must match `kCachedHashAttrName` and `kComputeHashAttrName` in `paal/_rt/structs.cc`.
+CACHED_HASH_ATTR = f'{IDENT_PREFIX}cached_hash__'
+COMPUTE_HASH_ATTR = f'{IDENT_PREFIX}compute_hash__'
+
+# Companion container attributes (`soa`).
+SOA_VIEW_ATTR = f'{IDENT_PREFIX}soa_view__'
+SOA_STORAGE_ATTR = f'{IDENT_PREFIX}soa_storage__'
+SOA_CLS_ATTR = f'{IDENT_PREFIX}soa_cls__'
+SOA_SLOT_NAMES_ATTR = f'{IDENT_PREFIX}soa_slot_names__'
+
 
 ##
+# Installer parameter identifiers.
 
-STRUCT_OPTIONS_ATTR = '__paal_struct__'
+SPEC_IDENT = f'{IDENT_PREFIX}spec__'
+CTX_IDENT = f'{IDENT_PREFIX}ctx__'
+GLOBALS_IDENT = f'{IDENT_PREFIX}globals__'
+
+
+##
+# Structured slot-name builders (leading & trailing `__` prevents class-private name mangling).
+
+def inline_slot_name(parts: ta.Sequence[str]) -> str:
+    return f'{IDENT_PREFIX}inline__{"__".join(parts)}__'
+
+
+def inline_present_slot_name(parts: ta.Sequence[str]) -> str:
+    return f'{IDENT_PREFIX}has_inline__{"__".join(parts)}__'

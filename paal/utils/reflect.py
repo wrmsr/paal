@@ -104,6 +104,9 @@ def type_form_repr(ty: ta.Any) -> str:
     elif ty is ta.Any:
         return 'typing.Any'
 
+    elif isinstance(ty, ta.TypeVar):
+        return f'~{ty.__name__}'
+
     elif is_optional_alias(ty):
         ety = get_optional_alias_arg(ty)
         return f'typing.Optional[{type_form_repr(ety)}]'

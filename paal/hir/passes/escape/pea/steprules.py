@@ -11,7 +11,6 @@ import enum
 import typing as ta
 
 from .....utils import check
-from .....utils.cached import locked_cached_nullary
 from ....ir.graphs import Block
 from ....ir.ops import AllocInstance
 from ....ir.ops import BoolOf
@@ -80,7 +79,7 @@ from ....lifting.tracking import NO_FINALIZER
 from ....matching import CompiledMatcher
 from ....matching import RuleBuilder
 from ....matching import RuleSet
-from ....matching import compile_matcher
+from ....matching import define_matcher
 from ..common import MEMBER_INT_BOUNDS
 from ..common import extract_tuple_index
 from .effects import FoldOp
@@ -1971,6 +1970,7 @@ def default_pea_step_rules() -> RuleSet[PeaStepCtx, PeaStepResult]:
     )
 
 
-@locked_cached_nullary
-def default_pea_step_matcher() -> CompiledMatcher[PeaStepCtx, PeaStepResult]:
-    return compile_matcher(default_pea_step_rules())
+default_pea_step_matcher: ta.Callable[[], CompiledMatcher[PeaStepCtx, PeaStepResult]] = define_matcher(
+    default_pea_step_rules,
+    module=__name__,
+)

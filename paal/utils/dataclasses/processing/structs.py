@@ -1,20 +1,23 @@
 """
-Options involving memory layout / allocation, *possibly* later intended for use outside of this codebase.
+Struct layout planning (`StructPlan`, `has_struct_layout`) and `_rt.make_struct_type` class builder.
 
-Because this may evolve to be used outside this codebase it's stored on class and fields as an untyped dict.
+`_rt` is imported lazily ONLY inside `make_struct_class` so the rest of `paal.utils.dataclasses` works without `_rt`
+compiled or present.
 """
 import dataclasses as dc
 import typing as ta
 
-from ..structs import get_field_struct_options
+from ..inline.planning import InlinePlans
+from ..specs import get_field_options
 from ..unboxed import UNBOXED_MEMBER_ALIGNS
 from ..unboxed import infer_auto_unboxed
+from .base import ProcessingContext
+from .fields import InstanceFields
+from .fields import SlotFields
+from .registry import register_processing_context_item_factory
 from .slots import _post_add_slots
 from .slots import _pre_add_slots
 from .slots import get_inherited_slots
-
-
-T = ta.TypeVar('T')
 
 
 ##
@@ -24,6 +27,57 @@ T = ta.TypeVar('T')
 class StructPlan:
     own_names: ta.Sequence[str]
     packed_specs: ta.Sequence[tuple[str, str]]
+
+
+def _resolve_field_kind(
+        cls: type,
+        f: dc.Field,
+        *,
+        class_unboxed: bool | ta.Literal['auto'] | None,
+) -> str:
+    fo = get_field_options(f)
+    if class_unboxed is False or fo.unboxed is False:
+        return 'obj'
+    if isinstance(fo.unboxed, str):
+        return fo.unboxed
+    if class_unboxed == 'auto':
+        return infer_auto_unboxed(cls, f)
+    return 'obj'
+
+
+def has_struct_layout(ctx: ProcessingContext) -> bool:
+    """
+    Return whether `ctx.cls` will be built as a `_rt` struct type.
+
+    Depends only on `InstanceFields` and `InlinePlans` (never `SlotFields`) so `HashPlan` can query it without creating
+    a cycle with `_hash_slot_contributor`.
+    """
+
+    if not ctx.cs.slots:
+        return False
+    if ctx.cs.no_gc:
+        return True
+    if ctx.cs.unboxed is False:
+        return False
+
+    plans = ctx[InlinePlans]
+    inherited_slots = get_inherited_slots(ctx.cls)
+
+    for f in ctx[InstanceFields]:
+        if (ip := plans.get(f.name)) is not None:
+            if not ip.own:
+                continue
+            candidates: ta.Iterable[dc.Field] = ip.all_slot_fields()
+        else:
+            candidates = (f,)
+
+        for cf in candidates:
+            if cf.name in inherited_slots:
+                continue
+            if _resolve_field_kind(ctx.cls, cf, class_unboxed=ctx.cs.unboxed) != 'obj':
+                return True
+
+    return False
 
 
 def plan_struct(
@@ -44,15 +98,7 @@ def plan_struct(
     has_unboxed = False
     for name in own_names:
         f = fields_dict[name]
-        f_opt = get_field_struct_options(cls, f)
-        if unboxed is False or f_opt.unboxed is False:
-            kind = 'obj'
-        elif isinstance(f_opt.unboxed, str):
-            kind = f_opt.unboxed
-        elif unboxed == 'auto':
-            kind = infer_auto_unboxed(cls, f)
-        else:
-            kind = 'obj'
+        kind = _resolve_field_kind(cls, f, class_unboxed=unboxed)
         if kind != 'obj':
             has_unboxed = True
         own_specs.append((name, kind))
@@ -72,6 +118,21 @@ def plan_struct(
         own_names=own_names,
         packed_specs=packed_specs,
     )
+
+
+@register_processing_context_item_factory(StructPlan)
+def _struct_plan_factory(ctx: ProcessingContext) -> StructPlan | None:
+    if not ctx.cs.slots:
+        return None
+    return plan_struct(
+        ctx.cls,
+        ctx[SlotFields],
+        no_gc=ctx.cs.no_gc,
+        unboxed=ctx.cs.unboxed,
+    )
+
+
+##
 
 
 def make_struct_class(

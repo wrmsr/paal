@@ -13,7 +13,6 @@ from ...mir.nodes import Const as MirConst
 from ...mir.nodes import Phi as MirPhi
 from ...mir.nodes import Ty
 from ...utils import check
-from ...utils.cached import locked_cached_nullary
 from ..ir.ops import BoolNot
 from ..ir.ops import BoolOf
 from ..ir.ops import BoxBool
@@ -79,7 +78,7 @@ from ..lifting.tracking import IMMUTABLE_TYPES
 from ..matching import CompiledMatcher
 from ..matching import RuleBuilder
 from ..matching import RuleSet
-from ..matching import compile_matcher
+from ..matching import define_matcher
 from .entries import layout as entry_layout
 from .mirlowering import _FLOAT
 from .mirlowering import _FLOAT_COMPARES
@@ -789,9 +788,10 @@ def default_core_lower_rules() -> RuleSet[Lowerer, LowerResult]:
     )
 
 
-@locked_cached_nullary
-def default_core_lower_matcher() -> CompiledMatcher[Lowerer, LowerResult]:
-    return compile_matcher(default_core_lower_rules())
+default_core_lower_matcher: ta.Callable[[], CompiledMatcher[Lowerer, LowerResult]] = define_matcher(
+    default_core_lower_rules,
+    module=__name__,
+)
 
 
 def default_lower_rules() -> RuleSet[Lowerer, LowerResult]:

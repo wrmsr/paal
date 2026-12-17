@@ -1,264 +1,271 @@
 # ruff: noqa: SLF001
+"""`InitGenerator`: generates `__init__` (with `inline=True` field unpacking and CPython 3.15 default validation)."""
 import dataclasses as dc
 import typing as ta
 
-from ...cached import cached_nullary
+from ...pygen import Item
+from ...pygen import PyWriter
 from .. import internals as dci
-from ..names import BUILTIN_TYPE_ERROR_LOCAL
-from ..names import BUILTIN_TYPE_LOCAL
-from ..names import DEFAULT_VALUE_LOCAL_PREFIX
-from ..names import HAS_DEFAULT_VALUE_FACTORY_LOCAL
-from ..names import INLINE_VAL_ATTR_PREFIX
-from ..names import OBJECT_SETATTR_LOCAL
-from ..names import SELF_LOCAL
-from .base import ProcessingAspect
-from .codegen import FuncSrc
-from .codegen import GenFunc
-
-
-T = ta.TypeVar('T')
+from ..generation.base import Generation
+from ..generation.base import Generator
+from ..generation.globals import HAS_DEFAULT_FACTORY_GLOBAL
+from ..generation.globals import OBJECT_SETATTR_GLOBAL
+from ..generation.globals import TYPE_ERROR_GLOBAL
+from ..generation.globals import TYPE_GLOBAL
+from ..generation.ops import AddMethodOp
+from ..generation.ops import OpRef
+from ..generation.ops import Ref
+from ..generation.ops import add_ref
+from ..generation.registry import register_generator_type
+from ..generation.values import ContextVal
+from ..generation.values import SpecVal
+from ..generation.values import Val
+from ..inline.generator import inline_cls_op_ref
+from ..inline.planning import InlinePlans
+from ..names import IDENT_PREFIX
+from ..names import STD_SELF_PARAM
+from .base import ProcessingContext
+from .fields import AllInitFields
+from .fields import FieldsByName
+from .fields import InitFields
 
 
 ##
 
 
-class InitProcessor(ProcessingAspect):
-    class _FieldInit(ta.NamedTuple):
-        f: dc.Field
-        value: str | None
-        fn_locals: dict[str, ta.Any] | None
+@dc.dataclass(frozen=True)
+class _InitCacheKey:
+    has_own_init: bool
+    has_post_init: bool
 
-    def _field_init(self, f: dc.Field) -> _FieldInit | None:
-        # Return the text of the line in the body of __init__ that will initialize this field.
 
-        value: str | None
-        default_name = f'__{DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
-        fn_locals: dict[str, ta.Any] | None = None
-        if f.default_factory is not dc.MISSING:
-            if f.init:
-                # This field has a default factory. If a parameter is given, use it. If not, call the factory.
-                fn_locals = {default_name: f.default_factory}
-                value = (
-                    f'{default_name}() '
-                    f'if {f.name} is {HAS_DEFAULT_VALUE_FACTORY_LOCAL} '
-                    f'else {f.name}'
-                )
+class _FieldInit(ta.NamedTuple):
+    f: dc.Field
+    value: str | None
 
-            else:
-                # This is a field that's not in the __init__ params, but has a default factory function. It needs to be
-                # initialized here by calling the factory function, because there's no other way to initialize it.
 
-                # For a field initialized with a default=defaultvalue, the class dict just has the default value
-                # (cls.fieldname=defaultvalue). But that won't work for a default factory, the factory must be called in
-                # __init__ and we must assign that to self.fieldname. We can't fall back to the class dict's value, both
-                # because it's not set, and because it might be different per-class (which, after all, is why we have a
-                # factory function!).
+def _check_defaults(ctx: ProcessingContext) -> None:
+    # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
+    # when exec-ing the function source code, but catching it here gives a better error message and runs even on AOT
+    # hit or when the class defines its own __init__.
+    seen_default: dc.Field | None = None
+    for f in ctx[InitFields].std:
+        if f.init:
+            if not (f.default is dc.MISSING and f.default_factory is dc.MISSING):
+                seen_default = f
+            elif seen_default:
+                raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
 
-                fn_locals = {default_name: f.default_factory}
-                value = f'{default_name}()'
 
-        else:
-            # No default factory.
-            if f.init:
-                if f.default is dc.MISSING:
-                    # There's no default, just do an assignment.
-                    value = f.name
-                elif f.default is not dc.MISSING:
-                    fn_locals = {default_name: f.default}
-                    value = f.name
-            else:
-                # If the class has slots, then initialize this field.
-                if self._ctx._params.slots and f.default is not dc.MISSING:
-                    fn_locals = {default_name: f.default}
-                    value = default_name
-                else:
-                    # This field does not need initialization: reading from it will just use the class attribute that
-                    # contains the default. Signify that to the caller by returning None.
-                    return None
+@register_generator_type
+class InitGenerator(Generator):
+    cache_version = 1
+    cache_schema = (_InitCacheKey,)
 
-        # Signify that we're not going to actually do the assignment statement for InitVars.
-        if f._field_type is dci.FIELD_INITVAR:  # type: ignore[attr-defined]
-            value = None
+    def check(self, ctx: ProcessingContext) -> None:
+        if not ctx.cs.init:
+            return
+        _check_defaults(ctx)
 
-        # Now, actually generate the field assignment.
-        return InitProcessor._FieldInit(
-            f,
-            value,  # noqa
-            fn_locals,
+    def cache_key(self, ctx: ProcessingContext) -> _InitCacheKey:
+        return _InitCacheKey(
+            has_own_init='__init__' in ctx.cls.__dict__,
+            has_post_init=hasattr(ctx.cls, dci.POST_INIT_NAME),
         )
-
-    @cached_nullary
-    def _field_inits(self) -> ta.Sequence[_FieldInit]:
-        flds = self._ctx.all_init_fields()
-
-        return [fi for f in flds if (fi := self._field_init(f)) if fi is not None]
-
-    #
-
-    @cached_nullary
-    def _self_name(self) -> str:
-        # The name to use for the "self" param in __init__. Use "self" if possible.
-        return SELF_LOCAL if 'self' in self._ctx.fields_by_name() else 'self'
 
     def _field_assign(
             self,
-            name: str,
+            w: PyWriter,
+            self_name: str,
+            attr_name: str,
             value: str,
-            indent: str = '        ',
+            *,
+            frozen: bool,
+            refs: set[Ref],
+    ) -> None:
+        if frozen:
+            setattr_id = add_ref(OBJECT_SETATTR_GLOBAL, refs).ident
+            w.line(f'{setattr_id}({self_name}, {attr_name!r}, {value})')
+        else:
+            w.line(f'{self_name}.{attr_name} = {value}')
+
+    def _plan_field_init(
+            self,
+            ctx: ProcessingContext,
+            f: dc.Field,
+            refs: set[Ref],
+            bindings: dict[OpRef[ta.Any], Val],
+    ) -> _FieldInit | None:
+        idx = ctx.cs.field_indexes_by_name[f.name]
+        value: str | None
+
+        if f.default_factory is not dc.MISSING:
+            fac_ref: OpRef[ta.Any] = OpRef(f'init.factory.{f.name}')
+            bindings[fac_ref] = SpecVal(('fields', idx, 'default_factory'))
+            fac_id = add_ref(fac_ref, refs).ident()
+
+            if f.init:
+                has_df_id = add_ref(HAS_DEFAULT_FACTORY_GLOBAL, refs).ident
+                value = f'{fac_id}() if {f.name} is {has_df_id} else {f.name}'
+            else:
+                value = f'{fac_id}()'
+
+        else:
+            if f.init:
+                if f.default is not dc.MISSING:
+                    def_ref: OpRef[ta.Any] = OpRef(f'init.default.{f.name}')
+                    bindings[def_ref] = SpecVal(('fields', idx, 'default'))
+                    add_ref(def_ref, refs)
+                value = f.name
+            else:
+                if ctx.cs.slots and f.default is not dc.MISSING:
+                    def_ref = OpRef(f'init.default.{f.name}')
+                    bindings[def_ref] = SpecVal(('fields', idx, 'default'))
+                    value = add_ref(def_ref, refs).ident()
+                else:
+                    return None
+
+        if f._field_type is dci.FIELD_INITVAR:  # type: ignore[attr-defined]
+            value = None
+
+        return _FieldInit(f, value)
+
+    def _init_param(
+            self,
+            f: dc.Field,
+            refs: set[Ref],
     ) -> str:
-        # If we're a frozen class, then assign to our fields in __init__ via object.__setattr__. Otherwise, just use a
-        # simple assignment.
-        #
-        # self_name is what "self" is called in this function: don't hard-code "self", since that might be a field name.
-        if self._ctx._params.frozen:
-            return f'{indent}{OBJECT_SETATTR_LOCAL}({self._self_name()}, {name!r}, {value})'
-        return f'{indent}{self._self_name()}.{name} = {value}'
-
-    def _init_param(self, f: dc.Field) -> str:
-        # Return the __init__ parameter string for this field. For example, the equivalent of 'x:int=3' (except instead
-        # of 'int', reference a variable set to int, and instead of '3', reference a variable set to 3).
         if f.default is dc.MISSING and f.default_factory is dc.MISSING:
-            # There's no default, and no default_factory, just output the variable name and type.
-            default = ''
+            return f.name
 
-        elif f.default is not dc.MISSING:
-            # There's a default, this will be the name that's used to look it up.
-            default = f'=__{DEFAULT_VALUE_LOCAL_PREFIX}_{f.name}__'
+        if f.default is not dc.MISSING:
+            def_id = add_ref(OpRef(f'init.default.{f.name}'), refs).ident()
+            return f'{f.name}={def_id}'
 
-        elif f.default_factory is not dc.MISSING:
-            # There's a factory function. Set a marker.
-            default = f'={HAS_DEFAULT_VALUE_FACTORY_LOCAL}'
+        has_df_id = add_ref(HAS_DEFAULT_FACTORY_GLOBAL, refs).ident
+        return f'{f.name}={has_df_id}'
 
-        return f'{f.name}{default}'  # noqa
+    def generate(self, ctx: ProcessingContext) -> Generation | None:
+        ck = self.cache_key(ctx)
+        if not ctx.cs.init or ck.has_own_init:
+            return None
 
-    def _build_src(self) -> FuncSrc:
-        flds = self._ctx.all_init_fields()
-        std_flds, kw_only_flds = self._ctx.fields_in_init_order()
+        all_init_flds = ctx[AllInitFields]
+        init_flds = ctx[InitFields]
+        inline_plans = ctx[InlinePlans]
+        frozen = ctx.cs.frozen
 
-        inline_plans = self._ctx.inline_plans()
-        body_lines: list[str] = []
-        for fi in self._field_inits():
-            # value is None means that this field doesn't require initialization (it's a pseudo-field). Just skip it.
-            if fi_value := fi.value:
+        self_name = STD_SELF_PARAM if 'self' in ctx[FieldsByName] else 'self'
+
+        refs: set[Ref] = set()
+        bindings: dict[OpRef[ta.Any], Val] = {}
+
+        field_inits = [
+            fi
+            for f in all_init_flds
+            if (fi := self._plan_field_init(ctx, f, refs, bindings)) is not None
+        ]
+
+        params: list[str] = [self_name]
+        params.extend(self._init_param(f, refs) for f in init_flds.std)
+        if init_flds.kw_only:
+            params.append('*')
+            params.extend(self._init_param(f, refs) for f in init_flds.kw_only)
+
+        w = PyWriter()
+        with w.def_('__init__', params):
+            for fi in field_inits:
+                if not (fi_value := fi.value):
+                    continue
+
                 if (ip := inline_plans.get(fi.f.name)) is not None:
+                    cls_ref = inline_cls_op_ref(ip.cls_key)
+                    bindings[cls_ref] = ContextVal.of(
+                        InlinePlans,
+                        (Item(ip.field_name), 'cls_locals', Item(ip.cls_key)),
+                    )
+                    cls_id = add_ref(cls_ref, refs).ident()
+                    type_id = add_ref(TYPE_GLOBAL, refs).ident
+                    type_err_id = add_ref(TYPE_ERROR_GLOBAL, refs).ident
+
                     if fi_value == fi.f.name:
                         val_var = fi.f.name
                     else:
-                        val_var = f'__{INLINE_VAL_ATTR_PREFIX}__{fi.f.name}__'
-                        body_lines.append(f'        {val_var} = {fi_value}')
+                        val_var = f'{IDENT_PREFIX}inline_val__{fi.f.name}__'
+                        w.line(f'{val_var} = {fi_value}')
+
                     if ip.nullable:
                         present_slot = ip.present_slot
                         if present_slot is None:
                             raise TypeError(f'nullable inline plan {ip.field_name!r} missing present_slot')
-                        body_lines.append(f'        if {val_var} is None:')
-                        body_lines.append(self._field_assign(present_slot, 'False', indent='            '))
-                        for leaf in ip.leaf_slots:
-                            body_lines.append(self._field_assign(leaf.slot_name, leaf.zero_expr, indent='            '))
-                        body_lines.append('        else:')
-                        body_lines.append(f'            if {BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
-                        body_lines.append(
-                            f'                raise {BUILTIN_TYPE_ERROR_LOCAL}('
-                            f'f"expected {{{ip.cls_local}.__qualname__}} or None, '
-                            f'got {{{BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
-                            f')',
-                        )
-                        body_lines.append(self._field_assign(present_slot, 'True', indent='            '))
-                        for leaf in ip.leaf_slots:
-                            body_lines.append(self._field_assign(
-                                leaf.slot_name, f'{val_var}.{leaf.source_attr}', indent='            ',
-                            ))
+
+                        with w.block(f'if {val_var} is None:'):
+                            self._field_assign(w, self_name, present_slot, 'False', frozen=frozen, refs=refs)
+                            for leaf in ip.leaf_slots:
+                                self._field_assign(
+                                    w, self_name, leaf.slot_name, leaf.zero_expr, frozen=frozen, refs=refs,
+                                )
+
+                        with w.block('else:'):
+                            with w.block(f'if {type_id}({val_var}) is not {cls_id}:'):
+                                w.line(
+                                    f'raise {type_err_id}('
+                                    f'f"expected {{{cls_id}.__qualname__}} or None, '
+                                    f'got {{{type_id}({val_var}).__qualname__}}"'
+                                    f')',
+                                )
+                            self._field_assign(w, self_name, present_slot, 'True', frozen=frozen, refs=refs)
+                            for leaf in ip.leaf_slots:
+                                self._field_assign(
+                                    w,
+                                    self_name,
+                                    leaf.slot_name,
+                                    f'{val_var}.{leaf.source_attr}',
+                                    frozen=frozen,
+                                    refs=refs,
+                                )
+
                     else:
-                        body_lines.append(f'        if {BUILTIN_TYPE_LOCAL}({val_var}) is not {ip.cls_local}:')
-                        body_lines.append(
-                            f'            raise {BUILTIN_TYPE_ERROR_LOCAL}('
-                            f'f"expected {{{ip.cls_local}.__qualname__}}, '
-                            f'got {{{BUILTIN_TYPE_LOCAL}({val_var}).__qualname__}}"'
-                            f')',
-                        )
+                        with w.block(f'if {type_id}({val_var}) is not {cls_id}:'):
+                            w.line(
+                                f'raise {type_err_id}('
+                                f'f"expected {{{cls_id}.__qualname__}}, '
+                                f'got {{{type_id}({val_var}).__qualname__}}"'
+                                f')',
+                            )
                         for leaf in ip.leaf_slots:
-                            body_lines.append(self._field_assign(leaf.slot_name, f'{val_var}.{leaf.source_attr}'))
+                            self._field_assign(
+                                w,
+                                self_name,
+                                leaf.slot_name,
+                                f'{val_var}.{leaf.source_attr}',
+                                frozen=frozen,
+                                refs=refs,
+                            )
+
                 else:
-                    body_lines.append(self._field_assign(fi.f.name, fi_value))
+                    self._field_assign(w, self_name, fi.f.name, fi_value, frozen=frozen, refs=refs)
 
-        # Does this class have a post-init function?
-        if hasattr(self._ctx._cls, dci.POST_INIT_NAME):
-            params_str = ', '.join(
-                f.name
-                for f in flds
-                if f._field_type is dci.FIELD_INITVAR  # type: ignore[attr-defined]
-            )
-            body_lines.append(f'        {self._self_name()}.{dci.POST_INIT_NAME}({params_str})')
+            if ck.has_post_init:
+                params_str = ', '.join(
+                    f.name
+                    for f in all_init_flds
+                    if f._field_type is dci.FIELD_INITVAR  # type: ignore[attr-defined]
+                )
+                w.line(f'{self_name}.{dci.POST_INIT_NAME}({params_str})')
 
-        # If no body lines, use 'pass'.
-        if not body_lines:
-            body_lines = ['        pass']
+        annotation_flds = tuple(f.name for f in all_init_flds if f.init)
 
-        _init_params = [self._init_param(f) for f in std_flds]
-        if kw_only_flds:
-            # Add the keyword-only args. Because the * can only be added if there's at least one keyword-only arg, there
-            # needs to be a test here (instead of just concatenating the lists together).
-            _init_params += ['*']
-            _init_params += [self._init_param(f) for f in kw_only_flds]
-
-        return FuncSrc(
-            [self._self_name(), *_init_params],
-            body_lines,
-        )
-
-    #
-
-    def _check_defaults(self) -> None:
-        std_fields = self._ctx.fields_in_init_order().std_init_fields
-
-        # Make sure we don't have fields without defaults following fields with defaults. This actually would be caught
-        # when exec-ing the function source code, but catching it here gives a better error message, and future-proofs
-        # us in case we build up the function using ast.
-
-        seen_default: dc.Field | None = None
-        for f in std_fields:
-            # Only consider the non-kw-only fields in the __init__ call.
-            if f.init:
-                if not (f.default is dc.MISSING and f.default_factory is dc.MISSING):
-                    seen_default = f
-                elif seen_default:
-                    raise TypeError(f'non-default argument {f.name!r} follows default argument {seen_default.name!r}')
-
-    #
-
-    def process(self) -> ProcessingAspect._ProcessResult | None:
-        if not self._ctx.params.init:
-            return None
-
-        # fields contains both real fields and InitVar pseudo-fields.
-        flds = self._ctx.all_init_fields()
-
-        self._check_defaults()
-
-        fn_locals: dict[str, ta.Any] = {
-            HAS_DEFAULT_VALUE_FACTORY_LOCAL: dci.HAS_DEFAULT_FACTORY,
-            OBJECT_SETATTR_LOCAL: object.__setattr__,
-        }
-
-        inline_plans = self._ctx.inline_plans()
-        if inline_plans:
-            fn_locals[BUILTIN_TYPE_LOCAL] = type
-            fn_locals[BUILTIN_TYPE_ERROR_LOCAL] = TypeError
-        for fi in self._field_inits():
-            if fi_fn_locals := fi.fn_locals:
-                fn_locals.update(fi_fn_locals)
-            if (ip := inline_plans.get(fi.f.name)) is not None:
-                fn_locals[ip.cls_local] = ip.target_cls
-
-        annotation_flds = [f.name for f in flds if f.init]
-
-        return ProcessingAspect._ProcessResult(
-            funcs=[
-                GenFunc(
+        return Generation(
+            [
+                AddMethodOp(
                     '__init__',
-                    self._build_src,
-                    locals=fn_locals,
-                    return_type=None,
+                    tuple(w.get_lines()),
+                    frozenset(refs),
+                    if_present='skip',
                     annotation_fields=annotation_flds,
+                    return_type=None,
                 ),
             ],
+            bindings=bindings,
         )

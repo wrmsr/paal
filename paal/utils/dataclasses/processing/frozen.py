@@ -1,76 +1,106 @@
-# ruff: noqa: SLF001
-import dataclasses as dc
-
-from ...cached import cached_nullary
-from .base import ProcessingAspect
-from .codegen import FuncSrc
-from .codegen import GenFunc
+"""`FrozenGenerator`: validates frozen base-class inheritance and generates `__setattr__` / `__delattr__`."""
+from ...pygen import PyWriter
+from .. import internals as dci
+from ..generation.base import Generation
+from ..generation.base import Generator
+from ..generation.globals import FROZEN_INSTANCE_ERROR_GLOBAL
+from ..generation.ops import AddMethodOp
+from ..generation.ops import Ref
+from ..generation.ops import add_ref
+from ..generation.registry import register_generator_type
+from ..inline.planning import InlinePlans
+from ..names import CLS_IDENT
+from ..names import IDENT_PREFIX
+from .base import ProcessingContext
+from .fields import InstanceFields
 
 
 ##
 
 
-class FrozenProcessor(ProcessingAspect):
-    @cached_nullary
-    def _condition(self) -> str:
-        flds = self._ctx.instance_fields()
+_FROZEN_FIELD_NAMES_IDENT = f'{IDENT_PREFIX}frozen_field_names__'
 
-        condition = 'type(self) is __class__'
-        if flds:
-            condition += ' or name in frozen_field_names'
-        return condition
 
-    def _build_setattr_src(self) -> FuncSrc:
-        return FuncSrc(
-            ('self', 'name', 'value'),
-            [
-                f'        if {self._condition()}:',
-                f'            raise FrozenInstanceError(f"cannot assign to field {{name!r}}")',
-                f'        super(__class__, self).__setattr__(name, value)',
-            ],
-        )
+def check_frozen_bases(cls: type, *, frozen: bool) -> None:
+    """Enforce stdlib frozen/non-frozen dataclass inheritance rules."""
 
-    def _build_delattr_src(self) -> FuncSrc:
-        return FuncSrc(
-            ('self', 'name'),
-            [
-                f'        if {self._condition()}:',
-                f'            raise FrozenInstanceError(f"cannot delete field {{name!r}}")',
-                f'        super(__class__, self).__delattr__(name)',
-            ],
-        )
+    any_frozen_base = False
+    all_frozen_bases: bool | None = None
+    has_dataclass_bases = False
 
-    def process(self) -> ProcessingAspect._ProcessResult | None:
-        if not self._ctx.params.frozen:
+    for b in cls.__mro__[-1:0:-1]:
+        base_flds = getattr(b, dci.FIELDS, None)
+        if base_flds is not None:
+            has_dataclass_bases = True
+            if all_frozen_bases is None:
+                all_frozen_bases = True
+            current_frozen = getattr(b, dci.PARAMS).frozen
+            all_frozen_bases = all_frozen_bases and current_frozen
+            any_frozen_base = any_frozen_base or current_frozen
+
+    if has_dataclass_bases:
+        if any_frozen_base and not frozen:
+            raise TypeError('cannot inherit non-frozen dataclass from a frozen one')
+        if all_frozen_bases is False and frozen:
+            raise TypeError('cannot inherit frozen dataclass from a non-frozen one')
+
+
+@register_generator_type
+class FrozenGenerator(Generator):
+    cache_version = 1
+
+    def check(self, ctx: ProcessingContext) -> None:
+        check_frozen_bases(ctx.cls, frozen=ctx.cs.frozen)
+        if ctx.cs.frozen:
+            for name in ('__setattr__', '__delattr__'):
+                if name in ctx.cls.__dict__:
+                    raise TypeError(f'Cannot overwrite attribute {name} in class {ctx.cls.__name__}')
+
+    def generate(self, ctx: ProcessingContext) -> Generation | None:
+        if not ctx.cs.frozen:
             return None
 
-        flds = self._ctx.instance_fields()
+        flds = ctx[InstanceFields]
         inline_slots = [
             slot_name
-            for ip in self._ctx.inline_plans().values()
+            for ip in ctx[InlinePlans].values()
             for slot_name in ip.all_slot_names()
         ]
+        frozen_names = tuple(dict.fromkeys([*(f.name for f in flds), *inline_slots]))
 
-        fn_locals = {
-            '__class__': self._ctx._cls,
-            'FrozenInstanceError': dc.FrozenInstanceError,
-            'frozen_field_names': frozenset([*(f.name for f in flds), *inline_slots]),
-        }
+        condition = f'type(self) is {CLS_IDENT}'
+        preamble: tuple[str, ...] = ()
+        if frozen_names:
+            condition += f' or name in {_FROZEN_FIELD_NAMES_IDENT}'
+            preamble = (f'{_FROZEN_FIELD_NAMES_IDENT} = frozenset({frozen_names!r})',)
 
-        return ProcessingAspect._ProcessResult(
-            funcs=[
-                GenFunc(
-                    '__setattr__',
-                    self._build_setattr_src,
-                    locals=fn_locals,
-                    overwrite_error=True,
-                ),
+        refs: set[Ref] = set()
+        err_id = add_ref(FROZEN_INSTANCE_ERROR_GLOBAL, refs).ident
 
-                GenFunc(
-                    '__delattr__',
-                    self._build_delattr_src,
-                    locals=fn_locals,
-                    overwrite_error=True,
-                ),
-            ],
-        )
+        sw = PyWriter()
+        with sw.def_('__setattr__', ('self', 'name', 'value')):
+            with sw.block(f'if {condition}:'):
+                sw.line(f'raise {err_id}(f"cannot assign to field {{name!r}}")')
+            sw.line(f'super({CLS_IDENT}, self).__setattr__(name, value)')
+
+        dw = PyWriter()
+        with dw.def_('__delattr__', ('self', 'name')):
+            with dw.block(f'if {condition}:'):
+                dw.line(f'raise {err_id}(f"cannot delete field {{name!r}}")')
+            dw.line(f'super({CLS_IDENT}, self).__delattr__(name)')
+
+        return Generation([
+            AddMethodOp(
+                '__setattr__',
+                tuple(sw.get_lines()),
+                frozenset(refs),
+                if_present='raise',
+                preamble_lines=preamble,
+            ),
+            AddMethodOp(
+                '__delattr__',
+                tuple(dw.get_lines()),
+                frozenset(refs),
+                if_present='raise',
+            ),
+        ])

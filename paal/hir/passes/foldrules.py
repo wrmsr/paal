@@ -86,7 +86,7 @@ from ..matching import FusionRuleSet
 from ..matching import RuleBuilder
 from ..matching import RuleSet
 from ..matching import ValEq
-from ..matching import compile_matcher
+from ..matching import define_matcher
 from ..matching import in_pat
 from ..matching import op_pat
 from ..matching import remove_ops_in_order
@@ -817,9 +817,10 @@ def default_fold_rules() -> RuleSet[FoldCtx, FoldResult]:
     )
 
 
-@locked_cached_nullary
-def default_fold_matcher() -> CompiledMatcher[FoldCtx, FoldResult]:
-    return compile_matcher(default_fold_rules())
+default_fold_matcher: ta.Callable[[], CompiledMatcher[FoldCtx, FoldResult]] = define_matcher(
+    default_fold_rules,
+    module=__name__,
+)
 
 
 # 6. Effectful string/bytes block fusions (built on `paal.hir.matching.fusions`)

@@ -100,8 +100,8 @@ fix-docstrings: venv
 	${PYTHON} \
 		-m omdev.py.tools.fixdocstrings \
 		-j- \
-		-X '(?m)^# @omlish-generated$$' \
-		-X '(?m)^# @omlish-no-fixdocstrings$$' \
+		-X '(?m)^# @paal-generated$$' \
+		-X '(?m)^# @paal-no-fixdocstrings$$' \
 		-W \
 		${SRCS}
 
@@ -155,7 +155,15 @@ clang-tidy: venv
 ### Gen
 
 .PHONY: gen
-gen:
+gen: gen-dataclasses gen-matchers
+
+.PHONY: gen-dataclasses
+gen-dataclasses: venv
+	${PYTHON} -m paal.utils.dataclasses.cli gen paal
+
+.PHONY: gen-matchers
+gen-matchers: venv
+	${PYTHON} -m paal.hir.matching.cli gen paal/hir
 
 .PHONY: gen-opinfo
 gen-opinfo: venv

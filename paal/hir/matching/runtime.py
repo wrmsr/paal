@@ -1,12 +1,13 @@
 """
-Runtime materializer and `CompiledMatcher` for compiled decision trees.
+Runtime materializer, `CompiledMatcher`, and lazy pre-compile AOT loader (`ModulePrebuiltLoader`, `define_matcher`).
 
-Materializes generated Python into a `sys.modules`-registered `types.ModuleType` (enabling `DepSet` watched globals,
-`[FL]` frameless entries, and inline handler splicing under HIR self-acceleration), with a clean `PrebuiltLoader`
-hook ready for future build-time AOT `.py`/`.pyc` modules.
+Checks `PrebuiltLoader` using the pre-compile SHA-256 `ruleset_key` BEFORE calling `compile_ruleset()` or
+`generate_source()`. On cache miss (or when tracing), materializes generated Python into a `types.ModuleType` via
+`paal.utils.pygen.runtime.exec_module` (with `ephemeral=is_scratch_thread()` to preserve `paal.clean` zero-leak
+invariants).
 """
 import abc
-import sys
+import importlib
 import threading
 import types
 import typing as ta
@@ -14,9 +15,14 @@ import typing as ta
 from ...clean import is_scratch_thread
 from ...utils import dataclasses as dc
 from ...utils.abstract import Abstract
+from ...utils.cached import locked_cached_nullary
+from ...utils.pygen import UncacheableKeyError
+from ...utils.pygen import exec_module
+from ...utils.pygen import sanitize_ident
 from .codegen import CompiledSource
-from .codegen import _sanitize_ident
 from .codegen import generate_source
+from .keys import matcher_implementation_key
+from .keys import ruleset_key
 from .rules import RuleSet
 from .tree import compile_ruleset
 
@@ -28,16 +34,102 @@ ResT = ta.TypeVar('ResT')
 ##
 
 
+MATCHER_DEF_ATTR = '__paal_matcher_def__'
+
+
 class PrebuiltLoader(Abstract):
     """
-    Optional hook for loading a prebuilt AOT `.py`/`.pyc` matcher module before falling back to runtime `exec`.
+    Hook for loading a prebuilt AOT `.py`/`.pyc` matcher module BEFORE compiling the decision tree or source.
 
-    A returned module must expose `FINGERPRINT: str`, `DISPATCH: Mapping[type, Callable]`, and `FALLBACK`.
+    A returned module must expose `FINGERPRINT: str`, `DISPATCH: Mapping[type, Callable]`, and `FALLBACK`, and
+    (if present) `IMPLEMENTATION_KEY: str`.
     """
 
     @abc.abstractmethod
     def try_load(self, name: str, fingerprint: str) -> types.ModuleType | None:
         raise NotImplementedError
+
+
+def sibling_aot_module_name(owner_module: str) -> str:
+    """Compute default sibling AOT module name: `pkg.foo` -> `pkg._matchers_foo`."""
+
+    pkg, dot, base = owner_module.rpartition('.')
+    aot_base = f'_matchers_{base}'
+    return f'{pkg}{dot}{aot_base}' if dot else aot_base
+
+
+@ta.final
+class ModulePrebuiltLoader(PrebuiltLoader):
+    """Loads a prebuilt sibling `_matchers_<mod>.py` AOT module by dotted import name."""
+
+    def __init__(self, module_name: str) -> None:
+        super().__init__()
+
+        self._module_name = module_name
+
+    @property
+    def module_name(self) -> str:
+        return self._module_name
+
+    def try_load(self, name: str, fingerprint: str) -> types.ModuleType | None:
+        try:
+            mod = importlib.import_module(self._module_name)
+        except ModuleNotFoundError as e:
+            if e.name == self._module_name:
+                return None
+            raise
+
+        if getattr(mod, 'IMPLEMENTATION_KEY', None) != matcher_implementation_key():
+            return None
+        if getattr(mod, 'FINGERPRINT', None) != fingerprint:
+            return None
+        if (mname := getattr(mod, 'MATCHER_NAME', None)) is not None and mname != name:
+            return None
+        return mod
+
+
+@dc.dataclass(frozen=True, slots=True)
+class MatcherDefinition:
+    """Declarative AOT registration metadata attached by `define_matcher(...)`."""
+
+    rules_fn: ta.Callable[[], RuleSet[ta.Any, ta.Any]]
+    owner_module: str
+    aot_module: str
+
+
+def define_matcher(
+        rules_fn: ta.Callable[[], RuleSet[CtxT, ResT]],
+        *,
+        module: str,
+        aot_module: str | None = None,
+) -> ta.Callable[[], CompiledMatcher[CtxT, ResT]]:
+    """
+    Declare a lazy, thread-safe, AOT-enabled compiled matcher factory for a production `RuleSet`.
+
+    Looks up the prebuilt sibling `_matchers_<module>.py` BEFORE compiling the decision tree or generating Python
+    source; transparently falls back to runtime compilation when the AOT file is absent or stale.
+    """
+
+    target_mod = aot_module or sibling_aot_module_name(module)
+    loader = ModulePrebuiltLoader(target_mod)
+
+    @locked_cached_nullary
+    def _get_matcher() -> CompiledMatcher[CtxT, ResT]:
+        return compile_matcher(rules_fn(), prebuilt=loader)
+
+    setattr(
+        _get_matcher,
+        MATCHER_DEF_ATTR,
+        MatcherDefinition(
+            rules_fn=rules_fn,
+            owner_module=module,
+            aot_module=target_mod,
+        ),
+    )
+    return _get_matcher
+
+
+##
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -94,16 +186,30 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
 
     `table` is a `frozendict[type, Callable]` so hot pass loops can hoist `dispatch = matcher.table` into a local
     and dispatch via `dispatch.get(type(op))` with zero synchronization and inline probe-0 lookup under HIR.
+
+    When loaded from a prebuilt AOT module, `.source` is constructed lazily on first access so normal runtime imports
+    never run `compile_ruleset()` or `generate_source()`.
     """
 
     name: str
     fingerprint: str
     table: ta.Mapping[type, ta.Callable[..., ResT | None]]
     fallback: ta.Callable[..., ResT | None] | None
-    source: CompiledSource
     module: types.ModuleType
     stats: MatcherStats | None = None
     prebuilt: bool = False
+    _source: CompiledSource | None = None
+    _ruleset: RuleSet[CtxT, ResT] | None = None
+
+    @property
+    def source(self) -> CompiledSource:
+        if (src := self._source) is not None:
+            return src
+        if self._ruleset is None:
+            raise RuntimeError(f'CompiledMatcher {self.name!r} has neither compiled source nor ruleset')
+        src = generate_source(compile_ruleset(self._ruleset), fingerprint=self.fingerprint)
+        object.__setattr__(self, '_source', src)
+        return src
 
     def match(self, ctx: CtxT, node: ta.Any) -> ResT | None:
         fn = self.table.get(type(node))
@@ -130,6 +236,7 @@ class CompiledMatcher(ta.Generic[CtxT, ResT]):
         return self.source.render_aot_module()
 
 
+##
 # Runtime module cache & materializer
 
 
@@ -138,13 +245,42 @@ _MOD_CACHE: dict[str, types.ModuleType] = {}
 _TRACE_SEQ = 0
 
 
-def _ensure_gen_parent_pkg() -> None:
-    pkg_name = f'{__package__}._gen'
-    if pkg_name not in sys.modules:
-        pkg = types.ModuleType(pkg_name)
-        pkg.__package__ = pkg_name
-        pkg.__path__ = []
-        sys.modules[pkg_name] = pkg
+def _build_module(
+        mod_name: str,
+        source: CompiledSource,
+        *,
+        ephemeral: bool,
+        trace_arrays: tuple[list[int], list[int]] | None = None,
+) -> types.ModuleType:
+    safe = sanitize_ident(source.name or 'rules')
+    init_ns: dict[str, ta.Any] = {b.sym: b.value for b in source.bindings}
+    if trace_arrays is not None:
+        init_ns['_trace_attempts'] = trace_arrays[0]
+        init_ns['_trace_hits'] = trace_arrays[1]
+
+    mod = exec_module(
+        mod_name,
+        source.module_source,
+        package=f'{__package__}._gen',
+        filename=f'<paal.matching:{safe}>',
+        namespace=init_ns,
+        ephemeral=ephemeral,
+    )
+    ns = mod.__dict__
+
+    table_d: dict[type, ta.Callable[..., ta.Any]] = {}
+    for spec in source.root_specs:
+        if spec.direct_sym is not None:
+            table_d[spec.root_cls] = ns[spec.direct_sym]
+        else:
+            table_d[spec.root_cls] = ns[spec.fn_name]
+
+    ns['MATCHER_NAME'] = source.name
+    ns['IMPLEMENTATION_KEY'] = matcher_implementation_key()
+    ns['FINGERPRINT'] = source.fingerprint
+    ns['DISPATCH'] = frozendict(table_d)
+    ns['FALLBACK'] = ns[source.fallback_fn_name] if source.fallback_fn_name is not None else None
+    return mod
 
 
 def _materialize_module(
@@ -163,32 +299,9 @@ def _materialize_module(
     # Never pin GC-tracked module/function objects allocated on an ephemeral `paal-scratch` thread in global
     # `sys.modules` or `_MOD_CACHE` (preserves zero surviving scratch objects per `paal.clean`).
     if is_scratch_thread():
-        safe = _sanitize_ident(source.name or 'rules')
+        safe = sanitize_ident(source.name or 'rules')
         mod_name = f'{__package__}._gen._scratch_{safe}_{source.fingerprint[:12]}'
-        mod = types.ModuleType(mod_name)
-        mod.__package__ = f'{__package__}._gen'
-        ns = mod.__dict__
-        for b in source.bindings:
-            ns[b.sym] = b.value
-        if trace_arrays is not None:
-            ns['_trace_attempts'] = trace_arrays[0]
-            ns['_trace_hits'] = trace_arrays[1]
-
-        if source.module_source:
-            code = compile(source.module_source, f'<paal.matching:{safe}>', 'exec')
-            exec(code, ns)  # noqa: S102
-
-        table_d: dict[type, ta.Callable[..., ta.Any]] = {}
-        for spec in source.root_specs:
-            if spec.direct_sym is not None:
-                table_d[spec.root_cls] = ns[spec.direct_sym]
-            else:
-                table_d[spec.root_cls] = ns[spec.fn_name]
-
-        ns['FINGERPRINT'] = source.fingerprint
-        ns['DISPATCH'] = frozendict(table_d)
-        ns['FALLBACK'] = ns[source.fallback_fn_name] if source.fallback_fn_name is not None else None
-        return mod
+        return _build_module(mod_name, source, ephemeral=True, trace_arrays=trace_arrays)
 
     with _MOD_LOCK:
         if trace_arrays is None:
@@ -196,42 +309,15 @@ def _materialize_module(
             if cached is not None:
                 return cached
 
-        _ensure_gen_parent_pkg()
-        safe = _sanitize_ident(source.name or 'rules')
+        safe = sanitize_ident(source.name or 'rules')
         if trace_arrays is not None:
             _TRACE_SEQ += 1
             mod_name = f'{__package__}._gen.{safe}_{source.fingerprint[:12]}_t{_TRACE_SEQ}'
-        else:
-            mod_name = f'{__package__}._gen.{safe}_{source.fingerprint[:12]}'
+            return _build_module(mod_name, source, ephemeral=True, trace_arrays=trace_arrays)
 
-        mod = types.ModuleType(mod_name)
-        mod.__package__ = f'{__package__}._gen'
-        ns = mod.__dict__
-        for b in source.bindings:
-            ns[b.sym] = b.value
-        if trace_arrays is not None:
-            ns['_trace_attempts'] = trace_arrays[0]
-            ns['_trace_hits'] = trace_arrays[1]
-
-        if source.module_source:
-            code = compile(source.module_source, f'<paal.matching:{safe}>', 'exec')
-            exec(code, ns)  # noqa: S102
-
-        table_d = {}
-        for spec in source.root_specs:
-            if spec.direct_sym is not None:
-                table_d[spec.root_cls] = ns[spec.direct_sym]
-            else:
-                table_d[spec.root_cls] = ns[spec.fn_name]
-
-        ns['FINGERPRINT'] = source.fingerprint
-        ns['DISPATCH'] = frozendict(table_d)
-        ns['FALLBACK'] = ns[source.fallback_fn_name] if source.fallback_fn_name is not None else None
-
-        # Register in sys.modules so HIR watches globals via DepSet and compiles `[FL]` frameless entries.
-        if trace_arrays is None:
-            sys.modules[mod_name] = mod
-            _MOD_CACHE[source.fingerprint] = mod
+        mod_name = f'{__package__}._gen.{safe}_{source.fingerprint[:12]}'
+        mod = _build_module(mod_name, source, ephemeral=False, trace_arrays=None)
+        _MOD_CACHE[source.fingerprint] = mod
         return mod
 
 
@@ -244,26 +330,36 @@ def compile_matcher(
     """
     Compile an immutable `RuleSet` into a `CompiledMatcher`.
 
-    If `prebuilt` is supplied and returns a module matching the ruleset's `fingerprint` (when `trace=False`),
-    uses that module directly without runtime codegen execution.
+    When `prebuilt` is supplied and `trace=False`, computes the pre-compile SHA-256 `ruleset_key` and checks `prebuilt`
+    BEFORE running `compile_ruleset()` or `generate_source()`.
     """
 
-    tree = compile_ruleset(ruleset)
-    source = generate_source(tree, trace=trace)
+    pre_key: str | None = None
+    try:
+        pre_key = ruleset_key(ruleset, trace=trace)
+    except UncacheableKeyError:
+        pre_key = None
 
-    if not trace and prebuilt is not None:
-        loaded = prebuilt.try_load(source.name, source.fingerprint)
-        if loaded is not None and getattr(loaded, 'FINGERPRINT', None) == source.fingerprint:
-            return CompiledMatcher(
-                name=source.name,
-                fingerprint=source.fingerprint,
-                table=loaded.__dict__['DISPATCH'],
-                fallback=loaded.__dict__.get('FALLBACK'),
-                source=source,
-                module=loaded,
-                stats=None,
-                prebuilt=True,
-            )
+    if not trace and prebuilt is not None and pre_key is not None:
+        loaded = prebuilt.try_load(ruleset.name, pre_key)
+        if loaded is not None:
+            impl = getattr(loaded, 'IMPLEMENTATION_KEY', None)
+            impl_ok = impl is None or impl == matcher_implementation_key()
+            if impl_ok and getattr(loaded, 'FINGERPRINT', None) == pre_key:
+                return CompiledMatcher(
+                    name=ruleset.name,
+                    fingerprint=pre_key,
+                    table=loaded.__dict__['DISPATCH'],
+                    fallback=loaded.__dict__.get('FALLBACK'),
+                    module=loaded,
+                    stats=None,
+                    prebuilt=True,
+                    _source=None,
+                    _ruleset=ruleset,
+                )
+
+    tree = compile_ruleset(ruleset)
+    source = generate_source(tree, trace=trace, fingerprint=pre_key)
 
     stats: MatcherStats | None = None
     trace_arrays: tuple[list[int], list[int]] | None = None
@@ -280,8 +376,9 @@ def compile_matcher(
         fingerprint=source.fingerprint,
         table=mod.__dict__['DISPATCH'],
         fallback=mod.__dict__.get('FALLBACK'),
-        source=source,
         module=mod,
         stats=stats,
         prebuilt=False,
+        _source=source,
+        _ruleset=ruleset,
     )
