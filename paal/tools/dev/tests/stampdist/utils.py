@@ -2,12 +2,12 @@ import os.path
 
 import pytest
 
-from ...stamp_dist import DistDirStamper
-from ...stamp_dist import DistStamper
-from ...stamp_dist import SourceAttrSetter
-from ...stamp_dist import StampedDist
-from ...stamp_dist import StampError
-from ...stamp_dist import parse_stamp_specs
+from ...stampdist import DistDirStamper
+from ...stampdist import DistStamper
+from ...stampdist import SourceAttrSetter
+from ...stampdist import StampedDist
+from ...stampdist import StampError
+from ...stampdist import parse_stamp_specs
 
 
 ##

@@ -3,13 +3,13 @@ import stat
 
 import pytest
 
-from ...stamp_dist import AttrAlreadySetError
-from ...stamp_dist import AttrNotFoundError
-from ...stamp_dist import AttrStamp
-from ...stamp_dist import NoDistsError
-from ...stamp_dist import StampedDist
-from ...stamp_dist import StampSpec
-from ...stamp_dist import UnmatchedSpecError
+from ...stampdist import AttrAlreadySetError
+from ...stampdist import AttrNotFoundError
+from ...stampdist import AttrStamp
+from ...stampdist import NoDistsError
+from ...stampdist import StampedDist
+from ...stampdist import StampSpec
+from ...stampdist import UnmatchedSpecError
 from .building import ABOUT_SRC
 from .building import SDIST_ABOUT
 from .building import SDIST_NAME

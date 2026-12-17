@@ -6,11 +6,11 @@ import zlib
 
 import pytest
 
-from ...stamp_dist import AmbiguousModuleError
-from ...stamp_dist import AttrNotFoundError
-from ...stamp_dist import CorruptArchiveError
-from ...stamp_dist import UnmatchedSpecError
-from ...stamp_dist import UnsupportedArchiveError
+from ...stampdist import AmbiguousModuleError
+from ...stampdist import AttrNotFoundError
+from ...stampdist import CorruptArchiveError
+from ...stampdist import UnmatchedSpecError
+from ...stampdist import UnsupportedArchiveError
 from .building import ABOUT_SRC
 from .building import SPEC
 from .building import STAMPED_ABOUT_SRC

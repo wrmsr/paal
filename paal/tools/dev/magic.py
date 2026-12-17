@@ -11,7 +11,7 @@ import os.path
 import re
 import typing as ta
 
-from ..utils import dataclasses as dc
+from ...utils import dataclasses as dc
 
 
 ##

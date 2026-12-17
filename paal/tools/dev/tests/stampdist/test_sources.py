@@ -3,19 +3,19 @@ import random
 
 import pytest
 
-from ...stamp_dist import AmbiguousAttrError
-from ...stamp_dist import AttrAlreadySetError
-from ...stamp_dist import AttrNotFoundError
-from ...stamp_dist import SourceAttrSetter
-from ...stamp_dist import SourceError
-from ...stamp_dist import SourceSyntaxError
-from ...stamp_dist import StampError
-from ...stamp_dist import StampSpec
-from ...stamp_dist import StampSpecError
-from ...stamp_dist import UnsupportedAttrValueError
-from ...stamp_dist import parse_stamp_spec
-from ...stamp_dist import parse_stamp_specs
-from ...stamp_dist import render_str_literal
+from ...stampdist import AmbiguousAttrError
+from ...stampdist import AttrAlreadySetError
+from ...stampdist import AttrNotFoundError
+from ...stampdist import SourceAttrSetter
+from ...stampdist import SourceError
+from ...stampdist import SourceSyntaxError
+from ...stampdist import StampError
+from ...stampdist import StampSpec
+from ...stampdist import StampSpecError
+from ...stampdist import UnsupportedAttrValueError
+from ...stampdist import parse_stamp_spec
+from ...stampdist import parse_stamp_specs
+from ...stampdist import render_str_literal
 
 
 ##
