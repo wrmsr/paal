@@ -1,7 +1,21 @@
+# flake8: noqa: E402
 """
 The opcode-info table. `OP_INFOS` (generated, in _op_infos.py) is the single source of truth; every other view is
 derived from it here at import, never generated separately.
 """
+from ..utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)
+
+
+##
+
+
 from ._op_infos import (
     OP_INFOS,
 )

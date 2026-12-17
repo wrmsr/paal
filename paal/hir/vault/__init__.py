@@ -1,9 +1,23 @@
+# flake8: noqa: E402
 """
 Persistent disk code cache for `paal`'s HIR JIT engine (`paal/hir/vault`).
 
 Persists relocatable native machine code (using a per-function `.rodata` patch table `$__pt`), OpenJ9-style
 load-time validation records, and symbolic `ProfileStore` profiles across processes on local disk.
 """
+from ...utils import dataclasses as _dc
+
+
+_dc.init_package(
+    globals(),
+    codegen=True,
+    codegen_inproc=True,
+)
+
+
+##
+
+
 from .artifact import (
     CachedArtifact,
     decode_artifact,
