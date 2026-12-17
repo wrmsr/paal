@@ -43,7 +43,7 @@ venv:
 		${MAKE} dep-refresh ; \
 		\
 		${PYTHON} -m omcore.diag._pycharm.runhack install -e || true ; \
-	fi ;
+	fi
 
 
 ### Deps
@@ -63,6 +63,17 @@ dep-freeze: venv
 
 
 ### Build
+
+.PHONY: clean-build
+clean-build:
+	rm -rf \
+		paal/*.so \
+		\
+		build \
+		cmake-build \
+		target \
+		\
+		|| true
 
 .PHONY: build
 build: venv
