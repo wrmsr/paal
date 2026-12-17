@@ -71,18 +71,28 @@ def hir_session(
         *,
         threshold: int = 2,
         on_compile: ta.Callable[[ta.Any, CompileReport], None] | None = None,
+        fresh: bool = False,
         **kwargs: ta.Any,
 ) -> ta.Iterator[None]:
-    with jit_session(threshold=threshold, engine=KIND, **kwargs):
-        eng = get_engine(KIND)
-        prev = getattr(eng, 'on_compile', None)
-        if on_compile is not None:
-            setattr(eng, 'on_compile', on_compile)
-        try:
+    if fresh and not _rt.is_installed():
+        # Force a fresh `_rt` generation (`reuse_from = gen`) and drop prior-session metadata so shared module-level
+        # methods already compiled by earlier tests on the same pytest worker recompile cleanly under `on_compile`.
+        from .. import api as _paal_api  # noqa: PLC0415
+
+        _RUNTIME._compiled_metadata.clear()  # noqa: SLF001
+        _RUNTIME._failures.clear()  # noqa: SLF001
+        _paal_api._session_engine[:] = ['__fresh__']  # noqa: SLF001
+
+    eng = get_engine(KIND)
+    prev = getattr(eng, 'on_compile', None)
+    if on_compile is not None:
+        setattr(eng, 'on_compile', on_compile)
+    try:
+        with jit_session(threshold=threshold, engine=KIND, **kwargs):
             yield
-        finally:
-            if on_compile is not None:
-                setattr(eng, 'on_compile', prev)
+    finally:
+        if on_compile is not None:
+            setattr(eng, 'on_compile', prev)
 
 
 def drive(

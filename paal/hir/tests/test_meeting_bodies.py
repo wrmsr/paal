@@ -107,12 +107,29 @@ def test_matches_the_interpreter(fn, typical, others, monkeypatch) -> None:
     check(fn, typical, others)
 
 
+def _fresh_fn(fn) -> types.FunctionType:
+    copy = types.FunctionType(fn.__code__.replace(), fn.__globals__, fn.__name__)
+    copy.__qualname__ = fn.__qualname__
+    return copy
+
+
 def test_a_body_whose_ways_meet_again_is_spliced() -> None:
+    class LocalSpan(Span):
+        pass
+
+    fresh_pick = _fresh_fn(Span.pick)
+    fresh_width = _fresh_fn(Span.width)
+    LocalSpan.pick = fresh_pick  # type: ignore[method-assign]
+    LocalSpan.width = fresh_width  # type: ignore[method-assign]
+    s = LocalSpan(10, 20, 'ten-twenty' * 2)
+    back = LocalSpan(30, 3)
+
     with hir_session():
-        for fn, typical in (
-                (use_pick, [(_S, True), (_S, False)]),
-                (use_width, [(_S, True), (_S, False), (_BACK, False)]),
+        for callee, fn, typical in (
+                (fresh_pick, _fresh_fn(use_pick), [(s, True), (s, False)]),
+                (fresh_width, _fresh_fn(use_width), [(s, True), (s, False), (back, False)]),
         ):
+            drive(callee, typical)
             md = drive(fn, typical)
             assert md['kind'] == 'hir', md
             graph = graph_of(fn)
@@ -122,20 +139,32 @@ def test_a_body_whose_ways_meet_again_is_spliced() -> None:
 
 
 def test_a_body_with_a_loop_is_spliced_and_a_parameter_stored_to_is_the_interpreters_from_there() -> None:
+    class LocalSpan(Span):
+        pass
+
+    # Fresh code objects isolate callee profiles from `test_matches_the_interpreter`'s `others` (floats/bigints),
+    # and driving each callee first guarantees its profile is populated before the caller compiles.
+    fresh_loop = _fresh_fn(Span.loop)
+    fresh_clamp = _fresh_fn(Span.clamp)
+    LocalSpan.loop = fresh_loop  # type: ignore[method-assign]
+    LocalSpan.clamp = fresh_clamp  # type: ignore[method-assign]
+    s = LocalSpan(10, 20, 'ten-twenty' * 2)
+    fresh_use_loop = _fresh_fn(use_loop)
+    fresh_use_clamp = _fresh_fn(use_clamp)
+
     with hir_session():
-        md = drive(use_loop, [(_S, 3)])
+        drive(fresh_loop, [(s, 3)])
+        md = drive(fresh_use_loop, [(s, 3)])
         assert md['kind'] == 'hir', md
-        g_loop = graph_of(use_loop)
+        g_loop = graph_of(fresh_use_loop)
         assert 'GuardFunction' in g_loop and 'BackEdge' in g_loop and ' in loop@' in g_loop, g_loop
         # `clamp` assigns to its parameter on two of its three ways; all three ways are spliced inline via local phi
         # and, because `clamp` is a pure leaf, its `Resumed` frame is dropped (any deopt aborts to the caller call).
-        fresh = types.FunctionType(use_clamp.__code__.replace(), use_clamp.__globals__, use_clamp.__name__)
-        for x in (5, 15, 50) * 8:
-            _S.clamp(x)  # (the body's own profile, before its caller is compiled)
+        drive(fresh_clamp, [(s, 5), (s, 15), (s, 50)])
         assert wait_jit_idle()
-        md = drive(fresh, [(_S, 5), (_S, 15), (_S, 50)])
+        md = drive(fresh_use_clamp, [(s, 5), (s, 15), (s, 50)])
         assert md['kind'] == 'hir', md
-        graph = graph_of(fresh)
+        graph = graph_of(fresh_use_clamp)
         assert (
             'CallKnown' not in graph and
             'GuardFunction Span.clamp' in graph and

@@ -142,6 +142,12 @@ class CodeMap(ta.Generic[V]):
             del self._entries[key]
             return ta.cast('V', entry[1])
 
+    def clear(self) -> None:
+        with self._lock:
+            old = self._entries
+            self._entries = {}
+        del old
+
     def __len__(self) -> int:
         return len(self._entries)
 

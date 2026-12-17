@@ -15,6 +15,7 @@ If ANY step fails, all newly allocated native C resources (`DepSet`, `GlobalCach
 and `LoadError` is raised (fail-closed -> clean cache miss).
 """
 import ctypes as ct
+import gc
 import struct
 import sys
 import threading
@@ -277,6 +278,7 @@ def _alloc_runtime_parts(
     site_word_addrs: list[int] = [site_words.words(sw.count, sw.initial) for sw in site_word_specs]
 
     subtype_table_addrs: list[int] = []
+    gc_collected = False
     for st in subtype_table_specs:
         base = resolve_ref(st.base_ref, ctx)
         if not issubclass(type(base), type):
@@ -287,10 +289,26 @@ def _alloc_runtime_parts(
         if st.method_ref is not None:
             mfunc = resolve_ref(st.method_ref, ctx)
             extra_pins.append(mfunc)
-        vers = collect_subtype_versions(base_t, st.attr, st.kind, st.offset, st.member_kind, mfunc)
-        for ea, ek, eo, emk in st.extra_checks:
-            v2 = set(collect_subtype_versions(base_t, ea, ek, eo, emk))
-            vers = tuple(v for v in vers if v in v2)
+
+        def _collect_vers(
+                _base_t: type = base_t,
+                _st: SubtypeTableSpec = st,
+                _mfunc: ta.Any = mfunc,
+        ) -> tuple[int, ...]:
+            vs = collect_subtype_versions(_base_t, _st.attr, _st.kind, _st.offset, _st.member_kind, _mfunc)
+            for ea, ek, eo, emk in _st.extra_checks:
+                v2 = set(collect_subtype_versions(_base_t, ea, ek, eo, emk))
+                vs = tuple(v for v in vs if v in v2)
+            return vs
+
+        vers = _collect_vers()
+        if vers and not versions_fit_mask(vers, st.mask) and not gc_collected:
+            # `@dataclass(slots=True)` replaces the original class with a slotted copy, leaving the unreferenced
+            # pre-decorator class in `base.__subclasses__()` (kept alive by its own class->dict cycle) until GC runs.
+            # Reap dead subclasses once before rejecting a mask collision.
+            gc.collect()
+            gc_collected = True
+            vers = _collect_vers()
         if not versions_fit_mask(vers, st.mask):
             raise LoadError(f'SubtypeTableSpec {base_t}.{st.attr} ({st.kind}) did not fit mask {st.mask:#x}')
         taddr = site_words.words((st.mask + 1) // 2, 0)

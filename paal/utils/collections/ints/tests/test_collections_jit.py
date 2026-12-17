@@ -109,7 +109,7 @@ def test_collections_jit_compile_to_native_unboxed_hir() -> None:
         return rep
 
     sb_add_base = SparseBitIntSet([130, 200, 500])
-    with hir_session(on_compile=on_compile):
+    with hir_session(on_compile=on_compile, fresh=True):
         # 1. BitIntSet
         b_src = BitIntSet([1, 31, 32, 64, 120], capacity_bits=160)
         c_src = BitIntSet([31, 64], capacity_bits=96)
