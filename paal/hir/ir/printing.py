@@ -43,8 +43,13 @@ def _state(state: FrameState | None) -> str:
 
         callee = ''.join(parts)
 
-    return f'  @{state.instr.offset}[{stack}]' + (f' pending{pending}' if pending else '') + (
-        f' live{live}' if live else '') + (f' drops {drops}' if drops else '') + callee
+    return (
+        f'  @{state.instr.offset}[{stack}]' +
+        (f' pending{pending}' if pending else '') +
+        (f' live{live}' if live else '') +
+        (f' drops {drops}' if drops else '') +
+        callee
+    )
 
 
 def _term(term: Term | None) -> str:
@@ -87,6 +92,7 @@ def _term(term: Term | None) -> str:
 def format_block(block: Block) -> ta.Iterator[str]:
     preds = ' '.join(p.name for p in block.preds)
     yield f'{block.name}:' + (f'  <- {preds}' if preds else '') + (f'  ; {block.note}' if block.note else '')
+
     for phi in block.phis:
         yield f'    {phi.name}:{phi.rep.value if phi.rep else "-"} = phi {" ".join(_value(v) for v in phi.incoming)}'
 

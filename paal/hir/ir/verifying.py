@@ -259,7 +259,9 @@ def verify(graph: Graph) -> None:
                         VirtualSetIter,
                         VirtualRangeIter,
                 )):
-                    if isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)) and (
+                    if (
+                        isinstance(a, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict)) and
+                        (
                             (isinstance(op, VirtualRecord) and ai >= 1) or
                             isinstance(op, (VirtualTuple, VirtualList)) or
                             (
@@ -268,13 +270,15 @@ def verify(graph: Graph) -> None:
                                 (ai - (1 if op.nullable else 0)) % 2 == 1
                             ) or
                             (isinstance(op, MaterializeLocal) and ai == 0)
+                        )
                     ):
                         continue
 
                     raise VerifyError(f'{what} takes virtual value {a.name}')
 
-            if isinstance(op, (VirtualTuple, VirtualRecord, VirtualList, VirtualDict)) and any(
-                    a.rep is None for a in op.args
+            if (
+                isinstance(op, (VirtualTuple, VirtualRecord, VirtualList, VirtualDict)) and
+                any(a.rep is None for a in op.args)
             ):
                 raise VerifyError(f'{what} takes a void argument')
 
@@ -330,8 +334,10 @@ def verify(graph: Graph) -> None:
                 raise VerifyError(f'{what} can leave and has no frame state')
 
             if (
-                    isinstance(op, IntBinary) and op.checked and
-                    op.op not in ('min', 'max', 'and', 'or', 'xor') and op.state is None
+                isinstance(op, IntBinary) and
+                op.checked and
+                op.op not in ('min', 'max', 'and', 'or', 'xor') and
+                op.state is None
             ):
                 raise VerifyError(f'{what} can leave and has no frame state')
 
@@ -350,8 +356,11 @@ def verify(graph: Graph) -> None:
             if isinstance(op, IntToFloat) and op.exact and op.state is None:
                 raise VerifyError(f'{what} is exact and has no frame state')
 
-            if isinstance(op, VirtualRangeIter) and op.state is None and not (
-                    isinstance(op.args[2], ConstInt) and op.args[2].value != 0):
+            if (
+                isinstance(op, VirtualRangeIter) and
+                op.state is None and
+                not (isinstance(op.args[2], ConstInt) and op.args[2].value != 0)
+            ):
                 raise VerifyError(f'{what} has dynamic step and no frame state')
 
             if isinstance(op, DictPop):
@@ -372,8 +381,10 @@ def verify(graph: Graph) -> None:
                     any(a.rep is not Rep.REF for a in op.args) or len(op.owned) != len(op.args)):
                 raise VerifyError(f'{what} takes references matching owned flags')
 
-            if isinstance(op, (StrConcat, BytesConcat)) and (
-                    len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args)):
+            if (
+                isinstance(op, (StrConcat, BytesConcat)) and
+                (len(op.args) < 2 or any(a.rep is not Rep.REF for a in op.args))
+            ):
                 raise VerifyError(f'{what} takes >= 2 REF arguments')
 
             if isinstance(op, TupleSplice):
@@ -393,19 +404,34 @@ def verify(graph: Graph) -> None:
             if isinstance(op, IntToStr) and (len(op.args) != 1 or op.args[0].rep not in (Rep.INT, Rep.REF)):
                 raise VerifyError(f'{what} takes 1 INT or REF argument')
 
-            if isinstance(op, (SetAdd, SetDiscard)) and (
-                    len(op.args) != 2 or op.args[0].rep is not Rep.REF or op.args[1].rep not in (Rep.REF, Rep.INT)
+            if (
+                isinstance(op, (SetAdd, SetDiscard)) and
+                (
+                    len(op.args) != 2 or
+                    op.args[0].rep is not Rep.REF or
+                    op.args[1].rep not in (Rep.REF, Rep.INT)
+                )
             ):
                 raise VerifyError(f'{what} takes (REF, REF|INT), has {[a.rep for a in op.args]}')
 
-            if isinstance(op, DictItem) and (
-                    len(op.args) != 2 or op.args[0].rep is not Rep.REF or op.args[1].rep not in (Rep.REF, Rep.INT)
+            if (
+                isinstance(op, DictItem) and
+                (
+                    len(op.args) != 2 or
+                    op.args[0].rep is not Rep.REF or
+                    op.args[1].rep not in (Rep.REF, Rep.INT)
+                )
             ):
                 raise VerifyError(f'{what} takes (REF, REF|INT), has {[a.rep for a in op.args]}')
 
-            if isinstance(op, (DictGet, StoreDictItem)) and (
-                    len(op.args) != 3 or op.args[0].rep is not Rep.REF or
-                    op.args[1].rep not in (Rep.REF, Rep.INT) or op.args[2].rep is not Rep.REF
+            if (
+                isinstance(op, (DictGet, StoreDictItem)) and
+                (
+                    len(op.args) != 3 or
+                    op.args[0].rep is not Rep.REF or
+                    op.args[1].rep not in (Rep.REF, Rep.INT) or
+                    op.args[2].rep is not Rep.REF
+                )
             ):
                 raise VerifyError(f'{what} takes (REF, REF|INT, REF), has {[a.rep for a in op.args]}')
 
@@ -445,13 +471,13 @@ def verify(graph: Graph) -> None:
                     raise VerifyError(f'{what} has invalid plan {op.plan!r}')
                 if isinstance(op, StructPackInto):
                     if (
-                            len(op.args) not in (2 + nfields, 4 + nfields) or
-                            op.args[0].rep is not Rep.REF or
-                            op.args[1].rep is not Rep.INT or
-                            (
-                                len(op.args) == 4 + nfields and
-                                (op.args[-2].rep is not Rep.INT or op.args[-1].rep is not Rep.INT)
-                            )
+                        len(op.args) not in (2 + nfields, 4 + nfields) or
+                        op.args[0].rep is not Rep.REF or
+                        op.args[1].rep is not Rep.INT or
+                        (
+                            len(op.args) == 4 + nfields and
+                            (op.args[-2].rep is not Rep.INT or op.args[-1].rep is not Rep.INT)
+                        )
                     ):
                         raise VerifyError(
                             f'{what} takes (REF, INT, {nfields} fields[, INT, INT]), has {[a.rep for a in op.args]}',
@@ -586,7 +612,9 @@ def verify(graph: Graph) -> None:
         if isinstance(term, Return) and term.value.rep is None:
             raise VerifyError(f'{b.name} returns nothing')
 
-        if isinstance(term, Return) and isinstance(term.value, (
+        if (
+            isinstance(term, Return) and
+            isinstance(term.value, (
                 VirtualTuple,
                 VirtualList,
                 VirtualDict,
@@ -599,7 +627,8 @@ def verify(graph: Graph) -> None:
                 VirtualDictIter,
                 VirtualSetIter,
                 VirtualRangeIter,
-        )):
+            ))
+        ):
             raise VerifyError(f'{b.name} returns virtual value {term.value.name}')
 
         if isinstance(term, ForIter):
@@ -632,7 +661,10 @@ def _check_exact(state: ta.Any, what: str, *, pending: bool = False) -> None:
 
     for _, v in state.pending:
         if (
-            (v.rep is Rep.REF and not isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict))) or
+            (
+                v.rep is Rep.REF and
+                not isinstance(v, (VirtualRecord, VirtualTuple, VirtualList, VirtualDict))
+            ) or
             v.rep is Rep.BOOL
         ):
             raise VerifyError(f'{what}: a pending local is {v.name}, a {v.rep}')

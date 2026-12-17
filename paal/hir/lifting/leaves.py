@@ -144,6 +144,7 @@ def _shape(oi: OpInfo, oparg: int) -> LeafShape | None:
 
 
 _SHAPES: dict[str, LeafShape | None] = {}
+
 # 3.15 GET_ITER 0 (non-yield-from): lifted via _GET_ITER_TRAD semantics (PyObject_GetIter + Null).
 _GET_ITER_SHAPE = LeafShape(1, {'iterable': 0}, 0, 'iter', Rep.REF)
 

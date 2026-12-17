@@ -160,7 +160,9 @@ from .tracking import may_be_null
 
 
 _OBJ = object_layout()
+
 _GETATTR_ML = ct.c_void_p.from_address(id(builtins.getattr) + _OBJ.cfunction_ml_offset).value or 0
+
 _INT_FROM_BYTES_REF = int.from_bytes
 _INT_FROM_BYTES_ML = ct.c_void_p.from_address(id(_INT_FROM_BYTES_REF) + _OBJ.cfunction_ml_offset).value or 0
 
@@ -246,6 +248,7 @@ _JSON_ENCODE_STR: frozenset[object] = frozenset(
         getattr(_cjson, 'encode_basestring', None),
     ) if fn is not None
 )
+
 _STR_ZERO_ARG: frozenset[object] = frozenset({
     str.lower,
     str.upper,
@@ -257,11 +260,13 @@ _STR_ZERO_ARG: frozenset[object] = frozenset({
     str.isupper,
     str.isascii,
 })
+
 _STR_STRIP: frozenset[object] = frozenset({
     str.strip,
     str.lstrip,
     str.rstrip,
 })
+
 _STR_SEARCH: frozenset[object] = frozenset({
     str.startswith,
     str.endswith,
@@ -271,25 +276,30 @@ _STR_SEARCH: frozenset[object] = frozenset({
     str.rindex,
     str.count,
 })
+
 _STR_SPLIT: frozenset[object] = frozenset({
     str.split,
     str.rsplit,
 })
+
 _STR_ONE_STR: frozenset[object] = frozenset({
     str.removeprefix,
     str.removesuffix,
     str.partition,
     str.rpartition,
 })
+
 _BYTES_ZERO_ARG: frozenset[object] = frozenset({
     bytes.lower,
     bytes.upper,
 })
+
 _BYTES_STRIP: frozenset[object] = frozenset({
     bytes.strip,
     bytes.lstrip,
     bytes.rstrip,
 })
+
 _BYTES_SEARCH: frozenset[object] = frozenset({
     bytes.startswith,
     bytes.endswith,
@@ -297,10 +307,12 @@ _BYTES_SEARCH: frozenset[object] = frozenset({
     bytes.rfind,
     bytes.count,
 })
+
 _BYTEARRAY_BOOL_SEARCH: frozenset[object] = frozenset({
     bytearray.startswith,
     bytearray.endswith,
 })
+
 _BYTEARRAY_INT_SEARCH: frozenset[object] = frozenset({
     bytearray.find,
     bytearray.rfind,
@@ -308,8 +320,20 @@ _BYTEARRAY_INT_SEARCH: frozenset[object] = frozenset({
     bytearray.rindex,
     bytearray.count,
 })
-_BYTEARRAY_SEARCH: frozenset[object] = _BYTEARRAY_BOOL_SEARCH | _BYTEARRAY_INT_SEARCH
-_STRUCT_PACK_ARG_TYPES: frozenset[type] = frozenset({int, float, bool, bytes, bytearray})
+
+_BYTEARRAY_SEARCH: frozenset[object] = (
+    _BYTEARRAY_BOOL_SEARCH |
+    _BYTEARRAY_INT_SEARCH
+)
+
+_STRUCT_PACK_ARG_TYPES: frozenset[type] = frozenset({
+    int,
+    float,
+    bool,
+    bytes,
+    bytearray,
+})
+
 _MATH_PURE_1_FLOAT: frozenset[object] = frozenset({
     math.fabs,
     math.sqrt,
@@ -321,22 +345,26 @@ _MATH_PURE_1_FLOAT: frozenset[object] = frozenset({
     math.cos,
     math.tan,
 })
+
 _MATH_PURE_1_BOOL: frozenset[object] = frozenset({
     math.isnan,
     math.isinf,
     math.isfinite,
 })
+
 _MATH_PURE_1_INT: frozenset[object] = frozenset({
     math.floor,
     math.ceil,
     math.trunc,
 })
+
 _MATH_PURE_2_FLOAT: frozenset[object] = frozenset({
     math.atan2,
     math.hypot,
     math.copysign,
     math.ldexp,
 })
+
 _DICT_ZERO_ARG: frozenset[object] = frozenset({
     dict.keys,
     dict.values,
@@ -347,17 +375,21 @@ _DICT_ZERO_ARG: frozenset[object] = frozenset({
     frozendict.items,
     frozendict.copy,
 })
+
 _RE_PATTERN_MATCH: frozenset[object] = frozenset({
     re.Pattern.match,
     re.Pattern.search,
     re.Pattern.fullmatch,
 })
+
 _RE_MATCH_POS: frozenset[object] = frozenset({
     re.Match.end,
     re.Match.start,
     re.Match.span,
 })
+
 _NONE_TYPE = type(None)
+
 _IDENTITY_CTORS: frozenset[type] = frozenset({
     str,
     int,
@@ -365,6 +397,7 @@ _IDENTITY_CTORS: frozenset[type] = frozenset({
     bytes,
     tuple,
 })
+
 _abc_inited = False
 
 
@@ -384,14 +417,17 @@ _STR_BOOL_ZERO: frozenset[object] = frozenset({
     str.isupper,
     str.isascii,
 })
+
 _STR_STR_ZERO: frozenset[object] = frozenset({
     str.lower,
     str.upper,
 })
+
 _STR_BOOL_SEARCH: frozenset[object] = frozenset({
     str.startswith,
     str.endswith,
 })
+
 _STR_INT_SEARCH: frozenset[object] = frozenset({
     str.find,
     str.rfind,
@@ -399,10 +435,12 @@ _STR_INT_SEARCH: frozenset[object] = frozenset({
     str.rindex,
     str.count,
 })
+
 _BYTES_BOOL_SEARCH: frozenset[object] = frozenset({
     bytes.startswith,
     bytes.endswith,
 })
+
 _BYTES_INT_SEARCH: frozenset[object] = frozenset({
     bytes.find,
     bytes.rfind,
@@ -545,7 +583,18 @@ def _ll_kw_builtin_kind(obj: object, has_self: bool, nargs: int, kwnames: object
 
 
 _ARRAY_PURE_TYPECODES: frozenset[str] = frozenset({
-    'b', 'B', 'h', 'H', 'i', 'I', 'l', 'L', 'q', 'Q', 'f', 'd',
+    'b',
+    'B',
+    'h',
+    'H',
+    'i',
+    'I',
+    'l',
+    'L',
+    'q',
+    'Q',
+    'f',
+    'd',
 })
 
 _PURE_C_ENCODINGS: frozenset[str] = frozenset({
@@ -605,6 +654,7 @@ def _build_pure_bound_ml_map() -> dict[int, tuple[object, CTarget]]:
         collections.deque.pop,
         collections.deque.popleft,
     )
+
     out: dict[int, tuple[object, CTarget]] = {}
     for d in descrs:
         if type(d) is not types.MethodDescriptorType:
@@ -619,6 +669,7 @@ def _build_pure_bound_ml_map() -> dict[int, tuple[object, CTarget]]:
         meth_fast = flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)
         if fast or meth_fast or flags in (_OBJ.meth_o, _OBJ.meth_noargs):
             out[ml] = (d, CTarget(meth, flags, None, cls_addr if meth_fast else 0))
+
     return out
 
 
@@ -678,8 +729,11 @@ def _pure_c_info(
 
     if obj is array.array:
         if (
-                n >= 1 and arg_vals and isinstance(arg_vals[0], Const) and
-                type(arg_vals[0].obj) is str and arg_vals[0].obj in _ARRAY_PURE_TYPECODES
+            n >= 1 and
+            arg_vals and
+            isinstance(arg_vals[0], Const) and
+            type(arg_vals[0].obj) is str and
+            arg_vals[0].obj in _ARRAY_PURE_TYPECODES
         ):
             if n == 1:
                 return (False, array.array, ())
@@ -776,9 +830,11 @@ def _pure_c_info(
         if n == 0:
             return (False, bytes, ())
         if (
-                n == 1 and arg_vals and isinstance(arg_vals[0], Const) and
-                type(arg_vals[0].obj) is str and
-                arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
+            n == 1 and
+            arg_vals and
+            isinstance(arg_vals[0], Const) and
+            type(arg_vals[0].obj) is str and
+            arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
         ):
             return (False, bytes, ())
         return None
@@ -787,9 +843,11 @@ def _pure_c_info(
         if n == 0:
             return (False, str, ())
         if (
-                n == 1 and arg_vals and isinstance(arg_vals[0], Const) and
-                type(arg_vals[0].obj) is str and
-                arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
+            n == 1 and
+            arg_vals and
+            isinstance(arg_vals[0], Const) and
+            type(arg_vals[0].obj) is str and
+            arg_vals[0].obj.lower().replace('_', '-') in _PURE_C_ENCODINGS
         ):
             return (False, str, ())
         return None
@@ -858,9 +916,10 @@ def _pure_c_info(
     if obj in _BYTES_SEARCH:
         rt = bool if obj in _BYTES_BOOL_SEARCH else int
         first_allowed: tuple[type, ...] = (bytes, int) if obj in _BYTES_INT_SEARCH else (bytes,)
-        if 1 <= n <= 3 and (
-                g := _chk([(0, first_allowed), *((i, (int, _NONE_TYPE)) for i in range(1, n))])
-        ) is not None:
+        if (
+            1 <= n <= 3 and
+            (g := _chk([(0, first_allowed), *((i, (int, _NONE_TYPE)) for i in range(1, n))])) is not None
+        ):
             return (False, rt, g)
         return None
 
@@ -876,9 +935,9 @@ def _pure_c_info(
         return None
 
     if obj in _RE_PATTERN_MATCH or (
-            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-            type(getattr(obj, '__self__', None)) is re.Pattern and
-            getattr(obj, '__name__', None) in ('match', 'search', 'fullmatch')
+        (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+        type(getattr(obj, '__self__', None)) is re.Pattern and
+        getattr(obj, '__name__', None) in ('match', 'search', 'fullmatch')
     ):
         if 1 <= n <= 3 and (g := _chk([(0, (str,)), *((i, (int,)) for i in range(1, n))])) is not None:
             return (False, None, g)
@@ -917,9 +976,9 @@ def _pure_c_info(
     if obj is struct.pack_into:
         pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
         if (
-                n >= 3 and
-                (g := _chk([(0, (str, bytes)), (1, (bytearray,)), (2, (int,)), *((i, pack_t) for i in range(3, n))]))
-                is not None
+            n >= 3 and
+            (g := _chk([(0, (str, bytes)), (1, (bytearray,)), (2, (int,)), *((i, pack_t) for i in range(3, n))]))
+            is not None
         ):
             return (True, _NONE_TYPE, g)
         return None
@@ -930,16 +989,17 @@ def _pure_c_info(
         return None
 
     if obj is struct.unpack_from:
-        if n in (2, 3) and (
-                g := _chk([(0, (str, bytes)), (1, (bytes, bytearray)), *((2, (int,)) for _ in range(n - 2))])
-        ) is not None:
+        if (
+            n in (2, 3) and
+            (g := _chk([(0, (str, bytes)), (1, (bytes, bytearray)), *((2, (int,)) for _ in range(n - 2))])) is not None
+        ):
             return (False, tuple, g)
         return None
 
     if obj is struct.Struct.pack or (
-            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-            type(getattr(obj, '__self__', None)) is struct.Struct and
-            getattr(obj, '__name__', None) == 'pack'
+        (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+        type(getattr(obj, '__self__', None)) is struct.Struct and
+        getattr(obj, '__name__', None) == 'pack'
     ):
         pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
         if (g := _chk([(i, pack_t) for i in range(n)])) is not None:
@@ -947,9 +1007,9 @@ def _pure_c_info(
         return None
 
     if obj is struct.Struct.pack_into or (
-            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-            type(getattr(obj, '__self__', None)) is struct.Struct and
-            getattr(obj, '__name__', None) == 'pack_into'
+        (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+        type(getattr(obj, '__self__', None)) is struct.Struct and
+        getattr(obj, '__name__', None) == 'pack_into'
     ):
         pack_t = tuple(_STRUCT_PACK_ARG_TYPES)
         if n >= 2 and (g := _chk([(0, (bytearray,)), (1, (int,)), *((i, pack_t) for i in range(2, n))])) is not None:
@@ -957,18 +1017,18 @@ def _pure_c_info(
         return None
 
     if obj is struct.Struct.unpack or (
-            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-            type(getattr(obj, '__self__', None)) is struct.Struct and
-            getattr(obj, '__name__', None) == 'unpack'
+        (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+        type(getattr(obj, '__self__', None)) is struct.Struct and
+        getattr(obj, '__name__', None) == 'unpack'
     ):
         if n == 1 and (g := _chk(((0, (bytes, bytearray)),))) is not None:
             return (False, tuple, g)
         return None
 
     if obj is struct.Struct.unpack_from or (
-            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-            type(getattr(obj, '__self__', None)) is struct.Struct and
-            getattr(obj, '__name__', None) == 'unpack_from'
+        (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+        type(getattr(obj, '__self__', None)) is struct.Struct and
+        getattr(obj, '__name__', None) == 'unpack_from'
     ):
         if n in (1, 2) and (g := _chk([(0, (bytes, bytearray)), *((1, (int,)) for _ in range(n - 1))])) is not None:
             return (False, tuple, g)
@@ -1019,6 +1079,7 @@ class CallRules:
         nargs = instr.oparg
         if len(st.stack) < nargs + 2:
             return False
+
         callee, nothing = self._l.settle(nargs + 2), self._l.settle(nargs + 1)
         if nargs == 0 and isinstance(callee, Const) and callee.obj is object.__init__ and not may_be_null(nothing, st):
             self_entry = st.stack[-1]
@@ -1029,10 +1090,14 @@ class CallRules:
             return True
 
         if (
-                nargs == 1 and isinstance(callee, Const) and callee.obj is list.append and
-                not may_be_null(nothing, st) and not self._l.observed and
-                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list)
+            nargs == 1 and
+            isinstance(callee, Const) and
+            callee.obj is list.append and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            st.stack[-2].value.rep is Rep.REF and
+            st.stack[-2].local is None and
+            (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list)
         ):
             recv = st.stack[-2]
             arg_entry = self._l.as_object(st.stack[-1])
@@ -1046,24 +1111,31 @@ class CallRules:
             return True
 
         if (
-                nargs == 1 and isinstance(callee, Const) and callee.obj is array.array.append and
-                not may_be_null(nothing, st) and not self._l.observed and
-                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                self._l.known_type(st.stack[-2].value) is array.array
+            nargs == 1 and
+            isinstance(callee, Const) and
+            callee.obj is array.array.append and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            st.stack[-2].value.rep is Rep.REF and
+            st.stack[-2].local is None and
+            self._l.known_type(st.stack[-2].value) is array.array
         ):
             recv = st.stack[-2]
             arg_e = st.stack[-1]
             ival_a: Value | None = None
             state_a = self._l.frame_state(instr)
+
             if arg_e.value.rep is Rep.INT:
                 ival_a = arg_e.value
             elif arg_e.value.rep is Rep.REF and arg_e.local is None:
                 arg_cls_a = self._l.known_type(arg_e.value)
                 obs_a = self._observed_call_args(instr.offset, 1) if arg_cls_a is None else ()
-                if arg_cls_a is int or (
-                        obs_a and obs_a[0] is not None and obs_a[0].one is int and not obs_a[0].big_int
+                if (
+                    arg_cls_a is int or
+                    (obs_a and obs_a[0] is not None and obs_a[0].one is int and not obs_a[0].big_int)
                 ):
                     ival_a = self._l.emit(self._l.arena.alloc(UnboxInt, args=[arg_e.value], state=state_a))
+
             if ival_a is not None:
                 self._l.emit(self._l.arena.alloc(ArrayAppendInt, args=[recv.value, ival_a], state=state_a))
                 del st.stack[-3:]
@@ -1076,10 +1148,14 @@ class CallRules:
                 return True
 
         if (
-                nargs == 0 and isinstance(callee, Const) and callee.obj is array.array.pop and
-                not may_be_null(nothing, st) and not self._l.observed and
-                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
-                self._l.known_type(st.stack[-1].value) is array.array
+            nargs == 0 and
+            isinstance(callee, Const) and
+            callee.obj is array.array.pop and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            st.stack[-1].value.rep is Rep.REF and
+            st.stack[-1].local is None and
+            self._l.known_type(st.stack[-1].value) is array.array
         ):
             recv = st.stack[-1]
             state_p = self._l.frame_state(instr)
@@ -1093,16 +1169,22 @@ class CallRules:
             return True
 
         if (
-                nargs == 1 and isinstance(callee, Const) and callee.obj is list.extend and
-                not may_be_null(nothing, st) and not self._l.observed and
-                (self._l.inline is None or self._l.inline.resumed is not None) and
-                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
-                (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and issubclass(recv_cls, list) and
-                (
-                    isinstance(st.stack[-1].value, VirtualTuple) or
-                    self._l.known_type(st.stack[-1].value) in (list, tuple)
-                )
+            nargs == 1 and
+            isinstance(callee, Const) and
+            callee.obj is list.extend and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            (self._l.inline is None or self._l.inline.resumed is not None) and
+            st.stack[-2].value.rep is Rep.REF and
+            st.stack[-2].local is None and
+            st.stack[-1].value.rep is Rep.REF and
+            st.stack[-1].local is None and
+            (recv_cls := self._l.known_type(st.stack[-2].value)) is not None and
+            issubclass(recv_cls, list) and
+            (
+                isinstance(st.stack[-1].value, VirtualTuple) or
+                self._l.known_type(st.stack[-1].value) in (list, tuple)
+            )
         ):
             recv, arg_entry = st.stack[-2], st.stack[-1]
             state = self._l.frame_state(instr)
@@ -1121,27 +1203,38 @@ class CallRules:
             return True
 
         if (
-                nargs in (1, 2) and isinstance(callee, Const) and callee.obj in (dict.get, frozendict.get) and
-                not may_be_null(nothing, st) and not self._l.observed
+            nargs in (1, 2) and
+            isinstance(callee, Const) and
+            callee.obj in (dict.get, frozendict.get) and
+            not may_be_null(nothing, st) and
+            not self._l.observed
         ):
             if self._dict_get(instr, frozen=callee.obj is frozendict.get):
                 return True
 
         if (
-                nargs in (1, 2) and isinstance(callee, Const) and callee.obj is dict.pop and
-                not may_be_null(nothing, st) and not self._l.observed
+            nargs in (1, 2) and
+            isinstance(callee, Const) and
+            callee.obj is dict.pop and
+            not may_be_null(nothing, st) and
+            not self._l.observed
         ):
             if self._dict_pop(instr):
                 return True
 
         if (
-                nargs == 1 and isinstance(callee, Const) and callee.obj in (set.isdisjoint, frozenset.isdisjoint) and
-                not may_be_null(nothing, st) and not self._l.observed and
-                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                self._l.known_type(st.stack[-2].value) in (set, frozenset) and
-                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None and
-                not isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                self._l.known_type(st.stack[-1].value) in (None, set, frozenset)
+            nargs == 1 and
+            isinstance(callee, Const) and
+            callee.obj in (set.isdisjoint, frozenset.isdisjoint) and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            st.stack[-2].value.rep is Rep.REF and
+            st.stack[-2].local is None and
+            self._l.known_type(st.stack[-2].value) in (set, frozenset) and
+            st.stack[-1].value.rep is Rep.REF and
+            st.stack[-1].local is None and
+            not isinstance(st.stack[-1].value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+            self._l.known_type(st.stack[-1].value) in (None, set, frozenset)
         ):
             recv, arg_e = st.stack[-2], st.stack[-1]
             res_dj = self._l.emit(self._l.arena.alloc(
@@ -1155,8 +1248,11 @@ class CallRules:
             return True
 
         if (
-                nargs == 0 and isinstance(callee, Const) and callee.obj in (int.bit_length, int.bit_count) and
-                not may_be_null(nothing, st) and not self._l.observed
+            nargs == 0 and
+            isinstance(callee, Const) and
+            callee.obj in (int.bit_length, int.bit_count) and
+            not may_be_null(nothing, st) and
+            not self._l.observed
         ):
             recv = st.stack[-1]
             op_cls: type[IntBitLength | IntBitCount] = (
@@ -1169,8 +1265,9 @@ class CallRules:
                 return True
 
             if (
-                    recv.value.rep is Rep.REF and recv.local is None and
-                    self._l.known_type(recv.value) in (int, bool)
+                recv.value.rep is Rep.REF and
+                recv.local is None and
+                self._l.known_type(recv.value) in (int, bool)
             ):
                 res_i = self._l.emit(op_cls(args=[recv.value], unboxed=False, state=self._l.frame_state(instr)))
                 del st.stack[-2:]
@@ -1180,10 +1277,14 @@ class CallRules:
                 return True
 
         if (
-                nargs == 1 and isinstance(callee, Const) and callee.obj in (set.add, set.discard) and
-                not may_be_null(nothing, st) and not self._l.observed and
-                st.stack[-2].value.rep is Rep.REF and st.stack[-2].local is None and
-                self._l.known_type(st.stack[-2].value) is set
+            nargs == 1 and
+            isinstance(callee, Const) and
+            callee.obj in (set.add, set.discard) and
+            not may_be_null(nothing, st) and
+            not self._l.observed and
+            st.stack[-2].value.rep is Rep.REF and
+            st.stack[-2].local is None and
+            self._l.known_type(st.stack[-2].value) is set
         ):
             recv = st.stack[-2]
             key_e = st.stack[-1]
@@ -1213,8 +1314,11 @@ class CallRules:
                 return True
 
             if self._allow_pure_call_key(instr, key_e):
-                if key_e.value.rep is not Rep.REF or key_e.local is not None or isinstance(
-                        key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)):
+                if (
+                    key_e.value.rep is not Rep.REF or
+                    key_e.local is not None or
+                    isinstance(key_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+                ):
                     key_e = st.stack[-1] = self._l.as_object(key_e)
 
                 state = self._l.frame_state(instr)
@@ -1268,8 +1372,10 @@ class CallRules:
                 return True
 
         if (
-                nargs == 2 and isinstance(callee, Const) and
-                callee.obj in (builtins.min, builtins.max) and not self._l.observed
+            nargs == 2 and
+            isinstance(callee, Const) and
+            callee.obj in (builtins.min, builtins.max) and
+            not self._l.observed
         ):
             if self._minmax2_of(instr, 'min' if callee.obj is builtins.min else 'max'):
                 return True
@@ -1287,17 +1393,22 @@ class CallRules:
             if isinstance(callee, Const) and callee.obj is type:
                 return self._type_of(instr)
             if (
-                    not isinstance(callee, Const) and callee.rep is Rep.REF and
-                    st.stack[-3].local is None and self._l.profile.called_class(instr.offset) is type
+                not isinstance(callee, Const) and
+                callee.rep is Rep.REF and
+                st.stack[-3].local is None and
+                self._l.profile.called_class(instr.offset) is type
             ):
                 held_t = st.stack[-3]
                 self._l.emit(self._l.arena.alloc(GuardIs, args=[callee], obj=type, state=self._l.frame_state(instr)))
                 return self._type_of(instr, held_t)
 
         if (
-                nargs == 2 and isinstance(callee, Const) and callee.obj is isinstance and
-                st.stack[-2].value.rep in NUMBERS and
-                st.stack[-1].value.rep is Rep.REF and st.stack[-1].local is None
+            nargs == 2 and
+            isinstance(callee, Const) and
+            callee.obj is isinstance and
+            st.stack[-2].value.rep in NUMBERS and
+            st.stack[-1].value.rep is Rep.REF and
+            st.stack[-1].local is None
         ):
             if self._is_instance(instr):
                 return True
@@ -1316,9 +1427,10 @@ class CallRules:
             if nargs == 3 and not self._l.observed:
                 seen_callee = self._l.profile.read(Callees, instr.offset)
                 if (
-                        seen_callee is not None and seen_callee.kind == 'instance' and
-                        seen_callee.cls is types.WrapperDescriptorType and
-                        seen_callee.addr == id(object.__setattr__)
+                    seen_callee is not None and
+                    seen_callee.kind == 'instance' and
+                    seen_callee.cls is types.WrapperDescriptorType and
+                    seen_callee.addr == id(object.__setattr__)
                 ):
                     return self._object_setattr(instr, guard_callee=(held, object.__setattr__))
 
@@ -1334,9 +1446,10 @@ class CallRules:
                     return self._getattr_method(instr, guard_callee=(held, builtins.getattr))
 
                 if (
-                        seen_callee is not None and seen_callee.kind == 'instance' and
-                        seen_callee.cls is types.WrapperDescriptorType and
-                        seen_callee.addr == id(object.__delattr__)
+                    seen_callee is not None and
+                    seen_callee.kind == 'instance' and
+                    seen_callee.cls is types.WrapperDescriptorType and
+                    seen_callee.addr == id(object.__delattr__)
                 ):
                     return self._object_delattr(instr, guard_callee=(held, object.__delattr__))
 
@@ -1363,16 +1476,21 @@ class CallRules:
                 return True
 
         if (
-                nargs in (1, 2) and not self._l.observed and
-                type(callee.obj) is types.BuiltinFunctionType and
-                getattr(callee.obj, '__self__', None) is int and
-                getattr(callee.obj, '__name__', None) == 'from_bytes'
+            nargs in (1, 2) and
+            not self._l.observed and
+            type(callee.obj) is types.BuiltinFunctionType and
+            getattr(callee.obj, '__self__', None) is int and
+            getattr(callee.obj, '__name__', None) == 'from_bytes'
         ):
             if self._int_from_bytes(instr):
                 return True
 
-        if callee.obj is weakref.ref and nargs == 1 and not self._l.observed and \
-                (self._l.inline is None or self._l.inline.resumed is not None):
+        if (
+            callee.obj is weakref.ref and
+            nargs == 1 and
+            not self._l.observed and
+            (self._l.inline is None or self._l.inline.resumed is not None)
+        ):
             return self._weakref_new(instr)
 
         if callee.obj is builtins.getattr and nargs == 2 and not self._l.observed:
@@ -1549,8 +1667,9 @@ class CallRules:
         nargs = instr.oparg
         b_e = st.stack[-nargs]
         if (
-                b_e.value.rep is not Rep.REF or b_e.local is not None or
-                isinstance(b_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            b_e.value.rep is not Rep.REF or
+            b_e.local is not None or
+            isinstance(b_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
 
@@ -1747,10 +1866,12 @@ class CallRules:
         st = lf.state
         obj_e, name_e = st.stack[-2], st.stack[-1]
         if (
-                obj_e.value.rep is not Rep.REF or obj_e.local is not None or
-                isinstance(obj_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
-                name_e.value.rep is not Rep.REF or name_e.local is not None or
-                isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
+            obj_e.value.rep is not Rep.REF or
+            obj_e.local is not None or
+            isinstance(obj_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) or
+            name_e.value.rep is not Rep.REF or
+            name_e.local is not None or
+            isinstance(name_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod))
         ):
             return False
 
@@ -1794,8 +1915,8 @@ class CallRules:
             elif opname in ('LOAD_FAST_LOAD_FAST', 'LOAD_FAST_BORROW_LOAD_FAST_BORROW'):
                 lv1, lv2 = st.locals[cur.oparg >> 4], st.locals[cur.oparg & 15]
                 if not (
-                        (lv1 is None or lv1 is SAFE or (isinstance(lv1, Value) and lv1.rep is Rep.REF)) and
-                        (lv2 is None or lv2 is SAFE or (isinstance(lv2, Value) and lv2.rep is Rep.REF))
+                    (lv1 is None or lv1 is SAFE or (isinstance(lv1, Value) and lv1.rep is Rep.REF)) and
+                    (lv2 is None or lv2 is SAFE or (isinstance(lv2, Value) and lv2.rep is Rep.REF))
                 ):
                     break
 
@@ -1863,10 +1984,10 @@ class CallRules:
             return is_pure_or_tuple_key_cls(obs_cls)
         seen_raw = lf.profile.read(OperandTypes, instr.offset)
         if (
-                not lf.speculates or
-                (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                (cal is not None and cal.kind == 'never') or
-                (seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].types == 0)
+            not lf.speculates or
+            (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+            (cal is not None and cal.kind == 'never') or
+            (seen_raw is not None and len(seen_raw) >= 1 and seen_raw[0].types == 0)
         ):
             return False
         return True
@@ -2587,9 +2708,11 @@ class CallRules:
         has_self_kw = self._has_self(recv_kw)
         op_kw: Call
         if (
-                not lf.observed and isinstance(callee_kw, Const) and has_self_kw is not None and
-                isinstance(kw_names, Const) and
-                (kw_kind := _ll_kw_builtin_kind(callee_kw.obj, has_self_kw, instr.oparg, kw_names.obj)) is not None
+            not lf.observed and
+            isinstance(callee_kw, Const) and
+            has_self_kw is not None and
+            isinstance(kw_names, Const) and
+            (kw_kind := _ll_kw_builtin_kind(callee_kw.obj, has_self_kw, instr.oparg, kw_names.obj)) is not None
         ):
             op_kw = self._l.arena.alloc(
                 CallBuiltin,
@@ -2648,9 +2771,11 @@ class CallRules:
         # Constant-format `struct.{pack,pack_into,unpack,unpack_from}` / `Struct.{...}` lowered directly to scalar
         # HIR ops + `VirtualTuple` (zero `_struct` C call, zero `BoxInt`, zero 1-tuple allocation on `unpack(...)[0]`).
         if (
-                speculate and not lf.observed and isinstance(callee, Const) and
-                (lf.inline is None or lf.inline.resumed is not None) and
-                self._struct_call(instr, callee, receiver)
+            speculate and
+            not lf.observed and
+            isinstance(callee, Const) and
+            (lf.inline is None or lf.inline.resumed is not None) and
+            self._struct_call(instr, callee, receiver)
         ):
             return True
 
@@ -2661,21 +2786,32 @@ class CallRules:
         # push on hot path, zero callout budget consumed; cold error path still pushes the exact callee frame.
         pure_target = target
         if (
-                pure_target is None and not many and isinstance(callee, Const) and
-                isinstance(receiver, Null) and
-                (callee.obj in (array.array, bytes, bytearray) or (callee.obj is range and lf.inline is None))
+            pure_target is None and
+            not many and
+            isinstance(callee, Const) and
+            isinstance(receiver, Null) and
+            (
+                callee.obj in (array.array, bytes, bytearray) or
+                (callee.obj is range and lf.inline is None)
+            )
         ):
             pure_target = CTarget(0, _OBJ.meth_fastcall | _OBJ.meth_keywords, id(callee.obj), 0)
         if (
-                pure_target is not None and not lf.observed and isinstance(callee, Const) and
-                (lf.inline is None or lf.inline.resumed is not None)
+            pure_target is not None and
+            not lf.observed and
+            isinstance(callee, Const) and
+            (lf.inline is None or lf.inline.resumed is not None)
         ):
             arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
             arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
             arg_vals = tuple(e.value for e in arg_entries)
             obs_args = self._observed_call_args(instr.offset, nargs) if speculate and nargs else ()
             info = _pure_c_info(
-                callee.obj, arg_types, arg_vals=arg_vals, allow_guards=speculate, observed_args=obs_args,
+                callee.obj,
+                arg_types,
+                arg_vals=arg_vals,
+                allow_guards=speculate,
+                observed_args=obs_args,
             )
             if info is not None:
                 mutates, ret_type, arg_guards = info
@@ -2713,25 +2849,29 @@ class CallRules:
         # is constant and already recorded by `Callees`. Guard `ob_type` + `m_ml` + `receiver is NULL` + `arg_guards`,
         # load `m_self` directly, and invoke the C function without frame sync or callee-frame push (frameless-safe).
         if (
-                target is None and not many and speculate and not lf.observed and
-                not isinstance(callee, Const) and
-                (lf.inline is None or lf.inline.resumed is not None)
+            target is None and
+            not many and
+            speculate and
+            not lf.observed and
+            not isinstance(callee, Const) and
+            (lf.inline is None or lf.inline.resumed is not None)
         ):
             cal = lf.profile.read(Callees, instr.offset)
             if (
-                    cal is not None and cal.kind == 'builtin' and
-                    (bentry := _PURE_BOUND_ML_MAP.get(cal.addr)) is not None
+                cal is not None and
+                cal.kind == 'builtin' and
+                (bentry := _PURE_BOUND_ML_MAP.get(cal.addr)) is not None
             ):
                 bdescr, btarget = bentry
                 bflags = btarget.flags
                 if (
-                        bflags in (
-                            _OBJ.meth_fastcall,
-                            _OBJ.meth_fastcall | _OBJ.meth_keywords,
-                            _OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords,
-                        ) or
-                        (bflags == _OBJ.meth_o and nargs == 1) or
-                        (bflags == _OBJ.meth_noargs and nargs == 0)
+                    bflags in (
+                        _OBJ.meth_fastcall,
+                        _OBJ.meth_fastcall | _OBJ.meth_keywords,
+                        _OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords,
+                    ) or
+                    (bflags == _OBJ.meth_o and nargs == 1) or
+                    (bflags == _OBJ.meth_noargs and nargs == 0)
                 ):
                     arg_entries = st.stack[len(st.stack) - nargs:] if nargs else []
                     arg_types = tuple(lf.taken_for(e, None) for e in arg_entries)
@@ -2772,8 +2912,12 @@ class CallRules:
         # Fast `object.__new__(Cls)` -> inline `AllocInstance(Cls)` (e.g. `LineStart.__new__(LineStart)` in
         # `.clone()` / `__copy__`): enables lock-free `StoreField(fresh=True)`, framelessness, and splicing.
         if (
-                speculate and nargs == 1 and not lf.observed and isinstance(callee, Const) and
-                callee.obj is object.__new__ and isinstance(receiver, Null)
+            speculate and
+            nargs == 1 and
+            not lf.observed and
+            isinstance(callee, Const) and
+            callee.obj is object.__new__ and
+            isinstance(receiver, Null)
         ):
             cls_e = st.stack[-1]
             if isinstance(cls_e.value, Const) and type(cls_e.value.obj) is type:
@@ -2790,24 +2934,29 @@ class CallRules:
 
         # Pure free-threaded binary search for `bisect.bisect_right` / `bisect.bisect_left` on `tuple[int]`/`list[int]`:
         if (
-                speculate and nargs == 2 and not lf.observed and isinstance(callee, Const) and
-                isinstance(receiver, Null) and callee.obj in (bisect.bisect_right, bisect.bisect_left) and
-                (lf.inline is None or lf.inline.resumed is not None)
+            speculate and
+            nargs == 2 and
+            not lf.observed and
+            isinstance(callee, Const) and
+            isinstance(receiver, Null) and
+            callee.obj in (bisect.bisect_right, bisect.bisect_left) and
+            (lf.inline is None or lf.inline.resumed is not None)
         ):
             base_idx = len(st.stack) - n_in
             lst_e = st.stack[-2]
             x_e = st.stack[-1]
             if (
-                    lst_e.value.rep is Rep.REF and
-                    not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                    lf.known_type(lst_e.value) in (None, list, tuple) and
+                lst_e.value.rep is Rep.REF and
+                not isinstance(lst_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                lf.known_type(lst_e.value) in (None, list, tuple) and
+                (
+                    x_e.value.rep is Rep.INT or
                     (
-                        x_e.value.rep is Rep.INT or (
-                            x_e.value.rep is Rep.REF and
-                            not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
-                            lf.known_type(x_e.value) in (None, int)
-                        )
+                        x_e.value.rep is Rep.REF and
+                        not isinstance(x_e.value, (VirtualTuple, VirtualEmptyDict, VirtualBoundMethod)) and
+                        lf.known_type(x_e.value) in (None, int)
                     )
+                )
             ):
                 if lst_e.local is not None:
                     lst_e = st.stack[-2] = lf.as_object(lst_e)
@@ -2830,16 +2979,22 @@ class CallRules:
         # Fast cache-hit lookup for 1-arg unbounded `@functools.cache` (`maxsize=None`, `typed=False`):
         # zero tuple allocation, zero Python callbacks, frameless-safe & callsite-specialized on `key_cls`.
         if (
-                speculate and nargs == 1 and not lf.observed and isinstance(callee, Const) and
-                isinstance(receiver, Null) and (lf.inline is None or lf.inline.resumed is not None)
+            speculate and
+            nargs == 1 and
+            not lf.observed and
+            isinstance(callee, Const) and
+            isinstance(receiver, Null) and
+            (lf.inline is None or lf.inline.resumed is not None)
         ):
             lru_lay = lru_cache_layout()
             wobj = callee.obj
             w_any: ta.Any = wobj
             if (
-                    lru_lay.valid and type(wobj) is lru_lay.wrapper_type and
-                    w_any.cache_info().maxsize is None and not w_any.cache_parameters().get('typed') and
-                    w_any.cache_info().hits > 0
+                lru_lay.valid and
+                type(wobj) is lru_lay.wrapper_type and
+                w_any.cache_info().maxsize is None and
+                not w_any.cache_parameters().get('typed') and
+                w_any.cache_info().hits > 0
             ):
                 base_idx = len(st.stack) - n_in
                 for idx in range(base_idx, len(st.stack)):
@@ -2869,9 +3024,12 @@ class CallRules:
         # facts while recording the fresh instance's exact TypeFact.
         record = plans.records.get(instr.offset) if speculate and not many else None
         if (
-                record is not None and (lf.inline is None or lf.inline.resumed is not None) and
-                not lf.observed and isinstance(callee, Const) and
-                id(callee.obj) == record[0].type_addr and isinstance(receiver, Null)
+            record is not None and
+            (lf.inline is None or lf.inline.resumed is not None) and
+            not lf.observed and
+            isinstance(callee, Const) and
+            id(callee.obj) == record[0].type_addr and
+            isinstance(receiver, Null)
         ):
             base_idx = len(st.stack) - n_in
             for idx in range(base_idx, len(st.stack)):
@@ -2899,8 +3057,10 @@ class CallRules:
             return False
 
         if (
-                isinstance(callee, Const) and type(callee.obj) is types.MethodType and
-                type(callee.obj.__func__) is types.FunctionType and isinstance(receiver, Null)
+            isinstance(callee, Const) and
+            type(callee.obj) is types.MethodType and
+            type(callee.obj.__func__) is types.FunctionType and
+            isinstance(receiver, Null)
         ):
             # Constant bound Python method (e.g. a module global or closure cell): unwrap directly into (func, self)
             # so CallKnown can push the function's frame without going through PyMethodObject vectorcall.
@@ -2947,24 +3107,37 @@ class CallRules:
         fl_keep_locals = False
         fl_skip_ub_mask = 0
         if (
-                not many and not lf.observed and lf.inline is None and lf.speculates and lf.direct_entries and
-                then is not None and record is None and builtin is None and target is None and
-                not (
-                    isinstance(callee, Const) and has_self_pre is True and nargs == 0 and
-                    callee.obj in (list.sort, list.clear)
-                ) and
-                not (
-                    isinstance(callee, Const) and has_self_pre is False and
-                    _ll_builtin_kind(callee.obj, nargs, st.stack[-nargs].value if nargs >= 1 else None) is not None
-                ) and
-                known is not None and not known.is_generator and known.expected_self >= 0 and
-                has_self_pre is not None and has_self_pre == (known.expected_self == 1) and
-                0 <= nargs + known.expected_self <= 7 and
-                not (
-                    isinstance(callee, Const) and
-                    (type(callee.obj) is not types.FunctionType or id(callee.obj.__code__) != known.code_addr)
-                ) and
-                _rt.state_frameless_status(known.state_addr) != -1
+            not many and
+            not lf.observed and
+            lf.inline is None and
+            lf.speculates and
+            lf.direct_entries and
+            then is not None and
+            record is None and
+            builtin is None and
+            target is None and
+            not (
+                isinstance(callee, Const) and
+                has_self_pre is True and
+                nargs == 0 and
+                callee.obj in (list.sort, list.clear)
+            ) and
+            not (
+                isinstance(callee, Const) and
+                has_self_pre is False and
+                _ll_builtin_kind(callee.obj, nargs, st.stack[-nargs].value if nargs >= 1 else None) is not None
+            ) and
+            known is not None and
+            not known.is_generator and
+            known.expected_self >= 0 and
+            has_self_pre is not None and
+            has_self_pre == (known.expected_self == 1) and
+            0 <= nargs + known.expected_self <= 7 and
+            not (
+                isinstance(callee, Const) and
+                (type(callee.obj) is not types.FunctionType or id(callee.obj.__code__) != known.code_addr)
+            ) and
+            _rt.state_frameless_status(known.state_addr) != -1
         ):
             fl_keep_locals = True
             cand_ub_pre = lf.state_unboxed_sig(known.state_addr)
@@ -3007,8 +3180,12 @@ class CallRules:
             op = self._builtin(builtin, callee, has_self, common)
 
         elif (
-                not many and isinstance(callee, Const) and not lf.observed and
-                has_self is True and nargs == 0 and callee.obj is list.sort
+            not many and
+            isinstance(callee, Const) and
+            not lf.observed and
+            has_self is True and
+            nargs == 0 and
+            callee.obj is list.sort
         ):
             op = self._l.arena.alloc(
                 CallBuiltin,
@@ -3020,9 +3197,14 @@ class CallRules:
             )
 
         elif (
-                not many and isinstance(callee, Const) and not lf.observed and
-                has_self is True and nargs == 0 and callee.obj is list.clear and
-                (recv_cls_clr := self._l.known_type(receiver)) is not None and issubclass(recv_cls_clr, list)
+                not many and
+                isinstance(callee, Const) and
+                not lf.observed and
+                has_self is True and
+                nargs == 0 and
+                callee.obj is list.clear and
+                (recv_cls_clr := self._l.known_type(receiver)) is not None and
+                issubclass(recv_cls_clr, list)
         ):
             op = self._l.arena.alloc(
                 CallBuiltin,
@@ -3034,8 +3216,11 @@ class CallRules:
             )
 
         elif (
-                not many and isinstance(callee, Const) and has_self is False and not lf.observed and
-                (ll_kind := _ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
+            not many and
+            isinstance(callee, Const) and
+            has_self is False and
+            not lf.observed and
+            (ll_kind := _ll_builtin_kind(callee.obj, nargs, window[2].value if nargs >= 1 else None)) is not None
         ):
             op = self._l.arena.alloc(
                 CallBuiltin,
@@ -3058,16 +3243,16 @@ class CallRules:
         elif known is not None:
             op = self._known(known, callee, has_self, common, force_is_function=known_fn is not None)
             if (
-                    isinstance(op, CallKnown) and
-                    op.is_generator and
-                    op.exact and
-                    op.self_known and
-                    lf.await_end is not None and
-                    lf.inline is None and
-                    lf.speculates and
-                    lf.direct_entries and
-                    not lf.observed and
-                    0 <= instr.oparg + (1 if op.has_self else 0) <= 7
+                isinstance(op, CallKnown) and
+                op.is_generator and
+                op.exact and
+                op.self_known and
+                lf.await_end is not None and
+                lf.inline is None and
+                lf.speculates and
+                lf.direct_entries and
+                not lf.observed and
+                0 <= instr.oparg + (1 if op.has_self else 0) <= 7
             ):
                 target_code: types.CodeType | None = (
                     lf.code if op.code_addr == id(lf.code) else
@@ -3075,9 +3260,9 @@ class CallRules:
                     else None
                 )
                 if (
-                        target_code is not None and
-                        _is_coro_sync_candidate(target_code) and
-                        (target_code is lf.code or _rt.state_frameless_status(op.state_addr) == 1)
+                    target_code is not None and
+                    _is_coro_sync_candidate(target_code) and
+                    (target_code is lf.code or _rt.state_frameless_status(op.state_addr) == 1)
                 ):
                     op = dc.replace(op, await_coro=True)
                     result = lf.emit(op)
@@ -3090,15 +3275,15 @@ class CallRules:
                     return True
 
             if (
-                    isinstance(op, CallKnown) and
-                    not op.is_generator and
-                    op.exact and
-                    op.self_known and
-                    not op.observed and
-                    lf.inline is None and
-                    lf.speculates and
-                    lf.direct_entries and
-                    then is not None
+                isinstance(op, CallKnown) and
+                not op.is_generator and
+                op.exact and
+                op.self_known and
+                not op.observed and
+                lf.inline is None and
+                lf.speculates and
+                lf.direct_entries and
+                then is not None
             ):
                 ub_call_args = [op.args[1], *op.args[2:]] if op.has_self else list(op.args[2:])
                 if 0 <= len(ub_call_args) <= 7:
@@ -3110,19 +3295,28 @@ class CallRules:
                             for arg_i, a in enumerate(ub_call_args):
                                 if (ub_mask >> arg_i) & 1:
                                     if not (
-                                            a.rep is Rep.INT or
-                                            isinstance(a, BoxInt) or
-                                            (isinstance(a, Const) and is_s59_int(a.obj)) or
-                                            (isinstance(a, MaterializeLocal) and len(a.args) == 1 and
-                                             a.args[0].rep is Rep.INT) or
-                                            (a.rep is Rep.REF and not isinstance(
-                                                a,
-                                                (Null, VirtualTuple, VirtualEmptyDict,
-                                                 VirtualBoundMethod, VirtualRecord),
+                                        a.rep is Rep.INT or
+                                        isinstance(a, BoxInt) or
+                                        (isinstance(a, Const) and is_s59_int(a.obj)) or
+                                        (
+                                            isinstance(a, MaterializeLocal) and
+                                            len(a.args) == 1 and
+                                            a.args[0].rep is Rep.INT
+                                        ) or
+                                        (
+                                            a.rep is Rep.REF and
+                                            not isinstance(a, (
+                                                Null,
+                                                VirtualTuple,
+                                                VirtualEmptyDict,
+                                                VirtualBoundMethod,
+                                                VirtualRecord,
                                             ))
+                                        )
                                     ):
                                         ub_ok = False
                                         break
+
                             if ub_ok and op.state is not None:
                                 ub_state = op.state
                                 new_ub_args: list[Value] = []
@@ -3131,8 +3325,9 @@ class CallRules:
                                         if a.rep is Rep.INT or (isinstance(a, Const) and is_s59_int(a.obj)):
                                             new_ub_args.append(a)
                                         elif isinstance(a, BoxInt) or (
-                                                isinstance(a, MaterializeLocal) and len(a.args) == 1 and
-                                                a.args[0].rep is Rep.INT
+                                            isinstance(a, MaterializeLocal) and
+                                            len(a.args) == 1 and
+                                            a.args[0].rep is Rep.INT
                                         ):
                                             new_ub_args.append(a.args[0])
                                         else:
@@ -3150,8 +3345,8 @@ class CallRules:
                                 op.type = int
 
         elif c is not None and (
-                not isinstance(callee, Const) or
-                type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
+            not isinstance(callee, Const) or
+            type(callee.obj) in (types.MethodDescriptorType, types.BuiltinFunctionType)
         ):
             op = self._l.arena.alloc(CallC, method=c.kind == 'method', **common)
 
@@ -3211,9 +3406,9 @@ class CallRules:
             arg_start = 1
 
         elif (
-                isinstance(receiver, Null) and
-                (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
-                type(getattr(obj, '__self__', None)) is struct.Struct
+            isinstance(receiver, Null) and
+            (type(obj) is types.BuiltinFunctionType or id(type(obj)) == _OBJ.cmethod_type_addr) and
+            type(getattr(obj, '__self__', None)) is struct.Struct
         ):
             bname = getattr(obj, '__name__', '')
             if bname not in ('pack', 'pack_into', 'unpack', 'unpack_from'):
@@ -3223,28 +3418,30 @@ class CallRules:
             arg_start = 0
 
         elif (
-                isinstance(receiver, Const) and type(receiver.obj) is struct.Struct and
-                obj in (
-                    struct.Struct.pack,
-                    struct.Struct.pack_into,
-                    struct.Struct.unpack,
-                    struct.Struct.unpack_from,
-                )
+            isinstance(receiver, Const) and
+            type(receiver.obj) is struct.Struct and
+            obj in (
+                struct.Struct.pack,
+                struct.Struct.pack_into,
+                struct.Struct.unpack,
+                struct.Struct.unpack_from,
+            )
         ):
             op_kind = obj.__name__
             fmt_obj = receiver.obj.format
             arg_start = 0
 
         elif (
-                isinstance(receiver, Null) and
-                obj in (
-                    struct.Struct.pack,
-                    struct.Struct.pack_into,
-                    struct.Struct.unpack,
-                    struct.Struct.unpack_from,
-                ) and
-                nargs >= 1 and isinstance(arg_entries[0].value, Const) and
-                type(arg_entries[0].value.obj) is struct.Struct
+            isinstance(receiver, Null) and
+            obj in (
+                struct.Struct.pack,
+                struct.Struct.pack_into,
+                struct.Struct.unpack,
+                struct.Struct.unpack_from,
+            ) and
+            nargs >= 1 and
+            isinstance(arg_entries[0].value, Const) and
+            type(arg_entries[0].value.obj) is struct.Struct
         ):
             op_kind = obj.__name__
             fmt_obj = arg_entries[0].value.obj.format
@@ -3262,90 +3459,123 @@ class CallRules:
 
         def _can_int_arg(e: Entry, *, allow_wide_ref: bool = False) -> bool:
             v = e.value
+
             if isinstance(v, virt_types):
                 return False
+
             if v.rep in (Rep.INT, Rep.BOOL):
                 return True
+
             if v.rep is not Rep.REF:
                 return False
+
             if isinstance(v, Const):
                 return type(v.obj) is int and (allow_wide_ref or is_s59_int(v.obj))
+
             kt = lf.known_type(v)
             return kt in (None, int)
 
         def _can_field_arg(e: Entry, fkind: str) -> bool:
             v = e.value
+
             if isinstance(v, virt_types):
                 return False
+
             if fkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
                 return _can_int_arg(e, allow_wide_ref=False)
+
             if fkind in ('i64', 'u64'):
                 return _can_int_arg(e, allow_wide_ref=True)
+
             if fkind in ('f32', 'f64'):
                 if v.rep in (Rep.FLOAT, Rep.INT):
                     return True
+
                 if v.rep is not Rep.REF:
                     return False
+
                 if isinstance(v, Const):
                     if type(v.obj) is float:
                         return True
+
                     if type(v.obj) is int:
                         try:
                             float(v.obj)
                         except OverflowError:
                             return False
                         return True
+
                     return False
+
                 kt = lf.known_type(v)
                 return kt in (None, float, int)
+
             # bool ('?')
             if v.rep in (Rep.BOOL, Rep.INT):
                 return True
+
             if v.rep is Rep.REF:
                 return (isinstance(v, Const) and type(v.obj) is bool) or lf.known_type(v) is bool
+
             return False
 
         def _prep_int(e: Entry, state: FrameState) -> Value:
             v = e.value
+
             if v.rep is Rep.INT:
                 return v
+
             if v.rep is Rep.BOOL:
                 return lf.emit(self._l.arena.alloc(BoolToInt, args=[v]))
+
             return lf.int_of(e, state)
 
         def _prep_field(e: Entry, fkind: str, state: FrameState) -> Value:
             v = e.value
+
             if fkind in ('i8', 'u8', 'i16', 'u16', 'i32', 'u32'):
                 return _prep_int(e, state)
+
             if fkind in ('i64', 'u64'):
                 if v.rep is Rep.INT:
                     return v
+
                 if v.rep is Rep.BOOL:
                     return lf.emit(self._l.arena.alloc(BoolToInt, args=[v]))
+
                 if isinstance(v, Const) and is_s59_int(v.obj):
                     return lf.emit(self._l.arena.alloc(ConstInt, value=v.obj))
+
                 # Keep wide/unknown REF int as Rep.REF so full 64-bit values never deopt on 59-bit UnboxInt.
                 return v
+
             if fkind in ('f32', 'f64'):
                 if v.rep is Rep.FLOAT:
                     return v
+
                 if v.rep is Rep.INT:
                     return lf.emit(self._l.arena.alloc(IntToFloat, args=[v], exact=False))
+
                 if isinstance(v, Const) and type(v.obj) is int:
                     fobj = float(v.obj)
                     lf.pin(fobj)
                     return lf.emit(self._l.arena.alloc(ConstFloat, obj=fobj))
+
                 kt = lf.known_type(v)
                 return lf.number_val(e, kt if kt in (float, int) else None, state)
+
             # bool ('?')
             if v.rep is Rep.BOOL:
                 return v
+
             if v.rep is Rep.INT:
                 return lf.emit(self._l.arena.alloc(
                     IntCompare, cond='ne', args=[v, lf.emit(self._l.arena.alloc(ConstInt, value=0))],
                 ))
+
             if isinstance(v, Const) and type(v.obj) is bool:
                 return lf.emit(self._l.arena.alloc(ConstBool, value=v.obj))
+
             return lf.emit(self._l.arena.alloc(BoolOf, args=[v], state=state))
 
         state = lf.frame_state(instr)
@@ -3354,8 +3584,10 @@ class CallRules:
         if op_kind == 'pack':
             if len(vals) != len(plan.fields):
                 return False
+
             if not all(_can_field_arg(e, f.kind) for e, f in zip(vals, plan.fields)):
                 return False
+
             prepared = [_prep_field(e, f.kind, state) for e, f in zip(vals, plan.fields)]
             res = lf.emit(self._l.arena.alloc(
                 StructPack,
@@ -3477,6 +3709,7 @@ class CallRules:
                 args=[buf_e.value, off_v],
                 state=state,
             ))
+
             for f in plan.fields:
                 f_rep = (
                     Rep.INT if f.kind in MEMBER_INT_KINDS
@@ -3493,6 +3726,7 @@ class CallRules:
                     args=[buf_e.value, eff_off],
                     state=f_state,
                 )))
+
         else:
             f0 = plan.fields[0]
             f_rep = (
@@ -3627,8 +3861,10 @@ class CallRules:
         if has_self is not None and has_self != with_self:
             return None
         sure = (
-            plan.kind != 'weakref_call' and has_self is not None and
-            isinstance(callee, Const) and id(callee.obj) == plan.func_addr
+            plan.kind != 'weakref_call' and
+            has_self is not None and
+            isinstance(callee, Const) and
+            id(callee.obj) == plan.func_addr
         )
         if isinstance(callee, Const) and not sure and plan.kind != 'weakref_call':
             return None  # (a constant that is not the builtin)
@@ -3655,9 +3891,9 @@ class CallRules:
                 cls_addr = _word(id(obj) + _OBJ.cmethod_class_offset)
 
         elif (
-                tp is types.MethodDescriptorType and
-                (recv_cls := self._l.known_type(receiver)) is not None and
-                issubclass(recv_cls, obj.__objclass__)
+            tp is types.MethodDescriptorType and
+            (recv_cls := self._l.known_type(receiver)) is not None and
+            issubclass(recv_cls, obj.__objclass__)
         ):
             ml = _word(id(obj) + _OBJ.method_descr_method_offset)
             self_addr = None
@@ -3671,9 +3907,9 @@ class CallRules:
         fast = flags in (_OBJ.meth_fastcall, _OBJ.meth_fastcall | _OBJ.meth_keywords)
         meth_fast = cls_addr != 0 and flags == (_OBJ.meth_method | _OBJ.meth_fastcall | _OBJ.meth_keywords)
         if not (
-                fast or meth_fast or
-                (flags == _OBJ.meth_o and nargs == 1) or
-                (flags == _OBJ.meth_noargs and nargs == 0)
+            fast or meth_fast or
+            (flags == _OBJ.meth_o and nargs == 1) or
+            (flags == _OBJ.meth_noargs and nargs == 0)
         ):
             return None
 

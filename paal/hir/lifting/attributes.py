@@ -253,8 +253,10 @@ class AttributeRules:
         owner = st.stack[-1]
         name = lf.code.co_names[instr.oparg >> 1]
         if (
-                owner.value.rep is Rep.INT and (instr.oparg & 1) and
-                name in ('bit_length', 'bit_count') and not lf.observed
+                owner.value.rep is Rep.INT and
+                (instr.oparg & 1) and
+                name in ('bit_length', 'bit_count') and
+                not lf.observed
         ):
             method = getattr(int, name)
             lf.pin(method)
@@ -324,8 +326,10 @@ class AttributeRules:
             return False
 
         if (
-                cls is type and name in ('__name__', '__qualname__') and
-                not (instr.oparg & 1) and lf.paired_null(instr) is None and
+                cls is type and
+                name in ('__name__', '__qualname__') and
+                not (instr.oparg & 1) and
+                lf.paired_null(instr) is None and
                 (tver := _rt.type_version(type))
         ):
             lf.guard_type(v, type, tver, lf.frame_state(instr))
@@ -859,8 +863,12 @@ class AttributeRules:
             # on first access per instance the inline slot is NULL; call `PyObject_GetAttr` on a cold side path so
             # fresh instances populate the cache without triggering deopt storms.
             use_cold = (
-                field.has_default and not field.fallback and field.valid_offset > 0 and field.tuple_index < 0 and
-                not lf.observed and lf.inline is None and
+                field.has_default and
+                not field.fallback and
+                field.valid_offset > 0 and
+                field.tuple_index < 0 and
+                not lf.observed and
+                lf.inline is None and
                 not (type(field.default).__flags__ & _METHOD_DESCRIPTOR_FLAG)
             )
             value = self._field(
@@ -870,22 +878,32 @@ class AttributeRules:
                 cold_next_offset=lf.after(instr).resume_offset if use_cold else -1,
             )
             if (
-                    lf.inline is not None and isinstance(owner.value, Const) and
-                    type(owner.value.obj) is cls and not field.has_default
+                    lf.inline is not None and
+                    isinstance(owner.value, Const) and
+                    type(owner.value.obj) is cls and
+                    not field.has_default
             ):
                 try:
                     cur = object.__getattribute__(owner.value.obj, name)
                 except AttributeError:
                     cur = None
 
-                if cur is not None and (
+                if (
+                    cur is not None and
+                    (
                         is_definition(cur) or
-                        (not method_form and (nxt := lf.next_in_block(instr)) is not None and
-                         nxt.opinfo.name == 'LOAD_ATTR')
+                        (
+                            not method_form and
+                            (nxt := lf.next_in_block(instr)) is not None and
+                            nxt.opinfo.name == 'LOAD_ATTR'
+                        )
+                    )
                 ):
                     lf.emit(self._l.arena.alloc(
                         GuardIs,
-                        args=[value], obj=cur, state=dc.replace(state, drops=(*state.drops, value)),
+                        args=[value],
+                        obj=cur,
+                        state=dc.replace(state, drops=(*state.drops, value)),
                     ))
                     lf.pin(cur)
                     lf.emit(self._l.arena.alloc(Close, args=[value]))
@@ -1172,7 +1190,8 @@ class AttributeRules:
             return False
         fn_val = lf.state.stack[-2].value
         if (
-                isinstance(fn_val, Phi) and len(fn_val.incoming) == len(classes) and
+                isinstance(fn_val, Phi) and
+                len(fn_val.incoming) == len(classes) and
                 all(isinstance(c, Const) for c in fn_val.incoming)
         ):
             lf.state.poly_types[fn_val] = tuple(
@@ -1408,7 +1427,9 @@ class AttributeRules:
             if body is not None and not (body.parent_frame is None and owner.value is body.ctor_inst):
                 body.done = True
             to_rel_m: list[Value | None] = [
-                e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF
+                e.value
+                for e in (value, owner)
+                if e.owned and e.value.rep is Rep.REF
             ]
             if to_rel_m:
                 lf.release(instr, to_rel_m)
@@ -1416,8 +1437,11 @@ class AttributeRules:
 
         if body is not None or lf.observed:
             return False
-        if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                value.value, (VirtualTuple, VirtualEmptyDict)):
+        if (
+            value.local is not None or
+            value.value.rep is not Rep.REF or
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+        ):
             st.stack[-2] = value = lf.as_object(value)
 
         state = lf.frame_state(instr)
@@ -1490,7 +1514,9 @@ class AttributeRules:
                 if body is not None and not (not body.in_loop and owner.value is body.ctor_inst):
                     body.done = True
                 to_rel_m: list[Value | None] = [
-                    e.value for e in (value, owner) if e.owned and e.value.rep is Rep.REF
+                    e.value
+                    for e in (value, owner)
+                    if e.owned and e.value.rep is Rep.REF
                 ]
                 if to_rel_m:
                     lf.release(instr, to_rel_m)
@@ -1517,8 +1543,11 @@ class AttributeRules:
 
         if not lf.observed:
             value, owner = st.stack[-2], st.stack[-1]
-            if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                    value.value, (VirtualTuple, VirtualEmptyDict)):
+            if (
+                value.local is not None or
+                value.value.rep is not Rep.REF or
+                isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+            ):
                 st.stack[-2] = value = lf.as_object(value)
 
             if not plan.slot:
@@ -1586,8 +1615,11 @@ class AttributeRules:
         if any(has_field):
             if lf.inline is None and not lf.observed:
                 value = st.stack[-2]
-                if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                        value.value, (VirtualTuple, VirtualEmptyDict)):
+                if (
+                    value.local is not None or
+                    value.value.rep is not Rep.REF or
+                    isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+                ):
                     st.stack[-2] = lf.as_object(value)
 
             elif lf.inline is None and lf.observed:

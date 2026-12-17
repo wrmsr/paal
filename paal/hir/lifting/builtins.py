@@ -103,12 +103,15 @@ TRUTHS: frozenset[type] = frozenset({
     int,
     float,
 })
+
 ITEMS: frozenset[type] = frozenset({
     tuple,
     list,
     str,
 })
+
 _ARRAY_TYPE: type = _array.array
+
 # key types whose hash and equality are pure C and never invoke user Python
 _PURE_KEYS: frozenset[type] = frozenset({
     str,
@@ -126,9 +129,16 @@ def is_pure_key_cls(cls: type | None) -> bool:
         return False
     if cls in _PURE_KEYS or issubclass(cls, type):
         return True
-    if issubclass(cls, int) and cls.__hash__ is int.__hash__ and cls.__eq__ is int.__eq__:
+    if (
+        issubclass(cls, int) and
+        cls.__hash__ is int.__hash__ and
+        cls.__eq__ is int.__eq__
+    ):
         return True
-    return cls.__hash__ is object.__hash__ and cls.__eq__ is object.__eq__
+    return (
+        cls.__hash__ is object.__hash__ and
+        cls.__eq__ is object.__eq__
+    )
 
 
 def is_pure_or_tuple_key_cls(cls: type | None) -> bool:
@@ -241,6 +251,7 @@ _PURE_ITERS: frozenset[type] = frozenset({
     _DICT_REV_VALITER_TYPE,
     _DICT_REV_ITEMITER_TYPE,
 })
+
 _ITER_TYPES: dict[type, type] = {
     list: _LIST_ITER_TYPE,
     tuple: _TUPLE_ITER_TYPE,
@@ -274,6 +285,7 @@ _ITER_TYPES: dict[type, type] = {
     _DICT_REV_VALITER_TYPE: _DICT_REV_VALITER_TYPE,
     _DICT_REV_ITEMITER_TYPE: _DICT_REV_ITEMITER_TYPE,
 }
+
 _SELF_ITERS: frozenset[type] = frozenset(cls for cls, it_cls in _ITER_TYPES.items() if cls is it_cls)
 
 _RETURN_GENERATOR = opcode.opmap['RETURN_GENERATOR']
@@ -347,8 +359,19 @@ class BuiltinRules:
             st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(ConstBool, value=False)))
             return True
 
-        if isinstance(v, Const) and type(v.obj) in (
-                int, float, bool, str, bytes, tuple, frozenset, frozendict, type(None),
+        if (
+            isinstance(v, Const) and
+            type(v.obj) in (
+                int,
+                float,
+                bool,
+                str,
+                bytes,
+                tuple,
+                frozenset,
+                frozendict,
+                type(None),
+            )
         ):
             st.stack[-1] = Entry(lf.emit(self._l.arena.alloc(ConstBool, value=bool(v.obj))))
             return True
@@ -409,12 +432,14 @@ class BuiltinRules:
             return False
         lf = self._l
         val = top.value
+
         # Check NoneType first when present so `if x:` on nullable objects starts with a single pointer compare.
         order = sorted(range(len(classes)), key=lambda idx: 0 if classes[idx] is type(None) else 1)
         ordered_classes = tuple(classes[idx] for idx in order)
         ordered_versions = tuple(versions[idx] for idx in order)
         arms: list[tuple[ta.Callable[[], Value] | None, ta.Callable[[], bool], str]] = []
         last_i = len(ordered_classes) - 1
+
         for i, (cls, ver) in enumerate(zip(ordered_classes, ordered_versions)):
             def make_cond(c: type = cls, v: int = ver) -> Value:
                 if c is type(None):
@@ -459,21 +484,26 @@ class BuiltinRules:
         spec = plan_special_method(cls, '__iter__')
         if spec is None or spec.receiver != 'self' or type(spec.member) is not types.FunctionType:
             return False
+
         fn = spec.member
         if not _is_plain_gen1(fn):
             return False
+
         code = fn.__code__
         state_addr = _rt.code_state_addr(code)
         if not state_addr:
             return False
+
         own = _rt.entry_mode() == 'vectorcall'
         fver = _rt.code_version(code)
         if not own and not fver:
             return False
+
         lf = self._l
         st = lf.state
         v = top.value
         state = lf.frame_state(instr)
+
         lf.guard_type(v, cls, spec.version, state)
         lf.emit(self._l.arena.alloc(
             GuardFunction,
@@ -485,8 +515,10 @@ class BuiltinRules:
             own=own,
             state=state,
         ))
+
         gen = lf.emit(self._l.arena.alloc(MakeGen1, args=[v], func=fn, state_addr=state_addr, state=state))
         null_v = lf.emit(self._l.arena.alloc(Null))
+
         lf.pin(cls)
         lf.pin(fn)
         lf.pin(code)
@@ -494,6 +526,7 @@ class BuiltinRules:
         st.stack.append(Entry(null_v, owned=False))
         if top.owned:
             lf.release(instr, [v])
+
         return True
 
     def get_iter(self, instr: DecodedInstr) -> bool:
@@ -604,13 +637,14 @@ class BuiltinRules:
             seen_raw = lf.profile.read(OperandTypes, instr.offset)
             key_impure_tuple = bool(seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].impure_tuple)
             if (
-                    not key_impure_tuple and
-                    isinstance(index.value, VirtualTuple) and len(index.value.args) == 2 and
-                    (instr.handler is None or reraise_only or cold_handler) and
-                    all(
-                        a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
-                        for a in index.value.args
-                    )
+                not key_impure_tuple and
+                isinstance(index.value, VirtualTuple) and
+                len(index.value.args) == 2 and
+                (instr.handler is None or reraise_only or cold_handler) and
+                all(
+                    a.rep is Rep.REF and not isinstance(a, (VirtualTuple, VirtualEmptyDict))
+                    for a in index.value.args
+                )
             ):
                 k0_v, k1_v = index.value.args
                 k0_cls = lf.known_type(k0_v)
@@ -644,9 +678,9 @@ class BuiltinRules:
                 return False
             if key_cls is None:
                 if (
-                        not lf.speculates or
-                        (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                        (seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].types == 0)
+                    not lf.speculates or
+                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                    (seen_raw is not None and len(seen_raw) >= 2 and seen_raw[1].types == 0)
                 ):
                     return False
             state = lf.frame_state(instr)
@@ -733,8 +767,10 @@ class BuiltinRules:
             return True
 
         if (
-                kind is not None and kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
-                kind not in ITEMS and lf.can_call_out(instr)
+                kind is not None and
+                kind not in (dict, frozendict, bytes, bytearray, _ARRAY_TYPE) and
+                kind not in ITEMS and
+                lf.can_call_out(instr)
         ):
             dunder = plan_dunder_method(kind, '__getitem__')
             idx_cls = lf.taken_for(index, seen[1])
@@ -746,16 +782,21 @@ class BuiltinRules:
                 else None
             )
             if dunder is not None and lf.splice(
-                    instr, dunder.func, 2, 2,
-                    guard_self=(container.value, kind, dunder.version),
-                    guard_other=guard_other,
+                instr,
+                dunder.func,
+                2,
+                2,
+                guard_self=(container.value, kind, dunder.version),
+                guard_other=guard_other,
             ):
                 lf.pin(kind)
                 return True
 
         if (
-                kind in (list, str, bytes, bytearray, tuple) and not lf.observed and
-                isinstance(index.value, Const) and type(index.value.obj) is slice and
+                kind in (list, str, bytes, bytearray, tuple) and
+                not lf.observed and
+                isinstance(index.value, Const) and
+                type(index.value.obj) is slice and
                 index.value.obj.step is None
         ):
             sl = index.value.obj
@@ -767,6 +808,7 @@ class BuiltinRules:
                 state = lf.frame_state(instr)
                 if not self._exactly(container.value, kind, state):
                     return False
+
                 start_v = lf.emit(self._l.arena.alloc(ConstInt, value=0 if s_lo is None else s_lo))
                 if kind is str:
                     stop_v = (
@@ -823,9 +865,11 @@ class BuiltinRules:
             idx_val = lf.int_of(index, state)
 
         elif (
-                idx_cls is not None and issubclass(idx_cls, int) and
+                idx_cls is not None and
+                issubclass(idx_cls, int) and
                 getattr(idx_cls, '__index__', None) is int.__index__ and
-                index.value.rep is Rep.REF and index.local is None and
+                index.value.rep is Rep.REF and
+                index.local is None and
                 not isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
         ):
             if not self._exactly(container.value, kind, state) or not self._exactly(index.value, idx_cls, state):
@@ -833,11 +877,15 @@ class BuiltinRules:
             idx_val = lf.emit(self._l.arena.alloc(UnboxIntIndex, cls=idx_cls, args=[index.value], state=state))
 
         elif (
-                item_kind in (list, tuple) and idx_cls is None and
-                index.value.rep is Rep.REF and index.local is None and
+                item_kind in (list, tuple) and
+                idx_cls is None and
+                index.value.rep is Rep.REF and
+                index.local is None and
                 not isinstance(index.value, (VirtualTuple, VirtualEmptyDict)) and
                 (ot_raw := lf.profile.read(OperandTypes, instr.offset)) is not None and
-                len(ot_raw) >= 2 and ot_raw[1].types == 2 and not ot_raw[1].number
+                len(ot_raw) >= 2 and
+                ot_raw[1].types == 2 and
+                not ot_raw[1].number
         ):
             if not self._exactly(container.value, kind, state):
                 return False
@@ -887,28 +935,40 @@ class BuiltinRules:
                 return True
 
         # Fast unboxed-int containment in exact `set`/`frozenset` (zero BoxInt; e.g. `if v in outs:`).
-        if nt is int and (
+        if (
+            nt is int and
+            (
                 needle.value.rep is Rep.INT or (
                     isinstance(needle.value, Const) and type(needle.value.obj) is int and
                     -(1 << 59) <= needle.value.obj < (1 << 59)
                 )
+            )
         ):
             set_cls: type | None = None
             if known_h in (set, frozenset):
                 set_cls = known_h
-            elif isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and all(
-                    type(elem) in _PURE_KEYS for elem in haystack.value.obj
+            elif (
+                isinstance(haystack.value, Const) and
+                type(haystack.value.obj) is frozenset and
+                all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
             ):
                 set_cls = frozenset
             elif (
-                    isinstance(haystack.value, Phi) and 2 <= len(haystack.value.incoming) <= 4 and all(
-                        isinstance(inc, Const) and type(inc.obj) is frozenset and
-                        all(type(elem) in _PURE_KEYS for elem in inc.obj)
-                        for inc in haystack.value.incoming
-                    )
+                isinstance(haystack.value, Phi) and
+                2 <= len(haystack.value.incoming) <= 4 and
+                all(
+                    isinstance(inc, Const) and
+                    type(inc.obj) is frozenset and
+                    all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                    for inc in haystack.value.incoming
+                )
             ):
                 set_cls = frozenset
-            elif lf.inline is None and ht in (set, frozenset) and self._exactly(haystack.value, ht, state):
+            elif (
+                lf.inline is None and
+                ht in (set, frozenset) and
+                self._exactly(haystack.value, ht, state)
+            ):
                 set_cls = ht
 
             if set_cls is not None:
@@ -926,10 +986,13 @@ class BuiltinRules:
                 return True
 
         if (
-                needle.value.rep is Rep.INT or (
-                    needle.local is None and isinstance(needle.value, Const) and type(needle.value.obj) is int and
-                    -(1 << 59) <= needle.value.obj < (1 << 59)
-                )
+            needle.value.rep is Rep.INT or
+            (
+                needle.local is None and
+                isinstance(needle.value, Const) and
+                type(needle.value.obj) is int and
+                -(1 << 59) <= needle.value.obj < (1 << 59)
+            )
         ):
             dict_cls: type | None = None
             if known_h in (dict, frozendict):
@@ -958,8 +1021,10 @@ class BuiltinRules:
         seen_c_raw = lf.profile.read(OperandTypes, instr.offset)
         if seen_c_raw is not None and len(seen_c_raw) >= 1 and seen_c_raw[0].impure_tuple:
             return False
+
         kind: type | None = None
         matched = False
+
         if known_h is str and nt is str:
             if self._exactly(needle.value, str, state):
                 kind, matched = str, True
@@ -978,19 +1043,24 @@ class BuiltinRules:
                 kind, matched = ht, True
 
         elif (
-                isinstance(haystack.value, Const) and type(haystack.value.obj) is frozenset and
-                is_pure_key_cls(nt) and all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
+            isinstance(haystack.value, Const) and
+            type(haystack.value.obj) is frozenset and
+            is_pure_key_cls(nt) and
+            all(type(elem) in _PURE_KEYS for elem in haystack.value.obj)
         ):
             if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = frozenset, True
 
         elif (
-                isinstance(haystack.value, Phi) and 2 <= len(haystack.value.incoming) <= 4 and
-                is_pure_key_cls(nt) and all(
-                    isinstance(inc, Const) and type(inc.obj) is frozenset and
-                    all(type(elem) in _PURE_KEYS for elem in inc.obj)
-                    for inc in haystack.value.incoming
-                )
+            isinstance(haystack.value, Phi) and
+            2 <= len(haystack.value.incoming) <= 4 and
+            is_pure_key_cls(nt) and
+            all(
+                isinstance(inc, Const) and
+                type(inc.obj) is frozenset and
+                all(type(elem) in _PURE_KEYS for elem in inc.obj)
+                for inc in haystack.value.incoming
+            )
         ):
             if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                 kind, matched = frozenset, True
@@ -1001,18 +1071,26 @@ class BuiltinRules:
                 # receiver guard so a shared callee profile never forces false deopts across callers.
                 kind, matched = None, True
 
-            elif self._exactly(haystack.value, ht, state) and \
-                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+            elif (
+                self._exactly(haystack.value, ht, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            ):
                 kind, matched = ht, True
 
         elif ht is tuple and is_pure_eq_cls(nt):
-            if isinstance(haystack.value, Const) and type(haystack.value.obj) is tuple and \
-                    all(is_pure_eq_cls(type(elem)) for elem in haystack.value.obj):
+            if (
+                isinstance(haystack.value, Const) and
+                type(haystack.value.obj) is tuple and
+                all(is_pure_eq_cls(type(elem)) for elem in haystack.value.obj)
+            ):
                 if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                     kind, matched = None, True
 
-            elif lf.inline is None and self._exactly(haystack.value, tuple, state) and \
-                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+            elif (
+                lf.inline is None and
+                self._exactly(haystack.value, tuple, state) and
+                self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            ):
                 kind, matched = None, True
 
         elif ht is list and is_pure_eq_cls(nt):
@@ -1020,12 +1098,18 @@ class BuiltinRules:
                 if self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
                     kind, matched = list, True
 
-            elif lf.inline is None and self._exactly(haystack.value, list, state) and \
-                    self._guard_pure_key(needle.value, nt, state):  # type: ignore[arg-type]
+            elif (
+                    lf.inline is None and
+                    self._exactly(haystack.value, list, state) and
+                    self._guard_pure_key(needle.value, nt, state)  # type: ignore[arg-type]
+            ):
                 kind, matched = list, True
 
-        elif lf.inline is not None and (known_n is None or is_pure_eq_cls(known_n)) and \
-                (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list)):
+        elif (
+            lf.inline is not None and
+            (known_n is None or is_pure_eq_cls(known_n)) and
+            (known_h is None or known_h in (str, dict, frozendict, set, frozenset, tuple, list))
+        ):
             # Polymorphic pure C containment inside spliced bodies (str/dict/frozendict/set/frozenset/tuple/list).
             kind, matched = None, True
 
@@ -1158,9 +1242,11 @@ class BuiltinRules:
         lst_entry = st.stack[-(depth + 1)]
         seq_entry = st.stack[-1]
         if (
-                lst_entry.value.rep is not Rep.REF or lst_entry.local is not None or
-                seq_entry.value.rep is not Rep.REF or seq_entry.local is not None or
-                isinstance(seq_entry.value, VirtualEmptyDict)
+            lst_entry.value.rep is not Rep.REF or
+            lst_entry.local is not None or
+            seq_entry.value.rep is not Rep.REF or
+            seq_entry.local is not None or
+            isinstance(seq_entry.value, VirtualEmptyDict)
         ):
             return False
 
@@ -1189,9 +1275,9 @@ class BuiltinRules:
         if seq_cls is None:
             seen_ext_raw = lf.profile.read(OperandTypes, instr.offset)
             if (
-                    not lf.speculates or
-                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                    (seen_ext_raw is not None and len(seen_ext_raw) >= 1 and seen_ext_raw[0].types == 0)
+                not lf.speculates or
+                (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                (seen_ext_raw is not None and len(seen_ext_raw) >= 1 and seen_ext_raw[0].types == 0)
             ):
                 return False
 
@@ -1235,9 +1321,9 @@ class BuiltinRules:
                 return False
             if key_cls is None:
                 if (
-                        not lf.speculates or
-                        (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
-                        (seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].types == 0)
+                    not lf.speculates or
+                    (lf.inline is not None and isinstance(lf.profile, EmptyProfile)) or
+                    (seen_raw is not None and len(seen_raw) >= 3 and seen_raw[2].types == 0)
                 ):
                     return False
 
@@ -1245,9 +1331,13 @@ class BuiltinRules:
                     value.value, (VirtualTuple, VirtualEmptyDict)):
                 st.stack[-3] = value = lf.as_object(value)
 
-            if not use_int_key and (
-                    index.local is not None or index.value.rep is not Rep.REF or isinstance(
-                        index.value, (VirtualTuple, VirtualEmptyDict))
+            if (
+                not use_int_key and
+                (
+                    index.local is not None or
+                    index.value.rep is not Rep.REF or
+                    isinstance(index.value, (VirtualTuple, VirtualEmptyDict))
+                )
             ):
                 st.stack[-1] = index = lf.as_object(index)
 
@@ -1275,8 +1365,12 @@ class BuiltinRules:
             nums = lf.profile.operand_numbers(instr.offset)
             val_num = bool(nums and len(nums) >= 1 and nums[0])
             if (
-                    val_t in (float, int) or
-                    (val_num and value.local is None and not isinstance(value.value, (VirtualTuple, VirtualEmptyDict)))
+                val_t in (float, int) or
+                (
+                    val_num and
+                    value.local is None and
+                    not isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+                )
             ):
                 state = lf.frame_state(instr)
                 if not self._exactly(container.value, _ARRAY_TYPE, state):
@@ -1335,10 +1429,18 @@ class BuiltinRules:
                 lf.known_type(index.value) is None and (iver := _rt.type_version(idx_cls))
                 else None
             )
-            if dunder is not None and lf.splice(
-                    instr, dunder.func, 3, 3, rotate_setitem=True, discard_result=True,
+            if (
+                dunder is not None and
+                lf.splice(
+                    instr,
+                    dunder.func,
+                    3,
+                    3,
+                    rotate_setitem=True,
+                    discard_result=True,
                     guard_self=(container.value, kind, dunder.version),
                     guard_other=guard_other,
+                )
             ):
                 lf.pin(kind)
                 return True
@@ -1346,8 +1448,11 @@ class BuiltinRules:
         if kind is not list or lf.taken_for(index, seen[2]) is not int:
             return False
 
-        if value.local is not None or value.value.rep is not Rep.REF or isinstance(
-                value.value, (VirtualTuple, VirtualEmptyDict)):
+        if (
+            value.local is not None or
+            value.value.rep is not Rep.REF or
+            isinstance(value.value, (VirtualTuple, VirtualEmptyDict))
+        ):
             st.stack[-3] = value = lf.as_object(value)
 
         state = lf.frame_state(instr)

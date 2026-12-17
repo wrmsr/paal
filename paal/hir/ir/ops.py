@@ -56,7 +56,16 @@ def unpack_unboxed_sig(sig: int) -> tuple[int, int, int]:
 # `type()`; a class's name is read through `type`'s own getter, past whatever its metaclass would answer.
 _CLASS_NAME = type.__dict__['__name__']
 _CLASS_QUALNAME = type.__dict__['__qualname__']
-_PLAIN_REPR = (int, float, bool, str, bytes, complex, type(None))
+
+_PLAIN_REPR = (
+    int,
+    float,
+    bool,
+    str,
+    bytes,
+    complex,
+    type(None),
+)
 
 
 def class_name(cls: type) -> str:
