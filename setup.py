@@ -176,6 +176,8 @@ st.setup(
         st.Extension(
             'paal._rt',
 
+            language='c++',
+
             sources=SOURCES,
             include_dirs=INCLUDE_DIRS,
             depends=DEPENDS,
