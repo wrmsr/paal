@@ -187,7 +187,7 @@ def one_sites(program: str) -> None:
     import paal
     from paal.hir.lowering import builtins as lowering_builtins
     from paal.testing import wait_jit_idle
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     told: collections.Counter = collections.Counter()
     untold: collections.Counter = collections.Counter()

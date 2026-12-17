@@ -191,8 +191,8 @@ def count(fn, a, events, seconds):
 
 
 def run_one(name, engine, seconds, out_path):
-    from paal.tools import bench
-    from paal.tools.bench_real import REAL_WORKLOADS
+    from paal.tools.bench import bench
+    from paal.tools.bench.bench_real import REAL_WORKLOADS
     groups, missing = resolve()
     src, arg = REAL_WORKLOADS[name]
     fn, a = bench._make(src, arg)

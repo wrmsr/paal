@@ -13,7 +13,7 @@ import types
 import paal
 from paal.engines import get_engine
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 name = sys.argv[1]

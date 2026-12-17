@@ -55,7 +55,7 @@ def _apply(settings: str) -> dict:
 
 
 def one(program: str, settings: str, foot: bool) -> None:
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     install = _apply(settings)
     workload = {program: bench.SUITES['real'][program]}

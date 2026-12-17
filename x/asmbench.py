@@ -43,7 +43,7 @@ from paal.mir import backend
 from paal.qbe.amd64 import asmemit as qbe_amd64_asmemit
 from paal.qbe.arm64 import asmemit as qbe_arm64_asmemit
 from paal.qbe.asmemit import AsmOut
-from paal.tools import bench_qbe
+from paal.tools.bench import bench_qbe
 from paal.tools.interpreter import interpreter_build
 
 

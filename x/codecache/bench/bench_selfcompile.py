@@ -317,7 +317,7 @@ steady_reps = int(sys.argv[7])
 preload_flag = bool(int(sys.argv[8]))
 
 # Pre-parse all jitcase IL records BEFORE timing/installing JIT (matches paal/tools/bench_qbe.py).
-from paal.tools.bench_qbe import cases, read_il, read_records
+from paal.tools.bench.bench_qbe import cases, read_il, read_records
 all_cases = []
 for c in cases():
     lines = read_il(c.path).count("\n")

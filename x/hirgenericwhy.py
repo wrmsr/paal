@@ -18,7 +18,7 @@ from paal.hir.ir.ops import Generic
 from paal.hir.runtime.compiling import build_graph
 from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 def main() -> None:

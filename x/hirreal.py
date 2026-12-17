@@ -1,5 +1,5 @@
 """
-What the hir engine does with one of the real-program workloads (paal.tools.bench_real): which engine's code its
+What the hir engine does with one of the real-program workloads (paal.tools.bench.bench_real): which engine's code its
 functions end with, how often that code leaves to the interpreter and where, and what stays untyped.
 
     ./python x/hirreal.py sql_render [--hookless]
@@ -13,7 +13,7 @@ from collections import Counter
 import paal
 from paal.engines import get_engine
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 def main() -> None:

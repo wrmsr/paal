@@ -12,7 +12,7 @@ import sys
 import paal
 from paal.hir.lifting import tracking
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 def main() -> None:

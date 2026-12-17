@@ -41,7 +41,7 @@ from paal.hir.profiling.kinds.callees import Callees
 from paal.hir.runtime.compiling import build_graph
 from paal.hir.runtime.compiling import made_from
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 # what any instruction may have beside what it is

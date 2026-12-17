@@ -97,8 +97,8 @@ def _settle(fn, a):
 
 
 def run_one(name, engine, seconds, out_path):
-    from paal.tools import bench
-    from paal.tools.bench_real import REAL_WORKLOADS
+    from paal.tools.bench import bench
+    from paal.tools.bench.bench_real import REAL_WORKLOADS
     src, arg = REAL_WORKLOADS[name]
     fn, a = bench._make(src, arg)
     for _ in range(200):
@@ -220,7 +220,7 @@ def main(argv):
     if argv and argv[0] == '--one':
         run_one(argv[1], argv[2], seconds, argv[3])
         return
-    from paal.tools.bench_real import REAL_WORKLOADS
+    from paal.tools.bench.bench_real import REAL_WORKLOADS
     from paal.tools.interpreter import interpreter_build
     names = argv or list(REAL_WORKLOADS)
     if not REAL_WORKLOADS or not set(names) <= set(REAL_WORKLOADS):

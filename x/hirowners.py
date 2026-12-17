@@ -25,7 +25,7 @@ def main() -> None:
     from paal.cpy.layout import object_layout
     from paal.runtime import shutdown_runtime
     from paal.testing import wait_jit_idle
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     lay = object_layout()
 

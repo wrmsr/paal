@@ -21,7 +21,7 @@ import sys
 
 
 def one(program: str, shut: bool) -> None:
-    from paal.tools import bench
+    from paal.tools.bench import bench
     from paal.tools import footprint
 
     def prepare():

@@ -39,7 +39,7 @@ INSTALLS: dict[str, dict] = {
 def driver(program: str, mode: str, calls: int) -> None:
     import gc
 
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     src, arg = bench.SUITES['real'][program]
     fn, a = bench._make(src, arg)
@@ -49,7 +49,7 @@ def driver(program: str, mode: str, calls: int) -> None:
         from paal.runtime import shutdown_runtime
         from paal.testing import wait_jit_idle
 
-        # settled as x/hirbench.py settles a column (paal.tools.bench's helpers): the workload's function at its
+        # settled as x/hirbench.py settles a column (paal.tools.bench.bench's helpers): the workload's function at its
         # kind, then until a whole pass compiles nothing
         paal.install(threshold=1, **INSTALLS[mode])
         bench._wait(fn, kind='hir', arg=a, deadline_s=1800.0)

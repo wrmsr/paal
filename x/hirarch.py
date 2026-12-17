@@ -32,7 +32,7 @@ def main() -> None:
     from paal.asm.disasm.sweeps import disassemble
     from paal.targets import Target
     from paal.testing import wait_jit_idle
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     src, arg = bench.SUITES['real'][name]
     fn, a = bench._make(src, arg)

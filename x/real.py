@@ -7,9 +7,9 @@ import os; sys.path.insert(0, os.getcwd())
 from paal import install
 from paal.runtime import _RUNTIME
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 from paal.tools import footprint
-from paal.tools.bench_real import REAL_WORKLOADS
+from paal.tools.bench.bench_real import REAL_WORKLOADS
 
 
 WORKERS = 4

@@ -16,7 +16,7 @@ def one(name: str) -> None:
     import paal
     from paal.runtime import _RUNTIME
     from paal.testing import wait_jit_idle
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     src, arg = bench.SUITES['real'][name]
     fn, a = bench._make(src, arg)

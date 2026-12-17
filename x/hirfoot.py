@@ -17,7 +17,7 @@ def one(name: str, engine: str) -> None:
     def prepare():
         import paal
         from paal.testing import wait_jit_idle
-        from paal.tools import bench
+        from paal.tools.bench import bench
 
         src, arg = bench.SUITES['real'][name]
         fn, a = bench._make(src, arg)

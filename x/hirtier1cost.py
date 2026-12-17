@@ -20,7 +20,7 @@ from paal.hir.runtime.compiling import Inputs
 from paal.hir.runtime.compiling import generate
 from paal.hir.runtime.tiers import FIRST
 from paal.testing import wait_jit_idle
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 name = sys.argv[1]

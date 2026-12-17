@@ -9,7 +9,7 @@ graalpy.
     ./python x/pyperfbench.py --columns 'ceval,hir direct,cinderx,pypy,graalpy'
     ./python x/pyperfbench.py --compare baseline.json current.json
 """
-from paal.tools.bench_pyperf import main
+from paal.tools.bench.bench_pyperf import main
 
 
 if __name__ == '__main__':

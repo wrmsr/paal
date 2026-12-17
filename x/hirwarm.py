@@ -30,7 +30,7 @@ def one(program: str, how: str, settings: str) -> None:
     import ast
     import importlib
 
-    from paal.tools import bench
+    from paal.tools.bench import bench
 
     for setting in filter(None, settings.split(';')):
         where, _, value = setting.partition('=')

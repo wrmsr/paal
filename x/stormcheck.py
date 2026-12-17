@@ -13,8 +13,8 @@ from paal import _rt
 from paal import install
 from paal.runtime import _RUNTIME
 from paal.testing import wait_jit_idle
-from paal.tools import bench
-from paal.tools.bench_real import REAL_WORKLOADS
+from paal.tools.bench import bench
+from paal.tools.bench.bench_real import REAL_WORKLOADS
 
 
 name, out = sys.argv[1], sys.argv[2]

@@ -1,12 +1,13 @@
 """
-The bench suites (paal.tools.bench), four ways: the interpreter, the hir engine behind the hook (without direct
+The bench suites (paal.tools.bench.bench), four ways: the interpreter, the hir engine behind the hook (without direct
 entries), the same with direct entries (docs/80), and the hir engine with no hook (paal.hookless).
 
     ./python x/hirbench.py [glue|glue2|game|numeric|real] [workload ...]      (glue unless said)
     ./python x/hirbench.py real --columns 'ceval,hir,hir direct'              (some of the columns: ceval and others)
 
-Steady-state time of one call of each workload, the least of several rounds - as paal.tools.bench measures it, whose
-helpers these are. Each JIT column also holds every workload to the interpreter's result. Run it on a quiet machine.
+Steady-state time of one call of each workload, the least of several rounds - as paal.tools.bench.bench measures it,
+whose helpers these are. Each JIT column also holds every workload to the interpreter's result. Run it on a quiet
+machine.
 
 `real`'s programs import a library and take minutes to compile (docs/59): each column then runs in a process of its
 own, with the long wait.
@@ -15,7 +16,7 @@ import json
 import subprocess
 import sys
 
-from paal.tools import bench
+from paal.tools.bench import bench
 from paal.tools.interpreter import interpreter_build
 
 

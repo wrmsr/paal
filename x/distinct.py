@@ -3,7 +3,7 @@ import sys
 
 
 sys.path.insert(0, os.getcwd())
-from paal.tools import bench
+from paal.tools.bench import bench
 
 
 for name in sys.argv[1:]:

@@ -1,5 +1,5 @@
 """
-Real-world workload benchmarks (`http_ping`, `marshal`, `json_stream`, `sql_render` from `paal.tools.bench_real`)
+Real-world workload benchmarks (`http_ping`, `marshal`, `json_stream`, `sql_render` from `paal.tools.bench.bench_real`)
 comparing plain CPython, cold stock `HirEngine`, and warm-cache cold-boot `CachingHirEngine`!
 
 Measures for each workload (each mode in a completely fresh OS process with independent ASLR):
@@ -38,8 +38,8 @@ settle_budget_s = float(sys.argv[6])
 steady_calls = int(sys.argv[7])
 preload_flag = bool(int(sys.argv[8]))
 
-from paal.tools.bench import _make
-from paal.tools.bench_real import REAL_WORKLOADS
+from paal.tools.bench.bench import _make
+from paal.tools.bench.bench_real import REAL_WORKLOADS
 
 src, arg = REAL_WORKLOADS[name]
 fn, a = _make(src, arg)
